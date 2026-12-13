@@ -19,8 +19,8 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [x] terminal/Parser.zig: csi: colon for non-m final
 - [x] terminal/Parser.zig: csi: request mode decrqm
 - [x] terminal/Parser.zig: csi: change cursor
-- [x] terminal/Parser.zig: osc: change window title
-- [x] terminal/Parser.zig: osc: change window title (end in esc)
+- [later: Task 4] terminal/Parser.zig: osc: change window title
+- [later: Task 4] terminal/Parser.zig: osc: change window title (end in esc)
 - [later: Task 4] terminal/Parser.zig: osc: 112 incomplete sequence
 - [later: Task 4] terminal/Parser.zig: osc: 104 empty
 - [later: Task 4] terminal/Parser.zig: osc: 105 empty

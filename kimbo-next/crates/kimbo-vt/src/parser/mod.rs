@@ -409,6 +409,12 @@ impl Parser {
                     self.csi_dispatch(b, sink);
                     return i + 1;
                 }
+                // Everything else goes through the table. That includes CAN
+                // (0x18) and SUB (0x1A), which abort the CSI and return to
+                // ground. Ghostty's csi_param fast path drops to ground
+                // without calling execute for them; kimbo-vt does call
+                // `execute`. Ghostty's execute treats both bytes as no-ops,
+                // so the grid is the same.
                 _ => {
                     self.step(b, sink);
                     return i + 1;
