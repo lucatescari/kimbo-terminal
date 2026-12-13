@@ -1,0 +1,313 @@
+//! [`GridDump`]: a plain-value snapshot of a terminal, for tests and for the
+//! reference tool that compares kimbo-vt with Ghostty.
+//!
+//! The format is engine-neutral: no row ids, style ids or other internal
+//! handles, only what a user could see. Conventions both engines follow:
+//!
+//! * Every row has exactly `cols` cells.
+//! * `text` is the cell's whole grapheme cluster, `""` for an empty cell.
+//! * `width` is 1 for a narrow or empty cell, 2 for the first column of a
+//!   wide character, 0 for the column a wide character covers (spacer tail)
+//!   and for a spacer head (the last column of a row whose wide character
+//!   wrapped to the next row).
+//! * `style` is the cell's full style. A blank cell that only carries a
+//!   background (from an erase or a scroll with a coloured pen) has a style
+//!   with only `bg` set.
+//! * `hyperlink` is the OSC 8 URI.
+//! * `scrollback` runs oldest first; its last row is the one just above the
+//!   active area.
+
+use serde::{Deserialize, Serialize};
+
+use crate::storage::cell::Style;
+use crate::terminal::CursorState;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridDump {
+    pub cols: u16,
+    pub rows: u16,
+    pub active: Vec<DumpRow>,
+    pub scrollback: Vec<DumpRow>,
+    pub cursor: CursorState,
+    pub alt_screen: bool,
+    pub title: String,
+    pub cwd: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DumpRow {
+    pub cells: Vec<DumpCell>,
+    /// The row continues on the next one (autowrap, not a newline).
+    pub soft_wrapped: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DumpCell {
+    pub text: String,
+    pub width: u8,
+    pub style: Style,
+    pub hyperlink: Option<String>,
+}
+
+impl DumpCell {
+    /// An empty, unstyled, narrow cell.
+    pub fn blank() -> Self {
+        DumpCell {
+            text: String::new(),
+            width: 1,
+            style: Style::default(),
+            hyperlink: None,
+        }
+    }
+}
+
+impl DumpRow {
+    /// The row's text: empty cells read as spaces, columns covered by a wide
+    /// character are skipped and trailing spaces are trimmed.
+    pub fn text(&self) -> String {
+        let mut s = String::new();
+        for cell in &self.cells {
+            if cell.width == 0 {
+                continue;
+            }
+            if cell.text.is_empty() {
+                s.push(' ');
+            } else {
+                s.push_str(&cell.text);
+            }
+        }
+        s.truncate(s.trim_end_matches(' ').len());
+        s
+    }
+}
+
+impl GridDump {
+    /// The active area as text, rows joined with `\n` and trailing empty
+    /// rows dropped: the same string as Ghostty's `plainString` in its tests.
+    pub fn plain_text(&self) -> String {
+        let mut lines: Vec<String> = self.active.iter().map(DumpRow::text).collect();
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
+    /// Every difference between `self` (kimbo-vt) and `other` (Ghostty), one
+    /// line each, in the form `row R col C: field kimbo=.. ghostty=..`.
+    ///
+    /// Active rows are numbered from the top of the screen. Scrollback rows
+    /// are compared newest first, `scrollback row -1` being the row right
+    /// above the active area, so a difference in history length does not
+    /// shift every comparison. A row with differences is introduced by a
+    /// line with both rows' text.
+    pub fn diff(&self, other: &GridDump) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut field = |name: &str, kimbo: String, ghostty: String| {
+            if kimbo != ghostty {
+                out.push(format!("{name}: kimbo={kimbo} ghostty={ghostty}"));
+            }
+        };
+        field("cols", self.cols.to_string(), other.cols.to_string());
+        field("rows", self.rows.to_string(), other.rows.to_string());
+        field(
+            "cursor",
+            format!("{:?}", self.cursor),
+            format!("{:?}", other.cursor),
+        );
+        field(
+            "alt_screen",
+            self.alt_screen.to_string(),
+            other.alt_screen.to_string(),
+        );
+        field(
+            "title",
+            format!("{:?}", self.title),
+            format!("{:?}", other.title),
+        );
+        field("cwd", format!("{:?}", self.cwd), format!("{:?}", other.cwd));
+        field(
+            "active rows",
+            self.active.len().to_string(),
+            other.active.len().to_string(),
+        );
+        field(
+            "scrollback rows",
+            self.scrollback.len().to_string(),
+            other.scrollback.len().to_string(),
+        );
+
+        for (y, (a, b)) in self.active.iter().zip(&other.active).enumerate() {
+            diff_row(&format!("row {y}"), a, b, &mut out);
+        }
+        for (i, (a, b)) in self
+            .scrollback
+            .iter()
+            .rev()
+            .zip(other.scrollback.iter().rev())
+            .enumerate()
+        {
+            diff_row(&format!("scrollback row -{}", i + 1), a, b, &mut out);
+        }
+        out
+    }
+}
+
+fn diff_row(label: &str, a: &DumpRow, b: &DumpRow, out: &mut Vec<String>) {
+    if a == b {
+        return;
+    }
+    out.push(format!(
+        "{label}: text kimbo={:?} ghostty={:?}",
+        a.text(),
+        b.text()
+    ));
+    if a.soft_wrapped != b.soft_wrapped {
+        out.push(format!(
+            "{label}: soft_wrapped kimbo={} ghostty={}",
+            a.soft_wrapped, b.soft_wrapped
+        ));
+    }
+    if a.cells.len() != b.cells.len() {
+        out.push(format!(
+            "{label}: cells kimbo={} ghostty={}",
+            a.cells.len(),
+            b.cells.len()
+        ));
+    }
+    for (x, (ca, cb)) in a.cells.iter().zip(&b.cells).enumerate() {
+        let mut field = |name: &str, kimbo: String, ghostty: String| {
+            if kimbo != ghostty {
+                out.push(format!(
+                    "{label} col {x}: {name} kimbo={kimbo} ghostty={ghostty}"
+                ));
+            }
+        };
+        field("text", format!("{:?}", ca.text), format!("{:?}", cb.text));
+        field("width", ca.width.to_string(), cb.width.to_string());
+        let (sa, sb) = (&ca.style, &cb.style);
+        field("fg", format!("{:?}", sa.fg), format!("{:?}", sb.fg));
+        field("bg", format!("{:?}", sa.bg), format!("{:?}", sb.bg));
+        field(
+            "underline_color",
+            format!("{:?}", sa.underline_color),
+            format!("{:?}", sb.underline_color),
+        );
+        field(
+            "underline",
+            format!("{:?}", sa.underline),
+            format!("{:?}", sb.underline),
+        );
+        field(
+            "flags",
+            format!("{:?}", sa.flags),
+            format!("{:?}", sb.flags),
+        );
+        field(
+            "hyperlink",
+            format!("{:?}", ca.hyperlink),
+            format!("{:?}", cb.hyperlink),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::cell::{Color, StyleFlags};
+    use crate::terminal::CursorStyle;
+
+    fn row(text: &str, cols: usize) -> DumpRow {
+        let mut cells: Vec<DumpCell> = text
+            .chars()
+            .map(|c| DumpCell {
+                text: c.to_string(),
+                ..DumpCell::blank()
+            })
+            .collect();
+        cells.resize(cols, DumpCell::blank());
+        DumpRow {
+            cells,
+            soft_wrapped: false,
+        }
+    }
+
+    fn dump(active: &[&str], scrollback: &[&str]) -> GridDump {
+        GridDump {
+            cols: 4,
+            rows: active.len() as u16,
+            active: active.iter().map(|t| row(t, 4)).collect(),
+            scrollback: scrollback.iter().map(|t| row(t, 4)).collect(),
+            cursor: CursorState {
+                x: 0,
+                y: 0,
+                visible: true,
+                style: CursorStyle::Block,
+                blinking: false,
+            },
+            alt_screen: false,
+            title: String::new(),
+            cwd: None,
+        }
+    }
+
+    #[test]
+    fn equal_dumps_have_no_diff() {
+        let a = dump(&["ab", ""], &["x"]);
+        assert!(a.diff(&a.clone()).is_empty());
+    }
+
+    #[test]
+    fn diff_names_row_column_and_field() {
+        let a = dump(&["ab", ""], &[]);
+        let mut b = a.clone();
+        b.active[0].cells[1].text = "c".into();
+        b.active[1].cells[2].style.fg = Color::Rgb(1, 2, 3);
+        b.active[1].cells[2].style.flags = StyleFlags::BOLD;
+        b.active[1].soft_wrapped = true;
+        b.title = "t".into();
+        assert_eq!(
+            a.diff(&b),
+            [
+                r#"title: kimbo="" ghostty="t""#,
+                r#"row 0: text kimbo="ab" ghostty="ac""#,
+                r#"row 0 col 1: text kimbo="b" ghostty="c""#,
+                r#"row 1: text kimbo="" ghostty="""#,
+                "row 1: soft_wrapped kimbo=false ghostty=true",
+                "row 1 col 2: fg kimbo=Default ghostty=Rgb(1, 2, 3)",
+                "row 1 col 2: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)",
+            ]
+        );
+    }
+
+    #[test]
+    fn scrollback_is_compared_newest_first() {
+        // Ghostty kept one more (older) row; the rows both kept still match.
+        let a = dump(&[""], &["b", "c"]);
+        let b = dump(&[""], &["a", "b", "c"]);
+        assert_eq!(a.diff(&b), ["scrollback rows: kimbo=2 ghostty=3"]);
+        let mut c = b.clone();
+        c.scrollback[2].cells[0].text = "z".into();
+        assert!(a
+            .diff(&c)
+            .contains(&r#"scrollback row -1 col 0: text kimbo="c" ghostty="z""#.to_string()));
+    }
+
+    #[test]
+    fn row_text_and_plain_text() {
+        let mut r = row("a b", 6);
+        assert_eq!(r.text(), "a b");
+        r.cells[3].width = 0;
+        r.cells[3].text = String::new();
+        r.cells[4].text = "z".into();
+        assert_eq!(r.text(), "a bz");
+        let d = dump(&["", "x", "", ""], &[]);
+        assert_eq!(d.plain_text(), "\nx");
+    }
+
+    #[test]
+    fn grid_dump_implements_serde() {
+        // GridDump crosses a process boundary in the reference tool.
+        fn assert_serde<T: Serialize + for<'de> Deserialize<'de>>() {}
+        assert_serde::<GridDump>();
+    }
+}

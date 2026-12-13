@@ -19,11 +19,11 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [x] terminal/Parser.zig: csi: colon for non-m final
 - [x] terminal/Parser.zig: csi: request mode decrqm
 - [x] terminal/Parser.zig: csi: change cursor
-- [later: Task 4] terminal/Parser.zig: osc: change window title
-- [later: Task 4] terminal/Parser.zig: osc: change window title (end in esc)
-- [later: Task 4] terminal/Parser.zig: osc: 112 incomplete sequence
-- [later: Task 4] terminal/Parser.zig: osc: 104 empty
-- [later: Task 4] terminal/Parser.zig: osc: 105 empty
+- [later: Task 11] terminal/Parser.zig: osc: change window title
+- [later: Task 11] terminal/Parser.zig: osc: change window title (end in esc)
+- [later: Task 8] terminal/Parser.zig: osc: 112 incomplete sequence
+- [later: Task 8] terminal/Parser.zig: osc: 104 empty
+- [later: Task 8] terminal/Parser.zig: osc: 105 empty
 - [x] terminal/Parser.zig: csi: too many params
 - [x] terminal/Parser.zig: csi: sgr with up to our max parameters
 - [x] terminal/Parser.zig: csi: sgr beyond our max drops it
@@ -36,8 +36,8 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: linefeed on single row screen prunes cursor page
 - [ ] terminal/Terminal.zig: Terminal setScrollback only affects primary screen
 - [ ] terminal/Terminal.zig: Terminal: resize resets synchronized output
-- [ ] terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
-- [ ] terminal/Terminal.zig: Terminal: init rejects zero dimensions
+- [later: Task 12] terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
+- [skip: Terminal::new clamps a zero dimension to one and cannot fail] terminal/Terminal.zig: Terminal: init rejects zero dimensions
 - [ ] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
 - [ ] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
 - [ ] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
@@ -53,16 +53,16 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: setCursorRow and setCursorCol in origin mode
 - [ ] terminal/Terminal.zig: Terminal: cursorRowRelative and cursorColRelative in origin mode
 - [ ] terminal/Terminal.zig: Terminal: cursorRowRelative and cursorColRelative stop at screen edge
-- [ ] terminal/Terminal.zig: Terminal: input with no control characters
-- [ ] terminal/Terminal.zig: Terminal: input with basic wraparound
-- [ ] terminal/Terminal.zig: Terminal: input with basic wraparound dirty
-- [ ] terminal/Terminal.zig: Terminal: input that forces scroll
-- [ ] terminal/Terminal.zig: Terminal: input unique style per cell
-- [ ] terminal/Terminal.zig: Terminal: input glitch text
+- [x] terminal/Terminal.zig: Terminal: input with no control characters
+- [x] terminal/Terminal.zig: Terminal: input with basic wraparound
+- [x] terminal/Terminal.zig: Terminal: input with basic wraparound dirty
+- [x] terminal/Terminal.zig: Terminal: input that forces scroll
+- [x] terminal/Terminal.zig: Terminal: input unique style per cell
+- [later: Task 9] terminal/Terminal.zig: Terminal: input glitch text
 - [ ] terminal/Terminal.zig: Terminal: zero-width character at start
 - [ ] terminal/Terminal.zig: Terminal: zero-width character attaches to pending wrap cell
 - [ ] terminal/Terminal.zig: Terminal: caps zero-width codepoints attached to one cell
-- [ ] terminal/Terminal.zig: Terminal: print single very long line
+- [x] terminal/Terminal.zig: Terminal: print single very long line
 - [ ] terminal/Terminal.zig: Terminal: print wide char
 - [ ] terminal/Terminal.zig: Terminal: print wide char at edge creates spacer head
 - [ ] terminal/Terminal.zig: Terminal: print wide char with 1-column width
@@ -124,7 +124,7 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: print invoke charset
 - [ ] terminal/Terminal.zig: Terminal: print invoke charset single
 - [ ] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
-- [ ] terminal/Terminal.zig: Terminal: soft wrap
+- [x] terminal/Terminal.zig: Terminal: soft wrap
 - [ ] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
 - [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and one space
 - [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and no space
@@ -146,27 +146,27 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: overwrite hyperlink
 - [ ] terminal/Terminal.zig: Terminal: print wide char at right edge with hyperlink
 - [ ] terminal/Terminal.zig: Terminal: scrollClear across pages keeps cursor hyperlink refs page-local
-- [ ] terminal/Terminal.zig: Terminal: linefeed and carriage return
-- [ ] terminal/Terminal.zig: Terminal: linefeed unsets pending wrap
-- [ ] terminal/Terminal.zig: Terminal: linefeed mode automatic carriage return
-- [ ] terminal/Terminal.zig: Terminal: carriage return unsets pending wrap
-- [ ] terminal/Terminal.zig: Terminal: carriage return origin mode moves to left margin
-- [ ] terminal/Terminal.zig: Terminal: carriage return left of left margin moves to zero
-- [ ] terminal/Terminal.zig: Terminal: carriage return right of left margin moves to left margin
-- [ ] terminal/Terminal.zig: Terminal: backspace
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs starting on tabstop
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs with right margin
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs back
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs back starting on tabstop
-- [ ] terminal/Terminal.zig: Terminal: horizontal tabs with left margin in origin mode
-- [ ] terminal/Terminal.zig: Terminal: horizontal tab back with cursor before left margin
-- [ ] terminal/Terminal.zig: Terminal: cursorPos resets wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorPos off the screen
-- [ ] terminal/Terminal.zig: Terminal: cursorPos relative to origin
-- [ ] terminal/Terminal.zig: Terminal: cursorPos relative to origin with left/right
-- [ ] terminal/Terminal.zig: Terminal: cursorPos limits with full scroll region
-- [ ] terminal/Terminal.zig: Terminal: setCursorPos (original test)
+- [x] terminal/Terminal.zig: Terminal: linefeed and carriage return
+- [x] terminal/Terminal.zig: Terminal: linefeed unsets pending wrap
+- [later: Task 7] terminal/Terminal.zig: Terminal: linefeed mode automatic carriage return
+- [x] terminal/Terminal.zig: Terminal: carriage return unsets pending wrap
+- [later: Task 7] terminal/Terminal.zig: Terminal: carriage return origin mode moves to left margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: carriage return left of left margin moves to zero
+- [later: Task 6] terminal/Terminal.zig: Terminal: carriage return right of left margin moves to left margin
+- [x] terminal/Terminal.zig: Terminal: backspace
+- [x] terminal/Terminal.zig: Terminal: horizontal tabs
+- [x] terminal/Terminal.zig: Terminal: horizontal tabs starting on tabstop
+- [later: Task 6] terminal/Terminal.zig: Terminal: horizontal tabs with right margin
+- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs back
+- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs back starting on tabstop
+- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs with left margin in origin mode
+- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tab back with cursor before left margin
+- [x] terminal/Terminal.zig: Terminal: cursorPos resets wrap
+- [x] terminal/Terminal.zig: Terminal: cursorPos off the screen
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos relative to origin
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos relative to origin with left/right
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos limits with full scroll region
+- [later: Task 7] terminal/Terminal.zig: Terminal: setCursorPos (original test)
 - [ ] terminal/Terminal.zig: Terminal: setTopAndBottomMargin simple
 - [ ] terminal/Terminal.zig: Terminal: setTopAndBottomMargin top only
 - [ ] terminal/Terminal.zig: Terminal: setTopAndBottomMargin top and bottom
@@ -235,57 +235,57 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: reverseIndex outside top/bottom margins
 - [ ] terminal/Terminal.zig: Terminal: reverseIndex left/right margins
 - [ ] terminal/Terminal.zig: Terminal: reverseIndex outside left/right margins
-- [ ] terminal/Terminal.zig: Terminal: index
-- [ ] terminal/Terminal.zig: Terminal: index from the bottom
-- [ ] terminal/Terminal.zig: Terminal: index scrolling with hyperlink
-- [ ] terminal/Terminal.zig: Terminal: index outside of scrolling region
-- [ ] terminal/Terminal.zig: Terminal: index from the bottom outside of scroll region
-- [ ] terminal/Terminal.zig: Terminal: index no scroll region, top of screen
-- [ ] terminal/Terminal.zig: Terminal: index bottom of primary screen
-- [ ] terminal/Terminal.zig: Terminal: index bottom of primary screen background sgr
-- [ ] terminal/Terminal.zig: Terminal: index inside scroll region
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region with hyperlinks
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region clear hyperlinks
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region with background SGR
-- [ ] terminal/Terminal.zig: Terminal: index bottom of primary screen with scroll region
-- [ ] terminal/Terminal.zig: Terminal: index outside left/right margin
-- [ ] terminal/Terminal.zig: Terminal: index inside left/right margin
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region creates scrollback
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region no scrollback
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region blank line preserves SGR
-- [ ] terminal/Terminal.zig: Terminal: index bottom of scroll region with top margin and background SGR
-- [ ] terminal/Terminal.zig: Terminal: index bottom of alt screen full region
-- [ ] terminal/Terminal.zig: Terminal: index bottom of alt screen top region
+- [x] terminal/Terminal.zig: Terminal: index
+- [x] terminal/Terminal.zig: Terminal: index from the bottom
+- [later: Task 11] terminal/Terminal.zig: Terminal: index scrolling with hyperlink
+- [later: Task 6] terminal/Terminal.zig: Terminal: index outside of scrolling region
+- [later: Task 6] terminal/Terminal.zig: Terminal: index from the bottom outside of scroll region
+- [x] terminal/Terminal.zig: Terminal: index no scroll region, top of screen
+- [x] terminal/Terminal.zig: Terminal: index bottom of primary screen
+- [x] terminal/Terminal.zig: Terminal: index bottom of primary screen background sgr
+- [later: Task 6] terminal/Terminal.zig: Terminal: index inside scroll region
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region with hyperlinks
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region clear hyperlinks
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region with background SGR
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of primary screen with scroll region
+- [later: Task 6] terminal/Terminal.zig: Terminal: index outside left/right margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: index inside left/right margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region creates scrollback
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region no scrollback
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region blank line preserves SGR
+- [later: Task 6] terminal/Terminal.zig: Terminal: index bottom of scroll region with top margin and background SGR
+- [later: Task 7] terminal/Terminal.zig: Terminal: index bottom of alt screen full region
+- [later: Task 7] terminal/Terminal.zig: Terminal: index bottom of alt screen top region
 - [ ] terminal/Terminal.zig: Terminal: scrollUp top region no scrollback
-- [ ] terminal/Terminal.zig: Terminal: cursorUp basic
-- [ ] terminal/Terminal.zig: Terminal: cursorUp below top scroll margin
-- [ ] terminal/Terminal.zig: Terminal: cursorUp above top scroll margin
-- [ ] terminal/Terminal.zig: Terminal: cursorUp resets wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft no wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft stops at left margin
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft left of left margin
-- [ ] terminal/Terminal.zig: Terminal: backspace at left margin
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state with longer jump
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap state
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap above top margin
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap extended with pending wrap state
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with no soft wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap before left margin
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap bottom wraparound
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap is priority if both set
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap above top scroll region
-- [ ] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap on first row
-- [ ] terminal/Terminal.zig: Terminal: cursorDown basic
-- [ ] terminal/Terminal.zig: Terminal: cursorDown above bottom scroll margin
-- [ ] terminal/Terminal.zig: Terminal: cursorDown below bottom scroll margin
-- [ ] terminal/Terminal.zig: Terminal: cursorDown resets wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorRight resets wrap
-- [ ] terminal/Terminal.zig: Terminal: cursorRight to the edge of screen
-- [ ] terminal/Terminal.zig: Terminal: cursorRight left of right margin
-- [ ] terminal/Terminal.zig: Terminal: cursorRight right of right margin
+- [x] terminal/Terminal.zig: Terminal: cursorUp basic
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorUp below top scroll margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorUp above top scroll margin
+- [x] terminal/Terminal.zig: Terminal: cursorUp resets wrap
+- [x] terminal/Terminal.zig: Terminal: cursorLeft no wrap
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorLeft stops at left margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorLeft left of left margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: backspace at left margin
+- [x] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state
+- [x] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state with longer jump
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap state
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap above top margin
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap extended with pending wrap state
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with no soft wrap
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap before left margin
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap bottom wraparound
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap is priority if both set
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap above top scroll region
+- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap on first row
+- [x] terminal/Terminal.zig: Terminal: cursorDown basic
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorDown above bottom scroll margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorDown below bottom scroll margin
+- [x] terminal/Terminal.zig: Terminal: cursorDown resets wrap
+- [x] terminal/Terminal.zig: Terminal: cursorRight resets wrap
+- [x] terminal/Terminal.zig: Terminal: cursorRight to the edge of screen
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorRight left of right margin
+- [later: Task 6] terminal/Terminal.zig: Terminal: cursorRight right of right margin
 - [ ] terminal/Terminal.zig: Terminal: deleteLines simple
 - [ ] terminal/Terminal.zig: Terminal: deleteLines colors with bg color
 - [ ] terminal/Terminal.zig: Terminal: deleteLines across page boundary marks all shifted rows dirty
@@ -306,10 +306,10 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left (< 2) and right scroll margin
 - [ ] terminal/Terminal.zig: Terminal: deleteLines wide characters split by left/right scroll region boundaries
 - [ ] terminal/Terminal.zig: Terminal: deleteLines zero
-- [ ] terminal/Terminal.zig: Terminal: default style is empty
-- [ ] terminal/Terminal.zig: Terminal: bold style
-- [ ] terminal/Terminal.zig: Terminal: garbage collect overwritten
-- [ ] terminal/Terminal.zig: Terminal: do not garbage collect old styles in use
+- [x] terminal/Terminal.zig: Terminal: default style is empty
+- [x] terminal/Terminal.zig: Terminal: bold style
+- [x] terminal/Terminal.zig: Terminal: garbage collect overwritten
+- [x] terminal/Terminal.zig: Terminal: do not garbage collect old styles in use
 - [ ] terminal/Terminal.zig: Terminal: print with style marks the row as styled
 - [ ] terminal/Terminal.zig: Terminal: DECALN
 - [ ] terminal/Terminal.zig: Terminal: decaln reset margins
@@ -377,42 +377,42 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: saveCursor doesn't modify hyperlink state
 - [ ] terminal/Terminal.zig: Terminal: restoreCursor uses default style on OutOfSpace
 - [ ] terminal/Terminal.zig: Terminal: setProtectedMode
-- [ ] terminal/Terminal.zig: Terminal: eraseLine simple erase right
-- [ ] terminal/Terminal.zig: Terminal: eraseLine resets pending wrap
-- [ ] terminal/Terminal.zig: Terminal: eraseLine resets wrap
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right preserves background sgr
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right wide character
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right protected attributes respected with iso
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec most recent
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseLine right protected requested
-- [ ] terminal/Terminal.zig: Terminal: eraseLine simple erase left
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left resets wrap
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left preserves background sgr
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left wide character
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left protected attributes respected with iso
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec most recent
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseLine left protected requested
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete preserves background sgr
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete resets wrap
+- [x] terminal/Terminal.zig: Terminal: eraseLine simple erase right
+- [x] terminal/Terminal.zig: Terminal: eraseLine resets pending wrap
+- [x] terminal/Terminal.zig: Terminal: eraseLine resets wrap
+- [x] terminal/Terminal.zig: Terminal: eraseLine right preserves background sgr
+- [later: Task 9] terminal/Terminal.zig: Terminal: eraseLine right wide character
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine right protected attributes respected with iso
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec most recent
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec set
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine right protected requested
+- [x] terminal/Terminal.zig: Terminal: eraseLine simple erase left
+- [x] terminal/Terminal.zig: Terminal: eraseLine left resets wrap
+- [x] terminal/Terminal.zig: Terminal: eraseLine left preserves background sgr
+- [later: Task 9] terminal/Terminal.zig: Terminal: eraseLine left wide character
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine left protected attributes respected with iso
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec most recent
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec set
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine left protected requested
+- [x] terminal/Terminal.zig: Terminal: eraseLine complete preserves background sgr
+- [later: Task 10] terminal/Terminal.zig: Terminal: eraseLine complete resets wrap
 - [ ] terminal/Terminal.zig: Terminal: eraseLine complete clears kitty placeholder flag
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes respected with iso
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec most recent
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseLine complete protected requested
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes respected with iso
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec most recent
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec set
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseLine complete protected requested
 - [ ] terminal/Terminal.zig: Terminal: tabClear single
 - [ ] terminal/Terminal.zig: Terminal: tabClear all
 - [ ] terminal/Terminal.zig: Terminal: printRepeat simple
 - [ ] terminal/Terminal.zig: Terminal: printRepeat wrap
 - [ ] terminal/Terminal.zig: Terminal: printRepeat no previous character
-- [ ] terminal/Terminal.zig: Terminal: printSlice simple ascii
-- [ ] terminal/Terminal.zig: Terminal: printSliceAscii matches printSlice
+- [later: Task 6] terminal/Terminal.zig: Terminal: printSlice simple ascii
+- [later: Task 9] terminal/Terminal.zig: Terminal: printSliceAscii matches printSlice
 - [ ] terminal/Terminal.zig: Terminal: printSlice charset batched fill
 - [ ] terminal/Terminal.zig: Terminal: printSlice charset matches scalar printing
 - [ ] terminal/Terminal.zig: Terminal: printSlice charset single shift and repeat
-- [ ] terminal/Terminal.zig: Terminal: printSlice wraps and scrolls
-- [ ] terminal/Terminal.zig: Terminal: printSlice pending wrap state
+- [x] terminal/Terminal.zig: Terminal: printSlice wraps and scrolls
+- [x] terminal/Terminal.zig: Terminal: printSlice pending wrap state
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink takes the fast path
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink matches print
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink map full mid-run
@@ -436,25 +436,25 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Terminal.zig: Terminal: eraseLine on a blank row keeps it blank
 - [ ] terminal/Terminal.zig: Terminal: eraseChars on a blank row keeps it blank
 - [ ] terminal/Terminal.zig: Terminal: protected erases on a blank row keep it blank
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay simple erase below
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay erase below preserves SGR bg
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay below split multi-cell
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with iso
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec most recent
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with force
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay simple erase above
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay erase above preserves SGR bg
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay above split multi-cell
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes respected with iso
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec most recent
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes respected with force
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay protected complete
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay protected below
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay simple erase below
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay erase below preserves SGR bg
+- [later: Task 9] terminal/Terminal.zig: Terminal: eraseDisplay below split multi-cell
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with iso
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec most recent
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec set
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with force
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay simple erase above
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay erase above preserves SGR bg
+- [later: Task 9] terminal/Terminal.zig: Terminal: eraseDisplay above split multi-cell
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes respected with iso
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec most recent
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec set
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes respected with force
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay protected complete
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay protected below
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay scroll complete
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay protected above
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete preserves cursor
+- [later: Task 6] terminal/Terminal.zig: Terminal: eraseDisplay protected above
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete preserves cursor
 - [ ] terminal/Terminal.zig: Terminal: semantic prompt
 - [ ] terminal/Terminal.zig: Terminal: semantic prompt continuations
 - [ ] terminal/Terminal.zig: Terminal: index in prompt mode marks new row as prompt continuation
@@ -1157,12 +1157,12 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [skip: layout-specific] terminal/page.zig: Page exactRowCapacity hyperlink map capacity for many cells
 - [skip: layout-specific] terminal/page.zig: Page layout avoids double rounding hyperlink map capacity
 - [skip: layout-specific] terminal/page.zig: Page layout sizes hyperlink map and set independently
-- [ ] terminal/stream.zig: stream: print
-- [ ] terminal/stream.zig: simd: print invalid utf-8
-- [ ] terminal/stream.zig: simd: complete incomplete utf-8
-- [ ] terminal/stream.zig: stream: ground state C0 controls are executed, not printed
-- [ ] terminal/stream.zig: stream: ground state UTF-8-decoded C1 controls are ignored
-- [ ] terminal/stream.zig: stream: cursor right (CUF)
+- [x] terminal/stream.zig: stream: print
+- [x] terminal/stream.zig: simd: print invalid utf-8
+- [x] terminal/stream.zig: simd: complete incomplete utf-8
+- [x] terminal/stream.zig: stream: ground state C0 controls are executed, not printed
+- [x] terminal/stream.zig: stream: ground state UTF-8-decoded C1 controls are ignored
+- [x] terminal/stream.zig: stream: cursor right (CUF)
 - [ ] terminal/stream.zig: stream: dec set mode (SM) and reset mode (RM)
 - [ ] terminal/stream.zig: stream: ansi set mode (SM) and reset mode (RM)
 - [ ] terminal/stream.zig: stream: DECSTR dispatch
@@ -1181,15 +1181,15 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/stream.zig: stream: change window title with invalid utf-8
 - [ ] terminal/stream.zig: stream: osc 52 large payload in chunks
 - [ ] terminal/stream.zig: stream: osc bulk path matches per-byte path
-- [ ] terminal/stream.zig: stream: printable ASCII with C0 controls matches per-byte path
+- [x] terminal/stream.zig: stream: printable ASCII with C0 controls matches per-byte path
 - [ ] terminal/stream.zig: stream: insert characters
 - [ ] terminal/stream.zig: stream: insert characters explicit zero clamps to 1
 - [ ] terminal/stream.zig: stream: DECIC and DECDC
 - [ ] terminal/stream.zig: stream: DECBI and DECFI
 - [ ] terminal/stream.zig: stream: SCOSC
 - [ ] terminal/stream.zig: stream: SCORC
-- [ ] terminal/stream.zig: stream: too many csi params
-- [ ] terminal/stream.zig: stream: csi param too long
+- [x] terminal/stream.zig: stream: too many csi params
+- [x] terminal/stream.zig: stream: csi param too long
 - [ ] terminal/stream.zig: stream: send report with CSI t
 - [ ] terminal/stream.zig: stream: CSI 8 t resize window
 - [ ] terminal/stream.zig: stream: invalid CSI t

@@ -137,6 +137,19 @@ impl<T: InternValue> Intern<T> {
         self.live -= 1;
     }
 
+    /// Takes another reference to `id` if it is live and holds `value`.
+    /// No hashing: callers that remember the id of the value they inserted
+    /// last use this to skip the lookup in [`Self::try_insert`].
+    pub fn retain_if_eq(&mut self, id: u16, value: &T) -> bool {
+        match self.slots.get_mut(id as usize) {
+            Some(slot) if slot.value.as_ref() == Some(value) => {
+                slot.refs += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// References held on `id` (0 if it is not live).
     pub fn ref_count(&self, id: u16) -> u32 {
         self.slots.get(id as usize).map_or(0, |s| s.refs)

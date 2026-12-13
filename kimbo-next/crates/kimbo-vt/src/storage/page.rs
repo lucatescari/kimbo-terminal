@@ -75,6 +75,12 @@ pub(crate) struct Page {
     hyperlink_cells: HashMap<u32, u16, FixedHasher>,
     /// Largest bucket count `hyperlink_cells` has had.
     hyperlink_cell_buckets: usize,
+    /// The style acquired last and its intern id. Printing writes runs of
+    /// cells with one style, so checking this first turns most acquires
+    /// into a comparison and a reference count increment instead of a hash
+    /// lookup. It may be stale (the entry freed, the id reused); the
+    /// comparison in `retain_if_eq` catches that.
+    last_style: Option<(Style, u16)>,
 }
 
 impl Page {
@@ -88,6 +94,7 @@ impl Page {
             hyperlinks: Intern::new(),
             hyperlink_cells: HashMap::default(),
             hyperlink_cell_buckets: 0,
+            last_style: None,
         }
     }
 
@@ -101,6 +108,7 @@ impl Page {
         self.hyperlinks = Intern::new();
         self.hyperlink_cells = HashMap::default();
         self.hyperlink_cell_buckets = 0;
+        self.last_style = None;
     }
 
     pub(crate) fn cols(&self) -> u16 {
@@ -210,10 +218,18 @@ impl Page {
         if style.is_default() {
             return StyleId::DEFAULT;
         }
+        if let Some((last, id)) = self.last_style {
+            if last == *style && self.styles.retain_if_eq(id, style) {
+                return StyleId(id + 1);
+            }
+        }
         // Ids shift by one for the default style, so the last intern id has
         // no StyleId; that style falls back to the default like a full table.
         match self.styles.try_insert(*style) {
-            Some(id) if id < u16::MAX => StyleId(id + 1),
+            Some(id) if id < u16::MAX => {
+                self.last_style = Some((*style, id));
+                StyleId(id + 1)
+            }
             Some(id) => {
                 self.styles.release(id);
                 StyleId::DEFAULT
@@ -342,5 +358,41 @@ mod tests {
             assert_eq!(page.row(y).cell(1).content(), CellContent::Char(c));
             assert_eq!(page.row(y).cell(0).content(), CellContent::Empty);
         }
+    }
+
+    fn fg(r: u8) -> Style {
+        Style {
+            fg: crate::storage::cell::Color::Rgb(r, 0, 0),
+            ..Style::default()
+        }
+    }
+
+    // The last-style shortcut in `acquire_style` must never use a stale
+    // id: the remembered style can be freed (its slot empty or reused)
+    // before it is written again.
+    #[test]
+    fn style_shortcut_survives_freed_and_reused_ids() {
+        let mut page = Page::new(4);
+        page.push_row(RowId(0));
+        let (a, b) = (fg(1), fg(2));
+        // `a` is remembered, then freed by overwriting its only cell.
+        page.set_char(0, 0, 'a', Wide::Narrow, &a);
+        page.set_char(0, 0, 'x', Wide::Narrow, &Style::default());
+        assert_eq!(page.interned().styles, 0);
+        // Writing `a` again must intern it afresh.
+        page.set_char(0, 1, 'a', Wide::Narrow, &a);
+        // Free it again and let `b` take the id while `a` is remembered...
+        page.set_char(0, 1, 'x', Wide::Narrow, &Style::default());
+        page.set_char(0, 2, 'b', Wide::Narrow, &b);
+        // ...then write `a` twice more.
+        page.set_char(0, 3, 'a', Wide::Narrow, &a);
+        page.set_char(0, 0, 'a', Wide::Narrow, &a);
+        let row = page.row(0);
+        assert_eq!(*row.style(row.cell(2).style_id()), b);
+        assert_eq!(*row.style(row.cell(3).style_id()), a);
+        assert_eq!(*row.style(row.cell(0).style_id()), a);
+        assert_eq!(row.style_ref_count(row.cell(0).style_id()), 2);
+        assert_eq!(row.style_ref_count(row.cell(2).style_id()), 1);
+        assert_eq!(page.interned().styles, 2);
     }
 }
