@@ -58,45 +58,83 @@ const HYPERLINK: u16 = 1 << 4;
 const PROTECTED: u16 = 1 << 5;
 
 /// One grid cell. All zero bits is the empty, default-styled, narrow cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Cell {
-    content: u32,
-    style: u16,
-    flags: u16,
-}
+///
+/// One `u64`: the content word in bits 0 to 31, the style id in 32 to 47
+/// and the flags in 48 to 63. A single integer lets the print path build a
+/// run of cells and check a run for references with plain integer
+/// operations, which the compiler vectorizes.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cell(u64);
 
 const _: () = assert!(std::mem::size_of::<Cell>() == 8);
 
-impl Cell {
-    pub const EMPTY: Cell = Cell {
-        content: 0,
-        style: 0,
-        flags: 0,
-    };
+const STYLE_SHIFT: u32 = 32;
+const FLAGS_SHIFT: u32 = 48;
 
-    pub(crate) fn with_char(c: char, style: StyleId, wide: Wide) -> Cell {
-        Cell {
-            content: c as u32,
-            style: style.0,
-            flags: KIND_CHAR | wide_bits(wide),
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cell")
+            .field("content", &self.content_word())
+            .field("style", &self.style_word())
+            .field("flags", &self.flags())
+            .finish()
+    }
+}
+
+impl Cell {
+    pub const EMPTY: Cell = Cell(0);
+
+    const fn pack(content: u32, style: u16, flags: u16) -> Cell {
+        Cell(content as u64 | (style as u64) << STYLE_SHIFT | (flags as u64) << FLAGS_SHIFT)
+    }
+
+    fn content_word(&self) -> u32 {
+        self.0 as u32
+    }
+
+    fn style_word(&self) -> u16 {
+        (self.0 >> STYLE_SHIFT) as u16
+    }
+
+    fn flags(&self) -> u16 {
+        (self.0 >> FLAGS_SHIFT) as u16
+    }
+
+    fn set_flag(&mut self, bit: u16, on: bool) {
+        let bit = u64::from(bit) << FLAGS_SHIFT;
+        if on {
+            self.0 |= bit;
+        } else {
+            self.0 &= !bit;
         }
     }
 
+    #[inline]
+    pub(crate) fn with_char(c: char, style: StyleId, wide: Wide) -> Cell {
+        Cell::pack(c as u32, style.0, KIND_CHAR | wide_bits(wide))
+    }
+
+    /// A narrow character cell for `c` with `style`: the same as
+    /// [`Self::with_char`] with [`Wide::Narrow`], built from a template
+    /// made once per run by [`Self::narrow_template`].
+    #[inline(always)]
+    pub(crate) fn narrow_from_template(template: Cell, c: u32) -> Cell {
+        Cell(template.0 | u64::from(c))
+    }
+
+    /// The template [`Self::narrow_from_template`] fills in.
+    #[inline]
+    pub(crate) fn narrow_template(style: StyleId) -> Cell {
+        Cell::pack(0, style.0, KIND_CHAR | wide_bits(Wide::Narrow))
+    }
+
     pub(crate) fn with_grapheme(id: GraphemeId, style: StyleId, wide: Wide) -> Cell {
-        Cell {
-            content: id.0 as u32,
-            style: style.0,
-            flags: KIND_GRAPHEME | wide_bits(wide),
-        }
+        Cell::pack(u32::from(id.0), style.0, KIND_GRAPHEME | wide_bits(wide))
     }
 
     /// An empty cell carrying a style (erase keeps the background colour).
     pub(crate) fn blank(style: StyleId) -> Cell {
-        Cell {
-            content: 0,
-            style: style.0,
-            flags: KIND_EMPTY,
-        }
+        Cell::pack(0, style.0, KIND_EMPTY)
     }
 
     /// Whether the cell holds a reference into its page's intern tables
@@ -109,28 +147,30 @@ impl Cell {
     /// Non-zero exactly when [`Self::holds_refs`]. Plain bits, so a check
     /// over many cells can OR them together without branching. The kind
     /// is 0, 1 or 2, so its grapheme bit alone marks a grapheme.
-    #[inline]
-    pub(crate) fn ref_bits(&self) -> u16 {
-        self.style | (self.flags & (KIND_GRAPHEME | HYPERLINK))
+    #[inline(always)]
+    pub(crate) fn ref_bits(&self) -> u64 {
+        const MASK: u64 =
+            0xFFFF << STYLE_SHIFT | ((KIND_GRAPHEME | HYPERLINK) as u64) << FLAGS_SHIFT;
+        self.0 & MASK
     }
 
     pub fn content(&self) -> CellContent {
-        match self.flags & KIND_MASK {
-            KIND_CHAR => match char::from_u32(self.content) {
+        match self.flags() & KIND_MASK {
+            KIND_CHAR => match char::from_u32(self.content_word()) {
                 Some(c) => CellContent::Char(c),
                 None => CellContent::Empty,
             },
-            KIND_GRAPHEME => CellContent::Grapheme(GraphemeId(self.content as u16)),
+            KIND_GRAPHEME => CellContent::Grapheme(GraphemeId(self.content_word() as u16)),
             _ => CellContent::Empty,
         }
     }
 
     pub fn style_id(&self) -> StyleId {
-        StyleId(self.style)
+        StyleId(self.style_word())
     }
 
     pub fn wide(&self) -> Wide {
-        match (self.flags & WIDE_MASK) >> WIDE_SHIFT {
+        match (self.flags() & WIDE_MASK) >> WIDE_SHIFT {
             0 => Wide::Narrow,
             1 => Wide::Wide,
             2 => Wide::SpacerTail,
@@ -139,23 +179,23 @@ impl Cell {
     }
 
     pub fn has_hyperlink(&self) -> bool {
-        self.flags & HYPERLINK != 0
+        self.flags() & HYPERLINK != 0
     }
 
     pub fn protected(&self) -> bool {
-        self.flags & PROTECTED != 0
+        self.flags() & PROTECTED != 0
     }
 
     pub(crate) fn set_hyperlink_flag(&mut self, on: bool) {
-        set_bit(&mut self.flags, HYPERLINK, on);
+        self.set_flag(HYPERLINK, on);
     }
 
     pub(crate) fn set_protected(&mut self, on: bool) {
-        set_bit(&mut self.flags, PROTECTED, on);
+        self.set_flag(PROTECTED, on);
     }
 }
 
-fn wide_bits(wide: Wide) -> u16 {
+const fn wide_bits(wide: Wide) -> u16 {
     let n = match wide {
         Wide::Narrow => 0,
         Wide::Wide => 1,
@@ -163,14 +203,6 @@ fn wide_bits(wide: Wide) -> u16 {
         Wide::SpacerHead => 3,
     };
     n << WIDE_SHIFT
-}
-
-fn set_bit(flags: &mut u16, bit: u16, on: bool) {
-    if on {
-        *flags |= bit;
-    } else {
-        *flags &= !bit;
-    }
 }
 
 /// A colour as the program set it. Palette and default colours resolve at
@@ -254,6 +286,19 @@ mod tests {
         assert_eq!(cell.wide(), Wide::Narrow);
         assert!(!cell.has_hyperlink());
         assert!(!cell.protected());
+    }
+
+    #[test]
+    fn template_cells_match_with_char() {
+        for style in [StyleId::DEFAULT, StyleId(1), StyleId(65535)] {
+            let template = Cell::narrow_template(style);
+            for c in [' ', 'a', '~', '\u{7f}', 'é', '日', '\u{10FFFF}'] {
+                assert_eq!(
+                    Cell::narrow_from_template(template, u32::from(c)),
+                    Cell::with_char(c, style, Wide::Narrow)
+                );
+            }
+        }
     }
 
     #[test]

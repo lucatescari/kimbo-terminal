@@ -377,8 +377,9 @@ impl Page {
         let range = start..start + text.len();
         self.release_range(range.clone());
         let style = self.acquire_style_n(style, text.len() as u32);
+        let template = Cell::narrow_template(style);
         for (cell, &c) in self.cells[range].iter_mut().zip(text) {
-            *cell = Cell::with_char(to_char(c), style, Wide::Narrow);
+            *cell = Cell::narrow_from_template(template, u32::from(to_char(c)));
         }
         self.rows[row].dirty = true;
     }
