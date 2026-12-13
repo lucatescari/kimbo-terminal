@@ -641,6 +641,8 @@ fn print_invoke_charset() {
 }
 
 // Ghostty: Terminal.zig "Terminal: print invoke charset single".
+// Dropped: Ghostty single-shifts G1, which no byte sequence can express;
+// G2 via SS2 is used instead.
 #[test]
 fn print_invoke_charset_single() {
     let mut t = term(80, 80);
@@ -999,7 +1001,7 @@ fn alt_screen_has_no_scrollback() {
     for _ in 0..5 {
         t.feed(b"\x1bD");
     }
-    t.feed(b"\x1b[5S\x1b[2J\x1b[3J");
+    t.feed(b"\x1b[5S\x1b[2J\x1b[3J\x1b[22J");
     t.feed(b"more\r\nmore\r\nmore\r\nmore\r\nmore\r\n");
     let d = t.dump();
     assert!(d.alt_screen);

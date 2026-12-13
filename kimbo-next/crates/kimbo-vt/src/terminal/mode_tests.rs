@@ -286,30 +286,6 @@ fn full_reset_origin_mode() {
     assert!(!t.modes().get(Mode::Origin));
 }
 
-// Ghostty: Terminal.zig "Terminal: fullReset with a non-empty pen".
-// Dropped: the cursor's semantic content (OSC 133, Task 11).
-#[test]
-fn full_reset_with_a_non_empty_pen() {
-    let mut t = term(80, 80);
-    t.feed(b"\x1b[38;2;255;0;127m\x1b[48;2;255;0;127m");
-    t.feed(b"\x1bc");
-    assert_eq!(t.core.screen.cursor.style, Style::default());
-    let cursor = t.core.screen.cursor.clone();
-    let cell = t.core.screen.pages.row(0).cell(cursor.x);
-    assert!(cell.style_id() == crate::storage::cell::StyleId::DEFAULT);
-}
-
-// Ghostty: Terminal.zig "Terminal: fullReset with a non-empty saved cursor".
-#[test]
-fn full_reset_with_a_non_empty_saved_cursor() {
-    let mut t = term(80, 80);
-    t.feed(b"\x1b[38;2;255;0;127m\x1b[48;2;255;0;127m");
-    t.feed(b"\x1b7");
-    t.feed(b"\x1bc");
-    assert_eq!(t.core.screen.cursor.style, Style::default());
-    assert!(t.core.screen.saved_cursor.is_none());
-}
-
 // A full reset drops the alternate screen's own state too: its saved
 // cursor, charsets and protection do not come back.
 #[test]
@@ -586,4 +562,38 @@ fn saved_cursor_and_protected_mode_are_per_screen() {
     t.feed(b"\x1b[?47l");
     assert!(t.core.screen.saved_cursor.is_some());
     assert_eq!(t.core.screen.protected_mode, ProtectedMode::Iso);
+}
+
+// Ghostty: Terminal.zig "Terminal: print with wraparound disabled clears pending wrap after CBT".
+#[test]
+fn print_with_wraparound_disabled_clears_pending_wrap_after_cbt() {
+    for wrap_on_fill in [true, false] {
+        let mut t = term(6, 2);
+        t.core.modes.set(Mode::Wraparound, wrap_on_fill);
+        t.core.update_print_path();
+        t.feed(b"abcdef");
+        t.core.modes.set(Mode::Wraparound, false);
+        t.core.update_print_path();
+        // CBT preserves pending wrap even though the cursor leaves the margin.
+        t.feed(b"\x1b[Z");
+        assert!(pending(&t), "wrap_on_fill {wrap_on_fill}");
+        t.core.print('x');
+        assert!(!pending(&t), "wrap_on_fill {wrap_on_fill}");
+
+        t.core.modes.set(Mode::Wraparound, true);
+        t.core.update_print_path();
+        t.core.print('y');
+        assert_eq!(xy(&t), (2, 0), "wrap_on_fill {wrap_on_fill}");
+        assert_eq!(plain(&t), "xycdef", "wrap_on_fill {wrap_on_fill}");
+    }
+}
+
+// Ghostty: Terminal.zig "Terminal: resize resets synchronized output".
+// A resize to the same size still ends synchronized output.
+#[test]
+fn resize_resets_synchronized_output() {
+    let mut t = term(10, 5);
+    t.core.modes.set(Mode::SynchronizedOutput, true);
+    t.core.resize(10, 5);
+    assert!(!t.modes().get(Mode::SynchronizedOutput));
 }

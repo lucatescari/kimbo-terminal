@@ -36,7 +36,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal setScrollbackMaxLines
 - [ ] terminal/Terminal.zig: Terminal: linefeed on single row screen prunes cursor page
 - [ ] terminal/Terminal.zig: Terminal setScrollback only affects primary screen
-- [ ] terminal/Terminal.zig: Terminal: resize resets synchronized output
+- [x] terminal/Terminal.zig: Terminal: resize resets synchronized output
 - [later: Task 12] terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
 - [skip: Terminal::new clamps a zero dimension to one and cannot fail] terminal/Terminal.zig: Terminal: init rejects zero dimensions
 - [ ] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
@@ -123,14 +123,14 @@ names the assertions that were dropped and where they come back.
 - [later: Task 9] terminal/Terminal.zig: Terminal: print single shift is used up by a combining character
 - [ ] terminal/Terminal.zig: Terminal: VS16 moving a character to the next line keeps it unmapped
 - [x] terminal/Terminal.zig: Terminal: print invoke charset
-- [x] terminal/Terminal.zig: Terminal: print invoke charset single
+- [x] (partial: Ghostty single-shifts G1 which no byte sequence can express; G2 via SS2 used instead, rest in Task 17) terminal/Terminal.zig: Terminal: print invoke charset single
 - [ ] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
 - [x] terminal/Terminal.zig: Terminal: soft wrap
 - [ ] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
 - [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and one space
 - [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and no space
 - [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide grapheme and half space
-- [ ] terminal/Terminal.zig: Terminal: print with wraparound disabled clears pending wrap after CBT
+- [x] terminal/Terminal.zig: Terminal: print with wraparound disabled clears pending wrap after CBT
 - [x] terminal/Terminal.zig: Terminal: print right margin wrap
 - [x] terminal/Terminal.zig: Terminal: print right margin wrap dirty tracking
 - [x] terminal/Terminal.zig: Terminal: print right margin outside

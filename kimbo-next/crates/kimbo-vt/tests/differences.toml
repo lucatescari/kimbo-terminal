@@ -41,5 +41,5 @@ rows = 6
 kimbo = "the alternate screen keeps no scrollback: ED 22 clears it and nothing is kept"
 ghostty = "ED 22 on the alternate screen moves the screen into scrollback and keeps it (5 rows here)"
 diffs = ["scrollback rows: kimbo=0 ghostty=5"]
-reason = "Ghostty's alternate screen prunes scrollback a whole page at a time, so a page of history survives scrollClear (ED 22) on it. The alternate screen has no scrollback in kimbo-vt (Task 7: output on the alternate screen never reaches scrollback), and nothing can scroll back to those rows."
+reason = "Ghostty's extra rows come from page-granular pruning of a 0-byte scrollback budget on the alternate screen (Terminal.zig:5088, PageList.zig:7918), not from a policy. kimbo-vt gives the alternate screen no scrollback at all."
 status = "pending"

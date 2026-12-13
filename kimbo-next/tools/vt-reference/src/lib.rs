@@ -275,7 +275,12 @@ mod tests {
     #[test]
     fn differences_file_parses() {
         // The shipped file parses (it holds the recorded differences, if any).
-        let _ = differences();
+        let all = differences();
+        let mut names: Vec<_> = all.iter().map(|d| d.name.as_str()).collect();
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "differences.toml entry names are unique");
         let one: DifferencesFile = toml::from_str(
             r#"
             [[difference]]
