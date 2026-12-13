@@ -94,9 +94,10 @@ case "radius":
     guard let d = (0..<min(w, h)).first(where: { opaque($0, $0) }),
           let top = (0..<w).first(where: { opaque($0, 0) }),
           let left = (0..<h).first(where: { opaque(0, $0) }) else { print("none"); exit(2) }
-    let r = Double(d) / (1 - 1 / 2.0.squareRoot())
-    print(String(format: "scale=%.0fx diagonal_px=%d circular_equivalent_px=%.1f (%.1f pt) top_edge_px=%d left_edge_px=%d",
-                 scale, d, r, r / scale, top, left))
+    let k = 1 - 1 / 2.0.squareRoot()
+    func pt(_ i: Int) -> Double { Double(i) / k / scale }
+    print(String(format: "scale=%.0fx diagonal_px=%d circular_equivalent=%.1f pt (range %.1f to %.1f pt for diagonal %d to %d px) top_edge_px=%d left_edge_px=%d",
+                 scale, d, pt(d), pt(max(d - 1, 0)), pt(d + 1), max(d - 1, 0), d + 1, top, left))
 case "compose":
     // compose out.png scale in1.png [in2.png]: top-left 120 x 60 pt of each, drawn at 2x.
     let cw = 240, ch = 120, gap = 8
@@ -188,4 +189,4 @@ if [ -n "${CHROME_COMPARE_KEEP:-}" ]; then
   mkdir -p "$CHROME_COMPARE_KEEP"
   cp "$work"/*.png "$CHROME_COMPARE_KEEP"/
 fi
-echo "Tauri reference radius: 14 px."
+echo "Tauri reference radius: 14 px. The range is one pixel either way on the diagonal; do not treat a 1x measurement as decisive."

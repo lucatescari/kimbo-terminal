@@ -37,12 +37,14 @@ Gate run once before the commit, in `kimbo-next/`: `cargo fmt --check`, `cargo c
 | Source | Radius |
 |---|---|
 | Tauri Kimbo (reference) | 14 px |
-| kimbo-next on this macOS (Darwin 27.0.0), circular-equivalent from the diagonal | 17.1 pt |
-| kimbo-next, first fully opaque pixel along the top row and left column | 24 px |
+| kimbo-next on this macOS (Darwin 27.0.0), circular-equivalent from the diagonal | 17.1 pt, plausible range about 13.7 to 20.5 pt |
+| kimbo-next, first fully opaque pixel along the top row and left column | 24 px (not a radius, see below) |
 
-How it was measured: `scripts/compare-chrome.sh` captures the window with `screencapture -o -l <id>` (no shadow), finds the first fully opaque pixel along the diagonal from the top-left corner (index 5), and converts with R = d / (1 - 1/sqrt 2). The macOS corner is a continuous curve, not a circle, so the circular-equivalent figure sits below the point where the edge becomes straight (24 px). Either way the system corner is rounder than Tauri's 14 px.
+How it was measured: `scripts/compare-chrome.sh` captures the window with `screencapture -o -l <id>` (no shadow), finds the first fully opaque pixel along the diagonal from the top-left corner (index 5), and converts with R = d / (1 - 1/sqrt 2). At 1x, one pixel of error in that index moves the radius by about 3.4 pt (index 4 gives 13.7 pt, index 6 gives 20.5 pt), so the error is roughly plus or minus 3 pt. The script now prints this range next to the point estimate.
 
-Caveat: this run was on a 1x display (2560 x 1440), so the capture is 1x and each figure is accurate to about one pixel. On a Retina display the script measures at 2x and is finer. The owner should rerun it on the machine they judge on. Vibrancy's own corner radius of 14 has no visible effect on this titled window, because the window's corner mask is the larger one.
+What this does and does not show: the range includes Tauri's 14 px, so this capture cannot show that the system corner is rounder or less round than Tauri's. The 24 px figure is where the continuous curve becomes straight, which is not comparable to a circular 14 px radius. Do not treat the number as decisive. Rerun the script on a Retina display (2x halves the error) and judge the corner by eye in the side-by-side image.
+
+This run was on a 1x display (2560 x 1440). Vibrancy's own corner radius of 14 has no visible effect on this titled window, because the window's corner mask is the larger one.
 
 ## Side by side
 
@@ -65,7 +67,7 @@ Run `cd kimbo-next && cargo run`, then:
 - [ ] Hover on an inactive window: lights and glyphs behave sensibly (the unit tests do not prove this by eye).
 - [ ] Cmd-Tab away and back: no visible flash from the vibrancy view being re-applied.
 - [ ] Cmd-Shift-T cycles the built-in themes and the bar recolours without a restart.
-- [ ] Judge the corner radius against Tauri in the side-by-side image and in use.
+- [ ] Judge the corner radius against Tauri by eye in the side-by-side image and in use, ideally from a Retina rerun of the script.
 - [ ] CI question: the `next (macos)` job needs Metal and a GUI session (native fullscreen) on macos-15. This is unverified until the branch is pushed. If the runner cannot do it, the pixel and vibrancy tests need an opt-out or a self-hosted runner.
 
 ## Known gaps against the Tauri chrome
