@@ -26,11 +26,13 @@ Gate run once before the commit, in `kimbo-next/`: `cargo fmt --check`, `cargo c
 |---|---|---|
 | lib unit tests (geometry, colours, glyphs) | 13 | pass |
 | `tests/smoke.rs` | 1 | pass |
-| `tests/title_bar.rs` (hover, focus, drag, double-click, theme, resize) | 20 | pass |
-| `tests/pixels.rs` (real Metal pixels, fullscreen round trip, resize) | 5 | pass |
+| `tests/title_bar.rs` (hover, focus, drag, double-click, theme, resize, shortcuts, menus) | 25 | pass |
+| `tests/pixels.rs` (real Metal pixels incl. hover glyphs and theme recolour, fullscreen round trip, resize) | 7 | pass |
 | `tests/vibrancy.rs` (view order, refocus, opacity, appearance) | 4 | pass |
+| `tests/lifecycle.rs` (real app: quits on last window close and on Quit, stays up with a window left) | 3 | pass |
+| `tests/runner_args.rs` (argument parsing of the custom runners) | 7 | pass |
 
-43 tests, 0 failed. The pixel and vibrancy tests open real windows, and the fullscreen test takes a Space for about 5 seconds, so a plain `cargo test` is not silent.
+60 tests, 0 failed (after the final review fixes). The pixel and vibrancy tests open real windows, and the fullscreen test takes a Space for about 5 seconds, so a plain `cargo test` is not silent. The lifecycle tests start the app three times in child processes.
 
 ## Corner radius
 
