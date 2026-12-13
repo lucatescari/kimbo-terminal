@@ -1,0 +1,543 @@
+// Ported from Ghostty (MIT), src/terminal/PageList.zig at vt-1.0.2.
+
+//! The screen and its scrollback as a list of pages.
+//!
+//! Rows are numbered over scrollback plus the active area, 0 being the
+//! oldest kept row; the active area is the last `rows` rows. New rows are
+//! appended at the bottom and the scrollback limit is enforced in exact
+//! lines: rows beyond it are evicted from the top one at a time. (Ghostty
+//! prunes whole pages, so it keeps slightly more history than configured.)
+//! A page's memory is released once every row in it is evicted; the most
+//! recently emptied page is kept as a spare and reused for the next page.
+//!
+//! Every page except the last is full ([`ROWS_PER_PAGE`] rows) and the first
+//! page may start with evicted rows, so finding row `y` is arithmetic.
+
+use std::collections::VecDeque;
+
+use super::page::{Page, ROWS_PER_PAGE};
+use super::row::{RowId, RowMut, RowRef};
+
+pub struct PageList {
+    cols: u16,
+    rows: u16,
+    scrollback_lines: usize,
+    pages: VecDeque<Page>,
+    /// Evicted rows still physically at the front of `pages[0]`.
+    front: usize,
+    /// Rows kept: scrollback plus the active area.
+    total: usize,
+    next_id: u64,
+    /// An emptied page kept for reuse, already reset.
+    spare: Option<Page>,
+}
+
+impl PageList {
+    /// A blank screen of `cols` x `rows` (each at least 1) that keeps up to
+    /// `scrollback_lines` rows of history.
+    pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+        let mut list = PageList {
+            cols: cols.max(1),
+            rows: rows.max(1),
+            scrollback_lines,
+            pages: VecDeque::new(),
+            front: 0,
+            total: 0,
+            next_id: 0,
+            spare: None,
+        };
+        for _ in 0..list.rows {
+            list.push_row();
+        }
+        list
+    }
+
+    pub fn cols(&self) -> u16 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u16 {
+        self.rows
+    }
+
+    /// Rows kept: scrollback plus the active area.
+    pub fn total_rows(&self) -> usize {
+        self.total
+    }
+
+    /// Rows of scrollback currently kept.
+    pub fn scrollback_rows(&self) -> usize {
+        self.total.saturating_sub(self.rows as usize)
+    }
+
+    fn locate(&self, y: usize) -> (usize, usize) {
+        assert!(y < self.total, "row {y} out of range ({} rows)", self.total);
+        let abs = self.front + y;
+        (abs / ROWS_PER_PAGE, abs % ROWS_PER_PAGE)
+    }
+
+    /// Row `y` over scrollback plus active, 0 being the oldest kept row.
+    /// Panics if `y >= total_rows()`.
+    pub fn row(&self, y: usize) -> RowRef<'_> {
+        let (page, row) = self.locate(y);
+        self.pages[page].row(row)
+    }
+
+    /// Row `y` of the active area. Panics if `y >= rows()`.
+    pub fn active_row_mut(&mut self, y: u16) -> RowMut<'_> {
+        assert!(y < self.rows, "active row {y} out of range");
+        let (page, row) = self.locate(self.scrollback_rows() + y as usize);
+        self.pages[page].row_mut(row)
+    }
+
+    /// Moves the top `n` active rows into scrollback, adding `n` blank rows
+    /// at the bottom and evicting the oldest rows beyond the limit.
+    pub fn scroll_up(&mut self, n: u16) {
+        for _ in 0..n {
+            self.push_row();
+        }
+    }
+
+    /// Changes the scrollback limit. Lowering it evicts immediately.
+    pub fn set_scrollback_lines(&mut self, lines: usize) {
+        self.scrollback_lines = lines;
+        self.enforce_limit();
+    }
+
+    /// Where the row with `id` is now (same numbering as [`Self::row`]), or
+    /// `None` once it has been evicted.
+    pub fn find_row(&self, id: RowId) -> Option<usize> {
+        if self.total == 0 {
+            return None;
+        }
+        // Rows are created in id order and appended at the bottom, so ids
+        // normally run contiguously from the oldest row.
+        let oldest = self.row(0).id().0;
+        if let Some(y) = id.0.checked_sub(oldest) {
+            let y = y as usize;
+            if y < self.total && self.row(y).id() == id {
+                return Some(y);
+            }
+        }
+        // Edits that replace rows in the middle can break the run; fall back
+        // to a scan.
+        (0..self.total).find(|&y| self.row(y).id() == id)
+    }
+
+    /// Bytes allocated by the list: page vector capacities, intern tables,
+    /// the spare page and the page deque itself.
+    pub fn memory_bytes(&self) -> usize {
+        std::mem::size_of::<PageList>()
+            + self.pages.capacity() * std::mem::size_of::<Page>()
+            + self.pages.iter().map(Page::memory_bytes).sum::<usize>()
+            + self.spare.as_ref().map_or(0, Page::memory_bytes)
+    }
+
+    fn push_row(&mut self) {
+        let id = RowId(self.next_id);
+        self.next_id += 1;
+        if self.pages.back().is_none_or(Page::is_full) {
+            let page = match self.spare.take() {
+                Some(page) if page.cols() == self.cols => page,
+                _ => Page::new(self.cols),
+            };
+            self.pages.push_back(page);
+        }
+        let pushed = self.pages.back_mut().expect("a page").push_row(id);
+        debug_assert!(pushed);
+        self.total += 1;
+        self.enforce_limit();
+    }
+
+    fn enforce_limit(&mut self) {
+        let excess = self.scrollback_rows().saturating_sub(self.scrollback_lines);
+        for _ in 0..excess {
+            self.evict_oldest();
+        }
+    }
+
+    fn evict_oldest(&mut self) {
+        self.front += 1;
+        self.total -= 1;
+        // The active area is never evicted, so an emptied first page is
+        // never the last page.
+        if self.front == self.pages[0].row_count() {
+            let mut page = self.pages.pop_front().expect("first page");
+            self.front = 0;
+            page.reset();
+            self.spare = Some(page);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::cell::{CellContent, Color, Style, Wide};
+    use crate::storage::page::{Hyperlink, ROWS_PER_PAGE};
+    use crate::storage::row::PromptKind;
+
+    fn rgb(i: u32) -> Style {
+        Style {
+            fg: Color::Rgb((i >> 16) as u8, (i >> 8) as u8, i as u8),
+            ..Style::default()
+        }
+    }
+
+    fn link(i: usize) -> Hyperlink {
+        Hyperlink {
+            id: Some(format!("id-{i}")),
+            uri: format!("https://example.com/{i}"),
+        }
+    }
+
+    fn ids(list: &PageList) -> Vec<u64> {
+        (0..list.total_rows()).map(|y| list.row(y).id().0).collect()
+    }
+
+    #[test]
+    fn scrollback_limit_evicts_oldest() {
+        let rows = 5;
+        let mut list = PageList::new(10, rows, 10);
+        // The rows that scroll into scrollback are the oldest rows, in order:
+        // first the initial screen, then each row added at the bottom.
+        let mut pushed: Vec<RowId> = (0..rows).map(|y| list.row(y as usize).id()).collect();
+        for _ in 0..25 {
+            list.scroll_up(1);
+            pushed.push(list.row(list.total_rows() - 1).id());
+        }
+        assert_eq!(list.total_rows(), rows as usize + 10);
+        // 25 rows went into scrollback, the 15 oldest were evicted, so the
+        // oldest kept row is pushed[15] (the 16th, counting from one).
+        assert_eq!(list.row(0).id(), pushed[15]);
+        // The active area is the 5 newest rows.
+        assert_eq!(
+            list.row(list.total_rows() - 1).id(),
+            *pushed.last().unwrap()
+        );
+    }
+
+    #[test]
+    fn row_ids_are_never_reused() {
+        let mut list = PageList::new(4, 3, 7);
+        let mut seen = ids(&list);
+        let mut last = *seen.last().unwrap();
+        for _ in 0..(3 * ROWS_PER_PAGE + 5) {
+            list.scroll_up(1);
+            let now = ids(&list);
+            assert!(now.windows(2).all(|w| w[0] < w[1]), "ids increase: {now:?}");
+            let newest = *now.last().unwrap();
+            assert!(newest > last, "new row got a fresh id");
+            last = newest;
+            seen.push(newest);
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(
+            seen.len(),
+            3 + 3 * ROWS_PER_PAGE + 5,
+            "no id handed out twice"
+        );
+    }
+
+    #[test]
+    fn find_row_maps_ids_and_reports_evicted() {
+        let mut list = PageList::new(4, 3, 5);
+        let first = list.row(0).id();
+        list.scroll_up(2);
+        let mid = list.row(4).id();
+        assert_eq!(list.find_row(first), Some(0));
+        assert_eq!(list.find_row(mid), Some(4));
+        list.scroll_up(4);
+        // 6 rows of scrollback against a limit of 5: the oldest is gone.
+        assert_eq!(list.find_row(first), None, "evicted");
+        assert_eq!(list.find_row(mid), Some(3));
+        assert_eq!(list.find_row(RowId(u64::MAX)), None, "never issued");
+    }
+
+    #[test]
+    fn written_rows_keep_their_content_in_scrollback() {
+        let mut list = PageList::new(8, 2, 100);
+        for i in 0..(2 * ROWS_PER_PAGE as u32) {
+            let c = char::from_u32(0x100 + i).unwrap();
+            let mut row = list.active_row_mut(1);
+            row.set_char(0, c, Wide::Narrow, &rgb(i));
+            row.set_soft_wrapped(i.is_multiple_of(2));
+            list.scroll_up(1);
+        }
+        // Scrollback holds the newest 100 rows; each written row sits one row
+        // above the row written after it.
+        let total = list.total_rows();
+        assert_eq!(total, 102);
+        for back in 0..99u32 {
+            let i = 2 * ROWS_PER_PAGE as u32 - 1 - back;
+            let row = list.row(total - 2 - back as usize);
+            let cell = row.cell(0);
+            assert_eq!(
+                cell.content(),
+                CellContent::Char(char::from_u32(0x100 + i).unwrap())
+            );
+            assert_eq!(*row.style(cell.style_id()), rgb(i));
+            assert_eq!(row.soft_wrapped(), i.is_multiple_of(2));
+        }
+    }
+
+    #[test]
+    fn style_interning_shares_entries() {
+        // 1000 cells with the same style in one page.
+        let mut list = PageList::new(200, 5, 0);
+        let style = rgb(0x123456);
+        for y in 0..5 {
+            let mut row = list.active_row_mut(y);
+            for x in 0..200 {
+                row.set_char(x, 'x', Wide::Narrow, &style);
+            }
+        }
+        let row = list.row(0);
+        assert_eq!(row.interned().styles, 1);
+        assert_eq!(row.style_ref_count(row.cell(0).style_id()), 1000);
+        // Overwriting cells drops their references.
+        for y in 0..5 {
+            list.active_row_mut(y).erase(0..200, &Style::default());
+        }
+        assert_eq!(list.row(0).interned().styles, 0);
+    }
+
+    #[test]
+    fn hyperlinks_and_graphemes_are_per_cell() {
+        let mut list = PageList::new(10, 2, 0);
+        let mut row = list.active_row_mut(0);
+        row.set_char(0, 'a', Wide::Narrow, &Style::default());
+        row.set_hyperlink(0, Some(&link(1)));
+        row.set_grapheme(1, &['e', '\u{301}'], Wide::Narrow, &Style::default());
+        row.set_hyperlink(1, Some(&link(1)));
+        row.set_protected(2, true);
+        let row = list.row(0);
+        assert_eq!(row.hyperlink(0), Some(&link(1)));
+        assert_eq!(row.hyperlink(1), Some(&link(1)));
+        assert_eq!(row.hyperlink(2), None);
+        assert!(row.cell(2).protected());
+        assert_eq!(row.interned().hyperlinks, 1);
+        let CellContent::Grapheme(g) = row.cell(1).content() else {
+            panic!("expected a grapheme");
+        };
+        assert_eq!(row.grapheme(g), &['e', '\u{301}']);
+        // Another row of the same page and the other screen row are untouched.
+        assert_eq!(list.row(1).hyperlink(0), None);
+
+        // Overwriting a cell drops its hyperlink and grapheme.
+        let mut row = list.active_row_mut(0);
+        row.set_char(0, 'b', Wide::Narrow, &Style::default());
+        row.set_char(1, 'c', Wide::Narrow, &Style::default());
+        let row = list.row(0);
+        assert_eq!(row.hyperlink(0), None);
+        assert!(!row.cell(0).has_hyperlink());
+        assert_eq!(row.interned().hyperlinks, 0);
+        assert_eq!(row.interned().graphemes, 0);
+    }
+
+    #[test]
+    fn writes_mark_rows_dirty() {
+        let mut list = PageList::new(4, 2, 0);
+        list.active_row_mut(0).clear_dirty();
+        list.active_row_mut(1).clear_dirty();
+        list.active_row_mut(1)
+            .set_char(0, 'x', Wide::Narrow, &Style::default());
+        assert!(!list.row(0).meta().dirty);
+        assert!(list.row(1).meta().dirty);
+        list.active_row_mut(0).set_prompt(PromptKind::Prompt);
+        assert_eq!(list.row(0).meta().prompt, PromptKind::Prompt);
+    }
+
+    /// Fill `lines` rows, each with a unique RGB style and a unique hyperlink
+    /// on every other cell, then return `memory_bytes()`.
+    fn memory_after_unique_rows(lines: usize) -> usize {
+        let mut list = PageList::new(80, 24, 1_000);
+        for i in 0..lines {
+            let style = rgb(i as u32);
+            let link = link(i);
+            let mut row = list.active_row_mut(23);
+            for x in (0..80).step_by(2) {
+                row.set_char(x, 'x', Wide::Narrow, &style);
+                row.set_hyperlink(x, Some(&link));
+            }
+            list.scroll_up(1);
+        }
+        assert_eq!(list.total_rows(), 24 + lines.min(1_000));
+        list.memory_bytes()
+    }
+
+    #[test]
+    fn evicted_pages_free_interned_entries() {
+        let small = memory_after_unique_rows(1_000);
+        let large = memory_after_unique_rows(100_000);
+        assert!(
+            large <= 2 * small,
+            "memory {large} bytes after 100k rows vs {small} after 1k"
+        );
+    }
+
+    #[test]
+    fn two_page_lists_share_nothing() {
+        let mut a = PageList::new(10, 3, 10);
+        let mut b = PageList::new(10, 3, 10);
+        let style = rgb(7);
+        b.active_row_mut(0).set_char(0, 'b', Wide::Narrow, &style);
+        let b_before: Vec<_> = (0..b.total_rows())
+            .map(|y| b.row(y).cells().to_vec())
+            .collect();
+        let b_interned = b.row(0).interned();
+        let b_ids = ids(&b);
+
+        // Same style, same cell, plus scrolling and eviction in `a`.
+        a.active_row_mut(0).set_char(0, 'a', Wide::Narrow, &style);
+        a.active_row_mut(1).set_char(0, 'a', Wide::Narrow, &rgb(8));
+        a.active_row_mut(1).set_hyperlink(0, Some(&link(0)));
+        a.scroll_up(40);
+        a.active_row_mut(0).erase(0..10, &rgb(9));
+
+        let b_after: Vec<_> = (0..b.total_rows())
+            .map(|y| b.row(y).cells().to_vec())
+            .collect();
+        assert_eq!(b_before, b_after);
+        assert_eq!(b.row(0).interned(), b_interned);
+        assert_eq!(*b.row(0).style(b.row(0).cell(0).style_id()), style);
+        assert_eq!(ids(&b), b_ids);
+        // Row ids are per list: both lists started from the same counter.
+        assert_eq!(a.find_row(b.row(0).id()), None, "evicted in a");
+        assert_eq!(b.find_row(b.row(0).id()), Some(0));
+    }
+
+    #[test]
+    fn memory_for_10k_lines_80_cols() {
+        let mut list = PageList::new(80, 24, 10_000);
+        let text: Vec<char> = "the quick brown fox jumps over the lazy dog 0123456789 "
+            .chars()
+            .cycle()
+            .take(80)
+            .collect();
+        let budget = |list: &PageList| {
+            let cells = list.total_rows() * 80;
+            // 8 bytes per cell plus 15 % overhead.
+            cells * 8 * 115 / 100
+        };
+        // Fill exactly 10_000 scrollback lines, then keep going so eviction
+        // and page recycling run in steady state.
+        for i in 0..20_000 {
+            let mut row = list.active_row_mut(23);
+            for (x, &c) in text.iter().enumerate() {
+                row.set_char(x as u16, c, Wide::Narrow, &Style::default());
+            }
+            list.scroll_up(1);
+            if i == 9_999 || i == 19_999 {
+                assert_eq!(list.total_rows(), 10_024);
+                let used = list.memory_bytes();
+                println!(
+                    "memory_for_10k_lines_80_cols: {used} bytes for {} cells ({:.3} bytes per cell)",
+                    list.total_rows() * 80,
+                    used as f64 / (list.total_rows() * 80) as f64
+                );
+                assert!(used <= budget(&list), "{used} > {}", budget(&list));
+            }
+        }
+    }
+
+    // Ghostty: PageList.zig "PageList".
+    #[test]
+    fn page_list() {
+        let list = PageList::new(80, 24, 10_000);
+        assert_eq!(list.cols(), 80);
+        assert_eq!(list.rows(), 24);
+        assert_eq!(list.total_rows(), 24);
+    }
+
+    // Ghostty: PageList.zig "PageList init rows across two pages".
+    #[test]
+    fn page_list_init_rows_across_two_pages() {
+        let rows = (ROWS_PER_PAGE + ROWS_PER_PAGE / 2) as u16;
+        let list = PageList::new(50, rows, 10_000);
+        assert_eq!(list.total_rows(), rows as usize);
+        let ids = ids(&list);
+        assert_eq!(ids, (0..rows as u64).collect::<Vec<_>>());
+    }
+
+    // Ghostty: PageList.zig "PageList active after grow".
+    #[test]
+    fn page_list_active_after_grow() {
+        let mut list = PageList::new(80, 24, 10_000);
+        let top = list.row(0).id();
+        list.scroll_up(10);
+        assert_eq!(list.total_rows(), 34);
+        // The screen top is still the first row; the active area starts 10
+        // rows below it.
+        assert_eq!(list.row(0).id(), top);
+        assert_eq!(list.active_row_mut(0).id(), list.row(10).id());
+    }
+
+    // Ghostty: PageList.zig "PageList grow fit in capacity".
+    #[test]
+    fn page_list_grow_fit_in_capacity() {
+        let mut list = PageList::new(80, 24, 10_000);
+        let second = list.row(1).id();
+        list.scroll_up(1);
+        assert_eq!(list.active_row_mut(0).id(), second);
+    }
+
+    // Ghostty: PageList.zig "PageList grow allocate".
+    #[test]
+    fn page_list_grow_allocate() {
+        let mut list = PageList::new(80, 24, 10_000);
+        let one_page = list.memory_bytes();
+        list.scroll_up((ROWS_PER_PAGE - 24) as u16);
+        assert_eq!(list.memory_bytes(), one_page, "fits in the first page");
+        list.scroll_up(1);
+        assert!(
+            list.memory_bytes() > one_page,
+            "a second page was allocated"
+        );
+        let bottom = list.active_row_mut(23).id();
+        assert_eq!(list.find_row(bottom), Some(ROWS_PER_PAGE));
+        assert_eq!(list.row(ROWS_PER_PAGE).id(), bottom);
+    }
+
+    // Ghostty: PageList.zig "PageList Cell screenPoint supports long scrollback".
+    #[test]
+    fn page_list_cell_screen_point_supports_long_scrollback() {
+        let mut list = PageList::new(1, 1, 100_000);
+        list.scroll_up(u16::MAX);
+        list.scroll_up(10_000);
+        let y = list.total_rows() - 1;
+        assert!(y > u16::MAX as usize);
+        let id = list.row(y).id();
+        assert_eq!(id, RowId(y as u64));
+        assert_eq!(list.find_row(id), Some(y));
+    }
+
+    // Ghostty: PageList.zig "PageList set max lines prunes immediately and
+    // can be raised". kimbo-vt evicts exact lines where Ghostty prunes whole
+    // pages, so the counts below are exact.
+    #[test]
+    fn page_list_set_max_lines_prunes_immediately_and_can_be_raised() {
+        let mut list = PageList::new(80, 1, usize::MAX);
+        list.scroll_up((4 * ROWS_PER_PAGE) as u16);
+        assert_eq!(list.total_rows(), 4 * ROWS_PER_PAGE + 1);
+        let lowered = ROWS_PER_PAGE + ROWS_PER_PAGE / 2;
+        let kept_oldest = list.row(list.total_rows() - 1 - lowered).id();
+        let before = list.memory_bytes();
+
+        list.set_scrollback_lines(lowered);
+        assert_eq!(list.total_rows() - 1, lowered);
+        assert_eq!(list.row(0).id(), kept_oldest);
+        assert!(list.memory_bytes() < before, "pruned pages are freed");
+
+        let rows_before = list.total_rows();
+        list.set_scrollback_lines(4 * ROWS_PER_PAGE);
+        assert_eq!(list.total_rows(), rows_before, "raising keeps the rows");
+        list.scroll_up((2 * ROWS_PER_PAGE) as u16);
+        assert_eq!(list.total_rows() - 1, 3 * ROWS_PER_PAGE + ROWS_PER_PAGE / 2);
+
+        list.set_scrollback_lines(usize::MAX);
+        list.scroll_up((3 * ROWS_PER_PAGE) as u16);
+        assert!(list.total_rows() - 1 > 4 * ROWS_PER_PAGE);
+    }
+}

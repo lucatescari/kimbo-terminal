@@ -5,3 +5,7 @@ edition = "2021"
 license = "MIT"
 publish = false
 description = "Kimbo's own terminal engine: VT parser, screen model and scrollback"
+
+[dependencies]
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }

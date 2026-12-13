@@ -773,390 +773,390 @@ hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 - [ ] terminal/Screen.zig: Screen: selectLine does not join lines across a recycled row
 - [ ] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page style id
 - [ ] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page hyperlink id
-- [ ] terminal/PageList.zig: PageList Builder transfers mixed-width pages
-- [ ] terminal/PageList.zig: PageList Builder validates the finished list
-- [ ] terminal/PageList.zig: PageList Builder finish is transactional on allocation failure
-- [ ] terminal/PageList.zig: PageList PageAllocation finalizes pages and preserves live state
-- [ ] terminal/PageList.zig: PageList PageAllocation compresses prepended pages unless visible
-- [ ] terminal/PageList.zig: PageList PageAllocation stays detached until finalize
-- [ ] terminal/PageList.zig: PageList PageAllocation rejects limits before modifying the destination
-- [ ] terminal/PageList.zig: PageList PageAllocation allocation failure leaves list unchanged
-- [ ] terminal/PageList.zig: PageList Pin row movement clamps across mixed-width pages
-- [ ] terminal/PageList.zig: PageList Pin wrapping crosses mixed-width pages
-- [ ] terminal/PageList.zig: PageList Pin rejects columns beyond mixed-width page bounds
-- [ ] terminal/PageList.zig: PageList Pin rightWrap exact row multiple
-- [ ] terminal/PageList.zig: PageList Pin leftWrap exact row multiple
-- [ ] terminal/PageList.zig: PageList Pin rightWrap maximum distance
-- [ ] terminal/PageList.zig: PageList Pin leftWrap maximum distance
-- [ ] terminal/PageList.zig: PageList incremental compression skips visible history
-- [ ] terminal/PageList.zig: PageList owns incremental compression state
-- [ ] terminal/PageList.zig: PageList replacements preserve compression continuation and mark activity
-- [ ] terminal/PageList.zig: PageList incremental compression bounds inspected pages
-- [ ] terminal/PageList.zig: PageList incremental compression advances after failure
-- [ ] terminal/PageList.zig: PageList incremental compression advances after allocation failure
-- [ ] terminal/PageList.zig: PageList incremental compression advances after decommit failure
-- [ ] terminal/PageList.zig: PageList incremental compression restarts after replacement
-- [ ] terminal/PageList.zig: PageList incremental compression restarts after reset
-- [ ] terminal/PageList.zig: PageList incremental compression restarts after active boundary resize
-- [ ] terminal/PageList.zig: PageList incremental compression restarts after prune reuse
-- [ ] terminal/PageList.zig: PageList bounded pruning after partial erase preserves live serials
-- [ ] terminal/PageList.zig: PageList partial erase restarts compression before continuation
-- [ ] terminal/PageList.zig: PageList bounded pruning after split invalidation preserves live serials
-- [ ] terminal/PageList.zig: PageList repeated bounded pruning after split preserves live serials
-- [ ] terminal/PageList.zig: PageList bounded pruning after front replacement preserves live serials
-- [ ] terminal/PageList.zig: PageList bounded pruning after middle replacement preserves live serials
-- [ ] terminal/PageList.zig: PageList incremental compression restarts after earlier replacement
-- [ ] terminal/PageList.zig: PageList incremental compression keeps progress after tail growth
-- [ ] terminal/PageList.zig: PageList memory usage
-- [ ] terminal/PageList.zig: PageList memory stats do not restore compressed pages
-- [ ] terminal/PageList.zig: PageList preserved page keeps compressed storage
-- [ ] terminal/PageList.zig: PageList memory stats include unused pool backing
-- [ ] terminal/PageList.zig: PageList does not compress the mixed history and active page
-- [ ] terminal/PageList.zig: PageList compresses only complete cold history pages
-- [ ] terminal/PageList.zig: PageList lazily restores compressed history made active by resize
-- [ ] terminal/PageList.zig: PageList full and incremental compression skip a spanning viewport
-- [ ] terminal/PageList.zig: PageList cold compression continues after an incompressible page
-- [ ] terminal/PageList.zig: PageList compression restores through page access
-- [ ] terminal/PageList.zig: PageList compression uses temporary scratch for oversized pages
-- [ ] terminal/PageList.zig: PageList compression leaves incompressible pages resident
-- [ ] terminal/PageList.zig: PageList reset discards malformed compressed data
-- [ ] terminal/PageList.zig: PageList deinit discards malformed compressed data
-- [ ] terminal/PageList.zig: PageList prune reuses malformed compressed page memory
-- [ ] terminal/PageList.zig: PageList
-- [ ] terminal/PageList.zig: PageList init error
-- [ ] terminal/PageList.zig: PageList init rows across two pages
-- [ ] terminal/PageList.zig: PageList init more than max cols
-- [ ] terminal/PageList.zig: PageList pointFromPin active no history
-- [ ] terminal/PageList.zig: PageList pointFromPin active with history
-- [ ] terminal/PageList.zig: PageList pointFromPin active from prior page
-- [ ] terminal/PageList.zig: PageList pointFromPin traverse pages
-- [ ] terminal/PageList.zig: PageList pointFromPin rejects overflowing screen coordinate
-- [ ] terminal/PageList.zig: PageList active after grow
-- [ ] terminal/PageList.zig: PageList grow allows exceeding max size for active area
-- [ ] terminal/PageList.zig: PageList grow prune required with a single page
-- [ ] terminal/PageList.zig: PageList scrollbar with max_size 0 after grow
-- [ ] terminal/PageList.zig: PageList scroll with max_size 0 no history
-- [ ] terminal/PageList.zig: PageList scroll top
-- [ ] terminal/PageList.zig: PageList scroll delta row back
-- [ ] terminal/PageList.zig: PageList scroll delta row back overflow
-- [ ] terminal/PageList.zig: PageList scroll minimum row delta
-- [ ] terminal/PageList.zig: PageList scroll delta row forward
-- [ ] terminal/PageList.zig: PageList scroll delta row forward into active
-- [ ] terminal/PageList.zig: PageList scroll delta row back without space preserves active
-- [ ] terminal/PageList.zig: PageList scroll to pin
-- [ ] terminal/PageList.zig: PageList scroll to pin in active
-- [ ] terminal/PageList.zig: PageList scroll to pin at top
-- [ ] terminal/PageList.zig: PageList scroll to row 0
-- [ ] terminal/PageList.zig: PageList scroll to row in scrollback
-- [ ] terminal/PageList.zig: PageList scroll to row in middle
-- [ ] terminal/PageList.zig: PageList scroll to row at active boundary
-- [ ] terminal/PageList.zig: PageList scroll to row beyond active
-- [ ] terminal/PageList.zig: PageList scroll to row without scrollback
-- [ ] terminal/PageList.zig: PageList scroll to row then delta
-- [ ] terminal/PageList.zig: PageList scroll to row with cache fast path down
-- [ ] terminal/PageList.zig: PageList scroll to row with cache fast path up
-- [ ] terminal/PageList.zig: PageList scroll clear
-- [ ] terminal/PageList.zig: PageList: jump zero prompts
-- [ ] terminal/PageList.zig: PageList: jump minimum prompt delta
-- [ ] terminal/PageList.zig: Screen: jump back one prompt
-- [ ] terminal/PageList.zig: Screen: jump forward prompt skips multiline continuation
-- [ ] terminal/PageList.zig: PageList grow fit in capacity
-- [ ] terminal/PageList.zig: PageList grow allocate
-- [ ] terminal/PageList.zig: PageList Cell screenPoint supports long scrollback
-- [ ] terminal/PageList.zig: PageList set max bytes prunes immediately and can be raised
-- [ ] terminal/PageList.zig: PageList set max bytes zero preserves active boundary
-- [ ] terminal/PageList.zig: PageList set max lines prunes immediately and can be raised
-- [ ] terminal/PageList.zig: PageList set max limits remain independent
-- [ ] terminal/PageList.zig: PageList max lines uses one-page minimum
-- [ ] terminal/PageList.zig: PageList max lines does not round larger limits
-- [ ] terminal/PageList.zig: PageList max lines and max size enforce the smaller limit
-- [ ] terminal/PageList.zig: PageList max lines applies to resize and clone
-- [ ] terminal/PageList.zig: PageList grow prune scrollback
-- [ ] terminal/PageList.zig: PageList grow prune scrollback with viewport pin not in pruned page
-- [ ] terminal/PageList.zig: PageList eraseRows invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList eraseRow invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList eraseRowBounded invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList row erasure renews affected page generations
-- [ ] terminal/PageList.zig: PageList trailing row truncation renews page generation
-- [ ] terminal/PageList.zig: PageList eraseRowBounded multi-page invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList eraseRowBounded full page shift invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList eraseRowBounded exhausts pages invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList increaseCapacity to increase styles
-- [ ] terminal/PageList.zig: PageList increaseCapacity styles projects capacity from page density
-- [ ] terminal/PageList.zig: PageList increaseCapacity to increase graphemes
-- [ ] terminal/PageList.zig: PageList increaseCapacity graphemes projects capacity from page density
-- [ ] terminal/PageList.zig: PageList increaseCapacity to increase hyperlinks
-- [ ] terminal/PageList.zig: PageList increaseCapacity to increase string_bytes
-- [ ] terminal/PageList.zig: PageList increaseCapacity hyperlinks grows once for one link per row
-- [ ] terminal/PageList.zig: PageList increaseCapacity hyperlink map grows hyperlink_cells only
-- [ ] terminal/PageList.zig: PageList utilizationCapacity carries a minimum hyperlink set
-- [ ] terminal/PageList.zig: PageList grow carries one link per row onto pooled pages
-- [ ] terminal/PageList.zig: PageList increaseCapacity tracked pins
-- [ ] terminal/PageList.zig: PageList increaseCapacity returns OutOfSpace at max capacity
-- [ ] terminal/PageList.zig: PageList increaseCapacity after col shrink
-- [ ] terminal/PageList.zig: PageList increaseCapacity multi-page
-- [ ] terminal/PageList.zig: PageList increaseCapacity preserves dirty flag
-- [ ] terminal/PageList.zig: PageList pageIterator single page
-- [ ] terminal/PageList.zig: PageList pageIterator two pages
-- [ ] terminal/PageList.zig: PageList pageIterator history two pages
-- [ ] terminal/PageList.zig: PageList pageIterator reverse single page
-- [ ] terminal/PageList.zig: PageList pageIterator reverse two pages
-- [ ] terminal/PageList.zig: PageList pageIterator reverse history two pages
-- [ ] terminal/PageList.zig: PageList PageIterator reverse count includes row zero
-- [ ] terminal/PageList.zig: PageList PageIterator count crosses page boundaries
-- [ ] terminal/PageList.zig: PageList cellIterator
-- [ ] terminal/PageList.zig: PageList cellIterator reverse
-- [ ] terminal/PageList.zig: PageList promptIterator left_up
-- [ ] terminal/PageList.zig: PageList promptIterator right_down
-- [ ] terminal/PageList.zig: PageList promptIterator right_down continuation at start
-- [ ] terminal/PageList.zig: PageList promptIterator right_down with prompt before continuation
-- [ ] terminal/PageList.zig: PageList promptIterator right_down limit inclusive
-- [ ] terminal/PageList.zig: PageList promptIterator left_up limit inclusive
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent prompt
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent prompt with output
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent prompt multiline
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent prompt only
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent prompt to end of screen
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input basic
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input with output
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input multiline with continuation
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input no input returns null
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input to end of screen
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent input prompt only returns null
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output basic
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output multiline
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output stops at next prompt
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output to end of screen
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output no output returns null
-- [ ] terminal/PageList.zig: PageList highlightSemanticContent output skips empty cells
-- [ ] terminal/PageList.zig: PageList erase
-- [ ] terminal/PageList.zig: PageList erase reaccounts page size
-- [ ] terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
-- [ ] terminal/PageList.zig: PageList eraseHistory marks pins in erased rows as garbage
-- [ ] terminal/PageList.zig: PageList erase row with tracked pin shifts
-- [ ] terminal/PageList.zig: PageList erase row with tracked pin is erased
-- [ ] terminal/PageList.zig: PageList erase resets viewport to active if moves within active
-- [ ] terminal/PageList.zig: PageList erase resets viewport if inside erased page but not active
-- [ ] terminal/PageList.zig: PageList erase resets viewport to active if top is inside active
-- [ ] terminal/PageList.zig: PageList erase active regrows automatically
-- [ ] terminal/PageList.zig: PageList erase a one-row active
-- [ ] terminal/PageList.zig: PageList eraseRowBounded less than full row
-- [ ] terminal/PageList.zig: PageList eraseRowBounded with pin at top
-- [ ] terminal/PageList.zig: PageList eraseRowBounded full rows single page
-- [ ] terminal/PageList.zig: PageList eraseRowBounded full rows two pages
-- [ ] terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
-- [ ] terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
-- [ ] terminal/PageList.zig: PageList clone
-- [ ] terminal/PageList.zig: PageList clone partial trimmed right
-- [ ] terminal/PageList.zig: PageList clone partial trimmed left
-- [ ] terminal/PageList.zig: PageList clone partial trimmed left reclaims styles
-- [ ] terminal/PageList.zig: PageList clone partial trimmed both
-- [ ] terminal/PageList.zig: PageList clone less than active
-- [ ] terminal/PageList.zig: PageList clone less than active on a narrower page
-- [ ] terminal/PageList.zig: PageList clone remap tracked pin
-- [ ] terminal/PageList.zig: PageList clone remap tracked pin not in cloned area
-- [ ] terminal/PageList.zig: PageList clone full dirty
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows with history
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows
-- [ ] terminal/PageList.zig: PageList resize (no reflow) one rows
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows cursor on bottom
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows cursor in scrollback
-- [ ] terminal/PageList.zig: PageList scrollClear skips blank rows and stops at a spacer
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines cursor in blank line
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines erases pages
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows extends blank lines
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows contains viewport
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less cols
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less cols pin in trimmed cols
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less cols clears graphemes
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols with spacer head
-- [ ] terminal/PageList.zig: PageList resize (no reflow) grow cols fast path with spacer head
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols forces less rows per page
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less cols then more cols
-- [ ] terminal/PageList.zig: PageList resize (no reflow) less rows and cols
-- [ ] terminal/PageList.zig: PageList resize less rows and cols cursor at bottom
-- [ ] terminal/PageList.zig: PageList resize less rows and cols cursor near top pushed to scrollback
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows and less cols
-- [ ] terminal/PageList.zig: PageList resize more rows and cols doesn't fit in single std page
-- [ ] terminal/PageList.zig: PageList resize (no reflow) empty screen
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols forces smaller cap
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more rows adds blank rows if cursor at bottom
-- [ ] terminal/PageList.zig: PageList resize reflow from max cols to narrow
-- [ ] terminal/PageList.zig: PageList resize reflow more cols no wrapped rows
-- [ ] terminal/PageList.zig: PageList resize reflow more cols wrapped rows
-- [ ] terminal/PageList.zig: PageList resize reflow invalidates viewport offset cache
-- [ ] terminal/PageList.zig: PageList resize reflow more cols creates multiple pages
-- [ ] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary
-- [ ] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary cursor in second page
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wrap across page boundary cursor in second page
-- [ ] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row
-- [ ] terminal/PageList.zig: PageList resize reflow more cols cursor in not wrapped row
-- [ ] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row that isn't unwrapped
-- [ ] terminal/PageList.zig: PageList resize reflow more cols no reflow preserves semantic prompt
-- [ ] terminal/PageList.zig: PageList resize reflow exceeds hyperlink memory forcing capacity increase
-- [ ] terminal/PageList.zig: PageList resize reflow hyperlink dupe string alloc chunk rounding
-- [ ] terminal/PageList.zig: PageList resize reflow exceeds grapheme memory forcing capacity increase
-- [ ] terminal/PageList.zig: PageList resize reflow exceeds style memory forcing capacity increase
-- [ ] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head
-- [ ] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head across two rows
-- [ ] terminal/PageList.zig: PageList resize reflow more cols unwrap still requires wide spacer head
-- [ ] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
-- [ ] terminal/PageList.zig: PageList resize reflow semantic prompt marks
-- [ ] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt on first line
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wrap preserves semantic prompt
-- [ ] terminal/PageList.zig: PageList resize reflow less cols no wrapped rows
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wrapped rows
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wrapped rows with graphemes
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped row
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wraps spacer head
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor goes to scrollback
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor in unchanged row
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor in blank cell
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor in final blank cell
-- [ ] terminal/PageList.zig: PageList resize reflow pin in blank cells after line break
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped blank cell
-- [ ] terminal/PageList.zig: PageList resize reflow less cols blank lines
-- [ ] terminal/PageList.zig: PageList resize reflow less cols blank lines between
-- [ ] terminal/PageList.zig: PageList resize reflow less cols blank lines between no scrollback
-- [ ] terminal/PageList.zig: PageList resize reflow less cols cursor not on last line preserves location
-- [ ] terminal/PageList.zig: PageList resize reflow less cols no scrollback pull blank active
-- [ ] terminal/PageList.zig: PageList resize reflow less cols copy style
-- [ ] terminal/PageList.zig: PageList resize reflow less cols to eliminate a wide char
-- [ ] terminal/PageList.zig: PageList resize reflow less cols to wrap a wide char
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run odd cols spacer head
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run mixed narrow round trip
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run styled
-- [ ] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run degenerate spacer tail style
-- [ ] terminal/PageList.zig: PageList resize reflow less cols to wrap a multi-codepoint grapheme with a spacer head
-- [ ] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
-- [ ] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
-- [ ] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
-- [ ] terminal/PageList.zig: PageList reset
-- [ ] terminal/PageList.zig: PageList reset invalidates stale untracked refs even if node memory is reused
-- [ ] terminal/PageList.zig: PageList reset across two pages
-- [ ] terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
-- [ ] terminal/PageList.zig: PageList clears history
-- [ ] terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
-- [ ] terminal/PageList.zig: PageList resize grow cols with unwrap fixes viewport pin
-- [ ] terminal/PageList.zig: PageList grow reuses non-standard page without leak
-- [ ] terminal/PageList.zig: PageList grow non-standard page prune protection
-- [ ] terminal/PageList.zig: PageList grow carries used capacity to the next page
-- [ ] terminal/PageList.zig: PageList grow keeps capacity through light pages that still use it
-- [ ] terminal/PageList.zig: PageList grow carry-over respects byte limit
-- [ ] terminal/PageList.zig: PageList grow trims rows only while 90% of rows per byte remain
-- [ ] terminal/PageList.zig: PageList grow reuses a pruned page for a larger layout
-- [ ] terminal/PageList.zig: PageList reset clears the grow hint
-- [ ] terminal/PageList.zig: PageList grow keeps the grow hint when allocation fails
-- [ ] terminal/PageList.zig: PageList grow returns to the byte limit after a styled burst
-- [ ] terminal/PageList.zig: PageList grow trims rows on a narrow terminal
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols remaps pins in backfill path
-- [ ] terminal/PageList.zig: PageList resize (no reflow) more cols remaps viewport pin when backfill stops early
-- [ ] terminal/PageList.zig: PageList compact pool page produces exact-size heap page
-- [ ] terminal/PageList.zig: PageList compact then grow allocates new page
-- [ ] terminal/PageList.zig: PageList compact then reset frees heap pages
-- [ ] terminal/PageList.zig: PageList compact then clone
-- [ ] terminal/PageList.zig: PageList compact oversized page
-- [ ] terminal/PageList.zig: PageList destroyed pool page reuse is zeroed
-- [ ] terminal/PageList.zig: PageList increaseCapacity from zero-capacity dimensions
-- [ ] terminal/PageList.zig: PageList compact after increaseCapacity
-- [ ] terminal/PageList.zig: PageList split at middle row
-- [ ] terminal/PageList.zig: PageList split at row 0 is no-op
-- [ ] terminal/PageList.zig: PageList split at last row
-- [ ] terminal/PageList.zig: PageList split single row page returns OutOfSpace
-- [ ] terminal/PageList.zig: PageList split moves tracked pins
-- [ ] terminal/PageList.zig: PageList split tracked pin before split point unchanged
-- [ ] terminal/PageList.zig: PageList split tracked pin at split point moves to new page
-- [ ] terminal/PageList.zig: PageList split multiple tracked pins across regions
-- [ ] terminal/PageList.zig: PageList split tracked viewport_pin in split region moves correctly
-- [ ] terminal/PageList.zig: PageList split middle page preserves linked list order
-- [ ] terminal/PageList.zig: PageList split last page makes new page the last
-- [ ] terminal/PageList.zig: PageList split first page keeps original as first
-- [ ] terminal/PageList.zig: PageList split preserves wrap flags
-- [ ] terminal/PageList.zig: PageList split preserves styled cells
-- [ ] terminal/PageList.zig: PageList split preserves grapheme clusters
-- [ ] terminal/PageList.zig: PageList split preserves hyperlinks
-- [ ] terminal/PageList.zig: PageList eraseRow recycled row has default metadata
-- [ ] terminal/PageList.zig: PageList eraseRowBounded recycled row has default metadata
-- [ ] terminal/PageList.zig: PageList eraseActive regrown rows have default metadata
-- [ ] terminal/PageList.zig: PageList split retired rows have default state
-- [ ] terminal/PageList.zig: PageList resize trimmed rows have default state
-- [ ] terminal/PageList.zig: PageList memory pool never touches idle page memory
-- [ ] terminal/PageList.zig: PageList memory pool fast path does not allocate
-- [ ] terminal/PageList.zig: PageList scaleUsage
-- [ ] terminal/PageList.zig: PageList grow measures trimmed pages per row
-- [ ] terminal/PageList.zig: PageList grow requests trimmed page usage per row
-- [ ] terminal/PageList.zig: PageList grow shrinks a mostly unused capacity to its headroom
-- [ ] terminal/page.zig: Mask
-- [ ] terminal/page.zig: Mask nested field path
-- [ ] terminal/page.zig: Page.layout can take a maxed capacity
-- [ ] terminal/page.zig: Cell is zero by default
-- [ ] terminal/page.zig: Cell hasTextAny and isEmptyAll match the per-cell checks
-- [ ] terminal/page.zig: Page capacity adjust cols down
-- [ ] terminal/page.zig: Page capacity adjust cols down to 1
-- [ ] terminal/page.zig: Page capacity adjust cols up
-- [ ] terminal/page.zig: Page capacity adjust cols sweep
-- [ ] terminal/page.zig: Page capacity adjust cols too high
-- [ ] terminal/page.zig: Capacity maxCols basic
-- [ ] terminal/page.zig: Capacity maxCols preserves total size
-- [ ] terminal/page.zig: Capacity maxCols with 1 row exactly
-- [ ] terminal/page.zig: Capacity adjust clamps rows to CellCountInt
-- [ ] terminal/page.zig: Capacity fitRows
-- [ ] terminal/page.zig: Page usage
-- [ ] terminal/page.zig: Page init
-- [ ] terminal/page.zig: Page read and write cells
-- [ ] terminal/page.zig: Page appendGrapheme small
-- [ ] terminal/page.zig: Page appendGrapheme larger than chunk
-- [ ] terminal/page.zig: Page appendGrapheme caps codepoints per cell
-- [ ] terminal/page.zig: Page setGraphemes caps codepoints per cell
-- [ ] terminal/page.zig: Page clearGrapheme not all cells
-- [ ] terminal/page.zig: Page clearCells full row clears kitty placeholder flag
-- [ ] terminal/page.zig: Page clone
-- [ ] terminal/page.zig: Page clone graphemes
-- [ ] terminal/page.zig: Page clone styles
-- [ ] terminal/page.zig: Page cloneFrom
-- [ ] terminal/page.zig: Page cloneFrom shrink columns
-- [ ] terminal/page.zig: Page cloneFrom partial
-- [ ] terminal/page.zig: Page cloneFrom hyperlinks exact capacity
-- [ ] terminal/page.zig: Page insertHyperlink reclaims dead IDs once IDs run out
-- [ ] terminal/page.zig: Page cloneFrom graphemes
-- [ ] terminal/page.zig: Page cloneFrom frees dst graphemes
-- [ ] terminal/page.zig: Page cloneRowFrom partial
-- [ ] terminal/page.zig: Page cloneRowFrom partial grapheme in non-copied source region
-- [ ] terminal/page.zig: Page cloneRowFrom partial grapheme in non-copied dest region
-- [ ] terminal/page.zig: Page cloneRowFrom partial hyperlink in same page copy
-- [ ] terminal/page.zig: Page cloneRowFrom partial hyperlink in same page omit
-- [ ] terminal/page.zig: Page moveCells text-only
-- [ ] terminal/page.zig: Page moveCells styled
-- [ ] terminal/page.zig: Page moveCells kitty placeholder
-- [ ] terminal/page.zig: Page moveCells graphemes
-- [ ] terminal/page.zig: Page verifyIntegrity graphemes good
-- [ ] terminal/page.zig: Page verifyIntegrity grapheme row not marked
-- [ ] terminal/page.zig: Page verifyIntegrity styles good
-- [ ] terminal/page.zig: Page verifyIntegrity styles ref count mismatch
-- [ ] terminal/page.zig: Page verifyIntegrity zero rows
-- [ ] terminal/page.zig: Page verifyIntegrity zero cols
-- [ ] terminal/page.zig: Page verifyIntegrity blank row with content
-- [ ] terminal/page.zig: Page resetRow marks the row blank
-- [ ] terminal/page.zig: Page moveCells clears blank on the destination row
-- [ ] terminal/page.zig: Page cloneRowFrom partial keeps blank only if both parts are blank
-- [ ] terminal/page.zig: Page cloneRowFrom partial keeps kitty placeholder flag
-- [ ] terminal/page.zig: Page cloneRowFrom partial combines semantic prompt
-- [ ] terminal/page.zig: Page moveCells combines semantic prompt
-- [ ] terminal/page.zig: Page exactRowCapacity empty rows
-- [ ] terminal/page.zig: Page exactRowCapacity styles
-- [ ] terminal/page.zig: Page exactRowCapacity single style clone
-- [ ] terminal/page.zig: Page exactRowCapacity styles max single row
-- [ ] terminal/page.zig: Page exactRowCapacity grapheme_bytes
-- [ ] terminal/page.zig: Page exactRowCapacity grapheme_bytes larger than chunk
-- [ ] terminal/page.zig: Page exactRowCapacity hyperlinks
-- [ ] terminal/page.zig: Page exactRowCapacity single hyperlink clone
-- [ ] terminal/page.zig: Page exactRowCapacity hyperlink map capacity for many cells
-- [ ] terminal/page.zig: Page layout avoids double rounding hyperlink map capacity
-- [ ] terminal/page.zig: Page layout sizes hyperlink map and set independently
+- [skip: layout-specific] terminal/PageList.zig: PageList Builder transfers mixed-width pages
+- [skip: layout-specific] terminal/PageList.zig: PageList Builder validates the finished list
+- [skip: layout-specific] terminal/PageList.zig: PageList Builder finish is transactional on allocation failure
+- [skip: layout-specific] terminal/PageList.zig: PageList PageAllocation finalizes pages and preserves live state
+- [later: stage 2] terminal/PageList.zig: PageList PageAllocation compresses prepended pages unless visible
+- [skip: layout-specific] terminal/PageList.zig: PageList PageAllocation stays detached until finalize
+- [skip: layout-specific] terminal/PageList.zig: PageList PageAllocation rejects limits before modifying the destination
+- [skip: layout-specific] terminal/PageList.zig: PageList PageAllocation allocation failure leaves list unchanged
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin row movement clamps across mixed-width pages
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin wrapping crosses mixed-width pages
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin rejects columns beyond mixed-width page bounds
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin rightWrap exact row multiple
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin leftWrap exact row multiple
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin rightWrap maximum distance
+- [skip: layout-specific] terminal/PageList.zig: PageList Pin leftWrap maximum distance
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression skips visible history
+- [later: stage 2] terminal/PageList.zig: PageList owns incremental compression state
+- [later: stage 2] terminal/PageList.zig: PageList replacements preserve compression continuation and mark activity
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression bounds inspected pages
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression advances after failure
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression advances after allocation failure
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression advances after decommit failure
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression restarts after replacement
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression restarts after reset
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression restarts after active boundary resize
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression restarts after prune reuse
+- [skip: layout-specific] terminal/PageList.zig: PageList bounded pruning after partial erase preserves live serials
+- [later: stage 2] terminal/PageList.zig: PageList partial erase restarts compression before continuation
+- [skip: layout-specific] terminal/PageList.zig: PageList bounded pruning after split invalidation preserves live serials
+- [skip: layout-specific] terminal/PageList.zig: PageList repeated bounded pruning after split preserves live serials
+- [skip: layout-specific] terminal/PageList.zig: PageList bounded pruning after front replacement preserves live serials
+- [skip: layout-specific] terminal/PageList.zig: PageList bounded pruning after middle replacement preserves live serials
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression restarts after earlier replacement
+- [later: stage 2] terminal/PageList.zig: PageList incremental compression keeps progress after tail growth
+- [skip: layout-specific] terminal/PageList.zig: PageList memory usage
+- [later: stage 2] terminal/PageList.zig: PageList memory stats do not restore compressed pages
+- [later: stage 2] terminal/PageList.zig: PageList preserved page keeps compressed storage
+- [skip: layout-specific] terminal/PageList.zig: PageList memory stats include unused pool backing
+- [later: stage 2] terminal/PageList.zig: PageList does not compress the mixed history and active page
+- [later: stage 2] terminal/PageList.zig: PageList compresses only complete cold history pages
+- [later: stage 2] terminal/PageList.zig: PageList lazily restores compressed history made active by resize
+- [later: stage 2] terminal/PageList.zig: PageList full and incremental compression skip a spanning viewport
+- [later: stage 2] terminal/PageList.zig: PageList cold compression continues after an incompressible page
+- [later: stage 2] terminal/PageList.zig: PageList compression restores through page access
+- [later: stage 2] terminal/PageList.zig: PageList compression uses temporary scratch for oversized pages
+- [later: stage 2] terminal/PageList.zig: PageList compression leaves incompressible pages resident
+- [later: stage 2] terminal/PageList.zig: PageList reset discards malformed compressed data
+- [later: stage 2] terminal/PageList.zig: PageList deinit discards malformed compressed data
+- [later: stage 2] terminal/PageList.zig: PageList prune reuses malformed compressed page memory
+- [x] terminal/PageList.zig: PageList
+- [skip: layout-specific] terminal/PageList.zig: PageList init error
+- [x] terminal/PageList.zig: PageList init rows across two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList init more than max cols
+- [skip: layout-specific] terminal/PageList.zig: PageList pointFromPin active no history
+- [skip: layout-specific] terminal/PageList.zig: PageList pointFromPin active with history
+- [skip: layout-specific] terminal/PageList.zig: PageList pointFromPin active from prior page
+- [skip: layout-specific] terminal/PageList.zig: PageList pointFromPin traverse pages
+- [skip: layout-specific] terminal/PageList.zig: PageList pointFromPin rejects overflowing screen coordinate
+- [x] terminal/PageList.zig: PageList active after grow
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList grow allows exceeding max size for active area
+- [skip: layout-specific] terminal/PageList.zig: PageList grow prune required with a single page
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scrollbar with max_size 0 after grow
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll with max_size 0 no history
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll top
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll delta row back
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll delta row back overflow
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll minimum row delta
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll delta row forward
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll delta row forward into active
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll delta row back without space preserves active
+- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin
+- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin in active
+- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin at top
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row 0
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row in scrollback
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row in middle
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row at active boundary
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row beyond active
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row without scrollback
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row then delta
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row with cache fast path down
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList scroll to row with cache fast path up
+- [later: Task 6] terminal/PageList.zig: PageList scroll clear
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList: jump zero prompts
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList: jump minimum prompt delta
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: Screen: jump back one prompt
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: Screen: jump forward prompt skips multiline continuation
+- [x] terminal/PageList.zig: PageList grow fit in capacity
+- [x] terminal/PageList.zig: PageList grow allocate
+- [x] terminal/PageList.zig: PageList Cell screenPoint supports long scrollback
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList set max bytes prunes immediately and can be raised
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList set max bytes zero preserves active boundary
+- [x] terminal/PageList.zig: PageList set max lines prunes immediately and can be raised
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList set max limits remain independent
+- [skip: kimbo-vt evicts exact lines, not whole pages] terminal/PageList.zig: PageList max lines uses one-page minimum
+- [skip: kimbo-vt evicts exact lines, not whole pages] terminal/PageList.zig: PageList max lines does not round larger limits
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList max lines and max size enforce the smaller limit
+- [later: Task 10] terminal/PageList.zig: PageList max lines applies to resize and clone
+- [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList grow prune scrollback
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList grow prune scrollback with viewport pin not in pruned page
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRows invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRow invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList row erasure renews affected page generations
+- [skip: layout-specific] terminal/PageList.zig: PageList trailing row truncation renews page generation
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded multi-page invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded full page shift invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded exhausts pages invalidates viewport offset cache
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase styles
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity styles projects capacity from page density
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase graphemes
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity graphemes projects capacity from page density
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase hyperlinks
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase string_bytes
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity hyperlinks grows once for one link per row
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity hyperlink map grows hyperlink_cells only
+- [skip: layout-specific] terminal/PageList.zig: PageList utilizationCapacity carries a minimum hyperlink set
+- [skip: layout-specific] terminal/PageList.zig: PageList grow carries one link per row onto pooled pages
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity tracked pins
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity returns OutOfSpace at max capacity
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity after col shrink
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity multi-page
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity preserves dirty flag
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator single page
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator history two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator reverse single page
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator reverse two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList pageIterator reverse history two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList PageIterator reverse count includes row zero
+- [skip: layout-specific] terminal/PageList.zig: PageList PageIterator count crosses page boundaries
+- [skip: layout-specific] terminal/PageList.zig: PageList cellIterator
+- [skip: layout-specific] terminal/PageList.zig: PageList cellIterator reverse
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator left_up
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down continuation at start
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down with prompt before continuation
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down limit inclusive
+- [later: Task 14] terminal/PageList.zig: PageList promptIterator left_up limit inclusive
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt with output
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt multiline
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt only
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt to end of screen
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input basic
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input with output
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input multiline with continuation
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input no input returns null
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input to end of screen
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent input prompt only returns null
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output basic
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output multiline
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output stops at next prompt
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output to end of screen
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output no output returns null
+- [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output skips empty cells
+- [later: Task 6] terminal/PageList.zig: PageList erase
+- [skip: layout-specific] terminal/PageList.zig: PageList erase reaccounts page size
+- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseHistory marks pins in erased rows as garbage
+- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin shifts
+- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin is erased
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if moves within active
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport if inside erased page but not active
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if top is inside active
+- [later: Task 6] terminal/PageList.zig: PageList erase active regrows automatically
+- [later: Task 6] terminal/PageList.zig: PageList erase a one-row active
+- [later: Task 6] terminal/PageList.zig: PageList eraseRowBounded less than full row
+- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded with pin at top
+- [later: Task 6] terminal/PageList.zig: PageList eraseRowBounded full rows single page
+- [later: Task 6] terminal/PageList.zig: PageList eraseRowBounded full rows two pages
+- [later: Task 6] terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
+- [later: Task 6] terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
+- [later: stage 2] terminal/PageList.zig: PageList clone
+- [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed right
+- [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed left
+- [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed left reclaims styles
+- [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed both
+- [later: stage 2] terminal/PageList.zig: PageList clone less than active
+- [later: stage 2] terminal/PageList.zig: PageList clone less than active on a narrower page
+- [skip: layout-specific] terminal/PageList.zig: PageList clone remap tracked pin
+- [skip: layout-specific] terminal/PageList.zig: PageList clone remap tracked pin not in cloned area
+- [later: stage 2] terminal/PageList.zig: PageList clone full dirty
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows with history
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) one rows
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows cursor on bottom
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows cursor in scrollback
+- [later: Task 6] terminal/PageList.zig: PageList scrollClear skips blank rows and stops at a spacer
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines cursor in blank line
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines erases pages
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows extends blank lines
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows contains viewport
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols pin in trimmed cols
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols clears graphemes
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols with spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) grow cols fast path with spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols forces less rows per page
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols then more cols
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows and cols
+- [later: Task 10] terminal/PageList.zig: PageList resize less rows and cols cursor at bottom
+- [later: Task 10] terminal/PageList.zig: PageList resize less rows and cols cursor near top pushed to scrollback
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows and less cols
+- [later: Task 10] terminal/PageList.zig: PageList resize more rows and cols doesn't fit in single std page
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) empty screen
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols forces smaller cap
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows adds blank rows if cursor at bottom
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow from max cols to narrow
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols no wrapped rows
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrapped rows
+- [skip: layout-specific] terminal/PageList.zig: PageList resize reflow invalidates viewport offset cache
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols creates multiple pages
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary cursor in second page
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrap across page boundary cursor in second page
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in not wrapped row
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row that isn't unwrapped
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols no reflow preserves semantic prompt
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds hyperlink memory forcing capacity increase
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow hyperlink dupe string alloc chunk rounding
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds grapheme memory forcing capacity increase
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds style memory forcing capacity increase
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head across two rows
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap still requires wide spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow semantic prompt marks
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt on first line
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrap preserves semantic prompt
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no wrapped rows
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrapped rows
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrapped rows with graphemes
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped row
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wraps spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor goes to scrollback
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in unchanged row
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in blank cell
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in final blank cell
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow pin in blank cells after line break
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped blank cell
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines between
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines between no scrollback
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor not on last line preserves location
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no scrollback pull blank active
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols copy style
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to eliminate a wide char
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to wrap a wide char
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run odd cols spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run mixed narrow round trip
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run styled
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run degenerate spacer tail style
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to wrap a multi-codepoint grapheme with a spacer head
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
+- [later: Task 7] terminal/PageList.zig: PageList reset
+- [skip: layout-specific] terminal/PageList.zig: PageList reset invalidates stale untracked refs even if node memory is reused
+- [later: Task 7] terminal/PageList.zig: PageList reset across two pages
+- [skip: layout-specific] terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
+- [later: Task 7] terminal/PageList.zig: PageList clears history
+- [later: Task 10] terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize grow cols with unwrap fixes viewport pin
+- [skip: layout-specific] terminal/PageList.zig: PageList grow reuses non-standard page without leak
+- [skip: layout-specific] terminal/PageList.zig: PageList grow non-standard page prune protection
+- [skip: layout-specific] terminal/PageList.zig: PageList grow carries used capacity to the next page
+- [skip: layout-specific] terminal/PageList.zig: PageList grow keeps capacity through light pages that still use it
+- [skip: layout-specific] terminal/PageList.zig: PageList grow carry-over respects byte limit
+- [skip: layout-specific] terminal/PageList.zig: PageList grow trims rows only while 90% of rows per byte remain
+- [skip: layout-specific] terminal/PageList.zig: PageList grow reuses a pruned page for a larger layout
+- [skip: layout-specific] terminal/PageList.zig: PageList reset clears the grow hint
+- [skip: layout-specific] terminal/PageList.zig: PageList grow keeps the grow hint when allocation fails
+- [skip: layout-specific] terminal/PageList.zig: PageList grow returns to the byte limit after a styled burst
+- [skip: layout-specific] terminal/PageList.zig: PageList grow trims rows on a narrow terminal
+- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols remaps pins in backfill path
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize (no reflow) more cols remaps viewport pin when backfill stops early
+- [skip: layout-specific] terminal/PageList.zig: PageList compact pool page produces exact-size heap page
+- [skip: layout-specific] terminal/PageList.zig: PageList compact then grow allocates new page
+- [skip: layout-specific] terminal/PageList.zig: PageList compact then reset frees heap pages
+- [later: stage 2] terminal/PageList.zig: PageList compact then clone
+- [skip: layout-specific] terminal/PageList.zig: PageList compact oversized page
+- [skip: layout-specific] terminal/PageList.zig: PageList destroyed pool page reuse is zeroed
+- [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity from zero-capacity dimensions
+- [skip: layout-specific] terminal/PageList.zig: PageList compact after increaseCapacity
+- [skip: layout-specific] terminal/PageList.zig: PageList split at middle row
+- [skip: layout-specific] terminal/PageList.zig: PageList split at row 0 is no-op
+- [skip: layout-specific] terminal/PageList.zig: PageList split at last row
+- [skip: layout-specific] terminal/PageList.zig: PageList split single row page returns OutOfSpace
+- [skip: layout-specific] terminal/PageList.zig: PageList split moves tracked pins
+- [skip: layout-specific] terminal/PageList.zig: PageList split tracked pin before split point unchanged
+- [skip: layout-specific] terminal/PageList.zig: PageList split tracked pin at split point moves to new page
+- [skip: layout-specific] terminal/PageList.zig: PageList split multiple tracked pins across regions
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList split tracked viewport_pin in split region moves correctly
+- [skip: layout-specific] terminal/PageList.zig: PageList split middle page preserves linked list order
+- [skip: layout-specific] terminal/PageList.zig: PageList split last page makes new page the last
+- [skip: layout-specific] terminal/PageList.zig: PageList split first page keeps original as first
+- [skip: layout-specific] terminal/PageList.zig: PageList split preserves wrap flags
+- [skip: layout-specific] terminal/PageList.zig: PageList split preserves styled cells
+- [skip: layout-specific] terminal/PageList.zig: PageList split preserves grapheme clusters
+- [skip: layout-specific] terminal/PageList.zig: PageList split preserves hyperlinks
+- [later: Task 6] terminal/PageList.zig: PageList eraseRow recycled row has default metadata
+- [later: Task 6] terminal/PageList.zig: PageList eraseRowBounded recycled row has default metadata
+- [later: Task 6] terminal/PageList.zig: PageList eraseActive regrown rows have default metadata
+- [skip: layout-specific] terminal/PageList.zig: PageList split retired rows have default state
+- [later: Task 10] terminal/PageList.zig: PageList resize trimmed rows have default state
+- [skip: layout-specific] terminal/PageList.zig: PageList memory pool never touches idle page memory
+- [skip: layout-specific] terminal/PageList.zig: PageList memory pool fast path does not allocate
+- [skip: layout-specific] terminal/PageList.zig: PageList scaleUsage
+- [skip: layout-specific] terminal/PageList.zig: PageList grow measures trimmed pages per row
+- [skip: layout-specific] terminal/PageList.zig: PageList grow requests trimmed page usage per row
+- [skip: layout-specific] terminal/PageList.zig: PageList grow shrinks a mostly unused capacity to its headroom
+- [skip: layout-specific] terminal/page.zig: Mask
+- [skip: layout-specific] terminal/page.zig: Mask nested field path
+- [skip: layout-specific] terminal/page.zig: Page.layout can take a maxed capacity
+- [x] terminal/page.zig: Cell is zero by default
+- [skip: layout-specific] terminal/page.zig: Cell hasTextAny and isEmptyAll match the per-cell checks
+- [skip: layout-specific] terminal/page.zig: Page capacity adjust cols down
+- [skip: layout-specific] terminal/page.zig: Page capacity adjust cols down to 1
+- [skip: layout-specific] terminal/page.zig: Page capacity adjust cols up
+- [skip: layout-specific] terminal/page.zig: Page capacity adjust cols sweep
+- [skip: layout-specific] terminal/page.zig: Page capacity adjust cols too high
+- [skip: layout-specific] terminal/page.zig: Capacity maxCols basic
+- [skip: layout-specific] terminal/page.zig: Capacity maxCols preserves total size
+- [skip: layout-specific] terminal/page.zig: Capacity maxCols with 1 row exactly
+- [skip: layout-specific] terminal/page.zig: Capacity adjust clamps rows to CellCountInt
+- [skip: layout-specific] terminal/page.zig: Capacity fitRows
+- [skip: layout-specific] terminal/page.zig: Page usage
+- [x] terminal/page.zig: Page init
+- [x] terminal/page.zig: Page read and write cells
+- [later: Task 9] terminal/page.zig: Page appendGrapheme small
+- [later: Task 9] terminal/page.zig: Page appendGrapheme larger than chunk
+- [later: Task 9] terminal/page.zig: Page appendGrapheme caps codepoints per cell
+- [later: Task 9] terminal/page.zig: Page setGraphemes caps codepoints per cell
+- [later: Task 9] terminal/page.zig: Page clearGrapheme not all cells
+- [later: stage 3] terminal/page.zig: Page clearCells full row clears kitty placeholder flag
+- [later: stage 2] terminal/page.zig: Page clone
+- [later: stage 2] terminal/page.zig: Page clone graphemes
+- [later: stage 2] terminal/page.zig: Page clone styles
+- [later: Task 6] terminal/page.zig: Page cloneFrom
+- [later: Task 6] terminal/page.zig: Page cloneFrom shrink columns
+- [later: Task 6] terminal/page.zig: Page cloneFrom partial
+- [skip: layout-specific] terminal/page.zig: Page cloneFrom hyperlinks exact capacity
+- [x] terminal/page.zig: Page insertHyperlink reclaims dead IDs once IDs run out
+- [later: Task 6] terminal/page.zig: Page cloneFrom graphemes
+- [later: Task 6] terminal/page.zig: Page cloneFrom frees dst graphemes
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial grapheme in non-copied source region
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial grapheme in non-copied dest region
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial hyperlink in same page copy
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial hyperlink in same page omit
+- [later: Task 6] terminal/page.zig: Page moveCells text-only
+- [later: Task 6] terminal/page.zig: Page moveCells styled
+- [later: stage 3] terminal/page.zig: Page moveCells kitty placeholder
+- [later: Task 6] terminal/page.zig: Page moveCells graphemes
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity graphemes good
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity grapheme row not marked
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity styles good
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity styles ref count mismatch
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity zero rows
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity zero cols
+- [skip: layout-specific] terminal/page.zig: Page verifyIntegrity blank row with content
+- [skip: layout-specific] terminal/page.zig: Page resetRow marks the row blank
+- [skip: layout-specific] terminal/page.zig: Page moveCells clears blank on the destination row
+- [skip: layout-specific] terminal/page.zig: Page cloneRowFrom partial keeps blank only if both parts are blank
+- [later: stage 3] terminal/page.zig: Page cloneRowFrom partial keeps kitty placeholder flag
+- [later: Task 6] terminal/page.zig: Page cloneRowFrom partial combines semantic prompt
+- [later: Task 6] terminal/page.zig: Page moveCells combines semantic prompt
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity empty rows
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity styles
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity single style clone
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity styles max single row
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity grapheme_bytes
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity grapheme_bytes larger than chunk
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity hyperlinks
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity single hyperlink clone
+- [skip: layout-specific] terminal/page.zig: Page exactRowCapacity hyperlink map capacity for many cells
+- [skip: layout-specific] terminal/page.zig: Page layout avoids double rounding hyperlink map capacity
+- [skip: layout-specific] terminal/page.zig: Page layout sizes hyperlink map and set independently
 - [ ] terminal/stream.zig: stream: print
 - [ ] terminal/stream.zig: simd: print invalid utf-8
 - [ ] terminal/stream.zig: simd: complete incomplete utf-8

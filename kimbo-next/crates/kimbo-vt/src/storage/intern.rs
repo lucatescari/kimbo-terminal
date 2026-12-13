@@ -1,0 +1,270 @@
+// Ported from Ghostty (MIT), src/terminal/page.zig at vt-1.0.2.
+
+//! Reference-counted intern tables, one set per page.
+//!
+//! Every cell that uses an entry holds one reference. When the count drops
+//! to zero the entry is freed and its id goes on a free list for reuse.
+//! Deduplication goes through a map from the value's hash to its id, so each
+//! value (including the strings of a hyperlink) is stored once. On a hash
+//! collision the second value simply gets its own entry: deduplication is an
+//! optimisation, never a correctness requirement.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
+
+/// A value that can live in an [`Intern`] table.
+pub trait InternValue: Eq + Hash {
+    /// Heap bytes owned by the value, for [`Intern::memory_bytes`].
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+pub(crate) type FixedHasher = BuildHasherDefault<DefaultHasher>;
+
+struct Slot<T> {
+    value: Option<T>,
+    refs: u32,
+}
+
+/// A reference-counted table of values addressed by `u16` ids.
+pub struct Intern<T> {
+    slots: Vec<Slot<T>>,
+    free: Vec<u16>,
+    index: HashMap<u64, u16, FixedHasher>,
+    live: usize,
+    /// Sum of `heap_bytes` over live values.
+    heap: usize,
+    /// Largest bucket count `index` has had; see [`map_buckets`].
+    index_buckets: usize,
+}
+
+impl<T> Default for Intern<T> {
+    fn default() -> Self {
+        Intern {
+            slots: Vec::new(),
+            free: Vec::new(),
+            index: HashMap::default(),
+            live: 0,
+            heap: 0,
+            index_buckets: 0,
+        }
+    }
+}
+
+impl<T: InternValue> Intern<T> {
+    /// Ids are `u16`, so a table holds at most this many live entries.
+    pub const MAX_ENTRIES: usize = u16::MAX as usize + 1;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn hash_of(value: &T) -> u64 {
+        let mut h = DefaultHasher::new();
+        value.hash(&mut h);
+        h.finish()
+    }
+
+    /// Takes one reference to `value`, adding it if needed. `None` if the
+    /// value is new and the table already holds [`Self::MAX_ENTRIES`].
+    pub fn try_insert(&mut self, value: T) -> Option<u16> {
+        let hash = Self::hash_of(&value);
+        if let Some(&id) = self.index.get(&hash) {
+            let slot = &mut self.slots[id as usize];
+            if slot.value.as_ref() == Some(&value) {
+                slot.refs += 1;
+                return Some(id);
+            }
+        }
+        let id = match self.free.pop() {
+            Some(id) => id,
+            None if self.slots.len() < Self::MAX_ENTRIES => {
+                self.slots.push(Slot {
+                    value: None,
+                    refs: 0,
+                });
+                (self.slots.len() - 1) as u16
+            }
+            None => return None,
+        };
+        self.heap += value.heap_bytes();
+        self.slots[id as usize] = Slot {
+            value: Some(value),
+            refs: 1,
+        };
+        self.index.entry(hash).or_insert(id);
+        self.index_buckets = self.index_buckets.max(map_buckets(self.index.capacity()));
+        self.live += 1;
+        Some(id)
+    }
+
+    /// Like [`Self::try_insert`]; panics when the table is full.
+    pub fn insert(&mut self, value: T) -> u16 {
+        self.try_insert(value).expect("intern table is full")
+    }
+
+    /// The value for a live id. Panics on a freed id.
+    pub fn get(&self, id: u16) -> &T {
+        self.slots[id as usize]
+            .value
+            .as_ref()
+            .expect("intern id is not live")
+    }
+
+    /// Adds a reference to a live id.
+    pub fn retain(&mut self, id: u16) {
+        let slot = &mut self.slots[id as usize];
+        assert!(slot.value.is_some(), "retain of a freed intern id");
+        slot.refs += 1;
+    }
+
+    /// Drops one reference; the entry is freed when none are left.
+    pub fn release(&mut self, id: u16) {
+        let slot = &mut self.slots[id as usize];
+        assert!(slot.refs > 0, "release of a freed intern id");
+        slot.refs -= 1;
+        if slot.refs > 0 {
+            return;
+        }
+        let value = slot.value.take().expect("live slot has a value");
+        self.heap -= value.heap_bytes();
+        let hash = Self::hash_of(&value);
+        if self.index.get(&hash) == Some(&id) {
+            self.index.remove(&hash);
+        }
+        self.free.push(id);
+        self.live -= 1;
+    }
+
+    /// References held on `id` (0 if it is not live).
+    pub fn ref_count(&self, id: u16) -> u32 {
+        self.slots.get(id as usize).map_or(0, |s| s.refs)
+    }
+
+    /// Number of live entries.
+    pub fn len(&self) -> usize {
+        self.live
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
+    /// Bytes allocated by the table: vector and map capacities plus the heap
+    /// memory of live values.
+    pub fn memory_bytes(&self) -> usize {
+        let slots = self.slots.capacity() * std::mem::size_of::<Slot<T>>();
+        let free = self.free.capacity() * std::mem::size_of::<u16>();
+        slots + free + map_bytes::<u64, u16>(self.index_buckets) + self.heap
+    }
+}
+
+/// Bucket count behind a std `HashMap` reporting `capacity`: buckets are a
+/// power of two with a 7/8 load factor. Removals leave tombstones that lower
+/// the reported capacity without freeing buckets, and the table never
+/// shrinks on its own, so callers keep the largest value seen after inserts.
+pub(crate) fn map_buckets(capacity: usize) -> usize {
+    if capacity == 0 {
+        0
+    } else {
+        (capacity * 8).div_ceil(7).next_power_of_two()
+    }
+}
+
+/// Bytes allocated by `buckets` buckets of a std `HashMap<K, V>`: one entry
+/// plus one control byte each.
+pub(crate) fn map_bytes<K, V>(buckets: usize) -> usize {
+    buckets * (std::mem::size_of::<(K, V)>() + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::cell::{Color, Style};
+    use crate::storage::page::Hyperlink;
+
+    fn red() -> Style {
+        Style {
+            fg: Color::Rgb(255, 0, 0),
+            ..Style::default()
+        }
+    }
+
+    #[test]
+    fn insert_dedups_and_counts_refs() {
+        let mut t = Intern::new();
+        let a = t.insert(red());
+        let b = t.insert(red());
+        assert_eq!(a, b);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t.ref_count(a), 2);
+        assert_eq!(*t.get(a), red());
+        let c = t.insert(Style::default());
+        assert_ne!(a, c);
+        assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn release_frees_entry() {
+        let mut t = Intern::new();
+        let a = t.insert(red());
+        t.insert(red());
+        t.release(a);
+        assert_eq!(t.len(), 1, "one reference left");
+        assert_eq!(*t.get(a), red());
+        t.release(a);
+        assert_eq!(t.len(), 0, "ref count 0 removes the entry");
+        assert_eq!(t.ref_count(a), 0);
+        // A fresh insert of the same value is a new entry with one ref.
+        let b = t.insert(red());
+        assert_eq!(t.ref_count(b), 1);
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn retain_adds_a_reference() {
+        let mut t = Intern::new();
+        let a = t.insert(red());
+        t.retain(a);
+        t.release(a);
+        assert_eq!(t.len(), 1);
+        t.release(a);
+        assert!(t.is_empty());
+    }
+
+    // Ghostty: page.zig "Page insertHyperlink reclaims dead IDs once IDs run out".
+    #[test]
+    fn insert_reclaims_dead_ids_once_ids_run_out() {
+        let link = |p: &str, x: usize| Hyperlink {
+            id: Some(format!("{p}{x}")),
+            uri: format!("https://example.com/{p}/{x}"),
+        };
+        let mut t = Intern::new();
+        let n = Intern::<Hyperlink>::MAX_ENTRIES;
+        let ids: Vec<u16> = (0..n).map(|x| t.insert(link("a", x))).collect();
+        assert_eq!(t.len(), n);
+        assert!(t.try_insert(link("full", 0)).is_none(), "table is full");
+
+        // Memory with every id handed out. Reusing dead ids must stay within
+        // it: no new slots, no larger index.
+        let full = t.memory_bytes();
+        for x in (0..n).step_by(2) {
+            t.release(ids[x]);
+        }
+        assert_eq!(t.len(), n / 2);
+        for x in (0..8).step_by(2) {
+            let id = t.insert(link("b", x));
+            assert!(
+                ids.iter().step_by(2).any(|&dead| dead == id),
+                "reused a dead id"
+            );
+            assert_eq!(t.get(id).uri, format!("https://example.com/b/{x}"));
+            assert!(t.memory_bytes() <= full, "reuse does not grow the table");
+        }
+        // Live entries keep their id and value.
+        for x in (1..n).step_by(2) {
+            assert_eq!(*t.get(ids[x]), link("a", x));
+        }
+    }
+}
