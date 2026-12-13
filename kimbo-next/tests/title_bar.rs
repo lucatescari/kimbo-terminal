@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use kimbo_config::JsonTheme;
 use kimbo_next::chrome::{
-    bar_background, brighten, light_bounds, light_color, TrafficLight, GLYPH_FADE,
+    bar_background, brighten, glyph_selector, light_bounds, light_color, TrafficLight, GLYPH_FADE,
     HOVER_BRIGHTNESS, LIGHT_HOVER_FADE,
 };
 use kimbo_next::{
@@ -446,4 +446,29 @@ async fn light_brightens_over_100ms(cx: &mut TestAppContext) {
     );
     cx.executor().advance_clock(LIGHT_HOVER_FADE);
     assert_eq!(now(&mut vcx), lit);
+}
+
+/// The glyph paths are placed from the glyph box origin (`glyph_path`), so
+/// that box must coincide with the light, rim or no rim. The rim is only
+/// drawn while focused, which is when glyphs show, so check focused at both
+/// common scale factors (a 0.5 px border rounds to one device pixel).
+#[gpui::test]
+async fn glyph_box_matches_light_bounds_while_focused(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    for scale in [2.0, 1.0] {
+        vcx.simulate_scale_factor_change(scale);
+        hover(&mut vcx, centre(TrafficLight::Zoom));
+        assert!(bar(&mut vcx, handle, |b| b.is_focused() && b.glyphs_visible()));
+        for light in TrafficLight::ALL {
+            let glyph_box = vcx
+                .debug_bounds(glyph_selector(light))
+                .expect("glyph box rendered");
+            assert_eq!(
+                glyph_box,
+                light_bounds(light),
+                "{light:?} glyph box offset at scale {scale}"
+            );
+        }
+    }
 }

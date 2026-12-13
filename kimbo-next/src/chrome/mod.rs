@@ -11,4 +11,4 @@ pub use geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHTS_LEFT, LIGHT_DIAMETER,
     LIGHT_GAP, TITLE_BAR_HEIGHT,
 };
-pub use title_bar::{TitleBar, GLYPH_FADE, LIGHT_HOVER_FADE};
+pub use title_bar::{glyph_selector, TitleBar, GLYPH_FADE, LIGHT_HOVER_FADE};

@@ -89,6 +89,15 @@ fn light_id(light: TrafficLight) -> &'static str {
     }
 }
 
+/// Test lookup key for a light's glyph box (`VisualTestContext::debug_bounds`).
+pub fn glyph_selector(light: TrafficLight) -> &'static str {
+    match light {
+        TrafficLight::Close => "glyph-close",
+        TrafficLight::Minimize => "glyph-minimize",
+        TrafficLight::Zoom => "glyph-zoom",
+    }
+}
+
 fn light_action(light: TrafficLight) -> Box<dyn Action> {
     match light {
         TrafficLight::Close => Box::new(CloseWindow),
@@ -250,7 +259,8 @@ impl Render for TitleBar {
 
         let lights = TrafficLight::ALL.map(|light| {
             let bounds = light_bounds(light);
-            let mut el = div()
+            let focused = self.focused;
+            div()
                 .id(light_id(light))
                 .absolute()
                 .left(bounds.origin.x - group.origin.x)
@@ -268,25 +278,37 @@ impl Render for TitleBar {
                         window.dispatch_action(light_action(light), cx);
                     }
                 })
+                // The focused rim (CSS `box-shadow: inset 0 0 0 0.5px
+                // rgba(0, 0, 0, 0.2)`) is an absolute overlay, not a border
+                // on the light: a gpui border is part of taffy layout and
+                // would inset the glyph box below, shifting every glyph.
+                .when(focused, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .border(px(0.5))
+                            .border_color(rgba(0x00000033)),
+                    )
+                })
                 .child(
-                    div().size_full().opacity(glyph_opacity).child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, (), window, _| {
-                                if let Ok(path) = glyph_path(light, bounds) {
-                                    window.paint_path(path, glyph_color());
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
-                );
-            if self.focused {
-                // box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2); gpui
-                // borders sit inside the bounds, so this matches.
-                el = el.border(px(0.5)).border_color(rgba(0x00000033));
-            }
-            el
+                    div()
+                        .debug_selector(|| glyph_selector(light).into())
+                        .size_full()
+                        .opacity(glyph_opacity)
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, (), window, _| {
+                                    if let Ok(path) = glyph_path(light, bounds) {
+                                        window.paint_path(path, glyph_color());
+                                    }
+                                },
+                            )
+                            .size_full(),
+                        ),
+                )
         });
 
         div()
