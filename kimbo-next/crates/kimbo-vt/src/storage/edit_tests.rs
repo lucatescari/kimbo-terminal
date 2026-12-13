@@ -9,9 +9,10 @@
 //! `eraseActive`. They are ported at the level of what a reader of the grid
 //! sees: the cells, their styles, graphemes and hyperlinks, the row marks,
 //! the dirty flags and the intern tables. Tracked pins, the viewport,
-//! capacity growth and `verifyIntegrity` have no counterpart here, so the
-//! assertions about them are dropped; the tests those were the point of are
-//! listed as skipped in `PORTED.md`.
+//! capacity growth and `verifyIntegrity` have no counterpart here yet. A
+//! test that drops such an assertion says so in a `// Dropped:` comment and
+//! is marked `(partial: ...)` in `PORTED.md`; every assertion that can be
+//! expressed today is kept exactly.
 //!
 //! A page here holds [`ROWS_PER_PAGE`] rows, where Ghostty's holds as many
 //! as fit in 512 KiB. Tests that need the active area to straddle two pages
@@ -131,6 +132,7 @@ fn page_clone_from_partial() {
 // Ghostty: page.zig "Page cloneFrom graphemes".
 #[test]
 fn page_clone_from_graphemes() {
+    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
     let mut src = page(10, 10);
     for y in 0..10 {
         src.row_mut(y)
@@ -159,6 +161,7 @@ fn page_clone_from_graphemes() {
 // Ghostty: page.zig "Page cloneFrom frees dst graphemes".
 #[test]
 fn page_clone_from_frees_dst_graphemes() {
+    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
     let mut src = page(10, 10);
     for y in 0..10 {
         src.row_mut(y)
@@ -205,6 +208,7 @@ fn page_clone_row_from_partial() {
 // Ghostty: page.zig "Page cloneRowFrom partial grapheme in non-copied source region".
 #[test]
 fn page_clone_row_from_partial_grapheme_in_non_copied_source_region() {
+    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
     let mut src = page(10, 10);
     numbered_row(&mut src, 0);
     for x in [0, 9] {
@@ -236,6 +240,7 @@ fn page_clone_row_from_partial_grapheme_in_non_copied_source_region() {
 // Ghostty: page.zig "Page cloneRowFrom partial grapheme in non-copied dest region".
 #[test]
 fn page_clone_row_from_partial_grapheme_in_non_copied_dest_region() {
+    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
     let mut src = page(10, 10);
     numbered_row(&mut src, 0);
     assert_eq!(src.interned().graphemes, 0);
@@ -270,6 +275,7 @@ fn page_clone_row_from_partial_grapheme_in_non_copied_dest_region() {
 // Ghostty: page.zig "Page cloneRowFrom partial hyperlink in same page copy".
 #[test]
 fn page_clone_row_from_partial_hyperlink_in_same_page_copy() {
+    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count, see Task 17
     let mut page = page(10, 10);
     numbered_row(&mut page, 0);
     page.row_mut(0).set_hyperlink(7, Some(&link(0)));
@@ -301,6 +307,7 @@ fn page_clone_row_from_partial_hyperlink_in_same_page_copy() {
 // Ghostty: page.zig "Page cloneRowFrom partial hyperlink in same page omit".
 #[test]
 fn page_clone_row_from_partial_hyperlink_in_same_page_omit() {
+    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count, see Task 17
     let mut page = page(10, 10);
     numbered_row(&mut page, 0);
     page.row_mut(0).set_hyperlink(7, Some(&link(0)));
@@ -335,6 +342,7 @@ fn page_move_cells_text_only() {
 // Ghostty: page.zig "Page moveCells styled".
 #[test]
 fn page_move_cells_styled() {
+    // Dropped: the row styled hint flags and verifyIntegrity, see Task 17
     let mut page = page(10, 10);
     for x in 0..10u16 {
         page.row_mut(0)
@@ -487,7 +495,7 @@ fn page_list_erase() {
     for _ in 0..ROWS_PER_PAGE * 5 {
         list.scroll_up(1);
     }
-    assert!(list.page_count() >= 6, "{}", list.page_count());
+    assert_eq!(list.page_count(), 6);
     assert!(list.total_rows() > usize::from(list.rows()));
     put(&mut list, 7, 'M');
     // Erase the whole history: only the active area is left, and the pages
@@ -495,7 +503,8 @@ fn page_list_erase() {
     list.erase_history();
     assert_eq!(list.total_rows(), usize::from(list.rows()));
     assert_eq!(list.scrollback_rows(), 0);
-    assert!(list.page_count() <= 2, "{}", list.page_count());
+    // One page: the first page is the last page.
+    assert_eq!(list.page_count(), 1);
     assert_eq!(column(&list).chars().nth(7), Some('M'));
 }
 
@@ -519,6 +528,7 @@ fn page_list_erase_a_one_row_active() {
     assert_eq!(list.page_count(), 1);
     put(&mut list, 0, 'A');
     list.erase_active(0);
+    assert_eq!(list.page_count(), 1);
     assert_eq!(list.total_rows(), 1);
     assert_eq!(list.row(0).cell(0).content(), CellContent::Empty);
 }
@@ -526,10 +536,12 @@ fn page_list_erase_a_one_row_active() {
 // Ghostty: PageList.zig "PageList eraseRowBounded less than full row".
 #[test]
 fn page_list_erase_row_bounded_less_than_full_row() {
+    // Dropped: tracked pins at active y 5, 8 and 9 (their rows must keep their place), see Task 14
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
     list.erase_row_bounded(5, 3);
+    assert_eq!(list.page_count(), 1);
     assert_eq!(list.total_rows(), 10);
     // Rows 6, 7 and 8 moved up; the blank row is where row 8 was; row 9
     // is past the limit.
@@ -545,11 +557,13 @@ fn page_list_erase_row_bounded_less_than_full_row() {
 // Ghostty: PageList.zig "PageList eraseRowBounded full rows single page".
 #[test]
 fn page_list_erase_row_bounded_full_rows_single_page() {
+    // Dropped: tracked pins at active y 7 and 9, see Task 14
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
     // A limit past the bottom is cut there.
     list.erase_row_bounded(5, 10);
+    assert_eq!(list.page_count(), 1);
     assert_eq!(list.total_rows(), 10);
     assert_eq!(column(&list), "012346789.");
     for y in 5..10 {
@@ -561,12 +575,16 @@ fn page_list_erase_row_bounded_full_rows_single_page() {
 // Ghostty: PageList.zig "PageList eraseRowBounded full rows two pages".
 #[test]
 fn page_list_erase_row_bounded_full_rows_two_pages() {
+    // Dropped: tracked pins at active y 3, 4, 8 and 9, see Task 14
     let mut list = straddling(80, 10, 5);
+    assert_eq!(list.page_count(), 2);
+    assert_eq!(list.row(list.total_rows() - 1).page.row_count(), 5);
     mark_rows(&mut list);
     clear_dirty(&mut list);
     // Rows 0 to 4 are on the first page and 5 to 9 on the second: the
     // erase moves rows across the boundary.
     list.erase_row_bounded(4, 4);
+    assert_eq!(list.page_count(), 2);
     assert_eq!(column(&list), "01235678.9");
     for y in 4..9 {
         assert!(dirty(&list, y), "row {y}");
@@ -635,10 +653,14 @@ fn page_list_erase_row_bounded_hyperlink_dense_row_crosses_page_boundary() {
 // Ghostty: PageList.zig "PageList scrollClear skips blank rows and stops at a spacer".
 #[test]
 fn page_list_scroll_clear_skips_blank_rows_and_stops_at_a_spacer() {
+    // Dropped: row blank and styled hint bits and verifyIntegrity, see Task 17
     let mut list = PageList::new(10, 6, 10_000);
     // From the top: text, a wide spacer head with no text, a styled cell
     // with no text, and three empty rows.
-    put(&mut list, 0, 'A');
+    list.active_row_mut(0)
+        .set_char(0, 'A', Wide::Narrow, &bold());
+    let bold_id = list.row(list.scrollback_rows()).cell(0).style_id();
+    assert_ne!(bold_id, StyleId::DEFAULT);
     {
         let mut row = list.active_row_mut(1);
         let at = row.row;
@@ -646,9 +668,14 @@ fn page_list_scroll_clear_skips_blank_rows_and_stops_at_a_spacer() {
             .set_raw_cell(at, 9, Cell::blank_wide(StyleId::DEFAULT, Wide::SpacerHead));
         row.set_soft_wrapped(true);
     }
-    list.active_row_mut(2)
-        .set_char(3, ' ', Wide::Narrow, &bold());
-    list.active_row_mut(2).erase(3..4, &bold());
+    {
+        // A styled cell with no text: its style is not a background, so
+        // the row still counts as blank.
+        let row = list.active_row_mut(2);
+        let at = row.row;
+        row.page
+            .set_raw_cell(at, 3, Cell::blank_wide(bold_id, Wide::Narrow));
+    }
     // Every row below the spacer is empty, so the text and the spacer row
     // scroll into history.
     let before = list.total_rows();
@@ -686,6 +713,8 @@ fn page_list_erase_row_recycled_row_has_default_metadata() {
     list.erase_row(0);
     let bottom = list.row(2);
     assert!(!bottom.soft_wrapped());
+    // A row continues the one above it when that one is soft-wrapped.
+    assert!(!list.row(1).soft_wrapped());
     assert_eq!(bottom.meta().prompt, PromptKind::None);
     assert!(
         !old_ids.contains(&bottom.id()),
@@ -712,6 +741,9 @@ fn page_list_erase_row_bounded_recycled_row_has_default_metadata() {
         let recycled = limit.min(2);
         let row = list.row(usize::from(recycled));
         assert!(!row.soft_wrapped(), "limit {limit}");
+        if recycled > 0 {
+            assert!(!list.row(usize::from(recycled) - 1).soft_wrapped());
+        }
         assert_eq!(row.meta().prompt, PromptKind::None, "limit {limit}");
     }
 }
