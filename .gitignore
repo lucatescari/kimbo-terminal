@@ -1,5 +1,6 @@
 # Build artifacts
 /target/
+kimbo-next/target/
 dist/
 *.dmg
 *.app

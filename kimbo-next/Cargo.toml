@@ -1,0 +1,37 @@
+# Separate workspace for the GPUI rewrite. The root workspace excludes this
+# directory so GPUI's dependency tree never touches the shipping Tauri app's
+# lockfile, audit gate or CI.
+[workspace]
+resolver = "2"
+
+[package]
+name = "kimbo-next"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Kimbo on GPUI (Rust rewrite, pre-release)"
+
+[package.metadata.bundle]
+identifier = "com.kimbo.terminal.next"
+
+[lib]
+name = "kimbo_next"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kimbo-next"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+# gpui 0.3.0 ships no platform backend of its own; this crate supplies the
+# macOS (Metal) platform via `gpui_platform::application()`. Without
+# `font-kit` the macOS platform falls back to a no-op text system and draws
+# no text at all.
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+kimbo-config = { path = "../crates/kimbo-config" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }

@@ -1,0 +1,6 @@
+# gpui 0.3.0 tracks the latest stable Rust (it uses `str::trim_prefix`,
+# stabilised in 1.100). Keep this in step with the toolchain in the
+# `next (macos)` CI job.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
