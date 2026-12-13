@@ -287,3 +287,16 @@ Real-window tests (fullscreen):
   0.3.2 / objc2-foundation 0.3.2, the same tree gpui uses; it adds one
   package to `Cargo.lock` (itself). The objc2 0.5 tree already in the lock
   comes from elsewhere in gpui's graph, not from this.
+
+## Menus and quitting (final review fixes)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `App::set_menus` | `G/app.rs:3164` | `pub fn set_menus(&self, menus: impl IntoIterator<Item = Menu>)` | Replaces the menu bar. On macOS a top-level menu named exactly `"Window"` becomes AppKit's Windows menu (`setWindowsMenu:`, `M/platform.rs:299-302`). |
+| `App::get_menus` | `G/app.rs:3170` | `pub fn get_menus(&self) -> Option<Vec<OwnedMenu>>` | The test platform keeps what `set_menus` got (`G/platform/test/platform.rs:756-762`), so tests can read the menu bar. |
+| `Menu` / `MenuItem` | `G/platform/app_menu.rs` | `Menu::new(name).items([..])`, `MenuItem::action(name, action)`, `MenuItem::separator()` | |
+| Menu shortcuts | `M/platform.rs:327-400` | | gpui has no per-item accelerator argument. It looks up the action's first key binding in the keymap (`bindings_for_action`) when it builds each `NSMenuItem`. So `cx.bind_keys` before `set_menus` is what puts ⌘Q, ⌘W and so on onto the items. |
+| Menu clicks | `G/platform/app_menu.rs:340-357` | | A menu click calls `App::dispatch_action(action)` (active window, else global listeners). Items are validated with `App::is_action_available`. Neither can be clicked on the test platform (`on_app_menu_action` is a no-op there), so tests call `App::dispatch_action` themselves. Call it from `TestAppContext::update`, not from inside `VisualTestContext::update`: there the window is already borrowed and `App` silently skips it. |
+| `Application::with_quit_mode` | `G/app.rs:296` | `pub fn with_quit_mode(self, mode: QuitMode) -> Self` | Builder on `Application`. `App::set_quit_mode` (`G/app.rs:2358`) also exists. `QuitMode::Default` is `Explicit` on macOS (`G/app.rs:531`, checked at `:3584`). Kimbo uses `LastWindowClosed` through `kimbo_next::application()`. There is no getter, and the test platform's `quit` is a no-op, so the quit mode is tested in a real app (`tests/lifecycle.rs`). |
+| `App::on_app_quit` | `G/app.rs:3107` | `pub fn on_app_quit<Fut>(&self, f: impl FnMut(&mut App) -> Fut + 'static) -> Subscription` | Runs from `applicationWillTerminate:` on macOS (`App::shutdown`), so it only fires on a real `NSApp terminate:`. |
+| `App::quit` | `G/app.rs:1456` | `pub fn quit(&self)` | macOS: `NSApp terminate:` on the main queue. |

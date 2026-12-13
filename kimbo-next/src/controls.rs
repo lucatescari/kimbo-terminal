@@ -1,11 +1,13 @@
 //! The seam between Kimbo's title bar and the OS window manager.
 //!
-//! Every window-control request from the self-drawn title bar goes through
+//! Every window-control request (title bar, menus, keyboard) goes through
 //! [`perform`]. In the app it calls the real gpui `Window` methods. Tests
 //! install [`WindowControls::recording`] as a gpui global, because the gpui
 //! test platform panics on `start_window_move`, `minimize` and `zoom` and
-//! records nothing for `titlebar_double_click` (see `docs/gpui-api-notes.md`).
-//! Keep this to exactly these five calls.
+//! records nothing for `titlebar_double_click`. `toggle_fullscreen` goes
+//! through here too, so menu and keyboard tests observe every window
+//! command the same way (see `docs/gpui-api-notes.md`).
+//! Keep this to exactly these six calls.
 
 use gpui::{AnyWindowHandle, App, Global, Window};
 
@@ -18,6 +20,8 @@ pub enum WindowControl {
     TitlebarDoubleClick,
     Minimize,
     Zoom,
+    /// Enter or leave native fullscreen.
+    ToggleFullscreen,
     Close,
 }
 
@@ -62,6 +66,7 @@ pub(crate) fn perform(control: WindowControl, window: &mut Window, cx: &mut App)
         WindowControl::TitlebarDoubleClick => window.titlebar_double_click(),
         WindowControl::Minimize => window.minimize_window(),
         WindowControl::Zoom => window.zoom_window(),
+        WindowControl::ToggleFullscreen => window.toggle_fullscreen(),
         WindowControl::Close => window.remove_window(),
     }
 }

@@ -10,7 +10,7 @@ use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
 use crate::chrome::TitleBar;
 use crate::controls::{perform, WindowControl};
-use crate::{CloseWindow, CycleTheme, MinimizeWindow, ZoomWindow};
+use crate::{CloseWindow, CycleTheme, MinimizeWindow, ToggleFullscreen, ZoomWindow};
 
 /// Title the window reports to the OS (Mission Control, Window menu).
 const WINDOW_TITLE: &str = "Kimbo";
@@ -166,6 +166,9 @@ impl Render for KimboWindow {
                     perform(WindowControl::Zoom, window, cx)
                 }),
             )
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
+                perform(WindowControl::ToggleFullscreen, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
             .size_full()
             .flex()

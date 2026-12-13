@@ -89,3 +89,10 @@ harness = false
 name = "vibrancy"
 path = "tests/vibrancy.rs"
 harness = false
+
+# Each test ends the process (the app quits), so the runner starts this
+# binary once per test. A real gpui `Application` needs the main thread.
+[[test]]
+name = "lifecycle"
+path = "tests/lifecycle.rs"
+harness = false

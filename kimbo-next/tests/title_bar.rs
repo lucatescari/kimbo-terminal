@@ -8,8 +8,9 @@
 //! goes through gpui's real hit testing, hover tracking and action dispatch.
 
 use gpui::{
-    point, px, size, AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, Rgba, TestAppContext, VisualTestContext, WindowBackgroundAppearance, WindowHandle,
+    point, px, size, AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    OperatingSystem, OwnedMenuItem, Pixels, Point, Rgba, TestAppContext, VisualTestContext,
+    WindowBackgroundAppearance, WindowHandle,
 };
 use std::time::Duration;
 
@@ -535,5 +536,144 @@ async fn drag_region_follows_resize(cx: &mut TestAppContext) {
         calls(&vcx, window)[before..],
         [WindowControl::StartMove],
         "a press near the right edge of the 1200 px window starts a move"
+    );
+}
+
+/// ⌘M, ⌃⌘F and ⌘W, typed through gpui's keyboard input (keymap and key
+/// dispatch, no System Events), reach the window manager for the window
+/// they were typed in, and only that one.
+#[gpui::test]
+async fn window_shortcuts_reach_the_window_controls(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+
+    vcx_b.simulate_keystrokes("cmd-m");
+    vcx_b.simulate_keystrokes("ctrl-cmd-f");
+    vcx_b.simulate_keystrokes("cmd-w");
+    assert_eq!(
+        calls(&vcx_b, b.into()),
+        vec![
+            WindowControl::Minimize,
+            WindowControl::ToggleFullscreen,
+            WindowControl::Close
+        ]
+    );
+    assert_eq!(calls(&vcx_a, a.into()), vec![], "a recorded b's shortcuts");
+
+    vcx_a.simulate_keystrokes("cmd-w");
+    assert_eq!(calls(&vcx_a, a.into()), vec![WindowControl::Close]);
+}
+
+/// One menu item as the menu bar shows it: its title and the shortcut gpui
+/// puts on the `NSMenuItem` (the first key binding of its action).
+#[derive(Debug, PartialEq)]
+struct ShownItem {
+    title: String,
+    shortcut: Option<String>,
+}
+
+fn shown_menus(cx: &mut TestAppContext) -> Vec<(String, Vec<ShownItem>)> {
+    cx.update(|cx| {
+        let menus = cx
+            .get_menus()
+            .expect("the test platform keeps the menus it was given");
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        menus
+            .into_iter()
+            .map(|menu| {
+                let items = menu
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        OwnedMenuItem::Action { name, action, .. } => Some(ShownItem {
+                            title: name.clone(),
+                            shortcut: keymap.bindings_for_action(action.as_ref()).next().map(
+                                |binding| {
+                                    binding
+                                        .keystrokes()
+                                        .iter()
+                                        .map(|k| k.unparse(OperatingSystem::Mac))
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                },
+                            ),
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                (menu.name.to_string(), items)
+            })
+            .collect()
+    })
+}
+
+fn item(title: &str, shortcut: Option<&str>) -> ShownItem {
+    ShownItem {
+        title: title.into(),
+        shortcut: shortcut.map(Into::into),
+    }
+}
+
+/// The menu bar has an app menu with Quit (⌘Q) and a menu named exactly
+/// "Window" (gpui makes that one AppKit's Windows menu) with Minimize (⌘M),
+/// Zoom, Enter Full Screen (⌃⌘F) and Close (⌘W). The shortcuts are what
+/// gpui writes onto the `NSMenuItem`s, so each one stays a real menu
+/// accelerator instead of falling through to a macOS default.
+#[gpui::test]
+fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
+    install(cx);
+    assert_eq!(
+        shown_menus(cx),
+        vec![
+            (
+                kimbo_next::APP_NAME.to_string(),
+                vec![item("Quit Kimbo", Some("cmd-q"))]
+            ),
+            (
+                "Window".to_string(),
+                vec![
+                    item("Minimize", Some("cmd-m")),
+                    item("Zoom", None),
+                    item("Enter Full Screen", Some("ctrl-cmd-f")),
+                    item("Close", Some("cmd-w")),
+                ]
+            ),
+        ]
+    );
+}
+
+/// Choosing each Window menu item does what its title says. gpui's menu
+/// handler calls `App::dispatch_action` with the item's action, so the test
+/// does the same; the test platform has no clickable menu bar. Each item is
+/// also enabled (gpui validates menu items with `is_action_available`).
+#[gpui::test]
+async fn window_menu_items_reach_the_window_controls(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, vcx) = open(cx).await;
+    let menus = cx.update(|cx| cx.get_menus()).expect("menus");
+    let window_menu = menus
+        .iter()
+        .find(|m| m.name.as_ref() == "Window")
+        .expect("a Window menu");
+    for entry in &window_menu.items {
+        if let OwnedMenuItem::Action { name, action, .. } = entry {
+            // App-level calls, as the menu makes them: inside `vcx.update`
+            // the window is already borrowed and `App` would skip it.
+            let enabled = cx.update(|cx| cx.is_action_available(action.as_ref()));
+            assert!(enabled, "Window > {name} is disabled with a window open");
+            cx.update(|cx| cx.dispatch_action(action.as_ref()));
+            vcx.run_until_parked();
+        }
+    }
+    assert_eq!(
+        calls(&vcx, handle.into()),
+        vec![
+            WindowControl::Minimize,
+            WindowControl::Zoom,
+            WindowControl::ToggleFullscreen,
+            WindowControl::Close
+        ]
     );
 }

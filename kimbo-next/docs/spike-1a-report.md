@@ -56,8 +56,9 @@ Live Kimbo was not running, so the image shows kimbo-next only. To get Tauri on 
 
 Run `cd kimbo-next && cargo run`, then:
 
-- [ ] Window menu items work (Minimize, Zoom, Fullscreen entries). The spike installs no menus of its own, so if the menu bar has no Window menu, record that as a finding for the real app.
-- [ ] Cmd-M minimizes.
+- [ ] The Window menu has Minimize (Cmd-M), Zoom, Enter Full Screen (Ctrl-Cmd-F) and Close (Cmd-W), each item works, and the menu lists the open window. Note whether macOS adds a second full screen item of its own.
+- [ ] Cmd-M minimizes and Cmd-W closes the window.
+- [ ] Closing the last window (red light or Cmd-W) quits the app: no Dock icon stays behind. Kimbo > Quit Kimbo and Cmd-Q quit too.
 - [ ] The green light and Ctrl-Cmd-F both enter fullscreen, and leaving fullscreen restores the bar and lights at the right place.
 - [ ] Stage Manager shows the window correctly.
 - [ ] Mission Control works. Window tiling works: drag to the screen edge, and Window > Move & Resize.
