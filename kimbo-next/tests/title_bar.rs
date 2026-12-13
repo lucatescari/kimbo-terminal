@@ -1,0 +1,449 @@
+//! Title bar behaviour under the gpui test platform.
+//!
+//! The test platform panics on `start_window_move`, `minimize` and `zoom`
+//! and records nothing for `titlebar_double_click` (see
+//! `docs/gpui-api-notes.md`). Kimbo therefore routes those calls through its
+//! own `WindowControls` seam. Tests install the recording variant, which
+//! stands in for the OS window manager only; every input event below still
+//! goes through gpui's real hit testing, hover tracking and action dispatch.
+
+use gpui::{
+    point, px, size, AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    Point, Rgba, TestAppContext, VisualTestContext, WindowBackgroundAppearance, WindowHandle,
+};
+use std::time::Duration;
+
+use kimbo_config::JsonTheme;
+use kimbo_next::chrome::{
+    bar_background, brighten, light_bounds, light_color, TrafficLight, GLYPH_FADE,
+    HOVER_BRIGHTNESS, LIGHT_HOVER_FADE,
+};
+use kimbo_next::{
+    main_window_options, open_main_window, KimboWindow, WindowControl, WindowControls,
+};
+
+fn theme(name: &str) -> kimbo_config::JsonResolvedTheme {
+    JsonTheme::builtin(name).expect("builtin theme").resolve()
+}
+
+fn fg_of(name: &str) -> Rgba {
+    let (r, g, b) = kimbo_config::theme::parse_hex(&theme(name).foreground).expect("fg hex");
+    Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: 1.0,
+    }
+}
+
+fn centre(light: TrafficLight) -> Point<Pixels> {
+    light_bounds(light).center()
+}
+
+/// Installs the recording seam and Kimbo's key bindings once per app.
+fn install(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(WindowControls::recording());
+        kimbo_next::init(cx);
+    });
+}
+
+/// Opens a main window, makes it the active window and returns it with a
+/// visual context for simulated input.
+async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    (handle, vcx)
+}
+
+fn calls(vcx: &VisualTestContext, window: AnyWindowHandle) -> Vec<WindowControl> {
+    vcx.read_global(|c: &WindowControls, _| c.calls_for(window))
+}
+
+fn click_count(vcx: &mut VisualTestContext, position: Point<Pixels>, count: usize) {
+    vcx.simulate_event(MouseDownEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: count,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: count,
+    });
+}
+
+fn double_click(vcx: &mut VisualTestContext, position: Point<Pixels>) {
+    click_count(vcx, position, 1);
+    click_count(vcx, position, 2);
+}
+
+fn hover(vcx: &mut VisualTestContext, position: Point<Pixels>) {
+    vcx.simulate_mouse_move(position, None, Modifiers::none());
+}
+
+/// Reads a value from the window's title bar.
+fn bar<R>(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    f: impl FnOnce(&kimbo_next::chrome::TitleBar) -> R,
+) -> R {
+    handle
+        .update(vcx, |root, _, cx| f(root.title_bar().read(cx)))
+        .expect("window open")
+}
+
+#[gpui::test]
+async fn clicking_close_light_dispatches_close(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_click(centre(TrafficLight::Close), Modifiers::none());
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::Close]);
+}
+
+#[gpui::test]
+async fn clicking_minimize_light_dispatches_minimize(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_click(centre(TrafficLight::Minimize), Modifiers::none());
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::Minimize]);
+}
+
+#[gpui::test]
+async fn clicking_zoom_light_dispatches_zoom(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_click(centre(TrafficLight::Zoom), Modifiers::none());
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::Zoom]);
+}
+
+#[gpui::test]
+async fn actions_reach_the_window_without_a_click(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.dispatch_action(kimbo_next::MinimizeWindow);
+    vcx.dispatch_action(kimbo_next::ZoomWindow);
+    vcx.dispatch_action(kimbo_next::CloseWindow);
+    assert_eq!(
+        calls(&vcx, handle.into()),
+        vec![
+            WindowControl::Minimize,
+            WindowControl::Zoom,
+            WindowControl::Close
+        ]
+    );
+}
+
+#[gpui::test]
+async fn clicking_light_does_not_start_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    // The gap between two lights belongs to the light group, as in the Tauri
+    // app, so it must not start a drag either.
+    let gap = point(px(28.0), px(18.0));
+    vcx.simulate_click(gap, Modifiers::none());
+    assert_eq!(calls(&vcx, handle.into()), vec![]);
+    for light in TrafficLight::ALL {
+        vcx.simulate_click(centre(light), Modifiers::none());
+    }
+    let recorded = calls(&vcx, handle.into());
+    assert!(
+        !recorded.contains(&WindowControl::StartMove),
+        "a light click started a window move: {recorded:?}"
+    );
+    assert_eq!(recorded.len(), 3, "one call per light: {recorded:?}");
+}
+
+#[gpui::test]
+async fn mouse_down_on_bar_starts_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_mouse_down(
+        point(px(200.0), px(18.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::StartMove]);
+}
+
+#[gpui::test]
+async fn mouse_down_below_bar_does_not_start_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_mouse_down(
+        point(px(200.0), px(37.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(calls(&vcx, handle.into()), vec![]);
+}
+
+#[gpui::test]
+async fn double_click_on_bar_calls_titlebar_double_click_once(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    double_click(&mut vcx, point(px(200.0), px(18.0)));
+    // First press starts a move (AppKit returns from the drag loop at once
+    // when the mouse does not move); the second press of the double-click
+    // performs the double-click action and does not start another move.
+    assert_eq!(
+        calls(&vcx, handle.into()),
+        vec![WindowControl::StartMove, WindowControl::TitlebarDoubleClick]
+    );
+}
+
+#[gpui::test]
+async fn double_click_on_light_does_not_zoom_twice(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    double_click(&mut vcx, centre(TrafficLight::Zoom));
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::Zoom]);
+}
+
+#[gpui::test]
+async fn hovering_group_shows_glyphs(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    hover(&mut vcx, point(px(400.0), px(18.0)));
+    assert!(!bar(&mut vcx, handle, |b| b.glyphs_visible()));
+    hover(&mut vcx, centre(TrafficLight::Minimize));
+    assert!(bar(&mut vcx, handle, |b| b.glyphs_visible()));
+    hover(&mut vcx, point(px(400.0), px(18.0)));
+    assert!(!bar(&mut vcx, handle, |b| b.glyphs_visible()));
+}
+
+#[gpui::test]
+async fn hovering_a_light_brightens_only_that_light(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let fg = fg_of("kimbo-dark");
+    hover(&mut vcx, centre(TrafficLight::Close));
+    let fills: Vec<Rgba> = TrafficLight::ALL
+        .iter()
+        .map(|l| bar(&mut vcx, handle, |b| b.light_fill(*l)))
+        .collect();
+    assert_eq!(
+        fills[0],
+        brighten(light_color(TrafficLight::Close, true, fg), HOVER_BRIGHTNESS)
+    );
+    assert_eq!(fills[1], light_color(TrafficLight::Minimize, true, fg));
+    assert_eq!(fills[2], light_color(TrafficLight::Zoom, true, fg));
+}
+
+#[gpui::test]
+async fn deactivation_switches_to_unfocused(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let fg = fg_of("kimbo-dark");
+    hover(&mut vcx, centre(TrafficLight::Zoom));
+    assert!(bar(&mut vcx, handle, |b| b.is_focused()));
+    assert!(bar(&mut vcx, handle, |b| b.glyphs_visible()));
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Close)),
+        light_color(TrafficLight::Close, true, fg)
+    );
+
+    vcx.deactivate_window();
+
+    assert!(!bar(&mut vcx, handle, |b| b.is_focused()));
+    assert!(
+        !bar(&mut vcx, handle, |b| b.glyphs_visible()),
+        "glyphs stay hidden while unfocused, even under the pointer"
+    );
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Close)),
+        light_color(TrafficLight::Close, false, fg)
+    );
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Minimize)),
+        light_color(TrafficLight::Minimize, false, fg)
+    );
+
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(bar(&mut vcx, handle, |b| b.is_focused()));
+}
+
+#[gpui::test]
+async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let dark = theme("kimbo-dark");
+    let light = theme("kimbo-light");
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.background()),
+        bar_background(&dark, 1.0)
+    );
+
+    handle
+        .update(&mut vcx, |root, _, cx| {
+            root.set_opacity(0.8, cx);
+            root.set_theme(light.clone(), cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.background()),
+        bar_background(&light, 0.8)
+    );
+    let name = handle
+        .update(&mut vcx, |root, _, _| root.theme().name.clone())
+        .unwrap();
+    assert_eq!(name, light.name);
+
+    vcx.deactivate_window();
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Zoom)),
+        light_color(TrafficLight::Zoom, false, fg_of("kimbo-light")),
+        "unfocused lights follow the new theme's foreground"
+    );
+}
+
+#[gpui::test]
+async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
+    let current = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, cx| {
+                (
+                    root.theme().name.clone(),
+                    root.title_bar().read(cx).background(),
+                )
+            })
+            .unwrap()
+    };
+    let (first, _) = current(&mut vcx);
+    let start = names
+        .iter()
+        .position(|n| theme(n).name == first)
+        .expect("starts on a builtin theme");
+    assert_eq!(names[start], "kimbo-dark");
+    for step in 1..=names.len() {
+        vcx.simulate_keystrokes("cmd-shift-t");
+        let expected = theme(names[(start + step) % names.len()]);
+        let (name, bg) = current(&mut vcx);
+        assert_eq!(name, expected.name);
+        assert_eq!(bg, bar_background(&expected, 1.0));
+    }
+}
+
+#[gpui::test]
+async fn two_windows_keep_separate_state(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+
+    // b is active now, so a was deactivated by the platform.
+    assert!(!bar(&mut vcx_a, a, |t| t.is_focused()));
+    assert!(bar(&mut vcx_b, b, |t| t.is_focused()));
+
+    vcx_b.simulate_click(centre(TrafficLight::Close), Modifiers::none());
+    assert_eq!(calls(&vcx_b, b.into()), vec![WindowControl::Close]);
+    assert_eq!(calls(&vcx_a, a.into()), vec![], "a recorded b's click");
+
+    b.update(&mut vcx_b, |root, _, cx| {
+        root.set_theme(theme("kimbo-light"), cx)
+    })
+    .unwrap();
+    vcx_b.run_until_parked();
+    assert_eq!(
+        bar(&mut vcx_a, a, |t| t.background()),
+        bar_background(&theme("kimbo-dark"), 1.0),
+        "a theme change on b leaked into a"
+    );
+}
+
+#[gpui::test]
+fn main_window_options_match_brief(cx: &mut TestAppContext) {
+    let options = cx.update(|cx| main_window_options(cx));
+    let titlebar = options.titlebar.expect("titled window");
+    assert!(titlebar.appears_transparent);
+    assert!(options.app_owns_titlebar_drag);
+    assert_eq!(
+        options.window_background,
+        WindowBackgroundAppearance::Transparent
+    );
+    assert_eq!(options.window_min_size, Some(size(px(600.0), px(400.0))));
+}
+
+fn glyph_opacity(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> f32 {
+    handle
+        .update(vcx, |root, _, cx| {
+            root.title_bar().read(cx).glyph_opacity(cx)
+        })
+        .unwrap()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[gpui::test]
+async fn glyphs_fade_in_over_120ms_and_reverse_without_a_jump(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    assert!(near(glyph_opacity(&mut vcx, handle), 0.0));
+
+    hover(&mut vcx, centre(TrafficLight::Close));
+    assert!(
+        near(glyph_opacity(&mut vcx, handle), 0.0),
+        "fade starts at 0"
+    );
+    cx.executor().advance_clock(Duration::from_millis(60));
+    let mid = glyph_opacity(&mut vcx, handle);
+    assert!(near(mid, 0.5), "half way at 60 ms, got {mid}");
+
+    // Leaving mid-fade fades out from where it was, not from 1.
+    hover(&mut vcx, point(px(400.0), px(18.0)));
+    assert!(near(glyph_opacity(&mut vcx, handle), 0.5));
+    cx.executor().advance_clock(Duration::from_millis(60));
+    assert!(near(glyph_opacity(&mut vcx, handle), 0.25));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    assert!(near(glyph_opacity(&mut vcx, handle), 0.0));
+
+    hover(&mut vcx, centre(TrafficLight::Close));
+    cx.executor().advance_clock(GLYPH_FADE);
+    assert!(
+        near(glyph_opacity(&mut vcx, handle), 1.0),
+        "fully shown at 120 ms"
+    );
+}
+
+#[gpui::test]
+async fn light_brightens_over_100ms(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let fg = fg_of("kimbo-dark");
+    let base = light_color(TrafficLight::Zoom, true, fg);
+    let lit = brighten(base, HOVER_BRIGHTNESS);
+    let now = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, cx| {
+                root.title_bar()
+                    .read(cx)
+                    .light_fill_now(TrafficLight::Zoom, cx)
+            })
+            .unwrap()
+    };
+    hover(&mut vcx, centre(TrafficLight::Zoom));
+    assert_eq!(now(&mut vcx), base);
+    cx.executor().advance_clock(Duration::from_millis(50));
+    let mid = now(&mut vcx);
+    assert!(
+        near(mid.r, (base.r + lit.r) / 2.0),
+        "half way at 50 ms: {mid:?}"
+    );
+    cx.executor().advance_clock(LIGHT_HOVER_FADE);
+    assert_eq!(now(&mut vcx), lit);
+}

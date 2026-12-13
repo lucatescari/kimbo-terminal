@@ -161,3 +161,37 @@ let img: image::RgbaImage = cx.capture_screenshot(*handle).unwrap();
   including AppKit chrome, the route is a real window plus
   `CGWindowListCreateImage`/ScreenCaptureKit (needs Screen Recording
   permission), not covered by gpui.
+
+## Title bar (Task 3)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `PathBuilder::stroke` | `G/path_builder.rs:126` | `pub fn stroke(width: Pixels) -> Self` | Default caps are `LineCap::Butt`. For round caps use `.with_style(PathStyle::Stroke(StrokeOptions { line_width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() }))`. `StrokeOptions`, `LineCap`, `LineJoin`, `FillRule` are re-exported from `gpui`. |
+| `PathBuilder::add_polygon` | `G/path_builder.rs:230` | `pub fn add_polygon(&mut self, points: &[Point<Pixels>], closed: bool)` | Used for the filled zoom triangles (`PathBuilder::fill()`, even-odd by default). |
+| `Path` | `G/path_builder.rs:387` | `pub struct Path` | **Not generic** in 0.3.0 (older docs show `Path<Pixels>`). `build()` returns `anyhow::Result<Path>`. Coordinates are window logical pixels. |
+| `Window::paint_path` | `G/window.rs:5605` | `pub fn paint_path(&mut self, path: Path, color: impl Into<Background>)` | Multiplies by `element_opacity()`, so a parent div's `.opacity(x)` fades canvas-drawn paths. |
+| `canvas` | `G/elements/canvas.rs:10` | `pub fn canvas<T>(prepaint: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T, paint: impl FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)) -> Canvas<T>` | Give it `.size_full()`. |
+| `Window::dispatch_action` | `G/window.rs:3208` | `pub fn dispatch_action(&mut self, action: Box<dyn Action>, cx: &mut App)` | **Deferred** (`cx.defer`). Dispatches from the focused node, or the root node when nothing is focused. Tests need a `run_until_parked` (the `simulate_*` helpers do it). |
+| `App::on_action` (global) | `G/app.rs:3014` | `pub fn on_action<A: Action>(&mut self, listener: impl Fn(&A, &mut Self))` | Bubble phase only, so it never sees an action a window handler already handled. Not usable as a test spy. |
+| `ClickEvent::click_count` | `G/interactive.rs:424` | `pub fn click_count(&self) -> usize` | For mouse clicks it is the **mouse-up** event's `click_count`. |
+| `InteractiveElement::on_hover` | `G/elements/div.rs:1707` | `fn on_hover(self, listener: impl Fn(&bool, &mut Window, &mut App)) -> Self` | Needs `.id(..)`. Fires on enter and leave. |
+| `Bounds::contains` | `G/geometry.rs:1500` | `pub fn contains(&self, point: &Point<T>) -> bool` | Right and bottom edges exclusive. |
+| `BackgroundExecutor::now` | `G/executor.rs:192` | `pub fn now(&self) -> Instant` | `gpui_scheduler::Instant` is `web_time::Instant`, which is `std::time::Instant` on macOS, so a `std::time::Instant` field can store it. Test clock; `TestAppContext::executor().advance_clock(d)` moves it. |
+| `Window::request_animation_frame` | `G/window.rs:3389` | `pub fn request_animation_frame(&self)` | Notifies the current view next frame. Call from `render` while a transition runs. |
+| `AnimationExt::with_animation` | `G/elements/animation.rs:98` | `fn with_animation(self, id, Animation, animator: impl Fn(Self, f32) -> Self)` | State is keyed by element id and starts on first render; no built-in retarget from the current value. Kimbo uses a small `Fade` struct on the executor clock instead (title bar), so a hover that ends mid-fade reverses from where it is. Spring animations (`SpringAnimationElement`) do retarget but have no fixed duration. |
+| `cx.bind_keys` / `KeyBinding::new` | `G/app.rs:2995`, `G/keymap/binding.rs:35` | `KeyBinding::new("cmd-shift-t", Action, None)` | `VisualTestContext::simulate_keystrokes("cmd-shift-t")` drives it in tests. |
+| `actions!` | `G/action.rs:24` | `actions!(namespace, [A, B])` | Doc comments on each name are allowed. |
+
+Test platform behaviour found in Task 3:
+
+- `VisualTestContext::simulate_click` always sends `click_count: 1`. For a
+  double-click send `MouseDownEvent`/`MouseUpEvent` pairs with counts 1 then 2
+  via `simulate_event`.
+- A window opened in a test is not treated as active until
+  `window.activate_window()` plus `run_until_parked`. Activating a second
+  window deactivates the first (observers fire on both).
+- Window-control calls go through Kimbo's seam `kimbo_next::WindowControls`
+  (gpui global; `Native` when absent, `Recording` in tests) because of the
+  test-window panics listed above.
+- Calling `set_native_titlebar_visibility(false)` inside the `open_window`
+  build closure works: the platform window exists by then.

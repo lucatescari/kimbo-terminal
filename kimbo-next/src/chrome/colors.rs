@@ -30,6 +30,30 @@ pub fn bar_background(theme: &kimbo_config::JsonResolvedTheme, opacity: f32) -> 
     }
 }
 
+/// The theme's foreground colour, used for unfocused lights. An unparsable
+/// hex falls back to white so unfocused lights stay visible on dark bars.
+pub fn theme_foreground(theme: &kimbo_config::JsonResolvedTheme) -> Rgba {
+    let (r, g, b) = kimbo_config::theme::parse_hex(&theme.foreground).unwrap_or((255, 255, 255));
+    Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: 1.0,
+    }
+}
+
+/// Straight per-channel blend from `a` (t = 0) to `b` (t = 1).
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba {
+        r: l(a.r, b.r),
+        g: l(a.g, b.g),
+        b: l(a.b, b.b),
+        a: l(a.a, b.a),
+    }
+}
+
 pub fn brighten(c: Rgba, factor: f32) -> Rgba {
     Rgba {
         r: (c.r * factor).clamp(0.0, 1.0),
@@ -89,6 +113,25 @@ mod tests {
         let c = bar_background(&t, 0.5);
         assert_eq!((c.r, c.g, c.b), (0.0, 0.0, 0.0));
         assert!(close(c.a, 0.5));
+    }
+
+    #[test]
+    fn theme_foreground_parses_hex() {
+        let mut t = theme("kimbo-dark");
+        t.foreground = "#336699".into();
+        assert_eq!(theme_foreground(&t), rgb(0x336699));
+        t.foreground = "nope".into();
+        assert_eq!(theme_foreground(&t), rgb(0xffffff));
+    }
+
+    #[test]
+    fn mix_endpoints_and_midpoint() {
+        let a = rgb(0x000000);
+        let b = rgb(0xffffff);
+        assert_eq!(mix(a, b, 0.0), a);
+        assert_eq!(mix(a, b, 1.0), b);
+        assert!(close(mix(a, b, 0.5).g, 0.5));
+        assert_eq!(mix(a, b, 7.0), b);
     }
 
     #[test]
