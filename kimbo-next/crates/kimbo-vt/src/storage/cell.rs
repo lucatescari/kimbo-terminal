@@ -295,6 +295,65 @@ mod tests {
         assert!(!cell.protected());
     }
 
+    // Ghostty: style.zig "Style.hash distinguishes the same value in
+    // different fields".
+    #[test]
+    fn style_hash_distinguishes_the_same_value_in_different_fields() {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let hash = |s: &Style| BuildHasherDefault::<DefaultHasher>::default().hash_one(s);
+        let flag = |f| Style {
+            flags: f,
+            ..Style::default()
+        };
+        let styles = [
+            Style::default(),
+            Style {
+                fg: Color::Palette(1),
+                ..Style::default()
+            },
+            Style {
+                bg: Color::Palette(1),
+                ..Style::default()
+            },
+            Style {
+                underline_color: Color::Palette(1),
+                ..Style::default()
+            },
+            Style {
+                fg: Color::Rgb(1, 2, 3),
+                ..Style::default()
+            },
+            Style {
+                underline_color: Color::Rgb(1, 2, 3),
+                ..Style::default()
+            },
+            flag(StyleFlags::BOLD),
+            Style {
+                underline: Underline::Single,
+                ..Style::default()
+            },
+            Style {
+                fg: Color::Palette(1),
+                underline_color: Color::Palette(1),
+                ..Style::default()
+            },
+            Style {
+                bg: Color::Palette(0),
+                flags: StyleFlags::BOLD,
+                ..Style::default()
+            },
+        ];
+        for (i, a) in styles.iter().enumerate() {
+            // Hashing is a pure function of the value.
+            assert_eq!(hash(a), hash(a));
+            assert_eq!(a, a);
+            for b in &styles[i + 1..] {
+                assert_ne!(a, b);
+                assert_ne!(hash(a), hash(b), "{a:?} vs {b:?}");
+            }
+        }
+    }
+
     #[test]
     fn template_cells_match_with_char() {
         for style in [StyleId::DEFAULT, StyleId(1), StyleId(65535)] {

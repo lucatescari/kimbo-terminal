@@ -14,13 +14,20 @@
 //!   background (from an erase or a scroll with a coloured pen) has a style
 //!   with only `bg` set.
 //! * `hyperlink` is the OSC 8 URI.
+//! * Colours stay unresolved in cells: a cell's `fg`, `bg` and
+//!   `underline_color` are `Default`, a palette index or a direct colour, as
+//!   the program set them. `palette` holds the 256 colours now in effect
+//!   (the default palette with the program's OSC 4 changes), so two dumps
+//!   agree on what a palette index means. `foreground`, `background` and
+//!   `cursor_color` are the dynamic colours in effect (the OSC 10 to 12
+//!   override, else the app's default), `None` when neither is set.
 //! * `scrollback` runs oldest first; its last row is the one just above the
 //!   active area.
 
 use serde::{Deserialize, Serialize};
 
 use crate::storage::cell::Style;
-use crate::terminal::CursorState;
+use crate::terminal::{CursorState, Rgb};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridDump {
@@ -32,6 +39,10 @@ pub struct GridDump {
     pub alt_screen: bool,
     pub title: String,
     pub cwd: Option<String>,
+    pub palette: Vec<Rgb>,
+    pub foreground: Option<Rgb>,
+    pub background: Option<Rgb>,
+    pub cursor_color: Option<Rgb>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +136,29 @@ impl GridDump {
             format!("{:?}", other.title),
         );
         field("cwd", format!("{:?}", self.cwd), format!("{:?}", other.cwd));
+        field(
+            "foreground",
+            format!("{:?}", self.foreground),
+            format!("{:?}", other.foreground),
+        );
+        field(
+            "background",
+            format!("{:?}", self.background),
+            format!("{:?}", other.background),
+        );
+        field(
+            "cursor_color",
+            format!("{:?}", self.cursor_color),
+            format!("{:?}", other.cursor_color),
+        );
+        field(
+            "palette entries",
+            self.palette.len().to_string(),
+            other.palette.len().to_string(),
+        );
+        for (i, (a, b)) in self.palette.iter().zip(&other.palette).enumerate() {
+            field(&format!("palette {i}"), format!("{a:?}"), format!("{b:?}"));
+        }
         field(
             "active rows",
             self.active.len().to_string(),
@@ -247,6 +281,10 @@ mod tests {
             alt_screen: false,
             title: String::new(),
             cwd: None,
+            palette: vec![Rgb::default(); 256],
+            foreground: None,
+            background: None,
+            cursor_color: None,
         }
     }
 
@@ -277,6 +315,32 @@ mod tests {
                 "row 1 col 2: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)",
             ]
         );
+    }
+
+    #[test]
+    fn diff_names_the_palette_and_the_dynamic_colours() {
+        let a = dump(&["ab"], &[]);
+        let mut b = a.clone();
+        b.palette[1] = Rgb::new(1, 2, 3);
+        b.palette[255] = Rgb::new(4, 5, 6);
+        b.foreground = Some(Rgb::new(7, 8, 9));
+        b.cursor_color = Some(Rgb::new(0, 0, 1));
+        assert_eq!(
+            a.diff(&b),
+            [
+                "foreground: kimbo=None ghostty=Some(Rgb { r: 7, g: 8, b: 9 })",
+                "cursor_color: kimbo=None ghostty=Some(Rgb { r: 0, g: 0, b: 1 })",
+                "palette 1: kimbo=Rgb { r: 0, g: 0, b: 0 } ghostty=Rgb { r: 1, g: 2, b: 3 }",
+                "palette 255: kimbo=Rgb { r: 0, g: 0, b: 0 } ghostty=Rgb { r: 4, g: 5, b: 6 }",
+            ]
+        );
+        // The palette is not part of a cell: a cell that points at palette
+        // entry 1 is the same cell whatever the entry holds.
+        let mut c = a.clone();
+        c.active[0].cells[0].style.fg = Color::Palette(1);
+        let mut d = c.clone();
+        d.palette[1] = Rgb::new(9, 9, 9);
+        assert_eq!(c.active, d.active);
     }
 
     #[test]

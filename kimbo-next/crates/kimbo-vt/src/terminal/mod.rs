@@ -21,8 +21,10 @@
 //! inserting and deleting (ICH, DCH, IL, DL, DECIC, DECDC), scrolling (IND,
 //! NEL, RI, SU, SD, DECBI, DECFI), DECALN, REP, SGR, every mode (SM, RM,
 //! DECSET, DECRST, XTSAVE, XTRESTORE), the alternate screen, DECSCUSR, RIS
-//! and DECSTR. Every character is one column wide until Unicode widths
-//! arrive.
+//! and DECSTR, the full SGR walk and the colour state (the 256-colour palette and
+//! the foreground, background and cursor colours, set, reset and queried
+//! through OSC 4, 10 to 12, 104 and 110 to 112). Every character is one column
+//! wide until Unicode widths arrive.
 //!
 //! Wide characters (Task 9) must add the boundary clean-up Ghostty does
 //! where an edit would split a two-column character.
@@ -30,15 +32,20 @@
 //! Layout: `cursor` (movement, tab stops and saved state), `edit` (erase,
 //! insert, delete), `scroll` (regions, index, scrolling), `screen` (the two
 //! screens, mode effects, resets), `modes`, `charsets` and `tabstops` (their
-//! data), this file (printing, resize, damage, snapshots).
+//! data), `sgr` (the SGR walk), `palette` and `osc_color` (colours and their
+//! OSCs), this file (printing, resize, damage, snapshots).
 
 mod charsets;
 mod cursor;
 mod edit;
 mod modes;
+mod osc_color;
+pub mod palette;
 mod screen;
 mod scroll;
+pub(crate) mod sgr;
 mod tabstops;
+mod x11_colors;
 
 #[cfg(test)]
 mod mode_tests;
@@ -47,6 +54,7 @@ mod tests;
 
 pub use cursor::{CursorState, CursorStyle};
 pub use modes::{mode_from_int, Mode, Modes};
+pub use palette::{Palette, Rgb};
 
 pub(crate) use charsets::{ActiveSlot, Charset, Slot};
 pub(crate) use cursor::ProtectedMode;
@@ -129,6 +137,32 @@ impl Terminal {
         self.core.cursor_state()
     }
 
+    /// The colour palette and the dynamic colours (OSC 4, 10, 11, 12).
+    pub fn palette(&self) -> &Palette {
+        &self.core.palette
+    }
+
+    /// Replace the default palette (a theme). Entries a program changed with
+    /// OSC 4 keep their value; the others take the new default.
+    pub fn set_default_palette(&mut self, colors: [Rgb; 256]) {
+        self.core.palette.change_default(colors);
+    }
+
+    /// The default foreground colour, used while OSC 10 has not set one.
+    pub fn set_default_foreground(&mut self, color: Option<Rgb>) {
+        self.core.palette.foreground.default = color;
+    }
+
+    /// The default background colour, used while OSC 11 has not set one.
+    pub fn set_default_background(&mut self, color: Option<Rgb>) {
+        self.core.palette.background.default = color;
+    }
+
+    /// The default cursor colour, used while OSC 12 has not set one.
+    pub fn set_default_cursor_color(&mut self, color: Option<Rgb>) {
+        self.core.palette.cursor.default = color;
+    }
+
     /// The terminal modes.
     pub fn modes(&self) -> &Modes {
         &self.core.modes
@@ -170,9 +204,15 @@ pub(crate) struct Core {
     other: Option<Screen>,
     alt_active: bool,
     pub(crate) modes: Modes,
+    pub(crate) palette: Palette,
     tabstops: Tabstops,
     pub(crate) events: Vec<Event>,
     pub(crate) pty_out: Vec<u8>,
+    /// The payload of the OSC being received (see `stream`).
+    pub(crate) osc_buf: Vec<u8>,
+    /// The OSC being received outgrew the buffer's limit (see `stream`) and
+    /// is dropped.
+    pub(crate) osc_overflow: bool,
     /// Scrollback lines of the primary screen; the alternate keeps none.
     scrollback_lines: usize,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
@@ -201,9 +241,12 @@ impl Core {
             other: None,
             alt_active: false,
             modes: Modes::default(),
+            palette: Palette::default(),
             tabstops: Tabstops::new(usize::from(cols), TABSTOP_INTERVAL),
             events: Vec::new(),
             pty_out: Vec::new(),
+            osc_buf: Vec::new(),
+            osc_overflow: false,
             scrollback_lines: config.scrollback_lines,
             region: Region::full(cols, rows),
             print_plain: true,
@@ -490,6 +533,10 @@ impl Core {
             alt_screen: self.alt_active,
             title: self.title.clone(),
             cwd: self.cwd.clone(),
+            palette: self.palette.colors().to_vec(),
+            foreground: self.palette.foreground(),
+            background: self.palette.background(),
+            cursor_color: self.palette.cursor(),
         }
     }
 }

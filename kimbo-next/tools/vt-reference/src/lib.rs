@@ -19,16 +19,34 @@ use kimbo_vt::{Config, GridDump, Terminal};
 use serde::Deserialize;
 
 /// kimbo-vt's dump after feeding `bytes` to a fresh terminal.
+// The struct update keeps this working when `Config` gains fields.
+#[allow(clippy::needless_update)]
 pub fn kimbo_dump(cols: u16, rows: u16, scrollback: usize, bytes: &[u8]) -> GridDump {
     let mut t = Terminal::new(
         cols,
         rows,
         Config {
             scrollback_lines: scrollback,
+            ..Config::default()
         },
     );
     t.feed(bytes);
     t.dump()
+}
+
+/// What kimbo-vt writes to the pty after feeding `bytes` to a fresh terminal.
+pub fn kimbo_pty_output(cols: u16, rows: u16, bytes: &[u8]) -> Vec<u8> {
+    let mut t = Terminal::new(cols, rows, Config::default());
+    t.feed(bytes);
+    t.take_pty_output()
+}
+
+/// What Ghostty writes to the pty after the same bytes.
+pub fn ghostty_pty_output(cols: u16, rows: u16, bytes: &[u8]) -> Vec<u8> {
+    let scrollback = Config::default().scrollback_lines;
+    let mut t = GhosttyTerminal::new(cols, rows, scrollback);
+    t.feed(bytes);
+    t.take_pty_output()
 }
 
 /// Every difference between two dumps, or `Ok(())` when they match. Both

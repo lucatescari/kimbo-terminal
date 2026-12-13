@@ -22,9 +22,9 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Parser.zig: csi: change cursor
 - [later: Task 11] terminal/Parser.zig: osc: change window title
 - [later: Task 11] terminal/Parser.zig: osc: change window title (end in esc)
-- [later: Task 8] terminal/Parser.zig: osc: 112 incomplete sequence
-- [later: Task 8] terminal/Parser.zig: osc: 104 empty
-- [later: Task 8] terminal/Parser.zig: osc: 105 empty
+- [x] terminal/Parser.zig: osc: 112 incomplete sequence
+- [x] terminal/Parser.zig: osc: 104 empty
+- [x] terminal/Parser.zig: osc: 105 empty
 - [x] terminal/Parser.zig: csi: too many params
 - [x] terminal/Parser.zig: csi: sgr with up to our max parameters
 - [x] terminal/Parser.zig: csi: sgr beyond our max drops it
@@ -427,7 +427,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: printSlice width transition without a grapheme break
 - [ ] terminal/Terminal.zig: Terminal: printSlice grapheme cluster inside a run
 - [ ] terminal/Terminal.zig: Terminal: printSlice run ending on a kitty placeholder
-- [ ] terminal/Terminal.zig: Terminal: printAttributes
+- [later: Task 11] terminal/Terminal.zig: Terminal: printAttributes
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete then wide char at right edge
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete twice leaves blank rows undirtied
 - [ ] terminal/Terminal.zig: Terminal: blank bit with colored blank cells
@@ -496,7 +496,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: softReset pen, protection, and charsets
 - [x] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
 - [later: Task 12] terminal/Terminal.zig: Terminal: softReset status display and checksum
-- [later: Task 8] terminal/Terminal.zig: Terminal: softReset palette
+- [x] terminal/Terminal.zig: Terminal: softReset palette
 - [ ] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
 - [ ] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
 - [ ] terminal/Terminal.zig: Terminal: resize with left and right margin set
@@ -1205,7 +1205,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream CSI W clear tab stops
 - [ ] terminal/stream.zig: stream CSI W tab set
 - [ ] terminal/stream.zig: stream CSI ? W reset tab stops
-- [ ] terminal/stream.zig: stream: SGR with 17+ parameters for underline color
+- [x] (partial: the attribute count, not observable, the style shows every parameter was applied) terminal/stream.zig: stream: SGR with 17+ parameters for underline color
 - [ ] terminal/stream.zig: stream: tab clear with no param clears the current stop
 - [ ] terminal/stream.zig: stream: tab clear with overflowing param
 - [ ] terminal/stream.zig: stream: apc bulk slice
@@ -1252,78 +1252,78 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: continuation exact cap and large unfinished string
 - [ ] terminal/stream.zig: stream: continuation allocation failure recovers
 - [ ] terminal/stream.zig: stream: continuation every-byte cuts preserve future behavior
-- [ ] terminal/sgr.zig: sgr: Attribute C compat
-- [ ] terminal/sgr.zig: sgr: Parser
-- [ ] terminal/sgr.zig: sgr: Parser multiple
-- [ ] terminal/sgr.zig: sgr: unsupported with colon
-- [ ] terminal/sgr.zig: sgr: unsupported with multiple colon
-- [ ] terminal/sgr.zig: sgr: bold
-- [ ] terminal/sgr.zig: sgr: italic
-- [ ] terminal/sgr.zig: sgr: underline
-- [ ] terminal/sgr.zig: sgr: underline styles
-- [ ] terminal/sgr.zig: sgr: underline style with more
-- [ ] terminal/sgr.zig: sgr: underline style with too many colons
-- [ ] terminal/sgr.zig: sgr: blink
-- [ ] terminal/sgr.zig: sgr: inverse
-- [ ] terminal/sgr.zig: sgr: strikethrough
-- [ ] terminal/sgr.zig: sgr: 8 color
-- [ ] terminal/sgr.zig: sgr: 256 color
-- [ ] terminal/sgr.zig: sgr: 256 color underline
-- [ ] terminal/sgr.zig: sgr: 24-bit bg color
-- [ ] terminal/sgr.zig: sgr: underline color
-- [ ] terminal/sgr.zig: sgr: reset underline color
-- [ ] terminal/sgr.zig: sgr: invisible
-- [ ] terminal/sgr.zig: sgr: underline, bg, and fg
-- [ ] terminal/sgr.zig: sgr: direct color fg missing color
-- [ ] terminal/sgr.zig: sgr: direct color bg missing color
-- [ ] terminal/sgr.zig: sgr: direct fg/bg/underline ignore optional color space
-- [ ] terminal/sgr.zig: sgr: direct fg colon with too many colons
-- [ ] terminal/sgr.zig: sgr: direct fg colon with colorspace and extra param
-- [ ] terminal/sgr.zig: sgr: direct fg colon no colorspace and extra param
-- [ ] terminal/sgr.zig: sgr: kakoune input
-- [ ] terminal/sgr.zig: sgr: kakoune input issue underline, fg, and bg
-- [ ] terminal/sgr.zig: sgr: underline colon with trailing separator and short slice
-- [ ] terminal/style.zig: Style.Color constructors leave unused bits zero
-- [ ] terminal/style.zig: Style.hash distinguishes the same value in different fields
-- [ ] terminal/style.zig: Style.withAttribute reset_bold clears bold and faint only
-- [ ] terminal/style.zig: Style VT formatting empty
-- [ ] terminal/style.zig: Style VT formatting bold
-- [ ] terminal/style.zig: Style VT formatting faint
-- [ ] terminal/style.zig: Style VT formatting italic
-- [ ] terminal/style.zig: Style VT formatting blink
-- [ ] terminal/style.zig: Style VT formatting inverse
-- [ ] terminal/style.zig: Style VT formatting invisible
-- [ ] terminal/style.zig: Style VT formatting strikethrough
-- [ ] terminal/style.zig: Style VT formatting overline
-- [ ] terminal/style.zig: Style VT formatting underline single
-- [ ] terminal/style.zig: Style VT formatting underline double
-- [ ] terminal/style.zig: Style VT formatting underline curly
-- [ ] terminal/style.zig: Style VT formatting underline dotted
-- [ ] terminal/style.zig: Style VT formatting underline dashed
-- [ ] terminal/style.zig: Style VT formatting fg palette
-- [ ] terminal/style.zig: Style VT formatting fg rgb
-- [ ] terminal/style.zig: Style VT formatting bg palette
-- [ ] terminal/style.zig: Style VT formatting bg rgb
-- [ ] terminal/style.zig: Style VT formatting underline_color palette
-- [ ] terminal/style.zig: Style VT formatting underline_color rgb
-- [ ] terminal/style.zig: Style VT formatting multiple flags
-- [ ] terminal/style.zig: Style VT formatting all flags
-- [ ] terminal/style.zig: Style VT formatting combined colors and flags
-- [ ] terminal/style.zig: Style VT formatting all colors rgb
-- [ ] terminal/style.zig: Style VT formatting all colors palette
-- [ ] terminal/style.zig: Style VT formatting palette with palette set emits rgb
-- [ ] terminal/style.zig: Style VT formatting all palette colors with palette set
-- [ ] terminal/style.zig: Set basic usage
-- [ ] terminal/style.zig: Set capacities
-- [ ] terminal/style.zig: Set zero capacity
-- [ ] terminal/style.zig: Style HTML formatting basic bold
-- [ ] terminal/style.zig: Style HTML formatting fg color rgb
-- [ ] terminal/style.zig: Style HTML formatting bg color palette
-- [ ] terminal/style.zig: Style HTML formatting combined colors and flags
-- [ ] terminal/style.zig: Style HTML formatting single decoration line
-- [ ] terminal/style.zig: Style HTML formatting multiple decoration lines
-- [ ] terminal/style.zig: Style HTML formatting palette with palette set emits rgb
-- [ ] terminal/style.zig: Style HTML formatting all palette colors with palette set
+- [skip: C ABI type check, not behaviour] terminal/sgr.zig: sgr: Attribute C compat
+- [x] (partial: the unknown attribute itself is not observable, what follows it is asserted) terminal/sgr.zig: sgr: Parser
+- [x] (partial: the end of the iterator, there is none) terminal/sgr.zig: sgr: Parser multiple
+- [x] (partial: the unknown attribute itself is not observable, what follows it is asserted) terminal/sgr.zig: sgr: unsupported with colon
+- [x] (partial: the unknown attribute itself is not observable, what follows it is asserted) terminal/sgr.zig: sgr: unsupported with multiple colon
+- [x] terminal/sgr.zig: sgr: bold
+- [x] terminal/sgr.zig: sgr: italic
+- [x] terminal/sgr.zig: sgr: underline
+- [x] terminal/sgr.zig: sgr: underline styles
+- [x] terminal/sgr.zig: sgr: underline style with more
+- [x] (partial: the unknown attribute itself is not observable, what follows it is asserted) terminal/sgr.zig: sgr: underline style with too many colons
+- [x] terminal/sgr.zig: sgr: blink
+- [x] terminal/sgr.zig: sgr: inverse
+- [x] terminal/sgr.zig: sgr: strikethrough
+- [x] terminal/sgr.zig: sgr: 8 color
+- [x] terminal/sgr.zig: sgr: 256 color
+- [x] terminal/sgr.zig: sgr: 256 color underline
+- [x] terminal/sgr.zig: sgr: 24-bit bg color
+- [x] terminal/sgr.zig: sgr: underline color
+- [x] terminal/sgr.zig: sgr: reset underline color
+- [x] terminal/sgr.zig: sgr: invisible
+- [x] terminal/sgr.zig: sgr: underline, bg, and fg
+- [x] terminal/sgr.zig: sgr: direct color fg missing color
+- [x] terminal/sgr.zig: sgr: direct color bg missing color
+- [x] terminal/sgr.zig: sgr: direct fg/bg/underline ignore optional color space
+- [x] (partial: the unknown attribute itself is not observable, what follows it is asserted) terminal/sgr.zig: sgr: direct fg colon with too many colons
+- [x] terminal/sgr.zig: sgr: direct fg colon with colorspace and extra param
+- [x] terminal/sgr.zig: sgr: direct fg colon no colorspace and extra param
+- [x] terminal/sgr.zig: sgr: kakoune input
+- [x] terminal/sgr.zig: sgr: kakoune input issue underline, fg, and bg
+- [x] (partial: the two unknown attributes are not observable, that the pen is unchanged is asserted) terminal/sgr.zig: sgr: underline colon with trailing separator and short slice
+- [skip: layout of Ghostty's packed color struct] terminal/style.zig: Style.Color constructors leave unused bits zero
+- [x] terminal/style.zig: Style.hash distinguishes the same value in different fields
+- [x] terminal/style.zig: Style.withAttribute reset_bold clears bold and faint only
+- [later: stage 2] terminal/style.zig: Style VT formatting empty
+- [later: stage 2] terminal/style.zig: Style VT formatting bold
+- [later: stage 2] terminal/style.zig: Style VT formatting faint
+- [later: stage 2] terminal/style.zig: Style VT formatting italic
+- [later: stage 2] terminal/style.zig: Style VT formatting blink
+- [later: stage 2] terminal/style.zig: Style VT formatting inverse
+- [later: stage 2] terminal/style.zig: Style VT formatting invisible
+- [later: stage 2] terminal/style.zig: Style VT formatting strikethrough
+- [later: stage 2] terminal/style.zig: Style VT formatting overline
+- [later: stage 2] terminal/style.zig: Style VT formatting underline single
+- [later: stage 2] terminal/style.zig: Style VT formatting underline double
+- [later: stage 2] terminal/style.zig: Style VT formatting underline curly
+- [later: stage 2] terminal/style.zig: Style VT formatting underline dotted
+- [later: stage 2] terminal/style.zig: Style VT formatting underline dashed
+- [later: stage 2] terminal/style.zig: Style VT formatting fg palette
+- [later: stage 2] terminal/style.zig: Style VT formatting fg rgb
+- [later: stage 2] terminal/style.zig: Style VT formatting bg palette
+- [later: stage 2] terminal/style.zig: Style VT formatting bg rgb
+- [later: stage 2] terminal/style.zig: Style VT formatting underline_color palette
+- [later: stage 2] terminal/style.zig: Style VT formatting underline_color rgb
+- [later: stage 2] terminal/style.zig: Style VT formatting multiple flags
+- [later: stage 2] terminal/style.zig: Style VT formatting all flags
+- [later: stage 2] terminal/style.zig: Style VT formatting combined colors and flags
+- [later: stage 2] terminal/style.zig: Style VT formatting all colors rgb
+- [later: stage 2] terminal/style.zig: Style VT formatting all colors palette
+- [later: stage 2] terminal/style.zig: Style VT formatting palette with palette set emits rgb
+- [later: stage 2] terminal/style.zig: Style VT formatting all palette colors with palette set
+- [x] (partial: the id is above zero, the page maps table ids to style ids from 1) terminal/style.zig: Set basic usage
+- [x] terminal/style.zig: Set capacities
+- [skip: layout-specific, kimbo-vt has no fixed capacity table] terminal/style.zig: Set zero capacity
+- [later: stage 2] terminal/style.zig: Style HTML formatting basic bold
+- [later: stage 2] terminal/style.zig: Style HTML formatting fg color rgb
+- [later: stage 2] terminal/style.zig: Style HTML formatting bg color palette
+- [later: stage 2] terminal/style.zig: Style HTML formatting combined colors and flags
+- [later: stage 2] terminal/style.zig: Style HTML formatting single decoration line
+- [later: stage 2] terminal/style.zig: Style HTML formatting multiple decoration lines
+- [later: stage 2] terminal/style.zig: Style HTML formatting palette with palette set emits rgb
+- [later: stage 2] terminal/style.zig: Style HTML formatting all palette colors with palette set
 - [skip: C header constants, not behaviour] terminal/modes.zig: ghostty/vt.h Mode
 - [x] terminal/modes.zig: order
 - [x] terminal/modes.zig: modeFromInt matches entries exhaustively
@@ -1369,19 +1369,19 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard (optional parameter)
 - [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard with allocator
 - [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: clear clipboard
-- [ ] terminal/osc/parsers/color.zig: OSC 4: empty param
-- [ ] terminal/osc/parsers/color.zig: OSC color indexes reject digit separators
-- [ ] terminal/osc/parsers/color.zig: OSC 4:
-- [ ] terminal/osc/parsers/color.zig: OSC 5:
-- [ ] terminal/osc/parsers/color.zig: OSC 4: multiple requests
-- [ ] terminal/osc/parsers/color.zig: OSC 104:
-- [ ] terminal/osc/parsers/color.zig: OSC 104: empty index
-- [ ] terminal/osc/parsers/color.zig: OSC 104: invalid index
-- [ ] terminal/osc/parsers/color.zig: OSC 104: reset all
-- [ ] terminal/osc/parsers/color.zig: OSC 105: reset all
-- [ ] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic
-- [ ] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic multiple
-- [ ] terminal/osc/parsers/color.zig: OSC 110: OSC 111: OSC 112: OSC: 113: OSC 114: OSC 115: OSC: 116: OSC 117: OSC 118: OSC 119: reset dynamic
+- [x] (partial: Ghostty checks that a parser without an allocator returns no command, here a colour OSC with no requests) terminal/osc/parsers/color.zig: OSC 4: empty param
+- [x] terminal/osc/parsers/color.zig: OSC color indexes reject digit separators
+- [x] terminal/osc/parsers/color.zig: OSC 4:
+- [x] terminal/osc/parsers/color.zig: OSC 5:
+- [x] terminal/osc/parsers/color.zig: OSC 4: multiple requests
+- [x] terminal/osc/parsers/color.zig: OSC 104:
+- [x] terminal/osc/parsers/color.zig: OSC 104: empty index
+- [x] terminal/osc/parsers/color.zig: OSC 104: invalid index
+- [x] terminal/osc/parsers/color.zig: OSC 104: reset all
+- [x] terminal/osc/parsers/color.zig: OSC 105: reset all
+- [x] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic
+- [x] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic multiple
+- [x] terminal/osc/parsers/color.zig: OSC 110: OSC 111: OSC 112: OSC: 113: OSC 114: OSC 115: OSC: 116: OSC 117: OSC 118: OSC 119: reset dynamic
 - [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic start command
 - [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic end command
 - [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start with metadata fields

@@ -25,3 +25,7 @@ under the MIT licence:
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+`src/terminal/x11_colors.rs` is generated from Ghostty's copy of the X11
+project's `rgb.txt` (`src/terminal/res/rgb.txt` at the same commit), which
+is distributed under the MIT/X11 licence.

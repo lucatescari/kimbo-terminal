@@ -201,7 +201,7 @@ pub(crate) fn map_bytes<K, V>(buckets: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::cell::{Color, Style};
+    use crate::storage::cell::{Color, Style, StyleFlags};
     use crate::storage::page::Hyperlink;
 
     fn red() -> Style {
@@ -251,6 +251,56 @@ mod tests {
         assert_eq!(t.len(), 1);
         t.release(a);
         assert!(t.is_empty());
+    }
+
+    // Ghostty: style.zig "Set basic usage". Dropped: `id > 0`; the table's
+    // ids start at 0 and the page maps them to style ids that start at 1,
+    // keeping 0 for the default style.
+    #[test]
+    fn set_basic_usage() {
+        let bold = Style {
+            flags: StyleFlags::BOLD,
+            ..Style::default()
+        };
+        let italic = Style {
+            flags: StyleFlags::ITALIC,
+            ..Style::default()
+        };
+        let mut set = Intern::new();
+
+        // Add a style.
+        let id = set.insert(bold);
+
+        // A second add returns the same id.
+        assert_eq!(set.insert(bold), id);
+
+        // Look it up.
+        assert!(set.get(id).flags.contains(StyleFlags::BOLD));
+        assert_eq!(set.get(id), set.get(id));
+
+        // Add a second style.
+        let id2 = set.insert(italic);
+        assert!(set.get(id2).flags.contains(StyleFlags::ITALIC));
+
+        // Reference counts.
+        assert_eq!(set.ref_count(id), 2);
+        assert_eq!(set.ref_count(id2), 1);
+
+        // Release.
+        set.release(id);
+        assert_eq!(set.ref_count(id), 1);
+        set.release(id2);
+        assert_eq!(set.ref_count(id2), 0);
+
+        // The first one was added twice.
+        set.release(id);
+        assert_eq!(set.ref_count(id), 0);
+    }
+
+    // Ghostty: style.zig "Set capacities": at least this many styles fit.
+    #[test]
+    fn set_capacities() {
+        const { assert!(Intern::<Style>::MAX_ENTRIES >= 16384) };
     }
 
     // Ghostty: page.zig "Page insertHyperlink reclaims dead IDs once IDs run out".

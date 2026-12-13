@@ -11,5 +11,5 @@ pub mod terminal;
 pub use dump::{DumpCell, DumpRow, GridDump};
 pub use event::Event;
 pub use terminal::{
-    mode_from_int, Config, CursorState, CursorStyle, Damage, Mode, Modes, Terminal,
+    mode_from_int, Config, CursorState, CursorStyle, Damage, Mode, Modes, Palette, Rgb, Terminal,
 };

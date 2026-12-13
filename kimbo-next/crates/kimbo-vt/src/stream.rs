@@ -17,14 +17,14 @@
 //!   ESC followed by `byte - 0x40`, as Ghostty's `execute` does.
 //! * CAN and SUB reach `execute` when they abort a sequence; Ghostty's
 //!   `execute` ignores them, and so does this one.
-//! * OSC, DCS and APC payloads are not interpreted yet, so nothing is
-//!   dispatched from them. A cancelled OSC (`osc_end` with 0x18 or 0x1A) must
-//!   never be dispatched once OSC handling arrives.
+//! * DCS and APC payloads are not interpreted yet. OSC payloads are
+//!   collected, and the colour OSCs (4, 5, 10 to 19, 104, 105, 110 to 119)
+//!   are dispatched; the other OSCs wait for Task 11. A cancelled OSC
+//!   (`osc_end` with 0x18 or 0x1A) is never dispatched.
 
 use crate::parser::{Params, Perform};
-use crate::storage::cell::{Color, Style, StyleFlags, Underline};
 use crate::terminal::{
-    mode_from_int, ActiveSlot, Charset, Core, CursorStyle, Mode, ProtectedMode, Slot,
+    mode_from_int, sgr, ActiveSlot, Charset, Core, CursorStyle, Mode, ProtectedMode, Slot,
 };
 
 impl Perform for Core {
@@ -312,7 +312,7 @@ impl Perform for Core {
             }
             (b'm', []) => {
                 let mut style = self.screen.cursor.style;
-                apply_sgr(&mut style, params);
+                sgr::apply(&mut style, params);
                 self.screen.cursor.style = style;
             }
             _ => {}
@@ -323,9 +323,58 @@ impl Perform for Core {
     fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
         self.esc_dispatch(intermediates, final_byte);
     }
+
+    fn osc_start(&mut self) {
+        self.osc_buf.clear();
+        self.osc_overflow = false;
+    }
+
+    fn osc_put(&mut self, byte: u8) {
+        self.osc_put_slice(&[byte]);
+    }
+
+    fn osc_put_slice(&mut self, bytes: &[u8]) {
+        if self.osc_overflow {
+            return;
+        }
+        if self.osc_buf.len() + bytes.len() > OSC_BUFFER_LIMIT {
+            // Too long for any OSC handled so far: drop it and stop
+            // buffering, so a huge string costs no memory.
+            self.osc_overflow = true;
+            self.osc_buf.clear();
+            return;
+        }
+        self.osc_buf.extend_from_slice(bytes);
+    }
+
+    #[inline(never)]
+    fn osc_end(&mut self, terminator: u8) {
+        // CAN and SUB cancel the string: it is never dispatched.
+        let cancelled = terminator == 0x18 || terminator == 0x1A;
+        if !cancelled && !self.osc_overflow {
+            let payload = std::mem::take(&mut self.osc_buf);
+            self.osc_dispatch(&payload, terminator);
+            self.osc_buf = payload;
+        }
+        self.osc_buf.clear();
+        self.osc_overflow = false;
+    }
 }
 
+/// The most OSC payload bytes buffered: the longest colour OSC (a command
+/// number of up to three digits, the `;`, and Ghostty's 2048 bytes of data).
+/// Task 11 replaces this with a limit per command.
+const OSC_BUFFER_LIMIT: usize = 4 + 2048;
+
 impl Core {
+    /// Run a complete OSC string: `payload` is the bytes between the
+    /// introducer and the terminator, `terminator` the byte that ended it.
+    fn osc_dispatch(&mut self, payload: &[u8], terminator: u8) {
+        // The other OSCs (title, cwd, hyperlinks, clipboard, prompts) are
+        // tried after this in Task 11.
+        let _handled = self.color_osc(payload, terminator);
+    }
+
     fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8) {
         match (final_byte, intermediates) {
             // IND
@@ -381,144 +430,5 @@ impl Core {
             (b'>', []) => self.set_mode(Mode::KeypadKeys, false),
             _ => {}
         }
-    }
-}
-
-/// Applies one SGR sequence to `style`, walking the parameters exactly as
-/// Ghostty's `sgr.Parser` does: how many parameters each attribute consumes,
-/// colon subparameters, and unknown attributes (skipped one parameter or one
-/// colon group at a time).
-fn apply_sgr(style: &mut Style, params: &Params) {
-    let p = params.as_slice();
-    if p.is_empty() {
-        *style = Style::default();
-        return;
-    }
-    let colon_after = |i: usize| params.is_colon_after(i);
-    // Colons following parameter `i`, as Ghostty's `countColon`.
-    let count_colons = |i: usize| {
-        let mut n = 0;
-        let mut j = i;
-        while j + 1 < p.len() && colon_after(j) {
-            n += 1;
-            j += 1;
-        }
-        n
-    };
-
-    let mut i = 0;
-    while i < p.len() {
-        let slice = &p[i..];
-        let colon = colon_after(i);
-        i += 1;
-
-        if colon && !matches!(slice[0], 4 | 38 | 48 | 58) {
-            // Unknown colon group: skip its subparameters.
-            while colon_after(i) {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-
-        let f = &mut style.flags;
-        match slice[0] {
-            0 => *style = Style::default(),
-            1 => f.insert(StyleFlags::BOLD),
-            2 => f.insert(StyleFlags::FAINT),
-            3 => f.insert(StyleFlags::ITALIC),
-            4 => {
-                if !colon {
-                    style.underline = Underline::Single;
-                } else if slice.len() >= 2 {
-                    if colon_after(i) {
-                        // 4:x:y is not an underline style.
-                        i += count_colons(i) + 1;
-                    } else {
-                        i += 1;
-                        style.underline = match slice[1] {
-                            0 => Underline::None,
-                            2 => Underline::Double,
-                            3 => Underline::Curly,
-                            4 => Underline::Dotted,
-                            5 => Underline::Dashed,
-                            _ => Underline::Single,
-                        };
-                    }
-                }
-            }
-            5 | 6 => f.insert(StyleFlags::BLINK),
-            7 => f.insert(StyleFlags::INVERSE),
-            8 => f.insert(StyleFlags::INVISIBLE),
-            9 => f.insert(StyleFlags::STRIKETHROUGH),
-            21 => style.underline = Underline::Double,
-            22 => f.remove(StyleFlags::BOLD | StyleFlags::FAINT),
-            23 => f.remove(StyleFlags::ITALIC),
-            24 => style.underline = Underline::None,
-            25 => f.remove(StyleFlags::BLINK),
-            27 => f.remove(StyleFlags::INVERSE),
-            28 => f.remove(StyleFlags::INVISIBLE),
-            29 => f.remove(StyleFlags::STRIKETHROUGH),
-            n @ 30..=37 => style.fg = Color::Palette((n - 30) as u8),
-            39 => style.fg = Color::Default,
-            n @ 40..=47 => style.bg = Color::Palette((n - 40) as u8),
-            49 => style.bg = Color::Default,
-            53 => f.insert(StyleFlags::OVERLINE),
-            55 => f.remove(StyleFlags::OVERLINE),
-            59 => style.underline_color = Color::Default,
-            n @ 90..=97 => style.fg = Color::Palette((n - 82) as u8),
-            n @ 100..=107 => style.bg = Color::Palette((n - 92) as u8),
-            n @ (38 | 48 | 58) => {
-                if let Some(color) = extended_color(slice, colon, &mut i, count_colons) {
-                    match n {
-                        38 => style.fg = color,
-                        48 => style.bg = color,
-                        _ => style.underline_color = color,
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The colour of a 38, 48 or 58 attribute starting at `slice[0]`, advancing
-/// `i` past the parameters it uses. `None` leaves `i` past the attribute
-/// alone (or past a malformed colon group), which makes it an unknown
-/// attribute, as in Ghostty.
-fn extended_color(
-    slice: &[u16],
-    colon: bool,
-    i: &mut usize,
-    count_colons: impl Fn(usize) -> usize,
-) -> Option<Color> {
-    match slice.get(1)? {
-        5 if slice.len() >= 3 => {
-            *i += 2;
-            Some(Color::Palette(slice[2] as u8))
-        }
-        2 if slice.len() >= 5 => {
-            let rgb = |k: usize| Color::Rgb(slice[k] as u8, slice[k + 1] as u8, slice[k + 2] as u8);
-            if !colon {
-                *i += 4;
-                return Some(rgb(2));
-            }
-            match count_colons(*i) {
-                3 => {
-                    *i += 4;
-                    Some(rgb(2))
-                }
-                // With a colour space id: 38:2:<id>:r:g:b.
-                4 => {
-                    *i += 5;
-                    Some(rgb(3))
-                }
-                n => {
-                    *i += n + 1;
-                    None
-                }
-            }
-        }
-        _ => None,
     }
 }

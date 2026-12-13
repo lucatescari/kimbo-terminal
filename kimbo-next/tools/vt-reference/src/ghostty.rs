@@ -16,6 +16,13 @@
 //!   one to one.
 //! * Cursor shape: `BlockHollow` is the block cursor drawn unfocused, which
 //!   kimbo-vt leaves to the renderer, so it reads as `Block`.
+//! * Colours: cells keep palette indices in both engines, so nothing is
+//!   resolved per cell. The palette is the terminal's current 256 colours
+//!   (`color_palette`), and foreground, background and cursor colour are the
+//!   effective colours (`fg_color`, `bg_color`, `cursor_color`: the OSC
+//!   override, else the default, else `None`). Ghostty has no built-in
+//!   default for those three and neither has kimbo-vt, so both read `None`
+//!   until a program or the app sets one.
 //! * Title and pwd are bytes in Ghostty; they are read as UTF-8 (lossy), and
 //!   an empty pwd is `None`.
 //!
@@ -24,7 +31,8 @@
 //! Every field `GridDump` has is read from Ghostty's public API.
 
 use kimbo_vt::storage::cell::{Color, Style, StyleFlags, Underline};
-use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump};
+use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
+use libghostty_vt::color::Rgb as GRgb;
 use libghostty_vt::error::Error;
 use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::point::{Coordinate, Point};
@@ -32,6 +40,8 @@ use libghostty_vt::screen::{CellContentTag, CellWide, Screen};
 use libghostty_vt::style::{StyleColor, Underline as GUnderline};
 use libghostty_vt::terminal::CursorStyle as GCursorStyle;
 use libghostty_vt::{RenderState, Terminal};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The libghostty-vt version the reference was built from, e.g. `"1.0.2"`.
 pub fn ghostty_version() -> String {
@@ -47,6 +57,8 @@ pub fn ghostty_version() -> String {
 /// A Ghostty terminal, for the differential tests and the benchmarks.
 pub struct GhosttyTerminal {
     term: Terminal<'static, 'static>,
+    /// Bytes Ghostty wrote back to the pty (query replies).
+    pty: Rc<RefCell<Vec<u8>>>,
 }
 
 impl GhosttyTerminal {
@@ -59,7 +71,16 @@ impl GhosttyTerminal {
             .expect("scrollback bytes");
         term.set_scrollback_max_lines(Some(scrollback))
             .expect("scrollback lines");
-        GhosttyTerminal { term }
+        let pty = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&pty);
+        term.on_pty_write(move |_term, bytes| sink.borrow_mut().extend_from_slice(bytes))
+            .expect("pty write callback");
+        GhosttyTerminal { term, pty }
+    }
+
+    /// The bytes Ghostty wrote to the pty since the last call.
+    pub fn take_pty_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut *self.pty.borrow_mut())
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
@@ -133,7 +154,21 @@ fn dump(term: &Terminal<'static, 'static>) -> GridDump {
         alt_screen: term.active_screen().expect("screen") == Screen::Alternate,
         title: String::from_utf8_lossy(term.title().expect("title")).into_owned(),
         cwd: (!pwd.is_empty()).then_some(pwd),
+        palette: term
+            .color_palette()
+            .expect("palette")
+            .0
+            .iter()
+            .map(|c| rgb(*c))
+            .collect(),
+        foreground: term.fg_color().expect("fg color").map(rgb),
+        background: term.bg_color().expect("bg color").map(rgb),
+        cursor_color: term.cursor_color().expect("cursor color").map(rgb),
     }
+}
+
+fn rgb(c: GRgb) -> Rgb {
+    Rgb::new(c.r, c.g, c.b)
 }
 
 fn dump_row(term: &Terminal<'static, 'static>, cols: u16, y: u32) -> DumpRow {

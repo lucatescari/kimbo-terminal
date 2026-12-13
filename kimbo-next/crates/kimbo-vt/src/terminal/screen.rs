@@ -5,6 +5,7 @@
 //! belongs to the screen rather than to the terminal. The terminal has two,
 //! primary and alternate, and one is active at a time.
 
+use crate::event::Event;
 use crate::storage::cell::Style;
 use crate::storage::page_list::PageList;
 use crate::storage::row::RowRef;
@@ -274,6 +275,9 @@ impl Core {
         self.cwd = None;
         self.region = Region::full(self.cols(), self.rows());
         self.set_cursor_style(CursorStyle::Block, false);
+        // The palette goes back to its defaults; the dynamic colours (OSC 10
+        // to 12) are kept, as in Ghostty.
+        self.reset_palette();
         self.update_print_path();
         self.full_damage = true;
         self.damage_cursor_y = 0;
@@ -298,7 +302,18 @@ impl Core {
         // A saved cursor now restores to the home position with defaults.
         self.screen.saved_cursor = None;
         self.set_cursor_style(CursorStyle::Block, false);
+        // xterm resets the palette for DECSTR as well as RIS, as OSC 104
+        // with no arguments would. Dynamic colours (OSC 10 to 12) are kept.
+        self.reset_palette();
         self.update_print_path();
+    }
+
+    /// Put the palette back to its defaults and tell the app if a colour
+    /// changed.
+    fn reset_palette(&mut self) {
+        if self.palette.reset_all() {
+            self.events.push(Event::ColorsChanged);
+        }
     }
 }
 
