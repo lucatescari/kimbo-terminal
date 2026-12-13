@@ -623,8 +623,17 @@ fn assert_dense_row_at(list: &PageList, y: u16) {
 // Ghostty: PageList.zig "PageList eraseRow hyperlink-dense row crosses page boundary".
 #[test]
 fn page_list_erase_row_hyperlink_dense_row_crosses_page_boundary() {
+    // Dropped: tracked pin at active (3,1), see Task 14 (its row keeps its
+    // identity below). Capacity: not applicable, the tables grow; the intent
+    // is checked by the intern counts before and after the move.
     let mut list = dense_links();
+    // Before the move the first page holds no links at all and the row to
+    // move needs ten: the destination has to grow its table.
+    assert_eq!(list.row(0).interned().hyperlinks, 0);
+    assert_eq!(list.row(list.total_rows() - 1).interned().hyperlinks, 10);
+    let pinned_row = list.row(list.scrollback_rows() + 1).id();
     list.erase_row(0);
+    assert_eq!(list.row(list.scrollback_rows()).id(), pinned_row);
     // Every row moved up one; the dense row crossed the page boundary to
     // row 4 and the last row is blank.
     assert_eq!(column(&list), "1234A6789.");
@@ -640,7 +649,15 @@ fn page_list_erase_row_hyperlink_dense_row_crosses_page_boundary() {
 // Ghostty: PageList.zig "PageList eraseRowBounded hyperlink-dense row crosses page boundary".
 #[test]
 fn page_list_erase_row_bounded_hyperlink_dense_row_crosses_page_boundary() {
+    // Dropped: capacity growth of the last page, not applicable because the
+    // tables grow; the intent is checked by the intern counts before and
+    // after the move.
     let mut list = dense_links();
+    // Before the move the first page holds no links at all and the row to
+    // move needs ten: the destination has to grow its table.
+    assert_eq!(list.row(0).interned().hyperlinks, 0);
+    assert_eq!(list.row(list.total_rows() - 1).interned().hyperlinks, 10);
+
     // Five rows are left on the first page, so a limit of six crosses it.
     list.erase_row_bounded(0, 6);
     // Rows within the limit moved up; row 6 is the new blank row and the

@@ -945,8 +945,8 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded with pin at top
 - [x] (partial: tracked pins, rest in Task 14) terminal/PageList.zig: PageList eraseRowBounded full rows single page
 - [x] (partial: tracked pins, rest in Task 14) terminal/PageList.zig: PageList eraseRowBounded full rows two pages
-- [x] terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
-- [x] terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
+- [x] (partial: tracked pin and table capacity growth, rest in Task 14) terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
+- [x] (partial: table capacity growth not applicable as tables grow, rest in Task 17) terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
 - [later: stage 2] terminal/PageList.zig: PageList clone
 - [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed right
 - [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed left
