@@ -5,7 +5,12 @@ use std::time::Duration;
 
 use gpui::{point, px, AsyncApp, Rgba, Window, WindowHandle};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSView, NSWindow, NSWindowButton};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{msg_send, Message};
+use objc2_app_kit::{
+    NSAppearanceCustomization, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use kimbo_next::chrome::{TrafficLight, LIGHT_DIAMETER, TITLE_BAR_HEIGHT};
@@ -13,18 +18,137 @@ use kimbo_next::KimboWindow;
 
 use super::{matches, over, to_u8};
 
-fn ns_window(window: &Window) -> Result<Retained<NSWindow>, String> {
+/// gpui's own view (`GPUIView`): the NSView the raw window handle names.
+/// Its backing layer is gpui's `CAMetalLayer`.
+pub fn gpui_view(window: &Window) -> Result<Retained<NSView>, String> {
     // `Window` has its own `window_handle()` (gpui's handle), so name the trait.
     let handle =
         HasWindowHandle::window_handle(window).map_err(|e| format!("no raw window handle: {e}"))?;
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
         return Err("raw window handle is not AppKit".into());
     };
-    // SAFETY: gpui's macOS window hands out its content NSView, which lives
-    // as long as the window, and this runs on the main thread.
+    // SAFETY: gpui's macOS window hands out its NSView, which lives as long
+    // as the window, and this runs on the main thread.
     let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
-    view.window()
-        .ok_or_else(|| "content view has no NSWindow".into())
+    Ok(view.retain())
+}
+
+pub fn ns_window(window: &Window) -> Result<Retained<NSWindow>, String> {
+    gpui_view(window)?
+        .window()
+        .ok_or_else(|| "gpui's view has no NSWindow".into())
+}
+
+/// Every `NSVisualEffectView` in the subtree under `root`, `root` included.
+pub fn effect_views(root: &NSView) -> Vec<Retained<NSVisualEffectView>> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.retain()];
+    while let Some(view) = stack.pop() {
+        stack.extend(view.subviews().to_vec());
+        if let Ok(effect) = view.downcast::<NSVisualEffectView>() {
+            found.push(effect);
+        }
+    }
+    found
+}
+
+/// What the real window's view hierarchy looks like, read from AppKit.
+#[derive(Debug)]
+pub struct Vibrancy {
+    /// `NSVisualEffectView`s anywhere under the window's content view.
+    pub effect_views: usize,
+    /// The one effect view's identity (its address), to tell a replaced view
+    /// from the same one.
+    pub effect_view_id: usize,
+    pub material: NSVisualEffectMaterial,
+    pub blending: NSVisualEffectBlendingMode,
+    pub state: NSVisualEffectState,
+    /// The effect view fills the content view.
+    pub fills_content: bool,
+    /// Indices in the content view's `subviews` (back to front) of the effect
+    /// view and of gpui's view, when both are direct subviews.
+    pub effect_index: Option<usize>,
+    pub gpui_index: Option<usize>,
+    /// The same order one level down: indices of the effect view's layer and
+    /// gpui's Metal layer in the content view layer's `sublayers`.
+    pub effect_layer_index: Option<usize>,
+    pub metal_layer_index: Option<usize>,
+    /// gpui's view is backed by a `CAMetalLayer`.
+    pub gpui_layer_is_metal: bool,
+    pub metal_layer_opaque: bool,
+    pub window_opaque: bool,
+    /// `NSWindow.appearance.name`, `None` when the window follows the system.
+    pub appearance: Option<String>,
+}
+
+fn position<T: objc2::Message, U: objc2::Message>(
+    items: &[Retained<T>],
+    item: &U,
+) -> Option<usize> {
+    let target = item as *const U as *const AnyObject;
+    items
+        .iter()
+        .position(|i| Retained::as_ptr(i) as *const AnyObject == target)
+}
+
+/// Reads the vibrancy state of the real window. Fails when there is not
+/// exactly one effect view (so the caller sees the count).
+pub fn vibrancy(window: &Window) -> Result<Vibrancy, String> {
+    let gpui = gpui_view(window)?;
+    let ns_window = ns_window(window)?;
+    let content = ns_window
+        .contentView()
+        .ok_or("NSWindow has no content view")?;
+    let effects = effect_views(&content);
+    let Some(effect) = effects.first() else {
+        return Err(format!(
+            "no NSVisualEffectView under the window's content view (found {})",
+            effects.len()
+        ));
+    };
+    let subviews = content.subviews().to_vec();
+
+    // SAFETY: AppKit and Core Animation objects, main thread. `layer` and
+    // `sublayers` return nil or retained-by-caller-autoreleased objects.
+    let (gpui_layer_is_metal, metal_layer_opaque, effect_layer_index, metal_layer_index) = unsafe {
+        let metal_class = AnyClass::get(c"CAMetalLayer").ok_or("no CAMetalLayer class")?;
+        let gpui_layer: Option<Retained<AnyObject>> = msg_send![&*gpui, layer];
+        let gpui_layer = gpui_layer.ok_or("gpui's view has no layer")?;
+        let is_metal: bool = msg_send![&*gpui_layer, isKindOfClass: metal_class];
+        let opaque: bool = msg_send![&*gpui_layer, isOpaque];
+        let effect_layer: Option<Retained<AnyObject>> = msg_send![&**effect, layer];
+        let content_layer: Option<Retained<AnyObject>> = msg_send![&*content, layer];
+        let (effect_layer_index, metal_layer_index) = match (content_layer, effect_layer) {
+            (Some(content_layer), Some(effect_layer)) => {
+                let sublayers: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
+                    msg_send![&*content_layer, sublayers];
+                let sublayers = sublayers.map(|s| s.to_vec()).unwrap_or_default();
+                (
+                    position(&sublayers, &*effect_layer),
+                    position(&sublayers, &*gpui_layer),
+                )
+            }
+            _ => (None, None),
+        };
+        (is_metal, opaque, effect_layer_index, metal_layer_index)
+    };
+
+    Ok(Vibrancy {
+        effect_views: effects.len(),
+        effect_view_id: Retained::as_ptr(effect) as usize,
+        material: effect.material(),
+        blending: effect.blendingMode(),
+        state: effect.state(),
+        fills_content: effect.frame() == content.bounds(),
+        effect_index: position(&subviews, &**effect),
+        gpui_index: position(&subviews, &*gpui),
+        effect_layer_index,
+        metal_layer_index,
+        gpui_layer_is_metal,
+        metal_layer_opaque,
+        window_opaque: ns_window.isOpaque(),
+        appearance: ns_window.appearance().map(|a| a.name().to_string()),
+    })
 }
 
 /// AppKit's own close, minimize and zoom buttons must not be visible, and

@@ -29,8 +29,31 @@ pub struct KimboWindow {
     focused: bool,
     theme: JsonResolvedTheme,
     opacity: f32,
+    /// Theme type (dark or not) vibrancy was last applied with, so a theme
+    /// change that flips it re-applies the window appearance.
+    vibrancy_dark: bool,
     focus_handle: FocusHandle,
     _activation: Subscription,
+}
+
+fn is_dark(theme: &JsonResolvedTheme) -> bool {
+    theme.theme_type != "light"
+}
+
+/// Applies behind-window vibrancy. The Tauri app re-applies it on every
+/// focus because AppKit can leave the material stuck after a Cmd-Tab, so
+/// this runs on open and on every activation; `apply_vibrancy` replaces the
+/// previous effect view instead of stacking another. gpui's test window has
+/// no AppKit handle, so the error is only logged.
+fn refresh_vibrancy(window: &Window, dark: bool) {
+    #[cfg(target_os = "macos")]
+    if let Err(error) =
+        crate::platform::apply_vibrancy(window, crate::platform::Material::default(), dark)
+    {
+        log::debug!("vibrancy not applied: {error:#}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, dark);
 }
 
 impl KimboWindow {
@@ -39,8 +62,14 @@ impl KimboWindow {
         let opacity = 1.0;
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(theme.clone(), opacity, focused));
+        let vibrancy_dark = is_dark(&theme);
+        refresh_vibrancy(window, vibrancy_dark);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.focused = window.is_window_active();
+            if this.focused {
+                this.vibrancy_dark = is_dark(&this.theme);
+                refresh_vibrancy(window, this.vibrancy_dark);
+            }
             let focused = this.focused;
             this.title_bar
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
@@ -53,6 +82,7 @@ impl KimboWindow {
             focused,
             theme,
             opacity,
+            vibrancy_dark,
             focus_handle,
             _activation: activation,
         }
@@ -114,7 +144,13 @@ impl KimboWindow {
 }
 
 impl Render for KimboWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `set_theme` has no `Window`; a theme that flips dark and light
+        // re-applies the window appearance on the next frame.
+        if is_dark(&self.theme) != self.vibrancy_dark {
+            self.vibrancy_dark = is_dark(&self.theme);
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")

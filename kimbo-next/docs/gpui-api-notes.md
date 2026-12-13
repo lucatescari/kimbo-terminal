@@ -249,3 +249,41 @@ Real-window tests (fullscreen):
   that hid the container directly (without gpui's flag) also survived the
   round trip, so AppKit itself did not re-show it on this macOS. No
   workaround in `window.rs` is needed.
+
+## Vibrancy and opacity (Task 5)
+
+- Raw handle route works in 0.3.0: `HasWindowHandle for Window` gives
+  `RawWindowHandle::AppKit` whose `ns_view` is gpui's own `GPUIView`
+  (`M/window.rs:2662`), not the window's content view. Its backing layer is
+  the renderer's `CAMetalLayer` (`make_backing_layer`, `M/window.rs:3664`).
+  `GPUIView` is a subview of the NSWindow's `contentView` (`M/window.rs:1288`).
+- So `window_vibrancy::apply_vibrancy(window, ..)` straight on gpui's handle
+  would add the `NSVisualEffectView` as a subview of `GPUIView`, i.e. a
+  sublayer drawn **above** the Metal content. Kimbo builds its own
+  `AppKitWindowHandle` for `GPUIView.superview` (the content view) and passes
+  that, so the effect view lands at the bottom of the content view's
+  subviews, behind gpui. gpui's own `Blurred` view goes to the same place
+  (`M/window.rs:1982-1995`); gpui's embedded native views go
+  `Below relativeTo: gpui_view` (`M/window/native_views.rs:285`).
+- `window_vibrancy::clear_vibrancy` removes one tagged view
+  (`viewWithTag`, tag 91376254) per call; loop until it returns `false`.
+- `raw-window-handle` 0.6 without its `std` feature: `HandleError` does not
+  implement `std::error::Error`, so `anyhow::Context` does not apply; map it.
+- `WindowBackgroundAppearance::Transparent` on macOS
+  (`M/window.rs:1958`): `NSWindow.opaque = NO`, background colour alpha
+  0.0001, renderer `update_transparency(true)`, so the `CAMetalLayer` is
+  `opaque = NO` and every frame clears to (0, 0, 0, 0)
+  (`A/metal_renderer.rs:718`). The window renderer's `render_to_image` uses
+  the same `render_frame` path and clear as a presented frame, so its alpha
+  is the alpha the window server composites. The headless renderer differs
+  (opaque black clear), see Task 4.
+- Activation on a real window: `Window::activate_window` is
+  `makeKeyAndOrderFront` on a foreground task; `is_window_active` follows
+  `windowDidBecomeKey`/`windowDidResignKey`. Activating a second window
+  deactivates the first, so refocus can be tested without keystrokes.
+- `NSWindow.appearance` is on the `NSAppearanceCustomization` trait in
+  objc2-app-kit 0.3.2 (feature `NSAppearance`).
+- Dependencies: `window-vibrancy` 0.8.1 uses objc2 0.6.5 / objc2-app-kit
+  0.3.2 / objc2-foundation 0.3.2, the same tree gpui uses; it adds one
+  package to `Cargo.lock` (itself). The objc2 0.5 tree already in the lock
+  comes from elsewhere in gpui's graph, not from this.

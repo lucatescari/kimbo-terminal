@@ -31,6 +31,22 @@ gpui = "=0.3.0"
 # no text at all.
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 kimbo-config = { path = "../crates/kimbo-config" }
+anyhow = "1"
+log = "0.4"
+raw-window-handle = "0.6"
+
+# Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
+# objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSAppearance",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
@@ -41,15 +57,22 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
-raw-window-handle = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSButton",
     "NSControl",
     "NSResponder",
+    "NSAppearance",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSString",
 ] }
 
 # Runs on the main thread: the fullscreen test needs a real gpui
@@ -58,4 +81,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 [[test]]
 name = "pixels"
 path = "tests/pixels.rs"
+harness = false
+
+# Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
+# hierarchy inside a real gpui `Application` on the main thread.
+[[test]]
+name = "vibrancy"
+path = "tests/vibrancy.rs"
 harness = false

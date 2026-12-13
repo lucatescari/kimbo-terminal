@@ -3,6 +3,7 @@
 
 pub mod chrome;
 mod controls;
+pub mod platform;
 mod window;
 
 use gpui::{actions, App, KeyBinding, TaskExt as _};
