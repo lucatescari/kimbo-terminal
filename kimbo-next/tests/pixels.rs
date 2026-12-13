@@ -1,7 +1,8 @@
 //! Pixel tests of the self-drawn title bar on the real Metal renderer, plus
 //! fullscreen and resize robustness.
 //!
-//! No renderer is stubbed. The first four tests draw through gpui's
+//! No renderer is stubbed. The first six tests (light colours, bar height,
+//! resize, two windows, hover glyphs, theme recolour) draw through gpui's
 //! `MetalHeadlessRenderer` (`support::headless`) and read the frame back; the
 //! last one opens a real `NSWindow` through a real gpui `Application`, enters
 //! and leaves native fullscreen, and asks AppKit about its own buttons.
@@ -19,8 +20,15 @@ use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{px, size, AsyncApp, Size, WindowHandle};
-use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_BAR_HEIGHT};
+use gpui::{
+    px, size, AsyncApp, KeyDownEvent, Keystroke, Modifiers, MouseMoveEvent, PlatformInput, Size,
+    WindowHandle,
+};
+use kimbo_config::JsonTheme;
+use kimbo_next::chrome::glyphs::{glyph_color, glyph_shape, GlyphShape, GLYPH_STROKE_WIDTH};
+use kimbo_next::chrome::{
+    bar_background, light_bounds, TrafficLight, GLYPH_FADE, TITLE_BAR_HEIGHT,
+};
 use kimbo_next::{open_main_window, KimboWindow};
 
 use support::{
@@ -153,6 +161,210 @@ fn two_windows_keep_independent_focus_state() {
     activate(&mut cx, a); // deactivates B
     check(&mut cx, a, true, "A");
     check(&mut cx, b, false, "B");
+}
+
+// ---------------------------------------------------------------------------
+// Glyphs and theme recolour, in pixels.
+// ---------------------------------------------------------------------------
+
+/// Sends a pointer move to `window` through gpui's real input path
+/// (`Window::dispatch_event`, the same entry the platform uses).
+fn move_pointer(
+    cx: &mut gpui::HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// Sends a key press to `window` through gpui's real keyboard path, so the
+/// keymap and key dispatch run as for a typed key.
+fn press_keys(
+    cx: &mut gpui::HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    keys: &'static str,
+) {
+    let keystroke = Keystroke::parse(keys).expect("valid keystroke");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// Whether a light-local logical point is inside a glyph's ink.
+type Coverage = Box<dyn Fn((f32, f32)) -> bool>;
+
+/// A logical point inside `light`'s glyph whose whole device pixel at
+/// `scale` is covered by the glyph, so the pixel reads the glyph colour at
+/// full coverage (no antialiased edge).
+///
+/// Strokes (close, minimize): a quarter of the way along the first segment,
+/// away from where the close strokes cross. Every corner of the device pixel
+/// holding that point must lie within half the stroke width of the segment.
+/// Fills (zoom): the centroid of the first triangle, with every corner of
+/// its device pixel inside the triangle.
+fn glyph_probe(light: TrafficLight, scale: f32) -> gpui::Point<gpui::Pixels> {
+    let origin = light_bounds(light).origin;
+    let (ox, oy) = (f32::from(origin.x), f32::from(origin.y));
+    let (local, covered): ((f32, f32), Coverage) = match glyph_shape(light) {
+        GlyphShape::Lines(lines) => {
+            let [(ax, ay), (bx, by)] = lines[0];
+            let t = 0.25;
+            let p = (ax + (bx - ax) * t, ay + (by - ay) * t);
+            let half = GLYPH_STROKE_WIDTH / 2.0;
+            (
+                p,
+                Box::new(move |(x, y)| {
+                    // Distance from (x, y) to the segment a..b.
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let u = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    let (cx, cy) = (ax + dx * u, ay + dy * u);
+                    ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() <= half
+                }),
+            )
+        }
+        GlyphShape::Fills(polygons) => {
+            let tri = polygons[0].clone();
+            assert_eq!(tri.len(), 3, "zoom glyph pieces are triangles");
+            let n = tri.len() as f32;
+            let c = (
+                tri.iter().map(|p| p.0).sum::<f32>() / n,
+                tri.iter().map(|p| p.1).sum::<f32>() / n,
+            );
+            (
+                c,
+                Box::new(move |(x, y)| {
+                    let side = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
+                        (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+                    };
+                    let s = [
+                        side(tri[0], tri[1]),
+                        side(tri[1], tri[2]),
+                        side(tri[2], tri[0]),
+                    ];
+                    s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
+                }),
+            )
+        }
+    };
+    // The device pixel that `support::pixel` reads for this point, as a
+    // square in light-local logical units.
+    let dev = |v: f32| (v * scale).floor();
+    let (px0, py0) = (dev(ox + local.0), dev(oy + local.1));
+    let corner = |dx: f32, dy: f32| ((px0 + dx) / scale - ox, (py0 + dy) / scale - oy);
+    for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        assert!(
+            covered(corner(dx, dy)),
+            "{light:?}: device pixel ({px0}, {py0}) at scale {scale} is not fully inside the glyph"
+        );
+    }
+    gpui::point(px(ox + local.0), px(oy + local.1))
+}
+
+/// With the pointer over the light group (in the gap between two lights, so
+/// no light is brightened), after the 120 ms fade each light's glyph is
+/// painted: a pixel on the close ×, the minimize − and a zoom triangle has
+/// the glyph colour rgba(0, 0, 0, 0.55) composited over the light. Before
+/// the hover the same pixels are the plain light colour.
+fn glyphs_paint_over_lights_on_hover() {
+    let mut cx = headless();
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let probes: Vec<(TrafficLight, gpui::Point<gpui::Pixels>)> = TrafficLight::ALL
+        .iter()
+        .map(|l| (*l, glyph_probe(*l, scale)))
+        .collect();
+
+    // The pointer starts on the bar, away from the lights.
+    move_pointer(&mut cx, window, gpui::point(px(400.0), px(18.0)));
+    let before = capture(&mut cx, window);
+    for (light, at) in &probes {
+        assert_pixel(
+            pixel(&before, scale, *at),
+            focused_light(*light),
+            &format!("{light:?} glyph pixel {at:?} before hover"),
+        );
+    }
+
+    // Between close and minimize: inside the group, on no light.
+    let gap = gpui::point(
+        light_bounds(TrafficLight::Close).right() + px(4.0),
+        px(TITLE_BAR_HEIGHT / 2.0),
+    );
+    move_pointer(&mut cx, window, gap);
+    cx.advance_clock(GLYPH_FADE + Duration::from_millis(30));
+    let after = capture(&mut cx, window);
+    for (light, at) in &probes {
+        let expected = support::over(glyph_color(), focused_light(*light));
+        // Sanity: the two expectations differ by far more than the tolerance.
+        assert!(!support::matches(
+            support::to_u8(expected),
+            focused_light(*light)
+        ));
+        assert_pixel(
+            pixel(&after, scale, *at),
+            expected,
+            &format!("{light:?} glyph pixel {at:?} after hovering the group for 150 ms"),
+        );
+    }
+}
+
+/// ⌘⇧T (typed through gpui's keyboard path) switches kimbo-dark to
+/// kimbo-light, and the next frame draws the bar at x = 300, y = 18 in the
+/// light theme's bar colour, without reopening the window.
+fn theme_cycle_recolours_bar_pixels() {
+    let mut cx = headless();
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let at = gpui::point(px(300.0), px(TITLE_BAR_HEIGHT / 2.0));
+
+    let dark = capture(&mut cx, window);
+    assert_pixel(pixel(&dark, scale, at), bar_colour(), "kimbo-dark bar");
+
+    press_keys(&mut cx, window, "cmd-shift-t");
+    let name = cx
+        .update(|cx| window.read(cx).map(|root| root.theme().name.clone()))
+        .expect("window open");
+    let light = JsonTheme::builtin("kimbo-light")
+        .expect("builtin theme")
+        .resolve();
+    assert_eq!(
+        name, light.name,
+        "cmd-shift-t moves kimbo-dark to kimbo-light"
+    );
+
+    let expected = support::over(bar_background(&light, 1.0), support::clear_colour());
+    assert!(
+        !support::matches(support::to_u8(expected), bar_colour()),
+        "the two themes' bars must differ for this test to mean anything"
+    );
+    let recoloured = capture(&mut cx, window);
+    assert_pixel(
+        pixel(&recoloured, scale, at),
+        expected,
+        "bar at (300, 18) after cmd-shift-t",
+    );
 }
 
 fn device_size(size: Size<gpui::Pixels>, scale: f32) -> (u32, u32) {
@@ -340,7 +552,7 @@ async fn settle(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> Result<
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
 
-    let headless_tests: [(&str, fn()); 4] = [
+    let headless_tests: [(&str, fn()); 6] = [
         (
             "light_centres_have_exact_colours",
             light_centres_have_exact_colours,
@@ -350,6 +562,14 @@ fn main() -> ExitCode {
         (
             "two_windows_keep_independent_focus_state",
             two_windows_keep_independent_focus_state,
+        ),
+        (
+            "glyphs_paint_over_lights_on_hover",
+            glyphs_paint_over_lights_on_hover,
+        ),
+        (
+            "theme_cycle_recolours_bar_pixels",
+            theme_cycle_recolours_bar_pixels,
         ),
     ];
 

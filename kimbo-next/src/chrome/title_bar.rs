@@ -300,9 +300,13 @@ impl Render for TitleBar {
                         .child(
                             canvas(
                                 |_, _, _| {},
-                                move |bounds, (), window, _| {
-                                    if let Ok(path) = glyph_path(light, bounds) {
-                                        window.paint_path(path, glyph_color());
+                                move |bounds, (), window, _| match glyph_path(light, bounds) {
+                                    Ok(path) => window.paint_path(path, glyph_color()),
+                                    // The shapes are fixed, so this means a gpui
+                                    // path builder change. Say so instead of
+                                    // drawing a light with no glyph in silence.
+                                    Err(error) => {
+                                        log::warn!("{light:?} glyph not drawn: {error:#}")
                                     }
                                 },
                             )
