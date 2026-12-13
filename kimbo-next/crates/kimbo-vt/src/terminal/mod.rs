@@ -31,8 +31,7 @@ use cursor::Cursor;
 use crate::dump::{DumpCell, DumpRow, GridDump};
 use crate::event::Event;
 use crate::parser::Parser;
-use crate::storage::cell::Style;
-use crate::storage::cell::{CellContent, Wide};
+use crate::storage::cell::{CellContent, Style, Wide};
 use crate::storage::page_list::PageList;
 use crate::storage::row::{PromptKind, RowMut, RowRef};
 
@@ -187,7 +186,9 @@ impl Core {
     }
 
     /// Print a run of characters, each one column wide. Same result as
-    /// printing each one, written a row segment at a time.
+    /// printing each one, written a row segment at a time. Every character
+    /// is one column wide until Unicode widths arrive (Task 9), which must
+    /// split runs where widths differ.
     pub(crate) fn print_chars(&mut self, run: &[char]) {
         self.print_run(run, |row, x, text, style| row.write_chars(x, text, style));
     }
