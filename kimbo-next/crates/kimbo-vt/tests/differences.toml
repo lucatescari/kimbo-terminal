@@ -1,0 +1,13 @@
+# Known differences between kimbo-vt and Ghostty (vt-1.0.2), read by
+# tools/vt-reference. One [[difference]] table per case:
+#
+#   name    = the differential case's name (as passed to differential_case)
+#   input   = the bytes fed, escaped
+#   kimbo   = what kimbo-vt shows
+#   ghostty = what Ghostty shows
+#   reason  = why kimbo-vt differs
+#   status  = "pending" or "approved" (only the owner sets "approved")
+#
+# A listed case still fails if it no longer differs, so stale entries are
+# noticed. The list is empty: kimbo-vt matches Ghostty on every case so far.
+difference = []

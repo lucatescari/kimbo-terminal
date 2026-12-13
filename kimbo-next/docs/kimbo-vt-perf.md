@@ -1,0 +1,155 @@
+# kimbo-vt performance checkpoint 1
+
+First measurement of kimbo-vt against Ghostty and alacritty_terminal, at the
+end of plan 1 Task 5 (storage, parser and the basic terminal operations only:
+every character is one column wide, no modes, no reflow).
+
+- Machine: Apple M4 Pro, 12 cores, 48 GB, macOS 27.0.1.
+- Toolchain: Rust 1.100.0, Zig 0.17.1 (Homebrew).
+- kimbo-vt: branch `feat/kimbo-vt-core`, on top of 784f57c.
+- Ghostty: libghostty-vt vt-1.0.2, commit
+  573c4a21e02311ae87844af26b6a7a179f82858e, built `ReleaseFast` by the
+  `libghostty-vt` crate at git revision 1f92d006 (see "The Ghostty reference
+  build" below).
+- alacritty_terminal 0.26.0.
+
+## Throughput
+
+Every engine gets a fresh 80x24 terminal with 10_000 lines of scrollback per
+iteration (created outside the timed part) and the input in 64 KiB chunks,
+the size of the app's PTY reads. Inputs are generated in code
+(`crates/kimbo-vt/benches/inputs.rs`), identical for all three engines.
+Criterion medians, MiB/s:
+
+| bench | input | kimbo-vt | Ghostty | alacritty |
+|---|---|---|---|---|
+| `parse_ascii` | 16 MiB of printable ASCII lines, 0 to 120 columns | 212 | 1122 | 176 |
+| `parse_sgr_heavy` | 16 MiB of `ls --color -l` style output | 146 | 331 | 192 |
+| `parse_unicode` | 16 MiB of CJK, emoji, accented and Greek/Cyrillic text | 169 | 478 | 130 |
+| `feed_cat_238mb_equivalent` | 238 MB of a mix (70 % ASCII, 20 % SGR, 10 % Unicode) | 189 | 731 | 185 |
+
+Peak memory during `feed_cat_238mb_equivalent`: kimbo-vt 6.5 MiB
+(`memory_bytes`), Ghostty 6.6 MiB (`resident_bytes`).
+
+`parse_unicode` matters because kimbo-vt's parser prints non-ASCII one code
+point at a time; with every character still one column wide it is 20 % slower
+than ASCII, while Ghostty is 2.3 times slower on it than on its own ASCII
+path. Width and grapheme handling (Task 9) will cost kimbo-vt more here.
+
+Run them:
+
+```sh
+cd kimbo-next
+cargo bench -p kimbo-vt --bench throughput          # kimbo-vt only, no Zig
+cargo bench -p vt-reference --bench engines         # all three, needs Zig
+```
+
+## Memory
+
+`cargo run -p vt-reference --release --example memory`. Two sizes (80x24 and
+a wide 200x50 window), 10_000 lines of scrollback, two loads: an idle shell
+(a coloured prompt, no history) and full scrollback (8 MiB of the `cat` mix,
+far more than 10_000 lines).
+
+How each engine is measured:
+
+- kimbo-vt: `Terminal::memory_bytes()` (allocated capacity of pages, row
+  metadata, intern tables and the spare page). A counting global allocator
+  agrees within 1 %.
+- Ghostty: its own memory query (`resident_bytes`, both screens). Its pages
+  do not come from Rust's allocator, so this is the only view. Page-granular.
+- alacritty: live heap bytes the terminal added, from a counting global
+  allocator. It has no memory query.
+
+Bytes per cell divides by the rows the engine kept (scrollback plus screen)
+times the columns.
+
+| engine | size | load | memory | rows kept | bytes/cell |
+|---|---|---|---|---|---|
+| kimbo-vt | 80x24 | idle | 0.04 MiB | 24 | (23.3, fixed overhead) |
+| Ghostty | 80x24 | idle | 0.39 MiB | 24 | (213, one whole page) |
+| alacritty | 80x24 | idle | 2.09 MiB | 24 | (1141) |
+| kimbo-vt | 80x24 | full | 6.51 MiB | 10_024 | 8.5 |
+| Ghostty | 80x24 | full | 6.64 MiB | 9_873 | 8.8 |
+| Ghostty | 80x24 | full, compressed | 1.58 MiB | 9_873 | 2.1 |
+| alacritty | 80x24 | full | 20.90 MiB | 10_024 | 27.3 |
+| kimbo-vt | 200x50 | idle | 0.10 MiB | 50 | (10.6) |
+| Ghostty | 200x50 | idle | 0.39 MiB | 50 | (41.0) |
+| alacritty | 200x50 | idle | 2.46 MiB | 50 | (258) |
+| kimbo-vt | 200x50 | full | 15.87 MiB | 10_050 | 8.3 |
+| Ghostty | 200x50 | full | 16.41 MiB | 9_977 | 8.6 |
+| Ghostty | 200x50 | full, compressed | 2.01 MiB | 9_977 | 1.1 |
+| alacritty | 200x50 | full | 48.75 MiB | 10_050 | 25.4 |
+
+"Compressed" is Ghostty after `compress(Full)`, its cold-scrollback
+compression, for scale: kimbo-vt has none yet.
+
+Ten tabs, engine only (10 x one tab with full scrollback): kimbo-vt 65 MiB at
+80 columns, 159 MiB at 200 columns. With Ghostty-style compression the same
+would be about 16 MiB and 20 MiB.
+
+## Is kimbo-vt on track?
+
+- **Cell storage: yes.** A cell is 8 bytes; with row metadata and intern
+  tables a full scrollback costs 8.3 to 8.5 bytes per cell, slightly below
+  Ghostty uncompressed and a third of alacritty. An idle tab is tiny (40 KiB
+  at 80x24).
+- **Throughput: not yet.** kimbo-vt reaches 150 to 210 MiB/s, which clears
+  the app-level bar of 60 MB/s three times over and matches alacritty, but
+  Ghostty is 5.3 times faster on plain ASCII (1.1 GiB/s), 2.3 times on SGR
+  heavy output and 3.9 times on the `cat` mix. The design asks for "the same
+  order as Ghostty's"; on ASCII kimbo-vt is a factor of five behind. Not
+  profiled yet. The print path does per-cell style release and acquire and
+  a row lookup per run; Ghostty writes whole rows. A throughput pass belongs
+  in plan 1 before the parity work makes the print path harder to change.
+- **"10 tabs under 200 MB" with full scrollback: needs compression.** The
+  pass bar counts the whole app, and an idle tab may already use up to
+  120 MB. That leaves about 80 MB for nine more tabs, under 9 MB a tab for
+  engine, renderer and everything else. Full scrollback is 6.5 MiB a tab at
+  80 columns (barely fits, with nothing left for rendering) and 15.9 MiB at
+  200 columns (does not fit: the engines alone would need 159 MiB). So full
+  scrollback cannot meet the bar without compression, and per the design,
+  compressed cold scrollback moves into stage 1 (a new task after Task 14).
+  Ghostty's numbers show the size of the win: 1.6 to 2 MiB a tab compressed.
+
+## The Ghostty reference build
+
+`tools/vt-reference` uses the `libghostty-vt` crate (uzaaft/libghostty-rs),
+which builds Ghostty from source with Zig and links it statically.
+
+- The published `libghostty-vt` / `libghostty-vt-sys` 0.2.2 build Ghostty
+  a887df42c56f6de86c0fe6da9c4eeca37931e083 (July 2026, 1.3.2-dev, 2333
+  commits before vt-1.0.2, Zig 0.15), and their checked-in bindings do not
+  match the vt-1.0.2 C API (the `Style`, `StyleColor` and `GridRef` layouts
+  and 54 functions differ, checked by regenerating the bindings from the
+  vt-1.0.2 headers with the crate's own `gen-bindings` tool). Linking 0.2.2
+  against vt-1.0.2 would be unsound.
+- So the dependency is the crate's git revision
+  1f92d006287fd02db4c38f2d466b35289bd3ab86 ("vt-sys: update to vt-1.0.2"),
+  whose `build.rs` pins Ghostty 573c4a21e02311ae87844af26b6a7a179f82858e and
+  whose bindings declare the same functions as the vt-1.0.2 headers. The
+  build clones that exact commit; `git rev-parse HEAD` in its
+  `OUT_DIR/ghostty-src` gives 573c4a21, and the test
+  `reference_is_ghostty_vt_1_0_2` checks the linked library reports 1.0.2.
+- Zig: Ghostty vt-1.0.2 requires 0.17.x (`minimum_zig_version = "0.17.0"`;
+  its `requireZig` accepts the same major and minor, patch at least 0). We
+  use **0.17.1**: `brew install zig` (Homebrew's `zig` is 0.17.1) locally,
+  `mlugg/setup-zig` with `version: 0.17.1` in CI (job `vt-reference (macos)`
+  in `.github/workflows/next.yml`). The build also fetches Ghostty's Zig
+  package dependencies, so it needs the network the first time.
+
+## The differential harness
+
+`vt_reference::compare(cols, rows, bytes)` and
+`differential_case(name, cols, rows, bytes)` run both engines and diff their
+`GridDump`s. Notes on what is compared:
+
+- Scrollback: only the newest rows both engines kept (ruling R4). kimbo-vt
+  keeps exactly N lines. Ghostty vt-1.0.2 removes whole pages from the top
+  while its history is over N, so once past the limit it keeps fewer than N
+  (between N minus one page and N; at 8 columns a page holds about 5000
+  rows). The ruling assumed Ghostty keeps at least N; the rule of comparing
+  the common newest rows covers both.
+- Not compared (`GridDump` has no field for them yet): the protected flag,
+  semantic prompt marks, Kitty images, pending wrap. Ghostty's unfocused
+  `BlockHollow` cursor reads as `Block`.

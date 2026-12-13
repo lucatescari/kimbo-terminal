@@ -117,6 +117,13 @@ impl Terminal {
     pub fn dump(&self) -> GridDump {
         self.core.dump()
     }
+
+    /// Bytes allocated for the grid and its scrollback (cells, row
+    /// metadata, intern tables, spare page). The parser and the event and
+    /// reply buffers are small and not counted.
+    pub fn memory_bytes(&self) -> usize {
+        self.core.pages.memory_bytes()
+    }
 }
 
 /// The terminal state and its operations: what the stream dispatch calls.

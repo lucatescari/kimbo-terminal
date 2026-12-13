@@ -336,3 +336,33 @@ fn random_input_and_resizes_never_panic() {
         assert!(d.scrollback.len() <= 20);
     }
 }
+
+// Memory.
+
+#[test]
+fn memory_bytes_follows_the_scrollback() {
+    let config = Config {
+        scrollback_lines: 1_000,
+    };
+    let mut t = Terminal::new(80, 24, config.clone());
+    let idle = t.memory_bytes();
+    // At least the visible cells at 8 bytes each.
+    assert!(idle >= 80 * 24 * 8, "{idle}");
+    for _ in 0..500 {
+        t.feed(b"line\r\n");
+    }
+    let half = t.memory_bytes();
+    assert!(half > idle + 400 * 80 * 8, "{idle} -> {half}");
+    // Past the limit, history stops growing: at most one page of evicted
+    // rows plus a spare page stays allocated.
+    for _ in 0..5_000 {
+        t.feed(b"line\r\n");
+    }
+    let full = t.memory_bytes();
+    let per_row = 80 * 8 + 64;
+    assert!(full < (1_000 + 24 + 2 * 64) * per_row + 64 * 1024, "{full}");
+    assert!(full > (1_000 + 24) * 80 * 8, "{full}");
+    // A second terminal is not counted in the first.
+    let other = Terminal::new(80, 24, config);
+    assert_eq!(other.memory_bytes(), idle);
+}
