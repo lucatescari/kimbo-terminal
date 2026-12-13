@@ -39,13 +39,13 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: resize resets synchronized output
 - [later: Task 12] terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
 - [skip: Terminal::new clamps a zero dimension to one and cannot fail] terminal/Terminal.zig: Terminal: init rejects zero dimensions
-- [ ] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
-- [ ] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
-- [ ] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
+- [later: Task 12] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
+- [later: Task 12] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
+- [later: Task 12] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize preserves tabstops on allocation failure
-- [ ] terminal/Terminal.zig: Terminal: resize failure paths preserve consistent state
-- [ ] terminal/Terminal.zig: Terminal: alternate resize failure replaces active alternate screen
-- [ ] terminal/Terminal.zig: Terminal: alternate resize replacement failure falls back to primary
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize failure paths preserve consistent state
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: alternate resize failure replaces active alternate screen
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: alternate resize replacement failure falls back to primary
 - [ ] terminal/Terminal.zig: Terminal: setPwd preserves a sentinel on allocation failure
 - [ ] terminal/Terminal.zig: Terminal: setPwd accepts its current value
 - [ ] terminal/Terminal.zig: Terminal: setTitle preserves a sentinel on allocation failure
@@ -396,7 +396,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec set
 - [x] terminal/Terminal.zig: Terminal: eraseLine left protected requested
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete preserves background sgr
-- [later: Task 10] terminal/Terminal.zig: Terminal: eraseLine complete resets wrap
+- [x] terminal/Terminal.zig: Terminal: eraseLine complete resets wrap
 - [ ] terminal/Terminal.zig: Terminal: eraseLine complete clears kitty placeholder flag
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec most recent
@@ -497,21 +497,21 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
 - [later: Task 12] terminal/Terminal.zig: Terminal: softReset status display and checksum
 - [x] terminal/Terminal.zig: Terminal: softReset palette
-- [later: Task 10] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
-- [later: Task 10] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
-- [ ] terminal/Terminal.zig: Terminal: resize with left and right margin set
-- [ ] terminal/Terminal.zig: Terminal: resize without scrollback pull
-- [ ] terminal/Terminal.zig: Terminal: resize prompt redraw clears prompts that reflow splits or joins
-- [ ] terminal/Terminal.zig: Terminal: resize prompt redraw keeps the previous prompt when reflow joins rows
-- [ ] terminal/Terminal.zig: Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws
-- [ ] terminal/Terminal.zig: Terminal: resize with wraparound off
-- [ ] terminal/Terminal.zig: Terminal: resize with wraparound on
-- [ ] terminal/Terminal.zig: Terminal: resize with high unique style per cell
-- [ ] terminal/Terminal.zig: Terminal: resize with high unique style per cell with wrapping
-- [ ] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor
-- [ ] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor pending wrap
-- [later: Task 10] terminal/Terminal.zig: Terminal: saved cursor survives repeated widening
-- [ ] terminal/Terminal.zig: Terminal: resize pending wrap live and saved cursors
+- [x] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
+- [x] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
+- [x] terminal/Terminal.zig: Terminal: resize with left and right margin set
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Terminal.zig: Terminal: resize without scrollback pull
+- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw clears prompts that reflow splits or joins
+- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw keeps the previous prompt when reflow joins rows
+- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws
+- [x] terminal/Terminal.zig: Terminal: resize with wraparound off
+- [x] terminal/Terminal.zig: Terminal: resize with wraparound on
+- [x] terminal/Terminal.zig: Terminal: resize with high unique style per cell
+- [x] terminal/Terminal.zig: Terminal: resize with high unique style per cell with wrapping
+- [x] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor
+- [x] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor pending wrap
+- [x] terminal/Terminal.zig: Terminal: saved cursor survives repeated widening
+- [x] (partial: the pending-wrap flag is checked through where the next character lands) terminal/Terminal.zig: Terminal: resize pending wrap live and saved cursors
 - [x] terminal/Terminal.zig: Terminal: DECCOLM without DEC mode 40
 - [x] terminal/Terminal.zig: Terminal: DECCOLM unset
 - [x] terminal/Terminal.zig: Terminal: DECCOLM resets pending wrap
@@ -535,8 +535,8 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at prompt not on last row scrolls
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at input-only prompt scrolls
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at input prompt copied from alt screen scrolls
-- [ ] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up
-- [ ] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up, cursor not at bottom
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up, cursor not at bottom
 - [x] terminal/Terminal.zig: Terminal: insertLines preserves wrap of rows shifted together
 - [x] terminal/Terminal.zig: Terminal: deleteLines preserves wrap of rows shifted together
 - [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines soft wrap state
@@ -544,7 +544,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines keep soft wraps across a page boundary
 - [ ] terminal/Screen.zig: Screen forwards optional scrollback limits
 - [ ] terminal/Screen.zig: Screen reset cursor pin is not garbage
-- [ ] terminal/Screen.zig: Screen resize erasing the cursor row leaves its pin not garbage
+- [x] (partial: kimbo-vt has no garbage flag; the cursor is checked to stay usable) terminal/Screen.zig: Screen resize erasing the cursor row leaves its pin not garbage
 - [ ] terminal/Screen.zig: Screen read and write
 - [ ] terminal/Screen.zig: Screen read and write newline
 - [ ] terminal/Screen.zig: Screen read and write scrollback
@@ -630,68 +630,68 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: clear history
 - [ ] terminal/Screen.zig: Screen: clear above cursor
 - [ ] terminal/Screen.zig: Screen: clear above cursor with history
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more rows
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less rows
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less rows trims blank lines
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more rows trims blank lines
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more cols
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less cols
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more rows with scrollback cursor end
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more rows no scrollback pull
-- [ ] terminal/Screen.zig: Screen: resize more cols no scrollback pull
-- [ ] terminal/Screen.zig: Screen: resize more cols no scrollback pull wrap straddles scrollback
-- [ ] terminal/Screen.zig: Screen: resize more cols and rows no scrollback pull
-- [ ] terminal/Screen.zig: Screen: resize less cols no scrollback pull
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less rows with scrollback
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less rows with empty trailing
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more rows with soft wrapping
-- [ ] terminal/Screen.zig: Screen: resize more rows no scrollback
-- [ ] terminal/Screen.zig: Screen: resize more rows with empty scrollback
-- [ ] terminal/Screen.zig: Screen: resize more rows with populated scrollback
-- [ ] terminal/Screen.zig: Screen: resize more cols no reflow
-- [ ] terminal/Screen.zig: Screen: resize more cols perfect split
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) more cols with scrollback scrolled up
-- [ ] terminal/Screen.zig: Screen: resize (no reflow) less cols with scrollback scrolled up
-- [ ] terminal/Screen.zig: Screen: resize more cols no reflow preserves semantic prompt
-- [ ] terminal/Screen.zig: Screen: resize more cols with reflow that fits full width
-- [ ] terminal/Screen.zig: Screen: resize more cols with reflow that ends in newline
-- [ ] terminal/Screen.zig: Screen: resize more cols with reflow that forces more wrapping
-- [ ] terminal/Screen.zig: Screen: resize more cols with reflow that unwraps multiple times
-- [ ] terminal/Screen.zig: Screen: resize more cols with populated scrollback
-- [ ] terminal/Screen.zig: Screen: resize more cols bounded scrollback keeps viewport valid
-- [ ] terminal/Screen.zig: Screen: resize more cols with reflow
-- [ ] terminal/Screen.zig: Screen: resize errors preserve state
-- [ ] terminal/Screen.zig: Screen: resize cursor references when node survives
-- [ ] terminal/Screen.zig: Screen: resize cursor references when node is replaced
-- [ ] terminal/Screen.zig: Screen: resize more rows and cols with wrapping
-- [ ] terminal/Screen.zig: Screen: resize less rows no scrollback
-- [ ] terminal/Screen.zig: Screen: resize less rows moving cursor
-- [ ] terminal/Screen.zig: Screen: resize less rows with empty scrollback
-- [ ] terminal/Screen.zig: Screen: resize less rows with populated scrollback
-- [ ] terminal/Screen.zig: Screen: resize less rows with full scrollback
-- [ ] terminal/Screen.zig: Screen: resize less cols no reflow
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow but row space
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow with trimmed rows
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow with trimmed rows and scrollback
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow previously wrapped
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow and scrollback
-- [ ] terminal/Screen.zig: Screen: resize less cols with reflow previously wrapped and scrollback
-- [ ] terminal/Screen.zig: Screen: resize less cols with scrollback keeps cursor row
-- [ ] terminal/Screen.zig: Screen: resize more rows, less cols with reflow with scrollback
-- [ ] terminal/Screen.zig: Screen: resize more rows, less cols pulls scrollback like separate resizes
-- [ ] terminal/Screen.zig: Screen: resize more rows then shrink again
-- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to eliminate wide char
-- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to wrap wide char
-- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to eliminate wide char with row space
-- [ ] terminal/Screen.zig: Screen: resize less cols reflows cursor after wrapped text
-- [ ] terminal/Screen.zig: Screen: resize less cols reflows cursor after empty cells
-- [later: Task 10] terminal/Screen.zig: Screen: resize more cols with wide spacer head
-- [later: Task 10] terminal/Screen.zig: Screen: resize more cols with wide spacer head multiple lines
-- [later: Task 10] terminal/Screen.zig: Screen: resize more cols requiring a wide spacer head
-- [ ] terminal/Screen.zig: Screen: resize more cols with cursor at prompt
-- [ ] terminal/Screen.zig: Screen: resize more cols with cursor not at prompt
-- [ ] terminal/Screen.zig: Screen: resize with prompt_redraw last clears only one line
-- [ ] terminal/Screen.zig: Screen: resize with prompt_redraw last multiline prompt clears only last line
+- [x] terminal/Screen.zig: Screen: resize (no reflow) more rows
+- [x] terminal/Screen.zig: Screen: resize (no reflow) less rows
+- [x] terminal/Screen.zig: Screen: resize (no reflow) less rows trims blank lines
+- [x] terminal/Screen.zig: Screen: resize (no reflow) more rows trims blank lines
+- [x] terminal/Screen.zig: Screen: resize (no reflow) more cols
+- [x] terminal/Screen.zig: Screen: resize (no reflow) less cols
+- [x] terminal/Screen.zig: Screen: resize (no reflow) more rows with scrollback cursor end
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Screen.zig: Screen: resize (no reflow) more rows no scrollback pull
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Screen.zig: Screen: resize more cols no scrollback pull
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Screen.zig: Screen: resize more cols no scrollback pull wrap straddles scrollback
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Screen.zig: Screen: resize more cols and rows no scrollback pull
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Screen.zig: Screen: resize less cols no scrollback pull
+- [x] terminal/Screen.zig: Screen: resize (no reflow) less rows with scrollback
+- [x] terminal/Screen.zig: Screen: resize (no reflow) less rows with empty trailing
+- [x] terminal/Screen.zig: Screen: resize (no reflow) more rows with soft wrapping
+- [x] terminal/Screen.zig: Screen: resize more rows no scrollback
+- [x] terminal/Screen.zig: Screen: resize more rows with empty scrollback
+- [x] terminal/Screen.zig: Screen: resize more rows with populated scrollback
+- [x] terminal/Screen.zig: Screen: resize more cols no reflow
+- [x] terminal/Screen.zig: Screen: resize more cols perfect split
+- [x] (partial: the viewport scroll is dropped, the viewport lives in the app) terminal/Screen.zig: Screen: resize (no reflow) more cols with scrollback scrolled up
+- [x] (partial: the viewport scroll is dropped, the viewport lives in the app) terminal/Screen.zig: Screen: resize (no reflow) less cols with scrollback scrolled up
+- [later: Task 11] terminal/Screen.zig: Screen: resize more cols no reflow preserves semantic prompt
+- [x] terminal/Screen.zig: Screen: resize more cols with reflow that fits full width
+- [x] terminal/Screen.zig: Screen: resize more cols with reflow that ends in newline
+- [x] terminal/Screen.zig: Screen: resize more cols with reflow that forces more wrapping
+- [x] terminal/Screen.zig: Screen: resize more cols with reflow that unwraps multiple times
+- [x] terminal/Screen.zig: Screen: resize more cols with populated scrollback
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/Screen.zig: Screen: resize more cols bounded scrollback keeps viewport valid
+- [x] terminal/Screen.zig: Screen: resize more cols with reflow
+- [skip: kimbo-vt has no fallible allocation] terminal/Screen.zig: Screen: resize errors preserve state
+- [skip: layout-specific] terminal/Screen.zig: Screen: resize cursor references when node survives
+- [skip: layout-specific] terminal/Screen.zig: Screen: resize cursor references when node is replaced
+- [x] terminal/Screen.zig: Screen: resize more rows and cols with wrapping
+- [x] terminal/Screen.zig: Screen: resize less rows no scrollback
+- [x] terminal/Screen.zig: Screen: resize less rows moving cursor
+- [x] terminal/Screen.zig: Screen: resize less rows with empty scrollback
+- [x] terminal/Screen.zig: Screen: resize less rows with populated scrollback
+- [x] terminal/Screen.zig: Screen: resize less rows with full scrollback
+- [x] terminal/Screen.zig: Screen: resize less cols no reflow
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow but row space
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow with trimmed rows
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow with trimmed rows and scrollback
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow previously wrapped
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow and scrollback
+- [x] terminal/Screen.zig: Screen: resize less cols with reflow previously wrapped and scrollback
+- [x] terminal/Screen.zig: Screen: resize less cols with scrollback keeps cursor row
+- [x] terminal/Screen.zig: Screen: resize more rows, less cols with reflow with scrollback
+- [x] terminal/Screen.zig: Screen: resize more rows, less cols pulls scrollback like separate resizes
+- [x] terminal/Screen.zig: Screen: resize more rows then shrink again
+- [x] terminal/Screen.zig: Screen: resize less cols to eliminate wide char
+- [x] terminal/Screen.zig: Screen: resize less cols to wrap wide char
+- [x] terminal/Screen.zig: Screen: resize less cols to eliminate wide char with row space
+- [x] terminal/Screen.zig: Screen: resize less cols reflows cursor after wrapped text
+- [x] terminal/Screen.zig: Screen: resize less cols reflows cursor after empty cells
+- [x] terminal/Screen.zig: Screen: resize more cols with wide spacer head
+- [x] terminal/Screen.zig: Screen: resize more cols with wide spacer head multiple lines
+- [x] terminal/Screen.zig: Screen: resize more cols requiring a wide spacer head
+- [later: Task 11] terminal/Screen.zig: Screen: resize more cols with cursor at prompt
+- [later: Task 11] terminal/Screen.zig: Screen: resize more cols with cursor not at prompt
+- [later: Task 11] terminal/Screen.zig: Screen: resize with prompt_redraw last clears only one line
+- [later: Task 11] terminal/Screen.zig: Screen: resize with prompt_redraw last multiline prompt clears only last line
 - [ ] terminal/Screen.zig: Screen: select untracked
 - [ ] terminal/Screen.zig: Screen: select replaces existing pins
 - [ ] terminal/Screen.zig: Screen: reselecting tracked selection preserves its pins
@@ -740,7 +740,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: hyperlink accepts its current values
 - [ ] terminal/Screen.zig: Screen: implicit hyperlink ID wraps
 - [ ] terminal/Screen.zig: Screen: hyperlink reuse
-- [ ] terminal/Screen.zig: Screen: hyperlink cursor state on resize
+- [later: Task 11] terminal/Screen.zig: Screen: hyperlink cursor state on resize
 - [ ] terminal/Screen.zig: Screen: cursorSetHyperlink OOM + URI too large for string alloc
 - [ ] terminal/Screen.zig: Screen: increaseCapacity cursor style ref count preserved
 - [ ] terminal/Screen.zig: Screen: increaseCapacity cursor hyperlink ref count preserved
@@ -871,7 +871,7 @@ names the assertions that were dropped and where they come back.
 - [skip: kimbo-vt evicts exact lines, not whole pages] terminal/PageList.zig: PageList max lines uses one-page minimum
 - [skip: kimbo-vt evicts exact lines, not whole pages] terminal/PageList.zig: PageList max lines does not round larger limits
 - [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList max lines and max size enforce the smaller limit
-- [later: Task 10] terminal/PageList.zig: PageList max lines applies to resize and clone
+- [x] (partial: Ghostty's page-sized minimum and clone dropped, kimbo-vt keeps exact lines) terminal/PageList.zig: PageList max lines applies to resize and clone
 - [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList grow prune scrollback
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList grow prune scrollback with viewport pin not in pruned page
 - [skip: layout-specific] terminal/PageList.zig: PageList eraseRows invalidates viewport offset cache
@@ -957,91 +957,91 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/PageList.zig: PageList clone remap tracked pin
 - [skip: layout-specific] terminal/PageList.zig: PageList clone remap tracked pin not in cloned area
 - [later: stage 2] terminal/PageList.zig: PageList clone full dirty
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows with history
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) one rows
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows cursor on bottom
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows cursor in scrollback
+- [x] terminal/PageList.zig: PageList resize (no reflow) more rows
+- [x] terminal/PageList.zig: PageList resize (no reflow) more rows with history
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows
+- [x] terminal/PageList.zig: PageList resize (no reflow) one rows
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows cursor on bottom
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows cursor in scrollback
 - [x] (partial: row blank and styled hint bits and verifyIntegrity, rest in Task 17) terminal/PageList.zig: PageList scrollClear skips blank rows and stops at a spacer
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines cursor in blank line
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines erases pages
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows extends blank lines
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows contains viewport
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols pin in trimmed cols
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols clears graphemes
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols with spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) grow cols fast path with spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols forces less rows per page
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less cols then more cols
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) less rows and cols
-- [later: Task 10] terminal/PageList.zig: PageList resize less rows and cols cursor at bottom
-- [later: Task 10] terminal/PageList.zig: PageList resize less rows and cols cursor near top pushed to scrollback
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows and less cols
-- [later: Task 10] terminal/PageList.zig: PageList resize more rows and cols doesn't fit in single std page
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) empty screen
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols forces smaller cap
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more rows adds blank rows if cursor at bottom
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow from max cols to narrow
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols no wrapped rows
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrapped rows
-- [skip: layout-specific] terminal/PageList.zig: PageList resize reflow invalidates viewport offset cache
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols creates multiple pages
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary cursor in second page
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrap across page boundary cursor in second page
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in not wrapped row
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row that isn't unwrapped
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols no reflow preserves semantic prompt
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds hyperlink memory forcing capacity increase
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow hyperlink dupe string alloc chunk rounding
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds grapheme memory forcing capacity increase
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow exceeds style memory forcing capacity increase
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head across two rows
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols unwrap still requires wide spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow semantic prompt marks
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt on first line
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrap preserves semantic prompt
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no wrapped rows
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrapped rows
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wrapped rows with graphemes
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped row
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wraps spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor goes to scrollback
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in unchanged row
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in blank cell
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in final blank cell
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow pin in blank cells after line break
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped blank cell
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines between
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols blank lines between no scrollback
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols cursor not on last line preserves location
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols no scrollback pull blank active
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols copy style
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to eliminate a wide char
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to wrap a wide char
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run odd cols spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run mixed narrow round trip
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run styled
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run degenerate spacer tail style
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols to wrap a multi-codepoint grapheme with a spacer head
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines cursor in blank line
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows trims blank lines erases pages
+- [x] terminal/PageList.zig: PageList resize (no reflow) more rows extends blank lines
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize (no reflow) more rows contains viewport
+- [x] terminal/PageList.zig: PageList resize (no reflow) less cols
+- [x] terminal/PageList.zig: PageList resize (no reflow) less cols pin in trimmed cols
+- [x] terminal/PageList.zig: PageList resize (no reflow) less cols clears graphemes
+- [x] terminal/PageList.zig: PageList resize (no reflow) more cols
+- [x] terminal/PageList.zig: PageList resize (no reflow) more cols with spacer head
+- [x] terminal/PageList.zig: PageList resize (no reflow) grow cols fast path with spacer head
+- [skip: layout-specific] terminal/PageList.zig: PageList resize (no reflow) more cols forces less rows per page
+- [x] terminal/PageList.zig: PageList resize (no reflow) less cols then more cols
+- [x] terminal/PageList.zig: PageList resize (no reflow) less rows and cols
+- [x] terminal/PageList.zig: PageList resize less rows and cols cursor at bottom
+- [x] terminal/PageList.zig: PageList resize less rows and cols cursor near top pushed to scrollback
+- [x] terminal/PageList.zig: PageList resize (no reflow) more rows and less cols
+- [x] terminal/PageList.zig: PageList resize more rows and cols doesn't fit in single std page
+- [x] terminal/PageList.zig: PageList resize (no reflow) empty screen
+- [x] (partial: page capacities dropped, kimbo-vt pages hold a fixed row count) terminal/PageList.zig: PageList resize (no reflow) more cols forces smaller cap
+- [x] terminal/PageList.zig: PageList resize (no reflow) more rows adds blank rows if cursor at bottom
+- [x] terminal/PageList.zig: PageList resize reflow from max cols to narrow
+- [x] terminal/PageList.zig: PageList resize reflow more cols no wrapped rows
+- [x] terminal/PageList.zig: PageList resize reflow more cols wrapped rows
+- [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize reflow invalidates viewport offset cache
+- [x] (partial: page capacities dropped, kimbo-vt pages hold a fixed row count) terminal/PageList.zig: PageList resize reflow more cols creates multiple pages
+- [x] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary
+- [x] terminal/PageList.zig: PageList resize reflow more cols wrap across page boundary cursor in second page
+- [x] terminal/PageList.zig: PageList resize reflow less cols wrap across page boundary cursor in second page
+- [x] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row
+- [x] terminal/PageList.zig: PageList resize reflow more cols cursor in not wrapped row
+- [x] terminal/PageList.zig: PageList resize reflow more cols cursor in wrapped row that isn't unwrapped
+- [x] terminal/PageList.zig: PageList resize reflow more cols no reflow preserves semantic prompt
+- [x] (partial: string memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow exceeds hyperlink memory forcing capacity increase
+- [x] (partial: string memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow hyperlink dupe string alloc chunk rounding
+- [x] (partial: grapheme memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow exceeds grapheme memory forcing capacity increase
+- [x] (partial: style memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow exceeds style memory forcing capacity increase
+- [x] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head
+- [x] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head across two rows
+- [x] terminal/PageList.zig: PageList resize reflow more cols unwrap still requires wide spacer head
+- [later: Task 11] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
+- [later: Task 11] terminal/PageList.zig: PageList resize reflow semantic prompt marks
+- [x] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt on first line
+- [x] terminal/PageList.zig: PageList resize reflow less cols wrap preserves semantic prompt
+- [x] terminal/PageList.zig: PageList resize reflow less cols no wrapped rows
+- [x] terminal/PageList.zig: PageList resize reflow less cols wrapped rows
+- [x] terminal/PageList.zig: PageList resize reflow less cols wrapped rows with graphemes
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped row
+- [x] terminal/PageList.zig: PageList resize reflow less cols wraps spacer head
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor goes to scrollback
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor in unchanged row
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor in blank cell
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor in final blank cell
+- [x] terminal/PageList.zig: PageList resize reflow pin in blank cells after line break
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor in wrapped blank cell
+- [x] terminal/PageList.zig: PageList resize reflow less cols blank lines
+- [x] terminal/PageList.zig: PageList resize reflow less cols blank lines between
+- [x] terminal/PageList.zig: PageList resize reflow less cols blank lines between no scrollback
+- [x] terminal/PageList.zig: PageList resize reflow less cols cursor not on last line preserves location
+- [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/PageList.zig: PageList resize reflow less cols no scrollback pull blank active
+- [x] terminal/PageList.zig: PageList resize reflow less cols copy style
+- [x] terminal/PageList.zig: PageList resize reflow less cols to eliminate a wide char
+- [x] terminal/PageList.zig: PageList resize reflow less cols to wrap a wide char
+- [x] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run
+- [x] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run odd cols spacer head
+- [x] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run mixed narrow round trip
+- [x] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run styled
+- [x] terminal/PageList.zig: PageList resize reflow less cols wide char bulk run degenerate spacer tail style
+- [x] terminal/PageList.zig: PageList resize reflow less cols to wrap a multi-codepoint grapheme with a spacer head
+- [later: stage 3] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
+- [later: stage 3] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
+- [later: stage 3] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
 - [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset
 - [skip: layout-specific] terminal/PageList.zig: PageList reset invalidates stale untracked refs even if node memory is reused
 - [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset across two pages
 - [skip: layout-specific] terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
 - [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList clears history
-- [later: Task 10] terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
+- [x] (partial: grapheme memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize grow cols with unwrap fixes viewport pin
 - [skip: layout-specific] terminal/PageList.zig: PageList grow reuses non-standard page without leak
 - [skip: layout-specific] terminal/PageList.zig: PageList grow non-standard page prune protection
@@ -1054,7 +1054,7 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/PageList.zig: PageList grow keeps the grow hint when allocation fails
 - [skip: layout-specific] terminal/PageList.zig: PageList grow returns to the byte limit after a styled burst
 - [skip: layout-specific] terminal/PageList.zig: PageList grow trims rows on a narrow terminal
-- [later: Task 10] terminal/PageList.zig: PageList resize (no reflow) more cols remaps pins in backfill path
+- [skip: layout-specific] terminal/PageList.zig: PageList resize (no reflow) more cols remaps pins in backfill path
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize (no reflow) more cols remaps viewport pin when backfill stops early
 - [skip: layout-specific] terminal/PageList.zig: PageList compact pool page produces exact-size heap page
 - [skip: layout-specific] terminal/PageList.zig: PageList compact then grow allocates new page
@@ -1084,7 +1084,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/PageList.zig: PageList eraseRowBounded recycled row has default metadata
 - [x] terminal/PageList.zig: PageList eraseActive regrown rows have default metadata
 - [skip: layout-specific] terminal/PageList.zig: PageList split retired rows have default state
-- [later: Task 10] terminal/PageList.zig: PageList resize trimmed rows have default state
+- [x] terminal/PageList.zig: PageList resize trimmed rows have default state
 - [skip: layout-specific] terminal/PageList.zig: PageList memory pool never touches idle page memory
 - [skip: layout-specific] terminal/PageList.zig: PageList memory pool fast path does not allocate
 - [skip: layout-specific] terminal/PageList.zig: PageList scaleUsage

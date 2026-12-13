@@ -288,9 +288,7 @@ impl Core {
             }
             // Rows that moved together keep their soft wraps; a wrap breaks
             // only where a row's neighbour changed.
-            if start > 0 {
-                self.clear_wrap(start - 1);
-            }
+            self.clear_wrap_above(start);
             if n < rem {
                 self.clear_wrap_continuation(start + n);
             }
@@ -339,9 +337,7 @@ impl Core {
             for y in r.bottom + 1 - n..=r.bottom {
                 self.screen.pages.blank_row(y, &blank);
             }
-            if start > 0 {
-                self.clear_wrap(start - 1);
-            }
+            self.clear_wrap_above(start);
             self.clear_wrap_continuation(start);
             if n < rem {
                 self.clear_wrap(r.bottom - n);
@@ -373,8 +369,24 @@ impl Core {
     /// Row `y` no longer continues onto the row below it, so a spacer head
     /// at its end becomes a plain cell (Ghostty's `rowClearWrap`).
     fn clear_wrap(&mut self, y: u16) {
+        let first = self.screen.pages.scrollback_rows();
+        self.clear_wrap_at(first + usize::from(y));
+    }
+
+    /// [`Self::clear_wrap`] for the row above active row `y`, which for the
+    /// top row is the newest scrollback row (Ghostty's `pin.up(1)` crosses
+    /// into scrollback). Nothing for the top row of a screen without
+    /// scrollback.
+    fn clear_wrap_above(&mut self, y: u16) {
+        let first = self.screen.pages.scrollback_rows();
+        if let Some(above) = (first + usize::from(y)).checked_sub(1) {
+            self.clear_wrap_at(above);
+        }
+    }
+
+    fn clear_wrap_at(&mut self, y: usize) {
         let last = self.cols() - 1;
-        let mut row = self.screen.pages.active_row_mut(y);
+        let mut row = self.screen.pages.row_mut(y);
         if row.as_ref().soft_wrapped() {
             row.set_soft_wrapped(false);
             if row.as_ref().cell(last).wide() == Wide::SpacerHead {

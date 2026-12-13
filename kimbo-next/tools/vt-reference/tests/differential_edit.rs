@@ -430,6 +430,19 @@ fn soft_wrap_state_after_row_moves() {
             bytes.as_bytes(),
         );
     }
+    // The row above the top row is the newest scrollback row: IL and DL at
+    // the top break its soft wrap too (Ghostty's `pin.up(1)` crosses into
+    // scrollback). Found by the reflow tests, where the stale wrap joined
+    // the scrollback row with the screen.
+    for op in ["\x1b[H\x1b[M", "\x1b[H\x1b[L", "\x1b[H\x1b[3M"] {
+        let bytes = format!("0123456789abc\r\n\n\r\n\r\n{op}");
+        differential_case(
+            &format!("wrap of the scrollback row after {op:?}"),
+            10,
+            5,
+            bytes.as_bytes(),
+        );
+    }
 }
 
 #[test]
@@ -483,5 +496,21 @@ fn styled_rows_move_with_their_styles() {
     ] {
         let bytes = format!("{fill}{op}");
         differential_case(&format!("styled rows {op:?}"), 12, 5, bytes.as_bytes());
+    }
+}
+
+/// The alternate screen keeps no scrollback, so a scroll can leave a row
+/// that continues a wrap at the top with no row above it. Editing at its
+/// start must not look for one (kimbo-vt used to panic here).
+#[test]
+fn continued_top_row_without_scrollback() {
+    for edit in ["\x1b[X", "\x1b[P", "\x1b[@", "\x1b[K", "\x1b[1K", "Z"] {
+        let bytes = format!("\x1b[?1049ha\u{1f600}\r\n\x1b[H{edit}");
+        differential_case(
+            &format!("continued top row, {edit:?}"),
+            2,
+            2,
+            bytes.as_bytes(),
+        );
     }
 }

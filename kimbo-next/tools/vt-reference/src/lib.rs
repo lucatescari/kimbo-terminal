@@ -68,11 +68,13 @@ pub fn compare_dumps(kimbo: &GridDump, ghostty: &GridDump) -> Result<(), Vec<Str
 /// pages: in vt-1.0.2 it removes pages from the top while its history is
 /// over the limit, so once past it Ghostty keeps between one page less than
 /// the limit and the limit (a page holds hundreds to thousands of rows,
-/// depending on the width). Only in that case, kimbo-vt exactly at the limit
-/// and Ghostty holding fewer rows, kimbo-vt's extra oldest rows are dropped
-/// and the newest rows both kept are compared cell by cell. Any other
-/// length difference (lost history, history that should have been cleared)
-/// is reported.
+/// depending on the width). And a page that also holds active rows is never
+/// removed, so with a small limit, or after a reflow to a narrow width
+/// packs many rows into the page the active area is in, Ghostty keeps more
+/// than the limit. Only in those cases, kimbo-vt exactly at the limit and
+/// Ghostty holding fewer or more rows, the newest rows both kept are
+/// compared cell by cell. Any other length difference (lost history,
+/// history that should have been cleared) is reported.
 pub fn compare_dumps_at_limit(
     kimbo: &GridDump,
     ghostty: &GridDump,
@@ -85,6 +87,12 @@ pub fn compare_dumps_at_limit(
             ..kimbo.clone()
         };
         compare_dumps(&trimmed, ghostty)
+    } else if k == limit && g > k {
+        let trimmed = GridDump {
+            scrollback: ghostty.scrollback[g - k..].to_vec(),
+            ..ghostty.clone()
+        };
+        compare_dumps(kimbo, &trimmed)
     } else {
         compare_dumps(kimbo, ghostty)
     }
@@ -115,6 +123,69 @@ pub fn differential_case(name: &str, cols: u16, rows: u16, bytes: &[u8]) {
             diffs.join("\n")
         );
     }
+}
+
+/// One step of a [`differential_steps`] case.
+#[derive(Clone, Copy, Debug)]
+pub enum Step<'a> {
+    /// Feed these bytes.
+    Feed(&'a [u8]),
+    /// Resize to `cols` x `rows`.
+    Resize(u16, u16),
+}
+
+/// A named differential case that resizes mid-stream: both engines start at
+/// `cols` x `rows` with `scrollback` lines of history and run `steps` in
+/// order. The dumps are compared after every resize and at the end, so a
+/// difference that a later step would hide is still caught. Panics with
+/// the differences of the first step that differs. There is no
+/// `differences.toml` lookup for these cases yet: a difference here has
+/// to be fixed or the case given an entry format first.
+pub fn differential_steps(name: &str, cols: u16, rows: u16, scrollback: usize, steps: &[Step<'_>]) {
+    let mut kimbo = Terminal::new(
+        cols,
+        rows,
+        Config {
+            scrollback_lines: scrollback,
+            ..Config::default()
+        },
+    );
+    let mut ghostty = GhosttyTerminal::new(cols, rows, scrollback);
+    for (i, step) in steps.iter().enumerate() {
+        match *step {
+            Step::Feed(bytes) => {
+                kimbo.feed(bytes);
+                ghostty.feed(bytes);
+            }
+            Step::Resize(c, r) => {
+                kimbo.resize(c, r);
+                ghostty.resize(c, r);
+            }
+        }
+        let last = i + 1 == steps.len();
+        if last || matches!(step, Step::Resize(..)) {
+            if let Err(diffs) = compare_dumps_at_limit(&kimbo.dump(), &ghostty.dump(), scrollback) {
+                panic!(
+                    "differential case {name:?} ({cols}x{rows}, scrollback {scrollback}) \
+                     differs after step {i} of {} ({}):\n{}",
+                    steps.len(),
+                    describe_steps(&steps[..=i]),
+                    diffs.join("\n")
+                );
+            }
+        }
+    }
+}
+
+fn describe_steps(steps: &[Step<'_>]) -> String {
+    steps
+        .iter()
+        .map(|s| match s {
+            Step::Feed(b) => format!("feed {}", escape(b)),
+            Step::Resize(c, r) => format!("resize {c}x{r}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn compare_with(

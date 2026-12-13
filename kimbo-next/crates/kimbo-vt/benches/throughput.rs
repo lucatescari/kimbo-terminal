@@ -68,5 +68,49 @@ fn cat_bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, parse_benches, cat_bench);
+/// A terminal whose 10_000 lines of scrollback are full: lines of 20 to 159
+/// characters (so about half wrap at 80 columns), every fourth one
+/// coloured, a wide character in every seventh.
+fn full_scrollback() -> Terminal {
+    let mut t = term();
+    let mut bytes = Vec::new();
+    for i in 0..12_000usize {
+        if i % 4 == 0 {
+            bytes.extend_from_slice(b"\x1b[32m");
+        }
+        let len = 20 + (i * 37) % 140;
+        for j in 0..len {
+            bytes.push(b'a' + ((i + j) % 26) as u8);
+        }
+        if i % 7 == 0 {
+            bytes.extend_from_slice("\u{4e00}".as_bytes());
+        }
+        bytes.extend_from_slice(b"\x1b[0m\r\n");
+    }
+    feed(&mut t, &bytes);
+    t
+}
+
+fn resize_bench(c: &mut Criterion) {
+    let t = full_scrollback();
+    eprintln!(
+        "resize_10k_scrollback_80_200_80/kimbo-vt: {} scrollback rows",
+        t.dump().scrollback.len()
+    );
+    let mut group = c.benchmark_group("resize_10k_scrollback_80_200_80");
+    group.sample_size(20);
+    group.bench_function("kimbo-vt", |b| {
+        b.iter_batched_ref(
+            full_scrollback,
+            |t| {
+                t.resize(200, ROWS);
+                t.resize(COLS, ROWS);
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    group.finish();
+}
+
+criterion_group!(benches, parse_benches, cat_bench, resize_bench);
 criterion_main!(benches);

@@ -35,7 +35,8 @@
 //! screens, mode effects, resets), `modes`, `charsets` and `tabstops` (their
 //! data), `sgr` (the SGR walk), `palette` and `osc_color` (colours and their
 //! OSCs), `print` (printing, widths and clusters), this file (resize,
-//! damage, snapshots).
+//! damage, snapshots). Resize and reflow of the grid live in
+//! [`crate::storage::reflow`].
 
 mod charsets;
 mod cursor;
@@ -144,7 +145,9 @@ impl Terminal {
     }
 
     /// Change the size. A zero dimension is ignored, as Ghostty rejects it.
-    /// Lines are not reflowed yet: narrowing cuts rows off at the right edge.
+    /// Soft-wrapped lines of the primary screen are reflowed to the new
+    /// width while wraparound is on; the cursor follows its text (see
+    /// [`crate::storage::reflow`]).
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.core.resize(cols, rows);
     }
@@ -239,8 +242,6 @@ pub(crate) struct Core {
     /// The OSC being received outgrew the buffer's limit (see `stream`) and
     /// is dropped.
     pub(crate) osc_overflow: bool,
-    /// Scrollback lines of the primary screen; the alternate keeps none.
-    scrollback_lines: usize,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
     /// screen unless set.
     region: Region,
@@ -280,7 +281,6 @@ impl Core {
             pty_out: Vec::new(),
             osc_buf: Vec::new(),
             osc_overflow: false,
-            scrollback_lines: config.scrollback_lines,
             region: Region::full(cols, rows),
             print_plain: true,
             previous_char: None,
@@ -346,11 +346,11 @@ impl Core {
 
     // Size, damage and snapshots.
 
-    /// Resize both screens. The primary and the alternate are cut or
-    /// extended the same way (see [`Screen::resize`]); the alternate keeps
-    /// no scrollback. Tab stops go back to the default when the width
-    /// changes, the scrolling region is reset, and synchronized output
-    /// ends.
+    /// Resize both screens (Ghostty's `Terminal.resize`). The primary
+    /// reflows soft-wrapped lines while wraparound (mode 7) is on; the
+    /// alternate never reflows and keeps no scrollback. Tab stops go back
+    /// to the default when the width changes, the scrolling region is
+    /// reset, and synchronized output ends.
     pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
         if cols == 0 || rows == 0 {
             return;
@@ -363,14 +363,11 @@ impl Core {
             self.tabstops.resize(usize::from(cols));
             self.tabstops.reset(TABSTOP_INTERVAL);
         }
-        let (active_lines, other_lines) = if self.alt_active {
-            (0, self.scrollback_lines)
-        } else {
-            (self.scrollback_lines, 0)
-        };
-        self.screen.resize(cols, rows, active_lines);
+        let wraparound = self.modes.get(Mode::Wraparound);
+        self.screen
+            .resize(cols, rows, wraparound && !self.alt_active);
         if let Some(other) = &mut self.other {
-            other.resize(cols, rows, other_lines);
+            other.resize(cols, rows, wraparound && self.alt_active);
         }
         self.region = Region::full(cols, rows);
         self.full_damage = true;

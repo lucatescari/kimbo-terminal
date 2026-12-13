@@ -8,7 +8,7 @@
 use crate::event::Event;
 use crate::storage::cell::Style;
 use crate::storage::page_list::PageList;
-use crate::storage::row::RowRef;
+use crate::storage::reflow::Pin;
 
 use super::charsets::{ActiveSlot, Charset, CharsetState, Slot};
 use super::cursor::{Cursor, CursorStyle, ProtectedMode, SavedCursor, TABSTOP_INTERVAL};
@@ -49,47 +49,61 @@ impl Screen {
         self.charset = CharsetState::default();
     }
 
-    /// Change the size, keeping the rows and the cursor as Ghostty does
-    /// without reflow: narrowing cuts rows off at the right edge, and when
-    /// the screen loses rows, blank rows below the cursor go first and the
-    /// rest move into scrollback (if the screen keeps any).
-    pub(crate) fn resize(&mut self, cols: u16, rows: u16, scrollback_lines: usize) {
-        let old = &self.pages;
-        let total = old.total_rows();
-        let cursor_abs = old.scrollback_rows() + usize::from(self.cursor.y);
+    /// Change the size (Ghostty's `Screen.resize`), reflowing soft-wrapped
+    /// lines when `reflow` is set (see [`crate::storage::reflow`]). The
+    /// cursor and the saved cursor follow the cells they were on; one that
+    /// ends up in scrollback goes to the top left. A pending wrap that the
+    /// resize moved away from the right edge becomes a move one cell right,
+    /// so the next character lands where it would have.
+    pub(crate) fn resize(&mut self, cols: u16, rows: u16, reflow: bool) {
+        let top = self.pages.scrollback_rows();
+        let (old_cols, old_rows) = (self.pages.cols(), self.pages.rows());
+        let saved = self
+            .saved_cursor
+            .as_ref()
+            .filter(|sc| sc.x < old_cols && sc.y < old_rows)
+            .map(|sc| Pin {
+                y: top + usize::from(sc.y),
+                x: sc.x,
+            });
+        let mut pins = [
+            Some(Pin {
+                y: top + usize::from(self.cursor.y),
+                x: self.cursor.x,
+            }),
+            saved,
+        ];
+        self.pages.resize(cols, rows, reflow, &mut pins);
 
-        let mut end = total;
-        let mut shrink = usize::from(old.rows()).saturating_sub(usize::from(rows));
-        while shrink > 0 && end - 1 > cursor_abs && is_blank(&old.row(end - 1)) {
-            end -= 1;
-            shrink -= 1;
+        let (cols, rows) = (self.pages.cols(), self.pages.rows());
+        let top = self.pages.scrollback_rows();
+        let active = |pin: Option<Pin>| {
+            pin.filter(|p| p.y >= top && p.y - top < usize::from(rows))
+                .map(|p| (p.x, (p.y - top) as u16))
+        };
+        let cursor = &mut self.cursor;
+        (cursor.x, cursor.y) = active(pins[0]).unwrap_or((0, 0));
+        if cursor.pending_wrap && cursor.x != cols - 1 {
+            cursor.pending_wrap = false;
+            cursor.x += 1;
         }
-
-        let mut pages = PageList::new(cols, rows, scrollback_lines);
-        for i in 0..end {
-            let y = if i < usize::from(rows) {
-                i as u16
-            } else {
-                pages.scroll_up(1);
-                rows - 1
-            };
-            pages.copy_active_row_from(y, &old.row(i));
+        if saved.is_some() {
+            let sc = self.saved_cursor.as_mut().expect("a saved cursor");
+            match active(pins[1]) {
+                Some((x, y)) => {
+                    (sc.x, sc.y) = (x, y);
+                    if sc.pending_wrap && sc.x != cols - 1 {
+                        sc.pending_wrap = false;
+                        sc.x += 1;
+                    }
+                }
+                None => {
+                    (sc.x, sc.y) = (0, 0);
+                    sc.pending_wrap = false;
+                }
+            }
         }
-        // The active area is the last `rows` copied rows, or starts at the
-        // first row when fewer were copied. A cursor whose row went into
-        // scrollback stays on the top row.
-        let active_start = end.saturating_sub(usize::from(rows));
-        self.cursor.y = cursor_abs
-            .saturating_sub(active_start)
-            .min(usize::from(rows) - 1) as u16;
-        self.cursor.x = self.cursor.x.min(cols - 1);
-        self.cursor.pending_wrap = false;
-        self.pages = pages;
     }
-}
-
-fn is_blank(row: &RowRef<'_>) -> bool {
-    !row.soft_wrapped() && row.cells().iter().all(|c| *c == Default::default())
 }
 
 impl Core {

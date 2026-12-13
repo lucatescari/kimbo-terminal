@@ -56,6 +56,7 @@ const WIDE_SHIFT: u16 = 2;
 const WIDE_MASK: u16 = 0b11 << WIDE_SHIFT;
 const HYPERLINK: u16 = 1 << 4;
 const PROTECTED: u16 = 1 << 5;
+const BG_FILL: u16 = 1 << 6;
 
 /// One grid cell. All zero bits is the empty, default-styled, narrow cell.
 ///
@@ -166,6 +167,15 @@ impl Cell {
         Cell(self.0 | Cell::pack(0, style.0, protected).0)
     }
 
+    /// This cell with its style id replaced, everything else kept. For
+    /// copying a cell into another page, whose tables give the style
+    /// another id.
+    #[inline(always)]
+    pub(crate) fn restyled(self, style: StyleId) -> Cell {
+        let mask = 0xFFFF_u64 << STYLE_SHIFT;
+        Cell((self.0 & !mask) | u64::from(style.0) << STYLE_SHIFT)
+    }
+
     /// The wide bits of the cell's flags, in place: non-zero exactly when
     /// the cell is not [`Wide::Narrow`]. Plain bits, so a check over many
     /// cells can OR them together.
@@ -204,6 +214,20 @@ impl Cell {
     /// An empty cell carrying a style (erase keeps the background colour).
     pub(crate) fn blank(style: StyleId) -> Cell {
         Cell::pack(0, style.0, KIND_EMPTY)
+    }
+
+    /// An empty cell an erase filled with a background colour (`style` has
+    /// a background): Ghostty's background-colour cell. It differs from
+    /// an empty cell that only kept a style, such as a former spacer head:
+    /// reflow keeps a filled cell at the end of a line and drops the other.
+    pub(crate) fn bg_fill(style: StyleId) -> Cell {
+        Cell::pack(0, style.0, KIND_EMPTY | BG_FILL)
+    }
+
+    /// Whether this is a background-colour fill made by an erase (see
+    /// [`Self::bg_fill`]).
+    pub(crate) fn is_bg_fill(&self) -> bool {
+        self.flags() & BG_FILL != 0
     }
 
     /// Whether the cell holds a reference into its page's intern tables

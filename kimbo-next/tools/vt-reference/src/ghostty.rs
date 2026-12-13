@@ -94,6 +94,18 @@ impl GhosttyTerminal {
         self.term.vt_write(bytes);
     }
 
+    /// Resize the grid through `ghostty_terminal_resize` (Ghostty's
+    /// `Terminal.resize`: the primary screen reflows while wraparound is
+    /// on, the alternate never does). The cell size in pixels is left at 0,
+    /// which only affects pixel reports. Ghostty rejects a zero dimension
+    /// without changing anything, as kimbo-vt ignores it.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let result = self.term.resize(cols, rows, 0, 0);
+        if cols != 0 && rows != 0 {
+            result.expect("ghostty_terminal_resize");
+        }
+    }
+
     /// Physical memory Ghostty's pages use, both screens, as its
     /// `MEMORY_USAGE` query reports it (`resident_bytes`). Page-granular: it
     /// counts whole pages, including unused rows in the last page.

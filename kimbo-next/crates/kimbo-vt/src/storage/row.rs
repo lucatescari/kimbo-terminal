@@ -167,8 +167,9 @@ impl RowMut<'_> {
         self.page.put_cell(self.row, x, cell, style, protected);
     }
 
-    /// Changes only the width role of a cell; does not mark the row dirty.
-    pub(crate) fn set_wide(&mut self, x: u16, wide: Wide) {
+    /// Changes only the width role of a cell (a spacer head or tail is an
+    /// empty cell with that role); does not mark the row dirty.
+    pub fn set_wide(&mut self, x: u16, wide: Wide) {
         self.page.set_wide(self.row, x, wide);
     }
 

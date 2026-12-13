@@ -20,17 +20,20 @@ use super::page::{Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 
 pub struct PageList {
-    cols: u16,
-    rows: u16,
-    scrollback_lines: usize,
-    pages: VecDeque<Page>,
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+    pub(super) scrollback_lines: usize,
+    pub(super) pages: VecDeque<Page>,
     /// Evicted rows still physically at the front of `pages[0]`.
-    front: usize,
+    pub(super) front: usize,
     /// Rows kept: scrollback plus the active area.
-    total: usize,
-    next_id: u64,
+    pub(super) total: usize,
+    pub(super) next_id: u64,
     /// An emptied page kept for reuse, already reset.
-    spare: Option<Page>,
+    pub(super) spare: Option<Page>,
+    /// Set while a resize rebuilds the list: the scrollback limit is
+    /// applied once at the end instead of on every new row.
+    pub(super) hold_eviction: bool,
 }
 
 impl PageList {
@@ -46,6 +49,7 @@ impl PageList {
             total: 0,
             next_id: 0,
             spare: None,
+            hold_eviction: false,
         };
         for _ in 0..list.rows {
             list.push_row();
@@ -280,23 +284,69 @@ impl PageList {
             + self.spare.as_ref().map_or(0, Page::memory_bytes)
     }
 
-    fn push_row(&mut self) {
+    pub(super) fn push_row(&mut self) {
+        let id = self.fresh_id();
+        self.append_row(id);
+        self.enforce_limit();
+    }
+
+    /// A row id never handed out before.
+    pub(super) fn fresh_id(&mut self) -> RowId {
         let id = RowId(self.next_id);
         self.next_id += 1;
+        id
+    }
+
+    /// Appends a blank row with identity `id` at the bottom, without
+    /// enforcing the scrollback limit.
+    pub(super) fn append_row(&mut self, id: RowId) {
         if self.pages.back().is_none_or(Page::is_full) {
+            let stride = self.new_page_stride();
             let page = match self.spare.take() {
-                Some(page) if page.cols() == self.cols => page,
-                _ => Page::new(self.cols),
+                Some(page) if page.stride() == stride => page,
+                _ => Page::with_stride(self.cols, stride),
             };
+            let mut page = page;
+            page.set_cols(self.cols);
             self.pages.push_back(page);
         }
         let pushed = self.pages.back_mut().expect("a page").push_row(id);
         debug_assert!(pushed);
         self.total += 1;
-        self.enforce_limit();
     }
 
-    fn enforce_limit(&mut self) {
+    /// Removes the bottom row. The caller keeps `total_rows() >= 1`.
+    pub(super) fn pop_row(&mut self) {
+        debug_assert!(self.total > 0);
+        let last = self.pages.back_mut().expect("a page");
+        last.pop_row();
+        self.total -= 1;
+        if last.row_count() == 0 && self.pages.len() > 1 {
+            let mut page = self.pages.pop_back().expect("last page");
+            page.reset();
+            self.spare = Some(page);
+        }
+    }
+
+    /// Cells per row for a new page. Ghostty sizes a new page for the
+    /// current width; a screen without scrollback never makes new pages
+    /// there (it rotates its rows in place), so here its new pages keep the
+    /// widest stride it has, as its one Ghostty page would.
+    fn new_page_stride(&self) -> u16 {
+        if self.scrollback_lines == 0 {
+            self.pages
+                .iter()
+                .map(Page::stride)
+                .fold(self.cols, u16::max)
+        } else {
+            self.cols
+        }
+    }
+
+    pub(super) fn enforce_limit(&mut self) {
+        if self.hold_eviction {
+            return;
+        }
         let excess = self.scrollback_rows().saturating_sub(self.scrollback_lines);
         for _ in 0..excess {
             self.evict_oldest();
@@ -313,6 +363,16 @@ impl PageList {
             self.front = 0;
             page.reset();
             self.spare = Some(page);
+        }
+    }
+}
+
+#[cfg(test)]
+impl PageList {
+    /// Test support: [`Page::assert_refs_consistent`] on every page.
+    pub(crate) fn assert_refs_consistent(&self) {
+        for page in &self.pages {
+            page.assert_refs_consistent();
         }
     }
 }

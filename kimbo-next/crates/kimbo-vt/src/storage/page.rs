@@ -24,7 +24,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::cell::{Cell, CellContent, GraphemeId, Style, StyleId, Wide, DEFAULT_STYLE};
+use super::cell::{Cell, CellContent, Color, GraphemeId, Style, StyleId, Wide, DEFAULT_STYLE};
 use super::intern::{map_buckets, map_bytes, FixedHasher, Intern, InternValue};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 
@@ -85,9 +85,15 @@ pub(crate) enum CellText {
 }
 
 pub(crate) struct Page {
+    /// Width of the rows: cells past it are not part of the grid.
     cols: u16,
-    /// Row-major, `rows.len() * cols` long; capacity for the full page is
-    /// reserved up front so filling the page never reallocates.
+    /// Cells per row in `cells`, at least `cols` (Ghostty's capacity
+    /// columns). A page narrowed without reflow keeps its stride, and the
+    /// cells past `cols` are kept empty, so widening it again back up to
+    /// the stride needs no copy.
+    stride: u16,
+    /// Row-major, `rows.len() * stride` long; capacity for the full page
+    /// is reserved up front so filling the page never reallocates.
     cells: Vec<Cell>,
     rows: Vec<RowMeta>,
     /// Style ids are `intern id + 1`; `StyleId(0)` is the default style.
@@ -114,9 +120,17 @@ const RECENT_STYLES: usize = 8;
 
 impl Page {
     pub(crate) fn new(cols: u16) -> Self {
+        Page::with_stride(cols, cols)
+    }
+
+    /// A page of `cols` columns that keeps `stride` cells per row
+    /// (`stride >= cols`).
+    pub(crate) fn with_stride(cols: u16, stride: u16) -> Self {
+        debug_assert!(stride >= cols);
         Page {
             cols,
-            cells: Vec::with_capacity(ROWS_PER_PAGE * cols as usize),
+            stride,
+            cells: Vec::with_capacity(ROWS_PER_PAGE * stride as usize),
             rows: Vec::with_capacity(ROWS_PER_PAGE),
             styles: Intern::new(),
             graphemes: Intern::new(),
@@ -131,6 +145,7 @@ impl Page {
     /// Empties the page for reuse, keeping the cell and row allocations and
     /// freeing everything interned.
     pub(crate) fn reset(&mut self) {
+        self.cols = self.stride;
         self.cells.clear();
         self.rows.clear();
         self.styles = Intern::new();
@@ -142,8 +157,20 @@ impl Page {
         self.recent_next = 0;
     }
 
+    #[cfg(test)]
     pub(crate) fn cols(&self) -> u16 {
         self.cols
+    }
+
+    pub(crate) fn stride(&self) -> u16 {
+        self.stride
+    }
+
+    /// Changes the width within the stride, without moving cells. The
+    /// caller has emptied every cell past the narrower of the two widths.
+    pub(crate) fn set_cols(&mut self, cols: u16) {
+        assert!(cols <= self.stride, "{cols} columns past the stride");
+        self.cols = cols;
     }
 
     pub(crate) fn row_count(&self) -> usize {
@@ -160,7 +187,7 @@ impl Page {
             return false;
         }
         self.rows.push(RowMeta::new(id));
-        let len = self.cells.len() + self.cols as usize;
+        let len = self.cells.len() + self.stride as usize;
         self.cells.resize(len, Cell::EMPTY);
         true
     }
@@ -205,13 +232,13 @@ impl Page {
     }
 
     pub(crate) fn cells(&self, row: usize) -> &[Cell] {
-        let start = row * self.cols as usize;
+        let start = row * self.stride as usize;
         &self.cells[start..start + self.cols as usize]
     }
 
     fn index(&self, row: usize, x: u16) -> usize {
         assert!(x < self.cols, "column {x} out of range");
-        row * self.cols as usize + x as usize
+        row * self.stride as usize + x as usize
     }
 
     pub(crate) fn style(&self, id: StyleId) -> &Style {
@@ -360,8 +387,13 @@ impl Page {
             let start = self.index(row, cols.start);
             let range = start..start + usize::from(end - cols.start);
             self.release_range(range.clone());
+            let fill = style.bg != Color::Default;
             let style = self.acquire_style_n(style, range.len() as u32);
-            self.cells[range].fill(Cell::blank(style));
+            self.cells[range].fill(if fill {
+                Cell::bg_fill(style)
+            } else {
+                Cell::blank(style)
+            });
         }
         self.rows[row].dirty = true;
     }
@@ -441,7 +473,7 @@ impl Page {
             "columns {x}..{} out of range",
             usize::from(x) + n
         );
-        let start = row * self.cols as usize + x as usize;
+        let start = row * self.stride as usize + x as usize;
         let range = start..start + n;
         // One OR over the raw cells; both masks are applied after.
         let bits = self.cells[range.clone()]
@@ -670,6 +702,107 @@ impl Page {
         dst.dirty = true;
     }
 
+    /// Removes the last row, dropping what its cells hold. Panics if the
+    /// page has no rows.
+    pub(crate) fn pop_row(&mut self) {
+        let row = self.rows.len().checked_sub(1).expect("a row to pop");
+        let start = row * self.stride as usize;
+        self.release_range(start..start + self.stride as usize);
+        self.cells.truncate(start);
+        self.rows.pop();
+    }
+
+    /// Copies `n` cells from `(src_row, src_x)` of `src` (another page) to
+    /// `(dst_row, dst_x)` here, everything included: content, width,
+    /// style, grapheme, hyperlink and protection. References are taken in
+    /// this page's tables; `src` is not changed. What the destination
+    /// cells held is dropped. Runs of cells that hold no grapheme or
+    /// hyperlink and share a style are copied as raw cells with one style
+    /// acquire, the common case when reflowing.
+    pub(crate) fn copy_cells_from(
+        &mut self,
+        dst_row: usize,
+        dst_x: u16,
+        src: &Page,
+        src_row: usize,
+        src_x: u16,
+        n: u16,
+    ) {
+        if n == 0 {
+            return;
+        }
+        let n = usize::from(n);
+        assert!(usize::from(dst_x) + n <= usize::from(self.cols));
+        assert!(usize::from(src_x) + n <= usize::from(src.cols));
+        let d = self.index(dst_row, dst_x);
+        let s = src.index(src_row, src_x);
+        self.release_range(d..d + n);
+        let cells = &src.cells[s..s + n];
+        let mut i = 0;
+        while i < n {
+            let cell = cells[i];
+            if matches!(cell.content(), CellContent::Grapheme(_)) || cell.has_hyperlink() {
+                self.copy_one_cell(d + i, src, s + i);
+                i += 1;
+                continue;
+            }
+            // A run of cells with this style and nothing else interned.
+            let style_id = cell.style_id();
+            let mut end = i + 1;
+            while end < n {
+                let next = cells[end];
+                if next.style_id() != style_id
+                    || next.has_hyperlink()
+                    || matches!(next.content(), CellContent::Grapheme(_))
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let run = &cells[i..end];
+            if style_id == StyleId::DEFAULT {
+                self.cells[d + i..d + end].copy_from_slice(run);
+            } else {
+                let style = *src.style(style_id);
+                let id = self.acquire_style_n(&style, run.len() as u32);
+                for (dst, c) in self.cells[d + i..d + end].iter_mut().zip(run) {
+                    *dst = c.restyled(id);
+                }
+            }
+            i = end;
+        }
+        self.rows[dst_row].dirty = true;
+    }
+
+    /// Copies cell `s` of `src` into the empty cell `d` of this page.
+    fn copy_one_cell(&mut self, d: usize, src: &Page, s: usize) {
+        let cell = src.cells[s];
+        let style = self.acquire_style(src.style(cell.style_id()));
+        let mut new = cell.restyled(style);
+        if let CellContent::Grapheme(g) = cell.content() {
+            new = match self.graphemes.try_insert(src.grapheme(g).into()) {
+                Some(id) => new.with_grapheme_content(GraphemeId(id)),
+                // A full grapheme table keeps the base character only.
+                None => new.with_char_content(src.grapheme(g)[0]),
+            };
+        }
+        new.set_hyperlink_flag(false);
+        if cell.has_hyperlink() {
+            if let Some(link) = src.hyperlink_cells.get(&(s as u32)) {
+                if let Some(id) = self
+                    .hyperlinks
+                    .try_insert(src.hyperlinks.get(*link).clone())
+                {
+                    self.hyperlink_cells.insert(d as u32, id);
+                    let buckets = map_buckets(self.hyperlink_cells.capacity());
+                    self.hyperlink_cell_buckets = self.hyperlink_cell_buckets.max(buckets);
+                    new.set_hyperlink_flag(true);
+                }
+            }
+        }
+        self.cells[d] = new;
+    }
+
     /// Replaces a cell with raw bits, without touching any reference
     /// count. For tests that need cells the write paths cannot make yet.
     #[cfg(test)]
@@ -708,6 +841,42 @@ impl Page {
                 self.release_cell(i);
             }
         }
+    }
+}
+
+/// Test support: checks that every intern table's reference counts are
+/// exactly the references the page's cells hold, and that no entry is live
+/// without a reference.
+#[cfg(test)]
+impl Page {
+    pub(crate) fn assert_refs_consistent(&self) {
+        let mut styles: HashMap<u16, u32> = HashMap::new();
+        let mut graphemes: HashMap<u16, u32> = HashMap::new();
+        let mut hyperlinks: HashMap<u16, u32> = HashMap::new();
+        let mut linked = 0;
+        for (i, cell) in self.cells.iter().enumerate() {
+            if cell.style_id() != StyleId::DEFAULT {
+                *styles.entry(cell.style_id().0 - 1).or_default() += 1;
+            }
+            if let CellContent::Grapheme(g) = cell.content() {
+                *graphemes.entry(g.0).or_default() += 1;
+            }
+            if cell.has_hyperlink() {
+                linked += 1;
+                let id = self.hyperlink_cells[&(i as u32)];
+                *hyperlinks.entry(id).or_default() += 1;
+            }
+        }
+        assert_eq!(self.hyperlink_cells.len(), linked, "hyperlink cell map");
+        fn check<T: InternValue>(name: &str, table: &Intern<T>, counts: &HashMap<u16, u32>) {
+            for (&id, &n) in counts {
+                assert_eq!(table.ref_count(id), n, "{name} {id} references");
+            }
+            assert_eq!(table.len(), counts.len(), "live {name} entries");
+        }
+        check("style", &self.styles, &styles);
+        check("grapheme", &self.graphemes, &graphemes);
+        check("hyperlink", &self.hyperlinks, &hyperlinks);
     }
 }
 

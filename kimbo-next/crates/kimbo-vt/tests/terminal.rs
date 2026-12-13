@@ -221,20 +221,39 @@ fn resize_rows_moves_lines_through_scrollback() {
     assert_eq!(plain(&t), "c\nd");
     assert_eq!(t.cursor().y, 0);
 
-    // Growing pulls them back.
+    // Growing adds rows below while the cursor is above the bottom row,
+    // as Ghostty does; with the cursor on the bottom row it pulls
+    // scrollback back down.
+    t.resize(5, 4);
+    assert_eq!(t.dump().scrollback.len(), 2);
+    assert_eq!(plain(&t), "c\nd");
+    assert_eq!(t.cursor().y, 0);
+    t.resize(5, 2);
+    t.feed(b"\x1b[2;1H");
     t.resize(5, 4);
     assert!(t.dump().scrollback.is_empty());
     assert_eq!(plain(&t), "a\nb\nc\nd");
-    assert_eq!(t.cursor().y, 2);
+    assert_eq!(t.cursor().y, 3);
 }
 
 #[test]
-fn resize_cols_cuts_and_clamps_the_cursor() {
+fn resize_cols_rewraps_lines_or_cuts_them_without_wraparound() {
+    // With wraparound (the default) the line rewraps and the cursor stays
+    // after its last character.
     let mut t = fed(6, 2, b"abcdef");
+    t.resize(3, 2);
+    assert_eq!(plain(&t), "abc\ndef");
+    t.feed(b"X");
+    assert_eq!(plain(&t), "def\nX");
+    t.resize(8, 2);
+    assert_eq!(plain(&t), "abcdefX");
+
+    // Without wraparound nothing reflows: the row is cut and the cursor
+    // clamped, with no pending wrap.
+    let mut t = fed(6, 2, b"\x1b[?7labcdef");
     t.resize(3, 2);
     assert_eq!(plain(&t), "abc");
     assert_eq!(t.cursor().x, 2);
-    // Printing continues from the clamped cursor, with no pending wrap.
     t.feed(b"X");
     assert_eq!(plain(&t), "abX");
     t.resize(8, 2);

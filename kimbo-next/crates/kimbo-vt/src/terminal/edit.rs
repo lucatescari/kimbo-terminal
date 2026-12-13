@@ -131,13 +131,17 @@ impl Core {
         // spacer head at the end of the row above.
         let row = self.active_row(y);
         if x <= 1 && row.wrap_continuation() && row.cell(0).wide() == Wide::Wide {
-            // A continued row has a row above it, in scrollback for the
-            // top row.
-            let above = self.screen.pages.scrollback_rows() + usize::from(y) - 1;
-            let mut row = self.screen.pages.row_mut(above);
-            if row.as_ref().cell(cols - 1).wide() == Wide::SpacerHead {
-                let blank = self.screen.cursor.blank_style();
-                row.erase(cols - 1..cols, &blank);
+            // The row above is in scrollback for the top row. There is none
+            // when a resize erased the history of a screen without
+            // scrollback (Ghostty's `pin.up(1)` is null then too).
+            if let Some(above) =
+                (self.screen.pages.scrollback_rows() + usize::from(y)).checked_sub(1)
+            {
+                let mut row = self.screen.pages.row_mut(above);
+                if row.as_ref().cell(cols - 1).wide() == Wide::SpacerHead {
+                    let blank = self.screen.cursor.blank_style();
+                    row.erase(cols - 1..cols, &blank);
+                }
             }
         }
         if x == 0 {
