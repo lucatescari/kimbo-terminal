@@ -12,7 +12,9 @@
 //! `harness = false`: a real gpui `Application` must run on the process's
 //! main thread. The tests run one after another inside one app; a watchdog
 //! ends the process with a failure after [`TIMEOUT`]. Pass a substring to run
-//! only matching tests: `cargo test --test vibrancy -- refocus`.
+//! only matching tests: `cargo test --test vibrancy -- refocus`. `--skip`,
+//! `--exact` and libtest's flags with values are understood
+//! (`support::runner`).
 
 mod support;
 
@@ -315,14 +317,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
 }
 
 fn main() -> ExitCode {
-    let filter: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| !a.starts_with('-'))
-        .collect();
-    let selected: Vec<&'static str> = TESTS
-        .into_iter()
-        .filter(|name| filter.is_empty() || filter.iter().any(|f| name.contains(f.as_str())))
-        .collect();
+    let selected = support::runner::Selection::from_args().select(&TESTS);
     if selected.is_empty() {
         return ExitCode::SUCCESS;
     }

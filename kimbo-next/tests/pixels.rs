@@ -10,7 +10,8 @@
 //! run on the process's main thread, which libtest never gives a test. The
 //! runner below runs the headless tests first and the app test last (it
 //! ends the process). Pass a substring to run only matching tests:
-//! `cargo test --test pixels -- resize`.
+//! `cargo test --test pixels -- resize`. `--skip`, `--exact` and libtest's
+//! flags with values are understood (`support::runner`).
 
 mod support;
 
@@ -337,11 +338,7 @@ async fn settle(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> Result<
 // ---------------------------------------------------------------------------
 
 fn main() -> ExitCode {
-    let filter: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| !a.starts_with('-'))
-        .collect();
-    let selected = |name: &str| filter.is_empty() || filter.iter().any(|f| name.contains(f));
+    let selection = support::runner::Selection::from_args();
 
     let headless_tests: [(&str, fn()); 4] = [
         (
@@ -356,9 +353,13 @@ fn main() -> ExitCode {
         ),
     ];
 
+    let mut names: Vec<&str> = headless_tests.iter().map(|(name, _)| *name).collect();
+    names.push(FULLSCREEN_TEST);
+    let selected = selection.select(&names);
+
     let mut failed = false;
     for (name, test) in headless_tests {
-        if !selected(name) {
+        if !selected.contains(&name) {
             continue;
         }
         match panic::catch_unwind(AssertUnwindSafe(test)) {
@@ -370,7 +371,7 @@ fn main() -> ExitCode {
         }
     }
 
-    if selected(FULLSCREEN_TEST) {
+    if selected.contains(&FULLSCREEN_TEST) {
         // Ends the process, failing it if a headless test failed too.
         native_buttons_hidden_after_fullscreen_round_trip(failed);
     }
