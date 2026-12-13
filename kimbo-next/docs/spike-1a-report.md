@@ -69,7 +69,7 @@ Run `cd kimbo-next && cargo run`, then:
 - [ ] Cmd-Tab away and back: no visible flash from the vibrancy view being re-applied.
 - [ ] Cmd-Shift-T cycles the built-in themes and the bar recolours without a restart.
 - [ ] Judge the corner radius against Tauri by eye in the side-by-side image and in use, ideally from a Retina rerun of the script.
-- [ ] CI question: the `next (macos)` job needs Metal and a GUI session (native fullscreen) on macos-15. This is unverified until the branch is pushed. If the runner cannot do it, the pixel and vibrancy tests need an opt-out or a self-hosted runner.
+- [ ] CI question: the `next (macos)` job (its own workflow, `.github/workflows/next.yml`, runs only when `kimbo-next/`, `crates/kimbo-config/` or that file change, 45 minute timeout) needs Metal and a GUI session (native fullscreen) on macos-15. This is unverified until the branch is pushed. If the runner cannot do it, the pixel and vibrancy tests need an opt-out or a self-hosted runner.
 
 ## Known gaps against the Tauri chrome
 
