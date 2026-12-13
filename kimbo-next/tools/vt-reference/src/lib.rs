@@ -31,24 +31,12 @@ pub fn kimbo_dump(cols: u16, rows: u16, scrollback: usize, bytes: &[u8]) -> Grid
     t.dump()
 }
 
-/// Every difference between two dumps, or `Ok(())` when they match.
-///
-/// Scrollback is compared over the newest rows both engines kept (ruling
-/// R4): kimbo-vt keeps exactly the configured number of lines, while Ghostty
-/// evicts whole pages. In vt-1.0.2 Ghostty removes pages from the top while
-/// its history is over the limit, so once past it Ghostty keeps between one
-/// page less than the limit and the limit (a page holds hundreds to
-/// thousands of rows, depending on the width). The extra oldest rows on
-/// either side are dropped before comparing, so a difference in history
-/// length alone is not a difference. Every row both kept is still compared
-/// cell by cell.
+/// Every difference between two dumps, or `Ok(())` when they match. Both
+/// scrollbacks are compared in full, so a history length difference is
+/// reported. [`compare_dumps_at_limit`] is the form that allows for
+/// Ghostty's page-granular eviction.
 pub fn compare_dumps(kimbo: &GridDump, ghostty: &GridDump) -> Result<(), Vec<String>> {
-    let kept = kimbo.scrollback.len().min(ghostty.scrollback.len());
-    let newest = |d: &GridDump| GridDump {
-        scrollback: d.scrollback[d.scrollback.len() - kept..].to_vec(),
-        ..d.clone()
-    };
-    let diffs = newest(kimbo).diff(&newest(ghostty));
+    let diffs = kimbo.diff(ghostty);
     if diffs.is_empty() {
         Ok(())
     } else {
@@ -56,22 +44,55 @@ pub fn compare_dumps(kimbo: &GridDump, ghostty: &GridDump) -> Result<(), Vec<Str
     }
 }
 
+/// [`compare_dumps`] for two terminals configured with `limit` lines of
+/// scrollback, allowing for the one way the engines may keep different
+/// history (ruling R4).
+///
+/// kimbo-vt keeps exactly `limit` lines once past it. Ghostty evicts whole
+/// pages: in vt-1.0.2 it removes pages from the top while its history is
+/// over the limit, so once past it Ghostty keeps between one page less than
+/// the limit and the limit (a page holds hundreds to thousands of rows,
+/// depending on the width). Only in that case, kimbo-vt exactly at the limit
+/// and Ghostty holding fewer rows, kimbo-vt's extra oldest rows are dropped
+/// and the newest rows both kept are compared cell by cell. Any other
+/// length difference (lost history, history that should have been cleared)
+/// is reported.
+pub fn compare_dumps_at_limit(
+    kimbo: &GridDump,
+    ghostty: &GridDump,
+    limit: usize,
+) -> Result<(), Vec<String>> {
+    let (k, g) = (kimbo.scrollback.len(), ghostty.scrollback.len());
+    if k == limit && g < k {
+        let trimmed = GridDump {
+            scrollback: kimbo.scrollback[k - g..].to_vec(),
+            ..kimbo.clone()
+        };
+        compare_dumps(&trimmed, ghostty)
+    } else {
+        compare_dumps(kimbo, ghostty)
+    }
+}
+
 /// Run `bytes` through both engines at `cols` x `rows` with the default
-/// scrollback (10_000 lines) and return the differences that are not listed
-/// in `differences.toml`. An entry applies when its `input` is `bytes`
-/// escaped as in the file (see [`escape`]).
+/// scrollback (10_000 lines) and judge the differences against
+/// `differences.toml` (see [`differential_case`]). An entry applies when its
+/// `input` is `bytes` escaped as in the file (see [`escape`]).
 pub fn compare(cols: u16, rows: u16, bytes: &[u8]) -> Result<(), Vec<String>> {
     let input = escape(bytes);
     let entry = differences().into_iter().find(|d| d.input == input);
-    compare_with(entry, cols, rows, bytes)
+    compare_with(entry.as_ref(), cols, rows, bytes)
 }
 
-/// A named differential case: panics with every difference unless the case
-/// matches Ghostty, or is listed by `name` in `differences.toml` and still
-/// differs. Later tasks add their parity cases with this.
+/// A named differential case: panics with every difference unless the
+/// engines agree or the case's entry in `differences.toml` (by `name`)
+/// records exactly the differences found. An approved entry passes
+/// silently; a pending one passes but is reported (`PENDING DIFFERENCE`
+/// on stderr) and counted for the owner's review. Later tasks add their
+/// parity cases with this.
 pub fn differential_case(name: &str, cols: u16, rows: u16, bytes: &[u8]) {
     let entry = differences().into_iter().find(|d| d.name == name);
-    if let Err(diffs) = compare_with(entry, cols, rows, bytes) {
+    if let Err(diffs) = compare_with(entry.as_ref(), cols, rows, bytes) {
         panic!(
             "differential case {name:?} ({cols}x{rows}, input {}):\n{}",
             escape(bytes),
@@ -81,7 +102,7 @@ pub fn differential_case(name: &str, cols: u16, rows: u16, bytes: &[u8]) {
 }
 
 fn compare_with(
-    entry: Option<Difference>,
+    entry: Option<&Difference>,
     cols: u16,
     rows: u16,
     bytes: &[u8],
@@ -89,15 +110,113 @@ fn compare_with(
     let scrollback = Config::default().scrollback_lines;
     let kimbo = kimbo_dump(cols, rows, scrollback, bytes);
     let ghostty = ghostty_dump(cols, rows, scrollback, bytes);
-    let result = compare_dumps(&kimbo, &ghostty);
-    match (entry, result) {
-        (None, result) => result,
-        (Some(_), Err(_)) => Ok(()),
-        (Some(entry), Ok(())) => Err(vec![format!(
-            "differences.toml entry {:?} is stale: the engines now agree",
+    judge(entry, compare_dumps_at_limit(&kimbo, &ghostty, scrollback))
+}
+
+/// Apply a `differences.toml` entry to a comparison result. The entry's
+/// `diffs` must equal the differences found, line for line: an extra line
+/// is a new difference and a missing one means the case changed, so both
+/// fail. A matching pending entry passes but is reported.
+fn judge(entry: Option<&Difference>, result: Result<(), Vec<String>>) -> Result<(), Vec<String>> {
+    let Some(entry) = entry else {
+        return result;
+    };
+    let found = match result {
+        Ok(()) => {
+            return Err(vec![format!(
+                "differences.toml entry {:?} is stale: the engines now agree",
+                entry.name
+            )])
+        }
+        Err(found) => found,
+    };
+    let mut out: Vec<String> = found
+        .iter()
+        .filter(|l| !entry.diffs.contains(l))
+        .map(|l| format!("not in differences.toml entry {:?}: {l}", entry.name))
+        .collect();
+    out.extend(entry.diffs.iter().filter(|l| !found.contains(l)).map(|l| {
+        format!(
+            "recorded in entry {:?} but no longer found: {l}",
             entry.name
-        )]),
+        )
+    }));
+    if !out.is_empty() {
+        return Err(out);
     }
+    if entry.status == Status::Pending {
+        report_pending(&entry.name);
+    }
+    Ok(())
+}
+
+/// Print a pending entry where `cargo test` shows it even for a passing
+/// test (written straight to stderr, past libtest's output capture), and
+/// record it for [`take_reported_pending`].
+fn report_pending(name: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "PENDING DIFFERENCE: {name}");
+    PENDING.with(|p| p.borrow_mut().push(name.to_string()));
+}
+
+/// Pending entries matched on this thread since the last call.
+pub fn take_reported_pending() -> Vec<String> {
+    PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
+/// Re-run every entry of `differences.toml` and return the names of the
+/// pending ones, or the problems: an entry whose case no longer differs
+/// (stale) or differs in other ways than recorded.
+pub fn check_differences() -> Result<Vec<String>, Vec<String>> {
+    check_entries(&differences())
+}
+
+fn check_entries(entries: &[Difference]) -> Result<Vec<String>, Vec<String>> {
+    let mut problems = Vec::new();
+    let mut pending = Vec::new();
+    for e in entries {
+        let bytes = unescape(&e.input);
+        match compare_with(Some(e), e.cols, e.rows, &bytes) {
+            Ok(()) if e.status == Status::Pending => pending.push(e.name.clone()),
+            Ok(()) => {}
+            Err(p) => problems.extend(p),
+        }
+    }
+    take_reported_pending();
+    if problems.is_empty() {
+        Ok(pending)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The inverse of [`escape`]: `\xNN`, `\n`, `\r`, `\t`, `\\`, `\'` and
+/// `\"` become bytes, everything else is taken as is.
+pub fn unescape(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            match b[i + 1] {
+                b'x' if i + 3 < b.len() => {
+                    let hex = std::str::from_utf8(&b[i + 2..i + 4]).expect("ascii");
+                    out.push(u8::from_str_radix(hex, 16).expect("hex escape"));
+                    i += 4;
+                    continue;
+                }
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                c => out.push(c),
+            }
+            i += 2;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// `bytes` with non-printable and non-ASCII bytes as `\xNN`, the form the
@@ -115,6 +234,16 @@ pub struct Difference {
     pub ghostty: String,
     pub reason: String,
     pub status: Status,
+    /// Terminal size the case runs at.
+    pub cols: u16,
+    pub rows: u16,
+    /// The exact difference lines the case produces (as `GridDump::diff`
+    /// writes them). Any other line fails the case.
+    pub diffs: Vec<String>,
+}
+
+thread_local! {
+    static PENDING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -155,6 +284,9 @@ mod tests {
             ghostty = "b"
             reason = "r"
             status = "pending"
+            cols = 10
+            rows = 10
+            diffs = ["cursor: kimbo=.. ghostty=.."]
             "#,
         )
         .unwrap();
@@ -162,17 +294,73 @@ mod tests {
         assert_eq!(one.difference[0].input, escape(b"\x1b[5;5H"));
     }
 
+    fn entry(status: Status, diffs: &[&str]) -> Difference {
+        let mut e: Difference = toml::from_str(
+            r#"
+            name = "n"
+            input = "x"
+            kimbo = "a"
+            ghostty = "b"
+            reason = "r"
+            status = "approved"
+            cols = 5
+            rows = 2
+            diffs = []
+            "#,
+        )
+        .unwrap();
+        e.status = status;
+        e.diffs = diffs.iter().map(|d| d.to_string()).collect();
+        e
+    }
+
+    fn lines(d: &[&str]) -> Result<(), Vec<String>> {
+        Err(d.iter().map(|d| d.to_string()).collect())
+    }
+
+    #[test]
+    fn an_entry_does_not_hide_other_differences() {
+        let known = "row 0 col 0: text kimbo=\"a\" ghostty=\"b\"";
+        let other = "row 1 col 0: text kimbo=\"c\" ghostty=\"d\"";
+        let e = entry(Status::Approved, &[known]);
+        assert_eq!(judge(Some(&e), lines(&[known])), Ok(()));
+        let err = judge(Some(&e), lines(&[known, other])).unwrap_err();
+        assert!(err.iter().any(|l| l.contains(other)), "{err:?}");
+        // A recorded line that no longer appears is a change too.
+        assert!(judge(
+            Some(&entry(Status::Approved, &[known, other])),
+            lines(&[known])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_pending_entry_is_reported_not_silent() {
+        let known = "row 0 col 0: text kimbo=\"a\" ghostty=\"b\"";
+        let e = entry(Status::Pending, &[known]);
+        PENDING.with(|p| p.borrow_mut().clear());
+        assert_eq!(judge(Some(&e), lines(&[known])), Ok(()));
+        assert_eq!(PENDING.with(|p| p.borrow().clone()), ["n"]);
+        // Pending does not hide unlisted lines either.
+        assert!(judge(Some(&e), lines(&[known, "x"])).is_err());
+    }
+
     #[test]
     fn a_listed_case_must_still_differ() {
-        let entry = Difference {
-            name: "n".into(),
-            input: String::new(),
-            kimbo: String::new(),
-            ghostty: String::new(),
-            reason: String::new(),
-            status: Status::Pending,
-        };
-        let err = compare_with(Some(entry), 5, 2, b"same").unwrap_err();
+        let mut e = entry(Status::Pending, &[]);
+        e.input = "same".into();
+        let err = compare_with(Some(&e), 5, 2, b"same").unwrap_err();
         assert!(err[0].contains("stale"), "{err:?}");
+        // The whole-file check finds it too, pending or approved.
+        assert!(check_entries(&[e.clone()]).is_err());
+        e.status = Status::Approved;
+        assert!(check_entries(&[e]).is_err());
+    }
+
+    #[test]
+    fn unescape_inverts_escape() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(unescape(&escape(&bytes)), bytes);
+        assert_eq!(unescape(&escape(b"\x1b[3J a\\b\"'")), b"\x1b[3J a\\b\"'");
     }
 }

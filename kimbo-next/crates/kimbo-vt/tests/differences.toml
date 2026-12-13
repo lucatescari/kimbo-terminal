@@ -2,12 +2,35 @@
 # tools/vt-reference. One [[difference]] table per case:
 #
 #   name    = the differential case's name (as passed to differential_case)
-#   input   = the bytes fed, escaped
+#   input   = the bytes fed, escaped like vt_reference::escape (\xNN, \r, \n)
+#   cols    = terminal width the case runs at
+#   rows    = terminal height the case runs at
 #   kimbo   = what kimbo-vt shows
 #   ghostty = what Ghostty shows
+#   diffs   = the exact difference lines the harness reports for the case,
+#             one string each, as GridDump::diff writes them
 #   reason  = why kimbo-vt differs
 #   status  = "pending" or "approved" (only the owner sets "approved")
 #
-# A listed case still fails if it no longer differs, so stale entries are
-# noticed. The list is empty: kimbo-vt matches Ghostty on every case so far.
+# A listed case passes only when the differences found equal `diffs` line
+# for line; any other difference, or a recorded one that went away, fails
+# it. A case that no longer differs at all fails as stale. Approved entries
+# pass silently. Pending entries pass but print "PENDING DIFFERENCE: <name>"
+# and are listed by the test pending_differences_are_listed, so the owner
+# reviews them in batches (the stage-1 checkpoint, Task 17, counts them).
+#
+# Example:
+#
+#   [[difference]]
+#   name = "cursor after CUP"
+#   input = "\\x1b[5;5H"
+#   cols = 10
+#   rows = 10
+#   kimbo = "cursor at 0,0"
+#   ghostty = "cursor at 4,4"
+#   diffs = ["cursor: kimbo=CursorState { x: 0, ... } ghostty=CursorState { x: 4, ... }"]
+#   reason = "..."
+#   status = "pending"
+#
+# The list is empty: kimbo-vt matches Ghostty on every case so far.
 difference = []

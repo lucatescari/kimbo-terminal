@@ -144,12 +144,16 @@ which builds Ghostty from source with Zig and links it statically.
 `differential_case(name, cols, rows, bytes)` run both engines and diff their
 `GridDump`s. Notes on what is compared:
 
-- Scrollback: only the newest rows both engines kept (ruling R4). kimbo-vt
-  keeps exactly N lines. Ghostty vt-1.0.2 removes whole pages from the top
-  while its history is over N, so once past the limit it keeps fewer than N
-  (between N minus one page and N; at 8 columns a page holds about 5000
-  rows). The ruling assumed Ghostty keeps at least N; the rule of comparing
-  the common newest rows covers both.
+- Scrollback (ruling R4): kimbo-vt keeps exactly N lines. Ghostty vt-1.0.2
+  removes whole pages from the top while its history is over N, so once
+  past the limit it keeps fewer than N (between N minus one page and N; at
+  8 columns a page holds about 5000 rows). The ruling assumed Ghostty keeps
+  at least N. `compare_dumps_at_limit` allows for exactly that case: when
+  kimbo-vt is at the limit and Ghostty holds fewer rows, the newest rows
+  both kept are compared. Any other history length difference is reported.
+- `differences.toml` entries record the exact diff lines of their case; any
+  other line fails it. Pending entries pass but are printed and listed by
+  `pending_differences_are_listed`.
 - Not compared (`GridDump` has no field for them yet): the protected flag,
   semantic prompt marks, Kitty images, pending wrap. Ghostty's unfocused
   `BlockHollow` cursor reads as `Block`.
