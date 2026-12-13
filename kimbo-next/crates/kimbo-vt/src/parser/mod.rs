@@ -411,6 +411,13 @@ impl Parser {
             i += match self.state {
                 State::Ground => self.advance_ground(rest, sink),
                 State::CsiParam => self.advance_csi_param(rest, sink),
+                // The table sends these from csi_entry exactly as from
+                // csi_param: digits and `;` to csi_param as parameters, a
+                // final byte to ground with a dispatch.
+                State::CsiEntry if matches!(rest[0], b'0'..=b'9' | b';' | 0x40..=0x7E) => {
+                    self.state = State::CsiParam;
+                    self.advance_csi_param(rest, sink)
+                }
                 State::OscString => self.advance_osc(rest, sink),
                 State::SosPmApcString => self.advance_apc(rest, sink),
                 _ => {
@@ -443,8 +450,14 @@ impl Parser {
                     i += n;
                 }
                 0x1B => {
-                    self.state = State::Escape;
                     self.clear();
+                    // `ESC [` goes straight to csi_entry, as the table
+                    // would take it through escape.
+                    if bytes.get(i + 1) == Some(&b'[') {
+                        self.state = State::CsiEntry;
+                        return i + 2;
+                    }
+                    self.state = State::Escape;
                     return i + 1;
                 }
                 0x7F => {

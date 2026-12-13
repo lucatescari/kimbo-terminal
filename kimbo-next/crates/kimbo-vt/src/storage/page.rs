@@ -75,13 +75,19 @@ pub(crate) struct Page {
     hyperlink_cells: HashMap<u32, u16, FixedHasher>,
     /// Largest bucket count `hyperlink_cells` has had.
     hyperlink_cell_buckets: usize,
-    /// The style acquired last and its intern id. Printing writes runs of
-    /// cells with one style, so checking this first turns most acquires
-    /// into a comparison and a reference count increment instead of a hash
-    /// lookup. It may be stale (the entry freed, the id reused); the
-    /// comparison in `retain_if_eq` catches that.
-    last_style: Option<(Style, u16)>,
+    /// Styles acquired recently and their intern ids, newest replacing the
+    /// oldest. Output switches between a handful of styles (`ls --color`,
+    /// syntax highlighting), so checking these first turns most acquires
+    /// into a few comparisons and a reference count increment instead of a
+    /// hash lookup. Entries may be stale (the entry freed, the id reused);
+    /// the comparison in `retain_if_eq` catches that.
+    recent_styles: [Option<(Style, u16)>; RECENT_STYLES],
+    /// Slot in `recent_styles` the next new style goes to.
+    recent_next: usize,
 }
+
+/// How many recently acquired styles a page remembers.
+const RECENT_STYLES: usize = 8;
 
 impl Page {
     pub(crate) fn new(cols: u16) -> Self {
@@ -94,7 +100,8 @@ impl Page {
             hyperlinks: Intern::new(),
             hyperlink_cells: HashMap::default(),
             hyperlink_cell_buckets: 0,
-            last_style: None,
+            recent_styles: [None; RECENT_STYLES],
+            recent_next: 0,
         }
     }
 
@@ -108,7 +115,8 @@ impl Page {
         self.hyperlinks = Intern::new();
         self.hyperlink_cells = HashMap::default();
         self.hyperlink_cell_buckets = 0;
-        self.last_style = None;
+        self.recent_styles = [None; RECENT_STYLES];
+        self.recent_next = 0;
     }
 
     pub(crate) fn cols(&self) -> u16 {
@@ -218,8 +226,8 @@ impl Page {
         if style.is_default() {
             return StyleId::DEFAULT;
         }
-        if let Some((last, id)) = self.last_style {
-            if last == *style && self.styles.retain_if_eq(id, style) {
+        for &(recent, id) in self.recent_styles.iter().flatten() {
+            if recent == *style && self.styles.retain_if_eq(id, style) {
                 return StyleId(id + 1);
             }
         }
@@ -227,7 +235,8 @@ impl Page {
         // no StyleId; that style falls back to the default like a full table.
         match self.styles.try_insert(*style) {
             Some(id) if id < u16::MAX => {
-                self.last_style = Some((*style, id));
+                self.recent_styles[self.recent_next] = Some((*style, id));
+                self.recent_next = (self.recent_next + 1) % RECENT_STYLES;
                 StyleId(id + 1)
             }
             Some(id) => {
@@ -430,6 +439,43 @@ mod tests {
         }
     }
 
+    // More styles than the recent-style list holds, freed and reused in a
+    // churning order: every cell must still resolve to its own style and
+    // every reference count must match the cells using it.
+    #[test]
+    fn style_references_stay_exact_with_many_styles() {
+        let mut page = Page::new(40);
+        for y in 0..4 {
+            page.push_row(RowId(y));
+        }
+        let mut expected = vec![Style::default(); 4 * 40];
+        let mut k = 7usize;
+        for step in 0..2000 {
+            k = (k * 31 + 17) % 997;
+            let (y, x) = (k % 4, (k / 4) % 40);
+            let style = if step % 5 == 0 {
+                Style::default()
+            } else {
+                fg((k % (RECENT_STYLES * 2 + 3)) as u8)
+            };
+            page.set_char(y, x as u16, 'x', Wide::Narrow, &style);
+            expected[y * 40 + x] = style;
+        }
+        let mut uses = std::collections::HashMap::new();
+        for (i, style) in expected.iter().enumerate() {
+            let row = page.row(i / 40);
+            let id = row.cell((i % 40) as u16).style_id();
+            assert_eq!(row.style(id), style, "cell {i}");
+            if !style.is_default() {
+                *uses.entry(id).or_insert(0u32) += 1;
+            }
+        }
+        for (id, n) in &uses {
+            assert_eq!(page.style_ref_count(*id), *n);
+        }
+        assert_eq!(page.interned().styles, uses.len());
+    }
+
     /// A page whose first row holds every kind of cell a write can
     /// replace: styled (two styles, one shared with the run below),
     /// grapheme, hyperlinked, protected, blank with a background, empty.
@@ -566,7 +612,7 @@ mod tests {
         }
     }
 
-    // The last-style shortcut in `acquire_style` must never use a stale
+    // The recent-style shortcut in `acquire_style` must never use a stale
     // id: the remembered style can be freed (its slot empty or reused)
     // before it is written again.
     #[test]

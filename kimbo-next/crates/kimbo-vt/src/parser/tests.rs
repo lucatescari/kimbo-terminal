@@ -1056,3 +1056,61 @@ fn fast_utf8_decoder_agrees_with_std() {
     }
     assert!(checked > 100_000);
 }
+
+// The fast paths (ESC [ straight to csi_entry, csi_entry handled like
+// csi_param) against the transition table alone: the reference below feeds
+// one byte at a time and sends every byte outside ground through `step`.
+#[test]
+fn csi_fast_paths_match_the_table() {
+    let pieces: [&[u8]; 24] = [
+        b"\x1b[",
+        b"\x1b",
+        b"[",
+        b"1",
+        b"25",
+        b";",
+        b":",
+        b"m",
+        b"H",
+        b"?",
+        b">",
+        b" ",
+        b"q",
+        b"\x1b[?25h",
+        b"\x1b[38:2:1:2:3m",
+        b"\x18",
+        b"\x07",
+        b"\x7f",
+        b"\n",
+        b"\x1b]0;t\x07",
+        b"a",
+        "é".as_bytes(),
+        b"\x9b",
+        b"\x1bP1$q\x1b\\",
+    ];
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    for _ in 0..2000 {
+        let mut input = Vec::new();
+        for _ in 0..1 + next(12) {
+            input.extend_from_slice(pieces[next(pieces.len())]);
+        }
+        let whole = merged(run(&input));
+
+        let mut p = Parser::new();
+        let mut r = Rec::default();
+        for &b in &input {
+            if p.state() == State::Ground {
+                p.advance(&[b], &mut r);
+            } else {
+                p.step(b, &mut r);
+            }
+        }
+        assert_eq!(merged(r.events), whole, "input {input:?}");
+    }
+}
