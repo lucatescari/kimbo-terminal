@@ -150,7 +150,7 @@ inputs=()
 # pgrep cannot see the installed Kimbo (a hardened, signed app bundle) on
 # recent macOS, so look the process up by executable name through ps.
 pid_of() {
-  ps -axo pid=,comm= | awk -v n="$1" '{ c = $2; sub(/.*\//, "", c); if (c == n) { print $1; exit } }'
+  ps -axo pid=,comm= | awk -v n="$1" '{ c = $2; sub(/.*\//, "", c); if (c == n && !f) { print $1; f = 1 } }'
 }
 
 # Live Kimbo: only if it is already running. Never started or quit here.
