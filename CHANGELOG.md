@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A path created after you hovered it becomes clickable.** Kimbo remembered a "not found" answer for as long as the tab lived, so a file or folder that a tool named first and created a moment later stayed unlinked if the pointer had already passed over it. A miss is now forgotten after two seconds.
 
+- **Security and dependency refresh.** serde_json moves to 1.0.157, which fixes three advisories (RUSTSEC-2026-0649, 0650 and 0659). The one that mattered for Kimbo let deeply nested JSON overflow the stack, and Kimbo parses JSON from its local notification socket, so another program on the Mac could have crashed it. Also updated: rustls 0.23.49, tokio 1.54.2, Sentry 11.27 in the browser and Vite 8.4.2. Tauri stays on 2.12 because the Sentry plugin does not support 2.13 yet. 2.12.7 has no known advisories.
+
 ### Changed
 
 - **Quieter labels in Settings.** Section headings, the sidebar heading, the theme card badge and the coming soon tag now read in sentence case without the wide letter spacing, at a slightly larger size. Titles in Settings, About and the welcome screen use a lighter weight, and the drop hint over a pane no longer starts with a paperclip emoji.
