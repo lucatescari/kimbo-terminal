@@ -23,6 +23,7 @@ fn kimbo() -> Terminal {
         ROWS,
         Config {
             scrollback_lines: SCROLLBACK,
+            ..Config::default()
         },
     )
 }

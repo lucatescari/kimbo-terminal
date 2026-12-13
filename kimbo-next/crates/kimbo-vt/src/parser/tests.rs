@@ -940,9 +940,16 @@ fn two_parsers_do_not_share_state() {
 
 /// Events with adjacent ASCII runs merged: runs may split where the input
 /// chunks split, nothing else may differ.
+/// The events with adjacent printable ASCII merged into one run: whether
+/// a byte came through `print_ascii_run` or, between non-ASCII text,
+/// through `print_chars`, depends on chunking.
 fn merged(events: Vec<Ev>) -> Vec<Ev> {
     let mut out: Vec<Ev> = Vec::new();
     for ev in events {
+        let ev = match ev {
+            Ev::Print(c) if (' '..='~').contains(&c) => Ev::Run(vec![c as u8]),
+            ev => ev,
+        };
         if let (Some(Ev::Run(prev)), Ev::Run(next)) = (out.last_mut(), &ev) {
             prev.extend_from_slice(next);
             continue;
@@ -1112,5 +1119,75 @@ fn csi_fast_paths_match_the_table() {
             }
         }
         assert_eq!(merged(r.events), whole, "input {input:?}");
+    }
+}
+
+#[test]
+fn short_ascii_between_non_ascii_text_stays_in_the_char_batch() {
+    #[derive(Default)]
+    struct Batches(Vec<String>);
+    impl Perform for Batches {
+        fn print(&mut self, c: char) {
+            self.0.push(format!("print {c}"));
+        }
+        fn print_ascii_run(&mut self, run: &[u8]) {
+            self.0
+                .push(format!("ascii {}", String::from_utf8_lossy(run)));
+        }
+        fn print_chars(&mut self, chars: &[char]) {
+            self.0
+                .push(format!("chars {}", chars.iter().collect::<String>()));
+        }
+        fn execute(&mut self, byte: u8) {
+            self.0.push(format!("execute {byte}"));
+        }
+        fn esc(&mut self, _: &[u8], _: u8) {}
+        fn csi(&mut self, _: &Params, _: &[u8], _: u8) {}
+    }
+    let mut p = Parser::new();
+    let mut b = Batches::default();
+    p.advance("日本 語, 中文 abcde 字 x\r\n".as_bytes(), &mut b);
+    assert_eq!(
+        b.0,
+        [
+            "chars 日本 語, 中文",
+            "ascii  abcde ",
+            "chars 字",
+            "ascii  x",
+            "execute 13",
+            "execute 10"
+        ]
+        .map(String::from)
+    );
+}
+
+#[test]
+fn four_byte_decoder_matches_the_byte_at_a_time_decoder() {
+    // Every lead and second byte, with the third and fourth bytes from
+    // the boundaries of the well-formed ranges.
+    let edges = [
+        0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xE0, 0xF0, 0xF4, 0xFF,
+    ];
+    for b0 in 0..=255u8 {
+        for b1 in 0..=255u8 {
+            for &b2 in &edges {
+                for &b3 in &edges {
+                    let w = [b0, b1, b2, b3];
+                    assert_eq!(
+                        super::decode_utf8_char4(w),
+                        super::decode_utf8_char_short(&w),
+                        "{w:02X?}"
+                    );
+                }
+            }
+        }
+    }
+    // And every scalar value, encoded.
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let mut w = [0x41; 4];
+        let len = c.encode_utf8(&mut w).len();
+        if len > 1 {
+            assert_eq!(super::decode_utf8_char4(w), Some((c, len)));
+        }
     }
 }

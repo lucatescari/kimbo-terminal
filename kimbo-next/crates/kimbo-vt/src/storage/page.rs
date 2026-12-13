@@ -31,6 +31,11 @@ use super::row::{RowId, RowMeta, RowMut, RowRef};
 /// Rows per page. See the module docs for the reasoning.
 pub const ROWS_PER_PAGE: usize = 64;
 
+/// The most codepoints a cell keeps after its base codepoint (Ghostty's
+/// `grapheme_max_len`); further ones are dropped. Terminal input is
+/// untrusted, and this bounds what one cell can hold.
+pub const GRAPHEME_MAX_LEN: usize = 64;
+
 /// An OSC 8 hyperlink.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Hyperlink {
@@ -367,13 +372,17 @@ impl Page {
     /// old cells are released in one pass, the style is acquired once for
     /// the whole run and the row is marked dirty once. Panics if the run
     /// does not fit in the row.
-    pub(crate) fn write_ascii(&mut self, row: usize, x: u16, text: &[u8], style: &Style) {
-        self.write_run(row, x, text, style, char::from);
+    ///
+    /// Writes nothing and returns false if any cell in the range is part
+    /// of a wide character (not [`Wide::Narrow`]): overwriting one needs
+    /// the clean-up of its other half, which the caller does cell by cell.
+    pub(crate) fn write_ascii(&mut self, row: usize, x: u16, text: &[u8], style: &Style) -> bool {
+        self.write_run(row, x, text, style, char::from)
     }
 
     /// [`Self::write_ascii`] for any characters, each one narrow cell.
-    pub(crate) fn write_chars(&mut self, row: usize, x: u16, text: &[char], style: &Style) {
-        self.write_run(row, x, text, style, |c| c);
+    pub(crate) fn write_chars(&mut self, row: usize, x: u16, text: &[char], style: &Style) -> bool {
+        self.write_run(row, x, text, style, |c| c)
     }
 
     #[inline(always)]
@@ -384,22 +393,131 @@ impl Page {
         text: &[T],
         style: &Style,
         to_char: impl Fn(T) -> char,
-    ) {
-        assert!(row < self.rows.len(), "row {row} out of range");
-        assert!(
-            usize::from(x) + text.len() <= usize::from(self.cols),
-            "columns {x}..{} out of range",
-            usize::from(x) + text.len()
-        );
-        let start = row * self.cols as usize + x as usize;
-        let range = start..start + text.len();
-        self.release_range(range.clone());
+    ) -> bool {
+        let Some(range) = self.claim_run(row, x, text.len()) else {
+            return false;
+        };
         let style = self.acquire_style_n(style, text.len() as u32);
         let template = Cell::narrow_template(style);
         for (cell, &c) in self.cells[range].iter_mut().zip(text) {
             *cell = Cell::narrow_from_template(template, u32::from(to_char(c)));
         }
         self.rows[row].dirty = true;
+        true
+    }
+
+    /// Writes `cells` from column `x` on, each given its style and the
+    /// protected flag. The cells come from the print path: content and
+    /// width only (default style, no flags). Like [`Self::write_ascii`]
+    /// it writes nothing and returns false if any cell it would replace is
+    /// part of a wide character.
+    pub(crate) fn write_cells(
+        &mut self,
+        row: usize,
+        x: u16,
+        cells: &[Cell],
+        style: &Style,
+        protected: bool,
+    ) -> bool {
+        let Some(range) = self.claim_run(row, x, cells.len()) else {
+            return false;
+        };
+        let style = self.acquire_style_n(style, cells.len() as u32);
+        for (cell, &new) in self.cells[range].iter_mut().zip(cells) {
+            *cell = new.styled(style, protected);
+        }
+        self.rows[row].dirty = true;
+        true
+    }
+
+    /// Checks that the `n` cells from `(row, x)` are all narrow and, if
+    /// so, releases them and returns their index range. One pass over the
+    /// cells for both checks.
+    #[inline(always)]
+    fn claim_run(&mut self, row: usize, x: u16, n: usize) -> Option<Range<usize>> {
+        assert!(row < self.rows.len(), "row {row} out of range");
+        assert!(
+            usize::from(x) + n <= usize::from(self.cols),
+            "columns {x}..{} out of range",
+            usize::from(x) + n
+        );
+        let start = row * self.cols as usize + x as usize;
+        let range = start..start + n;
+        // One OR over the raw cells; both masks are applied after.
+        let bits = self.cells[range.clone()]
+            .iter()
+            .fold(0, |acc, c| acc | c.bits());
+        if Cell::from_bits(bits).wide_bits() != 0 {
+            return None;
+        }
+        if Cell::from_bits(bits).ref_bits() != 0 {
+            self.release_refs(range.clone());
+        }
+        Some(range)
+    }
+
+    /// Replaces one cell with `cell` (content and width, as for
+    /// [`Self::write_cells`]), whatever was there.
+    pub(crate) fn put_cell(
+        &mut self,
+        row: usize,
+        x: u16,
+        cell: Cell,
+        style: &Style,
+        protected: bool,
+    ) {
+        let i = self.index(row, x);
+        self.release_cell(i);
+        let style = self.acquire_style(style);
+        self.cells[i] = cell.styled(style, protected);
+        self.rows[row].dirty = true;
+    }
+
+    /// Changes the width role of one cell and nothing else. Does not mark
+    /// the row dirty (Ghostty's direct `cell.wide` writes).
+    pub(crate) fn set_wide(&mut self, row: usize, x: u16, wide: Wide) {
+        let i = self.index(row, x);
+        self.cells[i].set_wide(wide);
+    }
+
+    /// Replaces the codepoints of a cell, keeping its style, width and
+    /// flags (Ghostty's `setGraphemes`). An empty `cluster` empties it;
+    /// codepoints past [`GRAPHEME_MAX_LEN`] after the base are dropped.
+    pub(crate) fn set_cluster(&mut self, row: usize, x: u16, cluster: &[char]) {
+        let cluster = &cluster[..cluster.len().min(1 + GRAPHEME_MAX_LEN)];
+        let i = self.index(row, x);
+        let old = self.cells[i];
+        let cell = match cluster {
+            [] => old.without_content(),
+            [c] => old.with_char_content(*c),
+            _ => match self.graphemes.try_insert(cluster.into()) {
+                Some(g) => old.with_grapheme_content(GraphemeId(g)),
+                // A full grapheme table keeps the base character only.
+                None => old.with_char_content(cluster[0]),
+            },
+        };
+        if let CellContent::Grapheme(g) = old.content() {
+            self.graphemes.release(g.0);
+        }
+        self.cells[i] = cell;
+    }
+
+    /// Adds `c` to the codepoints of a cell that has content (Ghostty's
+    /// `appendGrapheme`). A cell that already holds
+    /// [`GRAPHEME_MAX_LEN`] codepoints after its base keeps them and drops
+    /// `c`. Does not mark the row dirty.
+    pub(crate) fn append_grapheme(&mut self, row: usize, x: u16, c: char) {
+        let i = self.index(row, x);
+        let mut cluster: Vec<char> = match self.cells[i].content() {
+            CellContent::Empty => return,
+            CellContent::Char(base) => vec![base],
+            CellContent::Grapheme(g) => self.grapheme(g).to_vec(),
+        };
+        if cluster.len() > GRAPHEME_MAX_LEN {
+            return;
+        }
+        cluster.push(c);
+        self.set_cluster(row, x, &cluster);
     }
 
     // Moving cells. Used by insert and delete (lines, characters, columns)
@@ -502,9 +620,10 @@ impl Page {
         for (k, data) in cells.iter().enumerate() {
             let x = x + k as u16;
             match &data.content {
-                // Empty cells with a non-narrow width cannot occur until
-                // wide characters are produced (Task 9 extends this).
-                CellText::Empty => self.erase(row, x..x + 1, &data.style),
+                CellText::Empty => {
+                    self.erase(row, x..x + 1, &data.style);
+                    self.set_wide(row, x, data.wide);
+                }
                 CellText::Char(c) => self.set_char(row, x, *c, data.wide, &data.style),
                 CellText::Grapheme(g) => self.set_grapheme(row, x, g, data.wide, &data.style),
             }
@@ -577,10 +696,15 @@ impl Page {
             .iter()
             .fold(0, |acc, c| acc | c.ref_bits());
         if bits != 0 {
-            for i in range {
-                if self.cells[i].holds_refs() {
-                    self.release_cell(i);
-                }
+            self.release_refs(range);
+        }
+    }
+
+    #[inline(never)]
+    fn release_refs(&mut self, range: Range<usize>) {
+        for i in range {
+            if self.cells[i].holds_refs() {
+                self.release_cell(i);
             }
         }
     }
@@ -825,5 +949,93 @@ mod tests {
         assert_eq!(row.style_ref_count(row.cell(0).style_id()), 2);
         assert_eq!(row.style_ref_count(row.cell(2).style_id()), 1);
         assert_eq!(page.interned().styles, 2);
+    }
+
+    fn page_with_rows(cols: u16, rows: usize) -> Page {
+        let mut page = Page::new(cols);
+        for y in 0..rows {
+            assert!(page.push_row(RowId(y as u64)));
+        }
+        page
+    }
+
+    fn codepoints(page: &Page, x: u16) -> Vec<char> {
+        match page.row(0).cell(x).content() {
+            CellContent::Empty => vec![],
+            CellContent::Char(c) => vec![c],
+            CellContent::Grapheme(g) => page.grapheme(g).to_vec(),
+        }
+    }
+
+    // Ghostty: page.zig "Page appendGrapheme small".
+    #[test]
+    fn page_append_grapheme_small() {
+        let mut page = page_with_rows(10, 10);
+        page.set_char(0, 0, '\u{9}', Wide::Narrow, &Style::default());
+        page.append_grapheme(0, 0, '\u{A}');
+        assert_eq!(codepoints(&page, 0), ['\u{9}', '\u{A}']);
+        page.append_grapheme(0, 0, '\u{B}');
+        assert_eq!(codepoints(&page, 0), ['\u{9}', '\u{A}', '\u{B}']);
+        assert_eq!(page.interned().graphemes, 1, "the old cluster was released");
+        page.set_cluster(0, 0, &['\u{9}']);
+        assert_eq!(page.row(0).cell(0).content(), CellContent::Char('\u{9}'));
+        assert_eq!(page.interned().graphemes, 0);
+    }
+
+    // Ghostty: page.zig "Page appendGrapheme larger than chunk".
+    #[test]
+    fn page_append_grapheme_larger_than_chunk() {
+        let mut page = page_with_rows(10, 10);
+        page.set_char(0, 0, '\u{9}', Wide::Narrow, &Style::default());
+        let count = 40;
+        for i in 0..count {
+            page.append_grapheme(0, 0, char::from_u32(0x0A + i).unwrap());
+        }
+        let cps = codepoints(&page, 0);
+        assert_eq!(cps.len(), count as usize + 1);
+        for i in 0..count {
+            assert_eq!(cps[i as usize + 1], char::from_u32(0x0A + i).unwrap());
+        }
+    }
+
+    // Ghostty: page.zig "Page appendGrapheme caps codepoints per cell".
+    #[test]
+    fn page_append_grapheme_caps_codepoints_per_cell() {
+        let mut page = page_with_rows(10, 10);
+        page.set_char(0, 0, 'A', Wide::Narrow, &Style::default());
+        for i in 0..GRAPHEME_MAX_LEN as u32 + 16 {
+            page.append_grapheme(0, 0, char::from_u32(0x0300 + i).unwrap());
+        }
+        let cps = codepoints(&page, 0);
+        assert_eq!(cps.len(), GRAPHEME_MAX_LEN + 1);
+        for i in 0..GRAPHEME_MAX_LEN {
+            assert_eq!(cps[i + 1], char::from_u32(0x0300 + i as u32).unwrap());
+        }
+    }
+
+    // Ghostty: page.zig "Page setGraphemes caps codepoints per cell".
+    #[test]
+    fn page_set_graphemes_caps_codepoints_per_cell() {
+        let mut page = page_with_rows(10, 10);
+        page.set_char(0, 0, 'A', Wide::Narrow, &Style::default());
+        let mut cluster = vec!['A'];
+        cluster
+            .extend((0..GRAPHEME_MAX_LEN as u32 + 16).map(|i| char::from_u32(0x0300 + i).unwrap()));
+        page.set_cluster(0, 0, &cluster);
+        assert_eq!(codepoints(&page, 0).len(), GRAPHEME_MAX_LEN + 1);
+    }
+
+    // Ghostty: page.zig "Page clearGrapheme not all cells".
+    #[test]
+    fn page_clear_grapheme_not_all_cells() {
+        let mut page = page_with_rows(10, 10);
+        for x in [0, 1] {
+            page.set_char(0, x, '\u{9}', Wide::Narrow, &Style::default());
+            page.append_grapheme(0, x, '\u{A}');
+        }
+        page.set_cluster(0, 0, &['\u{9}']);
+        assert_eq!(codepoints(&page, 0), ['\u{9}']);
+        assert_eq!(codepoints(&page, 1), ['\u{9}', '\u{A}']);
+        assert_eq!(page.interned().graphemes, 1);
     }
 }

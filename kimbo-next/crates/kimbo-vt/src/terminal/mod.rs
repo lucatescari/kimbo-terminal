@@ -23,17 +23,19 @@
 //! DECSET, DECRST, XTSAVE, XTRESTORE), the alternate screen, DECSCUSR, RIS
 //! and DECSTR, the full SGR walk and the colour state (the 256-colour palette and
 //! the foreground, background and cursor colours, set, reset and queried
-//! through OSC 4, 10 to 12, 104 and 110 to 112). Every character is one column
-//! wide until Unicode widths arrive.
+//! through OSC 4, 10 to 12, 104 and 110 to 112), and Unicode text: widths,
+//! wide characters with their spacer cells, and grapheme clusters (mode
+//! 2027, on by default as with Ghostty's `grapheme-width-method = unicode`).
 //!
-//! Wide characters (Task 9) must add the boundary clean-up Ghostty does
-//! where an edit would split a two-column character.
+//! Every edit that could split a two-column character clears the orphaned
+//! half as Ghostty does.
 //!
 //! Layout: `cursor` (movement, tab stops and saved state), `edit` (erase,
 //! insert, delete), `scroll` (regions, index, scrolling), `screen` (the two
 //! screens, mode effects, resets), `modes`, `charsets` and `tabstops` (their
 //! data), `sgr` (the SGR walk), `palette` and `osc_color` (colours and their
-//! OSCs), this file (printing, resize, damage, snapshots).
+//! OSCs), `print` (printing, widths and clusters), this file (resize,
+//! damage, snapshots).
 
 mod charsets;
 mod cursor;
@@ -41,6 +43,7 @@ mod edit;
 mod modes;
 mod osc_color;
 pub mod palette;
+mod print;
 mod screen;
 mod scroll;
 pub(crate) mod sgr;
@@ -51,6 +54,8 @@ mod x11_colors;
 mod mode_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unicode_tests;
 
 pub use cursor::{CursorState, CursorStyle};
 pub use modes::{mode_from_int, Mode, Modes};
@@ -66,22 +71,43 @@ use tabstops::Tabstops;
 use crate::dump::{DumpCell, DumpRow, GridDump};
 use crate::event::Event;
 use crate::parser::Parser;
-use crate::storage::cell::{CellContent, Style, Wide};
-use crate::storage::row::{RowMut, RowRef};
+use crate::storage::cell::{CellContent, Wide};
+use crate::storage::row::RowRef;
 
 /// Terminal settings that are fixed at creation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Lines of history kept above the screen.
     pub scrollback_lines: usize,
+    /// How the width of a grapheme cluster is found (Ghostty's
+    /// `grapheme-width-method`). The default, as in Ghostty, is
+    /// [`GraphemeWidthMethod::Unicode`].
+    pub grapheme_width_method: GraphemeWidthMethod,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
             scrollback_lines: 10_000,
+            grapheme_width_method: GraphemeWidthMethod::Unicode,
         }
     }
+}
+
+/// How the width of a grapheme cluster is found, Ghostty's
+/// `grapheme-width-method`. It sets the default of mode 2027 (grapheme
+/// clustering), which a program may still change; a reset (RIS) returns to
+/// this default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GraphemeWidthMethod {
+    /// Mode 2027 on: codepoints that form one grapheme cluster share a
+    /// cell, and the cluster's width follows the Unicode rules (an emoji
+    /// sequence is one wide cell, VS16 widens, VS15 narrows).
+    #[default]
+    Unicode,
+    /// Mode 2027 off: every codepoint with a width takes its own cells, and
+    /// zero-width codepoints attach to the cell before them (wcwidth-style).
+    Legacy,
 }
 
 /// What changed on screen since the last [`Terminal::take_damage`].
@@ -225,6 +251,8 @@ pub(crate) struct Core {
     print_plain: bool,
     /// The last character printed (before any charset mapping), for REP.
     previous_char: Option<char>,
+    /// Scratch cells for the print batch, kept to reuse the allocation.
+    batch: Vec<crate::storage::cell::Cell>,
     /// Rows moved or the size changed since the last `take_damage`.
     full_damage: bool,
     /// Cursor row at the last `take_damage`.
@@ -236,11 +264,16 @@ pub(crate) struct Core {
 impl Core {
     fn new(cols: u16, rows: u16, config: Config) -> Self {
         let (cols, rows) = (cols.max(1), rows.max(1));
+        let mut modes = Modes::default();
+        modes.set_default(
+            Mode::GraphemeCluster,
+            config.grapheme_width_method == GraphemeWidthMethod::Unicode,
+        );
         Core {
             screen: Screen::new(cols, rows, config.scrollback_lines),
             other: None,
             alt_active: false,
-            modes: Modes::default(),
+            modes,
             palette: Palette::default(),
             tabstops: Tabstops::new(usize::from(cols), TABSTOP_INTERVAL),
             events: Vec::new(),
@@ -251,6 +284,7 @@ impl Core {
             region: Region::full(cols, rows),
             print_plain: true,
             previous_char: None,
+            batch: Vec::new(),
             full_damage: true,
             damage_cursor_y: 0,
             title: String::new(),
@@ -285,158 +319,10 @@ impl Core {
         self.screen.pages.rows()
     }
 
-    // Printing.
-
-    /// The column after the last one a character may be written to on this
-    /// row: the right margin, unless the cursor is already right of it.
-    #[inline(always)]
-    fn right_limit(&self) -> u16 {
-        if self.screen.cursor.x > self.region.right {
-            self.cols()
-        } else {
-            self.region.right + 1
-        }
-    }
-
-    /// Print one character.
-    #[inline]
-    pub(crate) fn print(&mut self, c: char) {
-        if !self.print_plain {
-            self.print_with_modes(c);
-            return;
-        }
-        if self.screen.cursor.pending_wrap {
-            self.print_wrap();
-        }
-        let style = self.screen.cursor.style;
-        let x = self.screen.cursor.x;
-        let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
-        row.set_char(x, c, Wide::Narrow, &style);
-        if self.screen.cursor.protected {
-            row.set_protected(x, true);
-        }
-        self.previous_char = Some(c);
-        let limit = self.right_limit();
-        self.advance_after_print(x + 1, limit);
-    }
-
-    /// Print a run of printable ASCII. Same result as printing each byte,
-    /// but each row segment is written at once (see `RowMut::write_ascii`).
-    #[inline(always)]
-    pub(crate) fn print_ascii(&mut self, run: &[u8]) {
-        self.print_run(run, |row, x, text, style| row.write_ascii(x, text, style));
-    }
-
-    /// Print a run of characters, each one column wide. Same result as
-    /// printing each one, written a row segment at a time. Every character
-    /// is one column wide until Unicode widths arrive (Task 9), which must
-    /// split runs where widths differ.
-    #[inline(always)]
-    pub(crate) fn print_chars(&mut self, run: &[char]) {
-        self.print_run(run, |row, x, text, style| row.write_chars(x, text, style));
-    }
-
-    #[inline(always)]
-    fn print_run<T: Copy + Into<char>>(
-        &mut self,
-        run: &[T],
-        write: impl Fn(&mut RowMut<'_>, u16, &[T], &Style),
-    ) {
-        if !self.print_plain {
-            for &c in run {
-                self.print_with_modes(c.into());
-            }
-            return;
-        }
-        let mut rest = run;
-        while !rest.is_empty() {
-            if self.screen.cursor.pending_wrap {
-                self.print_wrap();
-            }
-            let x = self.screen.cursor.x;
-            let limit = self.right_limit();
-            // x < limit, so at least one character fits.
-            let n = rest.len().min(usize::from(limit - x));
-            let style = self.screen.cursor.style;
-            let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
-            write(&mut row, x, &rest[..n], &style);
-            if self.screen.cursor.protected {
-                for px in x..x + n as u16 {
-                    row.set_protected(px, true);
-                }
-            }
-            self.advance_after_print(x + n as u16, limit);
-            rest = &rest[n..];
-        }
-        if let Some(&last) = run.last() {
-            self.previous_char = Some(last.into());
-        }
-    }
-
-    /// [`Core::print`] when a mode applies: a character set maps the
-    /// character, insert mode pushes the cells right of the cursor aside, or
-    /// autowrap is off.
-    #[inline(never)]
-    fn print_with_modes(&mut self, c: char) {
-        let set = self.screen.charset.take_print_set();
-        // A pending single shift was used up, whether or not the character
-        // takes a cell.
-        self.update_print_path();
-        let mapped = set.map(c);
-
-        if self.screen.cursor.pending_wrap {
-            if self.modes.get(Mode::Wraparound) {
-                self.print_wrap();
-            } else {
-                // The cursor stays on the last column and the next
-                // character overwrites it, as in xterm.
-                self.screen.cursor.pending_wrap = false;
-            }
-        }
-        // Insert mode only shifts when there is room right of the cursor
-        // on the screen.
-        if self.modes.get(Mode::Insert) && self.screen.cursor.x + 1 < self.cols() {
-            self.insert_blanks(1);
-        }
-
-        let style = self.screen.cursor.style;
-        let x = self.screen.cursor.x;
-        let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
-        row.set_char(x, mapped, Wide::Narrow, &style);
-        if self.screen.cursor.protected {
-            row.set_protected(x, true);
-        }
-        self.previous_char = Some(c);
-        let limit = self.right_limit();
-        self.advance_after_print(x + 1, limit);
-    }
-
-    /// Move the cursor to `end`, the column after the last one written. At
-    /// the right limit the cursor stays on the last column with a pending
-    /// wrap.
-    #[inline(always)]
-    fn advance_after_print(&mut self, end: u16, limit: u16) {
-        if end >= limit {
-            self.screen.cursor.x = limit - 1;
-            self.screen.cursor.pending_wrap = true;
-        } else {
-            self.screen.cursor.x = end;
-        }
-    }
-
-    /// Wrap to the left margin of the next row. The row is marked
-    /// soft-wrapped only when the text ran off the edge of the screen, not
-    /// when it stopped at a right margin.
-    #[inline(never)]
-    fn print_wrap(&mut self) {
-        if self.screen.cursor.x == self.cols() - 1 {
-            self.screen
-                .pages
-                .active_row_mut(self.screen.cursor.y)
-                .set_soft_wrapped(true);
-        }
-        self.index();
-        self.screen.cursor.x = self.region.left;
+    /// Row `y` of the screen.
+    pub(crate) fn active_row(&self, y: u16) -> RowRef<'_> {
+        let first = self.screen.pages.scrollback_rows();
+        self.screen.pages.row(first + usize::from(y))
     }
 
     // Controls.

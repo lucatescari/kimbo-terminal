@@ -93,6 +93,7 @@ fn main() {
                 rows,
                 Config {
                     scrollback_lines: SCROLLBACK,
+                    ..Config::default()
                 },
             );
             for c in input.chunks(inputs::CHUNK) {

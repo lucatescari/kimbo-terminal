@@ -127,14 +127,49 @@ impl RowMut<'_> {
 
     /// Writes `text` from column `x` on, one narrow cell per byte. The
     /// same result as [`Self::set_char`] for each byte, done as one write.
-    /// Panics if the run does not fit in the row.
-    pub fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) {
-        self.page.write_ascii(self.row, x, text, style);
+    /// Panics if the run does not fit in the row. Writes nothing and
+    /// returns false if a cell in the range is part of a wide character,
+    /// whose other half the caller must clean up cell by cell.
+    pub fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) -> bool {
+        self.page.write_ascii(self.row, x, text, style)
     }
 
     /// [`Self::write_ascii`] for any characters, one narrow cell each.
-    pub fn write_chars(&mut self, x: u16, text: &[char], style: &Style) {
-        self.page.write_chars(self.row, x, text, style);
+    pub fn write_chars(&mut self, x: u16, text: &[char], style: &Style) -> bool {
+        self.page.write_chars(self.row, x, text, style)
+    }
+
+    /// Writes print-path cells (content and width) from column `x` on with
+    /// `style` and the protected flag. Returns false and writes nothing
+    /// if a cell in the range is part of a wide character.
+    pub(crate) fn write_cells(
+        &mut self,
+        x: u16,
+        cells: &[Cell],
+        style: &Style,
+        protected: bool,
+    ) -> bool {
+        self.page.write_cells(self.row, x, cells, style, protected)
+    }
+
+    /// Replaces one cell with a print-path cell, whatever was there.
+    pub(crate) fn put_cell(&mut self, x: u16, cell: Cell, style: &Style, protected: bool) {
+        self.page.put_cell(self.row, x, cell, style, protected);
+    }
+
+    /// Changes only the width role of a cell; does not mark the row dirty.
+    pub(crate) fn set_wide(&mut self, x: u16, wide: Wide) {
+        self.page.set_wide(self.row, x, wide);
+    }
+
+    /// Replaces the codepoints of a cell, keeping style, width and flags.
+    pub(crate) fn set_cluster(&mut self, x: u16, cluster: &[char]) {
+        self.page.set_cluster(self.row, x, cluster);
+    }
+
+    /// Adds a codepoint to a cell's cluster; does not mark the row dirty.
+    pub(crate) fn append_grapheme(&mut self, x: u16, c: char) {
+        self.page.append_grapheme(self.row, x, c);
     }
 
     /// Writes a cluster of codepoints, base character first. A single

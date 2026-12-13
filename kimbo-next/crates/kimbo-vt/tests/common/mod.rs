@@ -4,16 +4,28 @@
 //! each call stands for: `setCursorPos(r, c)` is `CSI r;c H`,
 //! `setTopAndBottomMargin(t, b)` is `CSI t;b r`, `setLeftAndRightMargin(l, r)`
 //! is `CSI l;r s` with DECLRMM (`CSI ? 69 h`) on, and so on.
+//!
+//! Ghostty's tests build terminals with its library defaults, where mode
+//! 2027 (grapheme clustering) is off; so do these
+//! ([`GraphemeWidthMethod::Legacy`]). Kimbo's own default turns it on, as
+//! the Ghostty app does.
 
 #![allow(dead_code)]
 
 use kimbo_vt::storage::cell::Color;
-use kimbo_vt::{Config, Damage, Terminal};
+use kimbo_vt::{Config, Damage, GraphemeWidthMethod, Terminal};
 
 pub const RED_BG: &[u8] = b"\x1b[48;2;255;0;0m";
 
 pub fn term(cols: u16, rows: u16) -> Terminal {
-    Terminal::new(cols, rows, Config::default())
+    Terminal::new(
+        cols,
+        rows,
+        Config {
+            grapheme_width_method: GraphemeWidthMethod::Legacy,
+            ..Config::default()
+        },
+    )
 }
 
 /// A terminal that keeps no scrollback (Ghostty's `max_scrollback_bytes = 0`).
@@ -25,6 +37,7 @@ pub fn term_no_scrollback(cols: u16, rows: u16) -> Terminal {
         rows,
         Config {
             scrollback_lines: 0,
+            grapheme_width_method: GraphemeWidthMethod::Legacy,
             ..Config::default()
         },
     )

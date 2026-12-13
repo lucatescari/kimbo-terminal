@@ -609,15 +609,15 @@ fn print_charset_outside_of_ascii() {
 }
 
 // Ghostty: Terminal.zig "Terminal: print wide codepoint in a charset prints it unmapped".
-// Dropped: the cursor column 4 and the wide flag of the emoji cell need
-// Unicode widths (Task 9); here the emoji takes one column.
 #[test]
 fn print_wide_codepoint_in_a_charset_prints_it_unmapped() {
     let mut t = term(10, 2);
     t.feed(b"\x1b(0");
     t.feed("`\u{1F600}a".as_bytes());
     let d = t.dump();
+    assert_eq!(d.cursor.x, 4);
     assert_eq!(d.active[0].cells[1].text, "\u{1F600}");
+    assert_eq!(d.active[0].cells[1].width, 2);
     assert_eq!(plain(&t), "\u{25C6}\u{1F600}\u{2592}");
 }
 

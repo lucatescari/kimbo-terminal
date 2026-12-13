@@ -35,6 +35,7 @@ use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
 use libghostty_vt::color::Rgb as GRgb;
 use libghostty_vt::error::Error;
 use libghostty_vt::grid_ref::GridRef;
+use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
 use libghostty_vt::screen::{CellContentTag, CellWide, Screen};
 use libghostty_vt::style::{StyleColor, Underline as GUnderline};
@@ -71,6 +72,12 @@ impl GhosttyTerminal {
             .expect("scrollback bytes");
         term.set_scrollback_max_lines(Some(scrollback))
             .expect("scrollback lines");
+        // The Ghostty app's default `grapheme-width-method = unicode` makes
+        // mode 2027 on by default (and after RIS); kimbo-vt's default
+        // `GraphemeWidthMethod::Unicode` matches it. The library alone
+        // starts with it off.
+        term.set_default_mode(Mode::GRAPHEME_CLUSTER, true)
+            .expect("grapheme cluster default");
         let pty = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&pty);
         term.on_pty_write(move |_term, bytes| sink.borrow_mut().extend_from_slice(bytes))
@@ -109,6 +116,14 @@ impl GhosttyTerminal {
 
     pub fn dump(&self) -> GridDump {
         dump(&self.term)
+    }
+
+    /// The cursor position, `(x, y)`, without building a dump.
+    pub fn cursor(&self) -> (u16, u16) {
+        (
+            self.term.cursor_x().expect("cursor x"),
+            self.term.cursor_y().expect("cursor y"),
+        )
     }
 }
 

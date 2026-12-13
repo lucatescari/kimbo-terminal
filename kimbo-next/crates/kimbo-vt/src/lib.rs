@@ -7,9 +7,11 @@ pub mod parser;
 pub mod storage;
 mod stream;
 pub mod terminal;
+pub mod unicode;
 
 pub use dump::{DumpCell, DumpRow, GridDump};
 pub use event::Event;
 pub use terminal::{
-    mode_from_int, Config, CursorState, CursorStyle, Damage, Mode, Modes, Palette, Rgb, Terminal,
+    mode_from_int, Config, CursorState, CursorStyle, Damage, GraphemeWidthMethod, Mode, Modes,
+    Palette, Rgb, Terminal,
 };

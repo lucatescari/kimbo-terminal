@@ -9,13 +9,14 @@
 //! mode set was ISO. Cells blanked by insert, delete, scroll and DECALN are
 //! cleared regardless of protection.
 //!
-//! Wide characters (Task 9) need the boundary clean-up Ghostty does where
-//! these operations would cut a two-column character in half; until then
-//! every cell is one column wide and none is needed.
+//! Where an operation would cut a wide character in half, both halves are
+//! cleared first (Ghostty's `splitCellBoundary` and the checks in each
+//! operation), and a row that stops wrapping loses its spacer head
+//! ([`Core::cursor_reset_wrap`]).
 
 use std::ops::Range;
 
-use crate::storage::cell::Style;
+use crate::storage::cell::{Style, Wide};
 use crate::storage::row::PromptKind;
 use crate::terminal::cursor::ProtectedMode;
 use crate::terminal::scroll::Region;
@@ -62,20 +63,88 @@ impl Core {
     /// the `CSI ? K` form (DECSEL).
     pub(crate) fn erase_line(&mut self, mode: u16, selective: bool) {
         let cols = self.cols();
-        let x = self.screen.cursor.x;
-        let (range, reset_wrap) = match mode {
-            0 => (x..cols, true),
-            1 => (0..x + 1, false),
-            2 => (0..cols, true),
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
+        let under = self.active_row(y).cell(x).wide();
+        let range = match mode {
+            0 => {
+                // Starting on a spacer tail erases its wide character too.
+                let start = if x > 0 && under == Wide::SpacerTail {
+                    x - 1
+                } else {
+                    x
+                };
+                self.cursor_reset_wrap();
+                start..cols
+            }
+            // Ending on a wide character erases its spacer tail too.
+            1 => 0..(x + 1 + u16::from(under == Wide::Wide)).min(cols),
+            2 => {
+                self.cursor_reset_wrap();
+                0..cols
+            }
             _ => return,
         };
         self.screen.cursor.pending_wrap = false;
-        let y = self.screen.cursor.y;
-        if reset_wrap {
-            self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
-        }
+        self.screen.pages.active_row_mut(y).mark_dirty();
         let protected = self.respects_protection(selective);
         self.erase_cells(y, range, protected);
+    }
+
+    /// Ghostty's `cursorResetWrap`: the cursor's row stops wrapping onto
+    /// the next one, so a spacer head at its end is cleared. Also clears
+    /// the pending wrap.
+    pub(super) fn cursor_reset_wrap(&mut self) {
+        self.screen.cursor.pending_wrap = false;
+        let y = self.screen.cursor.y;
+        if !self.active_row(y).soft_wrapped() {
+            return;
+        }
+        self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
+        let last = self.cols() - 1;
+        if self.active_row(y).cell(last).wide() == Wide::SpacerHead {
+            self.clear_cells(y, last..last + 1);
+        }
+    }
+
+    /// Whether the cursor's row continues a soft wrap from the row above
+    /// (Ghostty's `wrap_continuation`, which kimbo-vt reads from the row
+    /// above, in scrollback for the top row).
+    fn continues_wrap(&self, y: u16) -> bool {
+        let abs = self.screen.pages.scrollback_rows() + usize::from(y);
+        abs > 0 && self.screen.pages.row(abs - 1).soft_wrapped()
+    }
+
+    /// Ghostty's `splitCellBoundary`: an edit is about to change the cells
+    /// on one side of the boundary left of column `x` of the cursor's row
+    /// (`x == cols` is the row's end). A wide character across it is
+    /// cleared, and so is a spacer head whose wide character would lose
+    /// its place.
+    pub(super) fn split_cell_boundary(&mut self, x: u16) {
+        let cols = self.cols();
+        let y = self.screen.cursor.y;
+        if x == cols {
+            let row = self.active_row(y);
+            if row.soft_wrapped() && row.cell(cols - 1).wide() == Wide::SpacerHead {
+                self.clear_cells(y, cols - 1..cols);
+            }
+            return;
+        }
+        // A wide character at the start of a continued row may have left a
+        // spacer head at the end of the row above.
+        if x <= 1 && self.continues_wrap(y) && self.active_row(y).cell(0).wide() == Wide::Wide {
+            let above = self.screen.pages.scrollback_rows() + usize::from(y) - 1;
+            let mut row = self.screen.pages.row_mut(above);
+            if row.as_ref().cell(cols - 1).wide() == Wide::SpacerHead {
+                let blank = self.screen.cursor.blank_style();
+                row.erase(cols - 1..cols, &blank);
+            }
+        }
+        if x == 0 {
+            return;
+        }
+        if self.active_row(y).cell(x - 1).wide() == Wide::Wide {
+            self.clear_cells(y, x - 1..x + 1);
+        }
     }
 
     /// ED. `mode` 0 erases below the cursor (and right of it), 1 above (and
@@ -138,10 +207,17 @@ impl Core {
 
     /// ECH: blank `count` cells from the cursor without moving anything.
     pub(crate) fn erase_chars(&mut self, count: u16) {
-        let n = count.max(1).min(self.cols() - self.screen.cursor.x);
         let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
-        self.screen.cursor.pending_wrap = false;
-        self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
+        let remaining = self.cols() - x;
+        let mut n = count.max(1).min(remaining);
+        // Ending on a wide character erases its spacer tail too.
+        if n != remaining && self.active_row(y).cell(x + n - 1).wide() == Wide::Wide {
+            n += 1;
+        }
+        self.split_cell_boundary(x);
+        self.split_cell_boundary(x + n);
+        self.cursor_reset_wrap();
+        self.screen.pages.active_row_mut(y).mark_dirty();
         // Only the ISO mode makes ECH respect protection.
         let protected = self.screen.protected_mode == ProtectedMode::Iso;
         self.erase_cells(y, x..x + n, protected);
@@ -162,10 +238,24 @@ impl Core {
             return;
         }
         let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
+        // Starting on a spacer tail would split its wide character.
+        if x > 0 && self.active_row(y).cell(x).wide() == Wide::SpacerTail {
+            self.clear_cells(y, x - 1..x + 1);
+        }
         let rem = self.region.right - x + 1;
+        // A wide character at the right margin has its tail outside the
+        // region, which the shift or the clear would orphan.
+        if self.active_row(y).cell(self.region.right).wide() == Wide::Wide {
+            self.clear_cells(y, self.region.right..self.region.right + 2);
+        }
         let n = count.min(rem);
         let blank = self.screen.cursor.blank_style();
         if rem > n {
+            // The last cell shifted must not be half of a wide character.
+            let end = x + (rem - n) - 1;
+            if self.active_row(y).cell(end).wide() == Wide::Wide {
+                self.clear_cells(y, end..end + 2);
+            }
             self.screen.pages.move_cells(y, x, y, x + n, rem - n);
         }
         self.screen.pages.active_row_mut(y).erase(x..x + n, &blank);
@@ -181,6 +271,9 @@ impl Core {
         let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
         let rem = self.region.right - x + 1;
         let n = count.min(rem);
+        self.split_cell_boundary(x);
+        self.split_cell_boundary(x + n);
+        self.split_cell_boundary(self.region.right + 1);
         let blank = self.screen.cursor.blank_style();
         if rem > n {
             self.screen.pages.move_cells(y, x + n, y, x, rem - n);
@@ -189,8 +282,8 @@ impl Core {
             .pages
             .active_row_mut(y)
             .erase(self.region.right + 1 - n..self.region.right + 1, &blank);
-        self.screen.cursor.pending_wrap = false;
-        self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
+        self.cursor_reset_wrap();
+        self.screen.pages.active_row_mut(y).mark_dirty();
     }
 
     /// Run `op` once per row of the region with the cursor on that row, and
@@ -267,7 +360,8 @@ impl Core {
         for y in 0..self.rows() {
             self.clear_row(y, false);
             let mut row = self.screen.pages.active_row_mut(y);
-            row.write_ascii(0, &vec![b'E'; usize::from(cols)], &pen);
+            let written = row.write_ascii(0, &vec![b'E'; usize::from(cols)], &pen);
+            debug_assert!(written, "the row was just cleared");
         }
     }
 

@@ -1,0 +1,18 @@
+CJK: 日本語のテキスト、中文字符，한국어 문장。漢字かな交じり文
+Fullwidth: ＡＢＣ１２３！？ and halfwidth ｶﾀｶﾅ
+Box: ┌──┬──┐ │ab│cd│ ├──┼──┤ └──┴──┘ ═║╔╗╚╝ ▀▄█▌▐░▒▓
+Emoji: 😀 🚀 🎉 👍 🔥 ✨ 🦀 📦 ❤ ☺ ✔ ⚡ ⌚ ☔
+Skin tones: 👋🏻 👋🏼 👋🏽 👋🏾 👋🏿 ☝🏽 ✌🏿 🧑🏽‍💻
+ZWJ families: 👨‍👩‍👧 👨‍👩‍👧‍👦 👩‍❤️‍👨 🏳️‍🌈 🏴‍☠️ 🧑‍🤝‍🧑 👁️‍🗨️
+Flags: 🇯🇵 🇺🇸 🇩🇪 🇬🇧 🇨🇭 🇮🇹 🇦 lone 🇦🇧🇨 odd
+Tag flag: 🏴󠁧󠁢󠁳󠁣󠁴󠁿 and keycaps: #️⃣ 1️⃣ *️⃣ 9⃣
+VS16: ❤️ ☺️ ✔️ ⚠️ ♻️ ↔️ ©️ ®️ ™️ 〰️ and VS15: ☔︎ ⌚︎ ❤︎ 😀︎
+Devanagari: नमस्ते क्षत्रिय क्‍ष हिन्दी द्वितीय
+Bengali and Tamil: বাংলা ক্ষ தமிழ் ஸ்ரீ
+Arabic: مرحبا بالعالم السَّلَامُ عَلَيْكُمْ لا
+Hebrew: שָׁלוֹם עוֹלָם
+Thai: สวัสดีครับ ภาษาไทย
+Combining: é à̖ ộ ñ Z͑ͫ̓ͪ̂ͫ̽͏̴̙
+Hangul jamo: 각 한 and precomposed 한글
+Zero width: a​b c‍d e⁠f ­ soft
+Mixed: café 日本 😀 €100 → ok ✓ 🇫🇷 français

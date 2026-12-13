@@ -190,9 +190,8 @@ impl Modes {
         set_bit(&mut self.values, mode, value);
     }
 
-    /// Set the value `mode` has now and after a reset. Nothing configures
-    /// default modes yet.
-    #[cfg(test)]
+    /// Set the value `mode` has now and after a reset (Ghostty's
+    /// `default_modes`, which its configuration fills in).
     pub(crate) fn set_default(&mut self, mode: Mode, value: bool) {
         set_bit(&mut self.values, mode, value);
         set_bit(&mut self.default, mode, value);

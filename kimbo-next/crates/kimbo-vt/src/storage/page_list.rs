@@ -91,6 +91,13 @@ impl PageList {
         self.pages[page].row(row)
     }
 
+    /// Row `y` over scrollback plus active, writable. Panics if
+    /// `y >= total_rows()`.
+    pub fn row_mut(&mut self, y: usize) -> RowMut<'_> {
+        let (page, row) = self.locate(y);
+        self.pages[page].row_mut(row)
+    }
+
     /// Row `y` of the active area. Panics if `y >= rows()`.
     #[inline(always)]
     pub fn active_row_mut(&mut self, y: u16) -> RowMut<'_> {

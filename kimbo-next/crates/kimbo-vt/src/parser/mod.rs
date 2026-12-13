@@ -10,7 +10,8 @@
 //!   [`Perform::print_ascii_run`] per run, C0 controls go to
 //!   [`Perform::execute`], and everything else is decoded as UTF-8 with
 //!   Ghostty's replacement rules: well-formed text in batches through
-//!   [`Perform::print_chars`], the rest one `char` at a time. 8-bit C1
+//!   [`Perform::print_chars`] (with any short stretch of printable ASCII
+//!   between two non-ASCII characters), the rest one `char` at a time. 8-bit C1
 //!   controls are not honored in ground: decoded C1 code points are dropped.
 //! * Outside ground, the compile-time transition table in [`table`] drives the
 //!   vt100.net state machine. Here C1 bytes do act as controls.
@@ -178,8 +179,9 @@ pub trait Perform {
 
     /// Print code points decoded from UTF-8, in order: the same as calling
     /// [`Perform::print`] for each. The parser hands over well-formed
-    /// non-ASCII text in batches this way; never controls, never ASCII.
-    /// The default prints each one.
+    /// non-ASCII text in batches this way, with any short stretch of
+    /// printable ASCII between two non-ASCII characters (such as a space
+    /// between words); never controls. The default prints each one.
     fn print_chars(&mut self, chars: &[char]) {
         for &c in chars {
             self.print(c);
@@ -306,17 +308,50 @@ fn scan(bytes: &[u8], stop: impl Fn(u8) -> bool) -> usize {
     }
 }
 
+/// Printable ASCII bytes between two non-ASCII characters that
+/// [`print_utf8`] keeps in its batch: enough for the spaces and punctuation
+/// inside CJK or emoji text, short enough that ASCII text keeps its own
+/// faster path.
+const ASCII_IN_UTF8_RUN: usize = 4;
+
 /// Prints the well-formed UTF-8 at the start of `bytes`, up to the next
-/// ASCII byte, in batches of code points, and returns the bytes consumed.
-/// Stops before the first ill-formed or incomplete sequence, which the
-/// incremental decoder then handles; for well-formed text the two decode
-/// alike. Decoded C1 controls are dropped, as in [`Parser::decode_utf8`].
-#[inline]
+/// ASCII byte that is not part of a short stretch of printable ASCII
+/// followed by more non-ASCII text, in batches of code points, and returns
+/// the bytes consumed. Stops before the first ill-formed or incomplete
+/// sequence, which the incremental decoder then handles; for well-formed
+/// text the two decode alike. Decoded C1 controls are dropped, as in
+/// [`Parser::decode_utf8`].
+// Kept out of `advance`: inlined, it costs the ASCII path about 5 %.
+#[inline(never)]
 fn print_utf8<P: Perform>(bytes: &[u8], sink: &mut P) -> usize {
     let mut buf = ['\0'; 64];
     let mut n = 0;
     let mut i = 0;
-    while let Some((c, len)) = decode_utf8_char(&bytes[i..]) {
+    loop {
+        let Some((c, len)) = decode_utf8_char(&bytes[i..]) else {
+            // Printable ASCII followed by another non-ASCII byte joins the
+            // batch; anything else ends it.
+            let rest = &bytes[i..];
+            let k = rest
+                .iter()
+                .take(ASCII_IN_UTF8_RUN + 1)
+                .position(|&b| !(0x20..=0x7E).contains(&b));
+            match k {
+                Some(k) if k > 0 && rest[k] >= 0x80 => {
+                    for &b in &rest[..k] {
+                        buf[n] = char::from(b);
+                        n += 1;
+                        if n == buf.len() {
+                            sink.print_chars(&buf);
+                            n = 0;
+                        }
+                    }
+                    i += k;
+                    continue;
+                }
+                _ => break,
+            }
+        };
         i += len;
         if !('\u{80}'..='\u{9f}').contains(&c) {
             buf[n] = c;
@@ -340,6 +375,44 @@ fn print_utf8<P: Perform>(bytes: &[u8], sink: &mut P) -> usize {
 /// Unicode's table of well-formed UTF-8 byte sequences.
 #[inline(always)]
 fn decode_utf8_char(bytes: &[u8]) -> Option<(char, usize)> {
+    match bytes.first_chunk::<4>() {
+        Some(&w) => decode_utf8_char4(w),
+        None => decode_utf8_char_short(bytes),
+    }
+}
+
+/// [`decode_utf8_char`] when at least four bytes are available, without
+/// a branch on the sequence length: mixed 2-, 3- and 4-byte text would
+/// mispredict one on nearly every character.
+#[inline(always)]
+fn decode_utf8_char4(w: [u8; 4]) -> Option<(char, usize)> {
+    // The continuation bytes a sequence of each length needs (10xxxxxx),
+    // and the smallest code point it may encode (no overlong forms).
+    const CONT_MASK: [u32; 5] = [0, 0, 0x00C0_0000, 0x00C0_C000, 0x00C0_C0C0];
+    const CONT_WANT: [u32; 5] = [0, 0, 0x0080_0000, 0x0080_8000, 0x0080_8080];
+    const MIN: [u32; 5] = [0, 0, 0x80, 0x800, 0x1_0000];
+    let len = w[0].leading_ones() as usize;
+    if !(2..=4).contains(&len) {
+        return None;
+    }
+    if u32::from_be_bytes(w) & CONT_MASK[len] != CONT_WANT[len] {
+        return None;
+    }
+    let cp = (((u32::from(w[0]) & (0x7F >> len)) << 18)
+        | ((u32::from(w[1]) & 0x3F) << 12)
+        | ((u32::from(w[2]) & 0x3F) << 6)
+        | (u32::from(w[3]) & 0x3F))
+        >> (6 * (4 - len));
+    if cp < MIN[len] {
+        return None;
+    }
+    // Rejects surrogates and anything above U+10FFFF.
+    Some((char::from_u32(cp)?, len))
+}
+
+/// [`decode_utf8_char`] for any length of input, one byte at a time.
+#[inline(always)]
+fn decode_utf8_char_short(bytes: &[u8]) -> Option<(char, usize)> {
     let cont = |i: usize| match bytes.get(i) {
         Some(&b) if b & 0xC0 == 0x80 => Some(u32::from(b & 0x3F)),
         _ => None,

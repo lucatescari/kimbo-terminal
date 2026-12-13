@@ -320,6 +320,7 @@ fn random_input_and_resizes_never_panic() {
         4,
         Config {
             scrollback_lines: 20,
+            ..Config::default()
         },
     );
     for i in 0..20_000 {
@@ -343,6 +344,7 @@ fn random_input_and_resizes_never_panic() {
 fn memory_bytes_follows_the_scrollback() {
     let config = Config {
         scrollback_lines: 1_000,
+        ..Config::default()
     };
     let mut t = Terminal::new(80, 24, config.clone());
     let idle = t.memory_bytes();

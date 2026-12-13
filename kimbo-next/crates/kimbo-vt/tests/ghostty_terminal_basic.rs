@@ -14,10 +14,18 @@
 //! overwrites the last column.
 
 use kimbo_vt::storage::cell::{Color, StyleFlags};
-use kimbo_vt::{Config, Damage, Terminal};
+use kimbo_vt::{Config, Damage, GraphemeWidthMethod, Terminal};
 
+/// Ghostty's library defaults: mode 2027 off (see `tests/common`).
 fn term(cols: u16, rows: u16) -> Terminal {
-    Terminal::new(cols, rows, Config::default())
+    Terminal::new(
+        cols,
+        rows,
+        Config {
+            grapheme_width_method: GraphemeWidthMethod::Legacy,
+            ..Config::default()
+        },
+    )
 }
 
 fn plain(t: &Terminal) -> String {

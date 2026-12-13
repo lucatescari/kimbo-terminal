@@ -59,93 +59,93 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: input with basic wraparound dirty
 - [x] terminal/Terminal.zig: Terminal: input that forces scroll
 - [x] terminal/Terminal.zig: Terminal: input unique style per cell
-- [later: Task 9] terminal/Terminal.zig: Terminal: input glitch text
-- [ ] terminal/Terminal.zig: Terminal: zero-width character at start
-- [ ] terminal/Terminal.zig: Terminal: zero-width character attaches to pending wrap cell
-- [ ] terminal/Terminal.zig: Terminal: caps zero-width codepoints attached to one cell
+- [x] (partial: grapheme capacity growth, kimbo-vt interns clusters, rest not ported) terminal/Terminal.zig: Terminal: input glitch text
+- [x] terminal/Terminal.zig: Terminal: zero-width character at start
+- [x] terminal/Terminal.zig: Terminal: zero-width character attaches to pending wrap cell
+- [x] (partial: page grapheme capacity, kimbo-vt interns clusters, rest not ported) terminal/Terminal.zig: Terminal: caps zero-width codepoints attached to one cell
 - [x] terminal/Terminal.zig: Terminal: print single very long line
-- [ ] terminal/Terminal.zig: Terminal: print wide char
-- [ ] terminal/Terminal.zig: Terminal: print wide char at edge creates spacer head
-- [ ] terminal/Terminal.zig: Terminal: print wide char with 1-column width
-- [ ] terminal/Terminal.zig: Terminal: print wide char in single-width terminal
-- [ ] terminal/Terminal.zig: Terminal: print over wide char at 0,0
-- [ ] terminal/Terminal.zig: Terminal: print over wide char at col 0 corrupts previous row
-- [ ] terminal/Terminal.zig: Terminal: print over wide spacer tail
-- [ ] terminal/Terminal.zig: Terminal: print over wide char with bold
-- [ ] terminal/Terminal.zig: Terminal: print over wide char with bg color
-- [ ] terminal/Terminal.zig: Terminal: print multicodepoint grapheme, disabled mode 2027
-- [ ] terminal/Terminal.zig: Terminal: enabling grapheme mode handles stored breaks
-- [ ] terminal/Terminal.zig: Terminal: graphemeWidth parity
-- [ ] terminal/Terminal.zig: Terminal: VS16 doesn't make character with 2027 disabled
-- [ ] terminal/Terminal.zig: Terminal: ignored VS16 doesn't mark dirty
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS16 non-grapheme
-- [ ] terminal/Terminal.zig: Terminal: invalid VS16 doesn't mark dirty
-- [ ] terminal/Terminal.zig: Terminal: variation selectors apply to preceding codepoint
-- [ ] terminal/Terminal.zig: Terminal: print multicodepoint grapheme, mode 2027
-- [ ] terminal/Terminal.zig: Terminal: keypad sequence VS15
-- [ ] terminal/Terminal.zig: Terminal: keypad sequence VS16
-- [ ] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone next valid base
-- [ ] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone widens a narrow base like VS16
-- [ ] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone next to non-base
-- [ ] terminal/Terminal.zig: Terminal: multicodepoint grapheme marks dirty on every codepoint
-- [ ] terminal/Terminal.zig: Terminal: VS15 to make narrow character
-- [ ] terminal/Terminal.zig: Terminal: VS15 on already narrow emoji
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS15 following emoji is wide
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS15 in emoji ZWJ sequence
-- [ ] terminal/Terminal.zig: Terminal: VS15 to make narrow character with pending wrap
-- [ ] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under cursor with wraparound disabled
-- [ ] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under restored pending cursor
-- [ ] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line
-- [ ] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line with hyperlink
-- [ ] terminal/Terminal.zig: Terminal: VS16 widening when the spacer tail grows the page
-- [ ] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to the next line
-- [ ] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps below the scroll region
-- [ ] terminal/Terminal.zig: Terminal: grapheme transfer when widening scrolls a single row
+- [x] terminal/Terminal.zig: Terminal: print wide char
+- [x] terminal/Terminal.zig: Terminal: print wide char at edge creates spacer head
+- [x] terminal/Terminal.zig: Terminal: print wide char with 1-column width
+- [x] terminal/Terminal.zig: Terminal: print wide char in single-width terminal
+- [x] terminal/Terminal.zig: Terminal: print over wide char at 0,0
+- [x] terminal/Terminal.zig: Terminal: print over wide char at col 0 corrupts previous row
+- [x] terminal/Terminal.zig: Terminal: print over wide spacer tail
+- [x] terminal/Terminal.zig: Terminal: print over wide char with bold
+- [x] terminal/Terminal.zig: Terminal: print over wide char with bg color
+- [x] terminal/Terminal.zig: Terminal: print multicodepoint grapheme, disabled mode 2027
+- [x] terminal/Terminal.zig: Terminal: enabling grapheme mode handles stored breaks
+- [x] terminal/Terminal.zig: Terminal: graphemeWidth parity
+- [x] terminal/Terminal.zig: Terminal: VS16 doesn't make character with 2027 disabled
+- [x] (partial: row stays clean, kimbo-vt marks the changed row dirty, rest not ported) terminal/Terminal.zig: Terminal: ignored VS16 doesn't mark dirty
+- [x] terminal/Terminal.zig: Terminal: print invalid VS16 non-grapheme
+- [x] terminal/Terminal.zig: Terminal: invalid VS16 doesn't mark dirty
+- [x] terminal/Terminal.zig: Terminal: variation selectors apply to preceding codepoint
+- [x] terminal/Terminal.zig: Terminal: print multicodepoint grapheme, mode 2027
+- [x] terminal/Terminal.zig: Terminal: keypad sequence VS15
+- [x] terminal/Terminal.zig: Terminal: keypad sequence VS16
+- [x] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone next valid base
+- [x] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone widens a narrow base like VS16
+- [x] terminal/Terminal.zig: Terminal: Fitzpatrick skin tone next to non-base
+- [x] terminal/Terminal.zig: Terminal: multicodepoint grapheme marks dirty on every codepoint
+- [x] terminal/Terminal.zig: Terminal: VS15 to make narrow character
+- [x] terminal/Terminal.zig: Terminal: VS15 on already narrow emoji
+- [x] terminal/Terminal.zig: Terminal: print invalid VS15 following emoji is wide
+- [x] terminal/Terminal.zig: Terminal: print invalid VS15 in emoji ZWJ sequence
+- [x] terminal/Terminal.zig: Terminal: VS15 to make narrow character with pending wrap
+- [x] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under cursor with wraparound disabled
+- [x] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under restored pending cursor
+- [x] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line
+- [later: Task 11] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line with hyperlink
+- [later: Task 11] terminal/Terminal.zig: Terminal: VS16 widening when the spacer tail grows the page
+- [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to the next line
+- [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps below the scroll region
+- [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening scrolls a single row
 - [ ] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to a page without grapheme capacity
-- [ ] terminal/Terminal.zig: Terminal: VS16 to make wide character with pending wrap
-- [ ] terminal/Terminal.zig: Terminal: VS16 to make wide character with mode 2027
-- [ ] terminal/Terminal.zig: Terminal: VS16 repeated with mode 2027
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS16 grapheme
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS16 with second char
-- [ ] terminal/Terminal.zig: Terminal: print grapheme ò (o with nonspacing mark) should be narrow
-- [ ] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide
-- [ ] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide on next line
-- [ ] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide on next page
-- [ ] terminal/Terminal.zig: Terminal: print invalid VS16 with second char (combining)
-- [ ] terminal/Terminal.zig: Terminal: overwrite grapheme should clear grapheme data
-- [ ] terminal/Terminal.zig: Terminal: overwrite multicodepoint grapheme clears grapheme data
-- [ ] terminal/Terminal.zig: Terminal: overwrite multicodepoint grapheme tail clears grapheme data
-- [ ] terminal/Terminal.zig: Terminal: print breaks valid grapheme cluster with Prepend + ASCII for speed
+- [x] terminal/Terminal.zig: Terminal: VS16 to make wide character with pending wrap
+- [x] terminal/Terminal.zig: Terminal: VS16 to make wide character with mode 2027
+- [x] terminal/Terminal.zig: Terminal: VS16 repeated with mode 2027
+- [x] terminal/Terminal.zig: Terminal: print invalid VS16 grapheme
+- [x] terminal/Terminal.zig: Terminal: print invalid VS16 with second char
+- [x] terminal/Terminal.zig: Terminal: print grapheme ò (o with nonspacing mark) should be narrow
+- [x] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide
+- [x] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide on next line
+- [x] terminal/Terminal.zig: Terminal: print Devanagari grapheme should be wide on next page
+- [x] terminal/Terminal.zig: Terminal: print invalid VS16 with second char (combining)
+- [x] terminal/Terminal.zig: Terminal: overwrite grapheme should clear grapheme data
+- [x] terminal/Terminal.zig: Terminal: overwrite multicodepoint grapheme clears grapheme data
+- [x] terminal/Terminal.zig: Terminal: overwrite multicodepoint grapheme tail clears grapheme data
+- [x] terminal/Terminal.zig: Terminal: print breaks valid grapheme cluster with Prepend + ASCII for speed
 - [ ] terminal/Terminal.zig: Terminal: print writes to bottom if scrolled
 - [x] terminal/Terminal.zig: Terminal: print charset
 - [x] terminal/Terminal.zig: Terminal: print charset outside of ASCII
 - [x] (partial: cursor column and wide flag, rest in Task 9) terminal/Terminal.zig: Terminal: print wide codepoint in a charset prints it unmapped
-- [later: Task 9] terminal/Terminal.zig: Terminal: print single shift is used up by a combining character
-- [ ] terminal/Terminal.zig: Terminal: VS16 moving a character to the next line keeps it unmapped
+- [x] terminal/Terminal.zig: Terminal: print single shift is used up by a combining character
+- [x] terminal/Terminal.zig: Terminal: VS16 moving a character to the next line keeps it unmapped
 - [x] terminal/Terminal.zig: Terminal: print invoke charset
 - [x] (partial: Ghostty single-shifts G1 which no byte sequence can express; G2 via SS2 used instead, rest in Task 17) terminal/Terminal.zig: Terminal: print invoke charset single
-- [ ] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
+- [later: stage 3] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
 - [x] terminal/Terminal.zig: Terminal: soft wrap
 - [ ] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
-- [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and one space
-- [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and no space
-- [ ] terminal/Terminal.zig: Terminal: disabled wraparound with wide grapheme and half space
+- [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and one space
+- [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and no space
+- [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide grapheme and half space
 - [x] terminal/Terminal.zig: Terminal: print with wraparound disabled clears pending wrap after CBT
 - [x] terminal/Terminal.zig: Terminal: print right margin wrap
 - [x] terminal/Terminal.zig: Terminal: print right margin wrap dirty tracking
 - [x] terminal/Terminal.zig: Terminal: print right margin outside
 - [x] terminal/Terminal.zig: Terminal: print right margin outside wrap
-- [ ] terminal/Terminal.zig: Terminal: print wide after pending wrap from outside right margin
+- [x] terminal/Terminal.zig: Terminal: print wide after pending wrap from outside right margin
 - [x] terminal/Terminal.zig: Terminal: print narrow after pending wrap from outside right margin
-- [ ] terminal/Terminal.zig: Terminal: print wide wrapping from outside right margin lands on margin
-- [ ] terminal/Terminal.zig: Terminal: print grapheme widened at outside right margin wraps onto margin
-- [ ] terminal/Terminal.zig: Terminal: print wide char at right margin does not create spacer head
+- [x] terminal/Terminal.zig: Terminal: print wide wrapping from outside right margin lands on margin
+- [x] terminal/Terminal.zig: Terminal: print grapheme widened at outside right margin wraps onto margin
+- [x] terminal/Terminal.zig: Terminal: print wide char at right margin does not create spacer head
 - [ ] terminal/Terminal.zig: Terminal: print with hyperlink
 - [ ] terminal/Terminal.zig: Terminal: print over cell with same hyperlink
 - [ ] terminal/Terminal.zig: Terminal: print and end hyperlink
 - [ ] terminal/Terminal.zig: Terminal: print and change hyperlink
 - [ ] terminal/Terminal.zig: Terminal: overwrite hyperlink
-- [ ] terminal/Terminal.zig: Terminal: print wide char at right edge with hyperlink
+- [later: Task 11] terminal/Terminal.zig: Terminal: print wide char at right edge with hyperlink
 - [ ] terminal/Terminal.zig: Terminal: scrollClear across pages keeps cursor hyperlink refs page-local
 - [x] terminal/Terminal.zig: Terminal: linefeed and carriage return
 - [x] terminal/Terminal.zig: Terminal: linefeed unsets pending wrap
@@ -190,7 +190,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines more than remaining
 - [x] terminal/Terminal.zig: Terminal: insertLines resets pending wrap
 - [x] terminal/Terminal.zig: Terminal: insertLines resets wrap
-- [ ] terminal/Terminal.zig: Terminal: insertLines multi-codepoint graphemes
+- [x] terminal/Terminal.zig: Terminal: insertLines multi-codepoint graphemes
 - [x] terminal/Terminal.zig: Terminal: insertLines left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: scrollUp simple
 - [ ] terminal/Terminal.zig: Terminal: scrollUp moves hyperlink
@@ -215,7 +215,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseChars simple operation
 - [x] terminal/Terminal.zig: Terminal: eraseChars minimum one
 - [x] terminal/Terminal.zig: Terminal: eraseChars beyond screen edge
-- [ ] terminal/Terminal.zig: Terminal: eraseChars wide character
+- [x] terminal/Terminal.zig: Terminal: eraseChars wide character
 - [x] terminal/Terminal.zig: Terminal: eraseChars resets pending wrap
 - [x] terminal/Terminal.zig: Terminal: eraseChars resets wrap
 - [x] terminal/Terminal.zig: Terminal: eraseChars preserves background sgr
@@ -223,10 +223,10 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseChars protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseChars protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseChars protected attributes ignored with dec set
-- [ ] terminal/Terminal.zig: Terminal: eraseChars wide char boundary conditions
-- [ ] terminal/Terminal.zig: Terminal: eraseChars wide char splits proper cell boundaries
-- [ ] terminal/Terminal.zig: Terminal: eraseChars wide char wrap boundary conditions
-- [ ] terminal/Terminal.zig: Terminal: eraseChars clearing wrapped wide char marks spacer head row dirty
+- [x] terminal/Terminal.zig: Terminal: eraseChars wide char boundary conditions
+- [x] terminal/Terminal.zig: Terminal: eraseChars wide char splits proper cell boundaries
+- [x] terminal/Terminal.zig: Terminal: eraseChars wide char wrap boundary conditions
+- [x] terminal/Terminal.zig: Terminal: eraseChars clearing wrapped wide char marks spacer head row dirty
 - [x] terminal/Terminal.zig: Terminal: reverseIndex
 - [x] terminal/Terminal.zig: Terminal: reverseIndex from the top
 - [x] terminal/Terminal.zig: Terminal: reverseIndex top of scrolling region
@@ -300,12 +300,12 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: deleteLines left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: deleteLines left/right scroll region from top
 - [x] terminal/Terminal.zig: Terminal: deleteLines left/right scroll region high count
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left scroll margin
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head right scroll margin
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left and right scroll margin
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left (< 2) and right scroll margin
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide characters split by left/right scroll region boundaries
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left scroll margin
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head right scroll margin
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left and right scroll margin
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide character spacer head left (< 2) and right scroll margin
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide characters split by left/right scroll region boundaries
 - [x] terminal/Terminal.zig: Terminal: deleteLines zero
 - [x] terminal/Terminal.zig: Terminal: default style is empty
 - [x] terminal/Terminal.zig: Terminal: bold style
@@ -315,7 +315,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: DECALN
 - [x] terminal/Terminal.zig: Terminal: decaln reset margins
 - [x] terminal/Terminal.zig: Terminal: decaln preserves color
-- [ ] terminal/Terminal.zig: Terminal: DECALN resets graphemes with protected mode
+- [x] terminal/Terminal.zig: Terminal: DECALN resets graphemes with protected mode
 - [x] terminal/Terminal.zig: Terminal: insertBlanks zero
 - [x] terminal/Terminal.zig: Terminal: insertBlanks
 - [x] terminal/Terminal.zig: Terminal: insertBlanks pushes off end
@@ -323,23 +323,23 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertBlanks no scroll region, fits
 - [x] terminal/Terminal.zig: Terminal: insertBlanks preserves background sgr
 - [x] terminal/Terminal.zig: Terminal: insertBlanks shift off screen
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks split multi-cell character
+- [x] terminal/Terminal.zig: Terminal: insertBlanks split multi-cell character
 - [x] terminal/Terminal.zig: Terminal: insertBlanks inside left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: insertBlanks outside left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: insertBlanks left/right scroll region large count
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks deleting graphemes
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks shift graphemes
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks split multi-cell character from tail
+- [x] terminal/Terminal.zig: Terminal: insertBlanks deleting graphemes
+- [x] terminal/Terminal.zig: Terminal: insertBlanks shift graphemes
+- [x] terminal/Terminal.zig: Terminal: insertBlanks split multi-cell character from tail
 - [ ] terminal/Terminal.zig: Terminal: insertBlanks shifts hyperlinks
 - [ ] terminal/Terminal.zig: Terminal: insertBlanks pushes hyperlink off end completely
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks wide char straddling right margin
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks wide char spacer_tail orphaned beyond right margin
+- [x] terminal/Terminal.zig: Terminal: insertBlanks wide char straddling right margin
+- [x] terminal/Terminal.zig: Terminal: insertBlanks wide char spacer_tail orphaned beyond right margin
 - [x] terminal/Terminal.zig: Terminal: insert mode with space
 - [x] terminal/Terminal.zig: Terminal: insert mode doesn't wrap pushed characters
 - [x] terminal/Terminal.zig: Terminal: insert mode does nothing at the end of the line
-- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode with wide characters
-- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode with wide characters at end
-- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode pushing off wide character
+- [x] terminal/Terminal.zig: Terminal: insert mode with wide characters
+- [x] terminal/Terminal.zig: Terminal: insert mode with wide characters at end
+- [x] terminal/Terminal.zig: Terminal: insert mode pushing off wide character
 - [x] terminal/Terminal.zig: Terminal: deleteChars
 - [x] terminal/Terminal.zig: Terminal: deleteChars zero count
 - [x] terminal/Terminal.zig: Terminal: deleteChars more than half
@@ -351,14 +351,14 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: deleteChars preserves background sgr
 - [x] terminal/Terminal.zig: Terminal: deleteChars outside scroll region
 - [x] terminal/Terminal.zig: Terminal: deleteChars inside scroll region
-- [ ] terminal/Terminal.zig: Terminal: deleteChars split wide character from spacer tail
-- [ ] terminal/Terminal.zig: Terminal: deleteChars split wide character from wide
-- [ ] terminal/Terminal.zig: Terminal: deleteChars split wide character from end
-- [ ] terminal/Terminal.zig: Terminal: deleteChars with a spacer head at the end
-- [ ] terminal/Terminal.zig: Terminal: deleteChars split wide character tail
-- [ ] terminal/Terminal.zig: Terminal: deleteChars wide char boundary conditions
-- [ ] terminal/Terminal.zig: Terminal: deleteChars wide char wrap boundary conditions
-- [ ] terminal/Terminal.zig: Terminal: deleteChars wide char across right margin
+- [x] terminal/Terminal.zig: Terminal: deleteChars split wide character from spacer tail
+- [x] terminal/Terminal.zig: Terminal: deleteChars split wide character from wide
+- [x] terminal/Terminal.zig: Terminal: deleteChars split wide character from end
+- [x] terminal/Terminal.zig: Terminal: deleteChars with a spacer head at the end
+- [x] terminal/Terminal.zig: Terminal: deleteChars split wide character tail
+- [x] terminal/Terminal.zig: Terminal: deleteChars wide char boundary conditions
+- [x] terminal/Terminal.zig: Terminal: deleteChars wide char wrap boundary conditions
+- [x] terminal/Terminal.zig: Terminal: deleteChars wide char across right margin
 - [x] terminal/Terminal.zig: Terminal: insertColumns
 - [x] terminal/Terminal.zig: Terminal: insertColumns with margins
 - [x] terminal/Terminal.zig: Terminal: insertColumns outside scrolling region
@@ -382,7 +382,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseLine resets pending wrap
 - [x] terminal/Terminal.zig: Terminal: eraseLine resets wrap
 - [x] terminal/Terminal.zig: Terminal: eraseLine right preserves background sgr
-- [later: Task 9] terminal/Terminal.zig: Terminal: eraseLine right wide character
+- [x] terminal/Terminal.zig: Terminal: eraseLine right wide character
 - [x] terminal/Terminal.zig: Terminal: eraseLine right protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseLine right protected attributes ignored with dec set
@@ -390,7 +390,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseLine simple erase left
 - [x] terminal/Terminal.zig: Terminal: eraseLine left resets wrap
 - [x] terminal/Terminal.zig: Terminal: eraseLine left preserves background sgr
-- [later: Task 9] terminal/Terminal.zig: Terminal: eraseLine left wide character
+- [x] terminal/Terminal.zig: Terminal: eraseLine left wide character
 - [x] terminal/Terminal.zig: Terminal: eraseLine left protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseLine left protected attributes ignored with dec set
@@ -408,7 +408,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: printRepeat wrap
 - [x] terminal/Terminal.zig: Terminal: printRepeat no previous character
 - [x] terminal/Terminal.zig: Terminal: printSlice simple ascii
-- [later: Task 9] terminal/Terminal.zig: Terminal: printSliceAscii matches printSlice
+- [x] terminal/Terminal.zig: Terminal: printSliceAscii matches printSlice
 - [x] (partial: printSliceFast return value and page integrity check, no counterpart) terminal/Terminal.zig: Terminal: printSlice charset batched fill
 - [x] terminal/Terminal.zig: Terminal: printSlice charset matches scalar printing
 - [x] terminal/Terminal.zig: Terminal: printSlice charset single shift and repeat
@@ -419,16 +419,16 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink map full mid-run
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink onto a new page mid-slice
 - [ ] terminal/Terminal.zig: Terminal: printSlice over linked cells matches print
-- [ ] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print
-- [ ] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print, CJK with spaces
-- [ ] terminal/Terminal.zig: Terminal: printSlice wide, space, wide at the right edge
-- [ ] terminal/Terminal.zig: Terminal: printSlice styled mixed width onto a new page mid-slice
-- [ ] terminal/Terminal.zig: Terminal: printSlice width transition at a pending wrap
-- [ ] terminal/Terminal.zig: Terminal: printSlice width transition without a grapheme break
-- [ ] terminal/Terminal.zig: Terminal: printSlice grapheme cluster inside a run
-- [ ] terminal/Terminal.zig: Terminal: printSlice run ending on a kitty placeholder
+- [x] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print
+- [x] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print, CJK with spaces
+- [x] terminal/Terminal.zig: Terminal: printSlice wide, space, wide at the right edge
+- [x] (partial: new page object identity, pages are fixed rows, rest not ported) terminal/Terminal.zig: Terminal: printSlice styled mixed width onto a new page mid-slice
+- [x] terminal/Terminal.zig: Terminal: printSlice width transition at a pending wrap
+- [x] terminal/Terminal.zig: Terminal: printSlice width transition without a grapheme break
+- [x] terminal/Terminal.zig: Terminal: printSlice grapheme cluster inside a run
+- [later: stage 3] terminal/Terminal.zig: Terminal: printSlice run ending on a kitty placeholder
 - [later: Task 11] terminal/Terminal.zig: Terminal: printAttributes
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete then wide char at right edge
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete then wide char at right edge
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete twice leaves blank rows undirtied
 - [ ] terminal/Terminal.zig: Terminal: blank bit with colored blank cells
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay below skips blank rows
@@ -439,14 +439,14 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: protected erases on a blank row keep it blank
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay simple erase below
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay erase below preserves SGR bg
-- [later: Task 9] terminal/Terminal.zig: Terminal: eraseDisplay below split multi-cell
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay below split multi-cell
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes ignored with dec set
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay below protected attributes respected with force
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay simple erase above
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay erase above preserves SGR bg
-- [later: Task 9] terminal/Terminal.zig: Terminal: eraseDisplay above split multi-cell
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay above split multi-cell
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes respected with iso
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay above protected attributes ignored with dec set
@@ -497,8 +497,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
 - [later: Task 12] terminal/Terminal.zig: Terminal: softReset status display and checksum
 - [x] terminal/Terminal.zig: Terminal: softReset palette
-- [ ] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
-- [ ] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
+- [later: Task 10] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
+- [later: Task 10] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
 - [ ] terminal/Terminal.zig: Terminal: resize with left and right margin set
 - [ ] terminal/Terminal.zig: Terminal: resize without scrollback pull
 - [ ] terminal/Terminal.zig: Terminal: resize prompt redraw clears prompts that reflow splits or joins
@@ -510,7 +510,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: resize with high unique style per cell with wrapping
 - [ ] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor
 - [ ] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor pending wrap
-- [ ] terminal/Terminal.zig: Terminal: saved cursor survives repeated widening
+- [later: Task 10] terminal/Terminal.zig: Terminal: saved cursor survives repeated widening
 - [ ] terminal/Terminal.zig: Terminal: resize pending wrap live and saved cursors
 - [x] terminal/Terminal.zig: Terminal: DECCOLM without DEC mode 40
 - [x] terminal/Terminal.zig: Terminal: DECCOLM unset
@@ -522,7 +522,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: mode 1047 alt screen plain
 - [x] (partial: style table and reference counts, no counterpart) terminal/Terminal.zig: Terminal: mode 1047 copies cursor both directions
 - [x] terminal/Terminal.zig: Terminal: mode 1049 alt screen plain
-- [ ] terminal/Terminal.zig: Terminal: deleteLines wide char at right margin with full clear
+- [x] terminal/Terminal.zig: Terminal: deleteLines wide char at right margin with full clear
 - [ ] terminal/Terminal.zig: Terminal: glyph APC stores session glossary entries
 - [x] terminal/Terminal.zig: Terminal: scroll region linefeed recycled row has default metadata
 - [x] terminal/Terminal.zig: Terminal: alt screen scroll up recycled row has default metadata
@@ -680,14 +680,14 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: resize more rows, less cols with reflow with scrollback
 - [ ] terminal/Screen.zig: Screen: resize more rows, less cols pulls scrollback like separate resizes
 - [ ] terminal/Screen.zig: Screen: resize more rows then shrink again
-- [ ] terminal/Screen.zig: Screen: resize less cols to eliminate wide char
-- [ ] terminal/Screen.zig: Screen: resize less cols to wrap wide char
-- [ ] terminal/Screen.zig: Screen: resize less cols to eliminate wide char with row space
+- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to eliminate wide char
+- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to wrap wide char
+- [later: Task 10] terminal/Screen.zig: Screen: resize less cols to eliminate wide char with row space
 - [ ] terminal/Screen.zig: Screen: resize less cols reflows cursor after wrapped text
 - [ ] terminal/Screen.zig: Screen: resize less cols reflows cursor after empty cells
-- [ ] terminal/Screen.zig: Screen: resize more cols with wide spacer head
-- [ ] terminal/Screen.zig: Screen: resize more cols with wide spacer head multiple lines
-- [ ] terminal/Screen.zig: Screen: resize more cols requiring a wide spacer head
+- [later: Task 10] terminal/Screen.zig: Screen: resize more cols with wide spacer head
+- [later: Task 10] terminal/Screen.zig: Screen: resize more cols with wide spacer head multiple lines
+- [later: Task 10] terminal/Screen.zig: Screen: resize more cols requiring a wide spacer head
 - [ ] terminal/Screen.zig: Screen: resize more cols with cursor at prompt
 - [ ] terminal/Screen.zig: Screen: resize more cols with cursor not at prompt
 - [ ] terminal/Screen.zig: Screen: resize with prompt_redraw last clears only one line
@@ -715,7 +715,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: selectWord
 - [ ] terminal/Screen.zig: Screen: selectWord at hard line breaks
 - [ ] terminal/Screen.zig: Screen: selectWord across soft-wrap at right edge
-- [ ] terminal/Screen.zig: Screen: selectWord wide characters
+- [later: stage 2] terminal/Screen.zig: Screen: selectWord wide characters
 - [ ] terminal/Screen.zig: Screen: selectWord across soft-wrap
 - [ ] terminal/Screen.zig: Screen: selectWord whitespace across soft-wrap
 - [ ] terminal/Screen.zig: Screen: selectWord with character boundary
@@ -726,10 +726,10 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: selectionString trim space
 - [ ] terminal/Screen.zig: Screen: selectionString trim empty line
 - [ ] terminal/Screen.zig: Screen: selectionString soft wrap
-- [ ] terminal/Screen.zig: Screen: selectionString wide char
-- [ ] terminal/Screen.zig: Screen: selectionString wide char with header
+- [later: stage 2] terminal/Screen.zig: Screen: selectionString wide char
+- [later: stage 2] terminal/Screen.zig: Screen: selectionString wide char with header
 - [ ] terminal/Screen.zig: Screen: selectionString empty with soft wrap
-- [ ] terminal/Screen.zig: Screen: selectionString with zero width joiner
+- [later: stage 2] terminal/Screen.zig: Screen: selectionString with zero width joiner
 - [ ] terminal/Screen.zig: Screen: selectionString, rectangle, basic
 - [ ] terminal/Screen.zig: Screen: selectionString, rectangle, w/EOL
 - [ ] terminal/Screen.zig: Screen: selectionString, rectangle, more complex w/breaks
@@ -1109,11 +1109,11 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/page.zig: Page usage
 - [x] terminal/page.zig: Page init
 - [x] terminal/page.zig: Page read and write cells
-- [later: Task 9] terminal/page.zig: Page appendGrapheme small
-- [later: Task 9] terminal/page.zig: Page appendGrapheme larger than chunk
-- [later: Task 9] terminal/page.zig: Page appendGrapheme caps codepoints per cell
-- [later: Task 9] terminal/page.zig: Page setGraphemes caps codepoints per cell
-- [later: Task 9] terminal/page.zig: Page clearGrapheme not all cells
+- [x] terminal/page.zig: Page appendGrapheme small
+- [x] terminal/page.zig: Page appendGrapheme larger than chunk
+- [x] terminal/page.zig: Page appendGrapheme caps codepoints per cell
+- [x] terminal/page.zig: Page setGraphemes caps codepoints per cell
+- [x] terminal/page.zig: Page clearGrapheme not all cells
 - [later: stage 3] terminal/page.zig: Page clearCells full row clears kitty placeholder flag
 - [later: stage 2] terminal/page.zig: Page clone
 - [later: stage 2] terminal/page.zig: Page clone graphemes

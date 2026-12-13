@@ -19,8 +19,6 @@ use kimbo_vt::{Config, GridDump, Terminal};
 use serde::Deserialize;
 
 /// kimbo-vt's dump after feeding `bytes` to a fresh terminal.
-// The struct update keeps this working when `Config` gains fields.
-#[allow(clippy::needless_update)]
 pub fn kimbo_dump(cols: u16, rows: u16, scrollback: usize, bytes: &[u8]) -> GridDump {
     let mut t = Terminal::new(
         cols,

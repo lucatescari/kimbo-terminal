@@ -17,6 +17,7 @@
 //! path on the alternate screen, as in Ghostty (`index` and `scrollUp`
 //! disagree: a one-row region, or the whole screen).
 
+use crate::storage::cell::Wide;
 use crate::terminal::{Core, Mode};
 
 /// The scrolling region: inclusive row and column bounds.
@@ -292,6 +293,9 @@ impl Core {
             }
             self.clear_wrap(r.bottom);
         } else {
+            for y in start..=r.bottom {
+                self.row_will_be_shifted(y);
+            }
             let width = r.right - r.left + 1;
             for y in (start + n..=r.bottom).rev() {
                 self.screen
@@ -336,6 +340,9 @@ impl Core {
                 self.clear_wrap(r.bottom - n);
             }
         } else {
+            for y in start..=r.bottom {
+                self.row_will_be_shifted(y);
+            }
             let width = r.right - r.left + 1;
             for y in start..r.bottom + 1 - n {
                 self.screen
@@ -353,11 +360,41 @@ impl Core {
         self.screen.cursor.pending_wrap = false;
     }
 
-    /// Row `y` no longer continues onto the row below it.
+    /// Row `y` no longer continues onto the row below it, so a spacer head
+    /// at its end becomes a plain cell (Ghostty's `rowClearWrap`).
     fn clear_wrap(&mut self, y: u16) {
+        let last = self.cols() - 1;
         let mut row = self.screen.pages.active_row_mut(y);
         if row.as_ref().soft_wrapped() {
             row.set_soft_wrapped(false);
+            if row.as_ref().cell(last).wide() == Wide::SpacerHead {
+                row.set_wide(last, Wide::Narrow);
+            }
+        }
+    }
+
+    /// Ghostty's `rowWillBeShifted`, for a line insert or delete inside left
+    /// and right margins: the region's part of row `y` is about to move, so
+    /// a wide character across either margin loses its text and becomes
+    /// two plain cells (keeping their style), and a spacer head whose wide
+    /// character may move away becomes a plain cell.
+    fn row_will_be_shifted(&mut self, y: u16) {
+        let cols = self.cols();
+        let (left, right) = (self.region.left, self.region.right);
+        let mut row = self.screen.pages.active_row_mut(y);
+        if (right == cols - 1 || left < 2) && row.as_ref().cell(cols - 1).wide() == Wide::SpacerHead
+        {
+            row.set_wide(cols - 1, Wide::Narrow);
+        }
+        if left > 0 && row.as_ref().cell(left).wide() == Wide::SpacerTail {
+            row.set_cluster(left - 1, &[]);
+            row.set_wide(left - 1, Wide::Narrow);
+            row.set_wide(left, Wide::Narrow);
+        }
+        if right < cols - 1 && row.as_ref().cell(right).wide() == Wide::Wide {
+            row.set_cluster(right, &[]);
+            row.set_wide(right, Wide::Narrow);
+            row.set_wide(right + 1, Wide::Narrow);
         }
     }
 }

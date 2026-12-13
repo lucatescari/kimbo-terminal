@@ -46,24 +46,27 @@ fn assert_run_matches_chars(cols: u16, rows: u16, setup: &[u8], text: &[u8]) {
     chars.feed(setup);
     run.core.print_ascii(text);
     for &b in text {
-        chars.core.print(char::from(b));
+        chars.core.print_slow(char::from(b));
     }
     assert_eq!(run.cursor(), chars.cursor());
     assert_eq!(
         run.core.screen.cursor.pending_wrap,
         chars.core.screen.cursor.pending_wrap
     );
-    let (a, b) = (run.dump(), chars.dump());
-    assert!(a == b, "{}", a.diff(&b).join("\n"));
+    super::unicode_tests::assert_same_state(&run, &chars);
 }
 
-// Ghostty: Terminal.zig "Terminal: printSliceAscii matches printSlice",
-// setups 0 (blank rows) and 2 (pending wrap at the right margin). Setup 1
-// prints a wide character and is ported with Unicode widths.
+// Ghostty: Terminal.zig "Terminal: printSliceAscii matches printSlice".
 #[test]
 fn print_ascii_run_matches_per_character_print() {
     let text: Vec<u8> = (0..37).map(|i| 0x20 + (i * 7 % 0x5F) as u8).collect();
     assert_run_matches_chars(10, 4, b"", &text);
+    assert_run_matches_chars(
+        10,
+        4,
+        "\x1b[1mabc\u{4E00}defgh\x1b[0m\x1b[1;2H".as_bytes(),
+        &text,
+    );
     assert_run_matches_chars(10, 4, b"0123456789", &text);
     // Styled pen, a run that ends exactly at the margin, and one column.
     assert_run_matches_chars(10, 4, b"\x1b[1;48;5;3m\x1b[2;5H", b"abcdef");
@@ -80,15 +83,14 @@ fn assert_char_run_matches_chars(cols: u16, rows: u16, setup: &[u8], text: &str)
     each.feed(setup);
     run.core.print_chars(&chars);
     for &c in &chars {
-        each.core.print(c);
+        each.core.print_slow(c);
     }
     assert_eq!(run.cursor(), each.cursor());
     assert_eq!(
         run.core.screen.cursor.pending_wrap,
         each.core.screen.cursor.pending_wrap
     );
-    let (a, b) = (run.dump(), each.dump());
-    assert!(a == b, "{}", a.diff(&b).join("\n"));
+    super::unicode_tests::assert_same_state(&run, &each);
 }
 
 #[test]

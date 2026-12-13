@@ -7,7 +7,7 @@
 
 use super::charsets::{Charset, CharsetState, Slot};
 use super::*;
-use crate::storage::cell::StyleFlags;
+use crate::storage::cell::{Style, StyleFlags};
 use crate::storage::row::PromptKind;
 
 fn term(cols: u16, rows: u16) -> Terminal {

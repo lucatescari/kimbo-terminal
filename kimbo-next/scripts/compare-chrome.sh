@@ -147,8 +147,14 @@ capture() { # name pid -> $work/name.png (full window, no shadow), or exit with 
 
 inputs=()
 
+# pgrep cannot see the installed Kimbo (a hardened, signed app bundle) on
+# recent macOS, so look the process up by executable name through ps.
+pid_of() {
+  ps -axo pid=,comm= | awk -v n="$1" '{ c = $2; sub(/.*\//, "", c); if (c == n) { print $1; exit } }'
+}
+
 # Live Kimbo: only if it is already running. Never started or quit here.
-tauri_pid="$(pgrep -x kimbo-app | head -n 1 || true)"
+tauri_pid="$(pid_of kimbo-app)"
 if [ -n "$tauri_pid" ]; then
   capture tauri "$tauri_pid"
   inputs+=("$work/tauri.png")
@@ -158,7 +164,7 @@ else
 fi
 
 # kimbo-next: reuse a running one, else build and start our own.
-next_existing="$(pgrep -x kimbo-next | head -n 1 || true)"
+next_existing="$(pid_of kimbo-next)"
 if [ -n "$next_existing" ]; then
   next_pid="$next_existing"
 else

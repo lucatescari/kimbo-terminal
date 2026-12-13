@@ -122,6 +122,26 @@ impl Cell {
         Cell(template.0 | u64::from(c))
     }
 
+    /// A character cell template for [`Self::narrow_from_template`] with
+    /// the width role `wide` (the name says what it is mostly used for).
+    #[inline(always)]
+    pub(crate) fn char_template(style: StyleId, wide: Wide) -> Cell {
+        Cell::pack(0, style.0, KIND_CHAR | wide_bits(wide))
+    }
+
+    /// The raw 64 bits, so a check over many cells can OR them together
+    /// and test the union once with [`Self::from_bits`].
+    #[inline(always)]
+    pub(crate) fn bits(&self) -> u64 {
+        self.0
+    }
+
+    /// A cell from raw bits made by [`Self::bits`].
+    #[inline(always)]
+    pub(crate) fn from_bits(bits: u64) -> Cell {
+        Cell(bits)
+    }
+
     /// The template [`Self::narrow_from_template`] fills in.
     #[inline]
     pub(crate) fn narrow_template(style: StyleId) -> Cell {
@@ -132,11 +152,53 @@ impl Cell {
         Cell::pack(u32::from(id.0), style.0, KIND_GRAPHEME | wide_bits(wide))
     }
 
-    /// An empty cell with a width, such as a spacer head. For tests until
-    /// wide characters are written (Task 9).
-    #[cfg(test)]
+    /// An empty cell with a width role, such as a spacer tail or head.
     pub(crate) fn blank_wide(style: StyleId, wide: Wide) -> Cell {
         Cell::pack(0, style.0, KIND_EMPTY | wide_bits(wide))
+    }
+
+    /// This cell with `style` and the protected flag added. The cell must
+    /// have the default style and no protection yet, as the print path's
+    /// unstyled cells do.
+    #[inline(always)]
+    pub(crate) fn styled(self, style: StyleId, protected: bool) -> Cell {
+        let protected = if protected { PROTECTED } else { 0 };
+        Cell(self.0 | Cell::pack(0, style.0, protected).0)
+    }
+
+    /// The wide bits of the cell's flags, in place: non-zero exactly when
+    /// the cell is not [`Wide::Narrow`]. Plain bits, so a check over many
+    /// cells can OR them together.
+    #[inline(always)]
+    pub(crate) fn wide_bits(&self) -> u64 {
+        self.0 & (u64::from(WIDE_MASK) << FLAGS_SHIFT)
+    }
+
+    pub(crate) fn set_wide(&mut self, wide: Wide) {
+        let mask = u64::from(WIDE_MASK) << FLAGS_SHIFT;
+        self.0 = (self.0 & !mask) | u64::from(wide_bits(wide)) << FLAGS_SHIFT;
+    }
+
+    /// This cell with its content replaced by a plain character, keeping
+    /// style, width and flags.
+    pub(crate) fn with_char_content(self, c: char) -> Cell {
+        self.with_content(c as u32, KIND_CHAR)
+    }
+
+    /// This cell with its content replaced by a grapheme, keeping style,
+    /// width and flags.
+    pub(crate) fn with_grapheme_content(self, id: GraphemeId) -> Cell {
+        self.with_content(u32::from(id.0), KIND_GRAPHEME)
+    }
+
+    /// This cell with no content, keeping style, width and flags.
+    pub(crate) fn without_content(self) -> Cell {
+        self.with_content(0, KIND_EMPTY)
+    }
+
+    fn with_content(self, word: u32, kind: u16) -> Cell {
+        let keep = !(u64::from(u32::MAX) | u64::from(KIND_MASK) << FLAGS_SHIFT);
+        Cell((self.0 & keep) | u64::from(word) | u64::from(kind) << FLAGS_SHIFT)
     }
 
     /// An empty cell carrying a style (erase keeps the background colour).
