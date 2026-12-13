@@ -1,0 +1,214 @@
+//! The main window: options, the `KimboWindow` root view and its handlers
+//! for the window-control actions.
+
+use gpui::prelude::*;
+use gpui::{
+    div, px, size, App, Bounds, Entity, FocusHandle, Hsla, Result, Rgba, Subscription, Task,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+};
+use kimbo_config::{JsonResolvedTheme, JsonTheme};
+
+use crate::chrome::TitleBar;
+use crate::controls::{perform, WindowControl};
+use crate::{CloseWindow, CycleTheme, MinimizeWindow, ToggleFullscreen, ZoomWindow};
+
+/// Title the window reports to the OS (Mission Control, Window menu).
+const WINDOW_TITLE: &str = "Kimbo";
+/// Theme for the spike.
+const DEFAULT_THEME: &str = "kimbo-dark";
+
+fn builtin_theme(name: &str) -> JsonResolvedTheme {
+    JsonTheme::builtin(name)
+        .unwrap_or_else(|| panic!("built-in theme {name} is missing"))
+        .resolve()
+}
+
+/// Root view of every Kimbo window.
+pub struct KimboWindow {
+    title_bar: Entity<TitleBar>,
+    focused: bool,
+    theme: JsonResolvedTheme,
+    opacity: f32,
+    /// Theme type (dark or not) vibrancy was last applied with, so a theme
+    /// change that flips it re-applies the window appearance.
+    vibrancy_dark: bool,
+    focus_handle: FocusHandle,
+    _activation: Subscription,
+}
+
+fn is_dark(theme: &JsonResolvedTheme) -> bool {
+    theme.theme_type != "light"
+}
+
+/// Applies behind-window vibrancy. The Tauri app re-applies it on every
+/// focus because AppKit can leave the material stuck after a Cmd-Tab, so
+/// this runs on open and on every activation; `apply_vibrancy` replaces the
+/// previous effect view instead of stacking another. gpui's test window has
+/// no AppKit handle, so the error is only logged.
+fn refresh_vibrancy(window: &Window, dark: bool) {
+    #[cfg(target_os = "macos")]
+    if let Err(error) =
+        crate::platform::apply_vibrancy(window, crate::platform::Material::default(), dark)
+    {
+        log::debug!("vibrancy not applied: {error:#}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, dark);
+}
+
+impl KimboWindow {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let theme = builtin_theme(DEFAULT_THEME);
+        let opacity = 1.0;
+        let focused = window.is_window_active();
+        let title_bar = cx.new(|_| TitleBar::new(theme.clone(), opacity, focused));
+        let vibrancy_dark = is_dark(&theme);
+        refresh_vibrancy(window, vibrancy_dark);
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            this.focused = window.is_window_active();
+            if this.focused {
+                this.vibrancy_dark = is_dark(&this.theme);
+                refresh_vibrancy(window, this.vibrancy_dark);
+            }
+            let focused = this.focused;
+            this.title_bar
+                .update(cx, |bar, cx| bar.set_focused(focused, cx));
+            cx.notify();
+        });
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        Self {
+            title_bar,
+            focused,
+            theme,
+            opacity,
+            vibrancy_dark,
+            focus_handle,
+            _activation: activation,
+        }
+    }
+
+    pub fn title_bar(&self) -> &Entity<TitleBar> {
+        &self.title_bar
+    }
+
+    pub fn theme(&self) -> &JsonResolvedTheme {
+        &self.theme
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    /// Recolours the window in place, no restart.
+    pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
+        self.title_bar
+            .update(cx, |bar, cx| bar.set_theme(theme.clone(), cx));
+        self.theme = theme;
+        cx.notify();
+    }
+
+    pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        let opacity = opacity.clamp(0.0, 1.0);
+        self.opacity = opacity;
+        self.title_bar
+            .update(cx, |bar, cx| bar.set_opacity(opacity, cx));
+        cx.notify();
+    }
+
+    /// Debug key (⌘⇧T): next built-in theme. Only `BUILTIN_JSON_NAMES` with
+    /// `JsonTheme::builtin`, so nothing reads the live Kimbo's data dir.
+    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+        let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
+        let current = names
+            .iter()
+            .position(|n| builtin_theme(n).name == self.theme.name);
+        let next = current.map_or(0, |i| (i + 1) % names.len());
+        self.set_theme(builtin_theme(names[next]), cx);
+    }
+
+    fn content_background(&self) -> Hsla {
+        let (r, g, b) = kimbo_config::theme::parse_hex(&self.theme.background).unwrap_or((0, 0, 0));
+        Rgba {
+            r: f32::from(r) / 255.0,
+            g: f32::from(g) / 255.0,
+            b: f32::from(b) / 255.0,
+            a: self.opacity,
+        }
+        .into()
+    }
+}
+
+impl Render for KimboWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `set_theme` has no `Window`; a theme that flips dark and light
+        // re-applies the window appearance on the next frame.
+        if is_dark(&self.theme) != self.vibrancy_dark {
+            self.vibrancy_dark = is_dark(&self.theme);
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
+        div()
+            .id("kimbo-window")
+            .key_context("KimboWindow")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
+                perform(WindowControl::Close, window, cx)
+            }))
+            .on_action(cx.listener(|_, _: &MinimizeWindow, window, cx| {
+                perform(WindowControl::Minimize, window, cx)
+            }))
+            .on_action(
+                cx.listener(|_, _: &ZoomWindow, window, cx| {
+                    perform(WindowControl::Zoom, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
+                perform(WindowControl::ToggleFullscreen, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.title_bar.clone())
+            .child(div().flex_1().bg(self.content_background()))
+    }
+}
+
+/// Options for the main window: titled, with a transparent title bar so the
+/// content view fills the whole frame and Kimbo draws its own bar.
+pub fn main_window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(900.0), px(600.0)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(WINDOW_TITLE.into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        window_background: WindowBackgroundAppearance::Transparent,
+        window_min_size: Some(size(px(600.0), px(400.0))),
+        // macOS 27: AppKit otherwise delays every click in the title bar
+        // strip to tell single from double clicks. Kimbo drags through
+        // `start_window_move` instead (see `TitleBar::bar_mouse_down`).
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
+}
+
+/// Opens the main window. gpui 0.3.0 opens windows asynchronously
+/// (`App::open_window` returns a `Task`), so the handle arrives through the
+/// returned task once the executor runs it.
+pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    cx.open_window(options, |window, cx| {
+        // The platform window exists by now; hide AppKit's own traffic
+        // lights so only Kimbo's are visible.
+        #[cfg(target_os = "macos")]
+        window.set_native_titlebar_visibility(false);
+        cx.new(|cx| KimboWindow::new(window, cx))
+    })
+}

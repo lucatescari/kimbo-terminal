@@ -1,0 +1,309 @@
+//! Capture helpers for pixel tests on the real Metal renderer.
+//!
+//! # Route
+//!
+//! [`headless`] builds gpui's `HeadlessAppContext`: the gpui test platform
+//! (deterministic scheduling, scale factor 2.0) with a real
+//! `MetalHeadlessRenderer` per window and Apple's real text system. No
+//! renderer is stubbed. [`capture`] forces a fresh frame and reads it back
+//! with `capture_screenshot`, which renders that frame's scene with Metal
+//! into an offscreen `BGRA8Unorm` texture and converts it to RGBA.
+//!
+//! What it does not show: anything AppKit draws (its own traffic lights,
+//! vibrancy, corner mask, shadow). Those are checked on a real `NSWindow` in
+//! [`appkit`].
+//!
+//! # Colour space and compositing
+//!
+//! Decided from the 0.3.0 sources (`gpui_platform_apple/src/metal_renderer.rs`)
+//! and confirmed by the captures:
+//!
+//! - The target is `BGRA8Unorm`, not `BGRA8Unorm_sRGB`, so channel values
+//!   are the theme's sRGB-encoded bytes, with no linear conversion. A `#141414`
+//!   bar reads back as 20, 20, 20.
+//! - The headless renderer is created opaque (`new_headless` passes
+//!   `opaque = true`), so every frame starts cleared to opaque black
+//!   (0, 0, 0, 255). The window's `WindowBackgroundAppearance::Transparent`
+//!   does not reach the headless renderer. Captured alpha is therefore 255
+//!   wherever anything is drawn and the RGB channels are already composited:
+//!   they are not premultiplied values waiting for a backdrop.
+//! - Blending is straight source-over on those encoded values
+//!   (`src * a + dst * (1 - a)`, `SourceAlpha` / `OneMinusSourceAlpha`).
+//!
+//! So expectations are computed with [`over`]: a colour with alpha is
+//! composited over what is drawn beneath it, down to the opaque black clear.
+//! At window opacity 1.0 the bar is opaque, so the black clear never shows
+//! through it. Unfocused lights (theme foreground at alpha 0.12) are
+//! composited over the bar colour.
+//!
+//! Coordinates: tests give logical pixels; [`pixel`] multiplies by the
+//! window's scale factor, never a hard-coded device size.
+
+#![allow(dead_code)]
+
+pub mod appkit;
+pub mod runner;
+
+use std::sync::Arc;
+
+use gpui::{AnyWindowHandle, HeadlessAppContext, Pixels, Point, Rgba, Size, WindowHandle};
+use image::RgbaImage;
+use kimbo_config::JsonTheme;
+use kimbo_next::chrome::{bar_background, light_color, theme_foreground, TrafficLight};
+use kimbo_next::{open_main_window, KimboWindow};
+
+/// Allowed difference per channel, 0..255.
+pub const TOLERANCE: u8 = 2;
+
+/// Theme every window opens with.
+const THEME: &str = "kimbo-dark";
+
+/// A headless app on the real Metal renderer. Panics, with a message, when
+/// this machine has no Metal device: the pixel tests must fail loudly
+/// rather than skip.
+pub fn headless() -> HeadlessAppContext {
+    match gpui_platform::current_headless_renderer() {
+        Ok(Some(_)) => {}
+        Ok(None) => panic!("no headless Metal renderer on this platform; pixel tests need Metal"),
+        Err(error) => panic!("no Metal device, pixel tests cannot run: {error:#}"),
+    }
+    let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system,
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(kimbo_next::init);
+    cx
+}
+
+/// Opens a main window with the app's real options and returns its handle.
+pub fn open(cx: &mut HeadlessAppContext) -> WindowHandle<KimboWindow> {
+    let before = cx.update(|cx| cx.windows());
+    // gpui opens windows on a task; dropping it would cancel the open.
+    let opening = cx.update(open_main_window);
+    cx.run_until_parked();
+    drop(opening);
+    let opened: Vec<AnyWindowHandle> = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter(|w| !before.contains(w))
+        .collect();
+    assert_eq!(opened.len(), 1, "exactly one new window opened");
+    opened[0]
+        .downcast::<KimboWindow>()
+        .expect("root view is KimboWindow")
+}
+
+/// Makes `window` the active window. The test platform has one active window
+/// at a time, so this deactivates any other.
+pub fn activate(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
+    cx.update_window(window.into(), |_, window, _| window.activate_window())
+        .expect("window open");
+    cx.run_until_parked();
+}
+
+/// Resizes the window's content to `size` (logical px), the way a user drag
+/// reaches gpui. `Window::resize` only stores the new platform bounds; the
+/// resize callback that relayouts the window is fired through the public
+/// `simulate_window_scale_factor_change` at the unchanged scale factor,
+/// which calls the test window's `simulate_resize` with those bounds.
+pub fn resize(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, size: Size<Pixels>) {
+    let scale = scale_factor(cx, window);
+    cx.update_window(window.into(), |_, window, _| window.resize(size))
+        .expect("window open");
+    cx.simulate_window_scale_factor_change(window.into(), scale);
+    cx.run_until_parked();
+    let viewport = cx
+        .update_window(window.into(), |_, window, _| window.viewport_size())
+        .expect("window open");
+    assert_eq!(viewport, size, "the window laid out at the new size");
+}
+
+pub fn scale_factor(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> f32 {
+    cx.update_window(window.into(), |_, window, _| window.scale_factor())
+        .expect("window open")
+}
+
+/// Draws a fresh frame of `window` and reads it back from Metal, at the
+/// window's scale factor (2.0 on the test platform).
+pub fn capture(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+    cx.update_window(window.into(), |_, window, _| window.refresh())
+        .expect("window open");
+    cx.run_until_parked();
+    let image = cx
+        .capture_screenshot(window.into())
+        .expect("Metal capture of the window");
+    let (scale, viewport) = cx
+        .update_window(window.into(), |_, window, _| {
+            (window.scale_factor(), window.viewport_size())
+        })
+        .expect("window open");
+    let expected = (
+        (f32::from(viewport.width) * scale).round() as u32,
+        (f32::from(viewport.height) * scale).round() as u32,
+    );
+    assert_eq!(
+        (image.width(), image.height()),
+        expected,
+        "capture size is the viewport at scale {scale}"
+    );
+    image
+}
+
+/// The pixel under logical point `at`.
+pub fn pixel(image: &RgbaImage, scale: f32, at: Point<Pixels>) -> [u8; 4] {
+    let x = (f32::from(at.x) * scale).floor() as u32;
+    let y = (f32::from(at.y) * scale).floor() as u32;
+    assert!(
+        x < image.width() && y < image.height(),
+        "({x}, {y}) is outside the {}x{} capture",
+        image.width(),
+        image.height()
+    );
+    image.get_pixel(x, y).0
+}
+
+pub fn to_u8(c: Rgba) -> [u8; 4] {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [q(c.r), q(c.g), q(c.b), q(c.a)]
+}
+
+/// Straight source-over: `top` composited over `bottom`.
+pub fn over(top: Rgba, bottom: Rgba) -> Rgba {
+    let a = top.a;
+    let l = |t: f32, b: f32| t * a + b * (1.0 - a);
+    Rgba {
+        r: l(top.r, bottom.r),
+        g: l(top.g, bottom.g),
+        b: l(top.b, bottom.b),
+        a: a + bottom.a * (1.0 - a),
+    }
+}
+
+/// Opaque black: what the headless renderer clears each frame to.
+pub fn clear_colour() -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    }
+}
+
+/// Whether `actual` is `expected` (already composited, so opaque) within
+/// [`TOLERANCE`] on every channel.
+pub fn matches(actual: [u8; 4], expected: Rgba) -> bool {
+    let expected = to_u8(expected);
+    actual
+        .iter()
+        .zip(expected.iter())
+        .all(|(a, e)| a.abs_diff(*e) <= TOLERANCE)
+}
+
+pub fn assert_pixel(actual: [u8; 4], expected: Rgba, what: &str) {
+    assert!(
+        matches(actual, expected),
+        "{what}: got rgba{actual:?}, expected rgba{:?} (±{TOLERANCE})",
+        to_u8(expected)
+    );
+}
+
+fn theme() -> kimbo_config::JsonResolvedTheme {
+    JsonTheme::builtin(THEME).expect("builtin theme").resolve()
+}
+
+pub fn theme_fg() -> Rgba {
+    theme_foreground(&theme())
+}
+
+/// The bar as it reads back: `bar_background` at opacity 1.0 over the clear.
+pub fn bar_colour() -> Rgba {
+    over(bar_background(&theme(), 1.0), clear_colour())
+}
+
+/// The content area under the bar: the theme background, opaque.
+pub fn content_colour() -> Rgba {
+    let (r, g, b) = kimbo_config::theme::parse_hex(&theme().background).expect("background hex");
+    over(
+        Rgba {
+            r: f32::from(r) / 255.0,
+            g: f32::from(g) / 255.0,
+            b: f32::from(b) / 255.0,
+            a: 1.0,
+        },
+        clear_colour(),
+    )
+}
+
+/// A focused light's centre: the light colour over the bar.
+pub fn focused_light(light: TrafficLight) -> Rgba {
+    over(light_color(light, true, theme_fg()), bar_colour())
+}
+
+/// An unfocused light's centre: foreground at alpha 0.12 over the bar.
+pub fn unfocused_light(fg: Rgba) -> Rgba {
+    over(light_color(TrafficLight::Close, false, fg), bar_colour())
+}
+
+/// Checks that `light` is drawn exactly where `light_bounds` puts it: its
+/// centre and the pixels 1 px inside each edge (left, right, top, bottom)
+/// have `fill`, and the pixels 1 px outside each edge have the bar colour.
+/// A centre-only probe would miss a light that moved by a few pixels.
+pub fn assert_light_at(image: &RgbaImage, scale: f32, light: TrafficLight, fill: Rgba, what: &str) {
+    let b = kimbo_next::chrome::light_bounds(light);
+    let c = b.center();
+    let (left, top) = (b.origin.x, b.origin.y);
+    let (right, bottom) = (b.origin.x + b.size.width, b.origin.y + b.size.height);
+    let one = gpui::px(1.0);
+    let probes = [
+        ("centre", c, fill),
+        (
+            "1 px inside the left edge",
+            gpui::point(left + one, c.y),
+            fill,
+        ),
+        (
+            "1 px inside the right edge",
+            gpui::point(right - one * 1.5, c.y),
+            fill,
+        ),
+        (
+            "1 px inside the top edge",
+            gpui::point(c.x, top + one),
+            fill,
+        ),
+        (
+            "1 px inside the bottom edge",
+            gpui::point(c.x, bottom - one * 1.5),
+            fill,
+        ),
+        (
+            "1 px left of the light",
+            gpui::point(left - one, c.y),
+            bar_colour(),
+        ),
+        (
+            "1 px right of the light",
+            gpui::point(right, c.y),
+            bar_colour(),
+        ),
+        (
+            "1 px above the light",
+            gpui::point(c.x, top - one),
+            bar_colour(),
+        ),
+        (
+            "1 px below the light",
+            gpui::point(c.x, bottom),
+            bar_colour(),
+        ),
+    ];
+    for (where_, at, expected) in probes {
+        assert_pixel(
+            pixel(image, scale, at),
+            expected,
+            &format!("{what}: {light:?} light, {where_} ({at:?})"),
+        );
+    }
+}

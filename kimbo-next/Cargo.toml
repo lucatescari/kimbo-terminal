@@ -1,0 +1,98 @@
+# Separate workspace for the GPUI rewrite. The root workspace excludes this
+# directory so GPUI's dependency tree never touches the shipping Tauri app's
+# lockfile, audit gate or CI.
+[workspace]
+resolver = "2"
+
+[package]
+name = "kimbo-next"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Kimbo on GPUI (Rust rewrite, pre-release)"
+
+[package.metadata.bundle]
+identifier = "com.kimbo.terminal.next"
+
+[lib]
+name = "kimbo_next"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kimbo-next"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+# gpui 0.3.0 ships no platform backend of its own; this crate supplies the
+# macOS (Metal) platform via `gpui_platform::application()`. Without
+# `font-kit` the macOS platform falls back to a no-op text system and draws
+# no text at all.
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+kimbo-config = { path = "../crates/kimbo-config" }
+anyhow = "1"
+log = "0.4"
+raw-window-handle = "0.6"
+
+# Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
+# objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSAppearance",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+# Pixel tests (tests/pixels.rs): a real text system for the headless Metal
+# context, the RgbaImage type it returns, and AppKit access to the real
+# NSWindow for the fullscreen round trip. objc2 0.6 / objc2-app-kit 0.3.2
+# are the versions gpui_platform_macos already uses, so no second tree.
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
+image = { version = "0.25", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSAppearance",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSString",
+] }
+
+# Runs on the main thread: the fullscreen test needs a real gpui
+# `Application` (MacPlatform panics off the main thread), which libtest's
+# worker threads cannot host. pixels.rs has its own small runner.
+[[test]]
+name = "pixels"
+path = "tests/pixels.rs"
+harness = false
+
+# Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
+# hierarchy inside a real gpui `Application` on the main thread.
+[[test]]
+name = "vibrancy"
+path = "tests/vibrancy.rs"
+harness = false
+
+# Each test ends the process (the app quits), so the runner starts this
+# binary once per test. A real gpui `Application` needs the main thread.
+[[test]]
+name = "lifecycle"
+path = "tests/lifecycle.rs"
+harness = false

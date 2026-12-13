@@ -8,6 +8,8 @@ members = [
     "crates/kimbo-claude-statusline",
     "crates/kimbo-claude-notify",
 ]
+# The GPUI rewrite is its own workspace with its own lockfile.
+exclude = ["kimbo-next"]
 
 [workspace.package]
 version = "1.2.8"

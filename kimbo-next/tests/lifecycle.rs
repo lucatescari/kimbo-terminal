@@ -1,0 +1,183 @@
+//! App lifecycle on a real gpui `Application` (real `MacPlatform`): the app
+//! quits when its last window closes and when Quit is chosen, and stays up
+//! while another window is open.
+//!
+//! Each test ends (or must not end) the process, so the runner starts this
+//! same binary once per test with `--child NAME` and reads the child's exit
+//! status and output. A child proves the quit happened by printing
+//! [`QUIT_MARKER`] from an `App::on_app_quit` observer, which gpui runs from
+//! AppKit's `applicationWillTerminate:`, so only a real `NSApp terminate:`
+//! prints it. A watchdog fails a child that is still running after
+//! [`CHILD_TIMEOUT`]. Nothing is stubbed and no keystrokes are sent; the
+//! actions are dispatched the way the menu and keyboard dispatch them.
+//!
+//! `harness = false`: a real gpui `Application` must run on the process's
+//! main thread. Pass a substring to run only matching tests.
+
+mod support;
+
+use std::io::Write as _;
+use std::process::{Command, ExitCode};
+use std::time::Duration;
+
+use gpui::{App, AsyncApp, Subscription, WindowHandle};
+use kimbo_next::{open_main_window, CloseWindow, KimboWindow, Quit};
+
+use support::runner::Selection;
+
+const QUIT_MARKER: &str = "kimbo-lifecycle: app quit";
+const STILL_RUNNING_MARKER: &str = "kimbo-lifecycle: still running";
+const CHILD_TIMEOUT: Duration = Duration::from_secs(20);
+
+const TESTS: [&str; 3] = [
+    "closing_last_window_quits_the_app",
+    "quit_action_quits_the_app",
+    "closing_one_of_two_windows_keeps_the_app",
+];
+
+fn watch_quit(cx: &mut App) -> Subscription {
+    cx.on_app_quit(|_| {
+        println!("{QUIT_MARKER}");
+        let _ = std::io::stdout().flush();
+        async {}
+    })
+}
+
+async fn wait(cx: &mut AsyncApp, ms: u64) {
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+}
+
+async fn open(cx: &mut AsyncApp) -> WindowHandle<KimboWindow> {
+    let window = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("window open");
+    wait(cx, 500).await;
+    window
+}
+
+fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
+    // Same route as the red light, Window > Close and ⌘W: the CloseWindow
+    // action, handled by the window, through the real (native) seam.
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(CloseWindow), cx)
+        })
+        .expect("window open");
+}
+
+/// Runs inside the child process. Never returns.
+fn child(name: &str) -> ! {
+    let name = name.to_string();
+    std::thread::spawn(|| {
+        std::thread::sleep(CHILD_TIMEOUT);
+        println!("{STILL_RUNNING_MARKER} after {CHILD_TIMEOUT:?}");
+        let _ = std::io::stdout().flush();
+        std::process::exit(3);
+    });
+    // The app's own builder, so the quit mode under test is the app's.
+    kimbo_next::application().run(move |cx| {
+        kimbo_next::init(cx);
+        watch_quit(cx).detach();
+        cx.activate(true);
+        cx.spawn(async move |cx: &mut AsyncApp| match name.as_str() {
+            "closing_last_window_quits_the_app" => {
+                let window = open(cx).await;
+                close(window, cx);
+            }
+            "quit_action_quits_the_app" => {
+                let _window = open(cx).await;
+                // What Kimbo > Quit Kimbo and ⌘Q dispatch.
+                cx.update(|cx| cx.dispatch_action(&Quit));
+            }
+            "closing_one_of_two_windows_keeps_the_app" => {
+                let a = open(cx).await;
+                let _b = open(cx).await;
+                close(a, cx);
+                wait(cx, 2000).await;
+                let open_windows = cx.update(|cx| cx.windows().len());
+                println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
+                let _ = std::io::stdout().flush();
+                std::process::exit(if open_windows == 1 { 0 } else { 4 });
+            }
+            other => {
+                println!("unknown test {other}");
+                std::process::exit(2);
+            }
+        })
+        .detach();
+    });
+    // AppKit's terminate: exits the process itself; reaching here means
+    // `run` returned without it.
+    println!("gpui Application::run returned");
+    std::process::exit(5);
+}
+
+/// Runs `name` in a child process; returns an error message on failure.
+fn run_child(name: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("no test binary path: {e}"))?;
+    let output = Command::new(exe)
+        .args(["--child", name])
+        .output()
+        .map_err(|e| format!("could not start the child: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let quit = stdout.contains(QUIT_MARKER);
+    let still_running = stdout.contains(STILL_RUNNING_MARKER);
+    let status = output.status;
+    let detail = || {
+        format!(
+            "exit status {status}\n  child stdout:\n{stdout}\n  child stderr (tail):\n{}",
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .rev()
+                .take(15)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
+    let expect_quit = name != "closing_one_of_two_windows_keeps_the_app";
+    match (expect_quit, quit, still_running, status.success()) {
+        (true, true, false, true) => Ok(()),
+        (true, _, _, _) => Err(format!(
+            "the app did not quit (quit observer ran: {quit}, still running: {still_running})\n  {}",
+            detail()
+        )),
+        (false, false, true, true) => Ok(()),
+        (false, _, _, _) => Err(format!(
+            "closing one of two windows quit the app or lost a window \
+             (quit observer ran: {quit})\n  {}",
+            detail()
+        )),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(i) = args.iter().position(|a| a == "--child") {
+        child(args.get(i + 1).map(String::as_str).unwrap_or(""));
+    }
+    let selected = Selection::from_args().select(&TESTS);
+    let mut failed = false;
+    for name in selected {
+        match run_child(name) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(message) => {
+                println!("test {name} ... FAILED\n  {message}");
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
