@@ -57,9 +57,11 @@ pub fn effect_views(root: &NSView) -> Vec<Retained<NSVisualEffectView>> {
 pub struct Vibrancy {
     /// `NSVisualEffectView`s anywhere under the window's content view.
     pub effect_views: usize,
-    /// The one effect view's identity (its address), to tell a replaced view
-    /// from the same one.
-    pub effect_view_id: usize,
+    /// The first effect view, retained. Holding it keeps the object alive,
+    /// so its address cannot be reused by a later view while this value
+    /// exists; compare with [`Vibrancy::same_effect_view`], never by a
+    /// stored address.
+    pub effect_view: Retained<NSVisualEffectView>,
     pub material: NSVisualEffectMaterial,
     pub blending: NSVisualEffectBlendingMode,
     pub state: NSVisualEffectState,
@@ -89,6 +91,20 @@ fn position<T: objc2::Message, U: objc2::Message>(
     items
         .iter()
         .position(|i| Retained::as_ptr(i) as *const AnyObject == target)
+}
+
+impl Vibrancy {
+    /// Whether both reads saw the same effect view object. Both values hold
+    /// their view retained, so equal pointers mean the same live object.
+    pub fn same_effect_view(&self, other: &Vibrancy) -> bool {
+        Retained::as_ptr(&self.effect_view) == Retained::as_ptr(&other.effect_view)
+    }
+
+    /// Whether this read's effect view is still in a view hierarchy.
+    pub fn effect_view_attached(&self) -> bool {
+        // SAFETY: AppKit view, main thread.
+        unsafe { self.effect_view.superview() }.is_some()
+    }
 }
 
 /// Reads the vibrancy state of the real window. Fails when there is not
@@ -135,7 +151,7 @@ pub fn vibrancy(window: &Window) -> Result<Vibrancy, String> {
 
     Ok(Vibrancy {
         effect_views: effects.len(),
-        effect_view_id: Retained::as_ptr(effect) as usize,
+        effect_view: effect.clone(),
         material: effect.material(),
         blending: effect.blendingMode(),
         state: effect.state(),

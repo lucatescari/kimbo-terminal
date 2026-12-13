@@ -177,10 +177,18 @@ async fn vibrancy_survives_refocus(cx: &mut AsyncApp) -> TestResult {
         activate(a, cx).await?;
         let now = read(a, cx)?;
         check_installed(&now, &format!("window A after refocus {round}"))?;
-        if now.effect_view_id == last.effect_view_id {
+        // `last` still holds the old view retained, so the allocator cannot
+        // hand its address to the new one: equal pointers really mean the
+        // same view.
+        if now.same_effect_view(&last) {
             return Err(format!(
                 "refocus {round}: window A still has the same effect view, so vibrancy \
                  was not re-applied on activation"
+            ));
+        }
+        if last.effect_view_attached() {
+            return Err(format!(
+                "refocus {round}: the replaced effect view is still in a view hierarchy"
             ));
         }
         last = now;
