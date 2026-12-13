@@ -937,3 +937,122 @@ fn two_parsers_do_not_share_state() {
     assert_eq!(ra.events, vec![csi(&[1, 2], &[], &[], b'H')]);
     assert_eq!(rb.events, vec![csi(&[9], &[], &[], b'H')]);
 }
+
+/// Events with adjacent ASCII runs merged: runs may split where the input
+/// chunks split, nothing else may differ.
+fn merged(events: Vec<Ev>) -> Vec<Ev> {
+    let mut out: Vec<Ev> = Vec::new();
+    for ev in events {
+        if let (Some(Ev::Run(prev)), Ev::Run(next)) = (out.last_mut(), &ev) {
+            prev.extend_from_slice(next);
+            continue;
+        }
+        out.push(ev);
+    }
+    out
+}
+
+// Ground-state UTF-8 has a fast path for well-formed text in a chunk and
+// the DFA for everything else. Fed one byte at a time, every multi-byte
+// character goes through the DFA; fed whole or in odd chunks, most take the
+// fast path. The events must be the same for any mix of valid, truncated,
+// overlong, surrogate and stray bytes.
+#[test]
+fn utf8_decodes_the_same_in_any_chunking() {
+    let pieces: [&[u8]; 16] = [
+        "é".as_bytes(),
+        "日本".as_bytes(),
+        "🦀".as_bytes(),
+        "\u{9b}".as_bytes(),
+        "\u{85}x".as_bytes(),
+        b"abc",
+        b" ",
+        b"\r\n",
+        b"\x7f",
+        b"\x1b[1m",
+        b"\xff",
+        b"\xe2\x82",
+        b"\xf0\x9f\x98",
+        b"\xc0\xaf",
+        b"\xed\xa0\x80",
+        b"\x80\xbf",
+    ];
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    for _ in 0..500 {
+        let mut input = Vec::new();
+        for _ in 0..1 + next(40) {
+            input.extend_from_slice(pieces[next(pieces.len())]);
+        }
+        let whole = merged(run(&input));
+
+        let mut p = Parser::new();
+        let mut r = Rec::default();
+        for b in &input {
+            p.advance(std::slice::from_ref(b), &mut r);
+        }
+        assert_eq!(merged(r.events), whole, "byte at a time, input {input:?}");
+
+        let mut p = Parser::new();
+        let mut r = Rec::default();
+        let mut rest = &input[..];
+        while !rest.is_empty() {
+            let n = (1 + next(7)).min(rest.len());
+            p.advance(&rest[..n], &mut r);
+            rest = &rest[n..];
+        }
+        assert_eq!(merged(r.events), whole, "random chunks, input {input:?}");
+    }
+}
+
+#[test]
+fn long_utf8_text_crosses_print_batches_unbroken() {
+    let text: String = "日本語éüñαβγ😀🦀€→\u{9b}"
+        .chars()
+        .cycle()
+        .take(300)
+        .collect();
+    let expected: Vec<Ev> = text
+        .chars()
+        .filter(|c| *c != '\u{9b}')
+        .map(Ev::Print)
+        .collect();
+    assert_eq!(run(text.as_bytes()), expected);
+}
+
+// The fast-path decoder against std's UTF-8 validation: every lead byte,
+// every second byte, and the boundary values of the continuation ranges for
+// the rest, including sequences cut short.
+#[test]
+fn fast_utf8_decoder_agrees_with_std() {
+    let tails = [
+        0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xFF,
+    ];
+    let mut checked = 0;
+    for b0 in 0x80..=0xFFu8 {
+        for b1 in 0..=0xFFu8 {
+            for &b2 in &tails {
+                for &b3 in &tails {
+                    let full = [b0, b1, b2, b3];
+                    for len in 1..=4 {
+                        let bytes = &full[..len];
+                        let expected = bytes
+                            .utf8_chunks()
+                            .next()
+                            .and_then(|c| c.valid().chars().next())
+                            .filter(|c| !c.is_ascii())
+                            .map(|c| (c, c.len_utf8()));
+                        assert_eq!(decode_utf8_char(bytes), expected, "bytes {bytes:x?}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 100_000);
+}

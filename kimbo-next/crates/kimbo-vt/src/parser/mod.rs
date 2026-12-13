@@ -9,7 +9,8 @@
 //! * In the ground state, printable ASCII goes out as one
 //!   [`Perform::print_ascii_run`] per run, C0 controls go to
 //!   [`Perform::execute`], and everything else is decoded as UTF-8 with
-//!   Ghostty's replacement rules and printed one `char` at a time. 8-bit C1
+//!   Ghostty's replacement rules: well-formed text in batches through
+//!   [`Perform::print_chars`], the rest one `char` at a time. 8-bit C1
 //!   controls are not honored in ground: decoded C1 code points are dropped.
 //! * Outside ground, the compile-time transition table in [`table`] drives the
 //!   vt100.net state machine. Here C1 bytes do act as controls.
@@ -162,7 +163,8 @@ impl<'a> Iterator for ParamGroups<'a> {
 pub trait Perform {
     /// Print one code point decoded from UTF-8. Never a C0 or C1 control.
     /// ASCII text arrives through [`Perform::print_ascii_run`] instead, with
-    /// one exception: DEL (0x7F) arrives here as `'\u{7f}'`.
+    /// one exception: DEL (0x7F) arrives here as `'\u{7f}'`. Well-formed
+    /// text may arrive in batches through [`Perform::print_chars`].
     fn print(&mut self, c: char);
 
     /// Print a run of bytes that are all printable ASCII (0x20..=0x7E).
@@ -171,6 +173,16 @@ pub trait Perform {
     fn print_ascii_run(&mut self, run: &[u8]) {
         for &b in run {
             self.print(char::from(b));
+        }
+    }
+
+    /// Print code points decoded from UTF-8, in order: the same as calling
+    /// [`Perform::print`] for each. The parser hands over well-formed
+    /// non-ASCII text in batches this way; never controls, never ASCII.
+    /// The default prints each one.
+    fn print_chars(&mut self, chars: &[char]) {
+        for &c in chars {
+            self.print(c);
         }
     }
 
@@ -294,6 +306,77 @@ fn scan(bytes: &[u8], stop: impl Fn(u8) -> bool) -> usize {
     }
 }
 
+/// Prints the well-formed UTF-8 at the start of `bytes`, up to the next
+/// ASCII byte, in batches of code points, and returns the bytes consumed.
+/// Stops before the first ill-formed or incomplete sequence, which the
+/// incremental decoder then handles; for well-formed text the two decode
+/// alike. Decoded C1 controls are dropped, as in [`Parser::decode_utf8`].
+#[inline]
+fn print_utf8<P: Perform>(bytes: &[u8], sink: &mut P) -> usize {
+    let mut buf = ['\0'; 64];
+    let mut n = 0;
+    let mut i = 0;
+    while let Some((c, len)) = decode_utf8_char(&bytes[i..]) {
+        i += len;
+        if !('\u{80}'..='\u{9f}').contains(&c) {
+            buf[n] = c;
+            n += 1;
+            if n == buf.len() {
+                sink.print_chars(&buf);
+                n = 0;
+            }
+        }
+    }
+    if n > 0 {
+        sink.print_chars(&buf[..n]);
+    }
+    i
+}
+
+/// The well-formed multi-byte UTF-8 character at the start of `bytes` and
+/// its length, or `None` if `bytes` starts with ASCII, an ill-formed
+/// sequence (overlong, surrogate, above U+10FFFF, stray continuation) or a
+/// sequence cut off by the end of `bytes`. The byte ranges are those of
+/// Unicode's table of well-formed UTF-8 byte sequences.
+#[inline(always)]
+fn decode_utf8_char(bytes: &[u8]) -> Option<(char, usize)> {
+    let cont = |i: usize| match bytes.get(i) {
+        Some(&b) if b & 0xC0 == 0x80 => Some(u32::from(b & 0x3F)),
+        _ => None,
+    };
+    let in_range = |i: usize, lo: u8, hi: u8| bytes.get(i).is_some_and(|b| (lo..=hi).contains(b));
+    let b0 = *bytes.first()?;
+    let (cp, len) = match b0 {
+        0xC2..=0xDF => ((u32::from(b0 & 0x1F) << 6) | cont(1)?, 2),
+        0xE0..=0xEF => {
+            let ok = match b0 {
+                0xE0 => in_range(1, 0xA0, 0xBF),
+                0xED => in_range(1, 0x80, 0x9F),
+                _ => true,
+            };
+            if !ok {
+                return None;
+            }
+            let cp = (u32::from(b0 & 0x0F) << 12) | (cont(1)? << 6) | cont(2)?;
+            (cp, 3)
+        }
+        0xF0..=0xF4 => {
+            let ok = match b0 {
+                0xF0 => in_range(1, 0x90, 0xBF),
+                0xF4 => in_range(1, 0x80, 0x8F),
+                _ => true,
+            };
+            if !ok {
+                return None;
+            }
+            let cp = (u32::from(b0 & 0x07) << 18) | (cont(1)? << 12) | (cont(2)? << 6) | cont(3)?;
+            (cp, 4)
+        }
+        _ => return None,
+    };
+    Some((char::from_u32(cp)?, len))
+}
+
 impl Parser {
     pub const fn new() -> Self {
         Parser {
@@ -372,11 +455,15 @@ impl Parser {
                     sink.execute(b);
                     i += 1;
                 }
-                _ => {
-                    // The decoder consumes any byte it is idle on.
-                    self.decode_utf8(b, sink);
-                    i += 1;
-                }
+                _ => match print_utf8(&bytes[i..], sink) {
+                    0 => {
+                        // Ill-formed or cut off by the chunk: the decoder
+                        // consumes any byte it is idle on.
+                        self.decode_utf8(b, sink);
+                        i += 1;
+                    }
+                    n => i += n,
+                },
             }
         }
         i

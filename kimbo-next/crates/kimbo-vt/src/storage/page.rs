@@ -341,6 +341,23 @@ impl Page {
     /// the whole run and the row is marked dirty once. Panics if the run
     /// does not fit in the row.
     pub(crate) fn write_ascii(&mut self, row: usize, x: u16, text: &[u8], style: &Style) {
+        self.write_run(row, x, text, style, char::from);
+    }
+
+    /// [`Self::write_ascii`] for any characters, each one narrow cell.
+    pub(crate) fn write_chars(&mut self, row: usize, x: u16, text: &[char], style: &Style) {
+        self.write_run(row, x, text, style, |c| c);
+    }
+
+    #[inline(always)]
+    fn write_run<T: Copy>(
+        &mut self,
+        row: usize,
+        x: u16,
+        text: &[T],
+        style: &Style,
+        to_char: impl Fn(T) -> char,
+    ) {
         assert!(row < self.rows.len(), "row {row} out of range");
         assert!(
             usize::from(x) + text.len() <= usize::from(self.cols),
@@ -351,8 +368,8 @@ impl Page {
         let range = start..start + text.len();
         self.release_range(range.clone());
         let style = self.acquire_style_n(style, text.len() as u32);
-        for (cell, &b) in self.cells[range].iter_mut().zip(text) {
-            *cell = Cell::with_char(char::from(b), style, Wide::Narrow);
+        for (cell, &c) in self.cells[range].iter_mut().zip(text) {
+            *cell = Cell::with_char(to_char(c), style, Wide::Narrow);
         }
         self.rows[row].dirty = true;
     }
@@ -492,6 +509,23 @@ mod tests {
                     observe(&chars),
                     "style {style:?}, x {x}, text {text:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn write_chars_matches_set_char() {
+        for style in [Style::default(), fg(2), fg(9)] {
+            for (x, text) in [(0u16, "日本語éüñαβγ😀🦀€"), (2, "éü"), (11, "€")]
+            {
+                let chars: Vec<char> = text.chars().collect();
+                let mut run = mixed_page();
+                let mut each = mixed_page();
+                run.write_chars(0, x, &chars, &style);
+                for (i, &c) in chars.iter().enumerate() {
+                    each.set_char(0, x + i as u16, c, Wide::Narrow, &style);
+                }
+                assert_eq!(observe(&run), observe(&each), "style {style:?}, x {x}");
             }
         }
     }

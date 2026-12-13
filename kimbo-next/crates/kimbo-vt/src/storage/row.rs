@@ -132,6 +132,11 @@ impl RowMut<'_> {
         self.page.write_ascii(self.row, x, text, style);
     }
 
+    /// [`Self::write_ascii`] for any characters, one narrow cell each.
+    pub fn write_chars(&mut self, x: u16, text: &[char], style: &Style) {
+        self.page.write_chars(self.row, x, text, style);
+    }
+
     /// Writes a cluster of codepoints, base character first. A single
     /// codepoint is stored as a plain character, an empty slice as an empty
     /// cell.

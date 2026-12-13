@@ -31,9 +31,10 @@ use cursor::Cursor;
 use crate::dump::{DumpCell, DumpRow, GridDump};
 use crate::event::Event;
 use crate::parser::Parser;
+use crate::storage::cell::Style;
 use crate::storage::cell::{CellContent, Wide};
 use crate::storage::page_list::PageList;
-use crate::storage::row::{PromptKind, RowRef};
+use crate::storage::row::{PromptKind, RowMut, RowRef};
 
 /// Distance between the default tab stops.
 const TAB_INTERVAL: u16 = 8;
@@ -182,6 +183,17 @@ impl Core {
     /// Print a run of printable ASCII. Same result as printing each byte,
     /// but each row segment is written at once (see `RowMut::write_ascii`).
     pub(crate) fn print_ascii(&mut self, run: &[u8]) {
+        self.print_run(run, |row, x, text, style| row.write_ascii(x, text, style));
+    }
+
+    /// Print a run of characters, each one column wide. Same result as
+    /// printing each one, written a row segment at a time.
+    pub(crate) fn print_chars(&mut self, run: &[char]) {
+        self.print_run(run, |row, x, text, style| row.write_chars(x, text, style));
+    }
+
+    #[inline(always)]
+    fn print_run<T>(&mut self, run: &[T], write: impl Fn(&mut RowMut<'_>, u16, &[T], &Style)) {
         let cols = self.cols();
         let mut rest = run;
         while !rest.is_empty() {
@@ -189,12 +201,15 @@ impl Core {
                 self.print_wrap();
             }
             let x = self.cursor.x;
-            // x < cols, so at least one byte fits.
+            // x < cols, so at least one character fits.
             let n = rest.len().min(usize::from(cols - x));
             let style = self.cursor.style;
-            self.pages
-                .active_row_mut(self.cursor.y)
-                .write_ascii(x, &rest[..n], &style);
+            write(
+                &mut self.pages.active_row_mut(self.cursor.y),
+                x,
+                &rest[..n],
+                &style,
+            );
             self.advance_after_print(x + n as u16);
             rest = &rest[n..];
         }

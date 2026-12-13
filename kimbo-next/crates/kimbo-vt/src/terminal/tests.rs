@@ -67,6 +67,35 @@ fn print_ascii_run_matches_per_character_print() {
     assert_run_matches_chars(1, 3, b"", b"abcdefg");
 }
 
+/// Feed `setup`, then print `text` once through the char run path and once
+/// one character at a time; the two terminals must be identical.
+fn assert_char_run_matches_chars(cols: u16, rows: u16, setup: &[u8], text: &str) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut run = term(cols, rows);
+    let mut each = term(cols, rows);
+    run.feed(setup);
+    each.feed(setup);
+    run.core.print_chars(&chars);
+    for &c in &chars {
+        each.core.print(c);
+    }
+    assert_eq!(run.cursor(), each.cursor());
+    assert_eq!(run.core.cursor.pending_wrap, each.core.cursor.pending_wrap);
+    let (a, b) = (run.dump(), each.dump());
+    assert!(a == b, "{}", a.diff(&b).join("\n"));
+}
+
+#[test]
+fn print_char_run_matches_per_character_print() {
+    let text: String = "日本語éüñαβγ😀🦀€→".chars().cycle().take(37).collect();
+    assert_char_run_matches_chars(10, 4, b"", &text);
+    assert_char_run_matches_chars(10, 4, b"0123456789", &text);
+    // Over styled and linked cells, with a styled pen.
+    assert_char_run_matches_chars(10, 4, b"\x1b[31mabc\x1b[1;1H\x1b[1;48;5;3m", "éüñ");
+    assert_char_run_matches_chars(10, 4, b"\x1b[1;48;5;3m\x1b[2;5H", "éüñαβγ");
+    assert_char_run_matches_chars(1, 3, b"", "éüñαβγ😀");
+}
+
 #[test]
 fn del_goes_through_the_same_print_path() {
     // The parser hands DEL to `print`, outside the ASCII run; Ghostty

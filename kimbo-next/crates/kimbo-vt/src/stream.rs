@@ -36,6 +36,11 @@ impl Perform for Core {
         self.print_ascii(run);
     }
 
+    #[inline]
+    fn print_chars(&mut self, chars: &[char]) {
+        Core::print_chars(self, chars);
+    }
+
     fn execute(&mut self, byte: u8) {
         if byte > 0x7F {
             self.esc_dispatch(&[], byte - 0x40);
