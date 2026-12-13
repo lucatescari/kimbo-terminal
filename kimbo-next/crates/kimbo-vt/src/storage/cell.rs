@@ -99,6 +99,13 @@ impl Cell {
         }
     }
 
+    /// Whether the cell holds a reference into its page's intern tables
+    /// (a style, a grapheme or a hyperlink) that overwriting it must drop.
+    #[inline]
+    pub(crate) fn holds_refs(&self) -> bool {
+        self.style != 0 || self.flags & KIND_MASK == KIND_GRAPHEME || self.flags & HYPERLINK != 0
+    }
+
     pub fn content(&self) -> CellContent {
         match self.flags & KIND_MASK {
             KIND_CHAR => match char::from_u32(self.content) {

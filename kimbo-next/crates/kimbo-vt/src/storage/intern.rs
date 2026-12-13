@@ -119,6 +119,13 @@ impl<T: InternValue> Intern<T> {
         slot.refs += 1;
     }
 
+    /// Adds `n` references to a live id at once.
+    pub fn retain_n(&mut self, id: u16, n: u32) {
+        let slot = &mut self.slots[id as usize];
+        assert!(slot.value.is_some(), "retain of a freed intern id");
+        slot.refs += n;
+    }
+
     /// Drops one reference; the entry is freed when none are left.
     pub fn release(&mut self, id: u16) {
         let slot = &mut self.slots[id as usize];

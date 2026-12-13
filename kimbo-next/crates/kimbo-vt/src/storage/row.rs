@@ -125,6 +125,13 @@ impl RowMut<'_> {
         self.page.set_char(self.row, x, c, wide, style);
     }
 
+    /// Writes `text` from column `x` on, one narrow cell per byte. The
+    /// same result as [`Self::set_char`] for each byte, done as one write.
+    /// Panics if the run does not fit in the row.
+    pub fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) {
+        self.page.write_ascii(self.row, x, text, style);
+    }
+
     /// Writes a cluster of codepoints, base character first. A single
     /// codepoint is stored as a plain character, an empty slice as an empty
     /// cell.

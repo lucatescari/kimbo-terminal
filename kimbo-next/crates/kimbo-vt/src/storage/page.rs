@@ -238,6 +238,19 @@ impl Page {
         }
     }
 
+    /// Takes `n` references to `style` at once, as `n` calls to
+    /// [`Self::acquire_style`] would.
+    fn acquire_style_n(&mut self, style: &Style, n: u32) -> StyleId {
+        if n == 0 {
+            return StyleId::DEFAULT;
+        }
+        let id = self.acquire_style(style);
+        if id != StyleId::DEFAULT && n > 1 {
+            self.styles.retain_n(id.0 - 1, n - 1);
+        }
+        id
+    }
+
     fn release_cell(&mut self, i: usize) {
         let cell = self.cells[i];
         if cell.style_id() != StyleId::DEFAULT {
@@ -311,13 +324,53 @@ impl Page {
 
     pub(crate) fn erase(&mut self, row: usize, cols: Range<u16>, style: &Style) {
         let end = cols.end.min(self.cols);
-        for x in cols.start..end {
-            let i = self.index(row, x);
-            self.release_cell(i);
-            let style = self.acquire_style(style);
-            self.cells[i] = Cell::blank(style);
+        if cols.start < end {
+            let start = self.index(row, cols.start);
+            let range = start..start + usize::from(end - cols.start);
+            self.release_range(range.clone());
+            let style = self.acquire_style_n(style, range.len() as u32);
+            self.cells[range].fill(Cell::blank(style));
         }
         self.rows[row].dirty = true;
+    }
+
+    /// Writes `text` from column `x` on, one byte per cell as `char::from`
+    /// maps it (the print path passes printable ASCII). The same result as
+    /// calling [`Self::set_char`] for each byte with a narrow width, but the
+    /// old cells are released in one pass, the style is acquired once for
+    /// the whole run and the row is marked dirty once. Panics if the run
+    /// does not fit in the row.
+    pub(crate) fn write_ascii(&mut self, row: usize, x: u16, text: &[u8], style: &Style) {
+        assert!(row < self.rows.len(), "row {row} out of range");
+        assert!(
+            usize::from(x) + text.len() <= usize::from(self.cols),
+            "columns {x}..{} out of range",
+            usize::from(x) + text.len()
+        );
+        let start = row * self.cols as usize + x as usize;
+        let range = start..start + text.len();
+        self.release_range(range.clone());
+        let style = self.acquire_style_n(style, text.len() as u32);
+        for (cell, &b) in self.cells[range].iter_mut().zip(text) {
+            *cell = Cell::with_char(char::from(b), style, Wide::Narrow);
+        }
+        self.rows[row].dirty = true;
+    }
+
+    /// Drops the references held by the cells in `range` (cell indices),
+    /// leaving them empty. Plain cells hold none, so a range of them costs
+    /// one branch-free pass.
+    fn release_range(&mut self, range: Range<usize>) {
+        let any = self.cells[range.clone()]
+            .iter()
+            .fold(false, |acc, c| acc | c.holds_refs());
+        if any {
+            for i in range {
+                if self.cells[i].holds_refs() {
+                    self.release_cell(i);
+                }
+            }
+        }
     }
 }
 
@@ -358,6 +411,118 @@ mod tests {
             assert_eq!(page.row(y).cell(1).content(), CellContent::Char(c));
             assert_eq!(page.row(y).cell(0).content(), CellContent::Empty);
         }
+    }
+
+    /// A page whose first row holds every kind of cell a write can
+    /// replace: styled (two styles, one shared with the run below),
+    /// grapheme, hyperlinked, protected, blank with a background, empty.
+    fn mixed_page() -> Page {
+        let mut page = Page::new(12);
+        page.push_row(RowId(0));
+        page.push_row(RowId(1));
+        let link = Hyperlink {
+            id: None,
+            uri: "https://example.com".into(),
+        };
+        page.set_char(0, 0, 'a', Wide::Narrow, &fg(1));
+        page.set_char(0, 1, 'b', Wide::Narrow, &fg(2));
+        page.set_grapheme(0, 2, &['e', '\u{301}'], Wide::Narrow, &fg(1));
+        page.set_char(0, 3, 'c', Wide::Narrow, &Style::default());
+        page.set_hyperlink(0, 3, Some(&link));
+        page.set_char(0, 4, 'd', Wide::Narrow, &fg(3));
+        page.set_protected(0, 4, true);
+        page.erase(0, 5..7, &fg(4));
+        page.set_char(0, 8, 'f', Wide::Narrow, &fg(2));
+        // The second row keeps references alive across the rewrite.
+        page.set_char(1, 0, 'g', Wide::Narrow, &fg(2));
+        page.set_hyperlink(1, 0, Some(&link));
+        page.rows[0].dirty = false;
+        page
+    }
+
+    /// Everything a reader can see in a page: resolved cells, flags, live
+    /// intern entries and the reference count of every style in use.
+    fn observe(page: &Page) -> String {
+        let mut out = String::new();
+        for y in 0..page.row_count() {
+            let row = page.row(y);
+            out += &format!("row {y} dirty {}\n", row.meta().dirty);
+            for (x, cell) in row.cells().iter().enumerate() {
+                let content = match cell.content() {
+                    CellContent::Grapheme(g) => format!("{:?}", row.grapheme(g)),
+                    other => format!("{other:?}"),
+                };
+                out += &format!(
+                    "  {x}: {content} {:?} {:?} refs {} link {:?} protected {}\n",
+                    cell.wide(),
+                    row.style(cell.style_id()),
+                    row.style_ref_count(cell.style_id()),
+                    row.hyperlink(x as u16),
+                    cell.protected(),
+                );
+            }
+        }
+        out + &format!("{:?}", page.interned())
+    }
+
+    // Writing a run must leave the page exactly as writing its characters
+    // one at a time does, whatever the replaced cells held.
+    #[test]
+    fn write_ascii_matches_set_char() {
+        let styles = [Style::default(), fg(2), fg(9)];
+        for style in styles {
+            for (x, text) in [
+                (0u16, &b"hello world!"[..]),
+                (2, b"xyz"),
+                (8, b"q"),
+                (5, b""),
+            ] {
+                let mut run = mixed_page();
+                let mut chars = mixed_page();
+                run.write_ascii(0, x, text, &style);
+                for (i, &b) in text.iter().enumerate() {
+                    chars.set_char(0, x + i as u16, char::from(b), Wide::Narrow, &style);
+                }
+                if text.is_empty() {
+                    // set_char never ran, but a run write marks the row.
+                    chars.rows[0].dirty = true;
+                }
+                assert_eq!(
+                    observe(&run),
+                    observe(&chars),
+                    "style {style:?}, x {x}, text {text:?}"
+                );
+            }
+        }
+    }
+
+    // Erasing a range at once must match erasing one cell at a time.
+    #[test]
+    fn erase_range_matches_cell_by_cell() {
+        for style in [Style::default(), fg(4), fg(1)] {
+            for range in [0..12, 1..4, 6..7, 3..3] {
+                let mut whole = mixed_page();
+                let mut cells = mixed_page();
+                whole.erase(0, range.clone(), &style);
+                for x in range.clone() {
+                    cells.erase(0, x..x + 1, &style);
+                }
+                cells.rows[0].dirty = true;
+                assert_eq!(
+                    observe(&whole),
+                    observe(&cells),
+                    "style {style:?}, range {range:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn write_ascii_past_the_edge_panics() {
+        let mut page = Page::new(4);
+        page.push_row(RowId(0));
+        page.write_ascii(0, 2, b"abc", &Style::default());
     }
 
     fn fg(r: u8) -> Style {

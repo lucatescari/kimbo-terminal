@@ -180,7 +180,7 @@ impl Core {
     }
 
     /// Print a run of printable ASCII. Same result as printing each byte,
-    /// but each row is looked up once per run segment.
+    /// but each row segment is written at once (see `RowMut::write_ascii`).
     pub(crate) fn print_ascii(&mut self, run: &[u8]) {
         let cols = self.cols();
         let mut rest = run;
@@ -192,10 +192,9 @@ impl Core {
             // x < cols, so at least one byte fits.
             let n = rest.len().min(usize::from(cols - x));
             let style = self.cursor.style;
-            let mut row = self.pages.active_row_mut(self.cursor.y);
-            for (i, &b) in rest[..n].iter().enumerate() {
-                row.set_char(x + i as u16, char::from(b), Wide::Narrow, &style);
-            }
+            self.pages
+                .active_row_mut(self.cursor.y)
+                .write_ascii(x, &rest[..n], &style);
             self.advance_after_print(x + n as u16);
             rest = &rest[n..];
         }
