@@ -142,8 +142,18 @@ impl TitleBar {
         cx.notify();
     }
 
+    /// Losing focus also drops the hover state. Minimizing hides the window
+    /// with the pointer still on the yellow light and no mouse-leave event,
+    /// so without this the light would come back brightened. gpui's own
+    /// hover tracking still thinks the light is hovered, so a pointer that
+    /// really stays on a light through a focus round trip brightens it
+    /// again only after leaving and re-entering it.
     pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
         self.focused = focused;
+        if !focused {
+            self.group_hovered = false;
+            self.hovered_light = None;
+        }
         self.retarget(cx);
     }
 

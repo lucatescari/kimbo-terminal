@@ -677,3 +677,115 @@ async fn window_menu_items_reach_the_window_controls(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// Minimizing hides the window without a mouse-leave event: the pointer is
+/// still on the yellow light when the window resigns key. The title bar
+/// must drop its hover state when it loses focus, so the light does not
+/// come back brightened, and the hover fade has already run out by the
+/// time the window is shown again.
+///
+/// The deactivation goes through `TitleBar::set_focused(false)`, the call
+/// the window's activation observer makes, with no frame in between. A full
+/// `deactivate_window` cannot show the bug on the test platform: its
+/// `mouse_position()` is always (0, 0), so gpui re-hit-tests the pointer
+/// off the lights on every activation change and clears hover by itself.
+/// On macOS that position is the real pointer, still on the light.
+#[gpui::test]
+async fn losing_focus_clears_hover(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let fg = fg_of("kimbo-dark");
+    hover(&mut vcx, centre(TrafficLight::Minimize));
+    cx.executor().advance_clock(GLYPH_FADE);
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.hovered_light()),
+        Some(TrafficLight::Minimize)
+    );
+    assert!(near(glyph_opacity(&mut vcx, handle), 1.0));
+
+    let (hovered, glyphs, fill) = handle
+        .update(&mut vcx, |root, _, cx| {
+            root.title_bar().update(cx, |bar, cx| {
+                bar.set_focused(false, cx);
+                (
+                    bar.hovered_light(),
+                    bar.glyphs_visible(),
+                    bar.light_fill(TrafficLight::Minimize),
+                )
+            })
+        })
+        .unwrap();
+    assert_eq!(hovered, None, "hover survived losing focus");
+    assert!(!glyphs);
+    assert_eq!(
+        fill,
+        light_color(TrafficLight::Minimize, false, fg),
+        "the unfocused minimize light is still brightened"
+    );
+
+    // Shown again later: settled, nothing brightened, no glyphs.
+    cx.executor().advance_clock(GLYPH_FADE);
+    handle
+        .update(&mut vcx, |root, _, cx| {
+            root.title_bar()
+                .update(cx, |bar, cx| bar.set_focused(true, cx))
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let drawn = handle
+        .update(&mut vcx, |root, _, cx| {
+            root.title_bar()
+                .read(cx)
+                .light_fill_now(TrafficLight::Minimize, cx)
+        })
+        .unwrap();
+    assert_eq!(
+        drawn,
+        light_color(TrafficLight::Minimize, true, fg),
+        "the minimize light came back brightened"
+    );
+    assert!(
+        near(glyph_opacity(&mut vcx, handle), 0.0),
+        "glyphs came back"
+    );
+}
+
+/// The same through the platform: deactivate and reactivate the window with
+/// no pointer event. Afterwards nothing is brightened and no glyph shows.
+#[gpui::test]
+async fn hover_does_not_survive_deactivation(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let fg = fg_of("kimbo-dark");
+    hover(&mut vcx, centre(TrafficLight::Close));
+    cx.executor().advance_clock(GLYPH_FADE);
+    assert_eq!(
+        bar(&mut vcx, handle, |b| b.hovered_light()),
+        Some(TrafficLight::Close)
+    );
+
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    cx.executor().advance_clock(GLYPH_FADE);
+
+    assert!(bar(&mut vcx, handle, |b| b.is_focused()));
+    assert_eq!(bar(&mut vcx, handle, |b| b.hovered_light()), None);
+    assert!(!bar(&mut vcx, handle, |b| b.glyphs_visible()));
+    let drawn = handle
+        .update(&mut vcx, |root, _, cx| {
+            root.title_bar()
+                .read(cx)
+                .light_fill_now(TrafficLight::Close, cx)
+        })
+        .unwrap();
+    assert_eq!(
+        drawn,
+        light_color(TrafficLight::Close, true, fg),
+        "the close light came back brightened"
+    );
+    assert!(
+        near(glyph_opacity(&mut vcx, handle), 0.0),
+        "glyphs came back"
+    );
+}
