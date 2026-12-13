@@ -5,31 +5,31 @@ commit 573c4a21e02311ae87844af26b6a7a179f82858e). Do not add or remove lines by
 hand; change marks only. Marks: `[ ]` todo, `[x]` ported, `[skip: reason]`,
 `[later: Task N]` or `[later: stage N]`.
 
-- [ ] terminal/Parser.zig: esc: ESC ( B
-- [ ] terminal/Parser.zig: csi: ESC [ H
-- [ ] terminal/Parser.zig: csi: ESC [ 1 ; 4 H
-- [ ] terminal/Parser.zig: csi: SGR ESC [ 38 : 2 m
-- [ ] terminal/Parser.zig: csi: SGR colon followed by semicolon
-- [ ] terminal/Parser.zig: csi: SGR mixed colon and semicolon
-- [ ] terminal/Parser.zig: csi: SGR ESC [ 48 : 2 m
-- [ ] terminal/Parser.zig: csi: SGR ESC [4:3m colon
-- [ ] terminal/Parser.zig: csi: SGR with many blank and colon
-- [ ] terminal/Parser.zig: csi: SGR mixed colon and semicolon with blank
-- [ ] terminal/Parser.zig: csi: SGR mixed colon and semicolon setting underline, bg, fg
-- [ ] terminal/Parser.zig: csi: colon for non-m final
-- [ ] terminal/Parser.zig: csi: request mode decrqm
-- [ ] terminal/Parser.zig: csi: change cursor
-- [ ] terminal/Parser.zig: osc: change window title
-- [ ] terminal/Parser.zig: osc: change window title (end in esc)
-- [ ] terminal/Parser.zig: osc: 112 incomplete sequence
-- [ ] terminal/Parser.zig: osc: 104 empty
-- [ ] terminal/Parser.zig: osc: 105 empty
-- [ ] terminal/Parser.zig: csi: too many params
-- [ ] terminal/Parser.zig: csi: sgr with up to our max parameters
-- [ ] terminal/Parser.zig: csi: sgr beyond our max drops it
-- [ ] terminal/Parser.zig: dcs: XTGETTCAP
-- [ ] terminal/Parser.zig: dcs: params
-- [ ] terminal/Parser.zig: dcs: too many params
+- [x] terminal/Parser.zig: esc: ESC ( B
+- [x] terminal/Parser.zig: csi: ESC [ H
+- [x] terminal/Parser.zig: csi: ESC [ 1 ; 4 H
+- [x] terminal/Parser.zig: csi: SGR ESC [ 38 : 2 m
+- [x] terminal/Parser.zig: csi: SGR colon followed by semicolon
+- [x] terminal/Parser.zig: csi: SGR mixed colon and semicolon
+- [x] terminal/Parser.zig: csi: SGR ESC [ 48 : 2 m
+- [x] terminal/Parser.zig: csi: SGR ESC [4:3m colon
+- [x] terminal/Parser.zig: csi: SGR with many blank and colon
+- [x] terminal/Parser.zig: csi: SGR mixed colon and semicolon with blank
+- [x] terminal/Parser.zig: csi: SGR mixed colon and semicolon setting underline, bg, fg
+- [x] terminal/Parser.zig: csi: colon for non-m final
+- [x] terminal/Parser.zig: csi: request mode decrqm
+- [x] terminal/Parser.zig: csi: change cursor
+- [x] terminal/Parser.zig: osc: change window title
+- [x] terminal/Parser.zig: osc: change window title (end in esc)
+- [later: Task 4] terminal/Parser.zig: osc: 112 incomplete sequence
+- [later: Task 4] terminal/Parser.zig: osc: 104 empty
+- [later: Task 4] terminal/Parser.zig: osc: 105 empty
+- [x] terminal/Parser.zig: csi: too many params
+- [x] terminal/Parser.zig: csi: sgr with up to our max parameters
+- [x] terminal/Parser.zig: csi: sgr beyond our max drops it
+- [x] terminal/Parser.zig: dcs: XTGETTCAP
+- [x] terminal/Parser.zig: dcs: params
+- [x] terminal/Parser.zig: dcs: too many params
 - [ ] terminal/Terminal.zig: Terminal forwards optional scrollback limits
 - [ ] terminal/Terminal.zig: Terminal setScrollbackMaxBytes
 - [ ] terminal/Terminal.zig: Terminal setScrollbackMaxLines
