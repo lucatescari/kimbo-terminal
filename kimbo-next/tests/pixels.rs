@@ -1,0 +1,375 @@
+//! Pixel tests of the self-drawn title bar on the real Metal renderer, plus
+//! fullscreen and resize robustness.
+//!
+//! No renderer is stubbed. The first four tests draw through gpui's
+//! `MetalHeadlessRenderer` (`support::headless`) and read the frame back; the
+//! last one opens a real `NSWindow` through a real gpui `Application`, enters
+//! and leaves native fullscreen, and asks AppKit about its own buttons.
+//!
+//! This target has `harness = false` because a real gpui `Application` must
+//! run on the process's main thread, which libtest never gives a test. The
+//! runner below runs the headless tests first and the app test last (it
+//! ends the process). Pass a substring to run only matching tests:
+//! `cargo test --test pixels -- resize`.
+
+mod support;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use gpui::{px, size, AsyncApp, Size, WindowHandle};
+use kimbo_next::chrome::{light_bounds, TrafficLight, LIGHTS_LEFT, TITLE_BAR_HEIGHT};
+use kimbo_next::{open_main_window, KimboWindow};
+
+use support::{
+    activate, assert_light_at, assert_pixel, bar_colour, capture, content_colour, focused_light,
+    headless, open, pixel, resize, scale_factor, theme_fg, unfocused_light,
+};
+
+/// Every light's centre pixel has the light's colour (focused window), and
+/// the light sits exactly in its `light_bounds` (edge probes).
+fn light_centres_have_exact_colours() {
+    let mut cx = headless();
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    assert_eq!(scale, 2.0, "pixel tests run at scale factor 2.0");
+
+    for light in TrafficLight::ALL {
+        assert_light_at(&image, scale, light, focused_light(light), "focused window");
+    }
+}
+
+/// The bar covers rows 0..36 (logical) and the content starts at row 36.
+fn bar_is_36px_tall() {
+    let mut cx = headless();
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+
+    let bar = bar_colour();
+    let content = content_colour();
+    // Away from the lights, on both sides of the bar's bottom edge.
+    for x in [200.0, 600.0] {
+        let last_bar_row = gpui::point(px(x), px(TITLE_BAR_HEIGHT - 1.0));
+        let first_content_row = gpui::point(px(x), px(TITLE_BAR_HEIGHT));
+        assert_pixel(
+            pixel(&image, scale, last_bar_row),
+            bar,
+            &format!("x {x}, y 35 (last bar row)"),
+        );
+        let below = pixel(&image, scale, first_content_row);
+        assert!(
+            !support::matches(below, bar),
+            "x {x}, y 36 still has the bar colour {below:?}; the bar is taller than 36 px"
+        );
+        assert_pixel(below, content, &format!("x {x}, y 36 (first content row)"));
+    }
+}
+
+/// Resizing the window keeps every light where it was, in its colour, and
+/// the bar spans the new width.
+fn lights_survive_resize() {
+    let mut cx = headless();
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+
+    for new_size in [size(px(900.0), px(600.0)), size(px(600.0), px(400.0))] {
+        resize(&mut cx, window, new_size);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        assert_eq!(
+            (image.width(), image.height()),
+            device_size(new_size, scale),
+            "the capture has the new window size"
+        );
+        for light in TrafficLight::ALL {
+            assert_light_at(
+                &image,
+                scale,
+                light,
+                focused_light(light),
+                &format!("at {new_size:?}"),
+            );
+        }
+        let right_edge = gpui::point(new_size.width - px(1.0), px(TITLE_BAR_HEIGHT / 2.0));
+        assert_pixel(
+            pixel(&image, scale, right_edge),
+            bar_colour(),
+            &format!("bar at the right edge at {new_size:?}"),
+        );
+    }
+}
+
+/// Two windows: deactivating one greys only its lights. The test platform
+/// has one active window at a time, like AppKit's key window, so activating
+/// window B is what deactivates window A. Both windows' pixels are checked
+/// each time, so focus state leaking between windows fails the test.
+fn two_windows_keep_independent_focus_state() {
+    let mut cx = headless();
+    let a = open(&mut cx);
+    let b = open(&mut cx);
+    assert_ne!(a, b);
+
+    let fg = theme_fg();
+    let check = |cx: &mut gpui::HeadlessAppContext,
+                 window: WindowHandle<KimboWindow>,
+                 focused: bool,
+                 name: &str| {
+        let image = capture(cx, window);
+        let scale = scale_factor(cx, window);
+        for light in TrafficLight::ALL {
+            let expected = if focused {
+                focused_light(light)
+            } else {
+                unfocused_light(fg)
+            };
+            assert_pixel(
+                pixel(&image, scale, light_bounds(light).center()),
+                expected,
+                &format!(
+                    "window {name} ({}) {light:?} light",
+                    if focused { "focused" } else { "unfocused" }
+                ),
+            );
+        }
+    };
+
+    // Sanity: the two expectations really differ, so the test can tell them apart.
+    assert!(!support::matches(
+        support::to_u8(focused_light(TrafficLight::Close)),
+        unfocused_light(fg)
+    ));
+
+    activate(&mut cx, a);
+    activate(&mut cx, b); // deactivates A
+    check(&mut cx, a, false, "A");
+    check(&mut cx, b, true, "B");
+
+    activate(&mut cx, a); // deactivates B
+    check(&mut cx, a, true, "A");
+    check(&mut cx, b, false, "B");
+}
+
+fn device_size(size: Size<gpui::Pixels>, scale: f32) -> (u32, u32) {
+    (
+        (f32::from(size.width) * scale).round() as u32,
+        (f32::from(size.height) * scale).round() as u32,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Fullscreen round trip on a real NSWindow.
+// ---------------------------------------------------------------------------
+
+/// Hard limit for the whole app test. A watchdog thread ends the process with
+/// a failure if it is exceeded, so a stuck transition cannot hang CI.
+const APP_TEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Limit for a single fullscreen transition.
+const TRANSITION_TIMEOUT: Duration = Duration::from_secs(15);
+
+const FULLSCREEN_TEST: &str = "native_buttons_hidden_after_fullscreen_round_trip";
+
+/// Opens the main window in a real gpui app, toggles native fullscreen on and
+/// off, and checks that AppKit's own traffic lights stay hidden and Kimbo's
+/// close light is still drawn at x = 12. Never returns: ends the process
+/// with the test result, failing it as well when `earlier_failed`.
+fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! {
+    std::thread::spawn(|| {
+        std::thread::sleep(APP_TEST_TIMEOUT);
+        eprintln!("test {FULLSCREEN_TEST} ... FAILED (timed out after {APP_TEST_TIMEOUT:?})");
+        std::process::exit(101);
+    });
+
+    gpui_platform::application().run(move |cx| {
+        kimbo_next::init(cx);
+        let opening = open_main_window(cx);
+        cx.activate(true);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let result = match opening.await {
+                Ok(window) => fullscreen_round_trip(window, cx).await,
+                Err(error) => Err(format!("main window did not open: {error:#}")),
+            };
+            match result {
+                Ok(()) => {
+                    println!("test {FULLSCREEN_TEST} ... ok");
+                    std::process::exit(if earlier_failed { 101 } else { 0 });
+                }
+                Err(message) => {
+                    println!("test {FULLSCREEN_TEST} ... FAILED\n  {message}");
+                    std::process::exit(101);
+                }
+            }
+        })
+        .detach();
+    });
+    unreachable!("gpui Application::run returned");
+}
+
+async fn fullscreen_round_trip(
+    window: WindowHandle<KimboWindow>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    settle(window, cx).await?;
+    support::appkit::check_native_buttons_hidden(window, cx)
+        .map_err(|e| format!("before fullscreen: {e}"))?;
+
+    let windowed = window_size(window, cx)?;
+    toggle_fullscreen(window, cx, true).await?;
+    let fullscreen = window_size(window, cx)?;
+    // Proves the window really entered fullscreen, not just flipped a flag.
+    if fullscreen.width <= windowed.width || fullscreen.height <= windowed.height {
+        return Err(format!(
+            "fullscreen size {fullscreen:?} is not larger than the windowed {windowed:?}"
+        ));
+    }
+    toggle_fullscreen(window, cx, false).await?;
+    let restored = window_size(window, cx)?;
+    if restored != windowed {
+        return Err(format!(
+            "after fullscreen the window is {restored:?}, not its windowed {windowed:?}"
+        ));
+    }
+
+    support::appkit::check_native_buttons_hidden(window, cx)
+        .map_err(|e| format!("after the fullscreen round trip: {e}"))?;
+    support::appkit::check_close_light_at_left(window, cx, LIGHTS_LEFT)
+        .await
+        .map_err(|e| format!("after the fullscreen round trip: {e}"))?;
+
+    // A live resize of the real window, down to the minimum size.
+    let smaller = size(px(600.0), px(400.0));
+    window
+        .update(cx, |_, window, _| window.resize(smaller))
+        .map_err(|e| format!("window closed: {e}"))?;
+    settle(window, cx).await?;
+    let resized = window
+        .update(cx, |_, window, _| window.viewport_size())
+        .map_err(|e| format!("window closed: {e}"))?;
+    if resized != smaller {
+        return Err(format!("resize to {smaller:?} gave {resized:?}"));
+    }
+    support::appkit::check_native_buttons_hidden(window, cx)
+        .map_err(|e| format!("after resizing the real window: {e}"))?;
+    support::appkit::check_close_light_at_left(window, cx, LIGHTS_LEFT)
+        .await
+        .map_err(|e| format!("after resizing the real window: {e}"))
+}
+
+fn window_size(
+    window: WindowHandle<KimboWindow>,
+    cx: &mut AsyncApp,
+) -> Result<Size<gpui::Pixels>, String> {
+    window
+        .update(cx, |_, window, _| window.bounds().size)
+        .map_err(|e| format!("window closed: {e}"))
+}
+
+async fn toggle_fullscreen(
+    window: WindowHandle<KimboWindow>,
+    cx: &mut AsyncApp,
+    on: bool,
+) -> Result<(), String> {
+    window
+        .update(cx, |_, window, _| window.toggle_fullscreen())
+        .map_err(|e| format!("window closed: {e}"))?;
+    let started = Instant::now();
+    loop {
+        let now = window
+            .update(cx, |_, window, _| window.is_fullscreen())
+            .map_err(|e| format!("window closed: {e}"))?;
+        if now == on {
+            break;
+        }
+        if started.elapsed() > TRANSITION_TIMEOUT {
+            return Err(format!(
+                "fullscreen did not turn {} within {TRANSITION_TIMEOUT:?}",
+                if on { "on" } else { "off" }
+            ));
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    settle(window, cx).await
+}
+
+/// Waits until the window's bounds stop changing, so AppKit's fullscreen
+/// animation (which runs after the style mask flips) has finished.
+async fn settle(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> Result<(), String> {
+    const STABLE_FOR: Duration = Duration::from_millis(700);
+    let started = Instant::now();
+    let mut last = None;
+    let mut stable_since = Instant::now();
+    loop {
+        let bounds = window
+            .update(cx, |_, window, _| window.bounds())
+            .map_err(|e| format!("window closed: {e}"))?;
+        if last != Some(bounds) {
+            last = Some(bounds);
+            stable_since = Instant::now();
+        } else if stable_since.elapsed() >= STABLE_FOR {
+            return Ok(());
+        }
+        if started.elapsed() > TRANSITION_TIMEOUT {
+            return Err(format!(
+                "window bounds still changing after {TRANSITION_TIMEOUT:?}"
+            ));
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Runner.
+// ---------------------------------------------------------------------------
+
+fn main() -> ExitCode {
+    let filter: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .collect();
+    let selected = |name: &str| filter.is_empty() || filter.iter().any(|f| name.contains(f));
+
+    let headless_tests: [(&str, fn()); 4] = [
+        (
+            "light_centres_have_exact_colours",
+            light_centres_have_exact_colours,
+        ),
+        ("bar_is_36px_tall", bar_is_36px_tall),
+        ("lights_survive_resize", lights_survive_resize),
+        (
+            "two_windows_keep_independent_focus_state",
+            two_windows_keep_independent_focus_state,
+        ),
+    ];
+
+    let mut failed = false;
+    for (name, test) in headless_tests {
+        if !selected(name) {
+            continue;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(test)) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed = true;
+            }
+        }
+    }
+
+    if selected(FULLSCREEN_TEST) {
+        // Ends the process, failing it if a headless test failed too.
+        native_buttons_hidden_after_fullscreen_round_trip(failed);
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

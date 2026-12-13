@@ -2716,7 +2716,12 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "gpui_platform_apple",
+ "image",
  "kimbo-config",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "raw-window-handle",
 ]
 
 [[package]]

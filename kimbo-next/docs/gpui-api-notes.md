@@ -195,3 +195,57 @@ Test platform behaviour found in Task 3:
   test-window panics listed above.
 - Calling `set_native_titlebar_visibility(false)` inside the `open_window`
   build closure works: the platform window exists by then.
+
+## Pixel tests and fullscreen (Task 4)
+
+Used by `tests/pixels.rs` and `tests/support/`.
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `HeadlessAppContext::simulate_window_scale_factor_change` | `G/app/headless_app_context.rs:134` | `pub fn simulate_window_scale_factor_change(&mut self, window: AnyWindowHandle, scale_factor: f32)` | Calls the test window's `simulate_resize` with its stored bounds. `TestWindow::simulate_resize` itself is not reachable from a `HeadlessAppContext` (`test_window` is `pub(crate)`). |
+| `Window::resize` | `G/window.rs:3582` | `pub fn resize(&mut self, size: Size<Pixels>)` | On the test window it only stores the bounds (no layout). Headless resize recipe: `window.resize(size)`, then `simulate_window_scale_factor_change(window, same_scale)` fires the resize callback, so `viewport_size()` and layout follow. On a real `MacWindow` it resizes the content and AppKit relayouts. |
+| `Window::render_to_image` | `G/window.rs:3554` | `pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage>` | `cfg(test-support)`. Works on a **real** `MacWindow` too (`M/window.rs:2602`), rendering the last frame offscreen with the window's own Metal renderer. Renders the last drawn scene: `window.refresh()` and let a frame pass first. |
+| `Window::refresh` | `G/window.rs:3031` | `pub fn refresh(&mut self)` | Marks the window dirty. In test mode (`HeadlessAppContext`) dirty windows are drawn on effect flush (`G/app.rs:2437`), so `refresh` + `run_until_parked` gives a fresh frame. |
+| `MetalRenderer::new_headless` | `A/metal_renderer.rs:220` | | Created with `opaque = true`. |
+
+Capture colour model (headless, `A/metal_renderer.rs`):
+
+- Target `BGRA8Unorm` (not `_sRGB`): values are the sRGB-encoded bytes,
+  no linear conversion. Verified: `#141414` reads back as 20, 20, 20.
+- Headless clear colour is opaque black (alpha 1, `draw_primitives_to_texture`
+  :718). `WindowBackgroundAppearance::Transparent` never reaches the headless
+  renderer, so captured alpha is 255 and RGB is already composited.
+  A real transparent window clears to (0, 0, 0, 0) instead.
+- Blending is straight source-over (`SourceAlpha`, `OneMinusSourceAlpha`,
+  :1386), not premultiplied.
+
+`HeadlessAppContext` and Kimbo's async window open: `open_main_window` returns
+a `Task`; hold it (dropping it cancels the open), `run_until_parked()`, then
+find the new handle in `cx.windows()`. Activation is the test platform's: one
+active window at a time, activating one deactivates the other.
+
+Real-window tests (fullscreen):
+
+- `MacPlatform` must be created on the main thread, so the test target uses
+  `harness = false` and runs `gpui_platform::application().run(..)` in
+  `main`. End it with `std::process::exit(code)` from a foreground task; a
+  watchdog thread exits with a failure after a timeout.
+- `AsyncApp` (`cx.spawn(async move |cx: &mut AsyncApp| ..)`): `WindowHandle::update(cx, ..)`
+  works with it; wait with `cx.background_executor().timer(d).await`.
+- `Window::toggle_fullscreen` is deferred; `Window::is_fullscreen` reads the
+  `FullScreen` style mask, which flips at the start of AppKit's animation.
+  Wait for `window.bounds()` to stop changing before checking anything.
+- `Window` has an inherent `window_handle()` (gpui's handle), so call the
+  raw one as `raw_window_handle::HasWindowHandle::window_handle(window)`.
+- objc2 0.6 and objc2-app-kit 0.3.2 (`default-features = false`, features
+  `std NSButton NSControl NSResponder NSView NSWindow`) are the versions
+  `gpui_platform_macos` already uses; adding them as dev-deps adds no crates.
+- Fullscreen and AppKit's own traffic lights (macOS 27.0): after
+  `set_native_titlebar_visibility(false)`, a full enter/exit round trip and a
+  live resize leave the close, minimize and zoom buttons hidden. gpui
+  re-applies the hidden state on `windowDidExitFullScreen:` and
+  `windowDidResize:` through `move_traffic_light` (`M/window.rs:722`,
+  :3402, :3443) whenever `native_titlebar_visible` is false. An experiment
+  that hid the container directly (without gpui's flag) also survived the
+  round trip, so AppKit itself did not re-show it on this macOS. No
+  workaround in `window.rs` is needed.

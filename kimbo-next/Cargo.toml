@@ -35,3 +35,27 @@ kimbo-config = { path = "../crates/kimbo-config" }
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+# Pixel tests (tests/pixels.rs): a real text system for the headless Metal
+# context, the RgbaImage type it returns, and AppKit access to the real
+# NSWindow for the fullscreen round trip. objc2 0.6 / objc2-app-kit 0.3.2
+# are the versions gpui_platform_macos already uses, so no second tree.
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
+image = { version = "0.25", default-features = false }
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+
+# Runs on the main thread: the fullscreen test needs a real gpui
+# `Application` (MacPlatform panics off the main thread), which libtest's
+# worker threads cannot host. pixels.rs has its own small runner.
+[[test]]
+name = "pixels"
+path = "tests/pixels.rs"
+harness = false
