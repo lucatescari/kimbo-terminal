@@ -82,6 +82,13 @@ describe("xterm 6 scrollbar", () => {
       "hidden at rest",
     );
 
+    // Scroll for real, as the app does (terminal.ts adds `.scrolling` from
+    // term.onScroll). xterm only keeps `.visible` on the bar for about 500 ms
+    // after a scroll unless the pointer is over it, then swaps in
+    // `invisible fade`, which our rule does not match. Adding the class
+    // without a scroll passed only while that earlier reveal happened to
+    // last.
+    term.scrollLines(-10);
     host.classList.add("scrolling");
     await settlesOn(
       () => getComputedStyle(bar).opacity,

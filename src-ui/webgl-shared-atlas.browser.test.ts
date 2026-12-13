@@ -101,6 +101,18 @@ describe("shared WebGL glyph atlas across panes", () => {
         await document.fonts.load(`${size}px '${family}'`, "abcxyzABCXYZ0123");
       }
     }
+    // The first WebGL context in a page pays for GPU process startup and
+    // shader compilation. Under a full browser run that can exceed the
+    // terminal's 250 ms stall budget, which retires WebGL for that pane on
+    // purpose, and a retired pane never gets a replacement renderer after a
+    // context loss. Pay that cost here, on a pane no test looks at.
+    const warmParent = document.createElement("div");
+    warmParent.style.cssText = "position:fixed;left:0;top:0;width:640px;height:240px;overflow:hidden";
+    document.body.appendChild(warmParent);
+    const warm = await createTerminalSession(warmParent);
+    await nextFrame();
+    warm.dispose();
+    warmParent.remove();
   });
 
   const openPane = async (text: string): Promise<Session> => {
