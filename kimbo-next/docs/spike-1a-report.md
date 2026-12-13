@@ -1,0 +1,88 @@
+# Spike 1a report: window chrome on GPUI 0.3.0
+
+Branch `feat/next-window-chrome`. Go or no-go is the owner's call, after the checklist below.
+
+## What the spike shows
+
+Kimbo's window chrome (system title bar replaced by a self-drawn 36 px bar with traffic lights, behind-window vibrancy, opacity) can be built on GPUI 0.3.0 while keeping the real macOS window. The system window corner, shadow, Stage Manager, Mission Control and tiling therefore come from AppKit, not from our code. The open question for the owner is whether the system corner radius is acceptable (see the radius section).
+
+## GPUI API notes in short
+
+Full detail with file and line references is in `docs/gpui-api-notes.md`.
+
+- The kill switch passed. `Window::set_native_titlebar_visibility`, `start_window_move`, `titlebar_double_click` (honours the Desktop & Dock double-click setting), `minimize_window`, `zoom_window` and `toggle_fullscreen` all exist with real macOS implementations. `WindowOptions::app_owns_titlebar_drag` exists under that name.
+- `open_window` is async in 0.3.0 (returns a `Task`). A platform backend needs `gpui_platform` with the `font-kit` feature, otherwise no text is drawn.
+- `WindowControlArea::Drag` does nothing on macOS. Drag works from a mouse-down handler that calls `start_window_move`.
+- The GPUI test platform records no window-control calls (move, minimize and zoom panic), so Kimbo owns a small window-controls seam. Real behaviour is covered by pixel and AppKit tests on a real window.
+- Real Metal pixels can be read in tests (`capture_screenshot`, `render_to_image`), which is how the chrome is checked at pixel level.
+- The raw window handle is available, but its view is GPUI's own Metal view. Vibrancy is installed in the content view behind it, not on it.
+- The crate needs the Rust 1.100.0 toolchain (pinned in `rust-toolchain.toml`).
+
+## Test results
+
+Gate run once before the commit, in `kimbo-next/`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all exit 0.
+
+| Suite | Tests | Result |
+|---|---|---|
+| lib unit tests (geometry, colours, glyphs) | 13 | pass |
+| `tests/smoke.rs` | 1 | pass |
+| `tests/title_bar.rs` (hover, focus, drag, double-click, theme, resize) | 20 | pass |
+| `tests/pixels.rs` (real Metal pixels, fullscreen round trip, resize) | 5 | pass |
+| `tests/vibrancy.rs` (view order, refocus, opacity, appearance) | 4 | pass |
+
+43 tests, 0 failed. The pixel and vibrancy tests open real windows, and the fullscreen test takes a Space for about 5 seconds, so a plain `cargo test` is not silent.
+
+## Corner radius
+
+| Source | Radius |
+|---|---|
+| Tauri Kimbo (reference) | 14 px |
+| kimbo-next on this macOS (Darwin 27.0.0), circular-equivalent from the diagonal | 17.1 pt |
+| kimbo-next, first fully opaque pixel along the top row and left column | 24 px |
+
+How it was measured: `scripts/compare-chrome.sh` captures the window with `screencapture -o -l <id>` (no shadow), finds the first fully opaque pixel along the diagonal from the top-left corner (index 5), and converts with R = d / (1 - 1/sqrt 2). The macOS corner is a continuous curve, not a circle, so the circular-equivalent figure sits below the point where the edge becomes straight (24 px). Either way the system corner is rounder than Tauri's 14 px.
+
+Caveat: this run was on a 1x display (2560 x 1440), so the capture is 1x and each figure is accurate to about one pixel. On a Retina display the script measures at 2x and is finer. The owner should rerun it on the machine they judge on. Vibrancy's own corner radius of 14 has no visible effect on this titled window, because the window's corner mask is the larger one.
+
+## Side by side
+
+![Top-left 120 x 60 pt of the window, drawn at 2x](chrome-compare.png)
+
+Live Kimbo was not running, so the image shows kimbo-next only. To get Tauri on the left, start Kimbo yourself and run `kimbo-next/scripts/compare-chrome.sh`. The script never starts or quits Kimbo and sends no keystrokes. It needs Screen Recording permission for the terminal; if the capture fails it prints the exact `screencapture` command to run by hand.
+
+## Owner checklist (by hand)
+
+Run `cd kimbo-next && cargo run`, then:
+
+- [ ] Window menu items work (Minimize, Zoom, Fullscreen entries). The spike installs no menus of its own, so if the menu bar has no Window menu, record that as a finding for the real app.
+- [ ] Cmd-M minimizes.
+- [ ] The green light and Ctrl-Cmd-F both enter fullscreen, and leaving fullscreen restores the bar and lights at the right place.
+- [ ] Stage Manager shows the window correctly.
+- [ ] Mission Control works. Window tiling works: drag to the screen edge, and Window > Move & Resize.
+- [ ] Dragging from anywhere on the bar except the lights moves the window. Pressing a light never starts a drag.
+- [ ] Double-click on the bar follows System Settings > Desktop & Dock > "Double-click a window's title bar" (zoom, minimize or nothing).
+- [ ] After a drag starts on the first click, a quick double-click on the bar still registers as a double-click (macOS may not deliver it as one).
+- [ ] Hover on an inactive window: lights and glyphs behave sensibly (the unit tests do not prove this by eye).
+- [ ] Cmd-Tab away and back: no visible flash from the vibrancy view being re-applied.
+- [ ] Cmd-Shift-T cycles the built-in themes and the bar recolours without a restart.
+- [ ] Judge the corner radius against Tauri in the side-by-side image and in use.
+- [ ] CI question: the `next (macos)` job needs Metal and a GUI session (native fullscreen) on macos-15. This is unverified until the branch is pushed. If the runner cannot do it, the pixel and vibrancy tests need an opt-out or a self-hosted runner.
+
+## Known gaps against the Tauri chrome
+
+- Hover and glyph fades are linear, not the CSS ease curve.
+- Hovering a light darkens its fill only.
+- The 1 px divider under the bar is not drawn.
+- Cmd-Shift-T is bound in all builds, not only debug builds.
+- The opacity test reads the alpha of GPUI's own Metal output and the non-opaque window and layer. It does not capture the desktop through the window, which would need Screen Recording permission.
+- `cargo test` takes a fullscreen Space for about 5 seconds and opens real windows, and the refocus test steals focus for a few seconds.
+- Tauri's vibrancy extras are not ported (only material, blending, active state and the appearance follow-up are).
+
+## Deferred minor findings
+
+From the task reviews, none blocking:
+
+- Task 1: dropped the `use kimbo_config as _` placeholder when Task 2 used the crate.
+- Task 3: hex to colour conversion is repeated in `colors.rs`, `window.rs` and the tests. `cycle_theme` resolves every built-in theme per keypress and matches by display name. `focused` is stored on both `KimboWindow` and `TitleBar`.
+- Task 4: the right and bottom edge probes sit 0 px outside while the labels say 1 px. Scale 2.0 is asserted in one test only, not in the capture helper. The custom test runner treats a `--skip` value as a filter and exits 0 on zero matches. `tests/support` has a blanket `#![allow(dead_code)]`. The past-width press assertion is weak at 600 px (the grow step catches it).
+- Task 5: no test of vibrancy at open without activation (the code path applies it unconditionally in `KimboWindow::new`). The refocus identity test compares a raw address without retaining the old view, so it could fail falsely. A vibrancy failure is logged at debug where Tauri logs at warn. A failing vibrancy test leaves its windows open. `setAppearance` from `render` relies on GPUI deferral and needs a comment.
