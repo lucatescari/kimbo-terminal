@@ -4,7 +4,10 @@
 #
 #   scripts/port-index.sh          rewrite PORTED.md, keeping existing marks
 #   scripts/port-index.sh --check  exit 1 if PORTED.md lacks a test that the
-#                                  pinned source has (stale lines only warn)
+#                                  pinned source has (stale lines only warn),
+#                                  or if a test named by a port comment
+#                                  ('// Ghostty: <file>.zig "<name>".' on its
+#                                  own line) is not marked [x]
 #
 # Marks: [ ] todo, [x] ported, [skip: reason], [later: Task N] / [later: stage N].
 # A [x] may be followed by "(partial: what was dropped, rest in Task N) ";
@@ -72,6 +75,25 @@ if [ "$MODE" = check ]; then
     echo "error: PORTED.md is missing tests from the pinned source:" >&2
     echo "$MISSING" | sed -n 1,20p >&2
     echo "run scripts/port-index.sh to regenerate" >&2
+    exit 1
+  fi
+  # Ported tests carry a "// Ghostty: <file>.zig "<test name>"." comment.
+  # Each one whose test is in the index must be marked [x] there.
+  UNMARKED="$(
+    {
+      sed -n -E 's/^- \[([^]]*)\] (\(partial: [^)]*\) )?([^:]*\/)?([^/:]+\.zig): (.*)$/M\t\4: \5\t\1/p' "$OUT"
+      grep -rhE '^[[:space:]]*// Ghostty: [^ ]+\.zig ".*"\.[[:space:]]*$' \
+        "$ROOT/crates/kimbo-vt/src" "$ROOT/crates/kimbo-vt/tests" "$ROOT/tools/vt-reference" \
+        --include='*.rs' |
+        sed -E 's/^[[:space:]]*\/\/ Ghostty: ([^ ]+)\.zig "(.*)"\.[[:space:]]*$/R\t\1.zig: \2/'
+    } | awk -F '\t' '
+      $1 == "M" { mark[$2] = $3; next }
+      $1 == "R" && ($2 in mark) && mark[$2] != "x" { print $2 " is ported but marked [" mark[$2] "]" }
+    ' | LC_ALL=C sort -u
+  )"
+  if [ -n "$UNMARKED" ]; then
+    echo "error: ported tests (a // Ghostty: comment names them) not marked [x] in PORTED.md:" >&2
+    echo "$UNMARKED" | sed -n 1,20p >&2
     exit 1
   fi
   echo "PORTED.md is current ($(wc -l < "$TMP.keys" | tr -d ' ') tests)"

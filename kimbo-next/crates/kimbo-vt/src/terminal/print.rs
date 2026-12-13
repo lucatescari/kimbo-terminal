@@ -579,7 +579,8 @@ impl Core {
     /// when it stopped at a right margin.
     #[inline(never)]
     pub(super) fn print_wrap(&mut self) {
-        if self.screen.cursor.x == self.cols() - 1 {
+        let mark_wrap = self.screen.cursor.x == self.cols() - 1;
+        if mark_wrap {
             self.screen
                 .pages
                 .active_row_mut(self.screen.cursor.y)
@@ -587,6 +588,12 @@ impl Core {
         }
         self.index();
         self.screen.cursor.x = self.region.left;
+        if mark_wrap {
+            self.screen
+                .pages
+                .active_row_mut(self.screen.cursor.y)
+                .set_wrap_continuation(true);
+        }
     }
 }
 

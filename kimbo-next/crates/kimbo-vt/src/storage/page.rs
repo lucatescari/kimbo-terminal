@@ -658,13 +658,14 @@ impl Page {
     }
 
     /// Copies a whole row of `src` into `dst_row`: its cells (cut at the
-    /// narrower page) and its soft-wrap and prompt marks. The row keeps its
+    /// narrower page) and its soft-wrap, wrap-continuation and prompt marks. The row keeps its
     /// own identity.
     pub(crate) fn clone_row_from(&mut self, dst_row: usize, src: &Page, src_row: usize) {
         self.clone_partial_row_from(dst_row, src, src_row, 0, self.cols);
         let meta = *src.meta(src_row);
         let dst = &mut self.rows[dst_row];
         dst.soft_wrapped = meta.soft_wrapped;
+        dst.wrap_continuation = meta.wrap_continuation;
         dst.prompt = meta.prompt;
         dst.dirty = true;
     }

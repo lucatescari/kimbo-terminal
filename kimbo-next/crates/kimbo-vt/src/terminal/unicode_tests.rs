@@ -2100,3 +2100,44 @@ fn grapheme_transfer_when_widening_wraps_to_a_new_row() {
     assert_eq!(cps(&t, 0, rows - 1), [0x2764, 0x200D, 0x1F44D]);
     assert_eq!(wide(&t, cols - 1, rows - 2), Wide::SpacerHead);
 }
+
+fn continues(t: &Terminal, y: u16) -> bool {
+    active(t, y).wrap_continuation()
+}
+
+/// `wrap_continuation` is set where Ghostty's `printWrap` sets it (a wrap
+/// off the screen's edge, not at a right margin) and cleared where its
+/// `cursorResetWrap` clears it. The differential cases compare the flag on
+/// every row; this checks the sites directly.
+#[test]
+fn wrap_continuation_follows_ghosttys_sites() {
+    let mut t = term(5, 4);
+    ps(&mut t, "abcdefg");
+    assert!(wrapped(&t, 0) && continues(&t, 1));
+    // EL 2 on the wrapped row: the next row stops continuing it.
+    pos(&mut t, 1, 1);
+    t.feed(b"\x1b[2K");
+    assert!(!wrapped(&t, 0) && !continues(&t, 1));
+
+    // A wrap at a right margin marks neither row.
+    let mut t = term(5, 4);
+    lr(&mut t, 1, 3);
+    pos(&mut t, 1, 1);
+    ps(&mut t, "abcd");
+    assert!(!wrapped(&t, 0) && !continues(&t, 1));
+}
+
+/// The Task 9 review's reproducer: a region scroll moves a row that does
+/// not continue a wrap under the still-wrapped row 0, so ECH at its start
+/// leaves row 0's spacer head alone (Ghostty's `splitCellBoundary` reads
+/// the moved row's own flag).
+#[test]
+fn region_scroll_keeps_the_moved_rows_wrap_continuation() {
+    let mut t = term(5, 4);
+    t.feed("\x1b[2;4r\x1b[1;1Habcd\u{4E2D}\r\n\u{4E2D}x\x1b[4;1H\n".as_bytes());
+    assert!(wrapped(&t, 0));
+    assert!(!continues(&t, 1));
+    assert_eq!(wide(&t, 0, 1), Wide::Wide);
+    t.feed(b"\x1b[2;1H\x1b[41m\x1b[X");
+    assert_eq!(wide(&t, 4, 0), Wide::SpacerHead);
+}

@@ -138,7 +138,7 @@ impl PageList {
     }
 
     /// Moves active row `src_y` onto `dst_y`: its cells and its metadata
-    /// (identity, soft wrap, prompt mark). What `dst_y` held is dropped.
+    /// (identity, soft wrap, wrap continuation, prompt mark). What `dst_y` held is dropped.
     /// `src_y` is left with empty cells and its old metadata; the caller
     /// overwrites or blanks it.
     pub fn move_row(&mut self, src_y: u16, dst_y: u16) {
@@ -232,7 +232,7 @@ impl PageList {
     }
 
     /// Copies `src` (a row of any page list) onto active row `y`, cut at
-    /// the narrower width: cells and soft-wrap and prompt marks. The row
+    /// the narrower width: cells and soft-wrap, wrap-continuation and prompt marks. The row
     /// keeps its identity.
     pub fn copy_active_row_from(&mut self, y: u16, src: &RowRef<'_>) {
         assert!(y < self.rows, "active row {y} out of range");

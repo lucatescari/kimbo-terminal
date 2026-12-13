@@ -724,14 +724,14 @@ fn page_list_erase_row_recycled_row_has_default_metadata() {
     {
         let mut row = list.active_row_mut(0);
         row.set_soft_wrapped(true);
+        row.set_wrap_continuation(true);
         row.set_prompt(PromptKind::Prompt);
     }
     let old_ids: Vec<RowId> = (0..3).map(|y| list.row(y).id()).collect();
     list.erase_row(0);
     let bottom = list.row(2);
     assert!(!bottom.soft_wrapped());
-    // A row continues the one above it when that one is soft-wrapped.
-    assert!(!list.row(1).soft_wrapped());
+    assert!(!bottom.wrap_continuation());
     assert_eq!(bottom.meta().prompt, PromptKind::None);
     assert!(
         !old_ids.contains(&bottom.id()),
@@ -752,15 +752,14 @@ fn page_list_erase_row_bounded_recycled_row_has_default_metadata() {
         {
             let mut row = list.active_row_mut(0);
             row.set_soft_wrapped(true);
+            row.set_wrap_continuation(true);
             row.set_prompt(PromptKind::Prompt);
         }
         list.erase_row_bounded(0, limit);
         let recycled = limit.min(2);
         let row = list.row(usize::from(recycled));
         assert!(!row.soft_wrapped(), "limit {limit}");
-        if recycled > 0 {
-            assert!(!list.row(usize::from(recycled) - 1).soft_wrapped());
-        }
+        assert!(!row.wrap_continuation(), "limit {limit}");
         assert_eq!(row.meta().prompt, PromptKind::None, "limit {limit}");
     }
 }

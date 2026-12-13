@@ -291,7 +291,13 @@ impl Core {
             if start > 0 {
                 self.clear_wrap(start - 1);
             }
+            if n < rem {
+                self.clear_wrap_continuation(start + n);
+            }
             self.clear_wrap(r.bottom);
+            if r.bottom + 1 < self.rows() {
+                self.clear_wrap_continuation(r.bottom + 1);
+            }
         } else {
             for y in start..=r.bottom {
                 self.row_will_be_shifted(y);
@@ -336,8 +342,12 @@ impl Core {
             if start > 0 {
                 self.clear_wrap(start - 1);
             }
+            self.clear_wrap_continuation(start);
             if n < rem {
                 self.clear_wrap(r.bottom - n);
+            }
+            if r.bottom + 1 < self.rows() {
+                self.clear_wrap_continuation(r.bottom + 1);
             }
         } else {
             for y in start..=r.bottom {
@@ -370,6 +380,16 @@ impl Core {
             if row.as_ref().cell(last).wide() == Wide::SpacerHead {
                 row.set_wide(last, Wide::Narrow);
             }
+        }
+    }
+
+    /// Row `y` no longer continues a soft wrap from the row above (Ghostty's
+    /// `rowClearWrapContinuation`).
+    fn clear_wrap_continuation(&mut self, y: u16) {
+        let mut row = self.screen.pages.active_row_mut(y);
+        if row.as_ref().wrap_continuation() {
+            row.set_wrap_continuation(false);
+            row.mark_dirty();
         }
     }
 

@@ -29,6 +29,11 @@ pub struct RowMeta {
     pub id: RowId,
     /// The row continues on the next row (autowrap, not a newline).
     pub soft_wrapped: bool,
+    /// The row continues a soft wrap from the row above (Ghostty's
+    /// `wrap_continuation`). Set when text wraps onto it and cleared where
+    /// Ghostty clears it; rows that move keep it, so it can differ from
+    /// the row above's `soft_wrapped`.
+    pub wrap_continuation: bool,
     /// Changed since the renderer last cleared the flag.
     pub dirty: bool,
     pub prompt: PromptKind,
@@ -39,6 +44,7 @@ impl RowMeta {
         RowMeta {
             id,
             soft_wrapped: false,
+            wrap_continuation: false,
             dirty: true,
             prompt: PromptKind::None,
         }
@@ -63,6 +69,10 @@ impl<'a> RowRef<'a> {
 
     pub fn soft_wrapped(&self) -> bool {
         self.meta().soft_wrapped
+    }
+
+    pub fn wrap_continuation(&self) -> bool {
+        self.meta().wrap_continuation
     }
 
     pub fn cells(&self) -> &'a [Cell] {
@@ -199,6 +209,12 @@ impl RowMut<'_> {
         let meta = self.page.meta_mut(self.row);
         meta.soft_wrapped = on;
         meta.dirty = true;
+    }
+
+    /// Sets [`RowMeta::wrap_continuation`]. Does not mark the row dirty
+    /// (Ghostty writes the flag directly).
+    pub fn set_wrap_continuation(&mut self, on: bool) {
+        self.page.meta_mut(self.row).wrap_continuation = on;
     }
 
     pub fn set_prompt(&mut self, prompt: PromptKind) {

@@ -50,6 +50,10 @@ pub struct DumpRow {
     pub cells: Vec<DumpCell>,
     /// The row continues on the next one (autowrap, not a newline).
     pub soft_wrapped: bool,
+    /// The row continues a soft wrap from the row above (Ghostty's
+    /// `wrap_continuation`). Usually the row above's `soft_wrapped`, but
+    /// rows moved by scrolls and line edits keep their own.
+    pub wrap_continuation: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +205,12 @@ fn diff_row(label: &str, a: &DumpRow, b: &DumpRow, out: &mut Vec<String>) {
             a.soft_wrapped, b.soft_wrapped
         ));
     }
+    if a.wrap_continuation != b.wrap_continuation {
+        out.push(format!(
+            "{label}: wrap_continuation kimbo={} ghostty={}",
+            a.wrap_continuation, b.wrap_continuation
+        ));
+    }
     if a.cells.len() != b.cells.len() {
         out.push(format!(
             "{label}: cells kimbo={} ghostty={}",
@@ -262,6 +272,7 @@ mod tests {
         DumpRow {
             cells,
             soft_wrapped: false,
+            wrap_continuation: false,
         }
     }
 

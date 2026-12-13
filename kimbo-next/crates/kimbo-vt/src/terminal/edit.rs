@@ -100,18 +100,16 @@ impl Core {
             return;
         }
         self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
+        if y + 1 < self.rows() {
+            self.screen
+                .pages
+                .active_row_mut(y + 1)
+                .set_wrap_continuation(false);
+        }
         let last = self.cols() - 1;
         if self.active_row(y).cell(last).wide() == Wide::SpacerHead {
             self.clear_cells(y, last..last + 1);
         }
-    }
-
-    /// Whether the cursor's row continues a soft wrap from the row above
-    /// (Ghostty's `wrap_continuation`, which kimbo-vt reads from the row
-    /// above, in scrollback for the top row).
-    fn continues_wrap(&self, y: u16) -> bool {
-        let abs = self.screen.pages.scrollback_rows() + usize::from(y);
-        abs > 0 && self.screen.pages.row(abs - 1).soft_wrapped()
     }
 
     /// Ghostty's `splitCellBoundary`: an edit is about to change the cells
@@ -131,7 +129,10 @@ impl Core {
         }
         // A wide character at the start of a continued row may have left a
         // spacer head at the end of the row above.
-        if x <= 1 && self.continues_wrap(y) && self.active_row(y).cell(0).wide() == Wide::Wide {
+        let row = self.active_row(y);
+        if x <= 1 && row.wrap_continuation() && row.cell(0).wide() == Wide::Wide {
+            // A continued row has a row above it, in scrollback for the
+            // top row.
             let above = self.screen.pages.scrollback_rows() + usize::from(y) - 1;
             let mut row = self.screen.pages.row_mut(above);
             if row.as_ref().cell(cols - 1).wide() == Wide::SpacerHead {
@@ -201,6 +202,7 @@ impl Core {
         if !protected {
             let mut row = self.screen.pages.active_row_mut(y);
             row.set_soft_wrapped(false);
+            row.set_wrap_continuation(false);
             row.set_prompt(PromptKind::None);
         }
     }

@@ -191,11 +191,14 @@ fn dump_row(term: &Terminal<'static, 'static>, cols: u16, y: u32) -> DumpRow {
         term.grid_ref(Point::Screen(Coordinate { x, y }))
             .expect("grid ref")
     };
-    let soft_wrapped = at(0).row().expect("row").is_wrapped().expect("wrap");
+    let row = at(0).row().expect("row");
+    let soft_wrapped = row.is_wrapped().expect("wrap");
+    let wrap_continuation = row.is_wrap_continuation().expect("wrap continuation");
     let cells = (0..cols).map(|x| dump_cell(&at(x))).collect();
     DumpRow {
         cells,
         soft_wrapped,
+        wrap_continuation,
     }
 }
 

@@ -219,12 +219,14 @@ fn wrapped_line_with_prompt() -> Terminal {
     t
 }
 
-/// Rows `ys` of the active area have no soft wrap and no prompt mark.
+/// Rows `ys` of the active area have no soft wrap, continue none and have
+/// no prompt mark.
 fn assert_default_metadata(t: &Terminal, ys: std::ops::Range<usize>) {
     let first = t.core.screen.pages.scrollback_rows();
     for y in ys {
         let row = t.core.screen.pages.row(first + y);
         assert!(!row.soft_wrapped(), "row {y} still wraps");
+        assert!(!row.wrap_continuation(), "row {y} still continues a wrap");
         assert_eq!(
             row.meta().prompt,
             crate::storage::row::PromptKind::None,

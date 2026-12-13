@@ -101,7 +101,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to the next line
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps below the scroll region
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening scrolls a single row
-- [ ] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to a page without grapheme capacity
+- [x] (partial: the compacted page without grapheme capacity, kimbo-vt interns clusters in a growable table; rest not ported, no later task) terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to a page without grapheme capacity
 - [x] terminal/Terminal.zig: Terminal: VS16 to make wide character with pending wrap
 - [x] terminal/Terminal.zig: Terminal: VS16 to make wide character with mode 2027
 - [x] terminal/Terminal.zig: Terminal: VS16 repeated with mode 2027
@@ -540,7 +540,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines preserves wrap of rows shifted together
 - [x] terminal/Terminal.zig: Terminal: deleteLines preserves wrap of rows shifted together
 - [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines soft wrap state
-- [ ] terminal/Terminal.zig: Terminal: insertLines and deleteLines clear a spacer head with its wrap
+- [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines clear a spacer head with its wrap
 - [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines keep soft wraps across a page boundary
 - [ ] terminal/Screen.zig: Screen forwards optional scrollback limits
 - [ ] terminal/Screen.zig: Screen reset cursor pin is not garbage

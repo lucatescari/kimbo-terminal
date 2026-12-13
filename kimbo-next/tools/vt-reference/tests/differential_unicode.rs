@@ -116,6 +116,73 @@ fn wide_characters_at_edges_and_margins_match() {
     }
 }
 
+/// Edits across wide characters and spacer heads: ECH, ICH, DCH, IL and
+/// DL, with and without margins, and after a region scroll that moves a
+/// row under a wrapped row (Ghostty's `wrap_continuation`).
+#[test]
+fn edits_across_wide_characters_match() {
+    // Row 0 ends in a spacer head; row 1 continues it with a wide
+    // character at column 0.
+    const W: &str = "abcde\u{4E2D}f\u{4E2D}\r\n\u{1F600}xy\u{4E8C}";
+    let edits: &[(&str, &str)] = &[
+        ("ECH on a tail", "\x1b[2;2H\x1b[X"),
+        ("ECH at a continued row's start", "\x1b[2;1H\x1b[X"),
+        ("ECH over two wide", "\x1b[2;2H\x1b[3X"),
+        ("ECH on the spacer head", "\x1b[1;6H\x1b[X"),
+        ("ICH on a tail", "\x1b[2;2H\x1b[@"),
+        ("ICH pushes a wide off", "\x1b[2;1H\x1b[2@"),
+        ("DCH on a tail", "\x1b[2;2H\x1b[P"),
+        ("DCH before the spacer head", "\x1b[1;5H\x1b[P"),
+        ("DCH at a continued row's start", "\x1b[2;1H\x1b[P"),
+        ("IL at the continued row", "\x1b[2;1H\x1b[L"),
+        ("DL at the wrapped row", "\x1b[1;1H\x1b[M"),
+        ("DL at the continued row", "\x1b[2;1H\x1b[M"),
+        ("EL right from a tail", "\x1b[2;2H\x1b[K"),
+        ("EL left to a head", "\x1b[2;3H\x1b[1K"),
+        ("margins ECH", "\x1b[?69h\x1b[2;4s\x1b[2;2H\x1b[X"),
+        ("margins ICH", "\x1b[?69h\x1b[2;4s\x1b[2;2H\x1b[@"),
+        ("margins DCH", "\x1b[?69h\x1b[2;4s\x1b[2;2H\x1b[P"),
+        ("margins IL", "\x1b[?69h\x1b[2;4s\x1b[1;2H\x1b[L"),
+        ("margins DL", "\x1b[?69h\x1b[2;4s\x1b[1;2H\x1b[M"),
+        (
+            "margins DL from the left",
+            "\x1b[?69h\x1b[1;5s\x1b[1;1H\x1b[M",
+        ),
+        (
+            "margins IL at the right edge",
+            "\x1b[?69h\x1b[3;6s\x1b[1;3H\x1b[L",
+        ),
+        ("margins DECIC", "\x1b[?69h\x1b[2;5s\x1b[2;2H\x1b[2'}"),
+        ("margins DECDC", "\x1b[?69h\x1b[2;5s\x1b[2;2H\x1b[2'~"),
+    ];
+    for (name, edit) in edits {
+        let bytes = format!("{W}\x1b[41m{edit}");
+        differential_case(name, 6, 4, bytes.as_bytes());
+    }
+
+    // The reproducer from the Task 9 review: a region scroll moves a row
+    // that does not continue a wrap under the wrapped row 0, so ECH at
+    // its start must leave row 0's spacer head alone.
+    differential_case(
+        "region scroll keeps wrap_continuation",
+        5,
+        4,
+        "\x1b[2;4r\x1b[1;1Habcd\u{4E2D}\r\n\u{4E2D}x\x1b[4;1H\n\x1b[2;1H\x1b[41m\x1b[X".as_bytes(),
+    );
+    // The same with DCH, ICH and EL at the moved row's start.
+    for (name, edit) in [("DCH", "\x1b[P"), ("ICH", "\x1b[@"), ("EL 1", "\x1b[1K")] {
+        let bytes = format!(
+            "\x1b[2;4r\x1b[1;1Habcd\u{4E2D}\r\n\u{4E2D}x\x1b[4;1H\n\x1b[2;1H\x1b[41m{edit}"
+        );
+        differential_case(
+            &format!("region scroll then {name}"),
+            5,
+            4,
+            bytes.as_bytes(),
+        );
+    }
+}
+
 /// Ghostty's "Zalgo" test text (`res/glitch.txt`): stacks of combining
 /// marks, past the per-cell cap.
 #[test]

@@ -221,14 +221,13 @@ fn insert_lines_preserves_wrap_of_rows_shifted_together() {
 
 /// The soft-wrap state of the 8 rows as in Ghostty's table: `w` wraps into
 /// the next row, `c` continues the previous row, `b` is both and `.` is
-/// neither. The engine stores only the wrap flag; a row continues when the
-/// row above it wraps.
+/// neither.
 fn wrap_states(t: &Terminal) -> String {
     let d = t.dump();
     (0..d.active.len())
         .map(|y| {
             let wraps = d.active[y].soft_wrapped;
-            let continues = y > 0 && d.active[y - 1].soft_wrapped;
+            let continues = d.active[y].wrap_continuation;
             match (wraps, continues) {
                 (true, true) => 'b',
                 (true, false) => 'w',
@@ -309,6 +308,8 @@ fn insert_lines_and_delete_lines_keep_soft_wraps_across_a_page_boundary() {
     assert_eq!(texts, ["", "", "aaaaa", "AA", "bbbbb", "BB", "ccccc"]);
     let wraps: Vec<bool> = d.active.iter().map(|r| r.soft_wrapped).collect();
     assert_eq!(wraps, [false, false, true, false, true, false, false]);
+    let continues: Vec<bool> = d.active.iter().map(|r| r.wrap_continuation).collect();
+    assert_eq!(continues, [false, false, false, true, false, true, false]);
 
     t.feed(b"\x1b[M");
     let d = t.dump();
@@ -316,6 +317,8 @@ fn insert_lines_and_delete_lines_keep_soft_wraps_across_a_page_boundary() {
     assert_eq!(texts, ["", "aaaaa", "AA", "bbbbb", "BB", "ccccc", ""]);
     let wraps: Vec<bool> = d.active.iter().map(|r| r.soft_wrapped).collect();
     assert_eq!(wraps, [false, true, false, true, false, false, false]);
+    let continues: Vec<bool> = d.active.iter().map(|r| r.wrap_continuation).collect();
+    assert_eq!(continues, [false, false, true, false, true, false, false]);
 }
 
 // Ghostty: Terminal.zig "Terminal: deleteLines simple".

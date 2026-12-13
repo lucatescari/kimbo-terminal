@@ -454,5 +454,6 @@ fn dump_row(row: &RowRef<'_>) -> DumpRow {
     DumpRow {
         cells,
         soft_wrapped: row.soft_wrapped(),
+        wrap_continuation: row.wrap_continuation(),
     }
 }
