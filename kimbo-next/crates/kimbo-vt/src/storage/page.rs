@@ -61,6 +61,24 @@ pub struct InternCounts {
     pub hyperlinks: usize,
 }
 
+/// One cell with everything it refers to resolved, so it can be written
+/// into a page with different intern tables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CellData {
+    pub(crate) content: CellText,
+    pub(crate) wide: Wide,
+    pub(crate) style: Style,
+    pub(crate) link: Option<Hyperlink>,
+    pub(crate) protected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CellText {
+    Empty,
+    Char(char),
+    Grapheme(Box<[char]>),
+}
+
 pub(crate) struct Page {
     cols: u16,
     /// Row-major, `rows.len() * cols` long; capacity for the full page is
@@ -381,6 +399,173 @@ impl Page {
         for (cell, &c) in self.cells[range].iter_mut().zip(text) {
             *cell = Cell::narrow_from_template(template, u32::from(to_char(c)));
         }
+        self.rows[row].dirty = true;
+    }
+
+    // Moving cells. Used by insert and delete (lines, characters, columns)
+    // and by scrolling.
+
+    /// Moves `n` cells from `(src_row, src_x)` to `(dst_row, dst_x)` within
+    /// this page. The cells keep their content, style, grapheme, hyperlink
+    /// and protection (their references move with them, none are taken or
+    /// dropped). Cells the move overwrites are released; cells it vacates
+    /// become empty. The two ranges may overlap, as in a shift along one
+    /// row. Both rows are marked dirty.
+    pub(crate) fn move_cells(
+        &mut self,
+        src_row: usize,
+        src_x: u16,
+        dst_row: usize,
+        dst_x: u16,
+        n: u16,
+    ) {
+        if n == 0 {
+            return;
+        }
+        let n = usize::from(n);
+        assert!(
+            usize::from(src_x) + n <= usize::from(self.cols)
+                && usize::from(dst_x) + n <= usize::from(self.cols),
+            "move of {n} cells out of range"
+        );
+        let s = self.index(src_row, src_x);
+        let d = self.index(dst_row, dst_x);
+        self.rows[src_row].dirty = true;
+        self.rows[dst_row].dirty = true;
+        if s == d {
+            return;
+        }
+        let src = s..s + n;
+        let dst = d..d + n;
+
+        // Hyperlink entries are keyed by cell index: take the moving ones
+        // out now and put them back under their new index.
+        let mut links: Vec<(u32, u16)> = Vec::new();
+        if self.cells[src.clone()].iter().any(Cell::has_hyperlink) {
+            for i in src.clone() {
+                if self.cells[i].has_hyperlink() {
+                    if let Some(id) = self.hyperlink_cells.remove(&(i as u32)) {
+                        links.push(((i - s + d) as u32, id));
+                    }
+                }
+            }
+        }
+
+        // Destination cells that are not themselves moving are overwritten.
+        for i in dst.clone() {
+            if !src.contains(&i) && self.cells[i].holds_refs() {
+                self.release_cell(i);
+            }
+        }
+        self.cells.copy_within(src.clone(), d);
+        for i in src {
+            if !dst.contains(&i) {
+                self.cells[i] = Cell::EMPTY;
+            }
+        }
+        for (i, id) in links {
+            self.hyperlink_cells.insert(i, id);
+        }
+        let buckets = map_buckets(self.hyperlink_cells.capacity());
+        self.hyperlink_cell_buckets = self.hyperlink_cell_buckets.max(buckets);
+    }
+
+    /// A copy of `n` cells that can be written into another page.
+    pub(crate) fn export_cells(&self, row: usize, x: u16, n: u16) -> Vec<CellData> {
+        let start = self.index(row, x);
+        assert!(usize::from(x) + usize::from(n) <= usize::from(self.cols));
+        (start..start + usize::from(n))
+            .map(|i| {
+                let cell = self.cells[i];
+                CellData {
+                    content: match cell.content() {
+                        CellContent::Empty => CellText::Empty,
+                        CellContent::Char(c) => CellText::Char(c),
+                        CellContent::Grapheme(g) => CellText::Grapheme(self.grapheme(g).into()),
+                    },
+                    wide: cell.wide(),
+                    style: *self.style(cell.style_id()),
+                    link: self
+                        .hyperlink_cells
+                        .get(&(i as u32))
+                        .filter(|_| cell.has_hyperlink())
+                        .map(|id| self.hyperlinks.get(*id).clone()),
+                    protected: cell.protected(),
+                }
+            })
+            .collect()
+    }
+
+    /// Writes cells made by [`Self::export_cells`] from column `x` on,
+    /// replacing what was there (re-interning styles and links here).
+    pub(crate) fn import_cells(&mut self, row: usize, x: u16, cells: &[CellData]) {
+        for (k, data) in cells.iter().enumerate() {
+            let x = x + k as u16;
+            match &data.content {
+                // Empty cells with a non-narrow width cannot occur until
+                // wide characters are produced (Task 9 extends this).
+                CellText::Empty => self.erase(row, x..x + 1, &data.style),
+                CellText::Char(c) => self.set_char(row, x, *c, data.wide, &data.style),
+                CellText::Grapheme(g) => self.set_grapheme(row, x, g, data.wide, &data.style),
+            }
+            if data.link.is_some() {
+                self.set_hyperlink(row, x, data.link.as_ref());
+            }
+            if data.protected {
+                self.set_protected(row, x, true);
+            }
+        }
+        self.rows[row].dirty = true;
+    }
+
+    /// Copies columns `x0..x1` of row `src_row` of `src` into the same
+    /// columns of `dst_row`, replacing what was there. Columns outside the
+    /// range are untouched in both pages, and references (styles, graphemes,
+    /// hyperlinks) are taken in this page's own tables. `src` keeps its
+    /// cells. The range is cut at the narrower page.
+    pub(crate) fn clone_partial_row_from(
+        &mut self,
+        dst_row: usize,
+        src: &Page,
+        src_row: usize,
+        x0: u16,
+        x1: u16,
+    ) {
+        let x1 = x1.min(self.cols).min(src.cols);
+        if x0 < x1 {
+            let cells = src.export_cells(src_row, x0, x1 - x0);
+            self.import_cells(dst_row, x0, &cells);
+        }
+    }
+
+    /// Copies a whole row of `src` into `dst_row`: its cells (cut at the
+    /// narrower page) and its soft-wrap and prompt marks. The row keeps its
+    /// own identity.
+    pub(crate) fn clone_row_from(&mut self, dst_row: usize, src: &Page, src_row: usize) {
+        self.clone_partial_row_from(dst_row, src, src_row, 0, self.cols);
+        let meta = *src.meta(src_row);
+        let dst = &mut self.rows[dst_row];
+        dst.soft_wrapped = meta.soft_wrapped;
+        dst.prompt = meta.prompt;
+        dst.dirty = true;
+    }
+
+    /// Replaces a cell with raw bits, without touching any reference
+    /// count. For tests that need cells the write paths cannot make yet.
+    #[cfg(test)]
+    pub(crate) fn set_raw_cell(&mut self, row: usize, x: u16, cell: Cell) {
+        let i = self.index(row, x);
+        self.release_cell(i);
+        self.cells[i] = cell;
+    }
+
+    /// Empties `n` cells from column `x`, dropping what they hold.
+    pub(crate) fn vacate(&mut self, row: usize, x: u16, n: u16) {
+        let start = self.index(row, x);
+        assert!(usize::from(x) + usize::from(n) <= usize::from(self.cols));
+        let range = start..start + usize::from(n);
+        self.release_range(range.clone());
+        self.cells[range].fill(Cell::EMPTY);
         self.rows[row].dirty = true;
     }
 

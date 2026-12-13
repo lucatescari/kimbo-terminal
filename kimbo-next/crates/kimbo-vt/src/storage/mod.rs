@@ -5,3 +5,6 @@ pub mod intern;
 pub mod page;
 pub mod page_list;
 pub mod row;
+
+#[cfg(test)]
+mod edit_tests;

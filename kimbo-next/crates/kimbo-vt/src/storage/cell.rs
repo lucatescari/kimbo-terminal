@@ -132,6 +132,13 @@ impl Cell {
         Cell::pack(u32::from(id.0), style.0, KIND_GRAPHEME | wide_bits(wide))
     }
 
+    /// An empty cell with a width, such as a spacer head. For tests until
+    /// wide characters are written (Task 9).
+    #[cfg(test)]
+    pub(crate) fn blank_wide(style: StyleId, wide: Wide) -> Cell {
+        Cell::pack(0, style.0, KIND_EMPTY | wide_bits(wide))
+    }
+
     /// An empty cell carrying a style (erase keeps the background colour).
     pub(crate) fn blank(style: StyleId) -> Cell {
         Cell::pack(0, style.0, KIND_EMPTY)

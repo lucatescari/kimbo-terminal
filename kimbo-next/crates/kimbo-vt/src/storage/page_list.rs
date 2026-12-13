@@ -15,8 +15,9 @@
 
 use std::collections::VecDeque;
 
+use super::cell::{CellContent, Color, Style, Wide};
 use super::page::{Page, ROWS_PER_PAGE};
-use super::row::{RowId, RowMut, RowRef};
+use super::row::{RowId, RowMeta, RowMut, RowRef};
 
 pub struct PageList {
     cols: u16,
@@ -70,6 +71,7 @@ impl PageList {
         self.total.saturating_sub(self.rows as usize)
     }
 
+    #[inline(always)]
     fn locate(&self, y: usize) -> (usize, usize) {
         assert!(y < self.total, "row {y} out of range ({} rows)", self.total);
         let abs = self.front + y;
@@ -84,6 +86,7 @@ impl PageList {
     }
 
     /// Row `y` of the active area. Panics if `y >= rows()`.
+    #[inline(always)]
     pub fn active_row_mut(&mut self, y: u16) -> RowMut<'_> {
         assert!(y < self.rows, "active row {y} out of range");
         let (page, row) = self.locate(self.scrollback_rows() + y as usize);
@@ -96,6 +99,137 @@ impl PageList {
         for _ in 0..n {
             self.push_row();
         }
+    }
+
+    // Editing rows and cells of the active area. These are the storage
+    // half of insert, delete and scroll: they move whole rows (cells and
+    // metadata) or ranges of cells, across page boundaries when they must.
+
+    /// Moves `n` cells from `(src_x, src_y)` to `(dst_x, dst_y)` in active
+    /// coordinates. The cells keep everything they carry; the cells they
+    /// overwrite are dropped and the ones they leave become empty. Ranges
+    /// may overlap. Panics if either range is outside the active area.
+    pub fn move_cells(&mut self, src_y: u16, src_x: u16, dst_y: u16, dst_x: u16, n: u16) {
+        assert!(src_y < self.rows && dst_y < self.rows, "row out of range");
+        let (sp, sr) = self.locate(self.scrollback_rows() + usize::from(src_y));
+        let (dp, dr) = self.locate(self.scrollback_rows() + usize::from(dst_y));
+        if sp == dp {
+            self.pages[sp].move_cells(sr, src_x, dr, dst_x, n);
+        } else {
+            // Different pages have different intern tables: copy the cells
+            // into the destination page's tables, then empty the source.
+            let cells = self.pages[sp].export_cells(sr, src_x, n);
+            self.pages[dp].import_cells(dr, dst_x, &cells);
+            self.pages[sp].vacate(sr, src_x, n);
+        }
+    }
+
+    /// Moves active row `src_y` onto `dst_y`: its cells and its metadata
+    /// (identity, soft wrap, prompt mark). What `dst_y` held is dropped.
+    /// `src_y` is left with empty cells and its old metadata; the caller
+    /// overwrites or blanks it.
+    pub fn move_row(&mut self, src_y: u16, dst_y: u16) {
+        if src_y == dst_y {
+            return;
+        }
+        self.move_cells(src_y, 0, dst_y, 0, self.cols);
+        let (sp, sr) = self.locate(self.scrollback_rows() + usize::from(src_y));
+        let (dp, dr) = self.locate(self.scrollback_rows() + usize::from(dst_y));
+        let meta = *self.pages[sp].meta(sr);
+        *self.pages[dp].meta_mut(dr) = RowMeta {
+            dirty: true,
+            ..meta
+        };
+    }
+
+    /// Makes active row `y` a new blank row: cells filled with `style`
+    /// (the background an erase keeps), a fresh identity and default
+    /// metadata, as a row that scrolled in.
+    pub fn blank_row(&mut self, y: u16, style: &Style) {
+        let id = RowId(self.next_id);
+        self.next_id += 1;
+        let cols = self.cols;
+        let (page, row) = self.locate(self.scrollback_rows() + usize::from(y));
+        let page = &mut self.pages[page];
+        page.erase(row, 0..cols, style);
+        *page.meta_mut(row) = RowMeta::new(id);
+    }
+
+    /// Moves every non-blank row of the active area into scrollback, so
+    /// the screen is blank and nothing is lost (`CSI 22 J`). A row is blank
+    /// when no cell has text and none has a background colour. Rows below
+    /// the last non-blank one are not scrolled. Returns how many rows were
+    /// scrolled.
+    pub fn scroll_clear(&mut self) -> u16 {
+        let trailing_blank = (0..self.rows)
+            .rev()
+            .take_while(|&y| self.active_row_is_blank(y))
+            .count() as u16;
+        let scrolled = self.rows - trailing_blank;
+        for _ in 0..scrolled {
+            self.push_row();
+        }
+        scrolled
+    }
+
+    fn active_row_is_blank(&self, y: u16) -> bool {
+        let row = self.row(self.scrollback_rows() + usize::from(y));
+        row.cells().iter().all(|cell| {
+            cell.content() == CellContent::Empty
+                && cell.wide() == Wide::Narrow
+                && row.style(cell.style_id()).bg == Color::Default
+        })
+    }
+
+    /// Drops all scrollback, keeping the active area.
+    pub fn erase_history(&mut self) {
+        for _ in 0..self.scrollback_rows() {
+            self.evict_oldest();
+        }
+    }
+
+    /// Removes active row `y`: every row below it moves up and the bottom
+    /// row is blank. Rows move whole, with their metadata.
+    pub fn erase_row(&mut self, y: u16) {
+        self.erase_row_bounded(y, self.rows);
+    }
+
+    /// Like [`Self::erase_row`], but only the `limit` rows below `y` move
+    /// up; the blank row appears where the last of them was, and rows past
+    /// that are not touched. A limit past the bottom is cut there.
+    pub fn erase_row_bounded(&mut self, y: u16, limit: u16) {
+        assert!(y < self.rows, "active row {y} out of range");
+        let last = y.saturating_add(limit).min(self.rows - 1);
+        for from in y + 1..=last {
+            self.move_row(from, from - 1);
+        }
+        self.blank_row(last, &Style::default());
+    }
+
+    /// Removes active rows `0..=y`: the rows below move up and the rows
+    /// that freed at the bottom are blank. Clamped to the active area.
+    pub fn erase_active(&mut self, y: u16) {
+        let erased = y.saturating_add(1).min(self.rows);
+        for from in erased..self.rows {
+            self.move_row(from, from - erased);
+        }
+        for blank in self.rows - erased..self.rows {
+            self.blank_row(blank, &Style::default());
+        }
+    }
+
+    /// Copies `src` (a row of any page list) onto active row `y`, cut at
+    /// the narrower width: cells and soft-wrap and prompt marks. The row
+    /// keeps its identity.
+    pub fn copy_active_row_from(&mut self, y: u16, src: &RowRef<'_>) {
+        assert!(y < self.rows, "active row {y} out of range");
+        let (page, row) = self.locate(self.scrollback_rows() + usize::from(y));
+        self.pages[page].clone_row_from(row, src.page, src.row);
+    }
+
+    /// How many pages are allocated (the spare page is not counted).
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
     }
 
     /// Changes the scrollback limit. Lowering it evicts immediately.

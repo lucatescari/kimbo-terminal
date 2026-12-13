@@ -23,7 +23,7 @@
 
 use crate::parser::{Params, Perform};
 use crate::storage::cell::{Color, Style, StyleFlags, Underline};
-use crate::terminal::Core;
+use crate::terminal::{Core, ProtectedMode};
 
 impl Perform for Core {
     #[inline]
@@ -31,12 +31,12 @@ impl Perform for Core {
         Core::print(self, c);
     }
 
-    #[inline]
+    #[inline(always)]
     fn print_ascii_run(&mut self, run: &[u8]) {
         self.print_ascii(run);
     }
 
-    #[inline]
+    #[inline(always)]
     fn print_chars(&mut self, chars: &[char]) {
         Core::print_chars(self, chars);
     }
@@ -60,6 +60,9 @@ impl Perform for Core {
         }
     }
 
+    // Not inlined into the parser's loop: the print path lives there and
+    // a large dispatch beside it costs it speed.
+    #[inline(never)]
     fn csi(&mut self, params: &Params, intermediates: &[u8], final_byte: u8) {
         let p = params.as_slice();
         // A single count parameter: absent means 1. More parameters make
@@ -69,7 +72,10 @@ impl Perform for Core {
             [n] => Some(*n),
             _ => None,
         };
+        // Like `count`, but a zero is a one (ICH, DECIC, DECDC).
+        let count1 = || count().map(|n| n.max(1));
         match (final_byte, intermediates) {
+            // CUU (and its alias).
             (b'A' | b'k', []) => {
                 if let Some(n) = count() {
                     self.cursor_up(n);
@@ -90,16 +96,49 @@ impl Perform for Core {
                     self.cursor_left(n);
                 }
             }
+            // CNL and CPL: move, then to the left margin.
+            (b'E', []) => {
+                if let Some(n) = count() {
+                    self.cursor_down(n);
+                    self.carriage_return();
+                }
+            }
+            (b'F', []) => {
+                if let Some(n) = count() {
+                    self.cursor_up(n);
+                    self.carriage_return();
+                }
+            }
+            // CHA and HPA.
+            (b'G' | b'`', []) => {
+                if let Some(n) = count() {
+                    self.set_cursor_col(n);
+                }
+            }
             (b'H' | b'f', []) => match p {
                 [] => self.set_cursor_pos(1, 1),
                 [row] => self.set_cursor_pos(*row, 1),
                 [row, col] => self.set_cursor_pos(*row, *col),
                 _ => {}
             },
+            // HPR and VPR, VPA.
+            (b'a', []) => {
+                if let Some(n) = count() {
+                    self.cursor_col_relative(n);
+                }
+            }
+            (b'e', []) => {
+                if let Some(n) = count() {
+                    self.cursor_row_relative(n);
+                }
+            }
+            (b'd', []) => {
+                if let Some(n) = count() {
+                    self.set_cursor_row(n);
+                }
+            }
             // `CSI ? J` and `CSI ? K` are the selective forms (DECSED,
-            // DECSEL). They spare protected cells; nothing can be protected
-            // yet, so only the row metadata rule differs (see
-            // `erase_display`).
+            // DECSEL): they spare protected cells.
             (b'J', [] | [b'?']) => {
                 let selective = !intermediates.is_empty();
                 match p {
@@ -108,11 +147,100 @@ impl Perform for Core {
                     _ => {}
                 }
             }
-            (b'K', [] | [b'?']) => match p {
-                [] => self.erase_line(0),
-                [mode] => self.erase_line(*mode),
+            (b'K', [] | [b'?']) => {
+                let selective = !intermediates.is_empty();
+                match p {
+                    [] => self.erase_line(0, selective),
+                    [mode] => self.erase_line(*mode, selective),
+                    _ => {}
+                }
+            }
+            // ICH, IL, DL, DCH, ECH, SU, SD, REP.
+            (b'@', []) => {
+                if let Some(n) = count1() {
+                    self.insert_blanks(n);
+                }
+            }
+            (b'L', []) => {
+                if let Some(n) = count() {
+                    self.insert_lines(n);
+                }
+            }
+            (b'M', []) => {
+                if let Some(n) = count() {
+                    self.delete_lines(n);
+                }
+            }
+            (b'P', []) => {
+                if let Some(n) = count() {
+                    self.delete_chars(n);
+                }
+            }
+            (b'X', []) => {
+                if let Some(n) = count() {
+                    self.erase_chars(n);
+                }
+            }
+            (b'S', []) => {
+                if let Some(n) = count() {
+                    self.scroll_up(n);
+                }
+            }
+            (b'T', []) => {
+                if let Some(n) = count() {
+                    self.scroll_down(n);
+                }
+            }
+            (b'b', []) => {
+                if let Some(n) = count() {
+                    self.repeat_previous(n);
+                }
+            }
+            // DECIC and DECDC.
+            (b'}', [b'\'']) => {
+                if let Some(n) = count1() {
+                    self.insert_columns(n);
+                }
+            }
+            (b'~', [b'\'']) => {
+                if let Some(n) = count1() {
+                    self.delete_columns(n);
+                }
+            }
+            // DECSTBM.
+            (b'r', []) => match p {
+                [] => self.set_top_and_bottom_margin(0, 0),
+                [top] => self.set_top_and_bottom_margin(*top, 0),
+                [top, bottom] => self.set_top_and_bottom_margin(*top, *bottom),
                 _ => {}
             },
+            // DECSLRM, or save cursor (SCOSC) when it has no parameters and
+            // left and right margin mode is off.
+            (b's', []) => match p {
+                [] if self.lr_margins => self.set_left_and_right_margin(0, 0),
+                [] => self.save_cursor(),
+                [left] => self.set_left_and_right_margin(*left, 0),
+                [left, right] => self.set_left_and_right_margin(*left, *right),
+                _ => {}
+            },
+            (b'u', []) => self.restore_cursor(),
+            // DECSCA: 0 and 2 clear protection, 1 sets it.
+            (b'q', [b'"']) => match p {
+                [] | [0 | 2] => self.set_protected_mode(ProtectedMode::Off),
+                [1] => self.set_protected_mode(ProtectedMode::Dec),
+                _ => {}
+            },
+            // The two private modes the margins need; Task 7 adds the rest.
+            (b'h' | b'l', [b'?']) => {
+                let on = final_byte == b'h';
+                for &mode in p {
+                    match mode {
+                        6 => self.set_origin_mode(on),
+                        69 => self.set_left_right_margin_mode(on),
+                        _ => {}
+                    }
+                }
+            }
             (b'm', []) => {
                 let mut style = self.cursor.style;
                 apply_sgr(&mut style, params);
@@ -122,6 +250,7 @@ impl Perform for Core {
         }
     }
 
+    #[inline(never)]
     fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
         self.esc_dispatch(intermediates, final_byte);
     }
@@ -137,6 +266,19 @@ impl Core {
                 self.index();
                 self.carriage_return();
             }
+            // RI
+            (b'M', []) => self.reverse_index(),
+            // DECBI and DECFI
+            (b'6', []) => self.back_index(),
+            (b'9', []) => self.forward_index(),
+            // DECSC and DECRC
+            (b'7', []) => self.save_cursor(),
+            (b'8', []) => self.restore_cursor(),
+            // DECALN
+            (b'8', [b'#']) => self.screen_alignment(),
+            // SPA and EPA
+            (b'V', []) => self.set_protected_mode(ProtectedMode::Iso),
+            (b'W', []) => self.set_protected_mode(ProtectedMode::Off),
             _ => {}
         }
     }
