@@ -13,41 +13,52 @@
 //! storage are clamped the same way, so one rule holds at this boundary:
 //! clamp first, never rely on storage to clamp.
 //!
-//! What this layer implements so far: printing with autowrap, C0 controls,
-//! all cursor movement and addressing (CUU to CUP, CHA, VPA, HPR, VPR, CNL,
-//! CPL, DECSC and DECRC) with scrolling regions and left and right margins
-//! (DECSTBM, DECSLRM), erasing (ED, EL, ECH, selective erase with protected
-//! cells), inserting and deleting (ICH, DCH, IL, DL, DECIC, DECDC), scrolling
-//! (IND, NEL, RI, SU, SD, DECBI, DECFI), DECALN, REP and SGR. Every
-//! character is one column wide until Unicode widths arrive.
+//! What this layer implements so far: printing with autowrap, insert mode
+//! and character sets, C0 controls, all cursor movement and addressing
+//! (CUU to CUP, CHA, VPA, HPR, VPR, CNL, CPL, tab stops, reverse wrap, DECSC
+//! and DECRC) with scrolling regions and left and right margins (DECSTBM,
+//! DECSLRM), erasing (ED, EL, ECH, selective erase with protected cells),
+//! inserting and deleting (ICH, DCH, IL, DL, DECIC, DECDC), scrolling (IND,
+//! NEL, RI, SU, SD, DECBI, DECFI), DECALN, REP, SGR, every mode (SM, RM,
+//! DECSET, DECRST, XTSAVE, XTRESTORE), the alternate screen, DECSCUSR, RIS
+//! and DECSTR. Every character is one column wide until Unicode widths
+//! arrive.
 //!
-//! Modes, alternate screen and charsets arrive with Task 7, which takes over
-//! the few flags kept here for the margin and origin modes (`origin`,
-//! `lr_margins`). Wide characters (Task 9) must add the boundary clean-up
-//! Ghostty does where an edit would split a two-column character.
+//! Wide characters (Task 9) must add the boundary clean-up Ghostty does
+//! where an edit would split a two-column character.
 //!
-//! Layout: `cursor` (movement and saved state), `edit` (erase, insert,
-//! delete), `scroll` (regions, index, scrolling), this file (printing,
-//! resize, damage, snapshots).
+//! Layout: `cursor` (movement, tab stops and saved state), `edit` (erase,
+//! insert, delete), `scroll` (regions, index, scrolling), `screen` (the two
+//! screens, mode effects, resets), `modes`, `charsets` and `tabstops` (their
+//! data), this file (printing, resize, damage, snapshots).
 
+mod charsets;
 mod cursor;
 mod edit;
+mod modes;
+mod screen;
 mod scroll;
+mod tabstops;
 
+#[cfg(test)]
+mod mode_tests;
 #[cfg(test)]
 mod tests;
 
 pub use cursor::{CursorState, CursorStyle};
+pub use modes::{mode_from_int, Mode, Modes};
 
+pub(crate) use charsets::{ActiveSlot, Charset, Slot};
 pub(crate) use cursor::ProtectedMode;
-use cursor::{Cursor, SavedCursor};
+use cursor::TABSTOP_INTERVAL;
+use screen::Screen;
 use scroll::Region;
+use tabstops::Tabstops;
 
 use crate::dump::{DumpCell, DumpRow, GridDump};
 use crate::event::Event;
 use crate::parser::Parser;
 use crate::storage::cell::{CellContent, Style, Wide};
-use crate::storage::page_list::PageList;
 use crate::storage::row::{RowMut, RowRef};
 
 /// Terminal settings that are fixed at creation.
@@ -115,7 +126,12 @@ impl Terminal {
     }
 
     pub fn cursor(&self) -> CursorState {
-        self.core.cursor.state()
+        self.core.cursor_state()
+    }
+
+    /// The terminal modes.
+    pub fn modes(&self) -> &Modes {
+        &self.core.modes
     }
 
     /// Rows whose content changed since the last call, plus the rows the
@@ -134,30 +150,40 @@ impl Terminal {
     /// metadata, intern tables, spare page). The parser and the event and
     /// reply buffers are small and not counted.
     pub fn memory_bytes(&self) -> usize {
-        self.core.pages.memory_bytes()
+        self.core.screen.pages.memory_bytes()
+            + self
+                .core
+                .other
+                .as_ref()
+                .map_or(0, |screen| screen.pages.memory_bytes())
     }
 }
 
 /// The terminal state and its operations: what the stream dispatch calls.
 pub(crate) struct Core {
-    pub(crate) pages: PageList,
-    pub(crate) cursor: Cursor,
+    /// The active screen.
+    pub(crate) screen: Screen,
+    /// The other screen: the alternate while the primary is active, the
+    /// primary while the alternate is. The alternate is created the first
+    /// time it is entered and then kept (its content survives leaving it)
+    /// until a full reset.
+    other: Option<Screen>,
+    alt_active: bool,
+    pub(crate) modes: Modes,
+    tabstops: Tabstops,
     pub(crate) events: Vec<Event>,
     pub(crate) pty_out: Vec<u8>,
+    /// Scrollback lines of the primary screen; the alternate keeps none.
     scrollback_lines: usize,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
     /// screen unless set.
     region: Region,
-    /// Origin mode (DECOM): cursor addressing is relative to the region.
-    origin: bool,
-    /// Left and right margin mode (DECLRMM): DECSLRM is honoured.
-    pub(crate) lr_margins: bool,
-    /// The most recent protection mode set (SPA or DECSCA). It is never
-    /// reset to off: whether ECH and the erases respect protection depends
-    /// on which mode was set last.
-    protected_mode: ProtectedMode,
-    saved_cursor: Option<SavedCursor>,
-    /// The last character printed, for REP.
+    /// Printing needs no per-character mode work: no pending single shift,
+    /// GL holds an unmapped set, insert mode is off and autowrap is on.
+    /// Kept up to date by [`Core::update_print_path`]; the print path reads
+    /// only this.
+    print_plain: bool,
+    /// The last character printed (before any charset mapping), for REP.
     previous_char: Option<char>,
     /// Rows moved or the size changed since the last `take_damage`.
     full_damage: bool,
@@ -169,17 +195,18 @@ pub(crate) struct Core {
 
 impl Core {
     fn new(cols: u16, rows: u16, config: Config) -> Self {
+        let (cols, rows) = (cols.max(1), rows.max(1));
         Core {
-            pages: PageList::new(cols.max(1), rows.max(1), config.scrollback_lines),
-            cursor: Cursor::new(),
+            screen: Screen::new(cols, rows, config.scrollback_lines),
+            other: None,
+            alt_active: false,
+            modes: Modes::default(),
+            tabstops: Tabstops::new(usize::from(cols), TABSTOP_INTERVAL),
             events: Vec::new(),
             pty_out: Vec::new(),
             scrollback_lines: config.scrollback_lines,
-            region: Region::full(cols.max(1), rows.max(1)),
-            origin: false,
-            lr_margins: false,
-            protected_mode: ProtectedMode::Off,
-            saved_cursor: None,
+            region: Region::full(cols, rows),
+            print_plain: true,
             previous_char: None,
             full_damage: true,
             damage_cursor_y: 0,
@@ -188,12 +215,31 @@ impl Core {
         }
     }
 
+    /// Recompute [`Core::print_plain`]. Call after anything that changes
+    /// the charsets, insert mode or autowrap, or switches screens.
+    #[inline]
+    pub(crate) fn update_print_path(&mut self) {
+        self.print_plain = self.screen.charset.is_plain()
+            && !self.modes.get(Mode::Insert)
+            && self.modes.get(Mode::Wraparound);
+    }
+
+    pub(crate) fn cursor_state(&self) -> CursorState {
+        CursorState {
+            x: self.screen.cursor.x,
+            y: self.screen.cursor.y,
+            visible: self.modes.get(Mode::CursorVisible),
+            style: self.screen.cursor.shape,
+            blinking: self.modes.get(Mode::CursorBlinking),
+        }
+    }
+
     fn cols(&self) -> u16 {
-        self.pages.cols()
+        self.screen.pages.cols()
     }
 
     fn rows(&self) -> u16 {
-        self.pages.rows()
+        self.screen.pages.rows()
     }
 
     // Printing.
@@ -202,7 +248,7 @@ impl Core {
     /// row: the right margin, unless the cursor is already right of it.
     #[inline(always)]
     fn right_limit(&self) -> u16 {
-        if self.cursor.x > self.region.right {
+        if self.screen.cursor.x > self.region.right {
             self.cols()
         } else {
             self.region.right + 1
@@ -212,14 +258,18 @@ impl Core {
     /// Print one character.
     #[inline]
     pub(crate) fn print(&mut self, c: char) {
-        if self.cursor.pending_wrap {
+        if !self.print_plain {
+            self.print_with_modes(c);
+            return;
+        }
+        if self.screen.cursor.pending_wrap {
             self.print_wrap();
         }
-        let style = self.cursor.style;
-        let x = self.cursor.x;
-        let mut row = self.pages.active_row_mut(self.cursor.y);
+        let style = self.screen.cursor.style;
+        let x = self.screen.cursor.x;
+        let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
         row.set_char(x, c, Wide::Narrow, &style);
-        if self.cursor.protected {
+        if self.screen.cursor.protected {
             row.set_protected(x, true);
         }
         self.previous_char = Some(c);
@@ -249,19 +299,25 @@ impl Core {
         run: &[T],
         write: impl Fn(&mut RowMut<'_>, u16, &[T], &Style),
     ) {
+        if !self.print_plain {
+            for &c in run {
+                self.print_with_modes(c.into());
+            }
+            return;
+        }
         let mut rest = run;
         while !rest.is_empty() {
-            if self.cursor.pending_wrap {
+            if self.screen.cursor.pending_wrap {
                 self.print_wrap();
             }
-            let x = self.cursor.x;
+            let x = self.screen.cursor.x;
             let limit = self.right_limit();
             // x < limit, so at least one character fits.
             let n = rest.len().min(usize::from(limit - x));
-            let style = self.cursor.style;
-            let mut row = self.pages.active_row_mut(self.cursor.y);
+            let style = self.screen.cursor.style;
+            let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
             write(&mut row, x, &rest[..n], &style);
-            if self.cursor.protected {
+            if self.screen.cursor.protected {
                 for px in x..x + n as u16 {
                     row.set_protected(px, true);
                 }
@@ -274,16 +330,54 @@ impl Core {
         }
     }
 
+    /// [`Core::print`] when a mode applies: a character set maps the
+    /// character, insert mode pushes the cells right of the cursor aside, or
+    /// autowrap is off.
+    #[inline(never)]
+    fn print_with_modes(&mut self, c: char) {
+        let set = self.screen.charset.take_print_set();
+        // A pending single shift was used up, whether or not the character
+        // takes a cell.
+        self.update_print_path();
+        let mapped = set.map(c);
+
+        if self.screen.cursor.pending_wrap {
+            if self.modes.get(Mode::Wraparound) {
+                self.print_wrap();
+            } else {
+                // The cursor stays on the last column and the next
+                // character overwrites it, as in xterm.
+                self.screen.cursor.pending_wrap = false;
+            }
+        }
+        // Insert mode only shifts when there is room right of the cursor
+        // on the screen.
+        if self.modes.get(Mode::Insert) && self.screen.cursor.x + 1 < self.cols() {
+            self.insert_blanks(1);
+        }
+
+        let style = self.screen.cursor.style;
+        let x = self.screen.cursor.x;
+        let mut row = self.screen.pages.active_row_mut(self.screen.cursor.y);
+        row.set_char(x, mapped, Wide::Narrow, &style);
+        if self.screen.cursor.protected {
+            row.set_protected(x, true);
+        }
+        self.previous_char = Some(c);
+        let limit = self.right_limit();
+        self.advance_after_print(x + 1, limit);
+    }
+
     /// Move the cursor to `end`, the column after the last one written. At
     /// the right limit the cursor stays on the last column with a pending
-    /// wrap (autowrap is always on until modes arrive).
+    /// wrap.
     #[inline(always)]
     fn advance_after_print(&mut self, end: u16, limit: u16) {
         if end >= limit {
-            self.cursor.x = limit - 1;
-            self.cursor.pending_wrap = true;
+            self.screen.cursor.x = limit - 1;
+            self.screen.cursor.pending_wrap = true;
         } else {
-            self.cursor.x = end;
+            self.screen.cursor.x = end;
         }
     }
 
@@ -292,13 +386,14 @@ impl Core {
     /// when it stopped at a right margin.
     #[inline(never)]
     fn print_wrap(&mut self) {
-        if self.cursor.x == self.cols() - 1 {
-            self.pages
-                .active_row_mut(self.cursor.y)
+        if self.screen.cursor.x == self.cols() - 1 {
+            self.screen
+                .pages
+                .active_row_mut(self.screen.cursor.y)
                 .set_soft_wrapped(true);
         }
         self.index();
-        self.cursor.x = self.region.left;
+        self.screen.cursor.x = self.region.left;
     }
 
     // Controls.
@@ -307,10 +402,13 @@ impl Core {
         self.events.push(Event::Bell);
     }
 
-    /// LF, VT and FF. Linefeed mode (LNM) is not supported yet, so this is
-    /// an index.
+    /// LF, VT and FF: an index, and with linefeed mode (20) on, a carriage
+    /// return too.
     pub(crate) fn linefeed(&mut self) {
         self.index();
+        if self.modes.get(Mode::Linefeed) {
+            self.carriage_return();
+        }
     }
 
     pub(crate) fn backspace(&mut self) {
@@ -319,43 +417,32 @@ impl Core {
 
     // Size, damage and snapshots.
 
-    fn resize(&mut self, cols: u16, rows: u16) {
-        if cols == 0 || rows == 0 || (cols == self.cols() && rows == self.rows()) {
+    /// Resize both screens. The primary and the alternate are cut or
+    /// extended the same way (see [`Screen::resize`]); the alternate keeps
+    /// no scrollback. Tab stops go back to the default when the width
+    /// changes, the scrolling region is reset, and synchronized output
+    /// ends.
+    pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
+        if cols == 0 || rows == 0 {
             return;
         }
-        let old = &self.pages;
-        let total = old.total_rows();
-        let cursor_abs = old.scrollback_rows() + usize::from(self.cursor.y);
-
-        // When the screen loses rows, blank rows below the cursor go first;
-        // the rest move into scrollback.
-        let mut end = total;
-        let mut shrink = usize::from(old.rows()).saturating_sub(usize::from(rows));
-        while shrink > 0 && end - 1 > cursor_abs && is_blank(&old.row(end - 1)) {
-            end -= 1;
-            shrink -= 1;
+        self.modes.set(Mode::SynchronizedOutput, false);
+        if cols == self.cols() && rows == self.rows() {
+            return;
         }
-
-        let mut pages = PageList::new(cols, rows, self.scrollback_lines);
-        for i in 0..end {
-            let y = if i < usize::from(rows) {
-                i as u16
-            } else {
-                pages.scroll_up(1);
-                rows - 1
-            };
-            pages.copy_active_row_from(y, &old.row(i));
+        if cols != self.cols() {
+            self.tabstops.resize(usize::from(cols));
+            self.tabstops.reset(TABSTOP_INTERVAL);
         }
-        // The active area is the last `rows` copied rows, or starts at the
-        // first row when fewer were copied. A cursor whose row went into
-        // scrollback stays on the top row.
-        let active_start = end.saturating_sub(usize::from(rows));
-        self.cursor.y = cursor_abs
-            .saturating_sub(active_start)
-            .min(usize::from(rows) - 1) as u16;
-        self.cursor.x = self.cursor.x.min(cols - 1);
-        self.cursor.pending_wrap = false;
-        self.pages = pages;
+        let (active_lines, other_lines) = if self.alt_active {
+            (0, self.scrollback_lines)
+        } else {
+            (self.scrollback_lines, 0)
+        };
+        self.screen.resize(cols, rows, active_lines);
+        if let Some(other) = &mut self.other {
+            other.resize(cols, rows, other_lines);
+        }
         self.region = Region::full(cols, rows);
         self.full_damage = true;
     }
@@ -365,32 +452,32 @@ impl Core {
         let damage = if self.full_damage {
             Damage::Full
         } else {
-            let first = self.pages.scrollback_rows();
+            let first = self.screen.pages.scrollback_rows();
             let mut changed: Vec<u16> = (0..rows)
-                .filter(|&y| self.pages.row(first + usize::from(y)).meta().dirty)
+                .filter(|&y| self.screen.pages.row(first + usize::from(y)).meta().dirty)
                 .collect();
-            if self.cursor.y != self.damage_cursor_y {
+            if self.screen.cursor.y != self.damage_cursor_y {
                 // The cursor's old row may be outside the screen after a
                 // resize, but a resize forces full damage.
                 changed.push(self.damage_cursor_y);
-                changed.push(self.cursor.y);
+                changed.push(self.screen.cursor.y);
                 changed.sort_unstable();
                 changed.dedup();
             }
             Damage::Rows(changed)
         };
         for y in 0..rows {
-            self.pages.active_row_mut(y).clear_dirty();
+            self.screen.pages.active_row_mut(y).clear_dirty();
         }
         self.full_damage = false;
-        self.damage_cursor_y = self.cursor.y;
+        self.damage_cursor_y = self.screen.cursor.y;
         damage
     }
 
     fn dump(&self) -> GridDump {
-        let first_active = self.pages.scrollback_rows();
-        let rows: Vec<DumpRow> = (0..self.pages.total_rows())
-            .map(|y| dump_row(&self.pages.row(y)))
+        let first_active = self.screen.pages.scrollback_rows();
+        let rows: Vec<DumpRow> = (0..self.screen.pages.total_rows())
+            .map(|y| dump_row(&self.screen.pages.row(y)))
             .collect();
         let mut scrollback = rows;
         let active = scrollback.split_off(first_active);
@@ -399,16 +486,12 @@ impl Core {
             rows: self.rows(),
             active,
             scrollback,
-            cursor: self.cursor.state(),
-            alt_screen: false,
+            cursor: self.cursor_state(),
+            alt_screen: self.alt_active,
             title: self.title.clone(),
             cwd: self.cwd.clone(),
         }
     }
-}
-
-fn is_blank(row: &RowRef<'_>) -> bool {
-    !row.soft_wrapped() && row.cells().iter().all(|c| *c == Default::default())
 }
 
 fn dump_row(row: &RowRef<'_>) -> DumpRow {

@@ -53,6 +53,12 @@ impl PageList {
         list
     }
 
+    /// Back to a blank screen of the same size: all content and scrollback
+    /// gone.
+    pub fn reset(&mut self) {
+        *self = PageList::new(self.cols, self.rows, self.scrollback_lines);
+    }
+
     pub fn cols(&self) -> u16 {
         self.cols
     }

@@ -9,12 +9,15 @@
 //! rows below the region where they are. A region that starts lower, or
 //! that has left and right margins, discards the row it scrolls out.
 //!
-//! The alternate screen keeps no scrollback, so Ghostty scrolls a region
-//! that starts at the top in place there (unless it is the whole screen).
-//! The alternate screen arrives with Task 7, which must add that condition
-//! to [`Core::scrolls_into_scrollback`].
+//! The alternate screen keeps no scrollback (its page list has a limit of
+//! zero lines, so a row pushed into it is dropped at once). Ghostty scrolls
+//! a region that starts at the top in place there instead of creating
+//! scrollback only to prune it; [`Core::scrolls_into_scrollback`] does the
+//! same. The two callers differ in which region still takes the scrollback
+//! path on the alternate screen, as in Ghostty (`index` and `scrollUp`
+//! disagree: a one-row region, or the whole screen).
 
-use crate::terminal::Core;
+use crate::terminal::{Core, Mode};
 
 /// The scrolling region: inclusive row and column bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,12 +46,16 @@ impl Core {
     }
 
     /// Whether a scroll of the region pushes its top row into scrollback.
-    fn scrolls_into_scrollback(&self) -> bool {
-        self.region.top == 0 && self.full_width()
+    /// On the alternate screen only a region ending on `alt_bottom` does
+    /// (the rows it pushes are dropped there; the grid is the same).
+    fn scrolls_into_scrollback(&self, alt_bottom: u16) -> bool {
+        self.region.top == 0
+            && self.full_width()
+            && (!self.alt_active || self.region.bottom == alt_bottom)
     }
 
     fn cursor_in_region(&self) -> bool {
-        let (c, r) = (&self.cursor, &self.region);
+        let (c, r) = (&self.screen.cursor, &self.region);
         c.x >= r.left && c.x <= r.right && c.y >= r.top && c.y <= r.bottom
     }
 
@@ -73,7 +80,7 @@ impl Core {
 
     /// DECSLRM, 1-based. Needs left and right margin mode.
     pub(crate) fn set_left_and_right_margin(&mut self, left: u16, right: u16) {
-        if !self.lr_margins {
+        if !self.modes.get(Mode::EnableLeftAndRightMargin) {
             return;
         }
         let left = left.max(1);
@@ -90,37 +97,20 @@ impl Core {
         self.set_cursor_pos(1, 1);
     }
 
-    /// DECOM (`CSI ? 6 h/l`): changes how addressing works and homes the
-    /// cursor.
-    pub(crate) fn set_origin_mode(&mut self, on: bool) {
-        self.origin = on;
-        self.set_cursor_pos(1, 1);
-    }
-
-    /// DECLRMM (`CSI ? 69 h/l`). Turning it off drops the left and right
-    /// margins.
-    pub(crate) fn set_left_right_margin_mode(&mut self, on: bool) {
-        self.lr_margins = on;
-        if !on {
-            self.region.left = 0;
-            self.region.right = self.cols() - 1;
-        }
-    }
-
     // Index.
 
     /// IND and the line feed of a wrap: down one row, scrolling at the
     /// bottom of the region.
     #[inline]
     pub(crate) fn index(&mut self) {
-        self.cursor.pending_wrap = false;
-        let y = self.cursor.y;
+        self.screen.cursor.pending_wrap = false;
+        let y = self.screen.cursor.y;
         if y + 1 < self.rows() && y != self.region.bottom {
             // Away from the bottom of both the screen and the region (a
             // cursor below the region also lands here): one row down.
             // Only a cursor inside the region can be above its bottom, and
             // one outside it moves down the same way.
-            self.cursor.y += 1;
+            self.screen.cursor.y += 1;
             return;
         }
         // The common case by far: a line feed at the bottom of a screen
@@ -142,12 +132,12 @@ impl Core {
     /// last row: the top row goes into scrollback.
     #[inline]
     fn scroll_screen_up(&mut self) {
-        self.pages.scroll_up(1);
+        self.screen.pages.scroll_up(1);
         self.full_damage = true;
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         if !blank.is_default() {
             let (cols, y) = (self.cols(), self.rows() - 1);
-            self.pages.active_row_mut(y).erase(0..cols, &blank);
+            self.screen.pages.active_row_mut(y).erase(0..cols, &blank);
         }
     }
 
@@ -156,18 +146,18 @@ impl Core {
     #[inline(never)]
     fn index_at_edge(&mut self) {
         let r = self.region;
-        let (x, y) = (self.cursor.x, self.cursor.y);
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
 
         // Outside the region: just move down, but not off the screen.
         if y < r.top || y > r.bottom {
             if y < self.rows() - 1 {
-                self.cursor.y += 1;
+                self.screen.cursor.y += 1;
             }
             return;
         }
 
         if y == r.bottom && x >= r.left && x <= r.right {
-            if self.scrolls_into_scrollback() {
+            if self.scrolls_into_scrollback(0) {
                 self.scroll_above();
             } else if !self.full_width() {
                 self.scroll_up(1);
@@ -178,14 +168,17 @@ impl Core {
         }
 
         if y < r.bottom {
-            self.cursor.y += 1;
+            self.screen.cursor.y += 1;
         }
     }
 
     /// RI: up one row, scrolling the region down at its top.
     pub(crate) fn reverse_index(&mut self) {
         let r = self.region;
-        if self.cursor.y != r.top || self.cursor.x < r.left || self.cursor.x > r.right {
+        if self.screen.cursor.y != r.top
+            || self.screen.cursor.x < r.left
+            || self.screen.cursor.x > r.right
+        {
             self.cursor_up(1);
             return;
         }
@@ -197,22 +190,22 @@ impl Core {
     /// under the cursor. Rows below the region stay where they are (the new
     /// row is rotated up to the cursor's row).
     fn scroll_above(&mut self) {
-        let y = self.cursor.y;
+        let y = self.screen.cursor.y;
         if y == self.rows() - 1 {
             self.scroll_screen_up();
             return;
         }
         // Full damage covers every row, the cursor's old row included.
-        self.pages.scroll_up(1);
+        self.screen.pages.scroll_up(1);
         self.full_damage = true;
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         {
             // The rows below the cursor moved up with the screen: put them
             // back and make room for the blank row.
             for from in (y..self.rows() - 1).rev() {
-                self.pages.move_row(from, from + 1);
+                self.screen.pages.move_row(from, from + 1);
             }
-            self.pages.blank_row(y, &blank);
+            self.screen.pages.blank_row(y, &blank);
         }
     }
 
@@ -220,47 +213,55 @@ impl Core {
     /// up one row, discarding its top row. The cursor is on the bottom row.
     fn scroll_region_up(&mut self) {
         let (top, bottom) = (self.region.top, self.region.bottom);
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         for y in top..bottom {
-            self.pages.move_row(y + 1, y);
+            self.screen.pages.move_row(y + 1, y);
         }
-        self.pages.blank_row(bottom, &blank);
+        self.screen.pages.blank_row(bottom, &blank);
     }
 
     // SU and SD.
 
     /// SU: scroll the region up `count` rows. The cursor does not move.
     pub(crate) fn scroll_up(&mut self, count: u16) {
-        let (x, y, wrap) = (self.cursor.x, self.cursor.y, self.cursor.pending_wrap);
+        let (x, y, wrap) = (
+            self.screen.cursor.x,
+            self.screen.cursor.y,
+            self.screen.cursor.pending_wrap,
+        );
         // Ghostty moves the cursor here, which marks its row dirty.
-        self.pages.active_row_mut(y).mark_dirty();
-        if self.scrolls_into_scrollback() {
+        self.screen.pages.active_row_mut(y).mark_dirty();
+        if self.scrolls_into_scrollback(self.rows() - 1) {
             let count = count.min(self.region.bottom + 1);
-            self.cursor.x = 0;
-            self.cursor.y = self.region.bottom;
+            self.screen.cursor.x = 0;
+            self.screen.cursor.y = self.region.bottom;
             for _ in 0..count {
                 self.scroll_above();
             }
         } else {
-            self.cursor.x = self.region.left;
-            self.cursor.y = self.region.top;
+            self.screen.cursor.x = self.region.left;
+            self.screen.cursor.y = self.region.top;
             self.delete_lines(count);
         }
-        self.cursor.x = x;
-        self.cursor.y = y;
-        self.cursor.pending_wrap = wrap;
+        self.screen.cursor.x = x;
+        self.screen.cursor.y = y;
+        self.screen.cursor.pending_wrap = wrap;
     }
 
     /// SD: scroll the region down `count` rows. The cursor does not move.
     pub(crate) fn scroll_down(&mut self, count: u16) {
-        let (x, y, wrap) = (self.cursor.x, self.cursor.y, self.cursor.pending_wrap);
-        self.pages.active_row_mut(y).mark_dirty();
-        self.cursor.x = self.region.left;
-        self.cursor.y = self.region.top;
+        let (x, y, wrap) = (
+            self.screen.cursor.x,
+            self.screen.cursor.y,
+            self.screen.cursor.pending_wrap,
+        );
+        self.screen.pages.active_row_mut(y).mark_dirty();
+        self.screen.cursor.x = self.region.left;
+        self.screen.cursor.y = self.region.top;
         self.insert_lines(count);
-        self.cursor.x = x;
-        self.cursor.y = y;
-        self.cursor.pending_wrap = wrap;
+        self.screen.cursor.x = x;
+        self.screen.cursor.y = y;
+        self.screen.cursor.pending_wrap = wrap;
     }
 
     // IL and DL.
@@ -273,16 +274,16 @@ impl Core {
             return;
         }
         let r = self.region;
-        let start = self.cursor.y;
+        let start = self.screen.cursor.y;
         let rem = r.bottom - start + 1;
         let n = count.min(rem);
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         if self.full_width() {
             for y in (start + n..=r.bottom).rev() {
-                self.pages.move_row(y - n, y);
+                self.screen.pages.move_row(y - n, y);
             }
             for y in start..start + n {
-                self.pages.blank_row(y, &blank);
+                self.screen.pages.blank_row(y, &blank);
             }
             // Rows that moved together keep their soft wraps; a wrap breaks
             // only where a row's neighbour changed.
@@ -293,16 +294,19 @@ impl Core {
         } else {
             let width = r.right - r.left + 1;
             for y in (start + n..=r.bottom).rev() {
-                self.pages.move_cells(y - n, r.left, y, r.left, width);
+                self.screen
+                    .pages
+                    .move_cells(y - n, r.left, y, r.left, width);
             }
             for y in start..start + n {
-                self.pages
+                self.screen
+                    .pages
                     .active_row_mut(y)
                     .erase(r.left..r.right + 1, &blank);
             }
         }
-        self.cursor.x = r.left;
-        self.cursor.pending_wrap = false;
+        self.screen.cursor.x = r.left;
+        self.screen.cursor.pending_wrap = false;
     }
 
     /// DL: delete `count` rows at the cursor, pulling the rows below up and
@@ -314,16 +318,16 @@ impl Core {
             return;
         }
         let r = self.region;
-        let start = self.cursor.y;
+        let start = self.screen.cursor.y;
         let rem = r.bottom - start + 1;
         let n = count.min(rem);
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         if self.full_width() {
             for y in start..r.bottom + 1 - n {
-                self.pages.move_row(y + n, y);
+                self.screen.pages.move_row(y + n, y);
             }
             for y in r.bottom + 1 - n..=r.bottom {
-                self.pages.blank_row(y, &blank);
+                self.screen.pages.blank_row(y, &blank);
             }
             if start > 0 {
                 self.clear_wrap(start - 1);
@@ -334,21 +338,24 @@ impl Core {
         } else {
             let width = r.right - r.left + 1;
             for y in start..r.bottom + 1 - n {
-                self.pages.move_cells(y + n, r.left, y, r.left, width);
+                self.screen
+                    .pages
+                    .move_cells(y + n, r.left, y, r.left, width);
             }
             for y in r.bottom + 1 - n..=r.bottom {
-                self.pages
+                self.screen
+                    .pages
                     .active_row_mut(y)
                     .erase(r.left..r.right + 1, &blank);
             }
         }
-        self.cursor.x = r.left;
-        self.cursor.pending_wrap = false;
+        self.screen.cursor.x = r.left;
+        self.screen.cursor.pending_wrap = false;
     }
 
     /// Row `y` no longer continues onto the row below it.
     fn clear_wrap(&mut self, y: u16) {
-        let mut row = self.pages.active_row_mut(y);
+        let mut row = self.screen.pages.active_row_mut(y);
         if row.as_ref().soft_wrapped() {
             row.set_soft_wrapped(false);
         }

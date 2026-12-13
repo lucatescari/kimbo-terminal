@@ -42,7 +42,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
 - [ ] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
 - [ ] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
-- [ ] terminal/Terminal.zig: Terminal: resize preserves tabstops on allocation failure
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize preserves tabstops on allocation failure
 - [ ] terminal/Terminal.zig: Terminal: resize failure paths preserve consistent state
 - [ ] terminal/Terminal.zig: Terminal: alternate resize failure replaces active alternate screen
 - [ ] terminal/Terminal.zig: Terminal: alternate resize replacement failure falls back to primary
@@ -117,13 +117,13 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: overwrite multicodepoint grapheme tail clears grapheme data
 - [ ] terminal/Terminal.zig: Terminal: print breaks valid grapheme cluster with Prepend + ASCII for speed
 - [ ] terminal/Terminal.zig: Terminal: print writes to bottom if scrolled
-- [ ] terminal/Terminal.zig: Terminal: print charset
-- [ ] terminal/Terminal.zig: Terminal: print charset outside of ASCII
-- [ ] terminal/Terminal.zig: Terminal: print wide codepoint in a charset prints it unmapped
-- [ ] terminal/Terminal.zig: Terminal: print single shift is used up by a combining character
+- [x] terminal/Terminal.zig: Terminal: print charset
+- [x] terminal/Terminal.zig: Terminal: print charset outside of ASCII
+- [x] (partial: cursor column and wide flag, rest in Task 9) terminal/Terminal.zig: Terminal: print wide codepoint in a charset prints it unmapped
+- [later: Task 9] terminal/Terminal.zig: Terminal: print single shift is used up by a combining character
 - [ ] terminal/Terminal.zig: Terminal: VS16 moving a character to the next line keeps it unmapped
-- [ ] terminal/Terminal.zig: Terminal: print invoke charset
-- [ ] terminal/Terminal.zig: Terminal: print invoke charset single
+- [x] terminal/Terminal.zig: Terminal: print invoke charset
+- [x] terminal/Terminal.zig: Terminal: print invoke charset single
 - [ ] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
 - [x] terminal/Terminal.zig: Terminal: soft wrap
 - [ ] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
@@ -149,25 +149,25 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: scrollClear across pages keeps cursor hyperlink refs page-local
 - [x] terminal/Terminal.zig: Terminal: linefeed and carriage return
 - [x] terminal/Terminal.zig: Terminal: linefeed unsets pending wrap
-- [later: Task 7] terminal/Terminal.zig: Terminal: linefeed mode automatic carriage return
+- [x] terminal/Terminal.zig: Terminal: linefeed mode automatic carriage return
 - [x] terminal/Terminal.zig: Terminal: carriage return unsets pending wrap
-- [later: Task 7] terminal/Terminal.zig: Terminal: carriage return origin mode moves to left margin
+- [x] terminal/Terminal.zig: Terminal: carriage return origin mode moves to left margin
 - [x] terminal/Terminal.zig: Terminal: carriage return left of left margin moves to zero
 - [x] terminal/Terminal.zig: Terminal: carriage return right of left margin moves to left margin
 - [x] terminal/Terminal.zig: Terminal: backspace
 - [x] terminal/Terminal.zig: Terminal: horizontal tabs
 - [x] terminal/Terminal.zig: Terminal: horizontal tabs starting on tabstop
 - [x] terminal/Terminal.zig: Terminal: horizontal tabs with right margin
-- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs back
-- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs back starting on tabstop
-- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tabs with left margin in origin mode
-- [later: Task 7] terminal/Terminal.zig: Terminal: horizontal tab back with cursor before left margin
+- [x] terminal/Terminal.zig: Terminal: horizontal tabs back
+- [x] terminal/Terminal.zig: Terminal: horizontal tabs back starting on tabstop
+- [x] terminal/Terminal.zig: Terminal: horizontal tabs with left margin in origin mode
+- [x] terminal/Terminal.zig: Terminal: horizontal tab back with cursor before left margin
 - [x] terminal/Terminal.zig: Terminal: cursorPos resets wrap
 - [x] terminal/Terminal.zig: Terminal: cursorPos off the screen
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos relative to origin
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos relative to origin with left/right
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorPos limits with full scroll region
-- [later: Task 7] terminal/Terminal.zig: Terminal: setCursorPos (original test)
+- [x] terminal/Terminal.zig: Terminal: cursorPos relative to origin
+- [x] terminal/Terminal.zig: Terminal: cursorPos relative to origin with left/right
+- [x] terminal/Terminal.zig: Terminal: cursorPos limits with full scroll region
+- [x] terminal/Terminal.zig: Terminal: setCursorPos (original test)
 - [x] terminal/Terminal.zig: Terminal: setTopAndBottomMargin simple
 - [x] terminal/Terminal.zig: Terminal: setTopAndBottomMargin top only
 - [x] terminal/Terminal.zig: Terminal: setTopAndBottomMargin top and bottom
@@ -255,8 +255,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: index bottom of scroll region no scrollback
 - [x] terminal/Terminal.zig: Terminal: index bottom of scroll region blank line preserves SGR
 - [x] terminal/Terminal.zig: Terminal: index bottom of scroll region with top margin and background SGR
-- [later: Task 7] terminal/Terminal.zig: Terminal: index bottom of alt screen full region
-- [later: Task 7] terminal/Terminal.zig: Terminal: index bottom of alt screen top region
+- [x] terminal/Terminal.zig: Terminal: index bottom of alt screen full region
+- [x] terminal/Terminal.zig: Terminal: index bottom of alt screen top region
 - [x] terminal/Terminal.zig: Terminal: scrollUp top region no scrollback
 - [x] terminal/Terminal.zig: Terminal: cursorUp basic
 - [x] terminal/Terminal.zig: Terminal: cursorUp below top scroll margin
@@ -268,17 +268,17 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: backspace at left margin
 - [x] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state
 - [x] terminal/Terminal.zig: Terminal: cursorLeft unsets pending wrap state with longer jump
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap state
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap above top margin
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap extended with pending wrap state
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with no soft wrap
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap before left margin
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap bottom wraparound
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap is priority if both set
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap above top scroll region
-- [later: Task 7] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap on first row
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap state
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with pending wrap above top margin
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap extended with pending wrap state
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap with no soft wrap
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap before left margin
+- [x] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap
+- [x] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap bottom wraparound
+- [x] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap is priority if both set
+- [x] terminal/Terminal.zig: Terminal: cursorLeft extended reverse wrap above top scroll region
+- [x] terminal/Terminal.zig: Terminal: cursorLeft reverse wrap on first row
 - [x] terminal/Terminal.zig: Terminal: cursorDown basic
 - [x] terminal/Terminal.zig: Terminal: cursorDown above bottom scroll margin
 - [x] terminal/Terminal.zig: Terminal: cursorDown below bottom scroll margin
@@ -334,12 +334,12 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: insertBlanks pushes hyperlink off end completely
 - [ ] terminal/Terminal.zig: Terminal: insertBlanks wide char straddling right margin
 - [ ] terminal/Terminal.zig: Terminal: insertBlanks wide char spacer_tail orphaned beyond right margin
-- [ ] terminal/Terminal.zig: Terminal: insert mode with space
-- [ ] terminal/Terminal.zig: Terminal: insert mode doesn't wrap pushed characters
-- [ ] terminal/Terminal.zig: Terminal: insert mode does nothing at the end of the line
-- [ ] terminal/Terminal.zig: Terminal: insert mode with wide characters
-- [ ] terminal/Terminal.zig: Terminal: insert mode with wide characters at end
-- [ ] terminal/Terminal.zig: Terminal: insert mode pushing off wide character
+- [x] terminal/Terminal.zig: Terminal: insert mode with space
+- [x] terminal/Terminal.zig: Terminal: insert mode doesn't wrap pushed characters
+- [x] terminal/Terminal.zig: Terminal: insert mode does nothing at the end of the line
+- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode with wide characters
+- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode with wide characters at end
+- [later: Task 9] terminal/Terminal.zig: Terminal: insert mode pushing off wide character
 - [x] terminal/Terminal.zig: Terminal: deleteChars
 - [x] terminal/Terminal.zig: Terminal: deleteChars zero count
 - [x] terminal/Terminal.zig: Terminal: deleteChars more than half
@@ -369,14 +369,14 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: forwardIndex moves cursor right
 - [x] terminal/Terminal.zig: Terminal: forwardIndex scrolls at right margin
 - [x] terminal/Terminal.zig: Terminal: forwardIndex scrolls whole screen at right edge
-- [ ] terminal/Terminal.zig: Terminal: saveCursor
+- [x] terminal/Terminal.zig: Terminal: saveCursor
 - [x] terminal/Terminal.zig: Terminal: saveCursor position
 - [x] terminal/Terminal.zig: Terminal: saveCursor pending wrap state
 - [x] terminal/Terminal.zig: Terminal: saveCursor origin mode
 - [x] terminal/Terminal.zig: Terminal: saveCursor resize
 - [x] terminal/Terminal.zig: Terminal: saveCursor protected pen
-- [ ] terminal/Terminal.zig: Terminal: saveCursor doesn't modify hyperlink state
-- [ ] terminal/Terminal.zig: Terminal: restoreCursor uses default style on OutOfSpace
+- [later: Task 11] terminal/Terminal.zig: Terminal: saveCursor doesn't modify hyperlink state
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: restoreCursor uses default style on OutOfSpace
 - [x] terminal/Terminal.zig: Terminal: setProtectedMode
 - [x] terminal/Terminal.zig: Terminal: eraseLine simple erase right
 - [x] terminal/Terminal.zig: Terminal: eraseLine resets pending wrap
@@ -402,16 +402,16 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec most recent
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete protected attributes ignored with dec set
 - [x] terminal/Terminal.zig: Terminal: eraseLine complete protected requested
-- [ ] terminal/Terminal.zig: Terminal: tabClear single
-- [ ] terminal/Terminal.zig: Terminal: tabClear all
+- [x] terminal/Terminal.zig: Terminal: tabClear single
+- [x] terminal/Terminal.zig: Terminal: tabClear all
 - [x] terminal/Terminal.zig: Terminal: printRepeat simple
 - [x] terminal/Terminal.zig: Terminal: printRepeat wrap
 - [x] terminal/Terminal.zig: Terminal: printRepeat no previous character
 - [x] terminal/Terminal.zig: Terminal: printSlice simple ascii
 - [later: Task 9] terminal/Terminal.zig: Terminal: printSliceAscii matches printSlice
-- [ ] terminal/Terminal.zig: Terminal: printSlice charset batched fill
-- [ ] terminal/Terminal.zig: Terminal: printSlice charset matches scalar printing
-- [ ] terminal/Terminal.zig: Terminal: printSlice charset single shift and repeat
+- [x] (partial: printSliceFast return value and page integrity check, no counterpart) terminal/Terminal.zig: Terminal: printSlice charset batched fill
+- [x] terminal/Terminal.zig: Terminal: printSlice charset matches scalar printing
+- [x] terminal/Terminal.zig: Terminal: printSlice charset single shift and repeat
 - [x] terminal/Terminal.zig: Terminal: printSlice wraps and scrolls
 - [x] terminal/Terminal.zig: Terminal: printSlice pending wrap state
 - [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink takes the fast path
@@ -474,29 +474,29 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: OSC133A no click options leaves click as none
 - [ ] terminal/Terminal.zig: Terminal: cursorIsAtPrompt
 - [ ] terminal/Terminal.zig: Terminal: cursorIsAtPrompt alternate screen
-- [ ] terminal/Terminal.zig: Terminal: cursor defaults update current default cursor
-- [ ] terminal/Terminal.zig: Terminal: cursor defaults do not override explicit cursor
-- [ ] terminal/Terminal.zig: Terminal: fullReset with a non-empty pen
-- [ ] terminal/Terminal.zig: Terminal: fullReset hyperlink
-- [ ] terminal/Terminal.zig: Terminal: fullReset with a non-empty saved cursor
-- [ ] terminal/Terminal.zig: Terminal: fullReset origin mode
-- [ ] terminal/Terminal.zig: Terminal: fullReset status display
+- [later: stage 2] terminal/Terminal.zig: Terminal: cursor defaults update current default cursor
+- [later: stage 2] terminal/Terminal.zig: Terminal: cursor defaults do not override explicit cursor
+- [x] (partial: semantic content of the cursor, rest in Task 11) terminal/Terminal.zig: Terminal: fullReset with a non-empty pen
+- [later: Task 11] terminal/Terminal.zig: Terminal: fullReset hyperlink
+- [x] terminal/Terminal.zig: Terminal: fullReset with a non-empty saved cursor
+- [x] terminal/Terminal.zig: Terminal: fullReset origin mode
+- [later: Task 12] terminal/Terminal.zig: Terminal: fullReset status display
 - [ ] terminal/Terminal.zig: Terminal: fullReset preserves kitty graphics limits
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty changes on scrollback erase and limits
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty differs across screen switch
 - [ ] terminal/Terminal.zig: Terminal: fullReset changes kitty dirty
 - [ ] terminal/Terminal.zig: Terminal: fullReset clears alt screen kitty keyboard state
-- [ ] terminal/Terminal.zig: Terminal: fullReset default modes
-- [ ] terminal/Terminal.zig: Terminal: fullReset tracked pins
+- [later: stage 2] terminal/Terminal.zig: Terminal: fullReset default modes
+- [skip: tracked pins are not modelled until Task 14] terminal/Terminal.zig: Terminal: fullReset tracked pins
 - [ ] terminal/Terminal.zig: Terminal: default xt checksum survives resets
-- [ ] terminal/Terminal.zig: Terminal: softReset modes
-- [ ] terminal/Terminal.zig: Terminal: softReset margins
-- [ ] terminal/Terminal.zig: Terminal: softReset keeps the cursor and screen
-- [ ] terminal/Terminal.zig: Terminal: softReset saved cursor
-- [ ] terminal/Terminal.zig: Terminal: softReset pen, protection, and charsets
-- [ ] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
-- [ ] terminal/Terminal.zig: Terminal: softReset status display and checksum
-- [ ] terminal/Terminal.zig: Terminal: softReset palette
+- [x] terminal/Terminal.zig: Terminal: softReset modes
+- [x] terminal/Terminal.zig: Terminal: softReset margins
+- [x] terminal/Terminal.zig: Terminal: softReset keeps the cursor and screen
+- [x] terminal/Terminal.zig: Terminal: softReset saved cursor
+- [x] terminal/Terminal.zig: Terminal: softReset pen, protection, and charsets
+- [x] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
+- [later: Task 12] terminal/Terminal.zig: Terminal: softReset status display and checksum
+- [later: Task 8] terminal/Terminal.zig: Terminal: softReset palette
 - [ ] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
 - [ ] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
 - [ ] terminal/Terminal.zig: Terminal: resize with left and right margin set
@@ -512,20 +512,20 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: resize with reflow and saved cursor pending wrap
 - [ ] terminal/Terminal.zig: Terminal: saved cursor survives repeated widening
 - [ ] terminal/Terminal.zig: Terminal: resize pending wrap live and saved cursors
-- [ ] terminal/Terminal.zig: Terminal: DECCOLM without DEC mode 40
-- [ ] terminal/Terminal.zig: Terminal: DECCOLM unset
-- [ ] terminal/Terminal.zig: Terminal: DECCOLM resets pending wrap
-- [ ] terminal/Terminal.zig: Terminal: DECCOLM preserves SGR bg
-- [ ] terminal/Terminal.zig: Terminal: DECCOLM resets scroll region
-- [ ] terminal/Terminal.zig: Terminal: mode 47 alt screen plain
-- [ ] terminal/Terminal.zig: Terminal: mode 47 copies cursor both directions
-- [ ] terminal/Terminal.zig: Terminal: mode 1047 alt screen plain
-- [ ] terminal/Terminal.zig: Terminal: mode 1047 copies cursor both directions
-- [ ] terminal/Terminal.zig: Terminal: mode 1049 alt screen plain
+- [x] terminal/Terminal.zig: Terminal: DECCOLM without DEC mode 40
+- [x] terminal/Terminal.zig: Terminal: DECCOLM unset
+- [x] terminal/Terminal.zig: Terminal: DECCOLM resets pending wrap
+- [x] terminal/Terminal.zig: Terminal: DECCOLM preserves SGR bg
+- [x] terminal/Terminal.zig: Terminal: DECCOLM resets scroll region
+- [x] terminal/Terminal.zig: Terminal: mode 47 alt screen plain
+- [x] (partial: style table and reference counts, no counterpart) terminal/Terminal.zig: Terminal: mode 47 copies cursor both directions
+- [x] terminal/Terminal.zig: Terminal: mode 1047 alt screen plain
+- [x] (partial: style table and reference counts, no counterpart) terminal/Terminal.zig: Terminal: mode 1047 copies cursor both directions
+- [x] terminal/Terminal.zig: Terminal: mode 1049 alt screen plain
 - [ ] terminal/Terminal.zig: Terminal: deleteLines wide char at right margin with full clear
 - [ ] terminal/Terminal.zig: Terminal: glyph APC stores session glossary entries
 - [x] terminal/Terminal.zig: Terminal: scroll region linefeed recycled row has default metadata
-- [ ] terminal/Terminal.zig: Terminal: alt screen scroll up recycled row has default metadata
+- [x] terminal/Terminal.zig: Terminal: alt screen scroll up recycled row has default metadata
 - [x] terminal/Terminal.zig: Terminal: insertLines count over region blanks row metadata
 - [x] terminal/Terminal.zig: Terminal: deleteLines count over region blanks row metadata
 - [x] terminal/Terminal.zig: Terminal: deleteLines blank row does not retain semantic prompt
@@ -1036,11 +1036,11 @@ names the assertions that were dropped and where they come back.
 - [later: Task 10] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
 - [later: Task 10] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
 - [later: Task 10] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
-- [later: Task 7] terminal/PageList.zig: PageList reset
+- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset
 - [skip: layout-specific] terminal/PageList.zig: PageList reset invalidates stale untracked refs even if node memory is reused
-- [later: Task 7] terminal/PageList.zig: PageList reset across two pages
+- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset across two pages
 - [skip: layout-specific] terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
-- [later: Task 7] terminal/PageList.zig: PageList clears history
+- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList clears history
 - [later: Task 10] terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize grow cols with unwrap fixes viewport pin
 - [skip: layout-specific] terminal/PageList.zig: PageList grow reuses non-standard page without leak
@@ -1324,29 +1324,29 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/style.zig: Style HTML formatting multiple decoration lines
 - [ ] terminal/style.zig: Style HTML formatting palette with palette set emits rgb
 - [ ] terminal/style.zig: Style HTML formatting all palette colors with palette set
-- [ ] terminal/modes.zig: ghostty/vt.h Mode
-- [ ] terminal/modes.zig: order
-- [ ] terminal/modes.zig: modeFromInt matches entries exhaustively
-- [ ] terminal/modes.zig: ModeState set default updates current and reset value
-- [ ] terminal/modes.zig: default configurable modes
-- [ ] terminal/modes.zig: getReport known DEC mode
-- [ ] terminal/modes.zig: getReport known ANSI mode
-- [ ] terminal/modes.zig: getReport DECECM permanently reset
-- [ ] terminal/modes.zig: getReport unsupported ANSI modes permanently reset
-- [ ] terminal/modes.zig: getReport unknown mode
-- [ ] terminal/modes.zig: Report.encode DEC mode set
-- [ ] terminal/modes.zig: Report.encode DEC mode reset
-- [ ] terminal/modes.zig: Report.encode ANSI mode
-- [ ] terminal/modes.zig: Report.encode not recognized
-- [ ] terminal/modes.zig: getReport large unknown modes
-- [ ] terminal/modes.zig: Report.encode maximum size
-- [ ] terminal/Tabstops.zig: Tabstops: basic
-- [ ] terminal/Tabstops.zig: Tabstops: dynamic allocations
-- [ ] terminal/Tabstops.zig: Tabstops: resize to existing capacity does not allocate
-- [ ] terminal/Tabstops.zig: Tabstops: interval
-- [ ] terminal/Tabstops.zig: Tabstops: interval with zero columns
-- [ ] terminal/Tabstops.zig: Tabstops: count on 80
-- [ ] terminal/Tabstops.zig: Tabstops: resize alloc failure preserves state
+- [skip: C header constants, not behaviour] terminal/modes.zig: ghostty/vt.h Mode
+- [x] terminal/modes.zig: order
+- [x] terminal/modes.zig: modeFromInt matches entries exhaustively
+- [x] terminal/modes.zig: ModeState set default updates current and reset value
+- [x] terminal/modes.zig: default configurable modes
+- [later: Task 12] terminal/modes.zig: getReport known DEC mode
+- [later: Task 12] terminal/modes.zig: getReport known ANSI mode
+- [later: Task 12] terminal/modes.zig: getReport DECECM permanently reset
+- [later: Task 12] terminal/modes.zig: getReport unsupported ANSI modes permanently reset
+- [later: Task 12] terminal/modes.zig: getReport unknown mode
+- [later: Task 12] terminal/modes.zig: Report.encode DEC mode set
+- [later: Task 12] terminal/modes.zig: Report.encode DEC mode reset
+- [later: Task 12] terminal/modes.zig: Report.encode ANSI mode
+- [later: Task 12] terminal/modes.zig: Report.encode not recognized
+- [later: Task 12] terminal/modes.zig: getReport large unknown modes
+- [later: Task 12] terminal/modes.zig: Report.encode maximum size
+- [x] terminal/Tabstops.zig: Tabstops: basic
+- [x] terminal/Tabstops.zig: Tabstops: dynamic allocations
+- [x] terminal/Tabstops.zig: Tabstops: resize to existing capacity does not allocate
+- [x] terminal/Tabstops.zig: Tabstops: interval
+- [x] terminal/Tabstops.zig: Tabstops: interval with zero columns
+- [x] terminal/Tabstops.zig: Tabstops: count on 80
+- [skip: kimbo-vt has no fallible allocation] terminal/Tabstops.zig: Tabstops: resize alloc failure preserves state
 - [ ] terminal/osc.zig: ghostty.h Command.ProgressReport.State
 - [ ] terminal/osc.zig: Parser end with CAN or SUB cancels the command
 - [ ] terminal/osc.zig: Parser allocating captures have a hard limit

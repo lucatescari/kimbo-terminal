@@ -23,7 +23,9 @@
 
 use crate::parser::{Params, Perform};
 use crate::storage::cell::{Color, Style, StyleFlags, Underline};
-use crate::terminal::{Core, ProtectedMode};
+use crate::terminal::{
+    mode_from_int, ActiveSlot, Charset, Core, CursorStyle, Mode, ProtectedMode, Slot,
+};
 
 impl Perform for Core {
     #[inline]
@@ -52,10 +54,12 @@ impl Perform for Core {
             0x09 => self.horizontal_tab(),
             0x0A..=0x0C => self.linefeed(),
             0x0D => self.carriage_return(),
+            // SO and SI: GL becomes G1 or G0.
+            0x0E => self.invoke_charset(ActiveSlot::Gl, Slot::G1, false),
+            0x0F => self.invoke_charset(ActiveSlot::Gl, Slot::G0, false),
             // NUL, SOH and STX are ignored on purpose; ENQ answers with
-            // Ghostty's default answerback, which is empty; SO and SI
-            // (charsets) are not implemented yet; CAN, SUB and the other C0
-            // bytes do nothing.
+            // Ghostty's default answerback, which is empty; CAN, SUB and the
+            // other C0 bytes do nothing.
             _ => {}
         }
     }
@@ -217,7 +221,9 @@ impl Perform for Core {
             // DECSLRM, or save cursor (SCOSC) when it has no parameters and
             // left and right margin mode is off.
             (b's', []) => match p {
-                [] if self.lr_margins => self.set_left_and_right_margin(0, 0),
+                [] if self.modes.get(Mode::EnableLeftAndRightMargin) => {
+                    self.set_left_and_right_margin(0, 0)
+                }
                 [] => self.save_cursor(),
                 [left] => self.set_left_and_right_margin(*left, 0),
                 [left, right] => self.set_left_and_right_margin(*left, *right),
@@ -230,21 +236,84 @@ impl Perform for Core {
                 [1] => self.set_protected_mode(ProtectedMode::Dec),
                 _ => {}
             },
-            // The two private modes the margins need; Task 7 adds the rest.
-            (b'h' | b'l', [b'?']) => {
-                let on = final_byte == b'h';
-                for &mode in p {
-                    match mode {
-                        6 => self.set_origin_mode(on),
-                        69 => self.set_left_right_margin_mode(on),
-                        _ => {}
+            // SM, RM, DECSET and DECRST: every parameter is a mode.
+            (b'h' | b'l', [] | [b'?']) => {
+                let ansi = intermediates.is_empty();
+                for &n in p {
+                    if let Some(mode) = mode_from_int(n, ansi) {
+                        self.set_mode(mode, final_byte == b'h');
                     }
                 }
             }
+            // XTSAVE and XTRESTORE.
+            (b's', [b'?']) => {
+                for &n in p {
+                    if let Some(mode) = mode_from_int(n, false) {
+                        self.save_mode(mode);
+                    }
+                }
+            }
+            (b'r', [b'?']) => {
+                for &n in p {
+                    if let Some(mode) = mode_from_int(n, false) {
+                        self.restore_mode(mode);
+                    }
+                }
+            }
+            // CHT and CBT: a count of 0 moves nowhere.
+            (b'I', []) => {
+                if let Some(n) = count() {
+                    self.tab_forward(n);
+                }
+            }
+            (b'Z', []) => {
+                if let Some(n) = count() {
+                    self.tab_back(n);
+                }
+            }
+            // TBC: only 0 (the stop under the cursor) and 3 (all) act.
+            (b'g', []) => match p {
+                [] | [0] => self.tab_clear_current(),
+                [3] => self.tab_clear_all(),
+                _ => {}
+            },
+            // Cursor tabulation control: 0 sets, 2 clears the current stop,
+            // 5 clears all; `CSI ? 5 W` restores the default stops.
+            (b'W', []) => match p {
+                [] | [0] => self.tab_set(),
+                [2] => self.tab_clear_current(),
+                [5] => self.tab_clear_all(),
+                _ => {}
+            },
+            (b'W', [b'?']) => {
+                if p == [5] {
+                    self.tab_reset();
+                }
+            }
+            // DECSTR.
+            (b'p', [b'!']) => {
+                if p.is_empty() {
+                    self.soft_reset();
+                }
+            }
+            // DECSCUSR.
+            (b'q', [b' ']) => {
+                let (shape, blinking) = match p {
+                    [] | [0] => (CursorStyle::Block, false),
+                    [1] => (CursorStyle::Block, true),
+                    [2] => (CursorStyle::Block, false),
+                    [3] => (CursorStyle::Underline, true),
+                    [4] => (CursorStyle::Underline, false),
+                    [5] => (CursorStyle::Bar, true),
+                    [6] => (CursorStyle::Bar, false),
+                    _ => return,
+                };
+                self.set_cursor_style(shape, blinking);
+            }
             (b'm', []) => {
-                let mut style = self.cursor.style;
+                let mut style = self.screen.cursor.style;
                 apply_sgr(&mut style, params);
-                self.cursor.style = style;
+                self.screen.cursor.style = style;
             }
             _ => {}
         }
@@ -279,6 +348,37 @@ impl Core {
             // SPA and EPA
             (b'V', []) => self.set_protected_mode(ProtectedMode::Iso),
             (b'W', []) => self.set_protected_mode(ProtectedMode::Off),
+            // HTS
+            (b'H', []) => self.tab_set(),
+            // RIS
+            (b'c', []) => self.full_reset(),
+            // Designate G0 to G3: ASCII, British or DEC special graphics.
+            (b'B' | b'A' | b'0', [slot @ (b'(' | b')' | b'*' | b'+')]) => {
+                let slot = match slot {
+                    b'(' => Slot::G0,
+                    b')' => Slot::G1,
+                    b'*' => Slot::G2,
+                    _ => Slot::G3,
+                };
+                let set = match final_byte {
+                    b'B' => Charset::Ascii,
+                    b'A' => Charset::British,
+                    _ => Charset::DecSpecial,
+                };
+                self.configure_charset(slot, set);
+            }
+            // SS2 and SS3 shift GL for one character; LS2 and LS3 lock it;
+            // LS1R, LS2R and LS3R lock GR.
+            (b'N', []) => self.invoke_charset(ActiveSlot::Gl, Slot::G2, true),
+            (b'O', []) => self.invoke_charset(ActiveSlot::Gl, Slot::G3, true),
+            (b'n', []) => self.invoke_charset(ActiveSlot::Gl, Slot::G2, false),
+            (b'o', []) => self.invoke_charset(ActiveSlot::Gl, Slot::G3, false),
+            (b'~', []) => self.invoke_charset(ActiveSlot::Gr, Slot::G1, false),
+            (b'}', []) => self.invoke_charset(ActiveSlot::Gr, Slot::G2, false),
+            (b'|', []) => self.invoke_charset(ActiveSlot::Gr, Slot::G3, false),
+            // Application keypad mode on and off.
+            (b'=', []) => self.set_mode(Mode::KeypadKeys, true),
+            (b'>', []) => self.set_mode(Mode::KeypadKeys, false),
             _ => {}
         }
     }

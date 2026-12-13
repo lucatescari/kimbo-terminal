@@ -10,4 +10,6 @@ pub mod terminal;
 
 pub use dump::{DumpCell, DumpRow, GridDump};
 pub use event::Event;
-pub use terminal::{Config, CursorState, CursorStyle, Damage, Terminal};
+pub use terminal::{
+    mode_from_int, Config, CursorState, CursorStyle, Damage, Mode, Modes, Terminal,
+};

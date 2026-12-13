@@ -32,5 +32,14 @@
 #   reason = "..."
 #   status = "pending"
 #
-# The list is empty: kimbo-vt matches Ghostty on every case so far.
-difference = []
+
+[[difference]]
+name = "alt ED 22"
+input = "L0\\r\\nL1\\r\\nL2\\r\\nL3\\r\\nL4\\r\\nL5\\r\\nL6\\r\\nL7\\r\\nL8\\r\\nL9\\r\\nL10\\r\\nL11\\r\\nL12\\r\\nL13\\r\\nL14\\r\\nL15\\r\\nL16\\r\\nL17\\r\\nL18\\r\\nL19\\r\\n\\x1b[?1049hL0\\r\\nL1\\r\\nL2\\r\\nL3\\r\\nL4\\r\\nL5\\r\\nL6\\r\\nL7\\r\\nL8\\r\\nL9\\r\\nL10\\r\\nL11\\r\\nL12\\r\\nL13\\r\\nL14\\r\\nL15\\r\\nL16\\r\\nL17\\r\\nL18\\r\\nL19\\r\\n\\x1b[22J"
+cols = 10
+rows = 6
+kimbo = "the alternate screen keeps no scrollback: ED 22 clears it and nothing is kept"
+ghostty = "ED 22 on the alternate screen moves the screen into scrollback and keeps it (5 rows here)"
+diffs = ["scrollback rows: kimbo=0 ghostty=5"]
+reason = "Ghostty's alternate screen prunes scrollback a whole page at a time, so a page of history survives scrollClear (ED 22) on it. The alternate screen has no scrollback in kimbo-vt (Task 7: output on the alternate screen never reaches scrollback), and nothing can scroll back to those rows."
+status = "pending"

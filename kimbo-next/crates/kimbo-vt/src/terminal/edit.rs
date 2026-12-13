@@ -19,7 +19,7 @@ use crate::storage::cell::Style;
 use crate::storage::row::PromptKind;
 use crate::terminal::cursor::ProtectedMode;
 use crate::terminal::scroll::Region;
-use crate::terminal::Core;
+use crate::terminal::{Core, Mode};
 
 /// How many characters one REP print call writes.
 const REP_CHUNK: usize = 256;
@@ -30,14 +30,14 @@ impl Core {
     /// Whether an erase spares protected cells: asked for (the selective
     /// forms) or the last protection mode set was ISO.
     fn respects_protection(&self, selective: bool) -> bool {
-        selective || self.protected_mode == ProtectedMode::Iso
+        selective || self.screen.protected_mode == ProtectedMode::Iso
     }
 
     /// Blank the columns `range` of active row `y`, sparing protected
     /// cells if `protected`.
     fn erase_cells(&mut self, y: u16, range: Range<u16>, protected: bool) {
-        let blank = self.cursor.blank_style();
-        let mut row = self.pages.active_row_mut(y);
+        let blank = self.screen.cursor.blank_style();
+        let mut row = self.screen.pages.active_row_mut(y);
         if !protected {
             row.erase(range, &blank);
             return;
@@ -62,17 +62,17 @@ impl Core {
     /// the `CSI ? K` form (DECSEL).
     pub(crate) fn erase_line(&mut self, mode: u16, selective: bool) {
         let cols = self.cols();
-        let x = self.cursor.x;
+        let x = self.screen.cursor.x;
         let (range, reset_wrap) = match mode {
             0 => (x..cols, true),
             1 => (0..x + 1, false),
             2 => (0..cols, true),
             _ => return,
         };
-        self.cursor.pending_wrap = false;
-        let y = self.cursor.y;
+        self.screen.cursor.pending_wrap = false;
+        let y = self.screen.cursor.y;
         if reset_wrap {
-            self.pages.active_row_mut(y).set_soft_wrapped(false);
+            self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
         }
         let protected = self.respects_protection(selective);
         self.erase_cells(y, range, protected);
@@ -88,13 +88,13 @@ impl Core {
         match mode {
             0 => {
                 self.erase_line(0, selective);
-                for y in self.cursor.y + 1..self.rows() {
+                for y in self.screen.cursor.y + 1..self.rows() {
                     self.clear_row(y, protected);
                 }
             }
             1 => {
                 self.erase_line(1, selective);
-                for y in 0..self.cursor.y {
+                for y in 0..self.screen.cursor.y {
                     self.clear_row(y, protected);
                 }
             }
@@ -102,22 +102,22 @@ impl Core {
                 for y in 0..self.rows() {
                     self.clear_row(y, protected);
                 }
-                self.cursor.pending_wrap = false;
+                self.screen.cursor.pending_wrap = false;
             }
-            3 => self.pages.erase_history(),
+            3 => self.screen.pages.erase_history(),
             22 => {
-                let scrolled = self.pages.scroll_clear();
+                let scrolled = self.screen.pages.scroll_clear();
                 // The cursor stays on the row it was on, which moved up
                 // with the content. A cursor whose row went into scrollback
                 // lands on the top left of the screen, as in Ghostty.
-                match self.cursor.y.checked_sub(scrolled) {
-                    Some(y) => self.cursor.y = y,
+                match self.screen.cursor.y.checked_sub(scrolled) {
+                    Some(y) => self.screen.cursor.y = y,
                     None => {
-                        self.cursor.x = 0;
-                        self.cursor.y = 0;
+                        self.screen.cursor.x = 0;
+                        self.screen.cursor.y = 0;
                     }
                 }
-                self.cursor.pending_wrap = false;
+                self.screen.cursor.pending_wrap = false;
                 self.full_damage = true;
             }
             _ => {}
@@ -130,7 +130,7 @@ impl Core {
         let cols = self.cols();
         self.erase_cells(y, 0..cols, protected);
         if !protected {
-            let mut row = self.pages.active_row_mut(y);
+            let mut row = self.screen.pages.active_row_mut(y);
             row.set_soft_wrapped(false);
             row.set_prompt(PromptKind::None);
         }
@@ -138,37 +138,37 @@ impl Core {
 
     /// ECH: blank `count` cells from the cursor without moving anything.
     pub(crate) fn erase_chars(&mut self, count: u16) {
-        let n = count.max(1).min(self.cols() - self.cursor.x);
-        let (x, y) = (self.cursor.x, self.cursor.y);
-        self.cursor.pending_wrap = false;
-        self.pages.active_row_mut(y).set_soft_wrapped(false);
+        let n = count.max(1).min(self.cols() - self.screen.cursor.x);
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
+        self.screen.cursor.pending_wrap = false;
+        self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
         // Only the ISO mode makes ECH respect protection.
-        let protected = self.protected_mode == ProtectedMode::Iso;
+        let protected = self.screen.protected_mode == ProtectedMode::Iso;
         self.erase_cells(y, x..x + n, protected);
     }
 
     // Insert and delete characters.
 
     fn cursor_in_margins(&self) -> bool {
-        self.cursor.x >= self.region.left && self.cursor.x <= self.region.right
+        self.screen.cursor.x >= self.region.left && self.screen.cursor.x <= self.region.right
     }
 
     /// ICH: insert `count` blanks at the cursor, pushing the cells to the
     /// right out of the right margin. The cursor does not move. Clears the
     /// pending wrap even when the cursor is outside the margins, as xterm.
     pub(crate) fn insert_blanks(&mut self, count: u16) {
-        self.cursor.pending_wrap = false;
+        self.screen.cursor.pending_wrap = false;
         if count == 0 || !self.cursor_in_margins() {
             return;
         }
-        let (x, y) = (self.cursor.x, self.cursor.y);
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
         let rem = self.region.right - x + 1;
         let n = count.min(rem);
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         if rem > n {
-            self.pages.move_cells(y, x, y, x + n, rem - n);
+            self.screen.pages.move_cells(y, x, y, x + n, rem - n);
         }
-        self.pages.active_row_mut(y).erase(x..x + n, &blank);
+        self.screen.pages.active_row_mut(y).erase(x..x + n, &blank);
     }
 
     /// DCH: delete `count` cells at the cursor, pulling the cells to the
@@ -178,33 +178,34 @@ impl Core {
         if count == 0 || !self.cursor_in_margins() {
             return;
         }
-        let (x, y) = (self.cursor.x, self.cursor.y);
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
         let rem = self.region.right - x + 1;
         let n = count.min(rem);
-        let blank = self.cursor.blank_style();
+        let blank = self.screen.cursor.blank_style();
         if rem > n {
-            self.pages.move_cells(y, x + n, y, x, rem - n);
+            self.screen.pages.move_cells(y, x + n, y, x, rem - n);
         }
-        self.pages
+        self.screen
+            .pages
             .active_row_mut(y)
             .erase(self.region.right + 1 - n..self.region.right + 1, &blank);
-        self.cursor.pending_wrap = false;
-        self.pages.active_row_mut(y).set_soft_wrapped(false);
+        self.screen.cursor.pending_wrap = false;
+        self.screen.pages.active_row_mut(y).set_soft_wrapped(false);
     }
 
     /// Run `op` once per row of the region with the cursor on that row, and
     /// put the cursor back. Does nothing if the cursor is outside the region.
     fn for_each_region_row(&mut self, mut op: impl FnMut(&mut Core)) {
         let r = self.region;
-        let (x, y) = (self.cursor.x, self.cursor.y);
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
         if x < r.left || x > r.right || y < r.top || y > r.bottom {
             return;
         }
         for row in r.top..=r.bottom {
-            self.cursor.y = row;
+            self.screen.cursor.y = row;
             op(self);
         }
-        self.cursor.y = y;
+        self.screen.cursor.y = y;
     }
 
     /// DECIC: insert `count` blank columns at the cursor column in every
@@ -222,10 +223,10 @@ impl Core {
     /// DECBI: at the left margin, shift the region right one column;
     /// otherwise move left, unless at the left edge of the screen.
     pub(crate) fn back_index(&mut self) {
-        self.cursor.pending_wrap = false;
-        if self.cursor.x == self.region.left {
+        self.screen.cursor.pending_wrap = false;
+        if self.screen.cursor.x == self.region.left {
             self.insert_columns(1);
-        } else if self.cursor.x > 0 {
+        } else if self.screen.cursor.x > 0 {
             self.cursor_left(1);
         }
     }
@@ -233,15 +234,15 @@ impl Core {
     /// DECFI: at the right margin, shift the region left one column;
     /// otherwise move right, unless at the right edge of the screen.
     pub(crate) fn forward_index(&mut self) {
-        self.cursor.pending_wrap = false;
-        if self.cursor.x == self.region.right {
+        self.screen.cursor.pending_wrap = false;
+        if self.screen.cursor.x == self.region.right {
             // The leftmost column of the region goes, not the one under the
             // cursor.
-            let x = self.cursor.x;
-            self.cursor.x = self.region.left;
+            let x = self.screen.cursor.x;
+            self.screen.cursor.x = self.region.left;
             self.delete_columns(1);
-            self.cursor.x = x;
-        } else if self.cursor.x < self.cols() - 1 {
+            self.screen.cursor.x = x;
+        } else if self.screen.cursor.x < self.cols() - 1 {
             self.cursor_right(1);
         }
     }
@@ -254,18 +255,18 @@ impl Core {
     pub(crate) fn screen_alignment(&mut self) {
         // Only the colours stay: attributes such as bold do not.
         let pen = Style {
-            fg: self.cursor.style.fg,
-            bg: self.cursor.style.bg,
+            fg: self.screen.cursor.style.fg,
+            bg: self.screen.cursor.style.bg,
             ..Style::default()
         };
-        self.cursor.style = pen;
+        self.screen.cursor.style = pen;
         self.region = Region::full(self.cols(), self.rows());
-        self.origin = false;
+        self.modes.set(Mode::Origin, false);
         self.set_cursor_pos(1, 1);
         let cols = self.cols();
         for y in 0..self.rows() {
             self.clear_row(y, false);
-            let mut row = self.pages.active_row_mut(y);
+            let mut row = self.screen.pages.active_row_mut(y);
             row.write_ascii(0, &vec![b'E'; usize::from(cols)], &pen);
         }
     }

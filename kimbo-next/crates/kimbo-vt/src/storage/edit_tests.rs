@@ -782,3 +782,44 @@ fn page_list_erase_active_regrown_rows_have_default_metadata() {
         assert_eq!(row.meta().prompt, PromptKind::None, "row {y}");
     }
 }
+
+// Ghostty: PageList.zig "PageList reset". Dropped: the viewport and the pin
+// of the top left of the active area (no viewport or pins here); the active
+// area starting at the first row is that there is no scrollback.
+#[test]
+fn page_list_reset() {
+    let mut list = PageList::new(80, 24, 100);
+    list.reset();
+    assert_eq!(list.total_rows(), 24);
+    assert_eq!(list.scrollback_rows(), 0);
+    assert_eq!(list.rows(), 24);
+}
+
+// Ghostty: PageList.zig "PageList reset across two pages". Dropped: as above.
+#[test]
+fn page_list_reset_across_two_pages() {
+    // More rows than one page holds.
+    let rows = (ROWS_PER_PAGE * 2 + 10) as u16;
+    let mut list = PageList::new(50, rows, 100);
+    assert!(list.page_count() > 1);
+    list.reset();
+    assert_eq!(list.total_rows(), usize::from(rows));
+    assert_eq!(list.scrollback_rows(), 0);
+    assert!(list.page_count() > 1);
+}
+
+// Ghostty: PageList.zig "PageList clears history". Dropped: as above.
+#[test]
+fn page_list_clears_history() {
+    let mut list = PageList::new(80, 24, 1000);
+    list.scroll_up(30);
+    assert_eq!(list.scrollback_rows(), 30);
+    list.row(0);
+    list.reset();
+    assert_eq!(list.total_rows(), 24);
+    assert_eq!(list.scrollback_rows(), 0);
+    // Every cell is blank again.
+    for y in 0..24 {
+        assert!(list.row(y).cells().iter().all(|c| *c == Cell::default()));
+    }
+}

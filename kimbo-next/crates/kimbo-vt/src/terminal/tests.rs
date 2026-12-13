@@ -12,7 +12,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
 
 fn styles_in_use(t: &Terminal) -> usize {
     // Every test screen here fits in one page.
-    t.core.pages.row(0).interned().styles
+    t.core.screen.pages.row(0).interned().styles
 }
 
 // Ghostty: Terminal.zig "Terminal: garbage collect overwritten".
@@ -20,7 +20,7 @@ fn styles_in_use(t: &Terminal) -> usize {
 fn garbage_collect_overwritten() {
     let mut t = term(5, 5);
     t.feed(b"\x1b[1mA\x1b[1;1H\x1b[0mB");
-    let row = t.core.pages.row(0);
+    let row = t.core.screen.pages.row(0);
     assert_eq!(row.cell(0).content(), CellContent::Char('B'));
     assert_eq!(row.cell(0).style_id(), StyleId::DEFAULT);
     assert_eq!(styles_in_use(&t), 0, "the bold style was freed");
@@ -31,7 +31,7 @@ fn garbage_collect_overwritten() {
 fn do_not_garbage_collect_old_styles_in_use() {
     let mut t = term(5, 5);
     t.feed(b"\x1b[1mA\x1b[0mB");
-    let row = t.core.pages.row(0);
+    let row = t.core.screen.pages.row(0);
     assert_eq!(row.cell(1).content(), CellContent::Char('B'));
     assert_eq!(row.cell(1).style_id(), StyleId::DEFAULT);
     assert_eq!(styles_in_use(&t), 1, "A still uses the bold style");
@@ -49,7 +49,10 @@ fn assert_run_matches_chars(cols: u16, rows: u16, setup: &[u8], text: &[u8]) {
         chars.core.print(char::from(b));
     }
     assert_eq!(run.cursor(), chars.cursor());
-    assert_eq!(run.core.cursor.pending_wrap, chars.core.cursor.pending_wrap);
+    assert_eq!(
+        run.core.screen.cursor.pending_wrap,
+        chars.core.screen.cursor.pending_wrap
+    );
     let (a, b) = (run.dump(), chars.dump());
     assert!(a == b, "{}", a.diff(&b).join("\n"));
 }
@@ -80,7 +83,10 @@ fn assert_char_run_matches_chars(cols: u16, rows: u16, setup: &[u8], text: &str)
         each.core.print(c);
     }
     assert_eq!(run.cursor(), each.cursor());
-    assert_eq!(run.core.cursor.pending_wrap, each.core.cursor.pending_wrap);
+    assert_eq!(
+        run.core.screen.cursor.pending_wrap,
+        each.core.screen.cursor.pending_wrap
+    );
     let (a, b) = (run.dump(), each.dump());
     assert!(a == b, "{}", a.diff(&b).join("\n"));
 }
@@ -112,7 +118,11 @@ fn del_goes_through_the_same_print_path() {
 fn scrolled_in_row_takes_the_pen_background_only() {
     let mut t = term(3, 2);
     t.feed(b"\x1b[1;4;48;5;2m\n\n");
-    let row = t.core.pages.row(t.core.pages.total_rows() - 1);
+    let row = t
+        .core
+        .screen
+        .pages
+        .row(t.core.screen.pages.total_rows() - 1);
     let expected = Style {
         bg: Color::Palette(2),
         ..Style::default()
@@ -154,14 +164,14 @@ fn editing_keeps_style_references_exact() {
     assert_eq!(styles_in_use(&t), 3);
     let count_refs = |t: &Terminal| -> u32 {
         // Scrollback counts too: it is on the same page as the screen.
-        let pages = &t.core.pages;
+        let pages = &t.core.screen.pages;
         (0..pages.total_rows())
             .flat_map(|y| pages.row(y).cells().to_vec())
             .filter(|c| c.style_id() != StyleId::DEFAULT)
             .count() as u32
     };
     let total = |t: &Terminal| -> u32 {
-        let row = t.core.pages.row(0);
+        let row = t.core.screen.pages.row(0);
         (1..=u16::try_from(styles_in_use(t) + 8).unwrap())
             .map(|id| row.style_ref_count(StyleId(id)))
             .sum()
@@ -200,6 +210,7 @@ fn wrapped_line_with_prompt() -> Terminal {
     let mut t = term(5, 5);
     t.feed(b"AAAAAAAAAAAA");
     t.core
+        .screen
         .pages
         .active_row_mut(1)
         .set_prompt(crate::storage::row::PromptKind::Prompt);
@@ -208,9 +219,9 @@ fn wrapped_line_with_prompt() -> Terminal {
 
 /// Rows `ys` of the active area have no soft wrap and no prompt mark.
 fn assert_default_metadata(t: &Terminal, ys: std::ops::Range<usize>) {
-    let first = t.core.pages.scrollback_rows();
+    let first = t.core.screen.pages.scrollback_rows();
     for y in ys {
-        let row = t.core.pages.row(first + y);
+        let row = t.core.screen.pages.row(first + y);
         assert!(!row.soft_wrapped(), "row {y} still wraps");
         assert_eq!(
             row.meta().prompt,
@@ -246,6 +257,7 @@ fn delete_lines_blank_row_does_not_retain_semantic_prompt() {
     // appears at the region bottom must not read as a prompt.
     t.feed(b"$");
     t.core
+        .screen
         .pages
         .active_row_mut(0)
         .set_prompt(crate::storage::row::PromptKind::Prompt);
@@ -269,16 +281,16 @@ fn print_narrow_after_pending_wrap_from_outside_right_margin() {
     let mut t = term(5, 3);
     t.feed(b"\x1b[?69h\x1b[1;2s\x1b[1;5H");
     t.feed(b"A");
-    assert!(t.core.cursor.pending_wrap);
+    assert!(t.core.screen.cursor.pending_wrap);
     // The wrap goes to the left margin of the next row.
     t.feed(b"B");
-    assert_eq!((t.core.cursor.x, t.core.cursor.y), (1, 1));
-    assert!(!t.core.cursor.pending_wrap);
+    assert_eq!((t.core.screen.cursor.x, t.core.screen.cursor.y), (1, 1));
+    assert!(!t.core.screen.cursor.pending_wrap);
     // Back inside the margins, the right margin applies again.
     t.feed(b"C");
-    assert_eq!(t.core.cursor.x, 1);
-    assert!(t.core.cursor.pending_wrap);
+    assert_eq!(t.core.screen.cursor.x, 1);
+    assert!(t.core.screen.cursor.pending_wrap);
     t.feed(b"D");
-    assert_eq!((t.core.cursor.x, t.core.cursor.y), (1, 2));
+    assert_eq!((t.core.screen.cursor.x, t.core.screen.cursor.y), (1, 2));
     assert_eq!(t.dump().plain_text(), "    A\nBC\nD");
 }

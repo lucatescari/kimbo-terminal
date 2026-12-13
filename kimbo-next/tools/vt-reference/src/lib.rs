@@ -274,7 +274,8 @@ mod tests {
 
     #[test]
     fn differences_file_parses() {
-        assert!(differences().is_empty());
+        // The shipped file parses (it holds the recorded differences, if any).
+        let _ = differences();
         let one: DifferencesFile = toml::from_str(
             r#"
             [[difference]]
