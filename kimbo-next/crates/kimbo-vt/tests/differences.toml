@@ -42,7 +42,7 @@ kimbo = "the alternate screen keeps no scrollback: ED 22 clears it and nothing i
 ghostty = "ED 22 on the alternate screen moves the screen into scrollback and keeps it (5 rows here)"
 diffs = ["scrollback rows: kimbo=0 ghostty=5"]
 reason = "Ghostty's extra rows come from page-granular pruning of a 0-byte scrollback budget on the alternate screen (Terminal.zig:5088, PageList.zig:7918), not from a policy. kimbo-vt gives the alternate screen no scrollback at all."
-status = "pending"
+status = "approved"
 
 [[difference]]
 name = "basic.rs mixed stream"
