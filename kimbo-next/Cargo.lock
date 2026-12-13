@@ -2729,6 +2729,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kimbo-vt"
+version = "0.0.0"
+
+[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5520,6 +5524,14 @@ dependencies = [
  "cc",
  "libc",
 ]
+
+[[package]]
+name = "vt-record"
+version = "0.0.0"
+
+[[package]]
+name = "vt-reference"
+version = "0.0.0"
 
 [[package]]
 name = "wait-timeout"

@@ -1,0 +1,7 @@
+[package]
+name = "kimbo-vt"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Kimbo's own terminal engine: VT parser, screen model and scrollback"

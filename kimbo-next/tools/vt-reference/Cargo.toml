@@ -1,0 +1,7 @@
+[package]
+name = "vt-reference"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Differential reference against libghostty-vt (filled in Task 5; needs Zig)"

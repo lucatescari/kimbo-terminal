@@ -3,6 +3,10 @@
 # lockfile, audit gate or CI.
 [workspace]
 resolver = "2"
+members = [".", "crates/kimbo-vt", "tools/vt-reference", "tools/vt-record"]
+# vt-reference (Zig and libghostty-vt, from Task 5) is not a default member, so
+# plain `cargo build` and `cargo test` never need Zig.
+default-members = [".", "crates/kimbo-vt", "tools/vt-record"]
 
 [package]
 name = "kimbo-next"

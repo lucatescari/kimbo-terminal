@@ -10,12 +10,14 @@ on:
     paths:
       - kimbo-next/**
       - crates/kimbo-config/**
+      - Cargo.toml
       - .github/workflows/next.yml
   push:
     branches: [main]
     paths:
       - kimbo-next/**
       - crates/kimbo-config/**
+      - Cargo.toml
       - .github/workflows/next.yml
 
 concurrency:
@@ -47,4 +49,4 @@ jobs:
 
       - name: Rustfmt, clippy and tests (kimbo-next)
         working-directory: kimbo-next
-        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+        run: cargo fmt --check && cargo clippy --workspace --exclude vt-reference --all-targets -- -D warnings && cargo test
