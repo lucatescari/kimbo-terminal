@@ -103,7 +103,15 @@ impl Cell {
     /// (a style, a grapheme or a hyperlink) that overwriting it must drop.
     #[inline]
     pub(crate) fn holds_refs(&self) -> bool {
-        self.style != 0 || self.flags & KIND_MASK == KIND_GRAPHEME || self.flags & HYPERLINK != 0
+        self.ref_bits() != 0
+    }
+
+    /// Non-zero exactly when [`Self::holds_refs`]. Plain bits, so a check
+    /// over many cells can OR them together without branching. The kind
+    /// is 0, 1 or 2, so its grapheme bit alone marks a grapheme.
+    #[inline]
+    pub(crate) fn ref_bits(&self) -> u16 {
+        self.style | (self.flags & (KIND_GRAPHEME | HYPERLINK))
     }
 
     pub fn content(&self) -> CellContent {
@@ -246,6 +254,22 @@ mod tests {
         assert_eq!(cell.wide(), Wide::Narrow);
         assert!(!cell.has_hyperlink());
         assert!(!cell.protected());
+    }
+
+    #[test]
+    fn holds_refs_marks_cells_with_interned_data() {
+        let plain = Cell::with_char('a', StyleId::DEFAULT, Wide::Wide);
+        let mut protected = plain;
+        protected.set_protected(true);
+        assert!(!Cell::EMPTY.holds_refs());
+        assert!(!plain.holds_refs());
+        assert!(!protected.holds_refs());
+        assert!(Cell::with_char('a', StyleId(1), Wide::Narrow).holds_refs());
+        assert!(Cell::blank(StyleId(7)).holds_refs());
+        assert!(Cell::with_grapheme(GraphemeId(0), StyleId::DEFAULT, Wide::Narrow).holds_refs());
+        let mut linked = plain;
+        linked.set_hyperlink_flag(true);
+        assert!(linked.holds_refs());
     }
 
     #[test]

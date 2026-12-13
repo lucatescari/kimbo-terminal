@@ -361,10 +361,10 @@ impl Page {
     /// leaving them empty. Plain cells hold none, so a range of them costs
     /// one branch-free pass.
     fn release_range(&mut self, range: Range<usize>) {
-        let any = self.cells[range.clone()]
+        let bits = self.cells[range.clone()]
             .iter()
-            .fold(false, |acc, c| acc | c.holds_refs());
-        if any {
+            .fold(0, |acc, c| acc | c.ref_bits());
+        if bits != 0 {
             for i in range {
                 if self.cells[i].holds_refs() {
                     self.release_cell(i);
