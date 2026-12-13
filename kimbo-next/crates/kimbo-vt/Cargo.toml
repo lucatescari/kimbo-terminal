@@ -4,6 +4,8 @@ version = "0.0.0"
 edition = "2021"
 license = "MIT"
 publish = false
+# benches/inputs.rs is a module shared by the benches, not a bench itself.
+autobenches = false
 description = "Kimbo's own terminal engine: VT parser, screen model and scrollback"
 
 [dependencies]

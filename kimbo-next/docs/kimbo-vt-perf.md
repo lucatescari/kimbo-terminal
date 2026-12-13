@@ -6,7 +6,9 @@ every character is one column wide, no modes, no reflow).
 
 - Machine: Apple M4 Pro, 12 cores, 48 GB, macOS 27.0.1.
 - Toolchain: Rust 1.100.0, Zig 0.17.1 (Homebrew).
-- kimbo-vt: branch `feat/kimbo-vt-core`, on top of 784f57c.
+- kimbo-vt: branch `feat/kimbo-vt-core`, on top of 784f57c (checkpoint 1)
+  and after the Task 5b print-path commits (throughput section of Task 5b
+  and the memory table).
 - Ghostty: libghostty-vt vt-1.0.2, commit
   573c4a21e02311ae87844af26b6a7a179f82858e, built `ReleaseFast` by the
   `libghostty-vt` crate at git revision 1f92d006 (see "The Ghostty reference
@@ -36,6 +38,9 @@ point at a time; with every character still one column wide it is 20 % slower
 than ASCII, while Ghostty is 2.3 times slower on it than on its own ASCII
 path. Width and grapheme handling (Task 9) will cost kimbo-vt more here.
 
+The table above is checkpoint 1. Task 5b made the print path faster; see
+"Print-path throughput (Task 5b)" below for the current numbers.
+
 Run them:
 
 ```sh
@@ -43,6 +48,110 @@ cd kimbo-next
 cargo bench -p kimbo-vt --bench throughput          # kimbo-vt only, no Zig
 cargo bench -p vt-reference --bench engines         # all three, needs Zig
 ```
+
+## Print-path throughput (Task 5b)
+
+Same benches, same machine, all three engines in one
+`cargo bench -p vt-reference --bench engines` run (Criterion medians, MiB/s).
+"Before" is kimbo-vt at ec948ca measured on the same day. The machine was
+not idle during these runs (load average 8 to 14 from other work), so
+individual numbers move by several percent between runs; the
+`feed_cat_238mb_equivalent` pair comes from a rerun of that group alone,
+because the first run of it was disturbed (kimbo-vt spread 271 to 449 MiB/s).
+
+| bench | kimbo-vt before | kimbo-vt after | Ghostty (same run) | after / Ghostty time | alacritty |
+|---|---|---|---|---|---|
+| `parse_ascii` | 222 | 959 | 1107 | 1.15x | 129 |
+| `parse_sgr_heavy` | 147 | 291 | 319 | 1.10x | 194 |
+| `parse_unicode` | 172 | 253 | 454 | 1.80x | 75 |
+| `feed_cat_238mb_equivalent` | 195 | 573 | 721 | 1.26x | 182 |
+
+The target was at most 1.5 times Ghostty's time on `parse_ascii` and
+`feed_cat_238mb_equivalent` with no regression elsewhere: met, with
+`parse_sgr_heavy` and `parse_unicode` also faster than before. Ghostty
+still does width and grapheme work on `parse_unicode` that kimbo-vt does
+not do yet (Task 9).
+
+Peak memory during `feed_cat_238mb_equivalent`: kimbo-vt 6.56 MiB
+(`memory_bytes`, was 6.51), Ghostty 6.64 MiB. The extra 50 KiB is the
+per-page list of recent styles (136 bytes a page, counted for every page
+slot the page deque has reserved).
+
+### Profiles
+
+Tool: Instruments Time Profiler through `xctrace record --template 'Time
+Profiler'` (1 ms sampling), on the bench binary built with debug info
+(`CARGO_PROFILE_BENCH_DEBUG=true`) and run with `--profile-time`, then
+self time per function from `xctrace export`. Inlined code counts toward
+the function it was inlined into (`Terminal::feed` or `Parser::advance`
+hold the parser, the stream dispatch and the terminal's print loop).
+
+Before, `parse_ascii`:
+
+| self time | function |
+|---|---|
+| 29.6 % | `Page::release_cell` (once per printed cell) |
+| 28.6 % | `Page::set_char` (once per printed cell) |
+| 17.9 % | `Page::acquire_style` (once per printed cell) |
+| 16.1 % | `Parser::advance` (parser, dispatch, print loop inlined) |
+| 1.4 % | `PageList::enforce_limit` |
+| 1.1 % | `PageList::push_row` |
+
+So three quarters of the time went to per-cell storage bookkeeping:
+releasing the old cell, taking a style reference and marking the row dirty,
+for every byte. The parser itself was a sixth.
+
+After, `parse_ascii` (the remaining 15 % is input generation in the
+profiling harness):
+
+| self time | function |
+|---|---|
+| 35.5 % | `Parser::advance` (parser, dispatch, print loop inlined) |
+| 18.4 % | `Page::write_ascii` (one call per row segment) |
+| 10.3 % | `PageList::enforce_limit` (scrollback eviction, once per line) |
+| 4.8 % | `PageList::push_row` |
+| 3.6 % | `memset` (blank rows scrolled in) |
+| 1.9 % | `Page::acquire_style` |
+
+After, `feed_cat_238mb_equivalent`:
+
+| self time | function |
+|---|---|
+| 43.3 % | `Parser::advance` |
+| 13.6 % | `Page::write_ascii` |
+| 8.0 % | `Page::acquire_style` |
+| 4.7 % | `PageList::enforce_limit` |
+| 4.5 % | `Parser::advance_csi_param` |
+| 3.2 % | `apply_sgr` |
+| 3.1 % | `PageList::push_row` |
+| 2.3 % | `Page::write_chars` |
+| 1.2 % | SipHash (style interning misses) |
+
+### What changed
+
+- ASCII runs are written a row segment at a time (`Page::write_ascii`):
+  the old cells are checked for references in one branch-free pass and
+  released only if any holds one, the style is acquired once with a
+  reference count of the run length, and the row is marked dirty once.
+  Erase does the same.
+- A `Cell` is one `u64` internally (still 8 bytes, same accessors), so a
+  run is a template ORed with each byte and the reference check is a mask;
+  both loops vectorize.
+- Well-formed non-ASCII UTF-8 is decoded in one pass (checked against std
+  for every lead and second byte) and handed to the terminal in batches
+  through `Perform::print_chars`, written like an ASCII run. Ill-formed or
+  cut-off sequences still go through the DFA decoder.
+- A page remembers its eight most recent styles instead of one, so output
+  that cycles through a few styles rarely hashes.
+- `ESC [` enters csi_entry directly and csi_entry digits, `;` and final
+  bytes take the csi_param fast path; a test checks this against the
+  transition table byte by byte.
+
+What is left, for later passes: per-line costs (scrollback eviction and
+blank-row setup, about 15 % on `parse_ascii`), and the stream dispatch
+inside `Parser::advance`. Ghostty reuses page rows on scroll; kimbo-vt
+appends a row and evicts one, which the profile shows is now the largest
+cost after the parser.
 
 ## Memory
 
@@ -66,17 +175,17 @@ times the columns.
 
 | engine | size | load | memory | rows kept | bytes/cell |
 |---|---|---|---|---|---|
-| kimbo-vt | 80x24 | idle | 0.04 MiB | 24 | (23.3, fixed overhead) |
+| kimbo-vt | 80x24 | idle | 0.04 MiB | 24 | (23.7, fixed overhead) |
 | Ghostty | 80x24 | idle | 0.39 MiB | 24 | (213, one whole page) |
 | alacritty | 80x24 | idle | 2.09 MiB | 24 | (1141) |
-| kimbo-vt | 80x24 | full | 6.51 MiB | 10_024 | 8.5 |
+| kimbo-vt | 80x24 | full | 6.56 MiB | 10_024 | 8.6 |
 | Ghostty | 80x24 | full | 6.64 MiB | 9_873 | 8.8 |
 | Ghostty | 80x24 | full, compressed | 1.58 MiB | 9_873 | 2.1 |
 | alacritty | 80x24 | full | 20.90 MiB | 10_024 | 27.3 |
-| kimbo-vt | 200x50 | idle | 0.10 MiB | 50 | (10.6) |
+| kimbo-vt | 200x50 | idle | 0.10 MiB | 50 | (10.7) |
 | Ghostty | 200x50 | idle | 0.39 MiB | 50 | (41.0) |
 | alacritty | 200x50 | idle | 2.46 MiB | 50 | (258) |
-| kimbo-vt | 200x50 | full | 15.87 MiB | 10_050 | 8.3 |
+| kimbo-vt | 200x50 | full | 15.91 MiB | 10_050 | 8.3 |
 | Ghostty | 200x50 | full | 16.41 MiB | 9_977 | 8.6 |
 | Ghostty | 200x50 | full, compressed | 2.01 MiB | 9_977 | 1.1 |
 | alacritty | 200x50 | full | 48.75 MiB | 10_050 | 25.4 |
@@ -91,17 +200,16 @@ would be about 16 MiB and 20 MiB.
 ## Is kimbo-vt on track?
 
 - **Cell storage: yes.** A cell is 8 bytes; with row metadata and intern
-  tables a full scrollback costs 8.3 to 8.5 bytes per cell, slightly below
+  tables a full scrollback costs 8.3 to 8.6 bytes per cell, slightly below
   Ghostty uncompressed and a third of alacritty. An idle tab is tiny (40 KiB
   at 80x24).
-- **Throughput: not yet.** kimbo-vt reaches 150 to 210 MiB/s, which clears
-  the app-level bar of 60 MB/s three times over and matches alacritty, but
-  Ghostty is 5.3 times faster on plain ASCII (1.1 GiB/s), 2.3 times on SGR
-  heavy output and 3.9 times on the `cat` mix. The design asks for "the same
-  order as Ghostty's"; on ASCII kimbo-vt is a factor of five behind. Not
-  profiled yet. The print path does per-cell style release and acquire and
-  a row lookup per run; Ghostty writes whole rows. A throughput pass belongs
-  in plan 1 before the parity work makes the print path harder to change.
+- **Throughput: yes, after Task 5b.** At checkpoint 1 kimbo-vt reached 150
+  to 210 MiB/s, a factor of five behind Ghostty on ASCII. After the
+  print-path pass it is within 1.15 times Ghostty's time on plain ASCII,
+  1.1 times on SGR heavy output and 1.26 times on the `cat` mix (see
+  "Print-path throughput (Task 5b)"). Unicode is 1.8 times behind, before
+  kimbo-vt does any width or grapheme work, so Task 9 must keep an eye on
+  it.
 - **"10 tabs under 200 MB" with full scrollback: needs compression.** The
   pass bar counts the whole app, and an idle tab may already use up to
   120 MB. That leaves about 80 MB for nine more tabs, under 9 MB a tab for
