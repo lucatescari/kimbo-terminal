@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use gpui::{px, size, AsyncApp, Size, WindowHandle};
-use kimbo_next::chrome::{light_bounds, TrafficLight, LIGHTS_LEFT, TITLE_BAR_HEIGHT};
+use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_BAR_HEIGHT};
 use kimbo_next::{open_main_window, KimboWindow};
 
 use support::{
@@ -171,11 +171,18 @@ const APP_TEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Limit for a single fullscreen transition.
 const TRANSITION_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Where the brief puts each light's left edge, in logical px.
+const LIGHT_LEFTS: [(TrafficLight, f32); 3] = [
+    (TrafficLight::Close, 12.0),
+    (TrafficLight::Minimize, 32.0),
+    (TrafficLight::Zoom, 52.0),
+];
+
 const FULLSCREEN_TEST: &str = "native_buttons_hidden_after_fullscreen_round_trip";
 
 /// Opens the main window in a real gpui app, toggles native fullscreen on and
 /// off, and checks that AppKit's own traffic lights stay hidden and Kimbo's
-/// close light is still drawn at x = 12. Never returns: ends the process
+/// lights are still drawn at x = 12, 32 and 52. Never returns: ends the process
 /// with the test result, failing it as well when `earlier_failed`.
 fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! {
     std::thread::spawn(|| {
@@ -236,7 +243,7 @@ async fn fullscreen_round_trip(
 
     support::appkit::check_native_buttons_hidden(window, cx)
         .map_err(|e| format!("after the fullscreen round trip: {e}"))?;
-    support::appkit::check_close_light_at_left(window, cx, LIGHTS_LEFT)
+    support::appkit::check_lights_at(window, cx, LIGHT_LEFTS)
         .await
         .map_err(|e| format!("after the fullscreen round trip: {e}"))?;
 
@@ -254,7 +261,7 @@ async fn fullscreen_round_trip(
     }
     support::appkit::check_native_buttons_hidden(window, cx)
         .map_err(|e| format!("after resizing the real window: {e}"))?;
-    support::appkit::check_close_light_at_left(window, cx, LIGHTS_LEFT)
+    support::appkit::check_lights_at(window, cx, LIGHT_LEFTS)
         .await
         .map_err(|e| format!("after resizing the real window: {e}"))
 }

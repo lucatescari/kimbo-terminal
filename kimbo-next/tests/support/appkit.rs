@@ -64,15 +64,15 @@ pub fn check_native_buttons_hidden(
 }
 
 /// Draws a fresh frame of the real window, reads it back from its Metal
-/// renderer, and checks along the light row that Kimbo's close light starts
-/// at `left` (logical px): bar colour 1 px left of it, light colour 1 px
-/// inside it and at its centre, bar colour 1 px past its right edge.
+/// renderer, and checks along the light row that each light starts at its
+/// given left edge (logical px): bar colour 1 px left of it, light colour
+/// 1 px inside it and at its centre, bar colour 1 px past its right edge.
 /// Expectations come from the title bar's own state (focused or not), so
 /// this checks position, not focus.
-pub async fn check_close_light_at_left(
+pub async fn check_lights_at(
     window: WindowHandle<KimboWindow>,
     cx: &mut AsyncApp,
-    left: f32,
+    lefts: [(TrafficLight, f32); 3],
 ) -> Result<(), String> {
     window
         .update(cx, |_, window, _| window.refresh())
@@ -91,36 +91,38 @@ pub async fn check_close_light_at_left(
             // The real window clears to transparent black; the bar is opaque
             // at opacity 1.0, so it reads back as its own colour.
             let bar_colour = bar.background();
-            let light_colour = over(bar.light_fill(TrafficLight::Close), bar_colour);
             let y = TITLE_BAR_HEIGHT / 2.0;
-            let probes: [(&str, f32, Rgba); 4] = [
-                ("1 px left of the light", left - 1.0, bar_colour),
-                ("1 px inside the light", left + 1.0, light_colour),
-                (
-                    "the light centre",
-                    left + LIGHT_DIAMETER / 2.0,
-                    light_colour,
-                ),
-                (
-                    "1 px right of the light",
-                    left + LIGHT_DIAMETER + 1.0,
-                    bar_colour,
-                ),
-            ];
-            for (what, x, expected) in probes {
-                let at = point(px(x), px(y));
-                let dx = (x * scale).floor() as u32;
-                let dy = (y * scale).floor() as u32;
-                if dx >= image.width() || dy >= image.height() {
-                    return Err(format!("{at:?} is outside the capture"));
-                }
-                let actual = image.get_pixel(dx, dy).0;
-                if !matches(actual, expected) {
-                    return Err(format!(
-                        "close light not at x = {left}: at {what} (x {x}, scale {scale}) \
-                         got rgba{actual:?}, expected rgba{:?}",
-                        to_u8(expected)
-                    ));
+            for (light, left) in lefts {
+                let light_colour = over(bar.light_fill(light), bar_colour);
+                let probes: [(&str, f32, Rgba); 4] = [
+                    ("1 px left of the light", left - 1.0, bar_colour),
+                    ("1 px inside the light", left + 1.0, light_colour),
+                    (
+                        "the light centre",
+                        left + LIGHT_DIAMETER / 2.0,
+                        light_colour,
+                    ),
+                    (
+                        "1 px right of the light",
+                        left + LIGHT_DIAMETER + 1.0,
+                        bar_colour,
+                    ),
+                ];
+                for (what, x, expected) in probes {
+                    let at = point(px(x), px(y));
+                    let dx = (x * scale).floor() as u32;
+                    let dy = (y * scale).floor() as u32;
+                    if dx >= image.width() || dy >= image.height() {
+                        return Err(format!("{at:?} is outside the capture"));
+                    }
+                    let actual = image.get_pixel(dx, dy).0;
+                    if !matches(actual, expected) {
+                        return Err(format!(
+                            "{light:?} light not at x = {left}: at {what} (x {x}, scale {scale}) \
+                             got rgba{actual:?}, expected rgba{:?}",
+                            to_u8(expected)
+                        ));
+                    }
                 }
             }
             Ok(())

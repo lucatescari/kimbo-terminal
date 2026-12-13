@@ -472,3 +472,68 @@ async fn glyph_box_matches_light_bounds_while_focused(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// The drag region follows the window width. After shrinking to 600 x 400 a
+/// press near the new right edge starts a move, a press on any light does
+/// not, and a press past the old 900 px width hits nothing. After growing to
+/// 1200 x 800 a press near the new right edge starts a move too.
+#[gpui::test]
+async fn drag_region_follows_resize(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let window: AnyWindowHandle = handle.into();
+    let press = |vcx: &mut VisualTestContext, at: Point<Pixels>| {
+        vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        vcx.simulate_event(MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+    };
+
+    vcx.simulate_resize(size(px(600.0), px(400.0)));
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|window, _| window.viewport_size()),
+        size(px(600.0), px(400.0))
+    );
+
+    press(&mut vcx, point(px(590.0), px(18.0)));
+    assert_eq!(
+        calls(&vcx, window),
+        vec![WindowControl::StartMove],
+        "a press near the right edge of the 600 px window starts a move"
+    );
+
+    for light in TrafficLight::ALL {
+        press(&mut vcx, centre(light));
+    }
+    let after_lights = calls(&vcx, window);
+    assert_eq!(
+        after_lights
+            .iter()
+            .filter(|c| **c == WindowControl::StartMove)
+            .count(),
+        1,
+        "a press on a light started a move after the resize: {after_lights:?}"
+    );
+
+    let before = calls(&vcx, window).len();
+    press(&mut vcx, point(px(700.0), px(18.0)));
+    assert_eq!(
+        calls(&vcx, window).len(),
+        before,
+        "a press past the old 900 px width did something"
+    );
+
+    vcx.simulate_resize(size(px(1200.0), px(800.0)));
+    vcx.run_until_parked();
+    let before = calls(&vcx, window).len();
+    press(&mut vcx, point(px(1190.0), px(18.0)));
+    assert_eq!(
+        calls(&vcx, window)[before..],
+        [WindowControl::StartMove],
+        "a press near the right edge of the 1200 px window starts a move"
+    );
+}
