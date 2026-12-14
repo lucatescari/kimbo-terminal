@@ -90,6 +90,9 @@ struct Tab {
     bell: bool,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
+    /// Wall time of the last `hibernate()` call, which runs on the UI
+    /// thread holding the engine lock (the bench harness reports it).
+    hibernate_took: Option<Duration>,
     _events: Subscription,
 }
 
@@ -159,6 +162,12 @@ impl Tabs {
         self.tabs[ix].hidden.as_ref().is_some_and(|h| h.hibernated)
     }
 
+    /// How long the last `hibernate()` of tab `ix` took (wall time, on the
+    /// UI thread); `None` before its first.
+    pub fn hibernate_took(&self, ix: usize) -> Option<Duration> {
+        self.tabs[ix].hibernate_took
+    }
+
     /// Opens a tab after the others, in front, running the window's
     /// [`crate::TerminalLaunch`]. On error (the shell could not start)
     /// nothing changes.
@@ -187,6 +196,7 @@ impl Tabs {
             title: None,
             bell: false,
             hidden: None,
+            hibernate_took: None,
             _events: events,
         });
         let ix = self.tabs.len() - 1;
@@ -348,8 +358,11 @@ impl Tabs {
             timer.detach();
         }
         hidden.hibernated = true;
+        let started = Instant::now();
         let saved = tab.view.read(cx).pane().engine().hibernate();
-        log::debug!("tab {}: hibernated, {saved} bytes saved", id.0);
+        let took = started.elapsed();
+        tab.hibernate_took = Some(took);
+        log::debug!("tab {}: hibernated in {took:?}, {saved} bytes saved", id.0);
         None
     }
 

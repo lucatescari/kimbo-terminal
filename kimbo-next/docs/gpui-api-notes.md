@@ -398,3 +398,13 @@ Not gpui, but it matters to tab tests: a pane's `command` runs as
 `sh -l -c "COMMAND; exec sh -l"` (`crates/kimbo-terminal`), so a command
 that exits hands the PTY to a login shell and the pane stays Running. A
 test that needs the pane to end kills that outer shell (`kill -KILL $PPID`).
+
+## Frames on a locked screen, and the bench harness (spike 1b, Task 9)
+
+`M/` here is `gpui_platform_macos-0.3.0/src`.
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| Display link and occlusion | `M/window.rs:883`, `:3354` | `start_display_link` | gpui starts a window's display link only while `occlusionState()` contains `Visible`, and stops it when the window becomes occluded. With the screen locked every window is occluded, so the window gets no frame requests and draws nothing after its first frame. |
+| Inactive window throttling | `G/window.rs:2192` (`on_request_frame`) | `minimum_frame_interval(...)` | A window that is not active is drawn at the inactive frame interval unless input is arriving fast. A locked screen also keeps the window from becoming active. |
+| `Window::draw` | `G/window.rs:4186` | `pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded` | Public: layout, prepaint and paint into the next scene, without presenting (`present` is private). Call it through `cx.update_window(any_handle, ...)` so the root view is not leased, then `ArenaClearNeeded::clear(cx)`. The bench's `--bench-draw <hz>` uses it to draw on a locked screen; the Metal present is skipped. |
