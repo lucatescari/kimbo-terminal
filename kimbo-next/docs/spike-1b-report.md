@@ -38,6 +38,16 @@ number carries the same caveat: it includes the CPU side of drawing at
 
 ### What closes spike 1b
 
+One attempt was made with the screen unlocked (commit b0f752a, load 2.35
+to 2.66). It drew 0 or 1 frames per scenario with `window active` false:
+the bench window opens unfocused so typing elsewhere cannot reach its
+shell, and gpui does not draw an inactive window, so that run counts as
+no draw at all. Its numbers (throughput 114.1 MB/s best of 3, 238 MB cat
+peak 155.4 MB, 10 full tabs 79.1 MB) are not a verdict. Closing the
+memory bars needs a follow-up: an opt-in bench flag that lets the window
+take focus for `--draw real`, run while nobody types, and a fix to the
+script so a real-draw run is never labelled "forced draws".
+
 Unlock the screen, leave the bench window uncovered (a covered window is
 occluded and draws nothing), and run from `kimbo-next/`:
 
