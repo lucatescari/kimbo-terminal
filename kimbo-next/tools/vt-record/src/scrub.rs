@@ -121,10 +121,11 @@ const PUBLIC_WORDS: [&str; 23] = [
 
 /// Common top level domains. Where one stands as a whole label after a
 /// `.` in the domain of an email literal (after its `@`), and the label
-/// before that `.` has at least four characters, it is public, and so is every window that
-/// holds a character of it: `e.co` and `le.c` of `jdoe@example.com` would
-/// otherwise be replaced in every `google.com`. With a shorter label
-/// (`jdoe@ab.co`) those windows are the name, and are kept.
+/// before that `.` has at least four characters, it is public, and so is
+/// every window that holds a character of it: `e.co` and `le.c` of
+/// `jdoe@example.com` would otherwise be replaced in every `google.com`.
+/// With a shorter label (`jdoe@ab.co`) those windows are the name, and are
+/// kept.
 const PUBLIC_TLDS: [&str; 18] = [
     "com", "net", "org", "io", "dev", "app", "co", "uk", "de", "ch", "at", "fr", "eu", "us",
     "info", "biz", "me", "ai",

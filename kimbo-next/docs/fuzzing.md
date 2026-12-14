@@ -8,10 +8,12 @@ differential target needs Zig 0.17.1 for libghostty-vt).
 | --- | --- | --- |
 | `feed` | Arbitrary output, resizes (reflow), cold scrollback compression, the link API (`row_id_at`, `row_y`, `row_text`, `line_text`, `hyperlink_at`) and the input encoders (keys, mouse, paste, focus) on one terminal of 1x1 to 160x60, with 10_000 or 64 lines of scrollback and either grapheme width method | a panic; a dumped row that is not `cols` cells; the cursor outside the grid; storage reference counts that disagree with the cells; `compress_cold` changing the dump; `row_y` not giving back the row of `row_id_at` |
 | `differential` | Arbitrary bytes through kimbo-vt and Ghostty (vt-1.0.2) at 80x24 with `vt_reference::compare` | any difference that `differences.toml` does not record for exactly that input |
-| `scrub` | Arbitrary output with a made-up identity (`jdoe`, `/Users/jdoe`, `jdoe-mbp`, `Jana Roe`, `jana.roe@mail.test`) spliced in at random offsets, plain, upper case, percent-encoded or split by an SGR, in up to three frames with resizes, scrubbed as `vt-record scrub` does | a panic; a frame whose byte length changed; the self-check passing (nothing left in the bytes, nothing on screen) while an independent replay of the output still shows a literal or a four-character piece of `jdoe`, `jdoe-mbp` or `jana roe` at the end of a frame |
+| `scrub` | Arbitrary output with a made-up identity (`jdoe`, `/Users/jdoe`, `jdoe-mbp`, `Jana Roe`, `jana.roe@mail.test`) spliced in at random offsets, plain, upper case, percent-encoded or split by an SGR, in up to three frames with resizes, scrubbed as `vt-record scrub` does | a panic; a frame whose byte length changed; the self-check passing (nothing left in the bytes, nothing on screen) while an independent replay of the output still shows a literal or a four-character piece of `jdoe`, `jdoe-mbp`, `jana roe`, the email's local part `jana.roe` or the end of `/users/jdoe` (`rs/j`, `s/jd`, `/jdo`) at the end of a frame, on the active screen or, while the alternate screen is active, the hidden primary screen |
 
 The input formats of `feed` and `scrub` are in `fuzz/src/lib.rs`
 (`run_feed`, `run_scrub`). `differential` takes the bytes as they are.
+The `scrub` oracle has tests of its own (`cargo +nightly test --lib` from
+`kimbo-next/fuzz`).
 
 ## Setup
 
@@ -107,8 +109,9 @@ refused by the self-check (the CLI would write nothing).
    keeps none. This is the approved `alt ED 22` entry of `differences.toml`
    (page-granular pruning of a zero budget in Ghostty). Entries match one
    input exactly, so the `differential` target accepts this class for any
-   input: the alternate screen active in kimbo-vt and the scrollback row
-   count, with kimbo-vt at 0, the only difference. Not a new entry.
+   input: an ED 22 (`CSI 22 J`) in the input, the alternate screen active
+   in kimbo-vt, and the scrollback row count, with kimbo-vt at 0, the only
+   difference. Not a new entry; the entry's note says so.
 3. **Slow `feed` inputs** (3 to 30 s each): the harness, not the engine.
    The link probe called `LineText::cell_at_byte` (a scan of the line) for
    every byte of every row, quadratic per row over 10_000 rows. It now

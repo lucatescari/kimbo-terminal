@@ -2,7 +2,7 @@
 //! test inputs: Task 9's Unicode corpus, the glitch text, Task 4's mixed
 //! stream and the committed recording, plus one input per engine feature
 //! the targets should reach. Run from `kimbo-next/fuzz`:
-//! `cargo +nightly run --bin make-seeds`.
+//! `cargo +nightly run --release --bin make-seeds`.
 
 #[path = "../../../crates/kimbo-vt/tests/support/mixed_stream.rs"]
 mod mixed_stream;

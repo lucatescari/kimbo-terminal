@@ -247,8 +247,12 @@ impl PageList {
                 && (first..page.row_count())
                     .all(|r| page.cells(r)[usize::from(old_cols) - 1].wide() != Wide::SpacerHead)
         };
-        // A screen without scrollback has no compressed pages (none is
-        // entirely history), so reading them all here decodes nothing.
+        // A screen without scrollback is expected to have no compressed
+        // pages (`compress_cold` only takes pages that are entirely
+        // history, and such a screen keeps none), so reading them all here
+        // should decode nothing. A cold page would be decoded here into its
+        // kept copy, all of them at once, until the loop below compresses
+        // each again: a memory spike, not a wrong result.
         let whole = self.scrollback_lines == 0;
         let all_fit = whole && self.pages.iter().enumerate().all(|(i, p)| fits(i, p));
         for (i, page) in self.pages.iter_mut().enumerate() {

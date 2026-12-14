@@ -43,6 +43,11 @@
 #   status = "pending"
 #
 
+# Note: entries match one input exactly, but the `differential` fuzz target
+# (fuzz/fuzz_targets/differential.rs, `known_alt_scrollback`) accepts this
+# class for any input: an ED 22 (`CSI 22 J`) in the input, the alternate
+# screen active in kimbo-vt, and the scrollback row count, with kimbo-vt at
+# 0, the only difference.
 [[difference]]
 name = "alt ED 22"
 input = "L0\\r\\nL1\\r\\nL2\\r\\nL3\\r\\nL4\\r\\nL5\\r\\nL6\\r\\nL7\\r\\nL8\\r\\nL9\\r\\nL10\\r\\nL11\\r\\nL12\\r\\nL13\\r\\nL14\\r\\nL15\\r\\nL16\\r\\nL17\\r\\nL18\\r\\nL19\\r\\n\\x1b[?1049hL0\\r\\nL1\\r\\nL2\\r\\nL3\\r\\nL4\\r\\nL5\\r\\nL6\\r\\nL7\\r\\nL8\\r\\nL9\\r\\nL10\\r\\nL11\\r\\nL12\\r\\nL13\\r\\nL14\\r\\nL15\\r\\nL16\\r\\nL17\\r\\nL18\\r\\nL19\\r\\n\\x1b[22J"

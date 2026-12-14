@@ -160,9 +160,9 @@ onto the next row or split by escape sequences. Pieces made only of public
 words and punctuation (`/Use` of `/Users/...`, `Book` of `MacBook`) are
 left alone, unless the user or host name is itself nothing but such
 words (a user called `mini`). In the domain of an email address (after
-its `@`), pieces that touch a common top level domain after a `.` (com, net, org,
-io, dev, app, co, uk, de, ch, at, fr, eu, us, info, biz, me, ai) are
-left alone too when the label before that `.` has at least four
+its `@`), pieces that touch a common top level domain after a `.` (com,
+net, org, io, dev, app, co, uk, de, ch, at, fr, eu, us, info, biz, me,
+ai) are left alone too when the label before that `.` has at least four
 characters, so `e.co` of `jdoe@example.com` does not change every
 `google.com`; the whole literal and its other pieces are still replaced.
 With a shorter label (`jdoe@ab.co`) every piece counts, and so does every

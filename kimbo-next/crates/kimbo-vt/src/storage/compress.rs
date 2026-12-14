@@ -203,7 +203,9 @@ impl PageSlot {
     }
 
     /// Bytes allocated by the page. A cold page counts its metadata, the
-    /// compressed bytes and the decoded copy if a read made one.
+    /// compressed bytes and the decoded copy if a read made one. The copy
+    /// is boxed, so its `Page` struct is an allocation of its own:
+    /// `Page::memory_bytes` counts it (its `size_of::<Page>()` term).
     pub(crate) fn memory_bytes(&self) -> usize {
         match self {
             PageSlot::Hot(page) => page.memory_bytes(),

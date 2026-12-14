@@ -309,9 +309,19 @@ pub const IDENTITY: [(vt_record::scrub::Category, &str); 5] = [
     (vt_record::scrub::Category::Email, "jana.roe@mail.test"),
 ];
 
-/// The literals of [`IDENTITY`] whose every four-character window counts
-/// as a piece (none of them holds a public word or a domain).
-const WINDOWED: [&str; 3] = ["jdoe", "jdoe-mbp", "jana roe"];
+/// Literals of [`IDENTITY`], or parts of them, whose four-character
+/// windows count as pieces, taken across punctuation, each with the number
+/// of leading characters that are a public word and its punctuation: a
+/// window lying entirely within those is left out (`/use` of
+/// `/users/jdoe`), one that reaches past them counts (`rs/j`). The email's
+/// local part counts whole; its domain (`mail` is a public word) does not.
+const WINDOWED: [(&str, usize); 5] = [
+    ("jdoe", 0),
+    ("jdoe-mbp", 0),
+    ("jana roe", 0),
+    ("jana.roe", 0),
+    ("/users/jdoe", 7),
+];
 
 /// How a splice writes a literal.
 fn spelling(lit: &str, how: u8) -> Vec<u8> {
@@ -435,44 +445,50 @@ pub fn run_scrub(data: &[u8]) -> ScrubOutcome {
 /// Replays `rec` and looks, at the end of every frame, at every row (soft
 /// wraps joined), every link target (percent-decoded), the title and the
 /// working directory for a whole literal of [`IDENTITY`] or a window of
-/// one of [`WINDOWED`]. Written apart from vt-record's screen check, with
-/// no shortcut: everything is read every time.
+/// one of [`WINDOWED`]. While the alternate screen is active the primary
+/// screen, hidden but still there, is read too. Written apart from
+/// vt-record's screen check, with no shortcut: everything is read every
+/// time.
 pub fn replay_hit(rec: &vt_record::format::Recording) -> Option<(usize, String)> {
     use vt_record::format::Frame;
     let mut needles: Vec<String> = IDENTITY
         .iter()
         .map(|(_, l)| l.to_ascii_lowercase())
         .collect();
-    for w in WINDOWED {
+    for (w, public) in WINDOWED {
         let c: Vec<char> = w.chars().collect();
-        needles.extend(c.windows(4).map(|w| w.iter().collect::<String>()));
+        needles.extend(
+            c.windows(4)
+                .enumerate()
+                .filter(|&(i, _)| i + 4 > public)
+                .map(|(_, w)| w.iter().collect::<String>()),
+        );
     }
     let mut term = Terminal::new(rec.cols, rec.rows, Config::default());
+    let play = |term: &mut Terminal, f: &Frame| match f {
+        Frame::Output(b) => term.feed(b),
+        Frame::Resize(c, r) => term.resize(*c, *r),
+    };
     for (frame, f) in rec.frames.iter().enumerate() {
-        match f {
-            Frame::Output(b) => term.feed(b),
-            Frame::Resize(c, r) => term.resize(*c, *r),
-        }
+        play(&mut term, f);
         let mut texts = vec![
             term.title().to_string(),
             term.cwd().map(decode).unwrap_or_default(),
         ];
-        let mut line = String::new();
-        let mut y = 0;
-        while let Some(id) = term.row_id_at(y) {
-            let row = term.row_text(id).expect("text of a live row");
-            line.push_str(&row.text);
-            if !row.soft_wrapped {
-                texts.push(std::mem::take(&mut line));
+        screen_texts(&term, &mut texts);
+        if term.dump().alt_screen {
+            // The rows only a position lookup reaches are on the active
+            // screen, so replay up to here on a second terminal and
+            // switch it back (CAN first ends any sequence left open;
+            // mode 47 switches screens and changes neither).
+            let mut primary = Terminal::new(rec.cols, rec.rows, Config::default());
+            for f in &rec.frames[..=frame] {
+                play(&mut primary, f);
             }
-            for col in 0..term.size().0 {
-                if let Some(link) = term.hyperlink_at(id, col) {
-                    texts.push(decode(&link.uri));
-                }
-            }
-            y += 1;
+            primary.feed(b"\x18\x1b[?47l");
+            assert!(!primary.dump().alt_screen, "mode 47 left the alt screen");
+            screen_texts(&primary, &mut texts);
         }
-        texts.push(line);
         for t in texts {
             let t = strip_marks(&t.to_ascii_lowercase());
             if let Some(n) = needles.iter().find(|n| t.contains(n.as_str())) {
@@ -481,6 +497,27 @@ pub fn replay_hit(rec: &vt_record::format::Recording) -> Option<(usize, String)>
         }
     }
     None
+}
+
+/// Every line of the active screen (soft wraps joined) and every link
+/// target on it, pushed onto `texts`.
+fn screen_texts(term: &Terminal, texts: &mut Vec<String>) {
+    let mut line = String::new();
+    let mut y = 0;
+    while let Some(id) = term.row_id_at(y) {
+        let row = term.row_text(id).expect("text of a live row");
+        line.push_str(&row.text);
+        if !row.soft_wrapped {
+            texts.push(std::mem::take(&mut line));
+        }
+        for col in 0..term.size().0 {
+            if let Some(link) = term.hyperlink_at(id, col) {
+                texts.push(decode(&link.uri));
+            }
+        }
+        y += 1;
+    }
+    texts.push(line);
 }
 
 fn decode(s: &str) -> String {
@@ -508,4 +545,42 @@ fn strip_marks(s: &str) -> String {
     s.chars()
         .filter(|&c| kimbo_vt::unicode::width(c) != 0 || c.is_ascii())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replay_hit;
+    use vt_record::format::{Frame, Recording};
+
+    fn rec(bytes: &[u8]) -> Recording {
+        Recording {
+            cols: 80,
+            rows: 24,
+            frames: vec![Frame::Output(bytes.to_vec())],
+        }
+    }
+
+    #[test]
+    fn replay_sees_cross_punctuation_windows() {
+        assert_eq!(
+            replay_hit(&rec(b"/home/xrs/jzz")).map(|h| h.1),
+            Some("rs/j".into())
+        );
+        assert_eq!(
+            replay_hit(&rec(b"mail na.rz")).map(|h| h.1),
+            Some("na.r".into())
+        );
+        // A window made only of the public `/users/` is not a hit.
+        assert_eq!(replay_hit(&rec(b"/Users/someone")), None);
+    }
+
+    #[test]
+    fn replay_reads_the_hidden_primary_screen() {
+        let bytes = b"build by jdoe-mbp\r\n\x1b[?1049h\x1b[2Jfull screen app";
+        // `jdoe` is looked for first, and is part of the host name.
+        assert_eq!(replay_hit(&rec(bytes)).map(|h| h.1), Some("jdoe".into()));
+        // Left open: an unterminated OSC on the alternate screen.
+        let bytes = b"jdoe\r\n\x1b[?1049h\x1b]2;unterminated";
+        assert_eq!(replay_hit(&rec(bytes)).map(|h| h.1), Some("jdoe".into()));
+    }
 }
