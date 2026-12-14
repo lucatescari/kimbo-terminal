@@ -58,8 +58,8 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     div, point, px, size, App, AsyncApp, Bounds, EventEmitter, FocusHandle, Global, Hsla,
-    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity,
-    Window,
+    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Subscription, Task, TextRun,
+    WeakEntity, Window,
 };
 use kimbo_config::config::FontConfig;
 use kimbo_config::JsonResolvedTheme;
@@ -263,6 +263,8 @@ pub struct TerminalView {
     /// [`TerminalEvent::Exited`] was raised.
     exit_reported: bool,
     _redraw: Task<()>,
+    /// Drops marked text when the view loses focus (see `ime`).
+    _focus_out: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -303,6 +305,13 @@ impl TerminalView {
         if pane.state() != PaneState::Running {
             let _ = tx.try_send(());
         }
+        let focus_handle = cx.focus_handle();
+        // gpui ends a composition only on a mouse press: a view that loses
+        // focus (another tab, another pane) drops its marked text, or keys
+        // would keep going to a composition the user cannot see.
+        let focus_out = cx.on_focus_out(&focus_handle, window, |view, _, _, cx| {
+            view.discard_marked_text(cx)
+        });
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -339,13 +348,14 @@ impl TerminalView {
             resized: false,
             hold_started: None,
             hold_timer: None,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
             marked: None,
             visible: true,
             exit_reported: false,
             _redraw: redraw,
+            _focus_out: focus_out,
         }
     }
 
@@ -575,6 +585,7 @@ impl TerminalView {
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
+            self.discard_marked_text(cx);
         }
     }
 

@@ -19,7 +19,11 @@
 //!   committed text's UTF-8 bytes through [`TerminalView::send_input`],
 //!   plain (not a bracketed paste, not encoded as keys), and scrolls to the
 //!   bottom as typing does.
-//! - `unmark_text` drops the marked text and sends nothing.
+//! - `unmark_text` drops the marked text and sends nothing, and so does the
+//!   view losing focus or being hidden (gpui itself ends a composition
+//!   only on a mouse press).
+//! - Marked text is drawn also while the program hides the cursor, as
+//!   iTerm2 and Ghostty draw it.
 //!
 //! The terminal has no editable document, so the ranges an input method
 //! asks about (`marked_text_range`, `selected_text_range`,
@@ -102,6 +106,14 @@ impl TerminalView {
     /// shown at the cursor and not sent to the program.
     pub fn marked_text(&self) -> Option<&str> {
         self.marked.as_ref().map(|m| m.text.as_str())
+    }
+
+    /// Drops the marked text without sending it: the view lost focus or
+    /// was hidden.
+    pub(crate) fn discard_marked_text(&mut self, cx: &mut Context<Self>) {
+        if self.marked.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// The cursor's cell on the drawn grid, clamped to the grid (the cursor
@@ -432,6 +444,13 @@ impl InputHandler for TerminalInputHandler {
 
     fn prefers_ime_for_printable_keys(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
         true
+    }
+
+    /// A held text key repeats (gpui types it through
+    /// `replace_text_in_range`) instead of opening macOS's accent menu:
+    /// a terminal key repeats.
+    fn apple_press_and_hold_enabled(&mut self) -> bool {
+        false
     }
 }
 

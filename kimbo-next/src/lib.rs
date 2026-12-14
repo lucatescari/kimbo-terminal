@@ -91,6 +91,12 @@ pub fn init(cx: &mut App) {
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(app_menus());
+    // AppKit only on the main thread; gpui's test platform runs tests on
+    // worker threads, where there is no composition to end.
+    #[cfg(target_os = "macos")]
+    if objc2::MainThreadMarker::new().is_some() {
+        platform::end_composition_on_command_keys();
+    }
 }
 
 /// The gpui application Kimbo runs in. It quits when its last window

@@ -203,9 +203,13 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     // Marked text covers the cursor and the cells under it.
     if let Some(marked) = &frame.marked {
         window.paint_quad(fill(marked.cells, marked.background));
-        let _ = marked
-            .line
-            .paint(marked.cells.origin, ch, TextAlign::Left, None, window, cx);
+        if let Err(error) =
+            marked
+                .line
+                .paint(marked.cells.origin, ch, TextAlign::Left, None, window, cx)
+        {
+            log::warn!("could not paint marked text: {error:#}");
+        }
         window.paint_quad(fill(marked.underline, marked.color));
     }
 }

@@ -46,16 +46,23 @@ const WAIT: Duration = Duration::from_secs(10);
 /// are read; also how long nothing must arrive.
 const SETTLE_MS: u64 = 300;
 
-const TESTS: [&str; 11] = [
+const TESTS: [&str; 18] = [
     "marked_text_is_shown_and_not_sent",
     "commit_sends_utf8_once",
     "dead_key_composes",
+    "real_dead_key_composes",
+    "real_dead_key_then_return",
+    "plain_keys_arrive_once",
+    "kitty_all_keys_mode_encodes_text_keys",
     "unmark_discards",
     "candidate_window_opens_at_the_cursor",
     "output_while_composing_keeps_marked_text_at_cursor",
     "enter_while_composing_goes_to_the_ime",
     "escape_while_composing_goes_to_the_ime",
     "cmd_t_while_composing_opens_a_tab",
+    "cmd_w_while_composing_closes_the_tab",
+    "ctrl_c_while_composing_reaches_the_program_once",
+    "switching_tabs_ends_the_composition",
     "enter_after_commit_reaches_the_program_once",
     "keys_the_input_context_hands_back_arrive_once",
 ];
@@ -94,6 +101,8 @@ async fn wait_for(
 /// made once the tty is raw, and `go` makes it print what `go` holds.
 struct Probe {
     dir: PathBuf,
+    /// Printed (a `printf` format) once the tty is raw: modes to set.
+    setup: String,
 }
 
 impl Probe {
@@ -101,15 +110,19 @@ impl Probe {
         let dir = support::test_home("ime-probes").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("probe directory");
-        Probe { dir }
+        Probe {
+            dir,
+            setup: String::new(),
+        }
     }
 
     fn script(&self) -> String {
         format!(
-            "cd '{}' || exit 1; stty raw -echo; \
+            "cd '{}' || exit 1; stty raw -echo; printf '{}'; \
              (while [ ! -e go ]; do sleep 0.05; done; printf '%s' \"$(cat go)\") & \
              : > ready; exec cat > out",
-            self.dir.display()
+            self.dir.display(),
+            self.setup
         )
     }
 
@@ -186,7 +199,13 @@ struct Pane {
 
 impl Pane {
     async fn open(cx: &mut AsyncApp, name: &str) -> Result<Pane, String> {
-        let probe = Probe::new(name);
+        Self::open_with(cx, name, "").await
+    }
+
+    /// [`Pane::open`] with a program that first prints `setup`.
+    async fn open_with(cx: &mut AsyncApp, name: &str, setup: &str) -> Result<Pane, String> {
+        let mut probe = Probe::new(name);
+        probe.setup = setup.to_owned();
         launch(cx, &probe, name);
         let window = cx
             .update(open_main_window)
@@ -431,6 +450,97 @@ async fn dead_key_composes(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
+/// A real dead key: key down events for the current layout's dead key and
+/// then E, sent through `sendEvent:` so AppKit's input context composes
+/// them. The program gets the composed character only.
+async fn real_dead_key_composes(cx: &mut AsyncApp) -> TestResult {
+    let dead = ime::find_dead_key().ok_or("the current keyboard layout has no dead key")?;
+    println!("  dead key on {}: {dead:?}", dead.layout);
+    let pane = Pane::open(cx, "real_dead_key_composes").await?;
+    ime::press_layout_key(dead.key_code, dead.modifiers);
+    wait(cx, SETTLE_MS).await;
+    let marked = pane.marked(cx);
+    ime::press_layout_key(ime::KEY_E, 0);
+    pane.probe
+        .expect_exactly(
+            cx,
+            dead.composed.as_bytes(),
+            &format!(
+                "the dead key {:?} then E (marked text in between: {marked:?})",
+                dead.accent
+            ),
+        )
+        .await?;
+    pane.expect_marked(cx, None, "after the composed character")?;
+    pane.close(cx);
+    Ok(())
+}
+
+/// A real dead key, then Return: macOS types the accent and then Return,
+/// as it does in any text field; each reaches the program once.
+async fn real_dead_key_then_return(cx: &mut AsyncApp) -> TestResult {
+    let dead = ime::find_dead_key().ok_or("the current keyboard layout has no dead key")?;
+    let pane = Pane::open(cx, "real_dead_key_then_return").await?;
+    ime::press_layout_key(dead.key_code, dead.modifiers);
+    wait(cx, SETTLE_MS).await;
+    pane.expect_marked(cx, Some(&dead.accent), "after the dead key")?;
+    ime::press_layout_key(ime::KEY_RETURN, 0);
+    let mut want = dead.accent.as_bytes().to_vec();
+    want.push(b'\r');
+    pane.probe
+        .expect_exactly(cx, &want, "the dead key then Return")
+        .await?;
+    pane.expect_marked(cx, None, "after Return")?;
+    pane.close(cx);
+    Ok(())
+}
+
+/// With the kitty keyboard flag that reports every key as an escape code
+/// (8), a text key is the engine's escape code, not text from the input
+/// context (kimbo-vt). Alacritty has no kitty encoder: the text.
+async fn kitty_all_keys_mode_encodes_text_keys(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open_with(cx, "kitty_all_keys_mode_encodes_text_keys", "\\033[>8u").await?;
+    // The engine reads the mode before the key arrives.
+    wait(cx, SETTLE_MS).await;
+    ime::press_layout_key(0, 0); // kVK_ANSI_A
+    let want: &[u8] = match kimbo_next::engine::EngineKind::from_env() {
+        kimbo_next::engine::EngineKind::KimboVt => b"\x1b[97u",
+        _ => b"a",
+    };
+    pane.probe
+        .expect_exactly(cx, want, "A with kitty flag 8 set")
+        .await?;
+    pane.close(cx);
+    Ok(())
+}
+
+/// Plain typing through real key events (letters, digits, space, a
+/// shifted letter) reaches the program exactly once.
+async fn plain_keys_arrive_once(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open(cx, "plain_keys_arrive_once").await?;
+    // kVK_ANSI_A, kVK_ANSI_1, kVK_Space, kVK_ANSI_S with Shift, and
+    // kVK_ANSI_G with Option (Option types characters: `@` on Swiss
+    // German, `©` on US). What each types comes from the current layout.
+    let keys: [(u16, usize); 5] = [(0, 0), (18, 0), (49, 0), (1, ime::SHIFT), (5, ime::OPTION)];
+    let mut want = Vec::new();
+    for (code, flags) in keys {
+        want.extend_from_slice(ime::layout_chars(code, flags).as_bytes());
+        ime::press_layout_key(code, flags);
+    }
+    pane.probe
+        .expect_exactly(
+            cx,
+            &want,
+            &format!(
+                "typing a, 1, Space, Shift+S, Option+G ({:?})",
+                String::from_utf8_lossy(&want)
+            ),
+        )
+        .await?;
+    pane.close(cx);
+    Ok(())
+}
+
 async fn unmark_discards(cx: &mut AsyncApp) -> TestResult {
     let pane = Pane::open(cx, "unmark_discards").await?;
     ime::set_marked_text(&pane.ns_view, "x", 1..1);
@@ -485,7 +595,9 @@ async fn output_while_composing_keeps_marked_text_at_cursor(cx: &mut AsyncApp) -
 }
 
 /// Return or Escape pressed with text marked belongs to the input method
-/// (commit or cancel), never to the program.
+/// (commit or cancel), never to the program. The key goes to the input
+/// context first; here it hands the key back, as an input method does with
+/// a key it does not use while composing, and the view does not send it.
 async fn key_while_composing(cx: &mut AsyncApp, name: &str, code: u16, chars: &str) -> TestResult {
     let pane = Pane::open(cx, name).await?;
     ime::set_marked_text(&pane.ns_view, "に", 1..1);
@@ -505,7 +617,7 @@ async fn cmd_t_while_composing_opens_a_tab(cx: &mut AsyncApp) -> TestResult {
     // The new tab's program writes its own file.
     let second = Probe::new("cmd_t_while_composing_opens_a_tab-2");
     launch(cx, &second, "cmd_t_while_composing_opens_a_tab-2");
-    ime::press_key(&pane.ns_window, ime::KEY_T, "t", ime::COMMAND);
+    ime::press_layout_key(ime::KEY_T, ime::COMMAND);
     let window = pane.window;
     wait_for(cx, "a second tab", |cx| {
         window
@@ -514,6 +626,92 @@ async fn cmd_t_while_composing_opens_a_tab(cx: &mut AsyncApp) -> TestResult {
     })
     .await?;
     pane.probe.expect_nothing(cx, "⌘T with text marked").await?;
+    wait_for(cx, "the second tab's program to start", |_| second.ready()).await?;
+    second
+        .expect_nothing(cx, "⌘T with text marked (second tab)")
+        .await?;
+
+    // Back to the first tab: its composition ended when it lost focus, so
+    // Return is the program's again.
+    window
+        .update(cx, |root, window, cx| root.activate_tab(0, window, cx))
+        .map_err(closed)?;
+    wait(cx, SETTLE_MS).await;
+    pane.expect_marked(cx, None, "back on the first tab")?;
+    ime::press_layout_key(ime::KEY_RETURN, 0);
+    pane.probe
+        .expect_exactly(cx, b"\r", "Return back on the first tab")
+        .await?;
+    second
+        .expect_nothing(cx, "Return on the first tab (second tab)")
+        .await?;
+    pane.close(cx);
+    Ok(())
+}
+
+/// ⌘W with text marked closes the tab (the window, its only tab) and the
+/// marked text never reaches the program.
+async fn cmd_w_while_composing_closes_the_tab(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open(cx, "cmd_w_while_composing_closes_the_tab").await?;
+    ime::set_marked_text(&pane.ns_view, "に", 1..1);
+    pane.expect_marked(cx, Some("に"), "after setMarkedText")?;
+    ime::press_layout_key(ime::KEY_W, ime::COMMAND);
+    let window = pane.window;
+    wait_for(cx, "the window to close", |cx| {
+        !cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .any(|w| w.window_id() == window.window_id())
+        })
+    })
+    .await?;
+    pane.probe.expect_nothing(cx, "⌘W with text marked").await
+}
+
+/// Control+C with text marked: the input context types it (`insertText:`
+/// with ETX), which ends the composition without sending the marked text;
+/// the program gets one ETX. The next Control+C is a plain key again.
+async fn ctrl_c_while_composing_reaches_the_program_once(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open(cx, "ctrl_c_while_composing_reaches_the_program_once").await?;
+    ime::set_marked_text(&pane.ns_view, "に", 1..1);
+    ime::press_layout_key(ime::KEY_C, ime::CONTROL);
+    pane.probe
+        .expect_exactly(cx, &[0x03], "Control+C with text marked")
+        .await?;
+    pane.expect_marked(cx, None, "after Control+C")?;
+    ime::press_layout_key(ime::KEY_C, ime::CONTROL);
+    pane.probe
+        .expect_exactly(cx, &[0x03, 0x03], "a second Control+C")
+        .await?;
+    pane.close(cx);
+    Ok(())
+}
+
+/// A tab that loses focus with text marked drops the composition (gpui
+/// ends one only on a mouse press), sending nothing: back on that tab,
+/// Return reaches the program.
+async fn switching_tabs_ends_the_composition(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open(cx, "switching_tabs_ends_the_composition").await?;
+    ime::set_marked_text(&pane.ns_view, "に", 1..1);
+    pane.expect_marked(cx, Some("に"), "after setMarkedText")?;
+    let second = Probe::new("switching_tabs_ends_the_composition-2");
+    launch(cx, &second, "switching_tabs_ends_the_composition-2");
+    // What the tab strip and the menu do: no key involved.
+    let window = pane.window;
+    window
+        .update(cx, |root, window, cx| root.new_tab(window, cx))
+        .map_err(closed)?;
+    wait_for(cx, "the second tab's program to start", |_| second.ready()).await?;
+    window
+        .update(cx, |root, window, cx| root.activate_tab(0, window, cx))
+        .map_err(closed)?;
+    wait(cx, SETTLE_MS).await;
+    pane.expect_marked(cx, None, "back on the first tab")?;
+    ime::press_layout_key(ime::KEY_RETURN, 0);
+    pane.probe
+        .expect_exactly(cx, b"\r", "Return back on the first tab")
+        .await?;
+    second.expect_nothing(cx, "the tab switches").await?;
     pane.close(cx);
     Ok(())
 }
@@ -523,7 +721,7 @@ async fn enter_after_commit_reaches_the_program_once(cx: &mut AsyncApp) -> TestR
     ime::set_marked_text(&pane.ns_view, "に", 1..1);
     ime::insert_text(&pane.ns_view, "に");
     pane.expect_marked(cx, None, "after the commit")?;
-    ime::press_key(&pane.ns_window, ime::KEY_RETURN, "\r", 0);
+    ime::press_layout_key(ime::KEY_RETURN, 0);
     pane.probe
         .expect_exactly(cx, &[0xe3, 0x81, 0xab, b'\r'], "a commit then Return")
         .await?;
@@ -538,8 +736,8 @@ async fn keys_the_input_context_hands_back_arrive_once(cx: &mut AsyncApp) -> Tes
     let pane = Pane::open(cx, "keys_the_input_context_hands_back_arrive_once").await?;
     // What a real arrow key carries: the function and numeric pad flags.
     let arrow_flags = (1 << 23) | (1 << 21);
-    ime::press_key(&pane.ns_window, ime::KEY_UP, "\u{F700}", arrow_flags);
-    ime::press_key(&pane.ns_window, ime::KEY_ESCAPE, "\u{1b}", 0);
+    ime::press_layout_key(ime::KEY_UP, arrow_flags);
+    ime::press_layout_key(ime::KEY_ESCAPE, 0);
     pane.probe
         .expect_exactly(cx, b"\x1b[A\x1b", "Up then Escape")
         .await?;
@@ -552,6 +750,10 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "marked_text_is_shown_and_not_sent" => marked_text_is_shown_and_not_sent(cx).await,
         "commit_sends_utf8_once" => commit_sends_utf8_once(cx).await,
         "dead_key_composes" => dead_key_composes(cx).await,
+        "real_dead_key_composes" => real_dead_key_composes(cx).await,
+        "real_dead_key_then_return" => real_dead_key_then_return(cx).await,
+        "plain_keys_arrive_once" => plain_keys_arrive_once(cx).await,
+        "kitty_all_keys_mode_encodes_text_keys" => kitty_all_keys_mode_encodes_text_keys(cx).await,
         "unmark_discards" => unmark_discards(cx).await,
         "candidate_window_opens_at_the_cursor" => candidate_window_opens_at_the_cursor(cx).await,
         "output_while_composing_keeps_marked_text_at_cursor" => {
@@ -564,6 +766,11 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             key_while_composing(cx, name, ime::KEY_ESCAPE, "\u{1b}").await
         }
         "cmd_t_while_composing_opens_a_tab" => cmd_t_while_composing_opens_a_tab(cx).await,
+        "cmd_w_while_composing_closes_the_tab" => cmd_w_while_composing_closes_the_tab(cx).await,
+        "ctrl_c_while_composing_reaches_the_program_once" => {
+            ctrl_c_while_composing_reaches_the_program_once(cx).await
+        }
+        "switching_tabs_ends_the_composition" => switching_tabs_ends_the_composition(cx).await,
         "enter_after_commit_reaches_the_program_once" => {
             enter_after_commit_reaches_the_program_once(cx).await
         }
