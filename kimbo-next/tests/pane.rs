@@ -22,6 +22,15 @@ const ROWS: u16 = 24;
 const SCROLLBACK: usize = 10_000;
 const MIB: f64 = 1024.0 * 1024.0;
 
+/// The two tests that flood a pane with `yes` take turns. Run side by side
+/// on a small CI machine, one flood starves the other's threads of CPU and
+/// the lock-wait bound measures the scheduler instead of the pane.
+static FLOODS: Mutex<()> = Mutex::new(());
+
+fn one_flood_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    FLOODS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kimbo-pane-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -185,6 +194,7 @@ fn full_scrollback_bytes() -> usize {
 
 #[test]
 fn flood_keeps_memory_bounded_and_ui_responsive() {
+    let _flood = one_flood_at_a_time();
     // Stage 1 report: a full 10,000-line tab at 80 columns is 6.48 MiB in
     // kimbo-vt. An engine whose own full history is larger (alacritty) is
     // held to its own size: the bound is about what the pane adds.
@@ -373,6 +383,7 @@ fn kill_group(pid: u32) {
 /// within a bound.
 #[test]
 fn writes_to_a_program_that_never_reads_do_not_block() {
+    let _flood = one_flood_at_a_time();
     let pane = spawn("nowrite", Some(&["sh", "-c", "stty raw -echo; yes kimbo"]));
     let pid = pane.pid();
     let pane = Arc::new(pane);
