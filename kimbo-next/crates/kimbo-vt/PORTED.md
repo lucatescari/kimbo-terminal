@@ -37,11 +37,11 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: linefeed on single row screen prunes cursor page
 - [ ] terminal/Terminal.zig: Terminal setScrollback only affects primary screen
 - [x] terminal/Terminal.zig: Terminal: resize resets synchronized output
-- [later: Task 12] terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
+- [x] (partial: no error value, a zero dimension is ignored) terminal/Terminal.zig: Terminal: resize rejects zero dimensions before mutation
 - [skip: Terminal::new clamps a zero dimension to one and cannot fail] terminal/Terminal.zig: Terminal: init rejects zero dimensions
-- [later: Task 12] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
-- [later: Task 12] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
-- [later: Task 12] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
+- [x] terminal/Terminal.zig: Terminal: resize preserves pixel dimensions when omitted
+- [x] terminal/Terminal.zig: Terminal: resize updates pixels without changing cell dimensions
+- [x] terminal/Terminal.zig: Terminal: resize pixel dimensions saturate
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize preserves tabstops on allocation failure
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize failure paths preserve consistent state
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: alternate resize failure replaces active alternate screen
@@ -480,7 +480,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: fullReset hyperlink
 - [x] terminal/Terminal.zig: Terminal: fullReset with a non-empty saved cursor
 - [x] terminal/Terminal.zig: Terminal: fullReset origin mode
-- [later: Task 12] terminal/Terminal.zig: Terminal: fullReset status display
+- [x] terminal/Terminal.zig: Terminal: fullReset status display
 - [ ] terminal/Terminal.zig: Terminal: fullReset preserves kitty graphics limits
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty changes on scrollback erase and limits
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty differs across screen switch
@@ -495,7 +495,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: softReset saved cursor
 - [x] terminal/Terminal.zig: Terminal: softReset pen, protection, and charsets
 - [x] terminal/Terminal.zig: Terminal: softReset ends ISO protection for erase
-- [later: Task 12] terminal/Terminal.zig: Terminal: softReset status display and checksum
+- [x] (partial: the XTCHECKSUM flags are not modelled, rest in stage 2) terminal/Terminal.zig: Terminal: softReset status display and checksum
 - [x] terminal/Terminal.zig: Terminal: softReset palette
 - [x] terminal/Terminal.zig: Terminal: resize less cols with wide char then print
 - [x] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
@@ -1169,7 +1169,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: DECSTR dispatch
 - [ ] terminal/stream.zig: stream: DECRQCRA dispatch
 - [ ] terminal/stream.zig: stream: XTCHECKSUM dispatch
-- [ ] terminal/stream.zig: stream: DECRQM dispatch
+- [x] terminal/stream.zig: stream: DECRQM dispatch
 - [ ] terminal/stream.zig: stream: ansi set mode (SM) and reset mode (RM) with unknown value
 - [ ] terminal/stream.zig: stream: restore mode
 - [ ] terminal/stream.zig: stream: pop kitty keyboard with no params defaults to 1
@@ -1191,17 +1191,17 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: SCORC
 - [x] terminal/stream.zig: stream: too many csi params
 - [x] terminal/stream.zig: stream: csi param too long
-- [ ] terminal/stream.zig: stream: send report with CSI t
-- [ ] terminal/stream.zig: stream: CSI 8 t resize window
-- [ ] terminal/stream.zig: stream: invalid CSI t
-- [later: Task 12] terminal/stream.zig: stream: CSI t push title
-- [later: Task 12] terminal/stream.zig: stream: CSI t push title with explicit window
-- [later: Task 12] terminal/stream.zig: stream: CSI t push title with explicit icon
-- [later: Task 12] terminal/stream.zig: stream: CSI t push title with index
-- [later: Task 12] terminal/stream.zig: stream: CSI t pop title
-- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with explicit window
-- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with explicit icon
-- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with index
+- [x] terminal/stream.zig: stream: send report with CSI t
+- [x] terminal/stream.zig: stream: CSI 8 t resize window
+- [skip: the test handler ignores every action, so it asserts nothing about the engine] terminal/stream.zig: stream: invalid CSI t
+- [x] terminal/stream.zig: stream: CSI t push title
+- [x] terminal/stream.zig: stream: CSI t push title with explicit window
+- [x] terminal/stream.zig: stream: CSI t push title with explicit icon
+- [x] terminal/stream.zig: stream: CSI t push title with index
+- [x] terminal/stream.zig: stream: CSI t pop title
+- [x] terminal/stream.zig: stream: CSI t pop title with explicit window
+- [x] terminal/stream.zig: stream: CSI t pop title with explicit icon
+- [x] terminal/stream.zig: stream: CSI t pop title with index
 - [ ] terminal/stream.zig: stream CSI W clear tab stops
 - [ ] terminal/stream.zig: stream CSI W tab set
 - [ ] terminal/stream.zig: stream CSI ? W reset tab stops
@@ -1329,17 +1329,17 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/modes.zig: modeFromInt matches entries exhaustively
 - [x] terminal/modes.zig: ModeState set default updates current and reset value
 - [x] terminal/modes.zig: default configurable modes
-- [later: Task 12] terminal/modes.zig: getReport known DEC mode
-- [later: Task 12] terminal/modes.zig: getReport known ANSI mode
-- [later: Task 12] terminal/modes.zig: getReport DECECM permanently reset
-- [later: Task 12] terminal/modes.zig: getReport unsupported ANSI modes permanently reset
-- [later: Task 12] terminal/modes.zig: getReport unknown mode
-- [later: Task 12] terminal/modes.zig: Report.encode DEC mode set
-- [later: Task 12] terminal/modes.zig: Report.encode DEC mode reset
-- [later: Task 12] terminal/modes.zig: Report.encode ANSI mode
-- [later: Task 12] terminal/modes.zig: Report.encode not recognized
-- [later: Task 12] terminal/modes.zig: getReport large unknown modes
-- [later: Task 12] terminal/modes.zig: Report.encode maximum size
+- [x] terminal/modes.zig: getReport known DEC mode
+- [x] terminal/modes.zig: getReport known ANSI mode
+- [x] terminal/modes.zig: getReport DECECM permanently reset
+- [x] terminal/modes.zig: getReport unsupported ANSI modes permanently reset
+- [x] terminal/modes.zig: getReport unknown mode
+- [x] terminal/modes.zig: Report.encode DEC mode set
+- [x] terminal/modes.zig: Report.encode DEC mode reset
+- [x] terminal/modes.zig: Report.encode ANSI mode
+- [x] terminal/modes.zig: Report.encode not recognized
+- [x] terminal/modes.zig: getReport large unknown modes
+- [x] terminal/modes.zig: Report.encode maximum size
 - [x] terminal/Tabstops.zig: Tabstops: basic
 - [x] terminal/Tabstops.zig: Tabstops: dynamic allocations
 - [x] terminal/Tabstops.zig: Tabstops: resize to existing capacity does not allocate

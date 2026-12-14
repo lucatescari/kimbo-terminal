@@ -298,3 +298,20 @@ fn print_narrow_after_pending_wrap_from_outside_right_margin() {
     assert_eq!((t.core.screen.cursor.x, t.core.screen.cursor.y), (1, 2));
     assert_eq!(t.dump().plain_text(), "    A\nBC\nD");
 }
+
+// Ghostty: Terminal.zig "Terminal: resize preserves pixel dimensions when
+// omitted". The public `resize` always passes the stored cell size (the
+// embedder's), so the omitted form is the core's (DECCOLM uses it).
+#[test]
+fn resize_preserves_pixel_dimensions_when_omitted() {
+    let mut t = term(10, 5);
+    t.core.reports.width_px = 90;
+    t.core.reports.height_px = 90;
+    t.core.resize(20, 10, None);
+    assert_eq!(t.pixel_size(), (90, 90));
+    assert_eq!((t.dump().cols, t.dump().rows), (20, 10));
+    // DECCOLM resizes without a cell size, so it keeps them too.
+    t.feed(b"\x1b[?40h\x1b[?3h");
+    assert_eq!(t.dump().cols, 132);
+    assert_eq!(t.pixel_size(), (90, 90));
+}

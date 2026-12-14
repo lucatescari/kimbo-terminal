@@ -39,6 +39,100 @@ pub fn kimbo_pty_output(cols: u16, rows: u16, bytes: &[u8]) -> Vec<u8> {
     t.take_pty_output()
 }
 
+/// Both engines at one size with the same embedder facts, for the reply and
+/// report cases: what Ghostty asks its embedder for (cell size, colour
+/// scheme, version string, device attributes, answerback, title report) is
+/// set on both from the same [`Config`]. Unless told otherwise Ghostty
+/// answers XTVERSION with kimbo-vt's string, so only that one recorded
+/// difference does not show up in every case.
+pub struct Pair {
+    pub kimbo: Terminal,
+    pub ghostty: GhosttyTerminal,
+}
+
+impl Pair {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        Self::with_config(cols, rows, Config::default())
+    }
+
+    pub fn with_config(cols: u16, rows: u16, config: Config) -> Self {
+        let mut ghostty = GhosttyTerminal::new(cols, rows, config.scrollback_lines);
+        let name = match config.xtversion.as_deref() {
+            Some(v) if !v.is_empty() => v.to_string(),
+            _ => format!("kimbo-vt {}", kimbo_vt::VERSION),
+        };
+        ghostty.set_xtversion(Some(&name));
+        ghostty.set_device_attributes(
+            (config.device_attributes != kimbo_vt::DeviceAttributes::default())
+                .then_some(&config.device_attributes),
+        );
+        ghostty.set_enquiry(
+            (!config.answerback.is_empty())
+                .then(|| String::from_utf8(config.answerback.clone()).expect("ASCII answerback"))
+                .as_deref(),
+        );
+        ghostty.set_title_report(config.title_report);
+        Pair {
+            kimbo: Terminal::new(cols, rows, config),
+            ghostty,
+        }
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.kimbo.feed(bytes);
+        self.ghostty.feed(bytes);
+    }
+
+    /// Resize both with a cell size in pixels.
+    pub fn resize_with_cell_size(&mut self, cols: u16, rows: u16, cw: u32, ch: u32) {
+        self.kimbo.resize_with_cell_size(cols, rows, cw, ch);
+        self.ghostty.resize_with_cell_size(cols, rows, cw, ch);
+    }
+
+    /// Give both the same cell size, as an embedder does at startup.
+    pub fn set_cell_size(&mut self, cw: u16, ch: u16) {
+        self.kimbo.set_cell_pixel_size(cw, ch);
+        // Ghostty learns the grid's pixel size only through a resize.
+        let (cols, rows) = (self.kimbo.dump().cols, self.kimbo.dump().rows);
+        self.ghostty
+            .resize_with_cell_size(cols, rows, u32::from(cw), u32::from(ch));
+    }
+
+    pub fn set_color_scheme(&mut self, scheme: kimbo_vt::ColorScheme) {
+        self.kimbo.set_color_scheme(scheme);
+        self.ghostty.set_color_scheme(Some(scheme));
+    }
+
+    /// Panic unless both engines agree on everything the cases look at: the
+    /// bytes written to the pty (returned), the render holds, the pixel
+    /// size and the grid.
+    pub fn assert_same(&mut self, what: &str) -> Vec<u8> {
+        let (k, g) = (self.kimbo.take_pty_output(), self.ghostty.take_pty_output());
+        assert_eq!(escape(&k), escape(&g), "{what}: pty bytes (kimbo, ghostty)");
+        let holds: Vec<bool> = self
+            .kimbo
+            .drain_events()
+            .filter_map(|e| match e {
+                kimbo_vt::Event::RenderHold(h) => Some(h),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(holds, self.ghostty.take_holds(), "{what}: render holds");
+        assert_eq!(
+            self.kimbo.pixel_size(),
+            self.ghostty.pixel_size(),
+            "{what}: pixel size"
+        );
+        let diffs = self.kimbo.dump().diff(&self.ghostty.dump());
+        assert!(
+            diffs.is_empty(),
+            "{what}: grid differs:\n{}",
+            diffs.join("\n")
+        );
+        k
+    }
+}
+
 /// What Ghostty writes to the pty after the same bytes.
 pub fn ghostty_pty_output(cols: u16, rows: u16, bytes: &[u8]) -> Vec<u8> {
     let scrollback = Config::default().scrollback_lines;
@@ -188,6 +282,45 @@ fn describe_steps(steps: &[Step<'_>]) -> String {
         .join(", ")
 }
 
+/// The reply bytes of both engines after `bytes`, judged against an entry of
+/// kind [`Kind::Reply`]. Ghostty answers with its own defaults (its version
+/// string is `libghostty`), kimbo-vt with its own.
+fn compare_reply_with(
+    entry: Option<&Difference>,
+    cols: u16,
+    rows: u16,
+    bytes: &[u8],
+) -> Result<(), Vec<String>> {
+    let kimbo = kimbo_pty_output(cols, rows, bytes);
+    let ghostty = ghostty_pty_output(cols, rows, bytes);
+    let result = if kimbo == ghostty {
+        Ok(())
+    } else {
+        // The crate version is not part of the recorded difference.
+        let norm = |b: &[u8]| escape(b).replace(kimbo_vt::VERSION, "<version>");
+        Err(vec![format!(
+            "reply: kimbo=\"{}\" ghostty=\"{}\"",
+            norm(&kimbo),
+            norm(&ghostty)
+        )])
+    };
+    judge(entry, result)
+}
+
+/// A named reply case: both engines answer `bytes` with their own defaults
+/// and the bytes must be equal, unless the entry of that `name` in
+/// `differences.toml` (kind `reply`) records exactly the difference.
+pub fn differential_reply(name: &str, cols: u16, rows: u16, bytes: &[u8]) {
+    let entry = differences().into_iter().find(|d| d.name == name);
+    if let Err(diffs) = compare_reply_with(entry.as_ref(), cols, rows, bytes) {
+        panic!(
+            "differential reply case {name:?} ({cols}x{rows}, input {}):\n{}",
+            escape(bytes),
+            diffs.join("\n")
+        );
+    }
+}
+
 fn compare_with(
     entry: Option<&Difference>,
     cols: u16,
@@ -263,7 +396,11 @@ fn check_entries(entries: &[Difference]) -> Result<Vec<String>, Vec<String>> {
     let mut pending = Vec::new();
     for e in entries {
         let bytes = unescape(&e.input);
-        match compare_with(Some(e), e.cols, e.rows, &bytes) {
+        let result = match e.kind {
+            Kind::Grid => compare_with(Some(e), e.cols, e.rows, &bytes),
+            Kind::Reply => compare_reply_with(Some(e), e.cols, e.rows, &bytes),
+        };
+        match result {
             Ok(()) if e.status == Status::Pending => pending.push(e.name.clone()),
             Ok(()) => {}
             Err(p) => problems.extend(p),
@@ -327,6 +464,22 @@ pub struct Difference {
     /// The exact difference lines the case produces (as `GridDump::diff`
     /// writes them). Any other line fails the case.
     pub diffs: Vec<String>,
+    /// What the entry compares: the grid (the default) or the bytes written
+    /// to the pty.
+    #[serde(default)]
+    pub kind: Kind,
+}
+
+/// What a `differences.toml` entry is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// The two engines' grids differ (`GridDump::diff` lines).
+    #[default]
+    Grid,
+    /// The bytes the engines write back to the program differ; `diffs` holds
+    /// one `reply: kimbo=".." ghostty=".."` line per differing case.
+    Reply,
 }
 
 thread_local! {

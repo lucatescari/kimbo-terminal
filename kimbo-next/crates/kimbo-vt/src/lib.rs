@@ -10,9 +10,12 @@ mod stream;
 pub mod terminal;
 pub mod unicode;
 
+/// The crate version, which XTVERSION reports (`kimbo-vt <version>`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use dump::{DumpCell, DumpRow, GridDump};
 pub use event::{clipboard_reply, ClipboardTarget, Event, MouseShape, PromptEvent, PromptStart};
 pub use terminal::{
-    mode_from_int, Config, CursorState, CursorStyle, Damage, GraphemeWidthMethod, Mode, Modes,
-    Palette, PromptClick, Rgb, Terminal,
+    mode_from_int, ColorScheme, Config, CursorState, CursorStyle, Damage, DeviceAttributes,
+    GraphemeWidthMethod, Mode, Modes, Palette, PromptClick, Rgb, StatusDisplay, Terminal,
 };

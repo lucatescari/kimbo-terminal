@@ -51,6 +51,17 @@ pub enum Event {
     /// The palette or a dynamic colour changed (OSC 4, 10, 11, 12, 104 and
     /// friends).
     ColorsChanged,
+    /// A synchronized output hold (mode 2026) began (`true`) or ended
+    /// (`false`), Ghostty's `render_hold` effect. Calls come in pairs:
+    /// setting the mode during a hold and resetting it with none do nothing.
+    /// A resize and a full reset end a hold. When a hold begins, nothing
+    /// after the sequence that began it has been processed, so the grid is
+    /// exactly the frame the program wants left on screen; a renderer can
+    /// capture it now and skip frames until the hold ends. It also starts
+    /// its timer of [`crate::terminal::SYNC_OUTPUT_TIMEOUT`] here.
+    /// [`crate::Terminal::end_synchronized_output`] ends a hold that timed
+    /// out, without an event.
+    RenderHold(bool),
 }
 
 /// Which clipboard an OSC 52 names: `s` the selection, `p` the primary,

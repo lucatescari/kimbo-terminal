@@ -16,6 +16,7 @@ use crate::storage::row::PromptKind;
 use super::charsets::{ActiveSlot, Charset, CharsetState, Slot};
 use super::cursor::{Cursor, CursorStyle, ProtectedMode, SavedCursor, TABSTOP_INTERVAL};
 use super::modes::Mode;
+use super::reports::StatusDisplay;
 use super::scroll::Region;
 use super::{Core, PromptClick};
 
@@ -236,6 +237,12 @@ impl Core {
     /// Set or reset `mode` and do what that implies: what SM, RM, DECSET,
     /// DECRST and XTRESTORE do.
     pub(crate) fn set_mode(&mut self, mode: Mode, enabled: bool) {
+        // Synchronized output is a hold the renderer keeps; only a real
+        // change is a transition (see `reports`).
+        if mode == Mode::SynchronizedOutput {
+            self.set_synchronized_output(enabled);
+            return;
+        }
         self.modes.set(mode, enabled);
         match mode {
             Mode::Origin => self.set_cursor_pos(1, 1),
@@ -259,6 +266,12 @@ impl Core {
             }
             Mode::Column132 => self.deccolm(enabled),
             Mode::Insert | Mode::Wraparound => self.update_print_path(),
+            // Turning these on reports the current state at once.
+            Mode::InBandSizeReports if enabled => {
+                let cell = self.reports.cell_px;
+                self.report_mode_2048(self.cols(), self.rows(), cell);
+            }
+            Mode::ReportVisibility if enabled => self.report_visibility(),
             _ => {}
         }
     }
@@ -271,7 +284,13 @@ impl Core {
     /// XTRESTORE: the saved value goes through [`Core::set_mode`], so a
     /// restored mode does what setting it does.
     pub(crate) fn restore_mode(&mut self, mode: Mode) {
+        let previous = self.modes.get(mode);
         let value = self.modes.restore(mode);
+        // Restoring writes the value directly; put synchronized output
+        // back so `set_mode` sees the change and reports the hold.
+        if mode == Mode::SynchronizedOutput {
+            self.modes.set(mode, previous);
+        }
         self.set_mode(mode, value);
     }
 
@@ -372,7 +391,13 @@ impl Core {
         }
         self.modes.set(Mode::Column132, cols_132);
         let rows = self.rows();
-        self.resize(if cols_132 { 132 } else { 80 }, rows);
+        // Ghostty's `deccolm` calls `Terminal.resize`, which resets
+        // synchronized output, not the handler's `resize`, which would
+        // report the end of the hold: the mode is cleared without a
+        // `RenderHold(false)`. A renderer must not rely on the event alone;
+        // it also reads `Terminal::synchronized`.
+        self.modes.set(Mode::SynchronizedOutput, false);
+        self.resize_grid(if cols_132 { 132 } else { 80 }, rows);
         self.erase_display(2, false);
         self.set_cursor_pos(1, 1);
     }
@@ -397,7 +422,13 @@ impl Core {
         }
         self.other = None;
         self.screen.reset();
+        let was_synchronized = self.modes.get(Mode::SynchronizedOutput);
         self.modes.reset();
+        // A reset turns off synchronized output, ending its hold.
+        if was_synchronized {
+            self.events.push(Event::RenderHold(false));
+        }
+        self.reports.status_display = StatusDisplay::Main;
         self.tabstops.reset(TABSTOP_INTERVAL);
         self.previous_char = None;
         self.title.clear();
@@ -427,6 +458,7 @@ impl Core {
             self.modes.set(mode, self.modes.get_default(mode));
         }
         self.region = Region::full(self.cols(), self.rows());
+        self.reports.status_display = StatusDisplay::Main;
 
         self.screen.cursor.style = Style::default();
         self.screen.cursor.protected = false;

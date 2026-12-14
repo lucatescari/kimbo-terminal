@@ -46,11 +46,16 @@ use kimbo_vt::storage::cell::{Color, SemanticContent, Style, StyleFlags, Underli
 use kimbo_vt::storage::row::PromptKind;
 use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
 use libghostty_vt::color::Rgb as GRgb;
+use libghostty_vt::effect::{
+    ConformanceLevel, DeviceAttributeFeature, DeviceAttributes as GAttributes, DeviceType,
+    PrimaryDeviceAttributes, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+};
 use libghostty_vt::error::Error;
 use libghostty_vt::fmt::{Extras, Format, Formatter};
 use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
+use libghostty_vt::report::{ColorScheme as GScheme, SizeReportSize};
 use libghostty_vt::screen::{
     CellContentTag, CellSemanticContent, CellWide, RowSemanticPrompt, Screen,
 };
@@ -72,11 +77,28 @@ pub fn ghostty_version() -> String {
     )
 }
 
+/// What Ghostty asks its embedder for while it answers queries (its effect
+/// callbacks), set from the test. The defaults are an embedder that answers
+/// nothing special: libghostty's own device attributes and version, no
+/// answerback, no colour scheme, 0x0 pixel cells.
+#[derive(Default)]
+struct Host {
+    cols: u16,
+    rows: u16,
+    cell: (u32, u32),
+    scheme: Option<GScheme>,
+    xtversion: Option<&'static str>,
+    attributes: Option<GAttributes>,
+    enquiry: Option<&'static str>,
+    holds: Vec<bool>,
+}
+
 /// A Ghostty terminal, for the differential tests and the benchmarks.
 pub struct GhosttyTerminal {
     term: Terminal<'static, 'static>,
     /// Bytes Ghostty wrote back to the pty (query replies).
     pty: Rc<RefCell<Vec<u8>>>,
+    host: Rc<RefCell<Host>>,
 }
 
 impl GhosttyTerminal {
@@ -99,7 +121,122 @@ impl GhosttyTerminal {
         let sink = Rc::clone(&pty);
         term.on_pty_write(move |_term, bytes| sink.borrow_mut().extend_from_slice(bytes))
             .expect("pty write callback");
-        GhosttyTerminal { term, pty }
+        let host = Rc::new(RefCell::new(Host {
+            cols,
+            rows,
+            ..Host::default()
+        }));
+        let h = Rc::clone(&host);
+        term.on_size(move |_| {
+            let h = h.borrow();
+            Some(SizeReportSize {
+                rows: h.rows,
+                columns: h.cols,
+                cell_width: h.cell.0,
+                cell_height: h.cell.1,
+            })
+        })
+        .expect("size callback");
+        let h = Rc::clone(&host);
+        term.on_color_scheme(move |_| h.borrow().scheme)
+            .expect("colour scheme callback");
+        let h = Rc::clone(&host);
+        term.on_device_attributes(move |_| h.borrow().attributes)
+            .expect("device attributes callback");
+        let h = Rc::clone(&host);
+        term.on_xtversion(move |_| h.borrow().xtversion)
+            .expect("xtversion callback");
+        let h = Rc::clone(&host);
+        term.on_enquiry(move |_| h.borrow().enquiry)
+            .expect("enquiry callback");
+        let h = Rc::clone(&host);
+        term.on_render_hold(move |_, held| h.borrow_mut().holds.push(held))
+            .expect("render hold callback");
+        GhosttyTerminal { term, pty, host }
+    }
+
+    /// Tell Ghostty the size of a cell, as its embedder would (the size
+    /// callback). `resize_with_cell_size` sets it too.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.host.borrow_mut().cell = (width, height);
+    }
+
+    /// The colour scheme the embedder reports (`None` answers nothing).
+    pub fn set_color_scheme(&mut self, scheme: Option<kimbo_vt::ColorScheme>) {
+        self.host.borrow_mut().scheme = scheme.map(|s| match s {
+            kimbo_vt::ColorScheme::Light => GScheme::Light,
+            kimbo_vt::ColorScheme::Dark => GScheme::Dark,
+        });
+    }
+
+    /// The XTVERSION string the embedder gives (`None` leaves Ghostty's
+    /// `libghostty`). Leaks the string: test code.
+    pub fn set_xtversion(&mut self, version: Option<&str>) {
+        self.host.borrow_mut().xtversion =
+            version.map(|v| &*Box::leak(v.to_string().into_boxed_str()));
+    }
+
+    /// The ENQ answerback the embedder gives.
+    pub fn set_enquiry(&mut self, answer: Option<&str>) {
+        self.host.borrow_mut().enquiry =
+            answer.map(|v| &*Box::leak(v.to_string().into_boxed_str()));
+    }
+
+    /// The device attributes the embedder gives (`None` is Ghostty's
+    /// defaults).
+    pub fn set_device_attributes(&mut self, attrs: Option<&kimbo_vt::DeviceAttributes>) {
+        self.host.borrow_mut().attributes = attrs.map(|a| {
+            let features: Vec<DeviceAttributeFeature> = a
+                .features
+                .iter()
+                .map(|&f| DeviceAttributeFeature(f))
+                .collect();
+            GAttributes {
+                primary: PrimaryDeviceAttributes::new(
+                    ConformanceLevel(a.conformance_level),
+                    &features,
+                ),
+                secondary: SecondaryDeviceAttributes {
+                    device_type: DeviceType(a.device_type),
+                    firmware_version: a.firmware_version,
+                    rom_cartridge: a.rom_cartridge,
+                },
+                tertiary: TertiaryDeviceAttributes { unit_id: a.unit_id },
+            }
+        });
+    }
+
+    /// Turn the `CSI 21 t` title report on or off.
+    pub fn set_title_report(&mut self, enabled: bool) {
+        self.term
+            .set_title_report_enabled(enabled)
+            .expect("title report option");
+    }
+
+    /// The render holds Ghostty reported since the last call (`true` begins
+    /// one, `false` ends it).
+    pub fn take_holds(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.host.borrow_mut().holds)
+    }
+
+    /// The grid size in pixels as Ghostty tracks it, `(width, height)`.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        (
+            self.term.width_px().expect("width px"),
+            self.term.height_px().expect("height px"),
+        )
+    }
+
+    /// Resize with a cell size in pixels (the form the C API always uses).
+    pub fn resize_with_cell_size(&mut self, cols: u16, rows: u16, cw: u32, ch: u32) {
+        let result = self.term.resize(cols, rows, cw, ch);
+        if cols != 0 && rows != 0 {
+            result.expect("ghostty_terminal_resize");
+            let mut h = self.host.borrow_mut();
+            h.cols = cols;
+            h.rows = rows;
+            h.cell = (cw, ch);
+        }
     }
 
     /// The bytes Ghostty wrote to the pty since the last call.
@@ -117,10 +254,8 @@ impl GhosttyTerminal {
     /// which only affects pixel reports. Ghostty rejects a zero dimension
     /// without changing anything, as kimbo-vt ignores it.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        let result = self.term.resize(cols, rows, 0, 0);
-        if cols != 0 && rows != 0 {
-            result.expect("ghostty_terminal_resize");
-        }
+        let cell = self.host.borrow().cell;
+        self.resize_with_cell_size(cols, rows, cell.0, cell.1);
     }
 
     /// Physical memory Ghostty's pages use, both screens, as its

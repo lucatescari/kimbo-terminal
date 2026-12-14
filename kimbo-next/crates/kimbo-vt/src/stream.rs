@@ -26,6 +26,9 @@
 //!   later stage).
 
 use crate::parser::{Params, Perform};
+use crate::terminal::reports::{
+    device_status_from_int, parse_xtwinops, AttributesRequest, StatusDisplay, Xtwinops,
+};
 use crate::terminal::{
     mode_from_int, sgr, ActiveSlot, Charset, Core, CursorStyle, Mode, ProtectedMode, Slot,
 };
@@ -60,8 +63,10 @@ impl Perform for Core {
             // SO and SI: GL becomes G1 or G0.
             0x0E => self.invoke_charset(ActiveSlot::Gl, Slot::G1, false),
             0x0F => self.invoke_charset(ActiveSlot::Gl, Slot::G0, false),
-            // NUL, SOH and STX are ignored on purpose; ENQ answers with
-            // Ghostty's default answerback, which is empty; CAN, SUB and the
+            // ENQ answers with the answerback, empty unless the embedder
+            // set one.
+            0x05 => self.enquiry(),
+            // NUL, SOH and STX are ignored on purpose; CAN, SUB and the
             // other C0 bytes do nothing.
             _ => {}
         }
@@ -313,6 +318,39 @@ impl Perform for Core {
                 };
                 self.set_cursor_style(shape, blinking);
             }
+            // DA1, DA2 and DA3; the parameters are ignored.
+            (b'c', []) => self.report_device_attributes(AttributesRequest::Primary),
+            (b'c', [b'>']) => self.report_device_attributes(AttributesRequest::Secondary),
+            (b'c', [b'=']) => self.report_device_attributes(AttributesRequest::Tertiary),
+            // DSR: exactly one parameter, with or without `?`.
+            (b'n', [] | [b'?']) => {
+                if let [n] = p {
+                    if let Some(request) = device_status_from_int(*n, !intermediates.is_empty()) {
+                        self.device_status(request);
+                    }
+                }
+            }
+            // DECRQM: `CSI Ps $ p` and `CSI ? Ps $ p`, one parameter.
+            (b'p', [b'$'] | [b'?', b'$']) => {
+                if let [n] = p {
+                    self.request_mode(*n, intermediates.len() == 1);
+                }
+            }
+            // XTVERSION.
+            (b'q', [b'>']) => self.report_xtversion(),
+            // XTWINOPS: size and title reports; the rest is the
+            // embedder's.
+            (b't', []) => {
+                if let Some(Xtwinops::Report(style)) = parse_xtwinops(p) {
+                    self.report_size(style);
+                }
+            }
+            // DECSASD: 0 is the main display, 1 the status line.
+            (b'}', [b'$']) => match p {
+                [0] => self.set_status_display(StatusDisplay::Main),
+                [1] => self.set_status_display(StatusDisplay::StatusLine),
+                _ => {}
+            },
             (b'm', []) => {
                 let mut style = self.screen.cursor.style;
                 sgr::apply(&mut style, params);
@@ -389,6 +427,8 @@ impl Core {
             (b'H', []) => self.tab_set(),
             // RIS
             (b'c', []) => self.full_reset(),
+            // DECID is DA1.
+            (b'Z', []) => self.report_device_attributes(AttributesRequest::Primary),
             // Designate G0 to G3: ASCII, British or DEC special graphics.
             (b'B' | b'A' | b'0', [slot @ (b'(' | b')' | b'*' | b'+')]) => {
                 let slot = match slot {

@@ -21,7 +21,7 @@
 //! replaces; if any of them is part of a wide character, the segment is
 //! written cell by cell with that clean-up instead.
 
-use super::{Core, Mode};
+use super::{Core, Mode, StatusDisplay};
 use crate::storage::cell::{Cell, CellContent, SemanticContent, StyleId, Wide};
 use crate::storage::row::PromptKind;
 use crate::unicode::{self, BreakState, GraphemeBreak, WidthEffect};
@@ -364,6 +364,11 @@ impl Core {
     /// docs).
     #[inline(never)]
     pub(crate) fn print_slow(&mut self, c: char) {
+        // Ghostty draws nothing on the status line: printing is dropped
+        // before anything else, so a single shift stays pending.
+        if self.reports.status_display != StatusDisplay::Main {
+            return;
+        }
         let set = self.screen.charset.take_print_set();
         // A pending single shift was used up, whether or not the character
         // takes a cell.

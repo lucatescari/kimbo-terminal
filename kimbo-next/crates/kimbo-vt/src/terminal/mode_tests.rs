@@ -594,6 +594,6 @@ fn print_with_wraparound_disabled_clears_pending_wrap_after_cbt() {
 fn resize_resets_synchronized_output() {
     let mut t = term(10, 5);
     t.core.modes.set(Mode::SynchronizedOutput, true);
-    t.core.resize(10, 5);
+    t.core.resize(10, 5, None);
     assert!(!t.modes().get(Mode::SynchronizedOutput));
 }

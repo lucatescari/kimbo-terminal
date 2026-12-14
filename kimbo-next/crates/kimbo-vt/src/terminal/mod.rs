@@ -47,6 +47,7 @@ mod osc;
 mod osc_color;
 pub mod palette;
 mod print;
+pub(crate) mod reports;
 mod screen;
 mod scroll;
 pub(crate) mod sgr;
@@ -64,6 +65,7 @@ mod unicode_tests;
 pub use cursor::{CursorState, CursorStyle};
 pub use modes::{mode_from_int, Mode, Modes};
 pub use palette::{Palette, Rgb};
+pub use reports::{ColorScheme, DeviceAttributes, StatusDisplay, SYNC_OUTPUT_TIMEOUT};
 
 pub(crate) use charsets::{ActiveSlot, Charset, Slot};
 pub(crate) use cursor::ProtectedMode;
@@ -112,6 +114,20 @@ pub struct Config {
     /// [`Redraw::True`]. As in Ghostty, a reset (RIS) sets it to
     /// [`Redraw::True`] whatever this says.
     pub shell_redraws_prompt: Redraw,
+    /// What ENQ (0x05) answers (Ghostty's `enquiry` effect). The default is
+    /// empty, as with Ghostty, so ENQ gets no reply. An answerback of 256
+    /// bytes or more is never sent, as in Ghostty.
+    pub answerback: Vec<u8>,
+    /// The XTVERSION name and version. `None` answers `kimbo-vt <version>`
+    /// (a recorded difference from libghostty's `libghostty`).
+    pub xtversion: Option<String>,
+    /// DA1, DA2 and DA3 (Ghostty's `device_attributes` effect and its
+    /// defaults).
+    pub device_attributes: DeviceAttributes,
+    /// Answer `CSI 21 t` with the window title (Ghostty's `title_report`,
+    /// off by default: a program that sets a title and reads it back can
+    /// inject input).
+    pub title_report: bool,
 }
 
 impl Default for Config {
@@ -120,6 +136,10 @@ impl Default for Config {
             scrollback_lines: 10_000,
             grapheme_width_method: GraphemeWidthMethod::Unicode,
             shell_redraws_prompt: Redraw::False,
+            answerback: Vec::new(),
+            xtversion: None,
+            device_attributes: DeviceAttributes::default(),
+            title_report: false,
         }
     }
 }
@@ -178,7 +198,81 @@ impl Terminal {
     /// width while wraparound is on; the cursor follows its text (see
     /// [`crate::storage::reflow`]).
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.core.resize(cols, rows);
+        let cell = self.core.reports.cell_px;
+        self.core.resize(cols, rows, Some(cell));
+    }
+
+    /// Resize like [`Terminal::resize`], and tell the engine the size of a
+    /// cell in pixels, which size reports and the pixel size of the grid
+    /// use. Ghostty's `Terminal.resize` takes the same optional cell size;
+    /// the C API of libghostty-vt always passes one.
+    pub fn resize_with_cell_size(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell_width: u32,
+        cell_height: u32,
+    ) {
+        self.core
+            .resize(cols, rows, Some((cell_width, cell_height)));
+    }
+
+    /// Set the size of a cell in pixels (the font's cell, scaled for the
+    /// display). Ghostty reads it from its embedder when a program asks
+    /// (`CSI 14 t`, `CSI 16 t`, mode 2048); here the embedder says it once
+    /// and again whenever the font changes. Until it is set, size reports
+    /// say 0 pixels.
+    pub fn set_cell_pixel_size(&mut self, width: u16, height: u16) {
+        self.core
+            .set_pixel_size((u32::from(width), u32::from(height)));
+    }
+
+    /// The size of the grid in pixels, `(width, height)`: columns times the
+    /// cell width and rows times the cell height, saturating (Ghostty's
+    /// `width_px` and `height_px`).
+    pub fn pixel_size(&self) -> (u32, u32) {
+        (self.core.reports.width_px, self.core.reports.height_px)
+    }
+
+    /// Tell the engine the colour scheme of the app. Until it is set a
+    /// `CSI ? 996 n` query is ignored, as in Ghostty without a
+    /// `color_scheme` effect. When the scheme changes while the program has
+    /// mode 2031 set, the program gets an unsolicited report.
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.core.set_color_scheme(scheme);
+    }
+
+    /// The colour scheme set with [`Terminal::set_color_scheme`].
+    pub fn color_scheme(&self) -> Option<ColorScheme> {
+        self.core.reports.color_scheme
+    }
+
+    /// Tell the engine whether the terminal can be seen (not occluded or
+    /// minimised). It starts visible. When it changes while the program has
+    /// mode 2033 set, the program gets a report; `CSI ? 998 n` asks for it.
+    pub fn set_visible(&mut self, visible: bool) {
+        self.core.set_visible(visible);
+    }
+
+    /// Whether a synchronized output hold (mode 2026) is in progress. The
+    /// renderer keeps showing the last frame while this is true; the engine
+    /// keeps processing bytes. [`Event::RenderHold`] marks the transitions.
+    /// The renderer owns the safety timeout, [`SYNC_OUTPUT_TIMEOUT`].
+    pub fn synchronized(&self) -> bool {
+        self.core.modes.get(Mode::SynchronizedOutput)
+    }
+
+    /// End a synchronized output hold that ran out of time (Ghostty's
+    /// `Termio.resetSynchronizedOutput`). The mode is reset without an event:
+    /// the caller is the renderer, which knows.
+    pub fn end_synchronized_output(&mut self) {
+        self.core.modes.set(Mode::SynchronizedOutput, false);
+    }
+
+    /// The active status display (DECSASD). While it is the status line,
+    /// printing is dropped, as Ghostty drops it.
+    pub fn status_display(&self) -> StatusDisplay {
+        self.core.reports.status_display
     }
 
     /// Events raised since the last call, oldest first.
@@ -325,6 +419,8 @@ pub(crate) struct Core {
     tabstops: Tabstops,
     pub(crate) events: Vec<Event>,
     pub(crate) pty_out: Vec<u8>,
+    /// What replies need beyond the grid (see `reports`).
+    pub(crate) reports: reports::Reports,
     /// The OSC being received (see `stream`).
     pub(crate) osc: crate::osc::Parser,
     /// The DCS being received (see `dcs`).
@@ -374,6 +470,7 @@ impl Core {
             tabstops: Tabstops::new(usize::from(cols), TABSTOP_INTERVAL),
             events: Vec::new(),
             pty_out: Vec::new(),
+            reports: reports::Reports::new(&config),
             osc: crate::osc::Parser::new(),
             dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),
@@ -396,6 +493,7 @@ impl Core {
     #[inline]
     pub(crate) fn update_print_path(&mut self) {
         self.print_plain = self.screen.charset.is_plain()
+            && self.reports.status_display == StatusDisplay::Main
             && !self.modes.get(Mode::Insert)
             && self.modes.get(Mode::Wraparound);
     }
@@ -450,11 +548,29 @@ impl Core {
     /// alternate never reflows and keeps no scrollback. Tab stops go back
     /// to the default when the width changes, the scrolling region is
     /// reset, and synchronized output ends.
-    pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
+    pub(crate) fn resize(&mut self, cols: u16, rows: u16, cell: Option<(u32, u32)>) {
         if cols == 0 || rows == 0 {
             return;
         }
-        self.modes.set(Mode::SynchronizedOutput, false);
+        // Pixel geometry and synchronized output are updated on every
+        // valid resize, including one that leaves the grid as it is.
+        if let Some(cell) = cell {
+            self.reports.cell_px = cell;
+            self.reports.width_px = u32::from(cols).saturating_mul(cell.0);
+            self.reports.height_px = u32::from(rows).saturating_mul(cell.1);
+        }
+        self.end_synchronized_with_event();
+        self.resize_grid(cols, rows);
+        // Mode 2048: a program that asked for size reports hears the new
+        // size, when the embedder gave the cell size.
+        if let Some(cell) = cell {
+            if self.modes.get(Mode::InBandSizeReports) {
+                self.report_mode_2048(cols, rows, cell);
+            }
+        }
+    }
+
+    pub(crate) fn resize_grid(&mut self, cols: u16, rows: u16) {
         if cols == self.cols() && rows == self.rows() {
             return;
         }

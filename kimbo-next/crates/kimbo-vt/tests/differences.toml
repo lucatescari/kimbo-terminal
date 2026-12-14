@@ -11,6 +11,10 @@
 #             one string each, as GridDump::diff writes them
 #   reason  = why kimbo-vt differs
 #   status  = "pending" or "approved" (only the owner sets "approved")
+#   kind    = optional. "grid" (the default) compares the two grids; "reply"
+#             compares the bytes written back to the program, and `diffs`
+#             holds one `reply: kimbo=".." ghostty=".."` line (escaped as
+#             `input` is, with the crate version written `<version>`).
 #
 # A listed case passes only when the differences found equal `diffs` line
 # for line; any other difference, or a recorded one that went away, fails
@@ -43,3 +47,15 @@ ghostty = "ED 22 on the alternate screen moves the screen into scrollback and ke
 diffs = ["scrollback rows: kimbo=0 ghostty=5"]
 reason = "Ghostty's extra rows come from page-granular pruning of a 0-byte scrollback budget on the alternate screen (Terminal.zig:5088, PageList.zig:7918), not from a policy. kimbo-vt gives the alternate screen no scrollback at all."
 status = "approved"
+
+[[difference]]
+name = "xtversion"
+input = "\\x1b[>q"
+cols = 80
+rows = 24
+kimbo = "answers XTVERSION with `kimbo-vt <version>`"
+ghostty = "answers with `libghostty`, the name libghostty-vt uses when its embedder gives none"
+diffs = ["reply: kimbo=\"\\x1bP>|kimbo-vt <version>\\x1b\\\\\" ghostty=\"\\x1bP>|libghostty\\x1b\\\\\""]
+reason = "Programs read the XTVERSION name to detect the terminal. kimbo-vt names itself so they do not take it for Ghostty or libghostty-vt and enable behaviour that belongs to that terminal. The embedder can change the string with Config::xtversion."
+status = "pending"
+kind = "reply"
