@@ -7,12 +7,14 @@ pub mod engine;
 mod menus;
 pub mod pane;
 pub mod platform;
+pub mod term_view;
 mod window;
 
 use gpui::{actions, App, Application, KeyBinding, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
+pub use term_view::{TerminalLaunch, TerminalView};
 pub use window::{main_window_options, open_main_window, KimboWindow};
 
 actions!(

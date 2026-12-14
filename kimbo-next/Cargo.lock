@@ -2793,6 +2793,7 @@ version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "async-channel",
  "gpui",
  "gpui_platform",
  "gpui_platform_apple",

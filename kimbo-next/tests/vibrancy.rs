@@ -338,6 +338,7 @@ fn main() -> ExitCode {
 
     gpui_platform::application().run(move |cx| {
         kimbo_next::init(cx);
+        support::isolate_shell(cx, "vibrancy");
         cx.activate(true);
         cx.spawn(async move |cx: &mut AsyncApp| {
             let mut failed = false;

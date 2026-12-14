@@ -43,9 +43,17 @@ fn centre(light: TrafficLight) -> Point<Pixels> {
 
 /// Installs the recording seam and Kimbo's key bindings once per app.
 fn install(cx: &mut TestAppContext) {
+    // Every window runs a real shell whose reader thread wakes the view;
+    // the test scheduler takes that for non-determinism unless parking is
+    // allowed.
+    cx.executor().allow_parking();
     cx.update(|cx| {
         cx.set_global(WindowControls::recording());
         kimbo_next::init(cx);
+        // Windows run /bin/sh with an empty ENV and a temp HOME.
+        let home =
+            std::env::temp_dir().join(format!("kimbo-test-title-bar-{}", std::process::id()));
+        cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home));
     });
 }
 

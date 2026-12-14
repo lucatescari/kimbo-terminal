@@ -406,6 +406,7 @@ fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! 
 
     gpui_platform::application().run(move |cx| {
         kimbo_next::init(cx);
+        support::isolate_shell(cx, "fullscreen");
         let opening = open_main_window(cx);
         cx.activate(true);
         cx.spawn(async move |cx: &mut AsyncApp| {

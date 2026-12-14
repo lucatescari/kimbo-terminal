@@ -300,3 +300,35 @@ Real-window tests (fullscreen):
 | `Application::with_quit_mode` | `G/app.rs:296` | `pub fn with_quit_mode(self, mode: QuitMode) -> Self` | Builder on `Application`. `App::set_quit_mode` (`G/app.rs:2358`) also exists. `QuitMode::Default` is `Explicit` on macOS (`G/app.rs:531`, checked at `:3584`). Kimbo uses `LastWindowClosed` through `kimbo_next::application()`. There is no getter, and the test platform's `quit` is a no-op, so the quit mode is tested in a real app (`tests/lifecycle.rs`). |
 | `App::on_app_quit` | `G/app.rs:3107` | `pub fn on_app_quit<Fut>(&self, f: impl FnMut(&mut App) -> Fut + 'static) -> Subscription` | Runs from `applicationWillTerminate:` on macOS (`App::shutdown`), so it only fires on a real `NSApp terminate:`. |
 | `App::quit` | `G/app.rs:1456` | `pub fn quit(&self)` | macOS: `NSApp terminate:` on the main queue. |
+
+## Terminal view (spike 1b, Task 5)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `Element` | `G/element.rs` | `type RequestLayoutState; type PrepaintState; fn id; fn source_location; fn request_layout; fn prepaint; fn paint` | `IntoElement` has a blanket impl for every `Element` (`G/element.rs:146`), so a custom element must not implement it itself (E0119). `PrepaintState` is part of the public trait, so it must be a `pub` type (a `pub(crate)` one is E0446); its fields can stay crate-private. |
+| `WindowTextSystem::shape_line` | `G/text_system.rs:784` | `pub fn shape_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun], force_width: Option<Pixels>) -> ShapedLine` | No `\n` in `text`. The runs' `len` must add up to `text.len()` (bytes). `force_width` puts every base glyph on a multiple of that width and leaves combining marks on their base (`apply_force_width_to_layout`, `G/text_system/line_layout.rs:958`): the terminal grid for narrow runs. |
+| `ShapedLine::paint` | `G/text_system/line.rs:107` | `pub fn paint(&self, origin: Point<Pixels>, line_height: Pixels, align: TextAlign, align_width: Option<Pixels>, window: &mut Window, cx: &mut App) -> Result<()>` | Draws underline and strikethrough from the `TextRun`. A `ShapedLine` holds an `Arc` of its layout, so keeping one across frames (the row cache) is cheap and safe. |
+| `TextSystem::all_font_names` | `G/text_system.rs:293` | `pub fn all_font_names(&self) -> Vec<String>` | Used to fall back to Menlo when the configured family is missing. |
+| `TextSystem::advance` | `G/text_system.rs:406` | `pub fn advance(&self, font_id: FontId, font_size: Pixels, ch: char) -> Result<Size<Pixels>>` | Cell width is the advance of `M`. `resolve_font` (`:354`) gives the `FontId`. |
+| `FontFeatures::disable_ligatures` | `G/text_system/font_features.rs:21` | `pub fn disable_ligatures() -> Self` | A ligature would join cells. |
+| `Window::with_content_mask` | `G/window.rs:4972` | `pub fn with_content_mask<R>(&mut self, mask: Option<ContentMask<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R` | Clips a wide glyph to its two cells and the block cursor's glyph to its cell. |
+
+- `kimbo_config::FontConfig` lives at `kimbo_config::config::FontConfig` (not
+  re-exported at the crate root).
+- Waking a view from another thread: the pane's waker (reader thread) only
+  `try_send`s on a bounded `async_channel` of 1; a task from `cx.spawn` on
+  the view awaits the receiver and calls `cx.notify()`. `notify` on a child
+  view redraws the window that shows it. In the real app this is all it
+  takes.
+- **Test scheduler and real threads.** In `#[gpui::test]` (`TestAppContext`),
+  a foreground task woken from a thread the scheduler does not own (the
+  pane's reader) records "Detected activity on thread ... Your test is not
+  deterministic" and fails the test at its end
+  (`gpui_scheduler-0.3.0/src/test_scheduler.rs:565`). Any test that opens a
+  window with a live pane must call `cx.executor().allow_parking()` first
+  (it sets `parking_allowed_once`, which skips that check).
+  `HeadlessAppContext` (pixel tests) does not need it: poll with
+  `run_until_parked` plus a short sleep until the engine shows the output.
+- In the headless pixel tests a frame drawn from the waker alone (no
+  `window.refresh()`) does happen: `run_until_parked` runs the woken task,
+  `cx.notify()` marks the window dirty and the effect flush draws it.

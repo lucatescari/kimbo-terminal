@@ -41,6 +41,8 @@ kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads, shared with the shipping app.
 kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
+# Wakes the UI thread from a pane's reader thread (already in gpui's tree).
+async-channel = "2"
 log = "0.4"
 raw-window-handle = "0.6"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
@@ -98,6 +100,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 [[test]]
 name = "pixels"
 path = "tests/pixels.rs"
+harness = false
+
+# Terminal drawing pixel tests: same runner pattern as pixels.
+[[test]]
+name = "term_pixels"
+path = "tests/term_pixels.rs"
 harness = false
 
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view

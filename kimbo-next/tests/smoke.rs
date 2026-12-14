@@ -6,6 +6,12 @@ use kimbo_next::{open_main_window, KimboWindow};
 #[gpui::test]
 async fn opens_main_window(cx: &mut TestAppContext) {
     assert!(cx.windows().is_empty(), "no window before the call");
+    // The pane's reader thread wakes the view from outside the test
+    // scheduler, which is only allowed with parking allowed.
+    cx.executor().allow_parking();
+    // The window's pane runs /bin/sh with an empty ENV and a temp HOME.
+    let home = std::env::temp_dir().join(format!("kimbo-test-smoke-{}", std::process::id()));
+    cx.update(|cx| cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home)));
 
     let handle = cx
         .update(open_main_window)

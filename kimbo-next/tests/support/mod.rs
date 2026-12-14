@@ -58,6 +58,13 @@ pub const TOLERANCE: u8 = 2;
 /// Theme every window opens with.
 const THEME: &str = "kimbo-dark";
 
+/// Makes every window this app opens run `/bin/sh` with an empty `ENV` and
+/// a temporary `HOME`, never the user's shell and its config.
+pub fn isolate_shell(cx: &mut gpui::App, tag: &str) {
+    let home = std::env::temp_dir().join(format!("kimbo-test-{tag}-{}", std::process::id()));
+    cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home));
+}
+
 /// A headless app on the real Metal renderer. Panics, with a message, when
 /// this machine has no Metal device: the pixel tests must fail loudly
 /// rather than skip.
@@ -73,7 +80,10 @@ pub fn headless() -> HeadlessAppContext {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    cx.update(kimbo_next::init);
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        isolate_shell(cx, "headless");
+    });
     cx
 }
 

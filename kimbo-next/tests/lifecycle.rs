@@ -83,6 +83,7 @@ fn child(name: &str) -> ! {
     // The app's own builder, so the quit mode under test is the app's.
     kimbo_next::application().run(move |cx| {
         kimbo_next::init(cx);
+        support::isolate_shell(cx, "lifecycle");
         watch_quit(cx).detach();
         cx.activate(true);
         cx.spawn(async move |cx: &mut AsyncApp| match name.as_str() {

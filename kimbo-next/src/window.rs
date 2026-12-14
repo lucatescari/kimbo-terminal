@@ -10,6 +10,7 @@ use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
 use crate::chrome::TitleBar;
 use crate::controls::{perform, WindowControl};
+use crate::term_view::{spawn_pane, TerminalView};
 use crate::{CloseWindow, CycleTheme, MinimizeWindow, ToggleFullscreen, ZoomWindow};
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -26,6 +27,9 @@ fn builtin_theme(name: &str) -> JsonResolvedTheme {
 /// Root view of every Kimbo window.
 pub struct KimboWindow {
     title_bar: Entity<TitleBar>,
+    /// The terminal under the title bar; `None` when its shell could not
+    /// be started (the error is logged and the content area stays empty).
+    terminal: Option<Entity<TerminalView>>,
     focused: bool,
     theme: JsonResolvedTheme,
     opacity: f32,
@@ -75,10 +79,20 @@ impl KimboWindow {
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
             cx.notify();
         });
+        let terminal = match spawn_pane(window, cx) {
+            Ok((pane, font)) => {
+                Some(cx.new(|cx| TerminalView::new(pane, &theme, &font, window, cx)))
+            }
+            Err(error) => {
+                log::error!("could not start the terminal: {error:#}");
+                None
+            }
+        };
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         Self {
             title_bar,
+            terminal,
             focused,
             theme,
             opacity,
@@ -90,6 +104,11 @@ impl KimboWindow {
 
     pub fn title_bar(&self) -> &Entity<TitleBar> {
         &self.title_bar
+    }
+
+    /// The terminal under the title bar.
+    pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
+        self.terminal.as_ref()
     }
 
     pub fn theme(&self) -> &JsonResolvedTheme {
@@ -108,6 +127,9 @@ impl KimboWindow {
     pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
         self.title_bar
             .update(cx, |bar, cx| bar.set_theme(theme.clone(), cx));
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, cx| terminal.set_theme(&theme, cx));
+        }
         self.theme = theme;
         cx.notify();
     }
@@ -117,6 +139,9 @@ impl KimboWindow {
         self.opacity = opacity;
         self.title_bar
             .update(cx, |bar, cx| bar.set_opacity(opacity, cx));
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, cx| terminal.set_opacity(opacity, cx));
+        }
         cx.notify();
     }
 
@@ -174,7 +199,17 @@ impl Render for KimboWindow {
             .flex()
             .flex_col()
             .child(self.title_bar.clone())
-            .child(div().flex_1().bg(self.content_background()))
+            .child(match &self.terminal {
+                // The terminal paints its own background (the engine's,
+                // which a program may change), at the window opacity.
+                Some(terminal) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(terminal.clone()),
+                None => div().flex_1().bg(self.content_background()),
+            })
     }
 }
 
