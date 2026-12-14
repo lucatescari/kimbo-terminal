@@ -46,7 +46,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// are read; also how long nothing must arrive.
 const SETTLE_MS: u64 = 300;
 
-const TESTS: [&str; 18] = [
+const TESTS: [&str; 19] = [
     "marked_text_is_shown_and_not_sent",
     "commit_sends_utf8_once",
     "dead_key_composes",
@@ -65,6 +65,7 @@ const TESTS: [&str; 18] = [
     "switching_tabs_ends_the_composition",
     "enter_after_commit_reaches_the_program_once",
     "keys_the_input_context_hands_back_arrive_once",
+    "option_as_meta_sends_esc_prefix",
 ];
 
 type TestResult = Result<(), String>;
@@ -745,6 +746,23 @@ async fn keys_the_input_context_hands_back_arrive_once(cx: &mut AsyncApp) -> Tes
     Ok(())
 }
 
+/// With Option as Meta, a real Option+G key event (through the input
+/// context, as typed) reaches the program as ESC g, not as the layout's
+/// character: `key_down` encodes and stops propagation, so the input
+/// context never types the key.
+async fn option_as_meta_sends_esc_prefix(cx: &mut AsyncApp) -> TestResult {
+    let pane = Pane::open(cx, "option_as_meta_sends_esc_prefix").await?;
+    pane.view.update(cx, |view, _| {
+        view.set_option_as_alt(kimbo_next::engine::OptionAsAlt::Both)
+    });
+    ime::press_layout_key(5, ime::OPTION); // kVK_ANSI_G
+    pane.probe
+        .expect_exactly(cx, &[0x1b, b'g'], "Option+G with Option as Meta")
+        .await?;
+    pane.close(cx);
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "marked_text_is_shown_and_not_sent" => marked_text_is_shown_and_not_sent(cx).await,
@@ -777,6 +795,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "keys_the_input_context_hands_back_arrive_once" => {
             keys_the_input_context_hands_back_arrive_once(cx).await
         }
+        "option_as_meta_sends_esc_prefix" => option_as_meta_sends_esc_prefix(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

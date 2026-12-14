@@ -41,8 +41,8 @@ pub fn end_composition_on_command_keys() {
     });
 }
 
-/// Ends the composition of the key window's first responder, if it has
-/// marked text, without committing it.
+/// Ends the composition of the key window's first responder, if it is
+/// gpui's view (`GPUIView`) and has marked text, without committing it.
 ///
 /// # Safety
 ///
@@ -66,6 +66,15 @@ unsafe fn discard_marked_text_in_key_window() {
         }
         let responder: *mut AnyObject = msg_send![window, firstResponder];
         if responder.is_null() {
+            return;
+        }
+        // Only gpui's own view: a text field or another window's responder
+        // is not ours to unmark.
+        let Some(view_class) = AnyClass::get(c"GPUIView") else {
+            return;
+        };
+        let ours: Bool = msg_send![responder, isKindOfClass: view_class];
+        if !ours.as_bool() {
             return;
         }
         let client: Bool = msg_send![responder, respondsToSelector: sel!(hasMarkedText)];

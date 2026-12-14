@@ -28,6 +28,7 @@ checklist at the end, so spike 1d is not closed until the owner has run it.
   cursor cell.
 - **Compositions end cleanly.** Losing focus, hiding the view (switching
   tabs) or pressing a ⌘ key drops the marked text without sending anything.
+  The input context is not told on focus loss (see open item 2).
 - **VoiceOver names.** The three window buttons are labelled Close,
   Minimize and Zoom, and the terminal is a labelled element named Terminal.
   Pressing Close through the accessibility action closes the window.
@@ -48,7 +49,7 @@ The program under test is `stty raw -echo; exec cat > out`, so the file
 | Suite | Tests | What it proves |
 |---|---|---|
 | `tests/term_input.rs` | 21 | Option types its character by default (Option+G sends `0x40`) and still sends ESC prefixes when set to Both. Task 1 failed before the fix with "the program received 1b67, expected 40". |
-| `tests/term_ime.rs` | 18 | Marked text is shown, underlined, at the cursor cell and never sent. Commit sends UTF-8 once. The candidate window rect is inside the window and at the cursor cell. A real dead key composes (`ê`). A dead key then Return sends the accent and `\r`. Output arriving while composing leaves the marked text in place. Plain keys arrive exactly once. Kitty all-keys mode still encodes text keys. Ctrl+C while composing sends one `03`. ⌘T and ⌘W while composing open a tab and close it. Switching tabs ends a composition. |
+| `tests/term_ime.rs` | 19 | Marked text is shown, underlined, at the cursor cell and never sent. Commit sends UTF-8 once. The candidate window rect is inside the window and at the cursor cell. A real dead key composes (`ê`). A dead key then Return sends the accent and `\r`. Output arriving while composing leaves the marked text in place. Plain keys arrive exactly once. Kitty all-keys mode still encodes text keys. Ctrl+C while composing sends one `03`. ⌘T and ⌘W while composing open a tab and close it. Switching tabs ends a composition. |
 | `tests/accessibility.rs` | 1 | Walks the window's accessibility tree in-process: AXButton Close, Minimize, Zoom and an element named Terminal. Pressing Close closes the window. |
 
 How each was shown to fail first, in short:
@@ -108,9 +109,11 @@ Lacked, with the workaround:
   reference, and that existing test now pins this.
 - **`prefers_ime_for_printable_keys` is not on `EntityInputHandler`.**
   gpui maps it to `accepts_text_input` and documents `false` for terminals.
-  Without `true`, an active Japanese or Chinese input method cannot compose,
-  because `key_down` would send the raw key first. The custom handler
-  returns `true`.
+  Since fix round 1, plain text keys propagate from `key_down` to the input
+  context anyway, so the flag no longer decides those. The custom handler
+  returns `true` because it still matters in two cases: kitty flag 8
+  (`key_down` encodes and sends first) and Option as Meta keys while an
+  input method is active.
 - **No hook to end a composition on a ⌘ key or on focus change.** With
   marked text, the input context swallowed ⌘T and ⌘W and returned YES
   without handing the key back. The app installs an in-app local key
@@ -148,11 +151,13 @@ Lacked, with the workaround:
 
 ## Open items for phase 2
 
-1. A printable key that the input context hands back through
-   `doCommandBySelector:` (a `DefaultKeyBinding.dict` entry on
-   Option+letter) is lost.
+1. Any printable key that an active input method hands back through
+   `doCommandBySelector:` (for example a `DefaultKeyBinding.dict` entry on
+   Option+letter) is lost: `key_down` lets it propagate and gpui returns
+   NO.
 2. The view drops marked text on focus loss, but the input context is not
    told. A pending dead key can survive a tab switch made without a key.
+   (See "Compositions end cleanly" above, which depends on this.)
 3. Held-key repeat has no test.
 4. Ctrl+C while composing sends a raw `03`, even in kitty mode.
 5. Real input method Return and Escape behaviour is on the hand checklist
@@ -164,13 +169,14 @@ Lacked, with the workaround:
    `key_down` keeps dropping non-printing keys until the next commit or
    unmark.
 8. Accessibility checks only role, name and press for the traffic lights,
-   not their frames. Minor test follow-ups: assert the `AXTextArea` role for
-   Terminal, split the `string()` bool flag, and make the tree walk cap
-   report when it cuts off.
+   not their frames. Minor test follow-ups: split the
+   `string()` bool flag, and make the tree walk cap report when it cuts off.
 9. VoiceOver reads the window controls but not terminal text. Reading
    output aloud is phase 2.
 10. Option as Meta has no setting yet, and left and right Option are not
     told apart (gpui 0.3.0 does not report it).
+11. Option as Meta while an input method is active: gpui sends Option+key
+    to the input method first, so the Meta encoding can be bypassed.
 
 ## Owner checklist (by hand, about 5 minutes)
 
@@ -190,17 +196,21 @@ Settings, Keyboard.
    Option+7, Option+5, Option+6, Option+8, Option+9 and Option+Shift+7.
    Expect `@ | [ ] { }` and `\`, each once, with no ESC prefix. Then `#`
    (Option+3).
-2. **Dead keys.** Type `¨` then `a`: expect `ä`. Type `^` then `e`: `ê`.
-   Type `´` then `e`: `é`. Type `` ` `` then `a`: `à`. While the accent is
+2. **Dead keys.** On Swiss German (checked with UCKeyTranslate on the
+   layout): `^` is the key right of `'` (`^` then `e` gives `ê`), `` ` ``
+   is Shift plus that key (then `a` gives `à`), `´` is Option plus that
+   key (then `e` gives `é`), and `¨` is the plain key right of `ü` (then
+   `a` gives `ä`). While the accent is
    pending it should show underlined at the cursor, and nothing appears in
    the shell until the second key.
 3. **Held keys.** Hold down `a`: it repeats and no accent menu opens.
-4. **Japanese.** Switch to Japanese (Hiragana). Type `nihon`. Expect `にほん`
-   underlined at the cursor, with the candidate window next to the cursor
-   cell, and nothing typed into the shell yet. Press Return: `にほん`
-   appears and is committed once. Type `nihon` again and press Escape:
-   the text disappears and nothing reaches the shell. Check that the
-   shell was not sent an extra Return or Escape.
+4. **Japanese.** Switch to Japanese (Hiragana). Type `nihon`. Expect
+   underlined `にほん` at the cursor and nothing typed into the shell yet.
+   Press Space: the candidate window opens next to the cursor cell (for
+   example 日本). Press Return: the chosen word is committed once. Type
+   `nihon` again and press Escape while composing: the text disappears and
+   nothing reaches the shell. Check that the shell was not sent an extra
+   Return or Escape.
 5. **⌘T while composing.** With `nihon` underlined, press ⌘T. Expect a new
    tab, and the unfinished word is gone (discarded, not typed). Go back to
    the first tab: no stale underlined text, and Return runs an empty prompt.
@@ -208,7 +218,8 @@ Settings, Keyboard.
    press ⌘V. Note what happens: the unfinished word should not leak into
    the shell.
 7. **VoiceOver.** Press ⌘F5 to turn it on. Move to the window buttons with
-   VO+Right. Expect "Close, button", "Minimize, button", "Zoom, button".
+   VO+Right. Expect "Close, button", "Minimize, button", "Zoom, button", and listen
+   for a single Close button (no duplicate from the hidden native buttons).
    Move to the terminal. Expect "Terminal". Activate Close with VO+Space
    only if you are ready to close the window. Press ⌘F5 to turn VoiceOver
    off.

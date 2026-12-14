@@ -149,7 +149,7 @@ async fn window_controls_and_terminal_are_labelled(cx: &mut AsyncApp) -> TestRes
         has(tree, "AXButton", "Close")
             && has(tree, "AXButton", "Minimize")
             && has(tree, "AXButton", "Zoom")
-            && tree.iter().any(|(n, _)| n.label == "Terminal")
+            && has(tree, "AXTextArea", "Terminal")
     };
     let tree = tree_when(cx, second, &view, wanted).await;
     let seen: Vec<&Node> = tree.iter().map(|(n, _)| n).collect();
