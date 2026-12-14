@@ -3,6 +3,12 @@
 # lockfile, audit gate or CI.
 [workspace]
 resolver = "2"
+members = [".", "crates/kimbo-vt", "tools/vt-record"]
+# Their own workspaces, each with its own lockfile: the cargo-fuzz targets
+# (nightly, docs/fuzzing.md) and vt-reference (Zig and libghostty-vt from a
+# git dependency). Keeping vt-reference out means building kimbo-next never
+# needs Zig or fetches libghostty-vt.
+exclude = ["fuzz", "tools/vt-reference"]
 
 [package]
 name = "kimbo-next"

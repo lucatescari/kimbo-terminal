@@ -1,0 +1,38 @@
+kvtrec 1 80 24
+O 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B O 12
+ls
+]133;CO 73
+[1;34mapp[0m  [1;34mdocs[0m  Cargo.toml  README.md  [32mrun.sh[0m
+O 10
+]133;D;0O 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B O 20
+git status
+]133;CO 175
+On branch main
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+
+	[31mmodified:   README.md[0m
+
+no changes added to commit
+O 10
+]133;D;0O 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B R 100 30
+O 22
+vim notes.md
+]133;CO 725
+[?1049h[22;0;0t[?1h=[H[2J[1;1H[38;5;244m  1 [0m# Notes[2;1H[38;5;244m  2 [0m[3;1H[38;5;244m  3 [0m- [1mbold[0m and [3mitalic[0m, 日本語 wide text[4;1H[94m~[0m[5;1H[94m~[0m[6;1H[94m~[0m[7;1H[94m~[0m[8;1H[94m~[0m[9;1H[94m~[0m[10;1H[94m~[0m[11;1H[94m~[0m[12;1H[94m~[0m[13;1H[94m~[0m[14;1H[94m~[0m[15;1H[94m~[0m[16;1H[94m~[0m[17;1H[94m~[0m[18;1H[94m~[0m[19;1H[94m~[0m[20;1H[94m~[0m[21;1H[94m~[0m[22;1H[94m~[0m[23;1H[94m~[0m[24;1H[94m~[0m[25;1H[94m~[0m[26;1H[94m~[0m[27;1H[94m~[0m[28;1H[94m~[0m[29;1H[94m~[0m[30;1H[7mnotes.md                                                                                    3,1  All[0m[3;13HO 24
+[?1049l[23;0;0t[?1l>O 10
+]133;D;0O 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B O 94
+printf 'a long line that will wrap when the window gets narrow, with 中文 in it\n'
+]133;CO 75
+a long line that will wrap when the window gets narrow, with 中文 in it
+O 10
+]133;D;0O 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B R 60 20
+O 4
+[KO 139
+]7;file://demo-host/home/jdoe/src\]0;jdoe@demo-host: ~/src]133;A[1;32mjdoe@demo-host[0m [1;34m~/src[0m [33m(main)[0m %]133;B O 4
+exit

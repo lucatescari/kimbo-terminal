@@ -52,3 +52,7 @@ src-tauri/binaries/
 
 # vitest 5 moved its cache here from node_modules/.vite/vitest.
 src-ui/.vitest/
+
+# kimbo-vt local recordings and the fetched Ghostty reference source.
+kimbo-next/recordings/local/
+kimbo-next/.ghostty-src/

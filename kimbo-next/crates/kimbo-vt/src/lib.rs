@@ -1,0 +1,25 @@
+//! kimbo-vt: Kimbo's own pure-Rust, safe terminal engine.
+#![forbid(unsafe_code)]
+
+pub mod dump;
+pub mod event;
+pub mod input;
+pub mod links;
+pub mod osc;
+pub mod parser;
+pub mod storage;
+mod stream;
+pub mod terminal;
+pub mod unicode;
+
+/// The crate version, which XTVERSION reports (`kimbo-vt <version>`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub use dump::{DumpCell, DumpRow, GridDump};
+pub use event::{clipboard_reply, ClipboardTarget, Event, MouseShape, PromptEvent, PromptStart};
+pub use links::{CellPos, Hyperlink, LineText, RowText};
+pub use terminal::{
+    mode_from_int, ColorScheme, Config, CursorState, CursorStyle, Damage, DeviceAttributes,
+    GraphemeWidthMethod, Mode, Modes, Palette, PromptClick, PromptClickMove, Rgb, StatusDisplay,
+    Terminal,
+};

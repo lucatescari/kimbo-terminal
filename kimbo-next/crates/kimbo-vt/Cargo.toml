@@ -1,0 +1,28 @@
+[package]
+name = "kimbo-vt"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+# benches/inputs.rs is a module shared by the benches, not a bench itself.
+autobenches = false
+description = "Kimbo's own terminal engine: VT parser, screen model and scrollback"
+
+[dependencies]
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# Cold scrollback compression (storage/compress.rs). Safe encoder and
+# decoder only: with both `safe-*` features the crate forbids unsafe code;
+# the default features would add the frame format and std, unused here.
+lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "throughput"
+harness = false
+
+[[bench]]
+name = "compress"
+harness = false
