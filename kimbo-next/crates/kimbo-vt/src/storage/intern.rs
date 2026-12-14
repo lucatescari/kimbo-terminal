@@ -24,11 +24,14 @@ pub trait InternValue: Eq + Hash {
 
 pub(crate) type FixedHasher = BuildHasherDefault<DefaultHasher>;
 
-/// Hashes the integer keys the engine makes itself (row ids, cell
-/// indexes), never program input, so they need no protection against
-/// chosen collisions: one multiply (Fibonacci hashing) and a fold of the
-/// high half, instead of SipHash. Sequential keys spread over both the
-/// low bits (the bucket) and the high bits (the tag) of the table.
+/// Hashes the integer keys the engine makes itself: row ids (handed out in
+/// order, one per new row) and cell indexes within a page (below the
+/// page's cell count). Program input decides which rows and cells are
+/// used but not the key values, and a map of cell indexes holds at most
+/// one page's cells, so chosen collisions cannot grow a probe beyond that
+/// bound. One multiply (Fibonacci hashing) and a fold of the high half,
+/// instead of SipHash. Sequential keys spread over both the low bits (the
+/// bucket) and the high bits (the tag) of the table.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct IdHasher(u64);
 

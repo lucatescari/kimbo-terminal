@@ -11,7 +11,7 @@ use libfuzzer_sys::fuzz_target;
 /// the rows its page-granular pruning of a zero budget leaves when ED 22
 /// scrolls the screen up. The only difference is then the scrollback row
 /// count, with kimbo-vt at 0, the alternate screen active and an ED 22
-/// (`CSI 22 J`, ESC or C1 introducer) somewhere in the input.
+/// (`CSI 22 J` or `CSI ? 22 J`) somewhere in the input.
 fn known_alt_scrollback(data: &[u8], diffs: &[String]) -> bool {
     diffs
         .iter()
@@ -20,8 +20,12 @@ fn known_alt_scrollback(data: &[u8], diffs: &[String]) -> bool {
         && vt_reference::kimbo_dump(80, 24, 10_000, data).alt_screen
 }
 
+/// An ED 22 or its DECSED form (`CSI ? 22 J`, which scrolls the same way),
+/// with an ESC or C1 introducer.
 fn has_ed_22(data: &[u8]) -> bool {
-    data.windows(5).any(|w| w == b"\x1b[22J") || data.windows(4).any(|w| w == b"\x9b22J")
+    [&b"\x1b[22J"[..], b"\x1b[?22J", b"\x9b22J", b"\x9b?22J"]
+        .iter()
+        .any(|form| data.windows(form.len()).any(|w| w == *form))
 }
 
 fuzz_target!(|data: &[u8]| {

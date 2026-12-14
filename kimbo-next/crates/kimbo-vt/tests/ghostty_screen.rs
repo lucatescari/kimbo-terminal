@@ -26,6 +26,7 @@ mod common;
 use common::*;
 use kimbo_vt::osc::Redraw;
 use kimbo_vt::storage::cell::{Color, StyleFlags};
+use kimbo_vt::storage::page::ROWS_PER_PAGE;
 use kimbo_vt::storage::row::PromptKind;
 use kimbo_vt::{Config, GraphemeWidthMethod, Terminal};
 
@@ -446,6 +447,92 @@ fn screen_scroll_above_same_page() {
     for y in 0..3 {
         assert!(is_dirty(&d, y), "row {y}");
     }
+}
+
+/// A `rows`-row screen whose active top row is absolute row `top` (rows
+/// above it are history, nothing evicted when `scrollback` is at least
+/// `top`), with `text` printed from the top under a background of
+/// rgb(155, 0, 0). Ghostty's tests put the rows at the end of its first
+/// page; kimbo-vt's pages hold `ROWS_PER_PAGE` rows, so `top` is counted
+/// from that boundary.
+fn at_page_end(rows: u16, top: usize, scrollback: usize, text: &str) -> Terminal {
+    let mut t = term_with_scrollback(10, rows, scrollback);
+    for _ in 0..usize::from(rows) - 1 + top {
+        t.feed(b"\r\n");
+    }
+    t.feed(b"\x1b[H\x1b[48;2;155;0;0m");
+    print_string(&mut t, text);
+    assert_eq!(t.dump().scrollback.len(), top.min(scrollback));
+    t
+}
+
+/// `cursorScrollAbove` with the cursor on active row 1 (a region from the
+/// top to the cursor row, scrolled), then Ghostty's checks: the screen,
+/// the new row's background and every row dirty.
+fn scroll_above_row_1(t: &mut Terminal, expected: &str) {
+    tb(t, 1, 2);
+    pos(t, 2, 1);
+    clear_dirty(t);
+    t.feed(b"\x1bD");
+    assert_eq!(active_text(t), expected);
+    for x in 0..10 {
+        assert_eq!(style_at(t, x, 1).bg, Color::Rgb(155, 0, 0), "column {x}");
+    }
+    let d = t.take_damage();
+    for y in 0..t.dump().active.len() as u16 {
+        assert!(is_dirty(&d, y), "row {y}");
+    }
+    t.assert_consistent();
+}
+
+// Ghostty: Screen.zig "Screen: scroll above same page but cursor on previous page".
+#[test]
+fn screen_scroll_above_same_page_but_cursor_on_previous_page() {
+    // Dropped: the page node validity assertions (layout-specific).
+    // Rows 1A to 3C end page one, 4D and 5E start page two.
+    let mut t = at_page_end(5, ROWS_PER_PAGE - 3, 10_000, "1A\n2B\n3C\n4D\n5E");
+    scroll_above_row_1(&mut t, "2B\n\n3C\n4D\n5E");
+    assert_eq!(screen_text(&t).lines().filter(|l| *l == "1A").count(), 1);
+}
+
+// Ghostty: Screen.zig "Screen: scroll above same page but cursor on previous page last row".
+#[test]
+fn screen_scroll_above_same_page_but_cursor_on_previous_page_last_row() {
+    // Dropped: the per-page integrity assertions (layout-specific);
+    // `assert_consistent` checks every page's references instead.
+    let mut t = at_page_end(5, ROWS_PER_PAGE - 2, 10_000, "1A\n2B\n3C\n4D\n5E");
+    scroll_above_row_1(&mut t, "2B\n\n3C\n4D\n5E");
+    // Ghostty then resets the background, which moves the pen's style
+    // reference between pages.
+    t.feed(b"\x1b[49mX");
+    assert_eq!(style_at(&t, 0, 1).bg, Color::Default);
+    t.assert_consistent();
+}
+
+// Ghostty: Screen.zig "Screen: scroll above creates new page".
+#[test]
+fn screen_scroll_above_creates_new_page() {
+    // Dropped: the page node validity assertion (layout-specific).
+    // The three rows end page one; the scroll adds the first row of page
+    // two.
+    let mut t = at_page_end(3, ROWS_PER_PAGE - 3, 10_000, "1ABCD\n2EFGH\n3IJKL");
+    scroll_above_row_1(&mut t, "2EFGH\n\n3IJKL");
+}
+
+// Ghostty: Screen.zig "Screen: scroll above with cursor on non-final row".
+#[test]
+fn screen_scroll_above_with_cursor_on_non_final_row() {
+    // Rows 1AB to 3DE end page one, 4FG starts page two.
+    let mut t = at_page_end(4, ROWS_PER_PAGE - 3, 10_000, "1AB\n2BC\n3DE\n4FG");
+    scroll_above_row_1(&mut t, "2BC\n\n3DE\n4FG");
+}
+
+// Ghostty: Screen.zig "Screen: scroll above no scrollback bottom of page".
+#[test]
+fn screen_scroll_above_no_scrollback_bottom_of_page() {
+    let mut t = at_page_end(3, ROWS_PER_PAGE - 3, 0, "1ABCD\n2EFGH\n3IJKL");
+    scroll_above_row_1(&mut t, "2EFGH\n\n3IJKL");
+    assert_eq!(t.dump().scrollback.len(), 0);
 }
 
 // Ghostty: Screen.zig "Screen: clear history with no history".

@@ -227,8 +227,14 @@ impl Page {
 
     /// Bytes allocated by this page: capacities, not lengths.
     pub(crate) fn memory_bytes(&self) -> usize {
-        std::mem::size_of::<Page>()
-            + self.cells.capacity() * std::mem::size_of::<Cell>()
+        std::mem::size_of::<Page>() + self.heap_bytes()
+    }
+
+    /// [`Self::memory_bytes`] without the `Page` struct itself, for a page
+    /// stored inline in a struct whose size is already counted (a hot
+    /// [`PageSlot`](super::compress::PageSlot), the page list's spare).
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.cells.capacity() * std::mem::size_of::<Cell>()
             + self.rows.capacity() * std::mem::size_of::<RowMeta>()
             + self.styles.memory_bytes()
             + self.graphemes.memory_bytes()

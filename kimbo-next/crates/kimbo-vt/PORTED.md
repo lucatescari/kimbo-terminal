@@ -604,11 +604,11 @@ they come back.
 - [x] terminal/Screen.zig: Screen: scroll and clear empty screen
 - [x] terminal/Screen.zig: Screen: scroll and clear ignore blank lines
 - [x] (partial: the page node validity assertion is layout-specific) terminal/Screen.zig: Screen: scroll above same page
-- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above same page but cursor on previous page
-- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above same page but cursor on previous page last row
-- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above creates new page
-- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above with cursor on non-final row
-- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above no scrollback bottom of page
+- [x] (partial: the page node validity and per-page integrity assertions are layout-specific, the rows are placed at kimbo-vt's 64-row page boundary) terminal/Screen.zig: Screen: scroll above same page but cursor on previous page
+- [x] (partial: the page node validity and per-page integrity assertions are layout-specific, the rows are placed at kimbo-vt's 64-row page boundary) terminal/Screen.zig: Screen: scroll above same page but cursor on previous page last row
+- [x] (partial: the page node validity and per-page integrity assertions are layout-specific, the rows are placed at kimbo-vt's 64-row page boundary) terminal/Screen.zig: Screen: scroll above creates new page
+- [x] (partial: the page node validity and per-page integrity assertions are layout-specific, the rows are placed at kimbo-vt's 64-row page boundary) terminal/Screen.zig: Screen: scroll above with cursor on non-final row
+- [x] (partial: the rows are placed at kimbo-vt's 64-row page boundary) terminal/Screen.zig: Screen: scroll above no scrollback bottom of page
 - [skip: layout-specific] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to fresh page
 - [skip: layout-specific] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to existing page
 - [later: stage 2] terminal/Screen.zig: Screen: clone
@@ -846,9 +846,9 @@ they come back.
 - [later: plan 2] terminal/PageList.zig: PageList scroll delta row forward
 - [later: plan 2] terminal/PageList.zig: PageList scroll delta row forward into active
 - [later: plan 2] terminal/PageList.zig: PageList scroll delta row back without space preserves active
-- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin
-- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin in active
-- [skip: layout-specific] terminal/PageList.zig: PageList scroll to pin at top
+- [later: plan 2] terminal/PageList.zig: PageList scroll to pin
+- [later: plan 2] terminal/PageList.zig: PageList scroll to pin in active
+- [later: plan 2] terminal/PageList.zig: PageList scroll to pin at top
 - [later: plan 2] terminal/PageList.zig: PageList scroll to row 0
 - [later: plan 2] terminal/PageList.zig: PageList scroll to row in scrollback
 - [later: plan 2] terminal/PageList.zig: PageList scroll to row in middle
@@ -876,14 +876,14 @@ they come back.
 - [x] (partial: Ghostty's page-sized minimum and clone dropped, kimbo-vt keeps exact lines) terminal/PageList.zig: PageList max lines applies to resize and clone
 - [skip: kimbo-vt limits scrollback by lines only] terminal/PageList.zig: PageList grow prune scrollback
 - [later: plan 2] terminal/PageList.zig: PageList grow prune scrollback with viewport pin not in pruned page
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRows invalidates viewport offset cache
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRow invalidates viewport offset cache
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRows invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRow invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRowBounded invalidates viewport offset cache
 - [skip: layout-specific] terminal/PageList.zig: PageList row erasure renews affected page generations
 - [skip: layout-specific] terminal/PageList.zig: PageList trailing row truncation renews page generation
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded multi-page invalidates viewport offset cache
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded full page shift invalidates viewport offset cache
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded exhausts pages invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRowBounded multi-page invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRowBounded full page shift invalidates viewport offset cache
+- [later: plan 2] terminal/PageList.zig: PageList eraseRowBounded exhausts pages invalidates viewport offset cache
 - [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase styles
 - [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity styles projects capacity from page density
 - [skip: layout-specific] terminal/PageList.zig: PageList increaseCapacity to increase graphemes

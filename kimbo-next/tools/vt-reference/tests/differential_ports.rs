@@ -132,26 +132,27 @@ fn single_row_steps() -> (Vec<u8>, Vec<u8>) {
     (bytes, vec![b'\n'; 70])
 }
 
-/// A known difference with no `differences.toml` entry form yet (entries
-/// are byte streams at the default scrollback; this needs a limit of 0 and
-/// a resize). With a limit of 0 lines Ghostty still keeps the rows of the
-/// page it cannot prune whole, and widening reflows them back onto the
-/// screen (23 `a`s); kimbo-vt keeps no history, so one `a` is left. The
-/// same page-granular pruning as the approved "alt ED 22" entry; listed
-/// for the owner in docs/kimbo-vt-stage1-report.md. This test pins it, so
-/// a change on either side is noticed.
+/// With a limit of 0 lines Ghostty still keeps the rows of the page it
+/// cannot prune whole, and widening reflows them back onto the screen (23
+/// `a`s); kimbo-vt keeps no history, so one `a` is left. The same
+/// page-granular pruning as the "alt ED 22" entry; both approved by the
+/// owner. The `differences.toml` entry of kind `steps` records the exact
+/// lines; every other compared step (the linefeeds and the `b` after the
+/// resize) must agree.
 #[test]
-fn zero_scrollback_reflow_differs_from_ghostty() {
+fn zero_scrollback_reflow() {
     let (bytes, lfs) = single_row_steps();
-    let wide = vt_reference::compare_steps(3, 1, 0, &[Step::Feed(&bytes), Step::Resize(80, 1)]);
-    let d = wide.expect_err("kimbo-vt and Ghostty now agree: drop this test");
-    assert_eq!(d.step, 1);
-    assert!(
-        d.diffs
-            .iter()
-            .any(|l| l.starts_with("row 0: text kimbo=\"a\" ghostty=\"aaaaaaaaaaaaaaaaaaaaaaa\"")),
-        "{:?}",
-        d.diffs
+    differential_steps(
+        "zero-scrollback reflow",
+        3,
+        1,
+        0,
+        &[
+            Step::Feed(&bytes),
+            Step::Resize(80, 1),
+            Step::Feed(&lfs),
+            Step::Feed(b"b"),
+        ],
     );
     // The alternate screen, which keeps no scrollback in either engine,
     // agrees.
@@ -169,6 +170,65 @@ fn zero_scrollback_reflow_differs_from_ghostty() {
             Step::Feed(b"b"),
         ],
     );
+}
+
+/// A status line pinned below a scrolling region at 10x5 (`CSI 1;4 r`),
+/// with output scrolling above it: every line feed at the region's bottom
+/// is Ghostty's `cursorScrollAbove`. `lines` lines of output, some with a
+/// background pen and some with an OSC 8 link, the status row redrawn
+/// every fifth line with its own background and link. Long runs cross
+/// kimbo-vt's 64-row pages many times.
+fn status_line_stream(lines: usize, pen: &str) -> String {
+    let mut s = String::from("\x1b[5;1H\x1b[44m\x1b]8;;http://status\x1b\\STATUS\x1b]8;;\x1b\\\x1b[K\x1b[0m\x1b[1;4r\x1b[4;1H");
+    for i in 0..lines {
+        s.push_str(pen);
+        if i % 3 == 0 {
+            s.push_str(&format!("\x1b]8;;http://l/{i}\x1b\\L{i}\x1b]8;;\x1b\\ x"));
+        } else {
+            s.push_str(&format!("line {i}"));
+        }
+        // The line feed comes before the reset, so a scroll fills the
+        // new row with the pen's background.
+        s.push_str("\r\n\x1b[0m");
+        if i % 5 == 4 {
+            s.push_str(&format!(
+                "\x1b7\x1b[5;1H\x1b[42m\x1b]8;;http://s/{i}\x1b\\S{i}\x1b]8;;\x1b\\\x1b[K\x1b[0m\x1b8"
+            ));
+        }
+    }
+    s
+}
+
+#[test]
+fn status_line_region_scroll_matches_ghostty() {
+    // Default pen (the new row is left as the moved row left it), a
+    // background pen (the new row is filled) and a pen that changes per
+    // line; lengths before, at and past one and two 64-row pages; no,
+    // small and default scrollback.
+    let pens = ["", "\x1b[48;2;155;0;0m", "\x1b[1;45m"];
+    for scrollback in [0, 7, 10_000] {
+        for lines in [10, 59, 60, 61, 64, 65, 70, 130, 200] {
+            for (k, pen) in pens.iter().enumerate() {
+                let bytes = status_line_stream(lines, pen);
+                // Compare part-way too: the steps are compared at the end
+                // and after every resize, and a resize to the same size
+                // changes nothing.
+                let half = bytes.len() / 2;
+                let cut = bytes[..half].rfind("\r\n").map_or(half, |i| i + 2);
+                differential_steps(
+                    &format!("status line {lines} lines, pen {k}, scrollback {scrollback}"),
+                    10,
+                    5,
+                    scrollback,
+                    &[
+                        Step::Feed(&bytes.as_bytes()[..cut]),
+                        Step::Resize(10, 5),
+                        Step::Feed(&bytes.as_bytes()[cut..]),
+                    ],
+                );
+            }
+        }
+    }
 }
 
 #[test]

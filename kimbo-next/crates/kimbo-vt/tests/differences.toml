@@ -45,7 +45,8 @@
 
 # Note: entries match one input exactly, but the `differential` fuzz target
 # (fuzz/fuzz_targets/differential.rs, `known_alt_scrollback`) accepts this
-# class for any input: an ED 22 (`CSI 22 J`) in the input, the alternate
+# class for any input: an ED 22 (`CSI 22 J`, or `CSI ? 22 J`, which
+# scrolls the same way in both engines) in the input, the alternate
 # screen active in kimbo-vt, and the scrollback row count, with kimbo-vt at
 # 0, the only difference.
 [[difference]]
@@ -70,3 +71,126 @@ diffs = ["reply: kimbo=\"\\x1bP>|kimbo-vt <version>\\x1b\\\\\" ghostty=\"\\x1bP>
 reason = "Programs read the XTVERSION name to detect the terminal. kimbo-vt names itself so they do not take it for Ghostty or libghostty-vt and enable behaviour that belongs to that terminal. The embedder can change the string with Config::xtversion."
 status = "approved"
 kind = "reply"
+
+# A differential_steps case (tools/vt-reference/tests/differential_ports.rs,
+# `zero_scrollback_reflow`): Ghostty's "linefeed on single row screen prunes
+# cursor page" stream. One entry per compared step that differs; the other
+# compared steps must agree. Approved by the owner on 2026-12-14.
+[[difference]]
+name = "zero-scrollback reflow, after widening"
+input = "zero-scrollback reflow"
+kind = "steps"
+cols = 3
+rows = 1
+scrollback = 0
+steps = [
+    { feed = '\x1b[1m\x1b]8;;http://example.com\x1b\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    { resize = [80, 1] },
+    { feed = '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n' },
+    { feed = 'b' },
+]
+step = 1
+kimbo = "keeps no history: one a is left on the widened row"
+ghostty = "keeps the rows of the page it could not prune, and the reflow brings back 23 linked, bold a characters"
+diffs = [
+    'cursor: kimbo=CursorState { x: 1, y: 0, visible: true, style: Block, blinking: false } ghostty=CursorState { x: 23, y: 0, visible: true, style: Block, blinking: false }',
+    'row 0: text kimbo="a" ghostty="aaaaaaaaaaaaaaaaaaaaaaa"',
+    'row 0: wrap_continuation kimbo=false ghostty=true',
+    'row 0 col 1: text kimbo="" ghostty="a"',
+    'row 0 col 1: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 1: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 2: text kimbo="" ghostty="a"',
+    'row 0 col 2: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 2: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 3: text kimbo="" ghostty="a"',
+    'row 0 col 3: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 3: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 4: text kimbo="" ghostty="a"',
+    'row 0 col 4: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 4: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 5: text kimbo="" ghostty="a"',
+    'row 0 col 5: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 5: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 6: text kimbo="" ghostty="a"',
+    'row 0 col 6: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 6: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 7: text kimbo="" ghostty="a"',
+    'row 0 col 7: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 7: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 8: text kimbo="" ghostty="a"',
+    'row 0 col 8: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 8: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 9: text kimbo="" ghostty="a"',
+    'row 0 col 9: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 9: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 10: text kimbo="" ghostty="a"',
+    'row 0 col 10: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 10: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 11: text kimbo="" ghostty="a"',
+    'row 0 col 11: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 11: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 12: text kimbo="" ghostty="a"',
+    'row 0 col 12: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 12: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 13: text kimbo="" ghostty="a"',
+    'row 0 col 13: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 13: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 14: text kimbo="" ghostty="a"',
+    'row 0 col 14: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 14: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 15: text kimbo="" ghostty="a"',
+    'row 0 col 15: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 15: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 16: text kimbo="" ghostty="a"',
+    'row 0 col 16: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 16: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 17: text kimbo="" ghostty="a"',
+    'row 0 col 17: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 17: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 18: text kimbo="" ghostty="a"',
+    'row 0 col 18: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 18: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 19: text kimbo="" ghostty="a"',
+    'row 0 col 19: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 19: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 20: text kimbo="" ghostty="a"',
+    'row 0 col 20: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 20: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 21: text kimbo="" ghostty="a"',
+    'row 0 col 21: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 21: hyperlink kimbo=None ghostty=Some("http://example.com")',
+    'row 0 col 22: text kimbo="" ghostty="a"',
+    'row 0 col 22: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 22: hyperlink kimbo=None ghostty=Some("http://example.com")',
+]
+reason = "Ghostty prunes a 0-line scrollback by whole pages and cannot prune the page the cursor is on, so the rows that scrolled off are still there and a widening reflow brings them back; kimbo-vt keeps exactly the limit, 0 lines. The same page-granular pruning as the alt ED 22 entry. Kimbo's default scrollback is 10,000 lines, so the app only meets this when a user sets the limit to 0."
+status = "approved"
+
+[[difference]]
+name = "zero-scrollback reflow, at the end"
+input = "zero-scrollback reflow"
+kind = "steps"
+cols = 3
+rows = 1
+scrollback = 0
+steps = [
+    { feed = '\x1b[1m\x1b]8;;http://example.com\x1b\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    { resize = [80, 1] },
+    { feed = '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n' },
+    { feed = 'b' },
+]
+step = 3
+kimbo = "the b lands at column 1, after the one a"
+ghostty = "the b lands at column 23, after the 23 a characters (the linefeeds cleared them)"
+diffs = [
+    'cursor: kimbo=CursorState { x: 2, y: 0, visible: true, style: Block, blinking: false } ghostty=CursorState { x: 24, y: 0, visible: true, style: Block, blinking: false }',
+    'row 0: text kimbo=" b" ghostty="                       b"',
+    'row 0 col 1: text kimbo="b" ghostty=""',
+    'row 0 col 1: flags kimbo=StyleFlags(BOLD) ghostty=StyleFlags(0x0)',
+    'row 0 col 1: hyperlink kimbo=Some("http://example.com") ghostty=None',
+    'row 0 col 23: text kimbo="" ghostty="b"',
+    'row 0 col 23: flags kimbo=StyleFlags(0x0) ghostty=StyleFlags(BOLD)',
+    'row 0 col 23: hyperlink kimbo=None ghostty=Some("http://example.com")',
+]
+reason = "Ghostty prunes a 0-line scrollback by whole pages and cannot prune the page the cursor is on, so the rows that scrolled off are still there and a widening reflow brings them back; kimbo-vt keeps exactly the limit, 0 lines. The same page-granular pruning as the alt ED 22 entry. Kimbo's default scrollback is 10,000 lines, so the app only meets this when a user sets the limit to 0."
+status = "approved"

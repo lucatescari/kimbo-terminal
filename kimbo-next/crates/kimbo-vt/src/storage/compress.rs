@@ -208,7 +208,8 @@ impl PageSlot {
     /// `Page::memory_bytes` counts it (its `size_of::<Page>()` term).
     pub(crate) fn memory_bytes(&self) -> usize {
         match self {
-            PageSlot::Hot(page) => page.memory_bytes(),
+            // Inline: the slot's size is counted by the page list.
+            PageSlot::Hot(page) => page.heap_bytes(),
             PageSlot::Cold(cold) => {
                 cold.rows.capacity() * std::mem::size_of::<RowMeta>()
                     + cold.packed.len()

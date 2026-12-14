@@ -232,19 +232,94 @@ pub enum Step<'a> {
 /// `cols` x `rows` with `scrollback` lines of history and run `steps` in
 /// order. The dumps are compared after every resize and at the end, so a
 /// difference that a later step would hide is still caught. Panics with
-/// the differences of the first step that differs. There is no
-/// `differences.toml` lookup for these cases yet: a difference here has
-/// to be fixed or the case given an entry format first.
+/// every problem found: a compared step that differs, unless a
+/// `differences.toml` entry of kind `steps` for this case (`input` is the
+/// case's `name`) records exactly its lines at that `step`, with the same
+/// rules as every other entry. Each such entry also records the case's
+/// `cols`, `rows`, `scrollback` and `steps`, which must be what was run, so
+/// the file says what differs and the entry can be re-run on its own.
 pub fn differential_steps(name: &str, cols: u16, rows: u16, scrollback: usize, steps: &[Step<'_>]) {
-    if let Err(d) = compare_steps(cols, rows, scrollback, steps) {
+    let all = differences();
+    let mine: Vec<&Difference> = all
+        .iter()
+        .filter(|d| d.kind == Kind::Steps && d.input == name)
+        .collect();
+    let mut problems = Vec::new();
+    for e in &mine {
+        let recorded = e.step_list();
+        let recorded: Vec<Step<'_>> = recorded.iter().map(OwnedStep::as_step).collect();
+        if (e.cols, e.rows, e.scrollback_lines()) != (cols, rows, scrollback)
+            || describe_steps(&recorded) != describe_steps(steps)
+        {
+            problems.push(format!(
+                "differences.toml entry {:?} records another case: {}x{}, scrollback {}, {}",
+                e.name,
+                e.cols,
+                e.rows,
+                e.scrollback_lines(),
+                describe_steps(&recorded)
+            ));
+        }
+    }
+    if problems.is_empty() {
+        if let Err(p) = judge_steps(&mine, cols, rows, scrollback, steps) {
+            problems = p;
+        }
+    }
+    if !problems.is_empty() {
         panic!(
-            "differential case {name:?} ({cols}x{rows}, scrollback {scrollback}) \
-             differs after step {} of {} ({}):\n{}",
-            d.step,
-            steps.len(),
-            describe_steps(&steps[..=d.step]),
-            d.diffs.join("\n")
+            "differential case {name:?} ({cols}x{rows}, scrollback {scrollback}, {}):\n{}",
+            describe_steps(steps),
+            problems.join("\n")
         );
+    }
+}
+
+/// Judge every compared step of a steps case against its entries: a step
+/// that differs needs an entry naming it (`step`) with exactly its lines;
+/// an entry whose step no longer differs, is never compared or is named
+/// twice fails.
+fn judge_steps(
+    entries: &[&Difference],
+    cols: u16,
+    rows: u16,
+    scrollback: usize,
+    steps: &[Step<'_>],
+) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if entries[..i].iter().any(|o| o.step == e.step) {
+            problems.push(format!(
+                "differences.toml has more than one entry for step {:?} ({:?})",
+                e.step, e.name
+            ));
+        }
+    }
+    let mut compared = Vec::new();
+    for (i, result) in compare_each_step(cols, rows, scrollback, steps) {
+        compared.push(i);
+        let e = entries.iter().copied().find(|e| e.step == Some(i));
+        if let Err(lines) = judge(e, result) {
+            problems.extend(
+                lines
+                    .into_iter()
+                    .map(|l| format!("after step {i} of {}: {l}", steps.len())),
+            );
+        }
+    }
+    for e in entries {
+        if !e.step.is_some_and(|s| compared.contains(&s)) {
+            problems.push(format!(
+                "differences.toml entry {:?} is stale: step {:?} is not compared \
+                 (only resizes and the last step are)",
+                e.name, e.step
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
     }
 }
 
@@ -531,11 +606,51 @@ fn check_entries(entries: &[Difference]) -> Result<Vec<String>, Vec<String>> {
     let mut problems = Vec::new();
     let mut pending = Vec::new();
     let mut recordings_done: Vec<&str> = Vec::new();
+    let mut steps_done: Vec<&str> = Vec::new();
     for e in entries {
         let bytes = unescape(&e.input);
         let result = match e.kind {
             Kind::Grid => compare_with(Some(e), e.cols, e.rows, &bytes),
             Kind::Reply => compare_reply_with(Some(e), e.cols, e.rows, &bytes),
+            // All entries of one case are judged together, once, with the
+            // first entry's steps (the others must record the same).
+            Kind::Steps if steps_done.contains(&e.input.as_str()) => Ok(()),
+            Kind::Steps => {
+                steps_done.push(&e.input);
+                let mine: Vec<&Difference> = entries
+                    .iter()
+                    .filter(|o| o.kind == Kind::Steps && o.input == e.input)
+                    .collect();
+                let owned = e.step_list();
+                let steps: Vec<Step<'_>> = owned.iter().map(OwnedStep::as_step).collect();
+                let mut problems: Vec<String> = mine
+                    .iter()
+                    .filter(|o| {
+                        (o.cols, o.rows, o.scrollback_lines())
+                            != (e.cols, e.rows, e.scrollback_lines())
+                            || describe_steps(
+                                &o.step_list()
+                                    .iter()
+                                    .map(OwnedStep::as_step)
+                                    .collect::<Vec<_>>(),
+                            ) != describe_steps(&steps)
+                    })
+                    .map(|o| {
+                        format!(
+                            "differences.toml entry {:?} records other steps than {:?}",
+                            o.name, e.name
+                        )
+                    })
+                    .collect();
+                if let Err(p) = judge_steps(&mine, e.cols, e.rows, e.scrollback_lines(), &steps) {
+                    problems.extend(p.into_iter().map(|l| format!("case {:?}: {l}", e.input)));
+                }
+                if problems.is_empty() {
+                    Ok(())
+                } else {
+                    Err(problems)
+                }
+            }
             // All entries of one recording are judged together, once.
             Kind::Recording if recordings_done.contains(&e.input.as_str()) => Ok(()),
             Kind::Recording => {
@@ -605,6 +720,9 @@ pub fn escape(bytes: &[u8]) -> String {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Difference {
     pub name: String,
+    /// The input bytes, escaped (see [`escape`]); for kind `recording` the
+    /// file name, for kind `steps` the name of the case.
+    #[serde(default)]
     pub input: String,
     pub kimbo: String,
     pub ghostty: String,
@@ -620,9 +738,57 @@ pub struct Difference {
     /// to the pty.
     #[serde(default)]
     pub kind: Kind,
-    /// For kind `recording`: the step (0-based frame index) compared.
+    /// For kinds `recording` and `steps`: the step (0-based index) after
+    /// which the grids differ.
     #[serde(default)]
     pub step: Option<usize>,
+    /// For kind `steps`: the steps run, in order.
+    #[serde(default)]
+    pub steps: Vec<StepSpec>,
+    /// For kind `steps`: lines of scrollback both engines get (the
+    /// default scrollback when absent).
+    #[serde(default)]
+    pub scrollback: Option<usize>,
+}
+
+impl Difference {
+    fn scrollback_lines(&self) -> usize {
+        self.scrollback
+            .unwrap_or_else(|| Config::default().scrollback_lines)
+    }
+
+    fn step_list(&self) -> Vec<OwnedStep> {
+        self.steps
+            .iter()
+            .map(|s| match s {
+                StepSpec::Feed(b) => OwnedStep::Feed(unescape(b)),
+                StepSpec::Resize([c, r]) => OwnedStep::Resize(*c, *r),
+            })
+            .collect()
+    }
+}
+
+/// One step of a kind `steps` entry: `{ feed = "<escaped bytes>" }` or
+/// `{ resize = [cols, rows] }`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepSpec {
+    Feed(String),
+    Resize([u16; 2]),
+}
+
+enum OwnedStep {
+    Feed(Vec<u8>),
+    Resize(u16, u16),
+}
+
+impl OwnedStep {
+    fn as_step(&self) -> Step<'_> {
+        match self {
+            OwnedStep::Feed(b) => Step::Feed(b),
+            OwnedStep::Resize(c, r) => Step::Resize(*c, *r),
+        }
+    }
 }
 
 /// What a `differences.toml` entry is about.
@@ -638,6 +804,11 @@ pub enum Kind {
     /// A recorded session differs: `input` is the recording's file name,
     /// `step` the step after which the grids differ, `diffs` the lines.
     Recording,
+    /// A [`differential_steps`] case (feeds and resizes, any scrollback
+    /// limit) differs: `input` is the case's name, `steps` and
+    /// `scrollback` what it runs, `step` the step after which the grids
+    /// differ, `diffs` the lines. One entry per differing step.
+    Steps,
 }
 
 thread_local! {

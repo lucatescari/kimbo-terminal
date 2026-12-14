@@ -431,7 +431,8 @@ impl PageList {
         std::mem::size_of::<PageList>()
             + self.pages.capacity() * std::mem::size_of::<PageSlot>()
             + self.pages.iter().map(PageSlot::memory_bytes).sum::<usize>()
-            + self.spare.as_ref().map_or(0, Page::memory_bytes)
+            // The spare is inline in the list, counted by its size.
+            + self.spare.as_ref().map_or(0, Page::heap_bytes)
             + self.index.memory_bytes()
     }
 
@@ -792,6 +793,39 @@ mod tests {
         // Row ids are per list: both lists started from the same counter.
         assert_eq!(a.find_row(b.row(0).id()), None, "evicted in a");
         assert_eq!(b.find_row(b.row(0).id()), Some(0));
+    }
+
+    // A hot page and the spare live inline (in the page deque's slots and
+    // in the list), so their `Page` structs are in the sizes already
+    // counted; only a boxed decoded copy adds its struct.
+    #[test]
+    fn memory_bytes_counts_each_page_struct_once() {
+        let mut list = PageList::new(10, 5, 50);
+        // Scroll until an evicted page waits as the spare.
+        for _ in 0..1_000 {
+            list.scroll_up(1);
+            if list.spare.is_some() {
+                break;
+            }
+        }
+        assert!(list.spare.is_some(), "a page was recycled");
+        let pages: usize = list
+            .pages
+            .iter()
+            .map(|p| match p {
+                PageSlot::Hot(page) => page.memory_bytes() - std::mem::size_of::<Page>(),
+                PageSlot::Cold(_) => unreachable!("nothing compressed"),
+            })
+            .sum();
+        let spare = list.spare.as_ref().unwrap().memory_bytes() - std::mem::size_of::<Page>();
+        assert_eq!(
+            list.memory_bytes(),
+            std::mem::size_of::<PageList>()
+                + list.pages.capacity() * std::mem::size_of::<PageSlot>()
+                + pages
+                + spare
+                + list.index.memory_bytes()
+        );
     }
 
     #[test]

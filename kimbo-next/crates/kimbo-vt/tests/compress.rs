@@ -386,73 +386,86 @@ fn random_bytes(rng: &mut Rng, i: usize, rows: u16) -> Vec<u8> {
 // compares everything a reader sees with an uncompressed twin fed the
 // same bytes. Reading decodes pages, so the comparison runs after only
 // some steps: operations meet compressed pages both with and without a
-// decoded copy.
-//
-// Seed 7 keeps 2_000 lines of scrollback and runs longer, so compressed
-// history spans dozens of pages (it must reach at least 1_000 rows).
-#[test]
-fn compress_cold_twin_matches_uncompressed() {
+// decoded copy. Returns how many `compress_cold` calls compressed
+// something and the longest history the twin kept.
+fn compress_cold_twin(seed: u64, long: bool) -> (usize, usize) {
     let mut compressions = 0;
     let mut long_history = 0;
-    for seed in 1..=7u64 {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d ^ seed.wrapping_mul(0x9e37_79b9));
-        let (cols, rows) = (8 + rng.below(40) as u16, 3 + rng.below(10) as u16);
-        let scrollback_lines = [0, 70, 200, 300][rng.below(4) as usize];
-        let long = seed == 7;
-        let config = Config {
-            scrollback_lines: if long { 2_000 } else { scrollback_lines },
-            shell_redraws_prompt: [Redraw::False, Redraw::True, Redraw::Last][seed as usize % 3],
-            ..Config::default()
-        };
-        let mut a = Terminal::new(cols, rows, config.clone());
-        let mut b = Terminal::new(cols, rows, config);
-        // Ids seen earlier, to check they resolve (or not) the same way.
-        let mut seen: Vec<RowId> = Vec::new();
-        let steps = if long { 600 } else { 250 };
-        for step in 0..steps {
-            let name = format!("seed {seed} step {step}");
-            match rng.below(10) {
-                0 | 1 => {
-                    if a.compress_cold() > 0 {
-                        compressions += 1;
-                    }
-                }
-                2 => {
-                    let (c, r) = (1 + rng.below(50) as u16, 1 + rng.below(14) as u16);
-                    a.resize(c, r);
-                    b.resize(c, r);
-                }
-                _ => {
-                    let bytes = random_bytes(&mut rng, step, b.dump().rows);
-                    a.feed(&bytes);
-                    b.feed(&bytes);
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d ^ seed.wrapping_mul(0x9e37_79b9));
+    let (cols, rows) = (8 + rng.below(40) as u16, 3 + rng.below(10) as u16);
+    let scrollback_lines = [0, 70, 200, 300][rng.below(4) as usize];
+    let config = Config {
+        scrollback_lines: if long { 2_000 } else { scrollback_lines },
+        shell_redraws_prompt: [Redraw::False, Redraw::True, Redraw::Last][seed as usize % 3],
+        ..Config::default()
+    };
+    let mut a = Terminal::new(cols, rows, config.clone());
+    let mut b = Terminal::new(cols, rows, config);
+    // Ids seen earlier, to check they resolve (or not) the same way.
+    let mut seen: Vec<RowId> = Vec::new();
+    let steps = if long { 600 } else { 250 };
+    for step in 0..steps {
+        let name = format!("seed {seed} step {step}");
+        match rng.below(10) {
+            0 | 1 => {
+                if a.compress_cold() > 0 {
+                    compressions += 1;
                 }
             }
-            if rng.below(3) == 0 && step != steps - 1 {
-                continue;
+            2 => {
+                let (c, r) = (1 + rng.below(50) as u16, 1 + rng.below(14) as u16);
+                a.resize(c, r);
+                b.resize(c, r);
             }
-            let (da, db) = (a.dump(), b.dump());
-            if long {
-                long_history = long_history.max(db.scrollback.len());
+            _ => {
+                let bytes = random_bytes(&mut rng, step, b.size().1);
+                a.feed(&bytes);
+                b.feed(&bytes);
             }
-            if da != db {
-                let diff = da.diff(&db);
-                panic!("{name}: dumps differ:\n{}", diff.join("\n"));
-            }
-            let ids = row_ids(&b);
-            assert_eq!(row_ids(&a), ids, "{name}: row ids");
-            seen.extend(ids.iter().step_by(7));
-            if seen.len() > 400 {
-                seen.drain(..200);
-            }
-            let mut sample: Vec<RowId> = ids.iter().step_by(3).copied().collect();
-            sample.extend(&seen);
-            assert_eq!(link_view(&a, &sample), link_view(&b, &sample), "{name}");
-            assert_eq!(a.cursor(), b.cursor(), "{name}: cursor");
-            a.assert_consistent();
         }
+        if rng.below(3) == 0 && step != steps - 1 {
+            continue;
+        }
+        let (da, db) = (a.dump(), b.dump());
+        long_history = long_history.max(db.scrollback.len());
+        if da != db {
+            let diff = da.diff(&db);
+            panic!("{name}: dumps differ:\n{}", diff.join("\n"));
+        }
+        let ids = row_ids(&b);
+        assert_eq!(row_ids(&a), ids, "{name}: row ids");
+        seen.extend(ids.iter().step_by(7));
+        if seen.len() > 400 {
+            seen.drain(..200);
+        }
+        let mut sample: Vec<RowId> = ids.iter().step_by(3).copied().collect();
+        sample.extend(&seen);
+        assert_eq!(link_view(&a, &sample), link_view(&b, &sample), "{name}");
+        assert_eq!(a.cursor(), b.cursor(), "{name}: cursor");
+        a.assert_consistent();
     }
-    println!("{compressions} calls compressed something; seed 7 kept up to {long_history} rows of history");
+    (compressions, long_history)
+}
+
+#[test]
+fn compress_cold_twin_matches_uncompressed() {
+    let compressions: usize = (1..=6u64)
+        .map(|seed| compress_cold_twin(seed, false).0)
+        .sum();
+    println!("{compressions} calls compressed something");
+    assert!(
+        compressions >= 50,
+        "only {compressions} calls compressed anything"
+    );
+}
+
+// Seed 7 keeps 2_000 lines of scrollback and runs longer, so compressed
+// history spans dozens of pages (it must reach at least 1_000 rows). Its
+// own test, so it runs beside the other seeds instead of after them.
+#[test]
+fn compress_cold_twin_matches_uncompressed_with_long_history() {
+    let (compressions, long_history) = compress_cold_twin(7, true);
+    println!("{compressions} calls compressed something; {long_history} rows of history at most");
     assert!(
         compressions >= 50,
         "only {compressions} calls compressed anything"

@@ -358,6 +358,9 @@ fn random_streams_and_resizes() {
         "\x1b[L",
         "\x1b[M",
         "\x1b[2;4r",
+        // A region from the top over all but the last row: line feeds at
+        // its bottom scroll into history under a pinned row.
+        "\x1b[1;4r",
         "\x1b[r",
         "\x1b[S",
         "\x1b[T",
