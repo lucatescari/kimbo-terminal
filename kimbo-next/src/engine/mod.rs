@@ -347,6 +347,9 @@ pub trait TerminalEngine: Send {
     /// Append a mouse report, if the program's mouse mode asks for this
     /// event. Returns whether it wrote any.
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool;
+    /// The mouse tracking mode and report format the program set. The
+    /// view forgets its motion dedup cell when this changes.
+    fn mouse_mode(&self) -> (MouseTracking, MouseFormat);
     /// The wheel should send arrow keys: the alternate screen is active
     /// and the program left alternate scroll (mode 1007, on by default)
     /// on. Consulted only when no mouse mode takes the wheel (xterm's

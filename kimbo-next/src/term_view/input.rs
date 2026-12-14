@@ -5,19 +5,27 @@
 //! follow the program's modes, kitty keyboard flags included (kimbo-vt; the
 //! alacritty adapter uses the legacy table). Key bindings run first: gpui
 //! dispatches an action bound to the keystroke (⌘V paste, ⌘W, ⌘Q) before
-//! any key-down listener, and a key the engine encodes to nothing (a ⌘
-//! combination with no binding) is left to propagate. Typed and pasted
-//! bytes go through [`TerminalView::send_input`], which scrolls a scrolled
-//! back viewport to the bottom. Key releases are not reported (no engine
-//! models them yet). IME and dead keys are spike 1d: text comes from
-//! `Keystroke::key_char`.
+//! any key-down listener. A key with ⌘ held is never sent to the program
+//! (xterm would add the Super bit, and the kitty protocol would escape-code
+//! it): it propagates to the bindings and to macOS. Typed and pasted bytes
+//! go through [`TerminalView::send_input`], which scrolls a scrolled back
+//! viewport to the bottom; input the pane refuses (see `Pane::write`)
+//! plays the system bell. Key releases are not reported (no engine models
+//! them yet). IME and dead keys are spike 1d: text comes from
+//! `Keystroke::key_char`. Keypad keys are not told apart from the main
+//! keys: gpui 0.3.0 reports no keypad flag, so application keypad mode
+//! (DECKPAM) has no effect.
 //!
 //! Mouse: reports go to the program only when its mouse mode asks (the
-//! engine decides). Motion is reported only when it enters another cell,
-//! the last reported cell being kept per view. Shift held bypasses
-//! reporting (it is for the terminal's own selection, a later task); a
-//! release is reported only for a press that was. Reports do not scroll
-//! the viewport.
+//! engine decides), in the program's screen coordinates: while the
+//! viewport is scrolled back, a press or motion over a history row is not
+//! the program's and is dropped (a release of a reported press is still
+//! sent, as one outside the grid is). Motion is reported only when it
+//! enters another cell; the last reported cell is kept per view and
+//! forgotten when the pointer leaves the grid or the program changes its
+//! mouse mode. Shift held bypasses reporting (it is for the terminal's
+//! own selection, a later task); a release is reported only for a press
+//! that was. Reports do not scroll the viewport.
 //!
 //! Wheel: with a mouse mode the program gets wheel button presses, one per
 //! line; on the alternate screen without one, arrow keys (alternate scroll,
@@ -31,12 +39,13 @@ use gpui::{
 
 use super::TerminalView;
 use crate::engine::{
-    KeyCode, KeyInput, KeyMods, MouseAction, MouseButton, MouseInput, OptionAsAlt,
+    KeyCode, KeyInput, KeyMods, MouseAction, MouseButton, MouseFormat, MouseInput, MouseTracking,
+    OptionAsAlt,
 };
 
 /// Option as Meta until the settings plan reads it from the config: both
-/// Option keys act as Alt. gpui reports no left or right Option, so
-/// `Left` and `Right` treat every Option as the left one.
+/// Option keys act as Alt. gpui 0.3.0 reports no left or right Option, so
+/// [`key_input_from`] treats `Left` and `Right` as `Both` until it does.
 pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::Both;
 
 /// The most wheel reports or arrow keys one wheel event sends.
@@ -108,12 +117,27 @@ pub fn key_mods(m: &Modifiers) -> KeyMods {
 }
 
 /// The key press `event` describes, with Option as Meta set to
-/// `option_as_alt`. `None` for a modifier key on its own, or a key that is
-/// neither known nor types text.
+/// `option_as_alt` (`Left` and `Right` act as `Both`: gpui does not say
+/// which Option is held). `None` for a key with ⌘ held (the app's and
+/// macOS's, never the program's), a modifier key on its own, or a key
+/// that is neither known nor types text.
 pub fn key_input_from(event: &KeyDownEvent, option_as_alt: OptionAsAlt) -> Option<KeyInput> {
     let ks = &event.keystroke;
+    if ks.modifiers.platform {
+        return None;
+    }
+    let option_as_alt = match option_as_alt {
+        OptionAsAlt::Left | OptionAsAlt::Right => OptionAsAlt::Both,
+        other => other,
+    };
     let mut mods = key_mods(&ks.modifiers);
-    let typed = ks.key_char.clone().unwrap_or_default();
+    let mut typed = ks.key_char.clone().unwrap_or_default();
+    if typed.is_empty() && mods.ctrl && ks.key.chars().count() == 1 {
+        // macOS gives no text with Control held; the encoder makes the
+        // control byte from the key's character (Ctrl+[ is ESC), as
+        // Ghostty passes the characters ignoring Control.
+        typed = ks.key.clone();
+    }
     let (key, text) = if ks.key == "space" {
         (Some(KeyCode::Char(' ')), typed)
     } else if let Some(code) = named_key(&ks.key) {
@@ -155,8 +179,12 @@ pub fn key_input_from(event: &KeyDownEvent, option_as_alt: OptionAsAlt) -> Optio
 /// What the view remembers between mouse events.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MouseState {
-    /// The cell of the last report; motion within it is not reported.
+    /// The cell of the last report, in screen coordinates; motion within
+    /// it is not reported.
     last_cell: Option<(u16, u16)>,
+    /// The program's mouse mode at the last event; a change forgets
+    /// `last_cell`.
+    mode: Option<(MouseTracking, MouseFormat)>,
     /// Left, middle, right: a press of it was reported and not released.
     held: [bool; 3],
 }
@@ -183,38 +211,64 @@ impl TerminalView {
     }
 
     /// A key press while the pane has focus. Stops propagation once the
-    /// key was sent.
-    pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    /// key was sent; a key with ⌘ held is left to propagate untouched.
+    pub(crate) fn key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.platform {
+            return;
+        }
         let Some(input) = key_input_from(event, self.option_as_alt) else {
             return;
         };
         let mut out = Vec::new();
         let wrote = self.pane.engine().encode_key(&input, &mut out);
         if wrote {
-            self.send_input(&out, cx);
+            if !self.send_input(&out, cx) {
+                window.play_system_bell();
+            }
             cx.stop_propagation();
         }
     }
 
-    /// Pastes `text`, bracketed when the program asked for it.
-    pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Pastes `text`, bracketed when the program asked for it. Returns
+    /// `false` when the pane refused it (see `Pane::write`).
+    pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         if text.is_empty() {
-            return;
+            return true;
         }
         let mut out = Vec::new();
         self.pane.engine().encode_paste(text, &mut out);
-        self.send_input(&out, cx);
+        self.send_input(&out, cx)
     }
 
-    /// Pastes the clipboard's text (⌘V).
-    pub(crate) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+    /// Pastes the clipboard's text (⌘V). A refused paste plays the system
+    /// bell (the pane also logs it once).
+    pub(crate) fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.paste(&text, cx);
+            if !self.paste(&text, cx) {
+                window.play_system_bell();
+            }
         }
     }
 
-    /// The report for a mouse event at window position `at`, and the cell
-    /// it falls in (clamped to the grid). `None` before the first frame.
+    /// Forgets the motion dedup cell when the program changed its mouse
+    /// mode since the last event.
+    fn follow_mouse_mode(&mut self) {
+        let mode = self.pane.engine().mouse_mode();
+        if self.mouse.mode != Some(mode) {
+            self.mouse.mode = Some(mode);
+            self.mouse.last_cell = None;
+        }
+    }
+
+    /// The report for a mouse event at window position `at`, and the
+    /// program's screen cell it falls in (clamped to the grid). `None`
+    /// before the first frame, and for a press or motion over a history row
+    /// of a scrolled back viewport (not the program's screen).
     fn mouse_input(
         &self,
         action: MouseAction,
@@ -230,7 +284,12 @@ impl TerminalView {
         }
         // In cells, from the grid's top left; outside the grid in a drag.
         let fx = f32::from(at.x - origin.x) / cw;
-        let fy = f32::from(at.y - origin.y) / ch;
+        let view_y = f32::from(at.y - origin.y) / ch;
+        // Screen row `r` of the program is drawn `drawn_offset` rows down.
+        let fy = view_y - self.drawn_offset as f32;
+        if action != MouseAction::Release && view_y >= 0.0 && fy < 0.0 {
+            return None;
+        }
         let (cols, rows) = self.grid;
         let clamp = |f: f32, n: u16| f.floor().clamp(0.0, f32::from(n.max(1) - 1)) as u16;
         // The engine maps pixels to cells with its whole-pixel cell size;
@@ -274,6 +333,7 @@ impl TerminalView {
         if event.modifiers.shift {
             return false;
         }
+        self.follow_mouse_mode();
         self.mouse.held[i] = true;
         let Some((input, cell)) = self.mouse_input(
             MouseAction::Press,
@@ -297,6 +357,7 @@ impl TerminalView {
         if !std::mem::take(&mut self.mouse.held[i]) {
             return false;
         }
+        self.follow_mouse_mode();
         let Some((input, cell)) = self.mouse_input(
             MouseAction::Release,
             Some(button),
@@ -320,8 +381,11 @@ impl TerminalView {
             .filter(|(i, _)| self.mouse.held[*i])
             .map(|(i, _)| HELD_BUTTONS[i]);
         if !inside && button.is_none() {
+            // Left the grid: coming back into the same cell is new motion.
+            self.mouse.last_cell = None;
             return false;
         }
+        self.follow_mouse_mode();
         let Some((input, cell)) = self.mouse_input(
             MouseAction::Motion,
             button,

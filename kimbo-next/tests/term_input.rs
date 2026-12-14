@@ -27,7 +27,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle,
 };
-use kimbo_next::engine::{EngineKind, KimboVtEngine, OptionAsAlt, TerminalEngine};
+use kimbo_next::engine::{EngineKind, KimboVtEngine, MouseFormat, OptionAsAlt, TerminalEngine};
 use kimbo_next::term_view::input::key_input_from;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -314,7 +314,15 @@ fn key_table() {
         ("alt-!->⁄", b"\x1b!"),
         ("alt-shift-1", b"\x1b!"),
         ("alt-.->≥", b"\x1b."),
-        ("cmd-c", b""),
+        // kimbo-vt follows Ghostty (and kitty): Ctrl+[, Ctrl+I and Ctrl+M
+        // are left to fixterms `CSI u` so they differ from ESC, Tab and
+        // Enter. xterm and the Tauri app (xterm.js) send ESC here.
+        ("ctrl-[", b"\x1b[91;5u"),
+        ("ctrl-]", b"\x1d"),
+        ("ctrl-\\", b"\x1c"),
+        ("ctrl-space", b"\x00"),
+        ("ctrl-/", b"\x1f"),
+        ("ctrl-2", b"\x00"),
     ];
     for (source, want) in table {
         assert_eq!(
@@ -329,8 +337,24 @@ fn key_table() {
         encoded("alt-b->∫", OptionAsAlt::None).as_deref(),
         Some("∫".as_bytes())
     );
+    // Option as Meta by side: gpui does not tell the sides apart, so
+    // `Left` and `Right` act as `Both` (Meta on either Option key).
+    for side in [OptionAsAlt::Left, OptionAsAlt::Right] {
+        assert_eq!(encoded("alt-b->∫", side).as_deref(), Some(&b"\x1bb"[..]));
+    }
     // A modifier on its own is no key press for the program.
     assert_eq!(encoded("shift", both), None);
+    // ⌘ keys are the app's and macOS's: never sent to the program.
+    for source in [
+        "cmd-c",
+        "cmd-up",
+        "cmd-backspace",
+        "cmd-left",
+        "cmd-1",
+        "cmd-shift-k",
+    ] {
+        assert_eq!(encoded(source, both), None, "{source}");
+    }
 }
 
 /// A letter and Control+C, typed into the window.
@@ -407,12 +431,7 @@ async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
     expect_received(&mut vcx, &view, b"a\rb");
 }
 
-/// A 256 KiB paste into a program that does not read for a second arrives
-/// whole: the tty's input queue fills, and the pane keeps the rest until
-/// the program reads it, instead of dropping it. Control+D typed after
-/// the paste arrives after it (wc's end of input), so the order holds.
-#[gpui::test]
-async fn paste_of_256_kib_into_a_slow_reader_arrives_whole(cx: &mut TestAppContext) {
+async fn paste_into_a_slow_reader(cx: &mut TestAppContext, lines: usize) {
     install(
         cx,
         "stty -echo; printf 'ready\\n'; sleep 1; wc -c | tr -d ' '",
@@ -421,17 +440,36 @@ async fn paste_of_256_kib_into_a_slow_reader_arrives_whole(cx: &mut TestAppConte
     wait_shown(&mut vcx, &view, "ready", OUTPUT_WAIT, |rows| {
         rows.first().map(String::as_str) == Some("ready")
     });
-    // 4096 lines of 64 bytes: no line is near the tty's line limit.
-    let line = format!("{}\n", "x".repeat(63));
-    let text = line.repeat(4096);
-    assert_eq!(text.len(), 256 * 1024);
+    // Lines of 64 bytes: no line is near the tty's line limit.
+    let text = format!("{}\n", "x".repeat(63)).repeat(lines);
+    let len = text.len();
     vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
     vcx.simulate_keystrokes("cmd-v");
     vcx.simulate_keystrokes("ctrl-d");
     let rows = wait_shown(&mut vcx, &view, "wc's count", PASTE_WAIT, |rows| {
         rows.iter().skip(1).any(|r| !r.is_empty())
     });
-    assert_eq!(rows[1], "262144", "every pasted byte arrived: {rows:#?}");
+    assert_eq!(
+        rows[1],
+        len.to_string(),
+        "every pasted byte arrived: {rows:#?}"
+    );
+}
+
+/// A 2 MiB paste (over the pane's 1 MiB pending input cap, which applies
+/// only behind input already waiting) into a slow reader arrives whole.
+#[gpui::test]
+async fn paste_of_2_mib_into_a_slow_reader_arrives_whole(cx: &mut TestAppContext) {
+    paste_into_a_slow_reader(cx, 32 * 1024).await;
+}
+
+/// A 256 KiB paste into a program that does not read for a second arrives
+/// whole: the tty's input queue fills, and the pane keeps the rest until
+/// the program reads it, instead of dropping it. Control+D typed after
+/// the paste arrives after it (wc's end of input), so the order holds.
+#[gpui::test]
+async fn paste_of_256_kib_into_a_slow_reader_arrives_whole(cx: &mut TestAppContext) {
+    paste_into_a_slow_reader(cx, 4096).await;
 }
 
 /// With any-motion tracking (1003, SGR 1006), motion is reported once per
@@ -513,7 +551,11 @@ async fn release_follows_the_reported_press_only(cx: &mut TestAppContext) {
         button: MouseButton::Left,
         click_count: 1,
     });
-    expect_nothing_more(&mut vcx, &view, b"");
+    // The control: a plain click right after is reported, press and
+    // release, and nothing else is.
+    vcx.simulate_click(at, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<0;2;2M\x1b[<0;2;2m");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[<0;2;2M\x1b[<0;2;2m");
 }
 
 /// With a mouse mode the wheel goes to the program as button 4 and 5
@@ -596,20 +638,97 @@ async fn typing_scrolls_to_the_bottom_and_mouse_reports_do_not(cx: &mut TestAppC
     });
     draw(&mut vcx);
     assert_eq!(offset(&mut vcx), 10);
-    let at = cell_center(&mut vcx, &view, 0, 0);
-    vcx.simulate_click(at, Modifiers::none());
+    // Row 0 shows a history row: a click there is not the program's.
+    let history_row = cell_center(&mut vcx, &view, 0, 0);
+    vcx.simulate_click(history_row, Modifiers::none());
+    // The last row shows screen row 15 (26 rows, 10 back): reported as
+    // row 16 (1-based), its real number on the program's screen.
+    let screen_row = cell_center(&mut vcx, &view, 0, ROWS - 1);
+    vcx.simulate_click(screen_row, Modifiers::none());
     draw(&mut vcx);
     assert_eq!(offset(&mut vcx), 10, "a mouse report keeps the viewport");
     vcx.simulate_keystrokes("a");
     assert_eq!(offset(&mut vcx), 0, "typing jumps to the bottom");
-    wait_shown(
-        &mut vcx,
-        &view,
-        "the click and the key",
-        OUTPUT_WAIT,
-        |rows| {
-            rows.last()
-                .is_some_and(|r| r.ends_with(&hex(b"\x1b[<0;1;1M\x1b[<0;1;1ma")))
-        },
+    let rows = wait_shown(&mut vcx, &view, "the key", OUTPUT_WAIT, |rows| {
+        rows.last().is_some_and(|r| r.ends_with("61"))
+    });
+    let tail = rows.last().unwrap();
+    assert!(
+        tail.ends_with(&hex(b"\x1b[<0;1;16M\x1b[<0;1;16ma")),
+        "only the screen row click, with its screen row: {tail}"
     );
+    assert!(
+        !tail.contains(&hex(b"\x1b[<0;1;1M")),
+        "the history row click was not sent: {tail}"
+    );
+}
+
+/// ⌘ keys never reach the program, also in kitty keyboard mode where an
+/// unbound ⌘C would otherwise be sent as `CSI 99;9u`.
+#[gpui::test]
+async fn cmd_keys_are_not_sent_to_the_program(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[>1u"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("cmd-c cmd-up cmd-backspace cmd-k");
+    // The control: a plain key after them is the only thing sent.
+    vcx.simulate_keystrokes("a");
+    expect_received(&mut vcx, &view, b"a");
+    expect_nothing_more(&mut vcx, &view, b"a");
+}
+
+/// The grid starts right under the title bar at the window's left edge:
+/// a click at an absolute window position (not taken from the view's own
+/// cell bounds) lands on the cell it should.
+#[gpui::test]
+async fn mouse_cells_are_measured_from_under_the_title_bar(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let cell = vcx.update(|_, cx| view.read(cx).cell_size());
+    let top = kimbo_next::chrome::TITLE_BAR_HEIGHT;
+    let at = point(
+        cell.width * 3.0 + gpui::px(1.0),
+        gpui::px(top) + cell.height * 2.0 + gpui::px(1.0),
+    );
+    vcx.simulate_click(at, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<0;4;3M\x1b[<0;4;3m");
+}
+
+/// The motion dedup cell is forgotten when the pointer leaves the grid and
+/// when the program changes its mouse mode: coming back to the same cell,
+/// or the same cell under the new mode, is reported again.
+#[gpui::test]
+async fn motion_dedup_resets_on_leaving_and_on_mode_change(cx: &mut TestAppContext) {
+    // After it reads a `t`, the program turns SGR reports off (X10 from
+    // then on, still any-motion tracking).
+    install(
+        cx,
+        "stty raw -echo; printf '\\033[?1003h\\033[?1006hready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; if [ \"$b\" = 74 ]; then printf '\\033[?1006l'; fi; done",
+    );
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let a = cell_center(&mut vcx, &view, 2, 3);
+    vcx.simulate_mouse_move(a, None, Modifiers::none());
+    // Out over the title bar and back into the same cell.
+    vcx.simulate_mouse_move(
+        point(gpui::px(300.0), gpui::px(5.0)),
+        None,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(a, None, Modifiers::none());
+    let sgr = b"\x1b[<35;3;4M\x1b[<35;3;4M".to_vec();
+    expect_received(&mut vcx, &view, &sgr);
+
+    vcx.simulate_keystrokes("t");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while vcx.update(|_, cx| view.read(cx).pane().engine().mouse_mode().1) != MouseFormat::X10 {
+        assert!(Instant::now() < deadline, "the program never left SGR mode");
+        std::thread::sleep(Duration::from_millis(20));
+        draw(&mut vcx);
+    }
+    // The same cell, new mode: reported, in X10.
+    vcx.simulate_mouse_move(a, None, Modifiers::none());
+    let mut want = sgr;
+    want.extend_from_slice(b"t\x1b[MC#$");
+    expect_received(&mut vcx, &view, &want);
 }

@@ -881,8 +881,12 @@ impl Render for TerminalView {
             .id("terminal")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| view.key_down(event, cx)))
-            .on_action(cx.listener(|view, _: &crate::Paste, _, cx| view.paste_clipboard(cx)))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                view.key_down(event, window, cx)
+            }))
+            .on_action(
+                cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
+            )
             .size_full()
             .flex()
             .flex_col()

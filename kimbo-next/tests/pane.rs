@@ -524,41 +524,52 @@ fn waker_may_set_a_new_waker() {
     );
 }
 
-/// Input a program is not reading waits in the pane, up to
-/// `MAX_PENDING_INPUT`; a write that does not fit is refused whole (none
-/// of it is sent, nothing already pending is lost), and once the program
-/// reads, everything accepted arrives in order. A second pane's pending
-/// input is its own.
+/// Input a program is not reading waits in the pane. A write of any size
+/// is taken when nothing is pending (a 1.5 MiB write arrives whole);
+/// behind a pending write, at most `MAX_PENDING_INPUT` more builds up, and
+/// a write that would go past is refused whole (none of it is sent,
+/// nothing already pending is lost). Once the program reads, everything
+/// accepted arrives in order. Each pane's pending input is its own.
 #[test]
 fn pending_input_is_capped_and_refused_writes_send_nothing() {
     let script = "stty -echo; printf 'ready\\n'; sleep 2; wc -c | tr -d ' '";
     let pane = spawn("pending", Some(&["sh", "-c", script]));
-    let other = spawn("pending-other", Some(&["sh", "-c", script]));
-    for p in [&pane, &other] {
+    let big = spawn("pending-big", Some(&["sh", "-c", script]));
+    for p in [&pane, &big] {
         wait_screen(p, Duration::from_secs(10), |rows| rows[0] == "ready");
     }
     let line = format!("{}\n", "y".repeat(63));
     let half = line.repeat(MAX_PENDING_INPUT / 2 / line.len());
-    assert!(pane.write(half.as_bytes()), "half the cap fits");
-    let pending = pane.pending_input();
-    assert!(pending > 0, "the program is not reading yet");
-    assert!(
-        !pane.write(half.repeat(2).as_bytes()),
-        "over the cap: refused"
-    );
-    assert_eq!(
-        pane.pending_input(),
-        pending,
-        "a refused write adds nothing"
-    );
-    assert_eq!(other.pending_input(), 0, "the other pane holds nothing");
-    // More than the cap at once is refused even with nothing pending.
-    assert!(!other.write(&vec![b'z'; MAX_PENDING_INPUT + 1]));
-    assert_eq!(other.pending_input(), 0, "nothing of it was queued");
-    assert!(pane.write(b"\x04"), "a small write still fits");
+    let full = line.repeat(MAX_PENDING_INPUT / line.len());
+
+    // Nothing pending: more than the cap at once is taken.
+    let large = line.repeat(MAX_PENDING_INPUT * 3 / 2 / line.len());
+    assert!(big.write(large.as_bytes()), "a large write, idle pane");
+    assert!(big.pending_input() > MAX_PENDING_INPUT, "it waits");
+    // Behind it, up to the cap more is taken, and no more.
+    assert!(big.write(half.as_bytes()), "half the cap fits behind it");
+    let pending = big.pending_input();
+    assert!(!big.write(full.as_bytes()), "past the cap behind it");
+    assert_eq!(big.pending_input(), pending, "a refused write adds nothing");
+    assert_eq!(pane.pending_input(), 0, "the other pane holds nothing");
+
+    // A small pending write: the cap holds behind it too.
+    assert!(pane.write(half.as_bytes()), "half the cap, idle pane");
+    assert!(pane.pending_input() > 0, "the program is not reading yet");
+    assert!(pane.write(half.as_bytes()), "half the cap behind it");
+    assert!(!pane.write(full.as_bytes()), "past the cap behind it");
+    assert!(pane.write(b"\x04"), "a key still fits");
     let rows = wait_screen(&pane, Duration::from_secs(20), |rows| {
         rows.get(1).is_some_and(|r| !r.is_empty())
     });
-    assert_eq!(rows[1], half.len().to_string(), "{rows:?}");
+    assert_eq!(rows[1], (half.len() * 2).to_string(), "{rows:?}");
     assert_eq!(pane.pending_input(), 0, "all of it was written");
+
+    // The large write and what was taken behind it arrive; Control+D after
+    // them ends wc.
+    assert!(big.write(b"\x04"), "a key behind the large write fits");
+    let rows = wait_screen(&big, Duration::from_secs(20), |rows| {
+        rows.get(1).is_some_and(|r| !r.is_empty())
+    });
+    assert_eq!(rows[1], (large.len() + half.len()).to_string(), "{rows:?}");
 }

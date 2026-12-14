@@ -9,7 +9,8 @@ use super::keys::{encode_key_with, encode_paste_with};
 use super::mouse::encode_mouse_with;
 use super::{
     ClipboardKind, CursorShape, EngineCaps, EngineColors, EngineCursor, EngineDamage, EngineEvent,
-    EngineResolvedColors, KeyInput, MouseInput, RenderRow, Rgb, TerminalEngine,
+    EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow, Rgb,
+    TerminalEngine,
 };
 
 /// The cell size in pixels until the app passes the real one with
@@ -190,6 +191,10 @@ impl TerminalEngine for KimboVtEngine {
             self.term.size(),
             out,
         )
+    }
+
+    fn mouse_mode(&self) -> (MouseTracking, MouseFormat) {
+        (self.term.mouse_tracking(), self.term.mouse_format())
     }
 
     fn alternate_scroll(&self) -> bool {

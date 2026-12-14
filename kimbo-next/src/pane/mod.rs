@@ -11,9 +11,10 @@
 //!
 //! Input (keys, pastes, mouse reports, the engine's replies) never blocks
 //! and is never dropped while it fits: what the tty's input queue does not
-//! take at once waits in the pane's pending input, at most
-//! [`MAX_PENDING_INPUT`] bytes, and the reader thread writes it as the PTY
-//! becomes writable (it polls for that while input waits), in order.
+//! take at once waits in the pane's pending input (any one write whole,
+//! then at most [`MAX_PENDING_INPUT`] bytes behind it), and the reader
+//! thread writes it as the PTY becomes writable (it polls for that while
+//! input waits), in order.
 
 mod pump;
 
@@ -43,9 +44,11 @@ pub const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Engine events kept for [`Pane::take_events`]; older ones are dropped
 /// once the app stops taking them.
 pub const MAX_QUEUED_EVENTS: usize = 1024;
-/// The most input the pane holds for a program that is not reading it (a
-/// paste into a busy program). A write that does not fit is refused whole,
-/// with one warning until the pending input drains.
+/// The most input that builds up behind a pending write, for a program
+/// that is not reading it. A write into a pane with nothing pending is
+/// always taken, whatever its size (a large paste); writes behind it are
+/// taken while they add up to at most this, and one that would go past is
+/// refused whole, with one warning until the pending input drains.
 pub const MAX_PENDING_INPUT: usize = 1024 * 1024;
 /// Pending input capacity kept once it has drained.
 const KEEP_PENDING_CAPACITY: usize = 64 * 1024;
@@ -111,6 +114,10 @@ type Waker = Box<dyn Fn() + Send>;
 #[derive(Default)]
 struct PendingInput {
     bytes: VecDeque<u8>,
+    /// Bytes at the front of `bytes` left from the write that found
+    /// nothing pending (taken whole, whatever its size). The cap counts
+    /// only what waits behind them.
+    head: usize,
     /// A write was refused since the input last drained (warned once).
     overflowed: bool,
 }
@@ -215,11 +222,12 @@ impl Pane {
 
     /// Send bytes to the program (keys, pastes, mouse reports). Never
     /// blocks: what the tty's input queue does not take now waits in the
-    /// pane and is written, in order, as the program reads. Returns `false`
-    /// when the bytes and the input already pending do not fit in
-    /// [`MAX_PENDING_INPUT`]: then none of them is sent (a paste is
-    /// refused whole, never cut; one over 1 MiB always), and the pane
-    /// warns once until its pending input drains.
+    /// pane and is written, in order, as the program reads. A write is
+    /// always taken when nothing is pending. Returns `false` when the
+    /// input waiting behind a pending write would go past
+    /// [`MAX_PENDING_INPUT`] with these bytes: then none of them is sent (a
+    /// paste is refused whole, never cut), and the pane warns once until
+    /// its pending input drains.
     pub fn write(&self, bytes: &[u8]) -> bool {
         match queue_input(&self.shared, &self.pty, bytes) {
             Queued::Refused => false,
@@ -319,23 +327,26 @@ fn queue_input(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8]) -> Queued
         return Queued::Written;
     }
     let mut pending = lock(&shared.input);
-    // Checked before anything is written, so a refused write sends no
-    // byte: a write larger than the cap (a paste over 1 MiB) is always
-    // refused, even into a program that reads quickly.
-    if pending.bytes.len() + bytes.len() > MAX_PENDING_INPUT {
+    // A write of any size is taken when nothing is pending (one paste
+    // is held whole, however large); the cap limits only what builds up
+    // behind input already waiting. Checked before anything is written,
+    // so a refused write sends no byte.
+    let behind = pending.bytes.len() - pending.head;
+    if !pending.bytes.is_empty() && behind + bytes.len() > MAX_PENDING_INPUT {
         if !pending.overflowed {
             pending.overflowed = true;
             log::warn!(
-                "pane: {} bytes of input refused: {} bytes already wait for the program, at most {} fit",
+                "pane: {} bytes of input refused: {} bytes already wait behind a write the program is not reading, at most {} may",
                 bytes.len(),
-                pending.bytes.len(),
+                behind,
                 MAX_PENDING_INPUT
             );
         }
         return Queued::Refused;
     }
     let mut rest = bytes;
-    if pending.bytes.is_empty() {
+    let head = pending.bytes.is_empty();
+    if head {
         match lock(pty).try_write(bytes) {
             Ok(n) => rest = &bytes[n.min(bytes.len())..],
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -348,6 +359,9 @@ fn queue_input(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8]) -> Queued
         if rest.is_empty() {
             return Queued::Written;
         }
+    }
+    if head {
+        pending.head = rest.len();
     }
     pending.bytes.extend(rest);
     Queued::Pending
@@ -366,11 +380,13 @@ fn flush_input(shared: &Shared, pty: &Mutex<PtySession>) {
             Ok(0) => break,
             Ok(n) => {
                 pending.bytes.drain(..n);
+                pending.head = pending.head.saturating_sub(n);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
             Err(e) => {
                 log::debug!("pane: pending input dropped: {e}");
                 pending.bytes.clear();
+                pending.head = 0;
             }
         }
     }

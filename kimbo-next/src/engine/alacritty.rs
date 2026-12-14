@@ -556,6 +556,11 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool {
+        let (tracking, format) = self.mouse_mode();
+        encode_mouse_with(ev, tracking, format, self.cell_px, self.size(), out)
+    }
+
+    fn mouse_mode(&self) -> (MouseTracking, MouseFormat) {
         self.core.borrow_mut().settle();
         let mode = *self.core.borrow().term.mode();
         // alacritty keeps the three tracking modes exclusive.
@@ -575,7 +580,7 @@ impl TerminalEngine for AlacrittyEngine {
         } else {
             MouseFormat::X10
         };
-        encode_mouse_with(ev, tracking, format, self.cell_px, self.size(), out)
+        (tracking, format)
     }
 
     fn alternate_scroll(&self) -> bool {

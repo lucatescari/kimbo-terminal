@@ -175,7 +175,9 @@ fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
         if !replies.is_empty() {
             // In order after any pending input; the next poll writes what
-            // the PTY does not take now.
+            // the PTY does not take now. If the input queue is full
+            // (MAX_PENDING_INPUT behind a paste the program is not
+            // reading) the reply is dropped, with the pane's one warning.
             let _ = queue_input(shared, pty, &replies);
         }
         if !events.is_empty() {
