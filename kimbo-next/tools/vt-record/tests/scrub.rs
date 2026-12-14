@@ -121,9 +121,16 @@ fn a_non_ascii_user_keeps_byte_length_and_width() {
 
 #[test]
 fn osc_payloads_are_scrubbed_but_not_their_numbers() {
-    let input = b"\x1b]7;file://jdoe-mbp.fritz.box/Users/jdoe/src\x07\
-\x1b]0;jdoe@jdoe-mbp: ~/src\x07\x1b]2;vim /Users/jdoe/notes.txt\x1b\\\
-\x1b]8;;https://example.com/a?key=AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW\x1b\\link\x1b]8;;\x1b\\";
+    // Fake token shapes are split with `concat!` so secret scanners do not
+    // take the test source for a leaked key; the bytes under test are the same.
+    let input = concat!(
+        "\x1b]7;file://jdoe-mbp.fritz.box/Users/jdoe/src\x07",
+        "\x1b]0;jdoe@jdoe-mbp: ~/src\x07\x1b]2;vim /Users/jdoe/notes.txt\x1b\\",
+        "\x1b]8;;https://example.com/a?key=",
+        "AIza",
+        "SyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW\x1b\\link\x1b]8;;\x1b\\"
+    )
+    .as_bytes();
     let out = scrub::scrub(input, &secrets());
     let s = String::from_utf8(out.bytes.clone()).unwrap();
     assert_eq!(out.bytes.len(), input.len());
@@ -176,7 +183,7 @@ fn matching_ignores_ascii_case() {
 
 #[test]
 fn tokens_and_project_ids_are_found_by_shape() {
-    let ghp = "ghp_0123456789abcdefABCDEF0123456789abcd";
+    let ghp = concat!("ghp", "_0123456789abcdefABCDEF0123456789abcd");
     let sk = "sk-ant-api03-AbCdEf0123456789GhIjKl0123456789MnOpQr";
     let hex = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
     let b64 = "Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MEFiQ2RFZkdoSWo";
@@ -397,9 +404,20 @@ fn public_path_parts_and_short_words_are_left() {
 
 #[test]
 fn more_token_shapes_are_found() {
-    let input = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE ASIAY34FZKBOKMUTVV7A\r\n\
-Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\r\n\
-stripe sk_live_51HabcdefGHIJKLmnop rk_test_51HabcdefGHIJKLmnop\r\n";
+    // Fake token shapes, split with `concat!` so secret scanners do not take
+    // the test source for leaked keys; the string under test is the same.
+    let input = concat!(
+        "AWS_ACCESS_KEY_ID=",
+        "AKIA",
+        "IOSFODNN7EXAMPLE ",
+        "ASIA",
+        "Y34FZKBOKMUTVV7A\r\n",
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.",
+        "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\r\n",
+        "stripe sk_",
+        "live_51HabcdefGHIJKLmnop rk_",
+        "test_51HabcdefGHIJKLmnop\r\n"
+    );
     let out = scrub::scrub(input.as_bytes(), &secrets());
     let text = lossy(&out.bytes);
     assert_eq!(text.len(), input.len());
