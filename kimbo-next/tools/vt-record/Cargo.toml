@@ -4,4 +4,29 @@ version = "0.0.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "Records PTY sessions for kimbo-vt replay tests (filled in Task 15)"
+description = "Records PTY sessions for kimbo-vt replay tests, and scrubs them before they are shared"
+
+[lib]
+name = "vt_record"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vt-record"
+path = "src/main.rs"
+
+[dependencies]
+# Display widths of replacement characters must match the engine's.
+kimbo-vt = { path = "../../crates/kimbo-vt" }
+# The PTY. Kimbo's own crates/kimbo-terminal does not fit: it always starts a
+# login shell, runs a command as `sh -c "<cmd>; exec <shell> -l"` so the
+# session never ends when the command does, and opens the PTY without a size.
+portable-pty = "0.9"
+# Raw mode and the window size of the terminal the recorder runs in, and the
+# host name, without unsafe code.
+rustix = { version = "1", features = ["termios", "system"] }
+# SIGWINCH, to record resizes.
+signal-hook = "0.4"
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"

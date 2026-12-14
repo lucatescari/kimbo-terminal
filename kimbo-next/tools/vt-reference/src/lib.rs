@@ -236,6 +236,36 @@ pub enum Step<'a> {
 /// `differences.toml` lookup for these cases yet: a difference here has
 /// to be fixed or the case given an entry format first.
 pub fn differential_steps(name: &str, cols: u16, rows: u16, scrollback: usize, steps: &[Step<'_>]) {
+    if let Err(d) = compare_steps(cols, rows, scrollback, steps) {
+        panic!(
+            "differential case {name:?} ({cols}x{rows}, scrollback {scrollback}) \
+             differs after step {} of {} ({}):\n{}",
+            d.step,
+            steps.len(),
+            describe_steps(&steps[..=d.step]),
+            d.diffs.join("\n")
+        );
+    }
+}
+
+/// Where a [`compare_steps`] run first differed.
+#[derive(Clone, Debug)]
+pub struct StepsDifference {
+    /// Index of the step after which the dumps differed.
+    pub step: usize,
+    /// The difference lines, as [`compare_dumps_at_limit`] gives them.
+    pub diffs: Vec<String>,
+}
+
+/// The comparison [`differential_steps`] makes, returning the first
+/// difference instead of panicking with every step's bytes (a recorded
+/// session runs to megabytes).
+pub fn compare_steps(
+    cols: u16,
+    rows: u16,
+    scrollback: usize,
+    steps: &[Step<'_>],
+) -> Result<(), StepsDifference> {
     let mut kimbo = Terminal::new(
         cols,
         rows,
@@ -259,16 +289,11 @@ pub fn differential_steps(name: &str, cols: u16, rows: u16, scrollback: usize, s
         let last = i + 1 == steps.len();
         if last || matches!(step, Step::Resize(..)) {
             if let Err(diffs) = compare_dumps_at_limit(&kimbo.dump(), &ghostty.dump(), scrollback) {
-                panic!(
-                    "differential case {name:?} ({cols}x{rows}, scrollback {scrollback}) \
-                     differs after step {i} of {} ({}):\n{}",
-                    steps.len(),
-                    describe_steps(&steps[..=i]),
-                    diffs.join("\n")
-                );
+                return Err(StepsDifference { step: i, diffs });
             }
         }
     }
+    Ok(())
 }
 
 fn describe_steps(steps: &[Step<'_>]) -> String {

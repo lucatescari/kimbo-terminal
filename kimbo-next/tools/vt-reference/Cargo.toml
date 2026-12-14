@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
+# The .kvtrec format, for the recorded-session replay test.
+vt-record = { path = "../vt-record" }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]
