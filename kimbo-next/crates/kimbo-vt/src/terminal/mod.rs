@@ -465,7 +465,7 @@ pub(crate) struct Core {
     /// time it is entered and then kept (its content survives leaving it)
     /// until a full reset.
     pub(crate) other: Option<Screen>,
-    alt_active: bool,
+    pub(crate) alt_active: bool,
     /// The first row id of the next alternate screen made.
     alt_next_id: RowId,
     pub(crate) modes: Modes,

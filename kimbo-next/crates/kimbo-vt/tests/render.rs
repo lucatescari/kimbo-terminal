@@ -312,10 +312,10 @@ fn link_table_does_not_grow_with_links_gone_from_history() {
     let small = t.memory_bytes();
     flood(&mut t, 200_000);
     let large = t.memory_bytes();
-    // Ten times the links read. The table drops dead links when it has
-    // doubled, so its size saws between the live links and twice that
-    // (or the minimum before a pass); a table that kept every link would
-    // be ten times larger.
+    // Ten times the links read. The table drops dead links once enough
+    // new ones came in, so its size saws between the live links and about
+    // twice that (or the minimum before a pass); a table that kept every
+    // link would be ten times larger.
     assert!(
         large < 2 * small,
         "memory grew from {small} to {large} bytes"

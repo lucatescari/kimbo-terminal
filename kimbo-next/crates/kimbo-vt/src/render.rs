@@ -14,17 +14,19 @@
 //!
 //! [`Terminal::read_row`] fills a [`RenderRow`] the caller keeps and
 //! reuses: the cell vector keeps its capacity, so reading a row without
-//! grapheme clusters allocates nothing once the vector has grown to the
-//! width of the screen. Reading compressed history decodes the page that
+//! grapheme clusters or links read for the first time allocates nothing
+//! once the vector has grown to the width of the screen. Reading compressed history decodes the page that
 //! holds the row and keeps the copy until the next
 //! [`Terminal::compress_cold`].
 //!
 //! # Link ids
 //!
 //! [`RenderCell::hyperlink`] is a number that names one OSC 8 link for the
-//! whole terminal: the same on every cell, row and page the link covers,
-//! on both screens and through compression, and different for two links
-//! that only share a URI (an OSC 8 without an `id=` starts a new link).
+//! whole terminal: the same on every cell, row and page the link covers
+//! and through compression, and different for two links that only share
+//! a URI (an OSC 8 without an `id=` starts a new link). The primary and
+//! the alternate screen number their implicit links separately, so a link
+//! on one screen never shares an id with a link on the other.
 //! The renderer can compare ids to underline a whole link on hover and
 //! resolves one with [`Terminal::hyperlink_by_id`] on a click.
 //!
@@ -44,12 +46,21 @@
 //! locking (`Mutex::get_mut`).
 //!
 //! A program can open a new link on every line (`ls --hyperlink`), so
-//! after output, once the table has grown to twice the size it had after
-//! the last such pass (and at least `MIN_PRUNE` entries), it drops the
-//! links no cell holds any more. That keeps it within the links of the
-//! grid and costs an amortized constant per link added. A dropped id
-//! stops resolving and is never given to another link (ids count up;
-//! after 2^32 links they wrap and skip the ids still in use).
+//! after output the table drops the links no cell holds any more. That
+//! pass walks the link tables of every page, decoding each compressed page
+//! that has links, so it waits until the table has taken in, since the
+//! last pass, at least as many new links as the pass will cost (links
+//! visited plus rows decoded, known from page metadata without decoding),
+//! and at least `MIN_PRUNE` and as many as it kept last time. So each pass
+//! is paid for by the links added before it: an amortized constant per
+//! link, however much compressed history there is. Between passes the
+//! table holds the links the last pass kept plus at most the larger of
+//! that number, `MIN_PRUNE` and the pass cost.
+//! The compressed format is one LZ4 block per page holding the cells and
+//! the tables together, so a page's links cannot be read without
+//! decompressing all of it. A dropped id stops resolving and is not given
+//! to another link until the `u32` counter wraps: after 2^32 links an id
+//! no longer in the table can be reused (ids still in it are skipped).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -163,7 +174,7 @@ impl Terminal {
                 _ => {
                     let id = table
                         .get_or_insert_with(|| self.core.lock_links())
-                        .intern(link);
+                        .intern(self.core.alt_active, link);
                     last = Some((link, id));
                     id
                 }
@@ -200,19 +211,22 @@ impl Terminal {
     }
 }
 
-/// The table may drop unused links once it holds this many.
+/// A pruning pass waits for at least this many new links.
 pub(crate) const MIN_PRUNE: usize = 1024;
 
 /// The terminal-wide link table (see the [module docs](self)).
 pub(crate) struct LinkTable {
-    ids: HashMap<Arc<PageLink>, u32>,
+    /// Each link's id, per screen: `[primary, alternate]`.
+    ids: [HashMap<Arc<PageLink>, u32>; 2],
     links: HashMap<u32, Arc<PageLink>>,
     /// The id the next new link gets.
     next: u32,
-    /// Drop unused links when the table reaches this many.
+    /// Links kept by the last pruning pass.
+    kept: usize,
+    /// Look at pruning when the table holds this many links.
     prune_at: usize,
-    /// Largest bucket counts the two maps have had.
-    buckets: (usize, usize),
+    /// Largest bucket counts the maps have had.
+    buckets: [usize; 3],
     /// Heap bytes of the links (the `Arc` allocations and their strings).
     heap: usize,
 }
@@ -220,11 +234,12 @@ pub(crate) struct LinkTable {
 impl Default for LinkTable {
     fn default() -> Self {
         LinkTable {
-            ids: HashMap::new(),
+            ids: Default::default(),
             links: HashMap::new(),
             next: 0,
+            kept: 0,
             prune_at: MIN_PRUNE,
-            buckets: (0, 0),
+            buckets: [0; 3],
             heap: 0,
         }
     }
@@ -241,9 +256,11 @@ impl LinkTable {
         self.links.len()
     }
 
-    /// The id of `link`, added if it is new.
-    pub(crate) fn intern(&mut self, link: &PageLink) -> u32 {
-        if let Some(&id) = self.ids.get(link) {
+    /// The id of `link` on the primary (`alt` false) or the alternate
+    /// screen, added if it is new.
+    pub(crate) fn intern(&mut self, alt: bool, link: &PageLink) -> u32 {
+        let ids = &mut self.ids[usize::from(alt)];
+        if let Some(&id) = ids.get(link) {
             return id;
         }
         let mut id = self.next;
@@ -253,21 +270,23 @@ impl LinkTable {
         self.next = id.wrapping_add(1);
         let link = Arc::new(link.clone());
         self.heap += link_heap_bytes(&link);
-        self.ids.insert(Arc::clone(&link), id);
+        ids.insert(Arc::clone(&link), id);
+        let screen_buckets = map_buckets(ids.capacity());
         self.links.insert(id, link);
-        self.buckets.0 = self.buckets.0.max(map_buckets(self.ids.capacity()));
-        self.buckets.1 = self.buckets.1.max(map_buckets(self.links.capacity()));
+        let b = &mut self.buckets;
+        b[usize::from(alt)] = b[usize::from(alt)].max(screen_buckets);
+        b[2] = b[2].max(map_buckets(self.links.capacity()));
         id
     }
 
-    /// Whether the table has grown enough to look for unused links.
-    pub(crate) fn wants_prune(&self) -> bool {
-        self.links.len() >= self.prune_at
+    /// The table size at which a pass costing `cost` is paid for by the
+    /// links added since the last pass (see the [module docs](self)).
+    fn due_at(&self, cost: usize) -> usize {
+        self.kept + MIN_PRUNE.max(self.kept).max(cost)
     }
 
-    /// Keeps only the links whose ids are in `live`; the next pass comes
-    /// when the table has doubled from here.
-    pub(crate) fn retain(&mut self, live: &HashSet<u32>) {
+    /// Keeps only the links whose ids are in `live`.
+    fn retain(&mut self, live: &HashSet<u32>) {
         let mut heap = self.heap;
         self.links.retain(|id, link| {
             let keep = live.contains(id);
@@ -277,16 +296,19 @@ impl LinkTable {
             keep
         });
         self.heap = heap;
-        self.ids.retain(|_, id| live.contains(id));
-        self.prune_at = (2 * self.links.len()).max(MIN_PRUNE);
+        for ids in &mut self.ids {
+            ids.retain(|_, id| live.contains(id));
+        }
+        self.kept = self.links.len();
+        self.prune_at = self.due_at(0);
         // The maps keep their capacity: the table refills to `prune_at`
         // before the next pass, so shrinking would only reallocate.
     }
 
     /// Bytes allocated by the table.
     pub(crate) fn memory_bytes(&self) -> usize {
-        map_bytes::<Arc<PageLink>, u32>(self.buckets.0)
-            + map_bytes::<u32, Arc<PageLink>>(self.buckets.1)
+        map_bytes::<Arc<PageLink>, u32>(self.buckets[0] + self.buckets[1])
+            + map_bytes::<u32, Arc<PageLink>>(self.buckets[2])
             + self.heap
     }
 }
@@ -311,20 +333,28 @@ impl Core {
         self.links.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Drops the links no cell of either screen holds any more, when the
-    /// table has grown enough since the last pass. Called after output.
+    /// Drops the links no cell of either screen holds any more, once the
+    /// links added since the last pass pay for this one (see the
+    /// [module docs](self)). Called after output.
     pub(crate) fn prune_links(&mut self) {
         let table = self.links.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if !table.wants_prune() {
+        if table.links.len() < table.prune_at {
+            return;
+        }
+        // Each screen with whether it is the alternate one.
+        let other = self.other.as_ref().map(|s| (!self.alt_active, s));
+        let screens = || std::iter::once((self.alt_active, &self.screen)).chain(other);
+        let cost = screens().map(|(_, s)| s.pages.link_scan_cost()).sum();
+        let due = table.due_at(cost);
+        if table.links.len() < due {
+            table.prune_at = due;
             return;
         }
         let mut live = HashSet::new();
-        for screen in [Some(&self.screen), self.other.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        for (alt, screen) in screens() {
+            let ids = &table.ids[usize::from(alt)];
             screen.pages.for_each_hyperlink(|link| {
-                if let Some(&id) = table.ids.get(link) {
+                if let Some(&id) = ids.get(link) {
                     live.insert(id);
                 }
             });
@@ -393,7 +423,20 @@ mod tests {
             t.feed(format!("\x1b]8;;http://gone/{i}\x07g\x1b]8;;\x07\r\n").as_bytes());
             draw(&t);
         }
-        assert!(links(&t) < 2 * MIN_PRUNE, "{} links kept", links(&t));
+        // The table holds the links still in the grid plus at most the
+        // links a pass waits for: here the four on the alternate screen and
+        // the kept one, and fewer than `MIN_PRUNE` added since.
+        let mut live = HashSet::from([keep]);
+        for y in 0..4 {
+            assert!(t.read_row(y, &mut row));
+            live.extend(row.cells.iter().filter_map(|c| c.hyperlink));
+        }
+        let live = live.len();
+        assert!(
+            links(&t) <= live + MIN_PRUNE.max(live),
+            "{} links kept, {live} live",
+            links(&t)
+        );
         assert_eq!(t.hyperlink_by_id(keep).unwrap().uri, "http://keep");
         // The first flood link got id 1 and was dropped; ids of links read
         // later never reuse it.
@@ -405,5 +448,79 @@ mod tests {
         }
         assert_eq!(t.hyperlink_by_id(1), None);
         assert_eq!(t.hyperlink_by_id(keep).unwrap().uri, "http://keep");
+    }
+
+    // Each screen numbers its implicit links with its own counter, so the
+    // same URI opened without an `id=` on each screen can be the same
+    // stored value on both: two links, which must not share an id. Here
+    // the alternate screen takes the primary's counter on 1049 entry, and
+    // the primary keeps its own when 1049 restores the cursor (the saved
+    // cursor has no counter), so both screens' next link gets number 1.
+    #[test]
+    fn equal_links_on_the_two_screens_get_their_own_ids() {
+        let mut t = Terminal::new(20, 4, Config::default());
+        let mut row = RenderRow::default();
+        let open = b"\x1b[H\x1b]8;;http://x\x07z\x1b]8;;\x07";
+        t.feed(open);
+        t.feed(b"\x1b[?1049h");
+        t.feed(open);
+        let on_alternate = t.active_hyperlink(0, 0).cloned();
+        assert!(t.read_row(0, &mut row));
+        let alternate = row.cells[0].hyperlink.unwrap();
+        t.feed(b"\x1b[?1049l");
+        t.feed(open);
+        assert_eq!(
+            t.active_hyperlink(0, 0).cloned(),
+            on_alternate,
+            "same stored link"
+        );
+        assert!(t.read_row(0, &mut row));
+        let primary = row.cells[0].hyperlink.unwrap();
+        assert_ne!(primary, alternate);
+        // Back to the alternate screen without clearing it (mode 47).
+        t.feed(b"\x1b[?47h");
+        assert!(t.read_row(0, &mut row));
+        assert_eq!(
+            row.cells[0].hyperlink,
+            Some(alternate),
+            "the alternate keeps its id"
+        );
+    }
+
+    // A compressed history full of links, the renderer reading only the
+    // screen while new links stream in: pruning passes must not decode the
+    // history over and over. Each pass waits for as many new links as it
+    // costs, so rows decoded stay within a small constant per new link.
+    #[test]
+    fn pruning_does_not_redecode_compressed_history() {
+        let mut t = Terminal::new(
+            40,
+            24,
+            Config {
+                scrollback_lines: 10_000,
+                ..Config::default()
+            },
+        );
+        let line = |i: usize| format!("\x1b]8;;file:///tmp/f{i}\x07f{i}\x1b]8;;\x07\r\n");
+        let history: String = (0..10_500).map(line).collect();
+        t.feed(history.as_bytes());
+        assert!(t.compress_cold() > 0);
+        crate::storage::compress::DECODED_ROWS.with(|n| n.set(0));
+        let first = t.core.lock_links().next;
+        let mut row = RenderRow::default();
+        for i in 10_500..15_500 {
+            t.feed(line(i).as_bytes());
+            for y in 0..24 {
+                assert!(t.read_row(y, &mut row));
+            }
+        }
+        let added = (t.core.lock_links().next - first) as usize;
+        let decoded = crate::storage::compress::DECODED_ROWS.with(|n| n.get());
+        println!("{decoded} rows decoded for {added} new links");
+        assert!(added >= 5_000, "{added} links added");
+        assert!(
+            decoded <= 2 * added,
+            "{decoded} rows decoded for {added} new links"
+        );
     }
 }

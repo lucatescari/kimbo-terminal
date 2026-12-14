@@ -448,6 +448,12 @@ impl PageList {
         }
     }
 
+    /// What [`Self::for_each_hyperlink`] costs, in links visited plus rows
+    /// decoded. Reads only metadata.
+    pub(crate) fn link_scan_cost(&self) -> usize {
+        self.pages.iter().map(PageSlot::link_scan_cost).sum()
+    }
+
     pub(super) fn push_row(&mut self) {
         let id = self.fresh_id();
         self.append_row(id);
