@@ -20,12 +20,11 @@
 //! Text is searched with the escape sequences taken out, so a word that a
 //! shell's syntax highlighting split into several colours is still found.
 //! Literals that name a person, a machine or an account
-//! ([`Category::sensitive`]) are also replaced piece by piece: every piece
-//! of four or more letters or digits of one of their words, wherever it
-//! appears, so a name cut off by a column, typed key by key or wrapped is
-//! replaced too. [`screen_check`] then plays the result on kimbo-vt and
-//! fails on any such piece visible on screen. Matching ignores ASCII case
-//! only.
+//! ([`Category::sensitive`]) are also replaced piece by piece: every
+//! four-character piece of one (see `piece_map`), wherever it appears, also
+//! with backspaces applied (overstrike, typos). [`screen_check`] then plays
+//! the result on kimbo-vt and fails on any whole sensitive literal or piece
+//! of one visible at the end of a frame. Matching ignores ASCII case only.
 
 use crate::format::{Frame, Recording};
 use regex::bytes::Regex;
@@ -68,16 +67,15 @@ impl Category {
         }
     }
 
-    /// The ASCII letters a replacement is spelled with: the label, then `x`.
     /// The ASCII letters a replacement is spelled with. Always `x`: a
     /// readable label could itself spell a piece of a literal.
     fn fill(self) -> &'static [u8] {
         b"x"
     }
 
-    /// Literals of this kind name a person, a machine or an account: any
-    /// piece of four or more letters or digits of one of their words is
-    /// replaced wherever it appears, and the screen check looks for them.
+    /// Literals of this kind name a person, a machine or an account: the
+    /// literal and every four-character piece of it (see `piece_map`) are
+    /// replaced wherever they appear, and the screen check looks for them.
     pub fn sensitive(self) -> bool {
         matches!(
             self,
@@ -93,8 +91,8 @@ impl Category {
 }
 
 /// Words of literals that are not personal: public folder names, generic
-/// host name words, mail providers, top-level domains.
-const PUBLIC_WORDS: [&str; 24] = [
+/// host name words, mail providers.
+const PUBLIC_WORDS: [&str; 23] = [
     "users",
     "home",
     "root",
@@ -117,32 +115,174 @@ const PUBLIC_WORDS: [&str; 24] = [
     "proton",
     "protonmail",
     "mail",
-    "local",
     "box",
 ];
 
 /// The pieces looked for: every four-character window (ASCII-lowercased
-/// bytes) of every word of four or more letters or digits of a sensitive
-/// literal, with the index of its literal.
+/// bytes) of every sensitive literal, taken across punctuation, with the
+/// index of its literal. A window made only of public words
+/// ([`PUBLIC_WORDS`], where they stand as whole words of the literal)
+/// and punctuation is left out (`/Use` of `/Users/jdoe`), except for a
+/// user or host literal that is nothing but such words (a user called
+/// `mini`): there every window counts.
 fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
     let mut map = HashMap::new();
     for (i, (category, lit)) in secrets.literals.iter().enumerate() {
         if !category.sensitive() {
             continue;
         }
-        for word in lit.split(|c: char| !c.is_alphanumeric()) {
-            let chars: Vec<char> = word.chars().collect();
-            if chars.len() < 4 || PUBLIC_WORDS.contains(&word.to_ascii_lowercase().as_str()) {
+        let chars: Vec<char> = lit.to_ascii_lowercase().chars().collect();
+        if chars.len() < 4 {
+            continue;
+        }
+        // Which characters are punctuation or part of a public word.
+        let mut public = vec![false; chars.len()];
+        let mut k = 0;
+        while k < chars.len() {
+            if !chars[k].is_alphanumeric() {
+                public[k] = true;
+                k += 1;
                 continue;
             }
-            for w in chars.windows(4) {
-                let piece: String = w.iter().collect();
-                map.entry(piece.to_ascii_lowercase().into_bytes())
-                    .or_insert(i);
+            let end = (k..chars.len())
+                .find(|&j| !chars[j].is_alphanumeric())
+                .unwrap_or(chars.len());
+            let word: String = chars[k..end].iter().collect();
+            if PUBLIC_WORDS.contains(&word.as_str()) {
+                public[k..end].iter_mut().for_each(|p| *p = true);
             }
+            k = end;
+        }
+        let all_public = public.iter().all(|&p| p);
+        let keep_all = all_public && matches!(category, Category::User | Category::Host);
+        for (w, flags) in chars.windows(4).zip(public.windows(4)) {
+            if !keep_all && flags.iter().all(|&p| p) {
+                continue;
+            }
+            let piece: String = w.iter().collect();
+            map.entry(piece.into_bytes()).or_insert(i);
         }
     }
     map
+}
+
+/// [`piece_runs`] plus every whole sensitive literal (of any length) in
+/// `lower`, merged into one list of byte ranges with their literal.
+fn sensitive_runs(
+    lower: &[u8],
+    pieces: &HashMap<Vec<u8>, usize>,
+    secrets: &Secrets,
+) -> Vec<(usize, usize, usize)> {
+    let mut runs = piece_runs(lower, pieces);
+    for (i, (category, lit)) in secrets.literals.iter().enumerate() {
+        if category.sensitive() {
+            let needle = lit.to_ascii_lowercase().into_bytes();
+            for at in find_all(lower, &needle) {
+                runs.push((at, at + needle.len(), i));
+            }
+        }
+    }
+    runs
+}
+
+/// The view as a line editor shows it once backspaces are applied: a
+/// backspace moves back one cell and the next character overwrites it
+/// (man's `X\bX` bold and `_\bX` underline, a typo erased with
+/// `\b \b`), CR returns to the start of the line, LF starts a new line.
+/// Returns the visible text and, for each of its bytes, the cell it shows;
+/// `cells` holds the view byte ranges of every character written to a
+/// cell. `None` when the view has no backspace.
+#[allow(clippy::type_complexity)]
+fn overstruck(bytes: &[u8]) -> Option<(Vec<u8>, Vec<usize>, Vec<Vec<(usize, usize)>>)> {
+    if !bytes.contains(&0x08) {
+        return None;
+    }
+    let mut cells: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut visible = Vec::new();
+    let mut cell_of = Vec::new();
+    let mut line: Vec<usize> = Vec::new(); // cell indices of the current line
+    let mut cursor: usize = 0;
+    let flush = |line: &mut Vec<usize>,
+                 cells: &Vec<Vec<(usize, usize)>>,
+                 visible: &mut Vec<u8>,
+                 cell_of: &mut Vec<usize>| {
+        for &c in line.iter() {
+            let (s, e) = *cells[c].last().expect("a written cell");
+            visible.extend_from_slice(&bytes[s..e]);
+            cell_of.extend(std::iter::repeat_n(c, e - s));
+        }
+        visible.push(b'\n');
+        cell_of.push(usize::MAX);
+        line.clear();
+    };
+    let mut k = 0;
+    while k < bytes.len() {
+        let b = bytes[k];
+        match b {
+            0x08 => {
+                cursor = cursor.saturating_sub(1);
+                k += 1;
+            }
+            b'\r' => {
+                cursor = 0;
+                k += 1;
+            }
+            b'\n' => {
+                flush(&mut line, &cells, &mut visible, &mut cell_of);
+                cursor = 0;
+                k += 1;
+            }
+            0..=0x1f | 0x7f => k += 1,
+            _ => {
+                let len = utf8_len(b).min(bytes.len() - k);
+                let len = if std::str::from_utf8(&bytes[k..k + len]).is_ok() {
+                    len
+                } else {
+                    1
+                };
+                if cursor < line.len() {
+                    cells[line[cursor]].push((k, k + len));
+                } else {
+                    cells.push(vec![(k, k + len)]);
+                    line.push(cells.len() - 1);
+                }
+                cursor += 1;
+                k += len;
+            }
+        }
+    }
+    flush(&mut line, &cells, &mut visible, &mut cell_of);
+    Some((visible, cell_of, cells))
+}
+
+/// Sensitive literals and pieces in the overstruck view: for each, the view
+/// byte indices of every character ever written to the cells it covers.
+fn overstruck_hits(
+    bytes: &[u8],
+    pieces: &HashMap<Vec<u8>, usize>,
+    secrets: &Secrets,
+) -> Vec<(Vec<usize>, usize)> {
+    let Some((visible, cell_of, cells)) = overstruck(bytes) else {
+        return Vec::new();
+    };
+    let lower = visible.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for (s, e, li) in sensitive_runs(&lower, pieces, secrets) {
+        let mut ids: Vec<usize> = cell_of[s..e]
+            .iter()
+            .copied()
+            .filter(|&c| c != usize::MAX)
+            .collect();
+        ids.dedup();
+        let mut idx: Vec<usize> = ids
+            .iter()
+            .flat_map(|&c| cells[c].iter().flat_map(|&(a, b)| a..b))
+            .collect();
+        idx.sort_unstable();
+        idx.dedup();
+        out.push((idx, li));
+    }
+    out
 }
 
 /// The byte ranges of `lower` (ASCII-lowercased, any text) covered by a
@@ -427,6 +567,9 @@ pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
         for (_, _, li) in piece_runs(&lower, &pieces) {
             found[li] = true;
         }
+        for (_, li) in overstruck_hits(&vb, &pieces, secrets) {
+            found[li] = true;
+        }
         if matches!(view.kind, ViewKind::Cwd | ViewKind::Link) {
             for (_, _, li) in piece_runs(&percent_decode(&lower).0, &pieces) {
                 found[li] = true;
@@ -450,26 +593,36 @@ pub struct ScreenHit {
     pub piece: String,
 }
 
-/// The screen check: replay `rec` through kimbo-vt and, after every frame,
-/// look at what a person would see: every row of the active area, every
-/// row that entered the scrollback since the last frame (every row after a
-/// resize), each soft-wrapped row joined with the next, the window title
-/// and the working directory (percent-decoded). Any four-character piece
-/// of a word of a sensitive literal found there is a hit. At most 100 hits
-/// are returned.
+/// The screen check: replay `rec` through kimbo-vt and, at the end of
+/// every output frame and after every resize, look for every whole
+/// sensitive literal and every piece of one (`piece_map`) in what a
+/// person can see: the active area and the scrollback (soft-wrapped rows
+/// joined with their neighbours), the window title and the working
+/// directory (percent-decoded).
+///
+/// Rows are rescanned when they can have changed: after a frame, every
+/// row from the oldest row that was in the active area at the end of the
+/// previous frame down (edits happen only in the active area, so a row
+/// edited and then scrolled off within one frame is rescanned too), plus
+/// the row above it, so a soft wrap across the scrollback edge is joined
+/// again. A resize, the first frame and a switch between the primary and
+/// the alternate screen rescan every row. What a frame draws and erases
+/// again before it ends is never seen. At most 100 hits are returned.
 pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
+    use kimbo_vt::Mode;
     const MAX_HITS: usize = 100;
     let pieces = piece_map(secrets);
     let mut hits: Vec<ScreenHit> = Vec::new();
-    if pieces.is_empty() {
+    if !secrets.literals.iter().any(|(c, _)| c.sensitive()) {
         return hits;
     }
     let mut term = kimbo_vt::Terminal::new(rec.cols, rec.rows, kimbo_vt::Config::default());
     let mut rows = rec.rows as usize;
-    let mut seen_max = None;
+    let mut oldest_active = None;
+    let mut was_alt = false;
     let check = |frame: usize, text: &[u8], hits: &mut Vec<ScreenHit>| {
         let lower = text.to_ascii_lowercase();
-        for (s, e, li) in piece_runs(&lower, &pieces) {
+        for (s, e, li) in sensitive_runs(&lower, &pieces, secrets) {
             if hits.len() < MAX_HITS {
                 hits.push(ScreenHit {
                     frame,
@@ -480,51 +633,45 @@ pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
         }
     };
     for (frame, f) in rec.frames.iter().enumerate() {
-        let full = match f {
-            Frame::Output(b) => {
-                term.feed(b);
-                false
-            }
+        let mut full = oldest_active.is_none();
+        match f {
+            Frame::Output(b) => term.feed(b),
             Frame::Resize(c, r) => {
                 term.resize(*c, *r);
                 rows = *r as usize;
-                true
-            }
-        };
-        let total = total_rows(&term);
-        let mut ys: Vec<usize> = (total.saturating_sub(rows)..total).collect();
-        if full {
-            ys = (0..total).collect();
-        } else {
-            // Rows that scrolled into the scrollback since the last frame.
-            let mut y = total.saturating_sub(rows);
-            while y > 0 {
-                let id = term.row_id_at(y - 1);
-                if seen_max.is_some() && id <= seen_max {
-                    break;
-                }
-                y -= 1;
-                ys.push(y);
+                full = true;
             }
         }
-        for &y in &ys {
+        let m = term.modes();
+        let alt = m.get(Mode::AltScreen)
+            || m.get(Mode::AltScreenLegacy)
+            || m.get(Mode::AltScreenSaveCursorClearEnter);
+        if alt != was_alt {
+            full = true;
+            was_alt = alt;
+        }
+        let total = total_rows(&term);
+        let first = if full {
+            0
+        } else {
+            let mut y = total;
+            while y > 0 && term.row_id_at(y - 1) >= oldest_active {
+                y -= 1;
+            }
+            // And the row above, for a wrap across the edge.
+            y.saturating_sub(1)
+        };
+        for y in first..total {
             let Some(id) = term.row_id_at(y) else {
                 continue;
             };
-            if seen_max.is_none() || Some(id) > seen_max {
-                seen_max = Some(id);
+            if let Some(line) = term.line_text(id, 1) {
+                check(frame, line.text.as_bytes(), &mut hits);
             }
-            let Some(row) = term.row_text(id) else {
-                continue;
-            };
-            let mut text = row.text.into_bytes();
-            if row.soft_wrapped {
-                if let Some(next) = term.row_id_at(y + 1).and_then(|n| term.row_text(n)) {
-                    text.extend_from_slice(next.text.as_bytes());
-                }
-            }
-            check(frame, &text, &mut hits);
         }
+        oldest_active = (total.saturating_sub(rows)..total)
+            .filter_map(|y| term.row_id_at(y))
+            .min();
         check(frame, term.title().as_bytes(), &mut hits);
         if let Some(cwd) = term.cwd() {
             let (dec, _) = percent_decode(cwd.as_bytes());
@@ -1101,6 +1248,9 @@ impl Pass<'_> {
                 let (from, to) = (groups[s].0, groups[e - 1].1);
                 self.replace(from, to, secrets.literals[li].0);
             }
+        }
+        for (indices, li) in overstruck_hits(&self.bytes, &pieces, secrets) {
+            self.replace_indices(&indices, secrets.literals[li].0);
         }
         for m in captures(&p.email, &self.bytes, 0) {
             // The ssh user of a git host is not anybody's address.

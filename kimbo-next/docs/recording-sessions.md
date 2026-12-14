@@ -146,39 +146,48 @@ The scrubber finds on its own, from your environment at scrub time:
 - window titles, link addresses and clipboard contents that a program sends
   to the terminal. A clipboard payload is always replaced in full.
 
-### What is guaranteed
+### What is checked
 
-The literals that name you, your machine or an account (your user name,
-home folder, full name, host names, git name and email, accounts found in
-git URLs, and every `--extra` value) are split into words of letters and
-digits. Every piece of four or more characters of such a word is replaced
-wherever it appears, also when it is cut off by a column, partly typed,
-redrawn key by key, wrapped onto the next row or split by escape
-sequences.
+The sensitive literals are the ones that name you, your machine or an
+account: your user name, home folder, full name, host names, git name and
+email, accounts found in git URLs, and every `--extra` value.
 
-Then the scrubber plays the scrubbed recording on kimbo-vt and looks at the
-screen after every frame: the visible rows, the rows that scrolled into
-history, wrapped rows joined, the window title and the working directory.
-If any piece of four characters of such a word is visible at any point,
-the scrub fails and writes nothing.
+The scrubber replaces each of them wherever it appears whole, and every
+piece of four characters of one (taken across punctuation, so `n.li` of
+`jan.li` counts), also when the piece is cut off by a column, typed key by
+key, corrected with backspace, printed in bold by overstriking, wrapped
+onto the next row or split by escape sequences. Pieces made only of public
+words and punctuation (`/Use` of `/Users/...`, `Book` of `MacBook`) are
+left alone, unless the user or host name is itself such a word (a user
+called `mini`).
 
-So the guarantee is: no piece of four or more letters or digits of a word
-of a detected or `--extra` literal is visible on screen at any point of the
-recording.
+Then the scrubber plays the scrubbed recording on kimbo-vt and checks the
+screen. What is checked, exactly: at the end of every recorded output chunk
+(and after every resize), no whole sensitive literal and no 4-character
+piece of one is visible in the active area or the scrollback (soft-wrapped
+rows joined), in the window title or in the working directory. If one is,
+the scrub fails, says after which chunk, and writes nothing.
 
-What is not guaranteed:
+That can happen on a real session: when a program prints most of a name
+and later places its last letter with a cursor move, no rule on the bytes
+can tie the two together. The scrub then fails, which is the intended
+outcome; tell the controller, and do not send the recording.
 
-- pieces of three characters or fewer (a name of three letters is only
-  replaced where it appears whole);
-- the words `Users`, `home` and similar folder names, generic host name
-  words (`MacBook`, `local`) and mail providers (`gmail`), which are not
-  personal and stay;
+What is not covered:
+
+- content a program draws and erases again within one output chunk (the
+  recorder merges the output it reads at once into one chunk);
+- the OSC 1 icon name and OSC 8 link targets, which are scrubbed in the
+  bytes but not checked on screen;
+- fragments of three characters or fewer of a literal (a name of three
+  letters is only looked for whole);
 - anything the tool cannot know: names you did not pass with `--extra`,
   other people's names, file contents.
 
 Replacement errs on the side of replacing too much: an ordinary word that
-shares four letters with your name (for example `does` for a host named
-`Jdoes-MacBook`) is replaced too. Replaced letters and digits become `x`.
+shares four characters with a sensitive literal (for example `does` for a
+host named `Jdoes-MacBook`) is replaced too. Replaced letters and digits
+become `x`.
 
 Matching ignores upper and lower case for the letters A to Z only. For
 other letters (`ö`, `É`), name every spelling you use with `--extra`.
@@ -188,8 +197,8 @@ recording still lines up column for column. Long hashes (git commit ids,
 for example) are replaced too; that is expected.
 
 At the end the scrubber checks its own output twice: the bytes for every
-literal it looked for (whole, wrapped, encoded, and in pieces), and the
-screen as described above. If either finds something, it prints
+literal it looked for (whole, wrapped, encoded, overstruck and in pieces),
+and the screen as described above. If either finds something, it prints
 `self-check FAILED` with the frame and the masked piece, writes nothing and
 exits with an error. Send that output as it is; do not try to work around
 it.

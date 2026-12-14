@@ -526,11 +526,13 @@ db https://acme-rtdb-11.firebaseio.com, app https://acme-gae-5.appspot.com\r\n";
 
 use scrub::screen_check;
 
+/// One output chunk, no resize (a resize makes the screen check rescan
+/// everything, which would hide a miss in its incremental scan).
 fn rec(bytes: &[u8]) -> Recording {
     Recording {
         cols: 80,
         rows: 24,
-        frames: vec![Frame::Output(bytes.to_vec()), Frame::Resize(70, 24)],
+        frames: vec![Frame::Output(bytes.to_vec())],
     }
 }
 
@@ -600,7 +602,7 @@ fn the_screen_check_sees_what_a_weak_scrub_leaves() {
         // Nothing scrubbed: the screen check fails.
         let hits = screen_check(&r, &s);
         assert!(!hits.is_empty(), "{name}: unscrubbed text not seen");
-        assert!(hits[0].frame <= 1, "{name}: {:?}", hits[0].frame);
+        assert_eq!(hits[0].frame, 0, "{name}");
         let (weakened, _) = scrub::scrub_recording(&r, &weak);
         if name != "quote marker wrap" && name != "wide padding wrap" {
             assert!(
@@ -696,4 +698,197 @@ fn a_key_is_still_a_key_when_it_holds_a_piece_of_a_name() {
     let text = lossy(&out.bytes);
     assert!(!text.contains("wJalrXUtnFEMI"), "{text:?}");
     assert!(!text.contains("bPxRfiCY"), "{text:?}");
+}
+
+#[test]
+fn the_screen_check_after_a_resize_still_sees_everything() {
+    let s = long_secrets();
+    let r = Recording {
+        cols: 80,
+        rows: 24,
+        frames: vec![
+            Frame::Output(b"x jdoeexample\r\n".to_vec()),
+            Frame::Resize(70, 24),
+        ],
+    };
+    let hits = screen_check(&r, &s);
+    assert!(hits.iter().any(|h| h.frame == 1), "{hits:?}");
+}
+
+// Ruling R23: rows edited after they were scanned, short-word and public
+// names, overstrike.
+
+fn out(b: &[u8]) -> Frame {
+    Frame::Output(b.to_vec())
+}
+
+fn user(name: &str) -> Secrets {
+    let mut s = Secrets::new();
+    s.add(Category::User, name);
+    s
+}
+
+/// Everything on the final screen (scrollback and active rows, soft
+/// wrapped rows joined) and the title, ASCII-lowercased.
+fn final_screen(r: &Recording) -> String {
+    let mut t = kimbo_vt::Terminal::new(r.cols, r.rows, kimbo_vt::Config::default());
+    for f in &r.frames {
+        match f {
+            Frame::Output(b) => t.feed(b),
+            Frame::Resize(c, rows) => t.resize(*c, *rows),
+        }
+    }
+    let mut all = String::new();
+    let mut y = 0;
+    while let Some(id) = t.row_id_at(y) {
+        let row = t.row_text(id).unwrap();
+        all.push_str(&row.text);
+        if !row.soft_wrapped {
+            all.push('\n');
+        }
+        y += 1;
+    }
+    all.push_str(t.title());
+    all.to_ascii_lowercase()
+}
+
+/// Every four-character window of `lit` (and `lit` itself).
+fn windows(lit: &str) -> Vec<String> {
+    let c: Vec<char> = lit.to_ascii_lowercase().chars().collect();
+    let mut w: Vec<String> = c.windows(4).map(|w| w.iter().collect()).collect();
+    w.push(c.iter().collect());
+    w
+}
+
+fn r23_cases() -> Vec<(&'static str, Secrets, Vec<Frame>, &'static str)> {
+    let mut a1 = b"\x1b[1;7He\x1b[24;1H".to_vec();
+    a1.extend(b"\r\n".repeat(30));
+    let mut b0 = b"\x1b[24;1H".to_vec();
+    b0.extend(vec![b'a'; 77]);
+    b0.extend(b"jdoQ");
+    b0.extend(b"\r\n".repeat(23));
+    let mut c1 =
+        b"AUTHOR j\x08jd\x08do\x08oe\x08ee\x08ex\x08xa\x08am\x08mp\x08pl\x08le\x08e\r\n".to_vec();
+    c1.extend(b"more text\r\n".repeat(40));
+    let keys: Vec<Frame> = [
+        &b"% cd /Users/"[..],
+        b"j",
+        b"a",
+        b"n",
+        b".",
+        b"x",
+        b"\x08 \x08",
+        b"l",
+        b"i",
+        b"\r\n",
+    ]
+    .iter()
+    .map(|k| out(k))
+    .collect();
+    let mut host = Secrets::new();
+    host.add(Category::Host, "MacBook-Pro-7");
+    vec![
+        (
+            "A: a row edited and scrolled off in the same chunk",
+            user("jdoe"),
+            vec![out(b"\x1b[Hxx jdoa\r\n"), out(&a1)],
+            "jdoe",
+        ),
+        (
+            "B: a wrap continuation written after the first row scrolled",
+            user("jdoe"),
+            vec![out(&b0), out(b"\x1b[1;1He")],
+            "jdoe",
+        ),
+        (
+            "C: man-style bold overstrike on the cursor row of a burst",
+            user("jdoeexample"),
+            vec![out(b"% man x\r\n"), out(&c1)],
+            "jdoeexample",
+        ),
+        (
+            "D: jan.li typed key by key with a typo",
+            user("jan.li"),
+            keys,
+            "jan.li",
+        ),
+        (
+            "D2: jan.li cut by a column and a cursor move",
+            user("jan.li"),
+            vec![out(b" 4242 jan.l\x1b[2C17\r\n")],
+            "jan.li",
+        ),
+        (
+            "E: j_doe with a typo",
+            user("j_doe"),
+            vec![out(b"cd /Users/j_dx\x08 \x08oe\r\n")],
+            "j_doe",
+        ),
+        (
+            "F: a user named like a public word, with a typo",
+            user("mini"),
+            vec![out(b"cd /Users/minx\x08 \x08i\r\n")],
+            "mini",
+        ),
+        (
+            "host MacBook-Pro-7",
+            host,
+            vec![out(
+                b"\x1b]0;me@MacBook-Pro-7\x07% ssh MacBook-Pr\x08\x1b[Ko-7\r\n",
+            )],
+            "MacBook-Pro-7",
+        ),
+    ]
+}
+
+#[test]
+fn r23_scrubbed_screens_are_clean() {
+    for (name, s, frames, lit) in r23_cases() {
+        let r = Recording {
+            cols: 80,
+            rows: 24,
+            frames,
+        };
+        let (scrubbed, report) = scrub::scrub_recording(&r, &s);
+        let hits = screen_check(&scrubbed, &s);
+        if name.starts_with("A:") || name.starts_with("B:") {
+            // The last letter arrives by itself at a cursor address, after
+            // the rest of the name was printed: no byte rule can tie them
+            // together, so the scrub must fail loudly on the screen check.
+            assert!(!hits.is_empty(), "{name}: the screen check passed");
+            continue;
+        }
+        assert!(hits.is_empty(), "{name}: {hits:?}");
+        let screen = final_screen(&scrubbed);
+        for w in windows(lit) {
+            assert!(!screen.contains(&w), "{name}: {w:?} on screen: {screen:?}");
+        }
+        assert!(!report.counts().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn r23_a_weakened_scrub_is_caught_without_a_resize() {
+    for (name, s, frames, lit) in r23_cases() {
+        let r = Recording {
+            cols: 80,
+            rows: 24,
+            frames,
+        };
+        // Weakest: nothing scrubbed.
+        let hits = screen_check(&r, &s);
+        assert!(!hits.is_empty(), "{name}: the unscrubbed screen passed");
+        // Weakened: the same literal as a whole-match-only project id.
+        let mut weak = Secrets::new();
+        weak.add(Category::Project, lit);
+        let (weakened, _) = scrub::scrub_recording(&r, &weak);
+        let screen = final_screen(&weakened);
+        let visible = windows(lit).iter().any(|w| screen.contains(w));
+        if visible {
+            assert!(
+                !screen_check(&weakened, &s).is_empty(),
+                "{name}: the weakened scrub left {screen:?} and passed"
+            );
+        }
+    }
 }
