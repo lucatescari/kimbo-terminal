@@ -202,6 +202,28 @@ impl PageList {
     /// metadata, as a row that scrolled in.
     pub fn blank_row(&mut self, y: u16, style: &Style) {
         let id = self.fresh_id();
+        self.blank_row_as(y, style, id);
+    }
+
+    /// Ghostty's `cursorScrollAbove`, the storage half: the top active row
+    /// goes into history (evicting the oldest beyond the limit), the
+    /// active rows from `y` down move one row down (the bottom one is
+    /// dropped) and row `y` is a new blank row filled with `style`. As in
+    /// Ghostty, which rotates the row added at the bottom up to `y`, the
+    /// new row has that row's id, so the rows reaching history keep
+    /// consecutive ids.
+    pub fn scroll_above(&mut self, y: u16, style: &Style) {
+        assert!(y < self.rows, "active row {y} out of range");
+        self.push_row();
+        let id = self.row(self.total - 1).id();
+        for from in (y..self.rows - 1).rev() {
+            self.move_row(from, from + 1);
+        }
+        self.blank_row_as(y, style, id);
+    }
+
+    /// [`Self::blank_row`] with the identity `id`, which no other row has.
+    fn blank_row_as(&mut self, y: u16, style: &Style, id: RowId) {
         let cols = self.cols;
         let at = self.scrollback_rows() + usize::from(y);
         let (page, row) = self.locate(at);
@@ -295,7 +317,9 @@ impl PageList {
     }
 
     /// Where the row with `id` is now (same numbering as [`Self::row`]), or
-    /// `None` once it has been evicted or overwritten. Reads at most two
+    /// `None` once the row is gone (evicted, removed by a line delete or a
+    /// region scroll, dropped by a reflow or a reset). A row rewritten in
+    /// place keeps its id. Reads at most two
     /// rows, whatever edits came before (see [`super::row_index`]).
     pub fn find_row(&self, id: RowId) -> Option<usize> {
         self.index.find(id, |y| {
@@ -331,6 +355,9 @@ impl PageList {
         let id = self.fresh_id();
         self.append_row(id);
         self.enforce_limit();
+        if self.index.wants_rebuild() {
+            self.rebuild_index();
+        }
     }
 
     /// A row id never handed out before.

@@ -530,6 +530,9 @@ fn page_list_erase() {
 // Ghostty: PageList.zig "PageList erase row with tracked pin resets to top-left".
 #[test]
 fn page_list_erase_row_with_tracked_pin_resets_to_top_left() {
+    // Dropped: the pin parked at (x 0, y 0) of the first page; a RowId of
+    // an erased row resolves to nothing instead (Ghostty's `garbage` is
+    // kept below).
     let mut list = PageList::new(80, 24, 100_000);
     for _ in 0..ROWS_PER_PAGE * 5 {
         list.scroll_up(1);
@@ -561,7 +564,7 @@ fn page_list_erase_history_marks_pins_in_erased_rows_as_garbage() {
 #[test]
 fn page_list_erase_row_with_tracked_pin_shifts() {
     let mut list = PageList::new(80, 24, 10_000);
-    // The pin is at (2, 4): mark that cell so it can be found again.
+    // The pin is at (x 2, y 4): mark that cell so it can be found again.
     list.active_row_mut(4)
         .set_char(2, 'p', Wide::Narrow, &Style::default());
     let pin = active_id(&list, 4);
@@ -574,6 +577,9 @@ fn page_list_erase_row_with_tracked_pin_shifts() {
 // Ghostty: PageList.zig "PageList erase row with tracked pin is erased".
 #[test]
 fn page_list_erase_row_with_tracked_pin_is_erased() {
+    // Dropped: the pin parked at (x 0, y 0) of the first page, the test's
+    // only pin assertion. A RowId of an erased row resolves to nothing
+    // instead, a different behaviour from Ghostty's parked (valid) pin.
     let mut list = PageList::new(80, 24, 10_000);
     let pin = active_id(&list, 2);
     list.erase_active(3);
@@ -609,6 +615,8 @@ fn page_list_erase_a_one_row_active() {
 // Ghostty: PageList.zig "PageList eraseRowBounded less than full row".
 #[test]
 fn page_list_erase_row_bounded_less_than_full_row() {
+    // Dropped: p_top on the erased row parked at (x 0, y 4); a RowId of an
+    // erased row resolves to nothing instead.
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
@@ -634,10 +642,12 @@ fn page_list_erase_row_bounded_less_than_full_row() {
 // Ghostty: PageList.zig "PageList eraseRowBounded with pin at top".
 #[test]
 fn page_list_erase_row_bounded_with_pin_at_top() {
+    // Dropped: the pin on the erased row parked at (x 0, y 0); a RowId of
+    // an erased row resolves to nothing instead.
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
-    // Ghostty's pin is at (5, 0) on the row that is erased; the row below
+    // Ghostty's pin is at (x 5, y 0), on the row that is erased; the row below
     // it moves up to the top.
     let p_top = active_id(&list, 0);
     let below = active_id(&list, 1);
@@ -674,6 +684,8 @@ fn page_list_erase_row_bounded_full_rows_single_page() {
 // Ghostty: PageList.zig "PageList eraseRowBounded full rows two pages".
 #[test]
 fn page_list_erase_row_bounded_full_rows_two_pages() {
+    // Dropped: p_first on the erased row parked at the first page's row
+    // count minus 2; a RowId of an erased row resolves to nothing instead.
     let mut list = straddling(80, 10, 5);
     assert_eq!(list.page_count(), 2);
     assert_eq!(list.row(list.total_rows() - 1).page.row_count(), 5);
@@ -706,6 +718,10 @@ fn page_list_erase_row_bounded_full_rows_two_pages() {
     assert_eq!(active_y(&list, p_first_out), Some(3));
     assert_eq!(active_y(&list, p_in), Some(7));
     assert_eq!(active_y(&list, p_out), Some(9));
+    // Which page each one is on after the erase: the first page's pin
+    // stays there, the second page's stay on the last page.
+    assert!(first_page(&list, p_first_out));
+    assert!(!first_page(&list, p_in) && !first_page(&list, p_out));
 }
 
 /// The straddling list the hyperlink tests share: row y holds `'0' + y`,
@@ -745,7 +761,7 @@ fn page_list_erase_row_hyperlink_dense_row_crosses_page_boundary() {
     // move needs ten: the destination has to grow its table.
     assert_eq!(list.row(0).interned().hyperlinks, 0);
     assert_eq!(list.row(list.total_rows() - 1).interned().hyperlinks, 10);
-    // Ghostty's pin is at (3, 1), in the part of the first page that
+    // Ghostty's pin is at (x 3, y 1), in the part of the first page that
     // shifts.
     let pinned_row = active_id(&list, 1);
     let pinned_cell = list.row(list.scrollback_rows() + 1).cell(3);

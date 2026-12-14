@@ -8,8 +8,9 @@ use super::cell::{Cell, GraphemeId, Style, StyleId, Wide};
 use super::page::{Hyperlink, InternCounts, Page};
 
 /// Stable identity of a row: a counter per `PageList`, never reused. It keeps
-/// naming the same logical line while output scrolls, and stops resolving
-/// once that line is evicted from scrollback.
+/// naming the same row while output scrolls, and stops resolving once the
+/// row is gone (evicted, removed, reset). It names the row, not its text: a
+/// row rewritten in place keeps its id (see [`crate::links`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RowId(pub u64);
 

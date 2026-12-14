@@ -419,11 +419,12 @@ fn reset_never_reuses_row_ids() {
     assert_eq!(text(&t, new), "after");
 }
 
-// Ghostty: Terminal.zig "Terminal: fullReset tracked pins". A tracked pin
-// stays valid through a reset; a row id stays safe to use: it resolves to
-// nothing, never to a row of the new screen.
+// Ghostty: Terminal.zig "Terminal: fullReset tracked pins".
 #[test]
 fn full_reset_tracked_pins() {
+    // Dropped: Ghostty asserts the pin is still valid after the reset. A
+    // RowId from before RIS resolves to nothing instead, never to a row of
+    // the new screen; that is what is asserted.
     let mut t = term(80, 80);
     let pin = active_id(&t, t.cursor().y);
     t.feed(b"\x1bc");
@@ -501,15 +502,61 @@ fn row_lookups_stay_correct_over_10k_rows_after_a_narrowing_reflow() {
     let total = t.dump().scrollback.len() + 24;
     assert_eq!(total, 10_024);
     let ids: Vec<RowId> = (0..total).map(|y| t.row_id_at(y).unwrap()).collect();
-    let start = std::time::Instant::now();
+    // That no lookup scans is checked by counting rows read, in
+    // storage::row_index's tests.
     for (y, &id) in ids.iter().enumerate() {
         assert_eq!(t.row_y(id), Some(y));
     }
-    let elapsed = start.elapsed();
-    println!(
-        "{} lookups after a narrowing reflow: {:?} ({:?} each)",
-        total,
-        elapsed,
-        elapsed / total as u32
+}
+
+/// Memory after 12k lines at 80x24 with 10k lines of scrollback, with or
+/// without a status line held below a scroll region (apt-style progress
+/// output, `scroll_above`).
+fn memory_after_output(status_line: bool) -> usize {
+    let mut t = term_scrollback(80, 24, 10_000);
+    if status_line {
+        t.feed(b"\x1b[1;23r\x1b[24;1Hstatus\x1b[22;1H");
+    }
+    for i in 0..12_000 {
+        t.feed(format!("line {i:05} some output text here\r\n").as_bytes());
+    }
+    assert_eq!(t.dump().scrollback.len(), 10_000);
+    t.memory_bytes()
+}
+
+#[test]
+fn memory_with_a_status_line_region_stays_in_budget() {
+    let cells = 10_024.0 * 80.0;
+    let plain = memory_after_output(false);
+    let region = memory_after_output(true);
+    let per_cell = region as f64 / cells;
+    // The plan's budget: 8 bytes per cell plus 15 %.
+    assert!(per_cell <= 9.2, "{per_cell:.3} bytes per cell");
+    assert!(
+        region <= plain + plain / 50,
+        "region {region} bytes vs plain {plain}"
     );
+}
+
+#[test]
+fn hyperlink_on_a_scrollback_row_resolves_until_evicted() {
+    let mut t = term_scrollback(20, 3, 4);
+    t.feed(b"\x1b]8;id=doc;file:///tmp/notes.md\x07notes\x1b]8;;\x07");
+    let id = active_id(&t, 0);
+    t.feed(b"\r\n1\r\n2\r\n3");
+    assert!(
+        t.row_y(id).unwrap() < t.dump().scrollback.len(),
+        "in history"
+    );
+    let expected = Hyperlink {
+        uri: "file:///tmp/notes.md".into(),
+        id: Some("doc".into()),
+    };
+    assert_eq!(t.hyperlink_at(id, 0), Some(expected.clone()));
+    assert_eq!(t.hyperlink_at(id, 4), Some(expected));
+    assert_eq!(t.hyperlink_at(id, 5), None);
+    // Four rows of history at most: four more lines evict it.
+    t.feed(b"\r\n4\r\n5\r\n6\r\n7");
+    assert_eq!(t.row_y(id), None);
+    assert_eq!(t.hyperlink_at(id, 0), None);
 }

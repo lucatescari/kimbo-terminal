@@ -33,6 +33,10 @@ use std::collections::{HashMap, VecDeque};
 use super::intern::{map_buckets, map_bytes, FixedHasher};
 use super::row::RowId;
 
+/// Map entries that start [`RowIndex::wants_rebuild`] asking for a
+/// rebuild, at the least.
+const REBUILD_MIN: usize = 1024;
+
 /// Rows at slots `slot..slot + len` have ids `id..id + len`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Run {
@@ -52,6 +56,8 @@ pub(super) struct RowIndex {
     moved: HashMap<RowId, u64, FixedHasher>,
     /// Largest bucket count `moved` has had (see [`map_buckets`]).
     moved_buckets: usize,
+    /// Entries in `moved` right after the last rebuild.
+    moved_at_rebuild: usize,
     /// Not kept up to date: a list being built by a resize, whose rows are
     /// indexed once when the resize adopts them.
     off: bool,
@@ -69,22 +75,46 @@ impl RowIndex {
     /// Index `ids`, the ids of the rows top to bottom.
     pub(super) fn rebuild(&mut self, ids: &[RowId]) {
         *self = RowIndex::default();
-        // A row can join a run only if its id is below every id after it:
-        // those rows have increasing ids, the rest (typically the fresh ids
-        // of split rows, which are above every older id) go into the map.
-        let mut keep = vec![false; ids.len()];
-        let mut min = u64::MAX;
-        for (k, id) in keep.iter_mut().zip(ids).rev() {
-            *k = id.0 < min;
-            min = min.min(id.0);
-        }
-        for (&id, keep) in ids.iter().zip(keep) {
-            let slot = self.end;
-            self.end += 1;
-            if !(keep && self.extend_runs(slot, id)) {
-                self.insert_moved(id, slot);
+        self.end = ids.len() as u64;
+        // The maximal runs of consecutive ids, in slot order.
+        let mut found: Vec<Run> = Vec::new();
+        for (slot, id) in ids.iter().enumerate() {
+            match found.last_mut() {
+                Some(run) if run.id + run.len == id.0 => run.len += 1,
+                _ => found.push(Run {
+                    slot: slot as u64,
+                    id: id.0,
+                    len: 1,
+                }),
             }
         }
+        // Keep the runs that cover the most rows while staying in id order;
+        // the rows of the others go into the map. Typically these are the
+        // few rows whose ids are out of order: the fresh ids of rows a
+        // reflow split, a status line held below a scroll region.
+        let keep = heaviest_increasing(&found);
+        let mut kept = keep.iter().peekable();
+        for (i, run) in found.iter().enumerate() {
+            if kept.peek() == Some(&&i) {
+                kept.next();
+                self.runs.push_back(*run);
+            } else {
+                for k in 0..run.len {
+                    self.insert_moved(RowId(run.id + k), run.slot + k);
+                }
+            }
+        }
+        self.moved_at_rebuild = self.moved.len();
+    }
+
+    /// Whether the map has grown enough that indexing the rows again
+    /// would shrink it: rows that reached history outside any run (a
+    /// region scrolling under a status line puts every row there) stay in
+    /// the map until evicted. The list rebuilds the index when this says
+    /// so; with at least [`REBUILD_MIN`] new entries in between, that costs
+    /// a few row reads per new row at most.
+    pub(super) fn wants_rebuild(&self) -> bool {
+        self.moved.len() > REBUILD_MIN.max(2 * self.moved_at_rebuild)
     }
 
     /// Row `id` was appended at the bottom.
@@ -226,6 +256,45 @@ impl RowIndex {
     }
 }
 
+/// Indexes into `runs` (in slot order) of a subsequence whose id ranges
+/// increase, covering as many rows as possible (a heaviest increasing
+/// subsequence, in O(n log n) with a Fenwick tree of prefix maxima over
+/// the runs' last ids).
+fn heaviest_increasing(runs: &[Run]) -> Vec<usize> {
+    let mut lasts: Vec<u64> = runs.iter().map(|r| r.id + r.len - 1).collect();
+    lasts.sort_unstable();
+    // tree[i]: (rows covered, run index) of the best chain ending in a run
+    // whose last id ranks in the range tree node i covers.
+    let mut tree: Vec<(u64, usize)> = vec![(0, usize::MAX); lasts.len() + 1];
+    let mut prev = vec![usize::MAX; runs.len()];
+    let mut best = (0, usize::MAX);
+    for (j, run) in runs.iter().enumerate() {
+        // Best chain among runs whose last id is below this run's first.
+        let mut i = lasts.partition_point(|&last| last < run.id);
+        let mut before = (0, usize::MAX);
+        while i > 0 {
+            before = before.max(tree[i]);
+            i &= i - 1;
+        }
+        prev[j] = before.1;
+        let chain = (before.0 + run.len, j);
+        best = best.max(chain);
+        let mut i = lasts.partition_point(|&last| last < run.id + run.len - 1) + 1;
+        while i < tree.len() {
+            tree[i] = tree[i].max(chain);
+            i += 1 << i.trailing_zeros();
+        }
+    }
+    let mut chain = Vec::new();
+    let mut j = best.1;
+    while j != usize::MAX {
+        chain.push(j);
+        j = prev[j];
+    }
+    chain.reverse();
+    chain
+}
+
 #[cfg(test)]
 mod tests {
     use crate::storage::cell::{Style, Wide};
@@ -278,6 +347,24 @@ mod tests {
     }
 
     #[test]
+    fn rebuild_keeps_the_runs_that_cover_most_rows() {
+        use super::{heaviest_increasing, Run};
+        let run = |slot, id, len| Run { slot, id, len };
+        // A small id at the bottom (a status line) and a big one in the
+        // middle (a split row) must not cost the long runs.
+        let runs = [
+            run(0, 100, 50),
+            run(50, 9_000, 1),
+            run(51, 150, 40),
+            run(91, 3, 1),
+        ];
+        assert_eq!(heaviest_increasing(&runs), [0, 2]);
+        assert_eq!(heaviest_increasing(&[]), Vec::<usize>::new());
+        // Equal ends never chain: ids must strictly increase.
+        assert_eq!(heaviest_increasing(&[run(0, 5, 1), run(1, 5, 1)]).len(), 1);
+    }
+
+    #[test]
     fn find_row_reads_at_most_two_rows_after_a_narrowing_reflow() {
         let mut list = PageList::new(80, 24, 10_000);
         for i in 0..12_000 {
@@ -307,18 +394,22 @@ mod tests {
 
     #[test]
     fn find_row_stays_cheap_while_a_region_scrolls_under_a_status_line() {
-        // `scroll_above`'s pattern: the top row goes into history and the
-        // rows below the cursor are moved back down, so every row that
-        // reaches history was made by `blank_row`.
-        let mut list = PageList::new(20, 10, 500);
-        for _ in 0..2_000 {
-            list.scroll_up(1);
-            for from in (7..9).rev() {
-                list.move_row(from, from + 1);
-            }
-            list.blank_row(7, &Style::default());
+        // `scroll_above`: the top row goes into history and the rows below
+        // the cursor are moved back down, so every row that reaches
+        // history was the blank row once, and the status rows below keep
+        // their old ids.
+        let mut list = PageList::new(20, 10, 5_000);
+        for _ in 0..12_000 {
+            list.scroll_above(7, &Style::default());
         }
         assert_index(&list, &[], "region scroll");
+        // The index stays small: history is one run, and the map is
+        // emptied by a rebuild whenever it grows past its threshold.
+        let bytes = list.index.memory_bytes();
+        assert!(
+            bytes < 64 * 1024,
+            "index {bytes} bytes for 5k rows of history"
+        );
         for y in 0..list.total_rows() {
             let (_, n) = probes(&list, list.row(y).id());
             assert!(n <= 2, "row {y} read {n} rows");
@@ -354,14 +445,7 @@ mod tests {
                     }
                     list.blank_row(y, &Style::default());
                 }
-                8 => {
-                    // `scroll_above` from row y.
-                    list.scroll_up(1);
-                    for from in (y..rows - 1).rev() {
-                        list.move_row(from, from + 1);
-                    }
-                    list.blank_row(y, &Style::default());
-                }
+                8 => list.scroll_above(y, &Style::default()),
                 9 => {
                     write(&mut list, y, 12);
                     list.active_row_mut(y).set_soft_wrapped(rng.below(2) == 0);

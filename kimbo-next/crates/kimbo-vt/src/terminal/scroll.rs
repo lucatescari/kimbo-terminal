@@ -206,17 +206,11 @@ impl Core {
             return;
         }
         // Full damage covers every row, the cursor's old row included.
-        self.screen.pages.scroll_up(1);
-        self.full_damage = true;
+        // The rows below the cursor move up with the screen and are put
+        // back, making room for the blank row.
         let blank = self.screen.cursor.blank_style();
-        {
-            // The rows below the cursor moved up with the screen: put them
-            // back and make room for the blank row.
-            for from in (y..self.rows() - 1).rev() {
-                self.screen.pages.move_row(from, from + 1);
-            }
-            self.screen.pages.blank_row(y, &blank);
-        }
+        self.screen.pages.scroll_above(y, &blank);
+        self.full_damage = true;
     }
 
     /// Scroll a full-width region that starts below the top of the screen

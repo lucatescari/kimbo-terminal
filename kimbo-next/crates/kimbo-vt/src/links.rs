@@ -8,11 +8,22 @@
 //!
 //! # Row identity
 //!
-//! A [`RowId`] names one row of one screen. It follows the row while
-//! output scrolls it into history and while lines are inserted or deleted
-//! around it, and stops resolving (every lookup gives `None`) once the row
-//! is evicted from scrollback, erased or overwritten, or the terminal is
-//! reset. Ids are never reused, so a stale id never names another row.
+//! A [`RowId`] names one row of one screen: a place in the grid and its
+//! history, not the text on it. It follows the row while output scrolls it
+//! into history and while lines are inserted or deleted around it. It
+//! stops resolving (every lookup gives `None`) once the row itself is
+//! gone: evicted from scrollback, removed by a line delete or a region
+//! scroll, dropped by a reflow, or cleared away by a reset (RIS). Ids are
+//! never reused, so a stale id never names another row.
+//!
+//! Rewriting a row in place keeps its id: printing over it, erasing in
+//! the line or the display (EL, ED, ECH) and a program redrawing its part
+//! of the screen (Claude Code does this all the time) change the text and
+//! leave the id resolving. So a cached hover or link result keyed by a
+//! `RowId` can be stale: read [`Terminal::row_text`] again (or compare it
+//! with what was cached) before acting on a click. [`Terminal::take_damage`]
+//! says which active rows changed since the renderer last asked.
+//!
 //! Through a resize, a row keeps its id unless a reflow splits or joins it
 //! (see [`crate::storage::reflow`]). The primary and the alternate screen
 //! count from different starts: content lookups ([`Terminal::row_text`],

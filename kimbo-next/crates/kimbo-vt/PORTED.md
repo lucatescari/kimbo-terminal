@@ -487,7 +487,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: fullReset changes kitty dirty
 - [x] terminal/Terminal.zig: Terminal: fullReset clears alt screen kitty keyboard state
 - [later: stage 2] terminal/Terminal.zig: Terminal: fullReset default modes
-- [x] terminal/Terminal.zig: Terminal: fullReset tracked pins
+- [x] (partial: pin validity after RIS; a RowId from before RIS resolves to None instead, no later task) terminal/Terminal.zig: Terminal: fullReset tracked pins
 - [ ] terminal/Terminal.zig: Terminal: default xt checksum survives resets
 - [x] terminal/Terminal.zig: Terminal: softReset modes
 - [x] terminal/Terminal.zig: Terminal: softReset margins
@@ -932,19 +932,19 @@ names the assertions that were dropped and where they come back.
 - [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output skips empty cells
 - [x] terminal/PageList.zig: PageList erase
 - [skip: layout-specific] terminal/PageList.zig: PageList erase reaccounts page size
-- [x] terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
+- [x] (partial: where a pin on an erased row is parked, a RowId of erased content resolves to None instead, no later task) terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
 - [x] terminal/PageList.zig: PageList eraseHistory marks pins in erased rows as garbage
 - [x] terminal/PageList.zig: PageList erase row with tracked pin shifts
-- [x] terminal/PageList.zig: PageList erase row with tracked pin is erased
+- [x] (partial: the pin parked at the top left, the only pin assertion; a RowId of an erased row resolves to None instead, no later task) terminal/PageList.zig: PageList erase row with tracked pin is erased
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if moves within active
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport if inside erased page but not active
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if top is inside active
 - [x] terminal/PageList.zig: PageList erase active regrows automatically
 - [x] terminal/PageList.zig: PageList erase a one-row active
-- [x] terminal/PageList.zig: PageList eraseRowBounded less than full row
-- [x] terminal/PageList.zig: PageList eraseRowBounded with pin at top
+- [x] (partial: where a pin on an erased row is parked, a RowId of erased content resolves to None instead, no later task) terminal/PageList.zig: PageList eraseRowBounded less than full row
+- [x] (partial: where a pin on an erased row is parked, a RowId of erased content resolves to None instead, no later task) terminal/PageList.zig: PageList eraseRowBounded with pin at top
 - [x] terminal/PageList.zig: PageList eraseRowBounded full rows single page
-- [x] terminal/PageList.zig: PageList eraseRowBounded full rows two pages
+- [x] (partial: where a pin on an erased row is parked, a RowId of erased content resolves to None instead, no later task) terminal/PageList.zig: PageList eraseRowBounded full rows two pages
 - [x] (partial: table capacity growth not applicable as tables grow, rest in Task 17) terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
 - [x] (partial: table capacity growth not applicable as tables grow, rest in Task 17) terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
 - [later: stage 2] terminal/PageList.zig: PageList clone
