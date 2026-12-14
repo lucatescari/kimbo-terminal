@@ -64,10 +64,12 @@ prints a PASS or FAIL line per bar. Look at three things:
 
 ### Window tests that need an unlocked screen
 
-Five real-window tests fail only because the screen was locked while this
-branch was finished (macOS never makes the window active, which they need).
-They passed earlier in the branch with the screen unlocked, and they also
-fail the same way on the branch base when it is locked. They are the four
+Five real-window tests fail whenever the screen is locked (macOS never
+makes the window active, which they need). They passed earlier in the
+branch with the screen unlocked, and they passed again in the final gate
+run after the review fixes, with the screen unlocked at a load of about 10
+(see Tests). On the branch base they failed while the Mac was under heavy
+load. They are the four
 tests in `tests/vibrancy.rs` and
 `native_buttons_hidden_after_fullscreen_round_trip` in `tests/pixels.rs`.
 After unlocking, rerun them alone at a load under 4:
@@ -89,7 +91,14 @@ cargo test --test pixels native_buttons_hidden_after_fullscreen_round_trip
   that both pass, and `KIMBO_NEXT_ENGINE` to choose at run time.
 - **A pane**: PTY plus reader thread, bounded feeding of the engine, writes
   that never block the UI thread, and a drop that wakes and ends the reader
-  at once.
+  at once. The engine lock is handed over fairly: after each feed of at
+  most 64 KiB the reader lets a waiting UI thread in first, so a flood
+  cannot starve the UI (a plain mutex let the reader win the race again
+  and again, which is what made the flood test flaky under load). The
+  engine's replies go to the program after every hold of the engine lock,
+  not only after a feed, so the size report after a resize (mode 2048)
+  and the colour scheme report after a theme change (mode 2031) reach a
+  program that is only reading.
 - **A terminal view** drawing the grid with a per-row cache, with the
   cursor styles, text attributes, wide characters, synchronized output
   (with the one second timeout), viewport scrolling and resize.
@@ -187,14 +196,18 @@ Carried into later work, with the numbers where there are any:
    tab; no bell in the front tab yet; the last-reported mouse cell is not
    reset on every mode change path; a pane whose shell has a background job
    holding the PTY stays open; temp directories left behind by some tests;
-   the 50 to 60 s debug-build flood test runs twice in CI.
+   the 50 to 60 s debug-build flood test runs twice in CI; the font family
+   is looked up in the list of every installed font on each measure (cache
+   it later); input that would queue past 1 MiB behind a pending write the
+   program is not reading is refused whole, with a beep.
 8. **Spike 1c:** styling, chevron tabs, blur over a live terminal, theme hot
    reload.
 9. **Spike 1d:** IME, dead keys, VoiceOver.
 
 ## Tests
 
-Gate run in `kimbo-next/` on 2026-12-14 with the screen locked:
+Gate run in `kimbo-next/` on 2026-12-14 after the final review fixes,
+with the screen unlocked and a 1-minute load of about 10:
 `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`
 are clean, and `cargo test --manifest-path tools/vt-reference/Cargo.toml`
 passes (all suites ok). `cargo test --no-fail-fast`:
@@ -203,22 +216,25 @@ passes (all suites ok). `cargo test --no-fail-fast`:
 |---|---|---|
 | lib unit tests | 34 | pass |
 | `tests/engine.rs` (conformance on kimbo-vt, keys, mouse, paste) | 20 | pass |
-| `tests/pane.rs` (PTY, flood, DA reply, write and drop timing) | 14 | 13 pass; the flood test failed once in the full run at load 5 to 6 and passed alone (see below) |
-| `tests/term_view.rs`, `tests/term_input.rs` | 6, 20 | pass |
+| `tests/pane.rs` (PTY, flood, replies made outside a feed, write and drop timing) | 17 | pass (see below for the flood test) |
+| `tests/term_view.rs`, `tests/term_input.rs` | 8, 20 | pass |
 | `tests/term_pixels.rs` (real Metal pixels of terminal output) | 12 | pass |
 | `tests/tabs.rs` (tabs, hibernation, pixel identical return) | 10 | pass |
 | `tests/title_bar.rs`, `tests/lifecycle.rs`, `tests/smoke.rs`, `tests/bench_cli.rs`, `tests/runner_args.rs` | 25, 3, 1, 2, 7 | pass |
-| `tests/pixels.rs` (chrome pixels) | 7 | 6 pass, 1 locked-screen failure |
-| `tests/vibrancy.rs` | 4 | 4 locked-screen failures |
-| `tests/engine_alacritty.rs` (feature `engine-alacritty`, run by CI) | 25 | not run here, default build |
+| `tests/pixels.rs` (chrome pixels) | 7 | pass |
+| `tests/vibrancy.rs` | 4 | pass |
+| `tests/engine_alacritty.rs`, and `tests/pane.rs` on alacritty (feature `engine-alacritty`, as CI runs them) | 27, 17 | pass |
 
-The five locked-screen failures are the ones named above; the screen was
-still locked when this was run (`CGSSessionScreenIsLocked` is Yes). The
-pane flood test, which checks that a flood of output keeps memory bounded
+The pane flood test, which checks that a flood of output keeps memory bounded
 and the UI responsive, failed once in the full parallel run and passed
-alone (55.9 s, load 6.5). It is timing sensitive in debug builds under
-load; a rerun at load under 4 is part of the unlocked-screen pass. I did
-not capture the failing message, so this is not yet explained.
+alone (55.9 s, load 6.5). The cause was found in the final review: the
+engine lock was a plain mutex, and the reader, which relocks it within
+microseconds after each feed, kept winning it over a waiting UI thread.
+Under artificial load (six `yes` processes, 1-minute load 9 to 12, debug
+build) the old code failed one run in three, waiting 110.8 ms for the lock
+against the test's 50 ms bound, and another run reached 48.3 ms. With the
+lock handed over fairly, four runs in the same conditions all passed, the
+longest wait 10.6 ms.
 
 The pixel tests read real Metal pixels on a real window, and tab
 hibernation has a test that the shown tab has 0 differing pixels after it
@@ -268,7 +284,7 @@ Do not run it while a test or benchmark is running.
 - [ ] Start something that keeps printing in one tab (`yes | head -n
   1000000` or `htop`), switch away for ten seconds, switch back: the tab
   is exactly as you left it, scrollback included.
-- [ ] Select-less checks: ⌘V pastes (try a multi-line paste in zsh and in
+- [ ] Clipboard and interrupt checks: ⌘V pastes (try a multi-line paste in zsh and in
   vim), ⌘C is not sent to the program, Ctrl-C still interrupts.
 - [ ] Activity Monitor: kimbo-next stays small with several tabs open.
   Note the number with three tabs after a minute idle.
