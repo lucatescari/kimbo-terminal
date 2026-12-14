@@ -79,6 +79,11 @@ fn parse_benches(c: &mut Criterion) {
         &inputs::sgr_heavy(inputs::PARSE_BYTES),
     );
     parse(c, "parse_unicode", &inputs::unicode(inputs::PARSE_BYTES));
+    parse(
+        c,
+        "parse_status_line",
+        &inputs::status_line(inputs::PARSE_BYTES, ROWS),
+    );
 }
 
 fn cat_bench(c: &mut Criterion) {

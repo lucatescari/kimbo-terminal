@@ -2,9 +2,11 @@
 //!
 //!     cargo run -p vt-reference --release --example memory
 //!
-//! Two workloads at 80x24 and 200x50, each with 10_000 lines of scrollback:
-//! an idle shell (a prompt, no history) and full scrollback (8 MiB of the
-//! `cat` mix, far more than 10_000 lines).
+//! Three workloads at 80x24 and 200x50, each with 10_000 lines of
+//! scrollback: an idle shell (a prompt, no history), full scrollback (8 MiB
+//! of the `cat` mix, far more than 10_000 lines) and full scrollback under
+//! a pinned status line (8 MiB of `inputs::status_line`: a DECSTBM region
+//! over all rows but the last, which is redrawn every eighth line).
 //!
 //! How each engine is measured:
 //! - kimbo-vt: `Terminal::memory_bytes()`, cross-checked against the live
@@ -91,7 +93,12 @@ fn main() {
     println!("| engine | size | load | memory | rows kept | bytes/cell | measured by |");
     println!("|---|---|---|---|---|---|---|");
     for (cols, rows) in [(80u16, 24u16), (200, 50)] {
-        for (load, input) in [("idle", PROMPT), ("full", full_input.as_slice())] {
+        let status_input = inputs::status_line(8 << 20, rows);
+        for (load, input) in [
+            ("idle", PROMPT),
+            ("full", full_input.as_slice()),
+            ("status line", status_input.as_slice()),
+        ] {
             // kimbo-vt
             let before = live();
             let mut k = Terminal::new(
@@ -159,12 +166,12 @@ fn main() {
                 kept,
                 "resident_bytes",
             );
-            if load == "full" && g.compress_all() {
+            if load != "idle" && g.compress_all() {
                 row(
                     "ghostty",
                     cols,
                     rows,
-                    "full, compressed",
+                    &format!("{load}, compressed"),
                     g.resident_bytes() as f64,
                     kept,
                     "resident_bytes after compress(Full)",

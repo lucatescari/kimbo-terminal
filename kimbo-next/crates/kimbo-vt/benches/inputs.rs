@@ -111,6 +111,36 @@ pub fn unicode(len: usize) -> Vec<u8> {
     out
 }
 
+/// Output under a pinned status line, as tmux, a pager or a progress bar
+/// draw it: the scroll region is rows 1 to `rows - 1` (DECSTBM), lines as
+/// in [`ascii`] scroll that region (into scrollback, since it starts at
+/// the top), and every eighth line the last row is redrawn: save the
+/// cursor, go to the last row, a reverse-video status with a counter,
+/// erase the rest of the row, restore the cursor.
+pub fn status_line(len: usize, rows: u16) -> Vec<u8> {
+    let mut rng = Rng(0x6A09_E667_F3BC_C908);
+    let mut out = Vec::with_capacity(len + 128);
+    let last = rows.max(2);
+    out.extend_from_slice(format!("\x1b[1;{}r\x1b[{};1H", last - 1, last - 1).as_bytes());
+    let mut n = 0u32;
+    while out.len() < len {
+        let w = rng.below(121);
+        for _ in 0..w {
+            out.push(b' ' + rng.below(95) as u8);
+        }
+        out.extend_from_slice(b"\r\n");
+        n += 1;
+        if n.is_multiple_of(8) {
+            out.extend_from_slice(
+                format!("\x1b7\x1b[{last};1H\x1b[7m [0] build: {n} lines \x1b[0m\x1b[K\x1b8")
+                    .as_bytes(),
+            );
+        }
+    }
+    out.truncate(len);
+    out
+}
+
 /// One MiB of `cat`-like output: mostly plain lines, some coloured, a few
 /// non-ASCII. Fed repeatedly to make up [`CAT_BYTES`].
 pub fn cat_block() -> Vec<u8> {
