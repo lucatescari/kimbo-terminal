@@ -960,7 +960,7 @@ fn alternate_screen_resize_keeps_primary_scrollback() {
 }
 
 // kimbo-vt: the scrollback limit holds exactly through reflows that add
-// and remove rows (ruling R4: kimbo-vt keeps exactly N lines), and the
+// and remove rows (by design, kimbo-vt keeps exactly N lines), and the
 // newest output stays above the cursor.
 #[test]
 fn scrollback_limit_is_exact_after_reflow() {

@@ -1,5 +1,5 @@
 //! The mixed input stream of `basic.rs`, shared with the differential
-//! tests in `tools/vt-reference` (ruling R11), which include this file by
+//! tests in `tools/vt-reference`, which include this file by
 //! path.
 
 /// A fixed, deterministic stream of about 4 KB: text, SGR, CUP, UTF-8 of

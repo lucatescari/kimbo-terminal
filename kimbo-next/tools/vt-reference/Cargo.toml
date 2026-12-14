@@ -26,6 +26,11 @@ vt-record = { path = "../vt-record" }
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
+# Its own workspace, outside kimbo-next's: run it with
+# `cargo test --manifest-path tools/vt-reference/Cargo.toml` from kimbo-next.
+[workspace]
+members = ["."]
+
 [[bench]]
 name = "engines"
 harness = false

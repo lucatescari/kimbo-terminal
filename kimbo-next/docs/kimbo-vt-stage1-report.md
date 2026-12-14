@@ -9,7 +9,7 @@ they were taken.
 
 Stage 1 meets the design targets for memory, compression and parity, and
 reaches Ghostty's order of throughput; one sharper checkpoint bar for plain
-ASCII (ruling R16) is missed by a little.
+ASCII (1.25 times Ghostty's time) is missed by a little.
 
 - **Memory per cell: met.** A cell is 8 bytes. A tab with full scrollback
   (10,000 lines) costs 8.5 bytes per cell at 80 columns and 8.3 at 200,
@@ -20,11 +20,11 @@ ASCII (ruling R16) is missed by a little.
   (Task 14b) a hidden tab with full scrollback is 1.05 MiB at 80 columns
   and 1.28 MiB at 200, below Ghostty's own compressed size (1.58 and
   2.01 MiB). Ten such tabs are 10.5 to 12.8 MiB of engine memory, against
-  65 to 159 MiB uncompressed.
+  65 to 158 MiB uncompressed.
 - **Throughput against Ghostty: met in order, one bar missed by a
   little.** kimbo-vt runs at 257 to 869 MiB/s, within 1.16 to 1.33 times
   Ghostty's time on plain text, coloured output and the `cat` mix, and
-  1.8 times on Unicode. Ruling R16's checkpoint bar for plain ASCII is
+  1.8 times on Unicode. The checkpoint bar for plain ASCII is
   1.25 times Ghostty; kimbo-vt is at 1.30 (18.4 ms against 14.2). A
   profiling pass found and fixed a real problem (a scroll region under a
   pinned status line was 5 times slower than Ghostty at a load of 5.3,
@@ -46,10 +46,10 @@ ASCII (ruling R16) is missed by a little.
 ## Throughput
 
 Criterion medians, best of three runs of
-`cargo bench -p vt-reference --bench engines` (80x24, 10,000 lines of
-scrollback, input in 64 KiB chunks). The 1-minute load average stayed
-between 3.4 and 4.0 through the three runs, and the runs agree within 1 to
-3 %.
+`cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines`
+(80x24, 10,000 lines of scrollback, input in 64 KiB chunks). The 1-minute
+load average stayed between 3.4 and 4.0 through the three runs, and the
+runs agree within 1 to 3 %.
 
 | bench | kimbo-vt | Ghostty | kimbo-vt / Ghostty time | alacritty | kimbo-vt at Task 5 |
 |---|---|---|---|---|---|
@@ -61,7 +61,7 @@ between 3.4 and 4.0 through the three runs, and the runs agree within 1 to
 
 The design asks for parser throughput "in the same order as Ghostty's
 (hundreds of MB/s)": kimbo-vt reaches 257 to 869 MiB/s on every workload.
-Ruling R16 set a sharper bar for this checkpoint: `parse_ascii` within
+The owner set a sharper bar for this checkpoint: `parse_ascii` within
 1.25 times Ghostty's time and `parse_unicode` at most 63 ms.
 `parse_unicode` is 62.2 ms, inside the bar (it now includes the width
 and grapheme work Ghostty also does). `parse_ascii` is 1.30 times, over the
@@ -91,7 +91,8 @@ tweak; it is listed for stage 2 below.
 
 ## Memory
 
-`cargo run -p vt-reference --release --example memory` (deterministic):
+`cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory`
+(deterministic):
 
 | size | load | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed | alacritty |
 |---|---|---|---|---|---|---|
@@ -105,8 +106,8 @@ tweak; it is listed for stage 2 below.
 `memory_bytes` now counts each page's own struct once (it counted the
 struct of every uncompressed page and of the spare page twice, a deferred
 Task 2 minor fixed in this task), so it equals the counting allocator's
-heap delta; the full-scrollback numbers are 0.08 MiB lower than earlier
-tables in the perf doc.
+heap delta; the full-scrollback numbers are 0.08 MiB lower than before
+the fix (the perf doc's tables now use the corrected numbers).
 
 ## Compression must be part of stage 1
 
@@ -114,8 +115,8 @@ Yes, and it is. The design's 1b pass bar is 10 tabs under 200 MB for the
 whole app, with an idle tab allowed up to 120 MB. That leaves about 80 MB
 for nine more tabs, engine and renderer together. Uncompressed full
 scrollback is 6.5 MiB a tab at 80 columns and 15.8 MiB at 200, so the
-engines alone would take 59 to 143 MiB of those 80. Compressed it is 1.05
-to 1.28 MiB a tab. Task 14b built it (ruling R10) and it is measured above;
+engines alone would take 58 to 142 MiB of those 80. Compressed it is 1.05
+to 1.28 MiB a tab. Task 14b built it in stage 1 and it is measured above;
 nothing compresses on its own, the app calls `compress_cold` when a tab is
 hidden and idle.
 
@@ -176,9 +177,10 @@ What the marks mean:
   hierarchical context and program status commands.
 - **later: stage 3**: kitty graphics, clipboard, notifications, drag and
   drop, text sizing and APC bulk tests.
-- **later: plan 2**: app or renderer state: the viewport (the 34 viewport
-  tests ruling R5 asked to keep), the renderer's damage contract, Cmd+K
-  clear screen, and changing the scrollback limit at runtime.
+- **later: plan 2**: app or renderer state: the viewport (34 viewport
+  tests, kept for the renderer rather than skipped), the renderer's
+  damage contract, Cmd+K clear screen, and changing the scrollback limit
+  at runtime.
 
 The two files finished in this task: 22 `stream.zig` dispatch tests and 35
 `Screen.zig` and `Terminal.zig` tests were ported through the byte stream,
@@ -230,8 +232,8 @@ pending.
   evicting the oldest, for the last part of the `parse_ascii` gap.
 - `parse_status_line` is still 2.2 times Ghostty's time: kimbo-vt copies
   the pinned row down a row on every line where Ghostty swaps row pointers.
-- `parse_unicode` is at 1.8 times Ghostty's time, inside R16's 63 ms bar.
-  The print profile there is the UTF-8 decode and the width batch
+- `parse_unicode` is at 1.8 times Ghostty's time, inside the checkpoint's
+  63 ms bar. The print profile there is the UTF-8 decode and the width batch
   (`print_utf8` and `print_batch`, over 80 % of the time); a profile of
   Ghostty's loop would show where its lead comes from.
 
@@ -241,7 +243,33 @@ Plan 2 wires the engine into the app (PTY, the `TerminalEngine` trait, the
 GPUI renderer, hibernation tier 1, the footprint and throughput harness)
 and keeps a small alacritty_terminal adapter as the safety net.
 
+The first task of plan 2 is a cell read for the renderer:
+
+- **There is no cheap way to read the grid yet.** `Terminal` exposes cells
+  only through `dump()`, which copies the whole scrollback with one
+  `String` per cell (about 2 million strings for a full 200-column tab),
+  and through `row_text`, which has text but no styles. The renderer needs
+  a per-row read of the visible rows and of an app-owned viewport into
+  history: each cell's text, style, wide and spacer flags and hyperlink
+  id, and the row's dirty flag. Design it together with the
+  `TerminalEngine` trait so the alacritty_terminal adapter can implement
+  the same read.
+- **Narrow the public storage surface with it.** `pub mod storage` and
+  `pub mod parser` export `PageList` with all its mutating methods and
+  `RowMut`. Nothing reaches them from a `Terminal` today, so no invariant
+  can be broken through them, but the app must not grow a dependency on
+  them. When the row read lands, re-export `RowId`, `PromptKind`,
+  `Style`, `Color` and `Cell` from the crate root and make `PageList` and
+  `RowMut` internal. Stage 1 left them public because the read API that
+  decides what the renderer needs does not exist yet.
+
 App duties the engine cannot do itself:
+
+- **Drain the reply and event buffers after every feed.** Replies to the
+  program (`take_pty_output`) and events (`drain_events`) grow until the
+  app takes them; 100,000 `CSI c` queries left about 900 KB waiting. The
+  engine does not cap them, because dropping a reply would break the
+  program that asked. The app drains both after each `feed`.
 
 - **Default colours before the first PTY read.** Call
   `set_default_foreground`, `set_default_background` and the cursor colour
@@ -260,7 +288,7 @@ App duties the engine cannot do itself:
   Shift+Enter (`\x1b\r`, which Claude Code expects) is an app key binding
   choice; Ghostty's encoder sends `\x1b[27;2;13~`. Kimbo's Option as Meta
   setting maps to `OptionAsAlt`. The encoders take option structs from
-  `Terminal::key_options()` and append to a `Vec<u8>` (ruling R19), not the
+  `Terminal::key_options()` and append to a `Vec<u8>`, not the
   shape the plan first sketched.
 - **Mouse.** Keep the last reported cell per pane (motion reports only on a
   cell change), and add the shift-capture setting.
@@ -305,7 +333,7 @@ and only a synthetic shell recording is committed. The owner records the
 daily programs next; each scrubbed file is committed only after the owner
 approves it.
 
-## Deferred minors from the ledger
+## Deferred review minors
 
 Fixed in this task:
 
@@ -349,9 +377,10 @@ Carried to stage 2:
   more ports.
 - Task 10: `new_page_stride` is quadratic in the page count for a
   scrollback of 0 (bounded by the screen height, so a few pages).
-- Task 10 and R4: `compare_dumps_at_limit` accepts a shorter Ghostty
-  history whenever kimbo-vt is at its limit, which could hide a
-  `CSI 3 J` difference within one page; stage 2's resize form for
+- Task 10 (kimbo-vt keeps exactly N lines of scrollback by design):
+  `compare_dumps_at_limit` accepts a shorter Ghostty history whenever
+  kimbo-vt is at its limit, which could hide a `CSI 3 J` difference
+  within one page; stage 2's resize form for
   `differences.toml` is the place to tighten it.
 - Task 13: XTSHIFTESCAPE is not in the state differential, and the paste
   differential builds `PasteOptions` by hand; both are covered by ported

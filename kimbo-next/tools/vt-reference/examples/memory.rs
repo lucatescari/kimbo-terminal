@@ -1,6 +1,6 @@
 //! Memory per engine for the perf checkpoint (docs/kimbo-vt-perf.md):
 //!
-//!     cargo run -p vt-reference --release --example memory
+//!     cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory
 //!
 //! Three workloads at 80x24 and 200x50, each with 10_000 lines of
 //! scrollback: an idle shell (a prompt, no history), full scrollback (8 MiB

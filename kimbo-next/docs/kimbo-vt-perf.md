@@ -45,14 +45,17 @@ Run them:
 
 ```sh
 cd kimbo-next
-cargo bench -p kimbo-vt --bench throughput          # kimbo-vt only, no Zig
-cargo bench -p vt-reference --bench engines         # all three, needs Zig
+# kimbo-vt only, no Zig
+cargo bench -p kimbo-vt --bench throughput
+# all three, needs Zig (vt-reference is its own workspace)
+cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines
 ```
 
 ## Print-path throughput (Task 5b)
 
-Same benches, same machine, all three engines in one
-`cargo bench -p vt-reference --bench engines` run (Criterion medians, MiB/s).
+Same benches, same machine, all three engines in one run of
+`cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines`
+(Criterion medians, MiB/s).
 "Before" is kimbo-vt at ec948ca measured on the same day. The machine was
 not idle during these runs (load average 8 to 14 from other work), so
 individual numbers move by several percent between runs; the
@@ -73,7 +76,10 @@ still does width and grapheme work on `parse_unicode` that kimbo-vt does
 not do yet (Task 9).
 
 Peak memory during `feed_cat_238mb_equivalent`: kimbo-vt 6.56 MiB
-(`memory_bytes`, was 6.51), Ghostty 6.64 MiB. The extra 50 KiB is the
+(`memory_bytes`, was 6.51), Ghostty 6.64 MiB. These two kimbo-vt numbers
+are from before the Task 17 fix to `memory_bytes`, which counted some
+page structs twice; the corrected figure is 0.08 MiB lower (6.48 MiB, see
+the stage 1 checkpoint below). The extra 50 KiB is the
 per-page list of recent styles (136 bytes a page, counted for every page
 slot the page deque has reserved).
 
@@ -155,10 +161,10 @@ cost after the parser.
 
 ## Memory
 
-`cargo run -p vt-reference --release --example memory`. Two sizes (80x24 and
-a wide 200x50 window), 10_000 lines of scrollback, two loads: an idle shell
-(a coloured prompt, no history) and full scrollback (8 MiB of the `cat` mix,
-far more than 10_000 lines).
+`cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory`.
+Two sizes (80x24 and a wide 200x50 window), 10_000 lines of scrollback,
+two loads: an idle shell (a coloured prompt, no history) and full
+scrollback (8 MiB of the `cat` mix, far more than 10_000 lines).
 
 How each engine is measured:
 
@@ -173,19 +179,23 @@ How each engine is measured:
 Bytes per cell divides by the rows the engine kept (scrollback plus screen)
 times the columns.
 
+The kimbo-vt full-scrollback rows use the corrected `memory_bytes` of
+Task 17 (each page struct counted once, equal to the counting allocator's
+heap delta); before that fix they read 6.56 MiB and 15.91 MiB.
+
 | engine | size | load | memory | rows kept | bytes/cell |
 |---|---|---|---|---|---|
 | kimbo-vt | 80x24 | idle | 0.04 MiB | 24 | (23.7, fixed overhead) |
 | Ghostty | 80x24 | idle | 0.39 MiB | 24 | (213, one whole page) |
 | alacritty | 80x24 | idle | 2.09 MiB | 24 | (1141) |
-| kimbo-vt | 80x24 | full | 6.56 MiB | 10_024 | 8.6 |
+| kimbo-vt | 80x24 | full | 6.48 MiB | 10_024 | 8.5 |
 | Ghostty | 80x24 | full | 6.64 MiB | 9_873 | 8.8 |
 | Ghostty | 80x24 | full, compressed | 1.58 MiB | 9_873 | 2.1 |
 | alacritty | 80x24 | full | 20.90 MiB | 10_024 | 27.3 |
 | kimbo-vt | 200x50 | idle | 0.10 MiB | 50 | (10.7) |
 | Ghostty | 200x50 | idle | 0.39 MiB | 50 | (41.0) |
 | alacritty | 200x50 | idle | 2.46 MiB | 50 | (258) |
-| kimbo-vt | 200x50 | full | 15.91 MiB | 10_050 | 8.3 |
+| kimbo-vt | 200x50 | full | 15.83 MiB | 10_050 | 8.3 |
 | Ghostty | 200x50 | full | 16.41 MiB | 9_977 | 8.6 |
 | Ghostty | 200x50 | full, compressed | 2.01 MiB | 9_977 | 1.1 |
 | alacritty | 200x50 | full | 48.75 MiB | 10_050 | 25.4 |
@@ -195,14 +205,14 @@ compression. kimbo-vt had none at this checkpoint; Task 14b added it (see
 "Compressed cold scrollback (Task 14b)" below: 1.05 MiB and 1.28 MiB).
 
 Ten tabs, engine only (10 x one tab with full scrollback): kimbo-vt 65 MiB at
-80 columns, 159 MiB at 200 columns uncompressed. With Ghostty-style
+80 columns, 158 MiB at 200 columns uncompressed. With Ghostty-style
 compression the same would be about 16 MiB and 20 MiB; with kimbo-vt's own,
 since Task 14b, 10.5 MiB and 12.8 MiB.
 
 ## Is kimbo-vt on track?
 
 - **Cell storage: yes.** A cell is 8 bytes; with row metadata and intern
-  tables a full scrollback costs 8.3 to 8.6 bytes per cell, slightly below
+  tables a full scrollback costs 8.3 to 8.5 bytes per cell, slightly below
   Ghostty uncompressed and a third of alacritty. An idle tab is tiny (40 KiB
   at 80x24).
 - **Throughput: yes, after Task 5b** (stage 1 numbers: "Stage 1
@@ -212,14 +222,14 @@ since Task 14b, 10.5 MiB and 12.8 MiB.
   (Task 5b). At the stage 1 checkpoint, with every stage 1 feature on the
   print path, it is 1.30 times on plain ASCII, 1.16 times on SGR heavy
   output, 1.33 times on the `cat` mix and 1.8 times on Unicode (now with
-  width and grapheme work), 257 to 869 MiB/s; R16's bar of 1.25 times on
-  ASCII is missed (see the checkpoint section).
+  width and grapheme work), 257 to 869 MiB/s; the checkpoint bar of 1.25
+  times on ASCII is missed (see the checkpoint section).
 - **"10 tabs under 200 MB" with full scrollback: needs compression.** The
   pass bar counts the whole app, and an idle tab may already use up to
   120 MB. That leaves about 80 MB for nine more tabs, under 9 MB a tab for
   engine, renderer and everything else. Full scrollback is 6.5 MiB a tab at
-  80 columns (barely fits, with nothing left for rendering) and 15.9 MiB at
-  200 columns (does not fit: the engines alone would need 159 MiB). So full
+  80 columns (barely fits, with nothing left for rendering) and 15.8 MiB at
+  200 columns (does not fit: the engines alone would need 158 MiB). So full
   scrollback cannot meet the bar without compression, and per the design,
   compressed cold scrollback moves into stage 1 (a new task after Task 14).
   Ghostty's numbers show the size of the win: 1.6 to 2 MiB a tab compressed.
@@ -259,19 +269,24 @@ the module docs of `crates/kimbo-vt/src/storage/compress.rs`; in short:
   page at a time and compresses each new page once it is full and all its
   rows came from compressed pages.
 
-Memory, `cargo run -p vt-reference --release --example memory` (same
-workloads as the memory table above; deterministic, measured at any load):
+Memory, from
+
+    cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory
+
+(same workloads as the memory table above; deterministic, measured at any
+load):
 
 | size | load | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed |
 |---|---|---|---|---|---|
 | 80x24 | idle | 0.04 MiB | 0.04 MiB | 0.39 MiB | |
-| 80x24 | full | 6.56 MiB | 1.05 MiB (16 %, 1.4 bytes a cell) | 6.64 MiB | 1.58 MiB |
+| 80x24 | full | 6.48 MiB | 1.05 MiB (16 %, 1.4 bytes a cell) | 6.64 MiB | 1.58 MiB |
 | 200x50 | idle | 0.10 MiB | 0.10 MiB | 0.39 MiB | |
-| 200x50 | full | 15.91 MiB | 1.28 MiB (8 %, 0.7 bytes a cell) | 16.41 MiB | 2.01 MiB |
+| 200x50 | full | 15.83 MiB | 1.28 MiB (8 %, 0.7 bytes a cell) | 16.41 MiB | 2.01 MiB |
 
 An idle tab has no page that is entirely history, so nothing changes. Of
 the 1.05 MiB at 80 columns, 0.16 MiB is the uncompressed row metadata. The
-counting allocator's heap delta agrees with `memory_bytes` within 0.01 MiB. Reflowing the compressed full tab to one
+counting allocator's heap delta agrees with `memory_bytes` within 0.01 MiB.
+Reflowing the compressed full tab to one
 column less peaks at 1.58 MiB of heap at 80 columns (2.02 MiB at 200) and
 leaves 1.20 MiB (1.37 MiB): history stays compressed through the resize
 instead of growing back to 6.5 MiB.
@@ -303,13 +318,14 @@ in total.
 
 ## Stage 1 checkpoint (Task 17)
 
-All three engines re-benched at the end of plan 1 (ruling R16), on
+All three engines re-benched at the end of plan 1, on
 `feat/kimbo-vt-core` after the profiling pass below. Same machine and
-toolchain as above. `cargo bench -p vt-reference --bench engines` was run
-three times in a row and each number is the best of the three Criterion
-medians. The 1-minute load average was 3.97 at the start of the first run,
-3.72 and 3.36 between runs and 3.60 at the end (the bar for trusted numbers
-is below 4); the three runs agree within 1 to 3 %.
+toolchain as above.
+`cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines`
+was run three times in a row and each number is the best of the three
+Criterion medians. The 1-minute load average was 3.97 at the start of the
+first run, 3.72 and 3.36 between runs and 3.60 at the end (the bar for
+trusted numbers is below 4); the three runs agree within 1 to 3 %.
 
 New workload, `parse_status_line`: 16 MiB of the ASCII lines with a
 scrolling region over every row but the last (`CSI 1;23 r`), and every
@@ -330,10 +346,13 @@ Times (ms) and MiB/s, with the change since checkpoint 1 (Task 5):
 
 `parse_unicode` now includes width and grapheme work (Task 9), which it did
 not at Task 5. Peak memory during `feed_cat_238mb_equivalent`: kimbo-vt
-6.56 MiB (`memory_bytes`), Ghostty 6.64 MiB.
+6.48 MiB (`memory_bytes`, after the fix that counts each page struct
+once), Ghostty 6.64 MiB.
 
-Against ruling R16's bar: `parse_unicode` is under 63 ms (62.2), and
-`parse_ascii` is 1.30 times Ghostty's time, over the 1.25 bar. The previous
+Against the bar the owner set for this checkpoint (`parse_ascii` within
+1.25 times Ghostty's time, `parse_unicode` at most 63 ms): `parse_unicode`
+is under 63 ms (62.2), and `parse_ascii` is 1.30 times Ghostty's time,
+over the 1.25 bar. The previous
 measurement, at a021a57 under a load of 2.4 to 5.8, was 18.28 ms and about
 1.27 times; kimbo-vt has not moved, Ghostty measured slightly faster here.
 
@@ -370,8 +389,9 @@ was rebuilt from every row again and again. What changed:
   before with 279,841 rebuild row reads over 40,000 lines.
 - The row index map and the hyperlink cell map hash their keys (row ids,
   handed out in order, and cell indexes within one page: values the engine
-  makes, not ones a program picks) with one multiply instead of SipHash. `RowIndex::remove_at` skips the lookup when
-  the map is empty, the usual case.
+  makes, not ones a program picks) with one multiply instead of SipHash.
+  `RowIndex::remove_at` skips the lookup when the map is empty, the usual
+  case.
 - A whole-row move between two rows checks the destination for references
   in one branch-free pass and only then releases; the source's hyperlink
   check no longer stops at the first linked cell (a search loop that does
@@ -440,8 +460,8 @@ done at the checkpoint.
 
 ### Memory with the status-line workload
 
-`cargo run -p vt-reference --release --example memory`, 8 MiB of the
-status-line input, 10,000 lines of scrollback:
+`cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory`,
+8 MiB of the status-line input, 10,000 lines of scrollback:
 
 | size | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed | alacritty |
 |---|---|---|---|---|---|
@@ -455,15 +475,18 @@ extra once history is one run in the row index.
 of every uncompressed page and of the spare page twice (once in the slot or
 list size, once in the page's own count), a deferred Task 2 minor. Fixed,
 with a test; `memory_bytes` now equals the counting allocator's heap delta.
-The full-scrollback rows of the tables above, taken before the fix, are
-0.08 MiB high: 6.48 MiB at 80x24 (8.5 bytes a cell) and 15.83 MiB at
-200x50 (8.3), and the `feed_cat_238mb_equivalent` peak is about 6.48 MiB.
+The full-scrollback rows of the tables above were measured before the fix
+and read 0.08 MiB high; they now show the corrected numbers, 6.48 MiB at
+80x24 (8.5 bytes a cell) and 15.83 MiB at 200x50 (8.3), and the
+`feed_cat_238mb_equivalent` peak is about 6.48 MiB.
 Compressed sizes and idle tabs do not change (0.04 MiB, 0.10 MiB).
 
 ## The Ghostty reference build
 
 `tools/vt-reference` uses the `libghostty-vt` crate (uzaaft/libghostty-rs),
-which builds Ghostty from source with Zig and links it statically.
+which builds Ghostty from source with Zig and links it statically. It is
+its own workspace with its own lockfile, outside the kimbo-next workspace,
+so building the app never fetches that git dependency or needs Zig.
 
 - The published `libghostty-vt` / `libghostty-vt-sys` 0.2.2 build Ghostty
   a887df42c56f6de86c0fe6da9c4eeca37931e083 (July 2026, 1.3.2-dev, 2333
@@ -492,10 +515,10 @@ which builds Ghostty from source with Zig and links it statically.
 `differential_case(name, cols, rows, bytes)` run both engines and diff their
 `GridDump`s. Notes on what is compared:
 
-- Scrollback (ruling R4): kimbo-vt keeps exactly N lines. Ghostty vt-1.0.2
+- Scrollback (by design): kimbo-vt keeps exactly N lines. Ghostty vt-1.0.2
   removes whole pages from the top while its history is over N, so once
   past the limit it keeps fewer than N (between N minus one page and N; at
-  8 columns a page holds about 5000 rows). The ruling assumed Ghostty keeps
+  8 columns a page holds about 5000 rows). The design assumed Ghostty keeps
   at least N. `compare_dumps_at_limit` allows for exactly that case: when
   kimbo-vt is at the limit and Ghostty holds fewer rows, the newest rows
   both kept are compared. Any other history length difference is reported.

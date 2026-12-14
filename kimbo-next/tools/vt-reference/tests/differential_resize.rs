@@ -259,10 +259,10 @@ fn alternate_screen_does_not_reflow() {
 }
 
 // With a scrollback limit that the reflow crosses. kimbo-vt keeps exactly
-// the limit and Ghostty whole pages (ruling R4), so only a single narrowing
-// is compared (the newest rows both keep). Once kimbo-vt has evicted rows
-// Ghostty still has, a later widening rewraps different history and the
-// two cannot agree; `ghostty_reflow.rs` checks the exact limit instead.
+// the limit by design and Ghostty keeps whole pages, so only a single
+// narrowing is compared (the newest rows both keep). Once kimbo-vt has
+// evicted rows Ghostty still has, a later widening rewraps different
+// history and the two cannot agree; `ghostty_reflow.rs` checks the exact limit instead.
 #[test]
 fn small_scrollback_limit() {
     let mut text = String::new();

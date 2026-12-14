@@ -235,7 +235,7 @@ uploaded):
 
 ```sh
 cd kimbo-next
-cargo test -p vt-reference --test recordings
+cargo test --manifest-path tools/vt-reference/Cargo.toml --test recordings
 ```
 
 ## 4. Send for approval

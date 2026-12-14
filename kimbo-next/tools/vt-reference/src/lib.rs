@@ -156,7 +156,7 @@ pub fn compare_dumps(kimbo: &GridDump, ghostty: &GridDump) -> Result<(), Vec<Str
 
 /// [`compare_dumps`] for two terminals configured with `limit` lines of
 /// scrollback, allowing for the one way the engines may keep different
-/// history (ruling R4).
+/// history (kimbo-vt keeps exactly the limit by design).
 ///
 /// kimbo-vt keeps exactly `limit` lines once past it. Ghostty evicts whole
 /// pages: in vt-1.0.2 it removes pages from the top while its history is
@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(unescape(&escape(b"\x1b[3J a\\b\"'")), b"\x1b[3J a\\b\"'");
     }
 
-    // Recording entries (ruling R20).
+    // differences.toml entries for recorded sessions.
 
     use vt_record::format::{Frame, Recording};
 

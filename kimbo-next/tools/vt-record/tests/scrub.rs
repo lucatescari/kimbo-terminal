@@ -111,7 +111,7 @@ fn a_non_ascii_user_keeps_byte_length_and_width() {
     assert_eq!(width(&text), width(line), "{text:?}");
     // Grapheme cluster by cluster, each replacement has the byte length
     // and width of the cluster it replaces (a letter and its combining
-    // mark are replaced together, by one filler: R24).
+    // mark are replaced together, by one filler).
     assert_eq!(clusters(&text), clusters(line), "{text:?}");
     for gone in ["jöße", "山田", "𠮷", "Jose\u{301}", "\u{301}"] {
         assert!(!text.contains(gone), "{gone} left in {text:?}");
@@ -529,7 +529,7 @@ db https://acme-rtdb-11.firebaseio.com, app https://acme-gae-5.appspot.com\r\n";
     assert!(text.contains(".web.app and https://"), "{text:?}");
 }
 
-// Ruling R21: the self-check judges the screen.
+// The self-check judges the screen, not the scrubbed bytes.
 
 use scrub::screen_check;
 
@@ -722,7 +722,7 @@ fn the_screen_check_after_a_resize_still_sees_everything() {
     assert!(hits.iter().any(|h| h.frame == 1), "{hits:?}");
 }
 
-// Ruling R23: rows edited after they were scanned, short-word and public
+// Rows edited after they were scanned, short-word and public
 // names, overstrike.
 
 fn out(b: &[u8]) -> Frame {
@@ -767,7 +767,7 @@ fn windows(lit: &str) -> Vec<String> {
     w
 }
 
-fn r23_cases() -> Vec<(&'static str, Secrets, Vec<Frame>, &'static str)> {
+fn edited_row_cases() -> Vec<(&'static str, Secrets, Vec<Frame>, &'static str)> {
     let mut a1 = b"\x1b[1;7He\x1b[24;1H".to_vec();
     a1.extend(b"\r\n".repeat(30));
     let mut b0 = b"\x1b[24;1H".to_vec();
@@ -849,8 +849,8 @@ fn r23_cases() -> Vec<(&'static str, Secrets, Vec<Frame>, &'static str)> {
 }
 
 #[test]
-fn r23_scrubbed_screens_are_clean() {
-    for (name, s, frames, lit) in r23_cases() {
+fn scrubbed_screens_are_clean() {
+    for (name, s, frames, lit) in edited_row_cases() {
         let r = Recording {
             cols: 80,
             rows: 24,
@@ -875,8 +875,8 @@ fn r23_scrubbed_screens_are_clean() {
 }
 
 #[test]
-fn r23_a_weakened_scrub_is_caught_without_a_resize() {
-    for (name, s, frames, lit) in r23_cases() {
+fn a_weakened_scrub_is_caught_without_a_resize() {
+    for (name, s, frames, lit) in edited_row_cases() {
         let r = Recording {
             cols: 80,
             rows: 24,
@@ -900,7 +900,7 @@ fn r23_a_weakened_scrub_is_caught_without_a_resize() {
     }
 }
 
-// Ruling R24: the screen check follows the exact rows of the active area,
+// The screen check follows the exact rows of the active area,
 // whichever alternate screen mode switched screens; combining marks; top
 // level domains.
 
@@ -908,7 +908,7 @@ fn r23_a_weakened_scrub_is_caught_without_a_resize() {
 /// and any of them switches screens), each after a frame that printed all
 /// of the name but its last letter, which is then placed by a cursor
 /// address on the primary screen.
-fn r24_cases() -> Vec<(&'static str, Vec<Frame>)> {
+fn screen_switch_cases() -> Vec<(&'static str, Vec<Frame>)> {
     let first = || out(b"\x1b[Hxx jdoa\r\n");
     vec![
         (
@@ -948,7 +948,7 @@ fn r24_cases() -> Vec<(&'static str, Vec<Frame>)> {
     ]
 }
 
-fn r24_rec(frames: Vec<Frame>) -> Recording {
+fn rec_80x24(frames: Vec<Frame>) -> Recording {
     Recording {
         cols: 80,
         rows: 24,
@@ -957,10 +957,10 @@ fn r24_rec(frames: Vec<Frame>) -> Recording {
 }
 
 #[test]
-fn r24_mixed_alternate_screen_modes_are_seen() {
+fn mixed_alternate_screen_modes_are_seen() {
     let s = user("jdoe");
-    for (name, frames) in r24_cases() {
-        let r = r24_rec(frames);
+    for (name, frames) in screen_switch_cases() {
+        let r = rec_80x24(frames);
         assert!(
             final_screen(&r).contains("xx jdoe"),
             "{name}: the case does not show the name"
@@ -986,10 +986,10 @@ fn r24_mixed_alternate_screen_modes_are_seen() {
 }
 
 #[test]
-fn r24_a_weakened_scrub_is_caught_after_mixed_switches() {
+fn a_weakened_scrub_is_caught_after_mixed_switches() {
     let s = user("jdoe");
-    for (name, frames) in r24_cases() {
-        let r = r24_rec(frames);
+    for (name, frames) in screen_switch_cases() {
+        let r = rec_80x24(frames);
         let mut weak = Secrets::new();
         weak.add(Category::Project, "jdoe");
         let (weakened, _) = scrub::scrub_recording(&r, &weak);
@@ -1008,11 +1008,11 @@ fn pinned_status(lines: usize) -> Recording {
     for i in 0..lines {
         frames.push(out(format!("line {i}\r\n").as_bytes()));
     }
-    r24_rec(frames)
+    rec_80x24(frames)
 }
 
 #[test]
-fn r24_a_pinned_status_row_does_not_make_every_chunk_rescan_the_history() {
+fn a_pinned_status_row_does_not_make_every_chunk_rescan_the_history() {
     let s = user("jdoe");
     let (hits, scanned) = scrub::screen_check_counted(&pinned_status(12000), &s);
     assert!(hits.is_empty(), "{hits:?}");
@@ -1032,21 +1032,21 @@ fn r24_a_pinned_status_row_does_not_make_every_chunk_rescan_the_history() {
 }
 
 #[test]
-fn r24_a_row_edited_in_the_scrollback_of_a_pinned_region_is_seen() {
+fn a_row_edited_in_the_scrollback_of_a_pinned_region_is_seen() {
     // The name's last letter is placed on a row that is still in the
     // scroll region, then that row scrolls into the scrollback in the same
     // chunk.
     let s = user("jdoe");
     let mut f = b"\x1b[1;23r\x1b[1;7He\x1b[23;1H".to_vec();
     f.extend(b"\n".repeat(40));
-    let r = r24_rec(vec![out(b"\x1b[Hxx jdoa\r\n"), out(&f)]);
+    let r = rec_80x24(vec![out(b"\x1b[Hxx jdoa\r\n"), out(&f)]);
     assert!(final_screen(&r).contains("xx jdoe"));
     let hits = screen_check(&r, &s);
     assert!(hits.iter().any(|h| h.frame == 1), "{hits:?}");
 }
 
 #[test]
-fn r24_combining_marks_do_not_hide_a_name() {
+fn combining_marks_do_not_hide_a_name() {
     let s = user("jdoe");
     for text in [
         "jd\u{301}oe",
@@ -1107,7 +1107,7 @@ impl TapCursor for kimbo_vt::Terminal {
 }
 
 #[test]
-fn r24_top_level_domains_of_an_email_are_public() {
+fn top_level_domains_of_an_email_are_public() {
     let mut s = Secrets::new();
     s.add(Category::User, "jdoe");
     s.add(Category::Email, "jdoe@example.com");
@@ -1136,7 +1136,7 @@ fn r24_top_level_domains_of_an_email_are_public() {
 }
 
 #[test]
-fn r24_a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
+fn a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
     // `jd` ends a soft-wrapped row that scrolls into the scrollback; the
     // rest of the name is placed on its continuation row, still active.
     let s = user("jdoe");
@@ -1152,7 +1152,7 @@ fn r24_a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
             out(&[second.as_slice(), b"\x1b[1;2He"].concat()),
         ],
     ] {
-        let r = r24_rec(frames);
+        let r = rec_80x24(frames);
         assert!(final_screen(&r).contains("jdoe"));
         let n = r.frames.len();
         let hits = screen_check(&r, &s);
@@ -1160,12 +1160,12 @@ fn r24_a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
     }
 }
 
-// Ruling R25: the top level domain rule only for email domains with a
+// The top level domain rule only for email domains with a
 // real label, marks in percent-encoded URIs, link targets on screen, and
 // grid size changes without a resize frame.
 
 #[test]
-fn r25_the_tld_rule_does_not_hide_pieces_of_a_user_name() {
+fn the_tld_rule_does_not_hide_pieces_of_a_user_name() {
     let s = user("jan.de");
     let line = b"~/..an.de\r\n";
     assert!(!screen_check(&rec(line), &s).is_empty());
@@ -1176,7 +1176,7 @@ fn r25_the_tld_rule_does_not_hide_pieces_of_a_user_name() {
 }
 
 #[test]
-fn r25_a_short_domain_label_keeps_its_tld_windows() {
+fn a_short_domain_label_keeps_its_tld_windows() {
     for (email, shown, piece) in [
         ("jdoe@ab.co", &b"see https://git.ab.co/x\r\n"[..], "ab.co"),
         ("ai@io.ai", &b"see io.ai/x\r\n"[..], "io.ai"),
@@ -1198,7 +1198,7 @@ fn r25_a_short_domain_label_keeps_its_tld_windows() {
 }
 
 #[test]
-fn r25_a_combining_mark_in_a_percent_encoded_uri_is_seen() {
+fn a_combining_mark_in_a_percent_encoded_uri_is_seen() {
     let s = user("jdoe");
     for b in [
         &b"\x1b]8;;https://x.test/u/jd%CC%81oe\x1b\\link\x1b]8;;\x1b\\\r\n"[..],
@@ -1218,7 +1218,7 @@ fn r25_a_combining_mark_in_a_percent_encoded_uri_is_seen() {
 }
 
 #[test]
-fn r25_the_screen_check_reads_link_targets() {
+fn the_screen_check_reads_link_targets() {
     let s = user("jdoe");
     // The name only in the target, plain, encoded and with a mark.
     for b in [
@@ -1232,7 +1232,7 @@ fn r25_the_screen_check_reads_link_targets() {
     // And a link scrolled into the scrollback in a later chunk.
     let mut more = b"x\r\n".repeat(40);
     more.extend(b"done");
-    let r = r24_rec(vec![
+    let r = rec_80x24(vec![
         out(b"\x1b]8;;https://x.test/u/j%64oe\x1b\\link\x1b]8;;\x1b\\\r\n"),
         out(&more),
     ]);
@@ -1240,7 +1240,7 @@ fn r25_the_screen_check_reads_link_targets() {
 }
 
 #[test]
-fn r25_deccolm_on_a_recording_of_another_width_rescans_everything() {
+fn deccolm_on_a_recording_of_another_width_rescans_everything() {
     // DECCOLM 80 on a 100-column recording changes the grid without a
     // resize frame and without the 132-column mode changing.
     let s = user("jdoe");
@@ -1256,9 +1256,9 @@ fn r25_deccolm_on_a_recording_of_another_width_rescans_everything() {
 }
 
 #[test]
-fn r25_a_link_split_across_frames_is_read() {
+fn a_link_split_across_frames_is_read() {
     let s = user("jdoe");
-    let r = r24_rec(vec![
+    let r = rec_80x24(vec![
         out(b"\x1b]"),
         // Not closed: no other OSC 8 in the stream.
         out(b"8;;https://x.test/u/j%64oe\x1b\\link\r\n"),
@@ -1266,11 +1266,11 @@ fn r25_a_link_split_across_frames_is_read() {
     assert!(screen_check(&r, &s).iter().any(|h| h.frame == 1));
 }
 
-// Ruling R26: the top level domain rule only after the `@` of an email,
+// The top level domain rule only after the `@` of an email,
 // and every sequence introducer kimbo-vt accepts, C1 bytes included.
 
 #[test]
-fn r26_the_tld_rule_ignores_the_local_part_of_an_email() {
+fn the_tld_rule_ignores_the_local_part_of_an_email() {
     let mut s = Secrets::new();
     s.add(Category::Email, "jana.de@mail.test");
     let line = b"hi na.de here\r\n";
@@ -1282,7 +1282,7 @@ fn r26_the_tld_rule_ignores_the_local_part_of_an_email() {
 }
 
 #[test]
-fn r26_an_account_name_with_a_dot_has_no_public_tld() {
+fn an_account_name_with_a_dot_has_no_public_tld() {
     let b = b"remote https://gitlab.com/jana.de/repo\r\nsee ~/na.de/x\r\n";
     let r = rec(b);
     let (scrubbed, report) = scrub::scrub_recording(&r, &Secrets::new());
@@ -1322,7 +1322,7 @@ fn link_targets(b: &[u8]) -> Vec<String> {
 }
 
 #[test]
-fn r26_sequences_opened_by_c1_bytes_are_scrubbed() {
+fn sequences_opened_by_c1_bytes_are_scrubbed() {
     let s = user("jdoe");
     for b in [
         // OSC opened by C1 0x9D after ESC, and from inside a CSI.
@@ -1356,7 +1356,7 @@ fn r26_sequences_opened_by_c1_bytes_are_scrubbed() {
 }
 
 #[test]
-fn r26_the_screen_check_reads_a_c1_link_target() {
+fn the_screen_check_reads_a_c1_link_target() {
     let s = user("jdoe");
     let b = b"\x1b\x9d8;;https://x.test/u/j%64oe\x1b\\link\r\n";
     assert_eq!(link_targets(b), vec!["https://x.test/u/j%64oe".to_string()]);

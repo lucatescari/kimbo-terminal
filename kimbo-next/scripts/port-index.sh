@@ -84,7 +84,7 @@ if [ "$MODE" = check ]; then
       sed -n -E 's/^- \[([^]]*)\] (\(partial: [^)]*\) )?([^:]*\/)?([^/:]+\.zig): (.*)$/M\t\4: \5\t\1/p' "$OUT"
       grep -rhE '^[[:space:]]*// Ghostty: [^ ]+\.zig ".*"\.[[:space:]]*$' \
         "$ROOT/crates/kimbo-vt/src" "$ROOT/crates/kimbo-vt/tests" "$ROOT/tools/vt-reference" \
-        --include='*.rs' |
+        --include='*.rs' --exclude-dir=target |
         sed -E 's/^[[:space:]]*\/\/ Ghostty: ([^ ]+)\.zig "(.*)"\.[[:space:]]*$/R\t\1.zig: \2/'
     } | awk -F '\t' '
       $1 == "M" { mark[$2] = $3; next }

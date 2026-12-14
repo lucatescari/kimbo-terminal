@@ -1,7 +1,7 @@
 //! kimbo-vt, Ghostty (libghostty-vt vt-1.0.2) and alacritty_terminal on the
 //! same inputs (`crates/kimbo-vt/benches/inputs.rs`):
 //!
-//!     cargo bench -p vt-reference
+//!     cargo bench --manifest-path tools/vt-reference/Cargo.toml
 //!
 //! Every engine gets a fresh 80x24 terminal with 10_000 lines of scrollback
 //! per iteration (created outside the timed part) and the input in 64 KiB

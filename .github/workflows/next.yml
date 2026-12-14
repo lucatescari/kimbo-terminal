@@ -49,12 +49,13 @@ jobs:
 
       - name: Rustfmt, clippy and tests (kimbo-next)
         working-directory: kimbo-next
-        run: cargo fmt --check && cargo clippy --workspace --exclude vt-reference --all-targets -- -D warnings && cargo test
+        run: cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 
   # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
   # source with Zig, runs the differential tests and the benchmarks once in
-  # criterion's quick mode. Kept out of `next (macos)` so that job never
-  # needs Zig.
+  # criterion's quick mode, and checks that the fuzz targets still compile.
+  # Kept out of `next (macos)` so that job never needs Zig. vt-reference and
+  # fuzz are workspaces of their own (own lockfiles), outside kimbo-next's.
   vt-reference:
     name: vt-reference (macos)
     runs-on: macos-15
@@ -76,16 +77,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: kimbo-next -> target
+          workspaces: |
+            kimbo-next/tools/vt-reference -> target
+            kimbo-next -> target
           key: vt-reference
 
       - name: Clippy and differential tests (vt-reference)
         working-directory: kimbo-next
-        run: cargo clippy -p vt-reference --all-targets -- -D warnings && cargo test -p vt-reference
+        run: |
+          cargo clippy --manifest-path tools/vt-reference/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path tools/vt-reference/Cargo.toml
+
+      # A check needs no nightly (only running cargo-fuzz does). It shares
+      # vt-reference's target directory so libghostty-vt is not built twice.
+      - name: Fuzz targets compile (fuzz)
+        working-directory: kimbo-next/fuzz
+        env:
+          CARGO_TARGET_DIR: ../tools/vt-reference/target
+        run: cargo check --all-targets --features ghostty
 
       - name: Benchmarks, quick mode
         working-directory: kimbo-next
         run: |
           cargo bench -p kimbo-vt --bench throughput -- --quick
-          cargo bench -p vt-reference --bench engines -- --quick
-          cargo run -p vt-reference --release --example memory
+          cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines -- --quick
+          cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory

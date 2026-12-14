@@ -195,7 +195,7 @@ fn glitch_text_matches() {
     }
 }
 
-// Ruling R11: Task 4's mixed stream (`basic.rs`) through both engines.
+// Task 4's mixed stream (`basic.rs`) through both engines.
 #[test]
 fn mixed_stream_matches() {
     let stream = mixed_stream::mixed_stream();
