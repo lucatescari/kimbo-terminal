@@ -11,10 +11,17 @@
 //! go through [`TerminalView::send_input`], which scrolls a scrolled back
 //! viewport to the bottom; input the pane refuses (see `Pane::write`)
 //! plays the system bell. Key releases are not reported (no engine models
-//! them yet). IME and dead keys are spike 1d: text comes from
-//! `Keystroke::key_char`. Keypad keys are not told apart from the main
-//! keys: gpui 0.3.0 reports no keypad flag, so application keypad mode
-//! (DECKPAM) has no effect.
+//! them yet). Text comes from `Keystroke::key_char`, except what an input
+//! method or a dead key composes: that arrives through the view's text
+//! input handler (`ime`). gpui's macOS window gives a key to the window's
+//! input context before [`TerminalView::key_down`] while text is marked,
+//! for keys that type no text (arrows, Escape) and, with an input method
+//! active, for printable keys; a key the input context does not use comes
+//! back to `key_down` once (`doCommandBySelector:`). While text is marked
+//! `key_down` sends nothing: Return and Escape then belong to the input
+//! method (commit, cancel), never to the program. Keypad keys are not
+//! told apart from the main keys: gpui 0.3.0 reports no keypad flag, so
+//! application keypad mode (DECKPAM) has no effect.
 //!
 //! Mouse: reports go to the program only when its mouse mode asks (the
 //! engine decides), in the program's screen coordinates: while the
@@ -214,7 +221,8 @@ impl TerminalView {
     }
 
     /// A key press while the pane has focus. Stops propagation once the
-    /// key was sent; a key with ⌘ held is left to propagate untouched.
+    /// key was sent; a key with ⌘ held is left to propagate untouched, and
+    /// a key pressed while text is marked is not sent.
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -222,6 +230,11 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.modifiers.platform {
+            return;
+        }
+        if self.marked_text().is_some() {
+            // The composition's key, handed back by the input context: not
+            // the program's (see the module docs).
             return;
         }
         let Some(input) = key_input_from(event, self.option_as_alt) else {

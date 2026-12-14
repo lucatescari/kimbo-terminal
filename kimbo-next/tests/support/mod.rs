@@ -42,6 +42,7 @@
 #![allow(dead_code)]
 
 pub mod appkit;
+pub mod ime;
 pub mod runner;
 
 use std::sync::Arc;

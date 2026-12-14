@@ -97,7 +97,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSEnumerator",
+    "NSGeometry",
+    "NSRange",
     "NSString",
+    "objc2-core-foundation",
 ] }
 
 # Runs on the main thread: the fullscreen test needs a real gpui
@@ -119,6 +122,14 @@ harness = false
 [[test]]
 name = "vibrancy"
 path = "tests/vibrancy.rs"
+harness = false
+
+# IME and dead keys: a real window's NSView is driven through its
+# NSTextInputClient methods and `-[NSApplication sendEvent:]`, in-process,
+# so it needs a real gpui `Application` on the main thread.
+[[test]]
+name = "term_ime"
+path = "tests/term_ime.rs"
 harness = false
 
 # Each test ends the process (the app quits), so the runner starts this

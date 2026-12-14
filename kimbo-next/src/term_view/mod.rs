@@ -47,6 +47,7 @@
 
 pub mod element;
 pub mod font;
+pub mod ime;
 pub mod input;
 pub mod row_cache;
 
@@ -182,6 +183,8 @@ pub struct Frame {
     pub(crate) cell: Size<Pixels>,
     pub(crate) background: Hsla,
     pub(crate) cursor: Option<CursorPaint>,
+    /// Text an input method is composing, drawn over the cursor.
+    pub(crate) marked: Option<ime::MarkedPaint>,
 }
 
 /// What a view tells its tab.
@@ -252,6 +255,8 @@ pub struct TerminalView {
     /// Option as Meta for this pane's keys.
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
+    /// Text an input method is composing (see `ime`).
+    marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
     /// shaped rows and no copy of the grid.
     visible: bool,
@@ -337,6 +342,7 @@ impl TerminalView {
             focus_handle: cx.focus_handle(),
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
+            marked: None,
             visible: true,
             exit_reported: false,
             _redraw: redraw,
@@ -761,6 +767,7 @@ impl TerminalView {
             cell: self.cell_size(),
             background: background.into(),
             cursor: self.cursor_paint(bounds.origin, window),
+            marked: self.marked_paint(bounds.origin, window),
         }
     }
 

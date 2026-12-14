@@ -1,7 +1,9 @@
 //! `TerminalElement`: the gpui element that paints a [`TerminalView`]'s
 //! grid. Prepaint asks the view for a [`Frame`] (rows shaped through the
 //! row cache); paint draws the default background, the background runs,
-//! the text runs and the cursor, clipped to the element.
+//! the text runs, the cursor and any marked (composing) text, clipped to
+//! the element, and registers the view as the window's text input handler
+//! while it has focus (see `ime`).
 
 use gpui::{
     fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
@@ -9,6 +11,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign, Window,
 };
 
+use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
 
 pub struct TerminalElement {
@@ -76,6 +79,13 @@ impl Element for TerminalElement {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_frame(bounds, frame, window, cx)
         });
+        // IME and dead keys reach the view through this, while it has focus.
+        let focus = self.view.read(cx).focus_handle().clone();
+        window.handle_input(
+            &focus,
+            TerminalInputHandler::new(bounds, self.view.downgrade()),
+            cx,
+        );
         // Mouse and wheel input (see `input`). Releases and drags are
         // followed outside the grid too.
         let view = self.view.clone();
@@ -188,5 +198,14 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         Some(CursorPaint::Rect { bounds, color }) => {
             window.paint_quad(fill(*bounds, *color));
         }
+    }
+
+    // Marked text covers the cursor and the cells under it.
+    if let Some(marked) = &frame.marked {
+        window.paint_quad(fill(marked.cells, marked.background));
+        let _ = marked
+            .line
+            .paint(marked.cells.origin, ch, TextAlign::Left, None, window, cx);
+        window.paint_quad(fill(marked.underline, marked.color));
     }
 }
