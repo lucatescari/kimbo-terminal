@@ -43,10 +43,13 @@ use crate::engine::{
     OptionAsAlt,
 };
 
-/// Option as Meta until the settings plan reads it from the config: both
-/// Option keys act as Alt. gpui 0.3.0 reports no left or right Option, so
-/// [`key_input_from`] treats `Left` and `Right` as `Both` until it does.
-pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::Both;
+/// Option types characters until the settings plan reads the choice from
+/// the config, as Kimbo (xterm.js, `macOptionIsMeta` off) does today: on a
+/// Swiss German layout Option+G is `@`.
+/// Pick `Both` with [`TerminalView::set_option_as_alt`] for Option as Meta.
+/// gpui 0.3.0 reports no left or right Option, so [`key_input_from`] treats
+/// `Left` and `Right` as `Both` until it does.
+pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::None;
 
 /// The most wheel reports or arrow keys one wheel event sends.
 pub const MAX_WHEEL_STEPS: usize = 32;
