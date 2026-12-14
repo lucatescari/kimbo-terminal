@@ -1,0 +1,276 @@
+//! A pane: one shell in a PTY, feeding one [`TerminalEngine`].
+//!
+//! A reader thread per pane reads the PTY and feeds the engine directly (see
+//! [`pump`]). Flow control is the PTY itself: the reader holds no queue of
+//! its own, so when the engine falls behind the kernel's PTY buffer fills
+//! and the program blocks in `write`, instead of output piling up in memory.
+//! The engine lock is held for at most [`MAX_FEED_PER_LOCK`] bytes at a
+//! time, so the UI thread always gets the engine within a frame or two
+//! during a flood. The UI learns about new output through the waker
+//! ([`Pane::set_waker`]), at most once per [`FRAME_INTERVAL`].
+
+mod pump;
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use kimbo_terminal::{PtyOptions, PtySession};
+
+use crate::engine::{EngineEvent, EngineKind, TerminalEngine};
+
+/// Bytes the reader asks the PTY for at a time.
+pub const READ_CHUNK: usize = 64 * 1024;
+/// How long a bulk read waits for the next chunk before handing over what
+/// it has (`read_coalesced`'s settle time).
+pub const READ_SETTLE: Duration = Duration::from_millis(2);
+/// The most output fed to the engine in one hold of its lock.
+pub const MAX_FEED_PER_LOCK: usize = 1024 * 1024;
+/// The waker is called at most once per this interval.
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(8);
+/// Engine events kept for [`Pane::take_events`]; older ones are dropped
+/// once the app stops taking them.
+pub const MAX_QUEUED_EVENTS: usize = 1024;
+/// How long `Drop` waits for the reader thread to end.
+const DROP_JOIN_WAIT: Duration = Duration::from_secs(2);
+
+/// How to start a pane.
+#[derive(Clone, Debug)]
+pub struct PaneOptions {
+    /// The shell; `$SHELL` or `/bin/zsh` when `None`.
+    pub shell: Option<String>,
+    /// The working directory; the app's when `None`.
+    pub cwd: Option<PathBuf>,
+    /// An argv to run before the interactive shell, as
+    /// [`PtySession::new`] runs it.
+    pub command: Option<Vec<String>>,
+    /// Variables set in the shell's environment on top of the app's.
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+    /// Cell size in pixels, for the engine's size reports.
+    pub cell_px: (u16, u16),
+    /// History the engine keeps. The caller creates the engine with it
+    /// ([`PaneOptions::create_engine`]).
+    pub scrollback_lines: usize,
+}
+
+impl Default for PaneOptions {
+    fn default() -> Self {
+        PaneOptions {
+            shell: None,
+            cwd: None,
+            command: None,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            cell_px: (8, 16),
+            scrollback_lines: kimbo_config::config::ScrollbackConfig::default().lines,
+        }
+    }
+}
+
+impl PaneOptions {
+    /// A new engine of `kind` with these options' size and scrollback.
+    pub fn create_engine(&self, kind: EngineKind) -> Box<dyn TerminalEngine> {
+        kind.create(self.cols, self.rows, self.scrollback_lines)
+    }
+}
+
+/// Whether the pane's shell still runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PaneState {
+    Running,
+    /// The shell exited, and all its output has been fed. The exit code, or
+    /// 128 plus the signal for a shell ended by a signal; `None` when the
+    /// status could not be read.
+    Exited(Option<i32>),
+}
+
+type Waker = Box<dyn Fn() + Send>;
+
+/// What the pane and its reader thread share.
+struct Shared {
+    engine: Mutex<Box<dyn TerminalEngine>>,
+    state: Mutex<PaneState>,
+    bytes_fed: AtomicU64,
+    waker: Mutex<Option<Waker>>,
+    events: Mutex<VecDeque<EngineEvent>>,
+    /// Set by `Drop`: the reader stops at its next wakeup.
+    stop: AtomicBool,
+    /// Set by the reader thread as its last act, also on a panic.
+    reader_done: Arc<AtomicBool>,
+}
+
+fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic elsewhere must not take the pane down with it: the data
+    // behind these locks stays consistent between calls.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One shell in a PTY and the engine it feeds.
+pub struct Pane {
+    shared: Arc<Shared>,
+    pty: Arc<Mutex<PtySession>>,
+    reader: Option<JoinHandle<()>>,
+    pid: u32,
+}
+
+/// Tells whether a pane's reader thread has ended, also after the pane is
+/// gone.
+#[derive(Clone, Debug)]
+pub struct ReaderProbe(Arc<AtomicBool>);
+
+impl ReaderProbe {
+    pub fn finished(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl Pane {
+    /// Start the shell and the reader thread. The engine is resized to the
+    /// options' size and cell size before it sees any output.
+    pub fn spawn(mut engine: Box<dyn TerminalEngine>, opts: PaneOptions) -> anyhow::Result<Pane> {
+        engine.resize(opts.cols, opts.rows, opts.cell_px);
+        let pty = PtySession::with_options(PtyOptions {
+            shell: opts.shell,
+            working_directory: opts.cwd,
+            command: opts.command,
+            env: opts.env,
+            size: Some((opts.cols, opts.rows)),
+        })?;
+        let fd = pty.master_raw_fd();
+        let pid = pty.pid();
+        let pty = Arc::new(Mutex::new(pty));
+        let shared = Arc::new(Shared {
+            engine: Mutex::new(engine),
+            state: Mutex::new(PaneState::Running),
+            bytes_fed: AtomicU64::new(0),
+            waker: Mutex::new(None),
+            events: Mutex::new(VecDeque::new()),
+            stop: AtomicBool::new(false),
+            reader_done: Arc::new(AtomicBool::new(false)),
+        });
+        let reader = {
+            let shared = shared.clone();
+            let pty = pty.clone();
+            std::thread::Builder::new()
+                .name(format!("pane-reader-{pid}"))
+                .spawn(move || pump::run(&shared, &pty, fd))?
+        };
+        Ok(Pane {
+            shared,
+            pty,
+            reader: Some(reader),
+            pid,
+        })
+    }
+
+    /// The engine, locked. Hold it briefly: the reader thread waits for it.
+    pub fn engine(&self) -> MutexGuard<'_, Box<dyn TerminalEngine>> {
+        lock(&self.shared.engine)
+    }
+
+    /// Send bytes to the program (keys, pastes, mouse reports).
+    pub fn write(&self, bytes: &[u8]) {
+        lock(&self.pty).write(bytes);
+    }
+
+    /// Resize the engine and the PTY together. The engine lock is held
+    /// across both, so no output is fed between the two.
+    pub fn resize(&self, cols: u16, rows: u16, cell_px: (u16, u16)) {
+        let mut engine = lock(&self.shared.engine);
+        engine.resize(cols, rows, cell_px);
+        lock(&self.pty).resize(cols, rows);
+    }
+
+    pub fn state(&self) -> PaneState {
+        *lock(&self.shared.state)
+    }
+
+    /// Called on the reader thread after new output, at most once per
+    /// [`FRAME_INTERVAL`], and once more after the last output of a burst
+    /// and when the pane ends. It must not block; it is called without the
+    /// engine lock held.
+    pub fn set_waker(&self, f: Box<dyn Fn() + Send>) {
+        *lock(&self.shared.waker) = Some(f);
+    }
+
+    /// Bytes of program output fed to the engine so far.
+    pub fn bytes_fed(&self) -> u64 {
+        self.shared.bytes_fed.load(Ordering::Relaxed)
+    }
+
+    /// Move the engine events raised since the last call into `out`,
+    /// oldest first. At most [`MAX_QUEUED_EVENTS`] wait here.
+    pub fn take_events(&self, out: &mut Vec<EngineEvent>) {
+        out.extend(lock(&self.shared.events).drain(..));
+    }
+
+    /// Bytes the pane itself holds besides the engine: the reader's buffer
+    /// and the events waiting for [`Pane::take_events`]. Output is never
+    /// queued; it stays in the kernel's PTY buffer until the engine takes
+    /// it.
+    pub fn queued_bytes(&self) -> usize {
+        let events = lock(&self.shared.events);
+        let payload: usize = events.iter().map(event_bytes).sum();
+        READ_CHUNK + events.len() * std::mem::size_of::<EngineEvent>() + payload
+    }
+
+    /// The reader thread has ended (the shell exited, or the pane is being
+    /// dropped).
+    pub fn reader_finished(&self) -> bool {
+        self.shared.reader_done.load(Ordering::SeqCst)
+    }
+
+    /// A handle that answers [`Pane::reader_finished`] after the pane is
+    /// dropped.
+    pub fn reader_probe(&self) -> ReaderProbe {
+        ReaderProbe(self.shared.reader_done.clone())
+    }
+
+    /// The shell's process id.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+fn event_bytes(ev: &EngineEvent) -> usize {
+    match ev {
+        EngineEvent::Title(s) | EngineEvent::Cwd(s) => s.len(),
+        EngineEvent::Clipboard { data, .. } => data.len(),
+        EngineEvent::Notification { title, body } => title.len() + body.len(),
+        EngineEvent::Bell | EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => 0,
+    }
+}
+
+impl Drop for Pane {
+    /// Ends the shell's whole process tree and waits a bounded time for the
+    /// reader thread. The reader polls with a timeout and checks the stop
+    /// flag, so it ends even if some process keeps the PTY open.
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        lock(&self.pty).kill_tree();
+        let Some(reader) = self.reader.take() else {
+            return;
+        };
+        let deadline = Instant::now() + DROP_JOIN_WAIT;
+        while !reader.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if reader.is_finished() {
+            let _ = reader.join();
+        } else {
+            // It keeps its own reference to the PTY, so the fd it reads
+            // stays open until it ends.
+            log::error!(
+                "pane {}: reader thread still running {:?} after drop",
+                self.pid,
+                DROP_JOIN_WAIT
+            );
+        }
+    }
+}

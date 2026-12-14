@@ -760,3 +760,125 @@ fn command_arguments_are_not_interpreted_by_the_shell() {
         "command substitution executed — quoting leaked; got: {out}"
     );
 }
+
+// -----------------------------------------------------------------------
+// PtyOptions and try_wait: what kimbo-next's Pane needs on top of `new`.
+// -----------------------------------------------------------------------
+
+/// A temp HOME so no test reads the user's shell config.
+fn temp_home(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("kimbo-pty-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn plain_sh(home: &std::path::Path, command: Vec<&str>) -> kimbo_terminal::PtyOptions {
+    kimbo_terminal::PtyOptions {
+        shell: Some("/bin/sh".to_string()),
+        command: Some(command.into_iter().map(String::from).collect()),
+        env: vec![
+            ("ENV".to_string(), String::new()),
+            ("HOME".to_string(), home.display().to_string()),
+        ],
+        ..Default::default()
+    }
+}
+
+/// Extra variables reach the child and replace inherited ones of the same
+/// name, while Kimbo's own TERM identity still wins.
+#[test]
+#[serial(pty)]
+fn options_env_reaches_the_child() {
+    let home = temp_home("env");
+    let mut opts = plain_sh(
+        &home,
+        vec![
+            "sh",
+            "-c",
+            "printf 'ENVCHK:%s:%s:%s:\\n' \"$KIMBO_PTY_EXTRA\" \"$HOME\" \"$TERM\"",
+        ],
+    );
+    opts.env
+        .push(("KIMBO_PTY_EXTRA".to_string(), "extra-ok".to_string()));
+    opts.env.push(("TERM".to_string(), "dumb".to_string()));
+    let mut session = PtySession::with_options(opts).expect("failed to spawn PTY");
+    let mut out = String::new();
+    drain_until(&mut session, &mut out, Duration::from_secs(5), |s| {
+        s.contains("ENVCHK:extra-ok")
+    });
+    let want = format!("ENVCHK:extra-ok:{}:xterm-256color:", home.display());
+    assert!(out.contains(&want), "want {want:?} in {out:?}");
+}
+
+/// The size is on the PTY before the child starts, so a program that asks
+/// at once sees it.
+#[test]
+#[serial(pty)]
+fn options_size_is_set_before_the_child_runs() {
+    let home = temp_home("size");
+    let mut opts = plain_sh(&home, vec!["stty", "size"]);
+    opts.size = Some((100, 30));
+    let mut session = PtySession::with_options(opts).expect("failed to spawn PTY");
+    let mut out = String::new();
+    drain_until(&mut session, &mut out, Duration::from_secs(5), |s| {
+        s.contains("30 100")
+    });
+    assert!(out.contains("30 100"), "stty size printed {out:?}");
+}
+
+fn wait_status(session: &PtySession, budget: Duration) -> Option<i32> {
+    let deadline = Instant::now() + budget;
+    while Instant::now() < deadline {
+        if let Some(code) = session.try_wait() {
+            return Some(code);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+/// try_wait is None while the shell runs and its exit code once it exits,
+/// as often as it is asked.
+#[test]
+#[serial(pty)]
+fn try_wait_reports_the_exit_code() {
+    let home = temp_home("exit");
+    let session =
+        PtySession::with_options(plain_sh(&home, vec!["sleep", "1"])).expect("failed to spawn PTY");
+    assert_eq!(session.try_wait(), None, "running shell has no status");
+    drop(session);
+
+    let session =
+        PtySession::with_options(plain_sh(&home, vec!["exit", "3"])).expect("failed to spawn PTY");
+    assert_eq!(wait_status(&session, Duration::from_secs(5)), Some(3));
+    assert_eq!(session.try_wait(), Some(3), "status is kept");
+}
+
+/// try_wait leaves the exited shell a zombie, so its pid cannot be reused
+/// before kill_tree (which signals that pid's group) has run.
+#[test]
+#[serial(pty)]
+fn try_wait_does_not_free_the_pid() {
+    let home = temp_home("zombie");
+    let session =
+        PtySession::with_options(plain_sh(&home, vec!["exit", "4"])).expect("failed to spawn PTY");
+    let pid = session.pid() as libc::pid_t;
+    assert_eq!(wait_status(&session, Duration::from_secs(5)), Some(4));
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "pid {pid} was reaped");
+    drop(session);
+    assert!(wait_dead(pid as u32, Duration::from_secs(3)));
+}
+
+/// A shell killed by a signal reports 128 plus the signal, as shells do.
+#[test]
+#[serial(pty)]
+fn try_wait_reports_a_signal_as_128_plus_signal() {
+    let home = temp_home("signal");
+    let session = PtySession::with_options(plain_sh(&home, vec!["sleep", "30"]))
+        .expect("failed to spawn PTY");
+    unsafe { libc::kill(session.pid() as libc::pid_t, libc::SIGKILL) };
+    assert_eq!(
+        wait_status(&session, Duration::from_secs(5)),
+        Some(128 + libc::SIGKILL)
+    );
+}

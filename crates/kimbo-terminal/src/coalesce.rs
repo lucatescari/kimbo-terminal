@@ -73,6 +73,24 @@ pub fn read_coalesced(fd: RawFd, buf: &mut [u8], settle: Duration) -> io::Result
     Ok(total)
 }
 
+/// Wait up to `timeout` for `fd` to have something to read: data, end of
+/// stream or an error (a PTY master whose slave side closed). `Ok(false)`
+/// when the time ran out. Lets a reader thread notice that it should stop
+/// without blocking in `read` forever.
+pub fn wait_readable(fd: RawFd, timeout: Duration) -> io::Result<bool> {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ms = timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+    let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+    if ready < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(ready > 0 && pfd.revents != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +177,32 @@ mod tests {
         let mut buf = [0u8; 65536];
         read_coalesced(rfd, &mut buf, Duration::from_millis(5)).unwrap();
         assert_eq!(unsafe { libc::fcntl(rfd, libc::F_GETFL) }, before);
+    }
+
+    #[test]
+    fn wait_readable_times_out_on_a_quiet_fd() {
+        let (rfd, _w) = pipe();
+        let started = Instant::now();
+        assert!(!wait_readable(rfd, Duration::from_millis(30)).unwrap());
+        assert!(started.elapsed() >= Duration::from_millis(25));
+    }
+
+    #[test]
+    fn wait_readable_sees_data() {
+        let (rfd, mut w) = pipe();
+        w.write_all(b"x").unwrap();
+        assert!(wait_readable(rfd, Duration::from_secs(5)).unwrap());
+    }
+
+    #[test]
+    fn wait_readable_sees_the_writer_go_away() {
+        let (rfd, w) = pipe();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            drop(w);
+        });
+        let started = Instant::now();
+        assert!(wait_readable(rfd, Duration::from_secs(5)).unwrap());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

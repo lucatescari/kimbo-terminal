@@ -1,10 +1,10 @@
 mod terminal;
-pub use terminal::PtySession;
+pub use terminal::{PtyOptions, PtySession};
 
 #[cfg(unix)]
 mod coalesce;
 #[cfg(unix)]
-pub use coalesce::read_coalesced;
+pub use coalesce::{read_coalesced, wait_readable};
 
 pub mod claude_session;
 pub use claude_session::{

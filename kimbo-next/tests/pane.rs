@@ -1,0 +1,359 @@
+//! `Pane` with real PTYs: output reaches the grid, replies reach the
+//! program, resizes reach the program, exit is noticed, floods stay bounded,
+//! and panes do not share output.
+//!
+//! Every shell here is `/bin/sh` with an empty `ENV` and a temp `HOME`, so
+//! no test reads the user's shell config. The engine is the one
+//! `KIMBO_NEXT_ENGINE` picks (kimbo-vt by default; run with
+//! `--features engine-alacritty` and `KIMBO_NEXT_ENGINE=alacritty` for the
+//! safety net).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use kimbo_next::engine::conformance::row_text;
+use kimbo_next::engine::{EngineKind, TerminalEngine};
+use kimbo_next::pane::{Pane, PaneOptions, PaneState};
+
+const COLS: u16 = 80;
+const ROWS: u16 = 24;
+const SCROLLBACK: usize = 10_000;
+const MIB: f64 = 1024.0 * 1024.0;
+
+fn temp_home(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kimbo-pane-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn options(tag: &str, command: Option<&[&str]>) -> PaneOptions {
+    PaneOptions {
+        shell: Some("/bin/sh".into()),
+        cwd: None,
+        command: command.map(|argv| argv.iter().map(|s| s.to_string()).collect()),
+        env: vec![
+            ("ENV".into(), String::new()),
+            ("HOME".into(), temp_home(tag).display().to_string()),
+        ],
+        cols: COLS,
+        rows: ROWS,
+        cell_px: (8, 16),
+        scrollback_lines: SCROLLBACK,
+    }
+}
+
+fn engine() -> Box<dyn TerminalEngine> {
+    EngineKind::from_env().create(COLS, ROWS, SCROLLBACK)
+}
+
+fn spawn(tag: &str, command: Option<&[&str]>) -> Pane {
+    Pane::spawn(engine(), options(tag, command)).expect("spawn pane")
+}
+
+/// The visible screen, one string per row.
+fn screen(pane: &Pane) -> Vec<String> {
+    let engine = pane.engine();
+    let (_, rows) = engine.size();
+    (0..rows as isize)
+        .map(|y| row_text(&**engine, y).unwrap_or_default())
+        .collect()
+}
+
+/// Poll until `pred` holds for the screen or `budget` runs out; returns the
+/// last screen seen.
+fn wait_screen(pane: &Pane, budget: Duration, pred: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let deadline = Instant::now() + budget;
+    loop {
+        let rows = screen(pane);
+        if pred(&rows) || Instant::now() >= deadline {
+            return rows;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_state(pane: &Pane, budget: Duration, pred: impl Fn(PaneState) -> bool) -> PaneState {
+    let deadline = Instant::now() + budget;
+    loop {
+        let state = pane.state();
+        if pred(state) || Instant::now() >= deadline {
+            return state;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn printf_reaches_the_grid() {
+    let pane = spawn("printf", Some(&["printf", "kimbo\\n"]));
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows[0].starts_with("kimbo")
+    });
+    assert!(rows[0].starts_with("kimbo"), "screen: {rows:#?}");
+    assert_eq!(pane.state(), PaneState::Running);
+    assert!(pane.bytes_fed() >= 7, "fed {} bytes", pane.bytes_fed());
+}
+
+/// The program asks for the device attributes (CSI c) and reads the reply
+/// back from its terminal: the reply went engine -> pane -> PTY -> program.
+/// The terminal is put in raw mode without echo first, so the bytes `od`
+/// prints can only have come through the program's read, never from the
+/// tty echoing the reply.
+#[test]
+fn device_attributes_reply_reaches_the_program() {
+    let pane = spawn(
+        "da",
+        Some(&[
+            "sh",
+            "-c",
+            "stty -icanon -echo min 1; printf \"\\033[c\"; dd bs=1 count=4 2>/dev/null | od -c",
+        ]),
+    );
+    // od -c prints the first four reply bytes: ESC [ ? 6 for both engines
+    // (kimbo-vt and alacritty both answer CSI ? 6...c).
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| squash(r).contains("033 [ ? 6"))
+    });
+    assert!(
+        rows.iter().any(|r| squash(r).contains("033 [ ? 6")),
+        "the reply did not reach the program; screen: {rows:#?}"
+    );
+}
+
+#[test]
+fn resize_reaches_the_program() {
+    let pane = spawn("resize", None);
+    pane.resize(100, 30, (8, 16));
+    assert_eq!(
+        pane.engine().size(),
+        (100, 30),
+        "engine resized with the PTY"
+    );
+    pane.write(b"stty size\n");
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r.trim() == "30 100")
+    });
+    assert!(
+        rows.iter().any(|r| r.trim() == "30 100"),
+        "screen: {rows:#?}"
+    );
+}
+
+#[test]
+fn shell_exit_marks_pane_ended_and_stops_reader() {
+    let pane = spawn("exit", Some(&["exit", "3"]));
+    let state = wait_state(&pane, Duration::from_secs(5), |s| s != PaneState::Running);
+    assert_eq!(state, PaneState::Exited(Some(3)));
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !pane.reader_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(pane.reader_finished(), "reader thread still running");
+}
+
+/// Output written just before the shell exits is on the screen by the time
+/// the pane says it has ended.
+#[test]
+fn output_before_exit_is_drained_first() {
+    let pane = spawn(
+        "lastwords",
+        Some(&["eval", "printf 'last-words\\n'; exit 5"]),
+    );
+    let state = wait_state(&pane, Duration::from_secs(5), |s| s != PaneState::Running);
+    assert_eq!(state, PaneState::Exited(Some(5)));
+    let rows = screen(&pane);
+    assert!(
+        rows.iter().any(|r| r.starts_with("last-words")),
+        "screen at exit: {rows:#?}"
+    );
+}
+
+/// A full 10,000-line history of 80-column `kimbo` rows in this engine.
+fn full_scrollback_bytes() -> usize {
+    let mut e = engine();
+    e.resize(COLS, ROWS, (8, 16));
+    let line = b"kimbo\r\n".repeat(SCROLLBACK + ROWS as usize + 100);
+    e.feed(&line);
+    e.memory_bytes()
+}
+
+#[test]
+fn flood_keeps_memory_bounded_and_ui_responsive() {
+    // Stage 1 report: a full 10,000-line tab at 80 columns is 6.48 MiB in
+    // kimbo-vt. An engine whose own full history is larger (alacritty) is
+    // held to its own size: the bound is about what the pane adds.
+    let full = (6.48 * MIB).max(full_scrollback_bytes() as f64);
+    let bound = full + 12.0 * MIB;
+
+    let pane = spawn(
+        "flood",
+        Some(&["sh", "-c", "yes kimbo | head -c 200000000"]),
+    );
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    pane.set_waker(Box::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    // 200,000,000 bytes of "kimbo\n"; the tty turns each \n into \r\n.
+    let flood_bytes: u64 = 200_000_000 + 200_000_000 / 6;
+    let started = Instant::now();
+    let budget = Duration::from_secs(600);
+    let mut samples = 0u32;
+    let mut peak = 0usize;
+    let mut slowest_lock = Duration::ZERO;
+    while pane.bytes_fed() < flood_bytes {
+        assert!(
+            started.elapsed() < budget,
+            "flood did not finish: {} bytes fed",
+            pane.bytes_fed()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        let asked = Instant::now();
+        let engine = pane.engine();
+        let waited = asked.elapsed();
+        let held = engine.memory_bytes() + pane.queued_bytes();
+        drop(engine);
+        samples += 1;
+        peak = peak.max(held);
+        slowest_lock = slowest_lock.max(waited);
+        assert!(
+            waited < Duration::from_millis(50),
+            "engine lock took {waited:?} at sample {samples}"
+        );
+        assert!(
+            (held as f64) <= bound,
+            "pane holds {:.2} MiB, bound {:.2} MiB, at sample {samples}",
+            held as f64 / MIB,
+            bound / MIB
+        );
+    }
+    let elapsed = started.elapsed();
+    let wakes = wakes.load(Ordering::Relaxed);
+    println!(
+        "flood: {} bytes in {elapsed:?} ({:.1} MB/s), {samples} samples, peak {:.2} MiB \
+         (bound {:.2} MiB), slowest lock {slowest_lock:?}, {wakes} wakes",
+        pane.bytes_fed(),
+        pane.bytes_fed() as f64 / 1e6 / elapsed.as_secs_f64(),
+        peak as f64 / MIB,
+        bound / MIB,
+    );
+    assert!(samples > 0);
+    // The user sees the flood, and the history is full.
+    let rows = screen(&pane);
+    assert!(
+        rows.iter().filter(|r| r.as_str() == "kimbo").count() >= (ROWS as usize) / 2,
+        "screen after flood: {rows:#?}"
+    );
+    assert!(pane.engine().history_len() >= SCROLLBACK);
+    // Coalesced: at most one wake per 8 ms frame interval, plus the
+    // trailing one.
+    let most = elapsed.as_millis() as usize / 8 + 2;
+    assert!(wakes >= 1 && wakes <= most, "{wakes} wakes, at most {most}");
+}
+
+/// The waker fires after output, and the last wake comes after the last
+/// output: a UI that redraws on each wake ends up showing the final screen.
+#[test]
+fn waker_fires_after_the_last_output() {
+    let pane = Arc::new(spawn("waker", None));
+    let (tx, rx) = mpsc::channel::<()>();
+    let tx = Mutex::new(tx);
+    pane.set_waker(Box::new(move || {
+        let _ = tx.lock().unwrap().send(());
+    }));
+    pane.write(b"printf 'wake-%s\\n' me\n");
+    // Redraw on every wake, as the UI does, until the pane goes quiet.
+    let mut drawn: Vec<String> = Vec::new();
+    let mut wakes = 0;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(300)) {
+            Ok(()) => {
+                wakes += 1;
+                drawn = screen(&pane);
+            }
+            Err(_) if wakes > 0 && drawn.iter().any(|r| r.starts_with("wake-me")) => break,
+            Err(_) => {}
+        }
+    }
+    assert!(wakes >= 1, "no wake after output");
+    assert!(
+        drawn.iter().any(|r| r.starts_with("wake-me")),
+        "the last wake's frame misses the output: {drawn:#?}"
+    );
+    assert_eq!(
+        drawn,
+        screen(&pane),
+        "the last wake's frame is not the final screen"
+    );
+}
+
+#[test]
+fn two_panes_do_not_mix_output() {
+    let a = spawn("two-a", Some(&["printf", "alpha-only\\n"]));
+    let b = spawn("two-b", Some(&["printf", "bravo-only\\n"]));
+    let rows_a = wait_screen(&a, Duration::from_secs(5), |r| {
+        r[0].starts_with("alpha-only")
+    });
+    let rows_b = wait_screen(&b, Duration::from_secs(5), |r| {
+        r[0].starts_with("bravo-only")
+    });
+    assert!(rows_a[0].starts_with("alpha-only"), "pane a: {rows_a:#?}");
+    assert!(rows_b[0].starts_with("bravo-only"), "pane b: {rows_b:#?}");
+    // Each pane's own command leaves the other untouched.
+    a.write(b"printf 'only-in-%s\\n' a\n");
+    let rows_a = wait_screen(&a, Duration::from_secs(5), |r| {
+        r.iter().any(|l| l.starts_with("only-in-a"))
+    });
+    assert!(rows_a.iter().any(|l| l.starts_with("only-in-a")));
+    let rows_b = screen(&b);
+    assert!(
+        !rows_a.iter().any(|l| l.contains("bravo")),
+        "pane a shows b's output: {rows_a:#?}"
+    );
+    assert!(
+        !rows_b
+            .iter()
+            .any(|l| l.contains("alpha") || l.contains("only-in")),
+        "pane b shows a's output: {rows_b:#?}"
+    );
+    assert_ne!(a.bytes_fed(), 0);
+    assert_ne!(b.bytes_fed(), 0);
+}
+
+/// Dropping a running pane ends its shell and its reader thread.
+#[test]
+fn drop_ends_the_shell_and_the_reader() {
+    let pane = spawn("drop", Some(&["sleep", "30"]));
+    let reader = pane.reader_probe();
+    let pid = pane.pid();
+    let started = Instant::now();
+    drop(pane);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "drop took {:?}",
+        started.elapsed()
+    );
+    assert!(reader.finished(), "reader thread outlived the pane");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut alive = true;
+    while alive && Instant::now() < deadline {
+        // A zombie (stat Z) has ended; only a live process counts.
+        alive = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map(|o| {
+                o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().starts_with('Z')
+            })
+            .unwrap_or(false);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(!alive, "shell {pid} still running after drop");
+}

@@ -2798,6 +2798,7 @@ dependencies = [
  "gpui_platform_apple",
  "image",
  "kimbo-config",
+ "kimbo-terminal",
  "kimbo-vt",
  "log",
  "objc2 0.6.5",
@@ -2805,6 +2806,17 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "window-vibrancy",
+]
+
+[[package]]
+name = "kimbo-terminal"
+version = "1.2.8"
+dependencies = [
+ "anyhow",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

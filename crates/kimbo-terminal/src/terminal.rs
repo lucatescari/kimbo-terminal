@@ -63,6 +63,26 @@ pub struct PtySession {
     /// Without this, `Drop` would re-broadcast SIGHUP/SIGKILL to PIDs the
     /// kernel may have already recycled.
     killed: AtomicBool,
+    /// The exit code `try_wait` saw, once the shell has exited. Kept because
+    /// the status is only peeked at (`WNOWAIT`), never consumed here.
+    exit_code: std::sync::OnceLock<i32>,
+}
+
+/// How to start a [`PtySession`]: [`PtySession::new`]'s arguments plus the
+/// environment and the initial size.
+#[derive(Clone, Debug, Default)]
+pub struct PtyOptions {
+    /// The shell; `$SHELL` or `/bin/zsh` when `None`.
+    pub shell: Option<String>,
+    pub working_directory: Option<PathBuf>,
+    /// An argv to run first, as in [`PtySession::new`].
+    pub command: Option<Vec<String>>,
+    /// Variables to set in the child on top of the inherited environment,
+    /// replacing inherited ones of the same name. `TERM` and `TERM_PROGRAM`
+    /// stay Kimbo's.
+    pub env: Vec<(String, String)>,
+    /// `(cols, rows)` set on the PTY before the child starts.
+    pub size: Option<(u16, u16)>,
 }
 
 /// Single-quote a string for safe inclusion in a `sh -c` command line.
@@ -113,14 +133,20 @@ fn is_executable_file(path: &Path) -> bool {
 /// An entry whose name or value contains an interior NUL cannot be expressed
 /// as a C string; it is dropped rather than failing the whole spawn, which is
 /// also what it would have amounted to in the old inherited `environ`.
-fn build_child_env() -> Vec<std::ffi::CString> {
+fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
     const OVERRIDES: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("TERM_PROGRAM", "kimbo")];
+    let forced = |key: &str| OVERRIDES.iter().any(|(name, _)| key == *name);
+    // Kimbo's identity wins over a caller's value too.
+    let extra: Vec<&(String, String)> = extra.iter().filter(|(k, _)| !forced(k)).collect();
 
     let mut entries: Vec<std::ffi::CString> = std::env::vars_os()
         .filter(|(key, _)| {
             !OVERRIDES
                 .iter()
                 .any(|(name, _)| key.as_os_str() == std::ffi::OsStr::new(name))
+                && !extra
+                    .iter()
+                    .any(|(name, _)| key.as_os_str() == std::ffi::OsStr::new(name))
         })
         .filter_map(|(key, value)| {
             let key = key.as_os_str().as_bytes();
@@ -133,6 +159,11 @@ fn build_child_env() -> Vec<std::ffi::CString> {
         })
         .collect();
 
+    for (name, value) in extra {
+        if let Ok(entry) = std::ffi::CString::new(format!("{}={}", name, value)) {
+            entries.push(entry);
+        }
+    }
     for (name, value) in OVERRIDES {
         if let Ok(entry) = std::ffi::CString::new(format!("{}={}", name, value)) {
             entries.push(entry);
@@ -155,6 +186,24 @@ impl PtySession {
         working_directory: Option<PathBuf>,
         command: Option<Vec<String>>,
     ) -> Result<Self> {
+        Self::with_options(PtyOptions {
+            shell,
+            working_directory,
+            command,
+            ..PtyOptions::default()
+        })
+    }
+
+    /// [`PtySession::new`] with extra environment variables and an initial
+    /// size, both in place before the child runs.
+    pub fn with_options(options: PtyOptions) -> Result<Self> {
+        let PtyOptions {
+            shell,
+            working_directory,
+            command,
+            env,
+            size,
+        } = options;
         let shell_program = shell
             .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string()));
 
@@ -218,7 +267,7 @@ impl PtySession {
         // child. Building the whole environment here instead keeps the child
         // allocation-free and lock-free: it inherits everything the parent
         // has, with Kimbo's identity forced on top.
-        let env_storage = build_child_env();
+        let env_storage = build_child_env(&env);
         let envp: Vec<*const libc::c_char> = env_storage
             .iter()
             .map(|entry| entry.as_ptr())
@@ -239,13 +288,22 @@ impl PtySession {
         };
 
         let mut master_fd: libc::c_int = -1;
+        let mut winsize = size.map(|(cols, rows)| libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        });
+        let winsize_ptr = winsize
+            .as_mut()
+            .map_or(std::ptr::null_mut(), |ws| ws as *mut libc::winsize);
 
         let pid = unsafe {
             libc::forkpty(
                 &mut master_fd as *mut libc::c_int,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                winsize_ptr,
             )
         };
 
@@ -310,6 +368,7 @@ impl PtySession {
             master_fd: master_owned,
             child_pid: pid as u32,
             killed: AtomicBool::new(false),
+            exit_code: std::sync::OnceLock::new(),
         })
     }
 
@@ -403,6 +462,23 @@ impl PtySession {
         self.child_pid
     }
 
+    /// The shell's exit code once it has exited, `None` while it runs. A
+    /// shell ended by a signal reports 128 plus the signal number, as shells
+    /// do for `$?`.
+    ///
+    /// The status is peeked at (`waitid` with `WNOWAIT`), not consumed: the
+    /// exited shell stays a zombie until [`PtySession::kill_tree`] (or
+    /// `Drop`) reaps it, so its pid, which `kill_tree` signals as a process
+    /// group, cannot be handed to another process first. Also `None` if
+    /// someone else already reaped the shell.
+    pub fn try_wait(&self) -> Option<i32> {
+        if let Some(code) = self.exit_code.get() {
+            return Some(*code);
+        }
+        let code = peek_exit_code(self.child_pid as libc::pid_t)?;
+        Some(*self.exit_code.get_or_init(|| code))
+    }
+
     /// Get the raw master file descriptor (e.g., for cloning into reader threads).
     pub fn master_raw_fd(&self) -> RawFd {
         self.master_fd.as_raw_fd()
@@ -485,6 +561,36 @@ impl Drop for PtySession {
         if !self.killed.load(Ordering::SeqCst) {
             self.kill_tree();
         }
+    }
+}
+
+/// The exit code of `pid` if it has exited, without reaping it.
+#[cfg(unix)]
+fn peek_exit_code(pid: libc::pid_t) -> Option<i32> {
+    // Zeroed so that "no child has changed state" (WNOHANG) reads as pid 0.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let ret = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if ret != 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    let (si_pid, status) = unsafe { (info.si_pid(), info.si_status()) };
+    #[cfg(not(target_os = "linux"))]
+    let (si_pid, status) = (info.si_pid, info.si_status);
+    if si_pid != pid {
+        return None;
+    }
+    match info.si_code {
+        libc::CLD_EXITED => Some(status),
+        // Killed, or killed with a core dump: the signal is in si_status.
+        _ => Some(128 + status),
     }
 }
 

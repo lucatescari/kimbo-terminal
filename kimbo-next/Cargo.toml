@@ -38,6 +38,8 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 kimbo-config = { path = "../crates/kimbo-config" }
 kimbo-vt = { path = "crates/kimbo-vt" }
+# PTY spawning and coalesced reads, shared with the shipping app.
+kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
 log = "0.4"
 raw-window-handle = "0.6"
