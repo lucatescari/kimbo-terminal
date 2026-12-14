@@ -202,6 +202,21 @@ impl PageSlot {
         }
     }
 
+    /// Calls `f` with every link in the page's hyperlink table. A cold
+    /// page with links and no decoded copy is decoded for this call only:
+    /// no copy is kept, so the page's memory does not change. A cold page
+    /// without links is not decoded at all.
+    pub(crate) fn for_each_hyperlink(&self, f: &mut impl FnMut(&Hyperlink)) {
+        match self {
+            PageSlot::Hot(page) => page.hyperlinks().for_each(f),
+            PageSlot::Cold(cold) if cold.counts.hyperlinks == 0 => {}
+            PageSlot::Cold(cold) => match cold.cache.get() {
+                Some(page) => page.hyperlinks().for_each(f),
+                None => cold.decode().hyperlinks().for_each(f),
+            },
+        }
+    }
+
     /// Bytes allocated by the page. A cold page counts its metadata, the
     /// compressed bytes and the decoded copy if a read made one. The copy
     /// is boxed, so its `Page` struct is an allocation of its own:

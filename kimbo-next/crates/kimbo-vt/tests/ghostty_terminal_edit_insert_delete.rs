@@ -17,8 +17,8 @@
 mod common;
 
 use common::*;
-use kimbo_vt::storage::page::ROWS_PER_PAGE;
 use kimbo_vt::Terminal;
+use kimbo_vt::ROWS_PER_PAGE;
 
 /// Row `y` of the active area: its text and whether it soft-wraps.
 fn row(t: &Terminal, y: usize) -> (String, bool) {

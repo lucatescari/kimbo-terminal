@@ -1,7 +1,7 @@
 //! Terminal behaviour beyond the ported Ghostty tests: the parser contracts
 //! the stream dispatch must honour, SGR, events, resize and clamping.
 
-use kimbo_vt::storage::cell::{Color, Style, StyleFlags, Underline};
+use kimbo_vt::{Color, Style, StyleFlags, Underline};
 use kimbo_vt::{Config, Event, Terminal};
 
 fn term(cols: u16, rows: u16) -> Terminal {

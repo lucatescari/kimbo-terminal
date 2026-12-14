@@ -19,7 +19,7 @@
 mod common;
 
 use common::*;
-use kimbo_vt::storage::cell::{Color, Style, StyleFlags, Underline};
+use kimbo_vt::{Color, Style, StyleFlags, Underline};
 use kimbo_vt::{Event, Rgb, Terminal};
 
 /// `CSI params m` with `:` after the parameters at `colons` and `;` after

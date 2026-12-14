@@ -148,6 +148,7 @@ impl<T: InternValue> Intern<T> {
     }
 
     /// Like [`Self::try_insert`]; panics when the table is full.
+    #[cfg(test)]
     pub fn insert(&mut self, value: T) -> u16 {
         self.try_insert(value).expect("intern table is full")
     }
@@ -161,6 +162,7 @@ impl<T: InternValue> Intern<T> {
     }
 
     /// Adds a reference to a live id.
+    #[cfg(test)]
     pub fn retain(&mut self, id: u16) {
         let slot = &mut self.slots[id as usize];
         assert!(slot.value.is_some(), "retain of a freed intern id");
@@ -216,11 +218,17 @@ impl<T: InternValue> Intern<T> {
         self.free.len()
     }
 
+    /// The live values, in id order.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|slot| slot.value.as_ref())
+    }
+
     /// Number of live entries.
     pub fn len(&self) -> usize {
         self.live
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.live == 0
     }

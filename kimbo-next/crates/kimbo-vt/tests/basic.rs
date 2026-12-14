@@ -1,6 +1,6 @@
 //! The engine's public API end to end: feed bytes, read the grid back.
 
-use kimbo_vt::storage::cell::Color;
+use kimbo_vt::Color;
 use kimbo_vt::{Config, Damage, GridDump, Terminal};
 
 #[path = "support/mixed_stream.rs"]

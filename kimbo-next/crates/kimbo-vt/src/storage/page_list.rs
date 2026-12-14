@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 
 use super::cell::{Cell, CellContent, Color, Style, Wide};
 use super::compress::PageSlot;
-use super::page::{Page, ROWS_PER_PAGE};
+use super::page::{Hyperlink, Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 use super::row_index::RowIndex;
 
@@ -55,6 +55,7 @@ pub struct PageList {
 impl PageList {
     /// A blank screen of `cols` x `rows` (each at least 1) that keeps up to
     /// `scrollback_lines` rows of history.
+    #[cfg(test)]
     pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
         Self::with_first_id(cols, rows, scrollback_lines, RowId(0))
     }
@@ -330,6 +331,7 @@ impl PageList {
 
     /// Removes active row `y`: every row below it moves up and the bottom
     /// row is blank. Rows move whole, with their metadata.
+    #[cfg(test)]
     pub fn erase_row(&mut self, y: u16) {
         self.erase_row_bounded(y, self.rows);
     }
@@ -337,6 +339,7 @@ impl PageList {
     /// Like [`Self::erase_row`], but only the `limit` rows below `y` move
     /// up; the blank row appears where the last of them was, and rows past
     /// that are not touched. A limit past the bottom is cut there.
+    #[cfg(test)]
     pub fn erase_row_bounded(&mut self, y: u16, limit: u16) {
         assert!(y < self.rows, "active row {y} out of range");
         let last = y.saturating_add(limit).min(self.rows - 1);
@@ -348,6 +351,7 @@ impl PageList {
 
     /// Removes active rows `0..=y`: the rows below move up and the rows
     /// that freed at the bottom are blank. Clamped to the active area.
+    #[cfg(test)]
     pub fn erase_active(&mut self, y: u16) {
         let erased = y.saturating_add(1).min(self.rows);
         for from in erased..self.rows {
@@ -358,21 +362,14 @@ impl PageList {
         }
     }
 
-    /// Copies `src` (a row of any page list) onto active row `y`, cut at
-    /// the narrower width: cells and soft-wrap, wrap-continuation and prompt marks. The row
-    /// keeps its identity.
-    pub fn copy_active_row_from(&mut self, y: u16, src: &RowRef<'_>) {
-        assert!(y < self.rows, "active row {y} out of range");
-        let (page, row) = self.locate(self.scrollback_rows() + usize::from(y));
-        self.pages[page].clone_row_from(row, src.page, src.row);
-    }
-
     /// How many pages are allocated (the spare page is not counted).
+    #[cfg(test)]
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
     /// Changes the scrollback limit. Lowering it evicts immediately.
+    #[cfg(test)]
     pub fn set_scrollback_lines(&mut self, lines: usize) {
         self.scrollback_lines = lines;
         self.enforce_limit();
@@ -440,6 +437,15 @@ impl PageList {
     /// pages counts twice).
     pub fn hyperlink_count(&self) -> usize {
         self.pages.iter().map(|p| p.interned().hyperlinks).sum()
+    }
+
+    /// Calls `f` with every link in the pages' hyperlink tables (a link
+    /// used on two pages comes twice). Decodes no page for good (see
+    /// `PageSlot::for_each_hyperlink`).
+    pub(crate) fn for_each_hyperlink(&self, mut f: impl FnMut(&Hyperlink)) {
+        for page in &self.pages {
+            page.for_each_hyperlink(&mut f);
+        }
     }
 
     pub(super) fn push_row(&mut self) {

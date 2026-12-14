@@ -19,8 +19,8 @@
 mod common;
 
 use common::*;
-use kimbo_vt::storage::cell::{Color, StyleFlags};
 use kimbo_vt::{mode_from_int, CursorStyle, Mode, Terminal};
+use kimbo_vt::{Color, StyleFlags};
 
 const RED_FG: &[u8] = b"\x1b[38;2;255;0;127m";
 const GREEN_FG: &[u8] = b"\x1b[38;2;0;255;0m";
@@ -1279,7 +1279,7 @@ fn full_reset_resets_everything() {
     assert_eq!(plain(&t), "        `");
     assert_eq!(
         t.dump().active[0].cells[8].style,
-        kimbo_vt::storage::cell::Style::default()
+        kimbo_vt::Style::default()
     );
     assert_eq!(cursor(&t), (0, 0), "nothing saved: DECRC homes");
     t.feed(b"\x1b[3;1H");
@@ -1303,17 +1303,17 @@ fn full_reset_with_a_non_empty_pen() {
     t.feed(b"\x1b]133;B\x07");
     assert_eq!(
         t.cursor_semantic_content(),
-        kimbo_vt::storage::cell::SemanticContent::Input
+        kimbo_vt::SemanticContent::Input
     );
     t.feed(b"\x1bc");
     assert_eq!(
         t.cursor_semantic_content(),
-        kimbo_vt::storage::cell::SemanticContent::Output
+        kimbo_vt::SemanticContent::Output
     );
     t.feed(b"x");
     assert_eq!(
         t.dump().active[0].cells[0].style,
-        kimbo_vt::storage::cell::Style::default()
+        kimbo_vt::Style::default()
     );
 }
 
@@ -1327,12 +1327,12 @@ fn full_reset_with_a_non_empty_saved_cursor() {
     t.feed(b"x");
     assert_eq!(
         t.dump().active[0].cells[0].style,
-        kimbo_vt::storage::cell::Style::default()
+        kimbo_vt::Style::default()
     );
     t.feed(b"\x1b8y");
     assert_eq!(
         t.dump().active[0].cells[0].style,
-        kimbo_vt::storage::cell::Style::default()
+        kimbo_vt::Style::default()
     );
 }
 

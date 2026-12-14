@@ -13,12 +13,13 @@
 //! ([`term_no_scrollback`]); any other byte limit keeps at least a page of
 //! history in Ghostty, more than these tests write, so they use the default
 //! scrollback. `cursorAbsolute(x, y)` with pending wrap cleared is
-//! `CSI y+1;x+1 H`. The `PageList` tests are in `ghostty_reflow_pagelist.rs`.
+//! `CSI y+1;x+1 H`. The `PageList` tests are in
+//! `src/storage/reflow_pagelist_tests.rs`.
 
 mod common;
 
 use common::*;
-use kimbo_vt::storage::cell::Color;
+use kimbo_vt::Color;
 use kimbo_vt::{Config, DumpCell, GraphemeWidthMethod, Mode, Terminal};
 
 /// A terminal keeping `lines` of scrollback.

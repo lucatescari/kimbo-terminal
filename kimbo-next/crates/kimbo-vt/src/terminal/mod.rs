@@ -36,7 +36,7 @@
 //! data), `sgr` (the SGR walk), `palette` and `osc_color` (colours and their
 //! OSCs), `print` (printing, widths and clusters), this file (resize,
 //! damage, snapshots). Resize and reflow of the grid live in
-//! [`crate::storage::reflow`].
+//! `storage::reflow`.
 
 mod charsets;
 mod cursor;
@@ -197,12 +197,13 @@ impl Terminal {
     /// escape sequence or a UTF-8 character.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.parser.advance(bytes, &mut self.core);
+        self.core.prune_links();
     }
 
     /// Change the size. A zero dimension is ignored, as Ghostty rejects it.
     /// Soft-wrapped lines of the primary screen are reflowed to the new
     /// width while wraparound is on; the cursor follows its text (see
-    /// [`crate::storage::reflow`]).
+    /// `storage::reflow`).
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let cell = self.core.reports.cell_px;
         self.core.resize(cols, rows, Some(cell));
@@ -376,7 +377,10 @@ impl Terminal {
 
     /// The OSC 8 link on active cell `(x, y)` as stored, implicit id
     /// included, if any. Out-of-range coordinates have none. The app reads
-    /// links with [`Terminal::hyperlink_at`], by row id.
+    /// links with [`Terminal::hyperlink_at`], by row id, and the renderer
+    /// with [`Terminal::read_row`]. For the ported Ghostty tests, which
+    /// check implicit ids; not part of the API.
+    #[doc(hidden)]
     pub fn active_hyperlink(&self, x: u16, y: u16) -> Option<&Hyperlink> {
         if x >= self.core.cols() || y >= self.core.rows() {
             return None;
@@ -442,6 +446,7 @@ impl Terminal {
     /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
+            + self.core.lock_links().memory_bytes()
             + self.core.screen.pages.memory_bytes()
             + self
                 .core
@@ -459,7 +464,7 @@ pub(crate) struct Core {
     /// primary while the alternate is. The alternate is created the first
     /// time it is entered and then kept (its content survives leaving it)
     /// until a full reset.
-    other: Option<Screen>,
+    pub(crate) other: Option<Screen>,
     alt_active: bool,
     /// The first row id of the next alternate screen made.
     alt_next_id: RowId,
@@ -498,6 +503,9 @@ pub(crate) struct Core {
     pub(crate) shell_redraws_prompt: Redraw,
     /// What the input encoders read besides the modes (see `input`).
     pub(crate) input: input::InputFlags,
+    /// The OSC 8 links reads have met, by their terminal-wide ids (see
+    /// `render`).
+    pub(crate) links: std::sync::Mutex<crate::render::LinkTable>,
     /// Name comparisons XTGETTCAP lookups made, for the tests that keep
     /// a long request from scanning the capability table per key.
     #[cfg(test)]
@@ -536,6 +544,7 @@ impl Core {
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
             input: input::InputFlags::default(),
+            links: Default::default(),
             #[cfg(test)]
             xtgettcap_comparisons: 0,
         }

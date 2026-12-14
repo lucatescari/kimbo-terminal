@@ -15,9 +15,9 @@ mod common;
 
 use common::*;
 use kimbo_vt::osc::{Click, ClickEvents, ProgressReport, ProgressState, Terminator};
-use kimbo_vt::storage::cell::SemanticContent;
-use kimbo_vt::storage::page::HyperlinkId;
-use kimbo_vt::storage::row::PromptKind;
+use kimbo_vt::HyperlinkId;
+use kimbo_vt::PromptKind;
+use kimbo_vt::SemanticContent;
 use kimbo_vt::{
     ClipboardTarget, Event, MouseShape, PromptClick, PromptEvent, PromptStart, Terminal,
 };
@@ -1170,7 +1170,7 @@ fn insert_and_delete_lines_in_margins_keep_semantic_prompt() {
             // pages; kimbo-vt's page size differs, so this only scrolls
             // the same way (page layout is not observable).
             if cross_page {
-                for _ in 0..=kimbo_vt::storage::page::ROWS_PER_PAGE {
+                for _ in 0..=kimbo_vt::ROWS_PER_PAGE {
                     t.feed(b"\n");
                 }
             }
