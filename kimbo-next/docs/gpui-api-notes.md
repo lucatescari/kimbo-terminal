@@ -366,3 +366,17 @@ Real-window tests (fullscreen):
   `tests/term_view.rs`. Kimbo fits a new window's pane on its first frame
   (no debounce), so tests that need a fixed grid set
   `TerminalLaunch::fit_to_window = false`.
+
+## Keyboard, paste and mouse input (spike 1b, Task 7)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `KeyDownEvent` | `G/interactive.rs:25` | `pub struct KeyDownEvent { pub keystroke: Keystroke, pub is_held: bool, pub prefer_character_input: bool }` | `is_held` is an auto-repeat. There is no key-up for terminal use yet. |
+| `Keystroke` | `G/platform/keystroke.rs:18` | `pub struct Keystroke { pub modifiers: Modifiers, pub key: String, pub key_char: Option<String> }` | `key` is lowercase (`"a"` with `shift` for Shift+A) or a name: `space`, `tab`, `enter`, `backspace`, `escape`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1`..`f35` (`M/events.rs:348`). `key_char` is the typed text; `None` with Control, Command or Function held. |
+| macOS shifted symbols | `M/events.rs:476` | | For a non-letter with Shift, macOS gpui reports the layout's shifted character as `key` and clears `shift` (Shift+1 is key `"!"`, no shift). With Option held, `key` is still that character and `key_char` is the Option character (`"⁄"`), so Option as Meta sends ESC `!`. |
+| `Modifiers` | `G/platform/keystroke.rs:492` | `control, alt, shift, platform, function` | No left or right Option: Kimbo's `OptionAsAlt::Left`/`Right` cannot tell the sides apart through gpui 0.3.0. |
+| `Keystroke::parse` | `G/platform/keystroke.rs:118` | `pub fn parse(source: &'static str) -> Result<Self, InvalidKeystrokeError>` | Test syntax `alt-b->∫` sets `key_char`. `with_simulated_ime` (`:268`) fills `key_char` for plain keys only (not with Option), as `simulate_keystrokes` does. |
+| Key dispatch order | `G/window.rs:7032` | | Bindings first: an action bound to the keystroke whose handler is on the focus path runs and stops the event; only then do key-down listeners run (capture, then bubble). So `cmd-v` bound in context `Terminal` reaches the paste action and never the terminal's key-down listener, and Control+C (no binding) reaches it. |
+| `div().track_focus` / `key_context` / `on_key_down` / `on_action` | `G/elements/div.rs` | | The terminal view wraps its element in a focusable div with key context `Terminal`. Window-level actions on the root div (⌘W, ⌘Q) still fire: the root is on the focus path. |
+| `App::read_from_clipboard` / `write_to_clipboard` | `G/app.rs:2088`, `:2122` | `-> Option<ClipboardItem>`; `ClipboardItem::text() -> Option<String>` (`G/platform.rs:3418`) | The test platform keeps the last written item, so tests paste through the real ⌘V path. |
+| Mouse events in a custom element | `G/window.rs:6443` | `window.on_mouse_event::<MouseDownEvent / MouseUpEvent / MouseMoveEvent / ScrollEvent>` | Global listeners: they see events outside the element too, so a release or drag outside the grid is still seen. `MouseMoveEvent::pressed_button` gives the held button. `VisualTestContext::simulate_mouse_move/down/up/click` and `simulate_event(ScrollEvent)` drive them. |

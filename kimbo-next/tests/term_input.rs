@@ -1,0 +1,615 @@
+//! Keyboard, paste and mouse input on the gpui test platform.
+//!
+//! Every input goes in the way a user's does: `simulate_keystrokes` and
+//! simulated mouse and wheel events on a real window, never OS events. The
+//! assertions read what the program in the pane received, as it shows it on
+//! the grid the user sees.
+//!
+//! Instead of an engine wrapper that records the bytes the view writes,
+//! the pane runs a real program that prints every byte it reads from the
+//! tty as two hex digits: `stty raw -echo`, then one `dd bs=1 count=1` per
+//! byte. That records what reached the program through the real PTY (the
+//! pane's write path included), with no stub anywhere. The program first
+//! writes any setup sequences (a mouse mode, cursor key mode, bracketed
+//! paste), then `ready` on row 0; the hex follows from row 1. Rows are 80
+//! columns, so two digit pairs never straddle a row and the rows joined
+//! are the byte stream.
+//!
+//! The engine is the one `KIMBO_NEXT_ENGINE` picks (kimbo-vt by default; run
+//! with `--features engine-alacritty` and `KIMBO_NEXT_ENGINE=alacritty` for
+//! the safety net). The key table test needs no window.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    point, ClipboardItem, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    VisualTestContext, WindowHandle,
+};
+use kimbo_next::engine::{EngineKind, KimboVtEngine, OptionAsAlt, TerminalEngine};
+use kimbo_next::term_view::input::key_input_from;
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+
+/// How long a pane gets to show what it received.
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+/// The 256 KiB paste gets longer: the program sleeps a second first.
+const PASTE_WAIT: Duration = Duration::from_secs(30);
+const COLS: u16 = 80;
+const ROWS: u16 = 26;
+
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The hex dump program, after printing `setup` (a `printf` format).
+fn hex_script(setup: &str) -> String {
+    format!(
+        "stty raw -echo; printf '{setup}'; printf 'ready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; done"
+    )
+}
+
+/// Windows opened from now on run `script` in an 80 x 26 pane that keeps
+/// its size.
+fn install(cx: &mut TestAppContext, script: &str) {
+    // Why: the pane's reader thread wakes the view from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-term-input-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.cols = COLS;
+    launch.pane.rows = ROWS;
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        // A second install in one test replaces the guard, which deletes
+        // the first HOME; that shell has read its (empty) config by then.
+        cx.set_global(TempHome(home));
+    });
+}
+
+/// Points later windows at `script` without a new `HOME`.
+fn relaunch(cx: &mut TestAppContext, script: &str) {
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+        cx.set_global(launch);
+    });
+}
+
+async fn open(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    Entity<TerminalView>,
+) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    let view = handle
+        .update(&mut vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("the window has a terminal");
+    (handle, vcx, view)
+}
+
+/// Draws a frame.
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    vcx.update(|_, cx| view.read(cx).visible_text())
+}
+
+/// Draws frames until the drawn rows satisfy `pred`, for at most `wait`.
+fn wait_shown(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    wait: Duration,
+    pred: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let deadline = Instant::now() + wait;
+    loop {
+        draw(vcx);
+        let rows = shown(vcx, view);
+        if pred(&rows) {
+            return rows;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the view never showed {what}; it shows: {rows:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Opens a window running the hex dump program and waits for `ready`.
+async fn open_hex(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    Entity<TerminalView>,
+) {
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "ready", OUTPUT_WAIT, |rows| {
+        rows.first().map(String::as_str) == Some("ready")
+    });
+    (handle, vcx, view)
+}
+
+/// Every byte the program received, as hex.
+fn received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    shown(vcx, view)[1..].concat()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Waits until the program has received exactly `bytes` in all. Fails at
+/// once if it received anything else.
+fn expect_received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, bytes: &[u8]) {
+    let want = hex(bytes);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        let got = received(vcx, view);
+        if got == want {
+            return;
+        }
+        assert!(
+            want.starts_with(&got),
+            "the program received {got}, expected {want}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the program received {got}, expected {want}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Checks that nothing more than `bytes` arrives: the program reads one
+/// byte per `dd`, so a short settle shows any extra byte.
+fn expect_nothing_more(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, bytes: &[u8]) {
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        draw(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(received(vcx, view), hex(bytes), "nothing else was sent");
+}
+
+/// The centre of cell (`col`, `row`) in window coordinates.
+fn cell_center(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    col: u16,
+    row: u16,
+) -> Point<Pixels> {
+    vcx.update(|_, cx| view.read(cx).cell_bounds(col, row))
+        .expect("a frame was drawn")
+        .center()
+}
+
+fn wheel(vcx: &mut VisualTestContext, at: Point<Pixels>, lines: f32, modifiers: Modifiers) {
+    vcx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0.0, lines)),
+        modifiers,
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(vcx);
+}
+
+fn key(source: &'static str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke::parse(source).expect("a valid keystroke"),
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+/// The bytes kimbo-vt sends for `source` (as gpui on macOS reports it) in
+/// its default modes, with Option as Meta set to `option`.
+fn encoded(source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
+    // gpui's test platform fills `key_char` for plain keys as typing does.
+    let mut event = key(source);
+    event.keystroke = event.keystroke.with_simulated_ime();
+    let input = key_input_from(&event, option)?;
+    let engine = KimboVtEngine::new(80, 24, 100);
+    let mut out = Vec::new();
+    engine.encode_key(&input, &mut out);
+    Some(out)
+}
+
+/// The gpui keystroke to `KeyInput` table, through the engine's encoder:
+/// letters, digits, punctuation, named keys, F1 to F12, Control and
+/// Option as Meta. Shift+Option+1 sends ESC ! (the shifted character), in
+/// the form macOS reports it (key `!`, Shift used up by the layout) and
+/// with Shift still held on `1`.
+#[test]
+fn key_table() {
+    let both = OptionAsAlt::Both;
+    let table: &[(&'static str, &[u8])] = &[
+        ("a", b"a"),
+        ("z", b"z"),
+        ("shift-a", b"A"),
+        ("1", b"1"),
+        ("0", b"0"),
+        ("-", b"-"),
+        ("=", b"="),
+        (",", b","),
+        (".", b"."),
+        ("/", b"/"),
+        (";", b";"),
+        ("'", b"'"),
+        ("[", b"["),
+        ("]", b"]"),
+        ("\\", b"\\"),
+        ("`", b"`"),
+        ("!", b"!"),
+        ("shift-1", b"!"),
+        ("shift-/", b"?"),
+        ("space", b" "),
+        ("enter", b"\r"),
+        ("shift-enter", b"\x1b\r"),
+        ("tab", b"\t"),
+        ("shift-tab", b"\x1b[Z"),
+        ("backspace", b"\x7f"),
+        ("escape", b"\x1b"),
+        ("delete", b"\x1b[3~"),
+        ("up", b"\x1b[A"),
+        ("down", b"\x1b[B"),
+        ("right", b"\x1b[C"),
+        ("left", b"\x1b[D"),
+        ("shift-left", b"\x1b[1;2D"),
+        ("home", b"\x1b[H"),
+        ("end", b"\x1b[F"),
+        ("pageup", b"\x1b[5~"),
+        ("pagedown", b"\x1b[6~"),
+        ("f1", b"\x1bOP"),
+        ("f2", b"\x1bOQ"),
+        ("f3", b"\x1bOR"),
+        ("f4", b"\x1bOS"),
+        ("f5", b"\x1b[15~"),
+        ("f6", b"\x1b[17~"),
+        ("f7", b"\x1b[18~"),
+        ("f8", b"\x1b[19~"),
+        ("f9", b"\x1b[20~"),
+        ("f10", b"\x1b[21~"),
+        ("f11", b"\x1b[23~"),
+        ("f12", b"\x1b[24~"),
+        ("ctrl-c", b"\x03"),
+        ("ctrl-a", b"\x01"),
+        ("ctrl-d", b"\x04"),
+        ("alt-b->∫", b"\x1bb"),
+        ("alt-shift-b->ı", b"\x1bB"),
+        ("alt-!->⁄", b"\x1b!"),
+        ("alt-shift-1", b"\x1b!"),
+        ("alt-.->≥", b"\x1b."),
+        ("cmd-c", b""),
+    ];
+    for (source, want) in table {
+        assert_eq!(
+            encoded(source, both).as_deref(),
+            Some(*want),
+            "{source}: got {:?}",
+            encoded(source, both).map(|b| String::from_utf8_lossy(&b).into_owned())
+        );
+    }
+    // Option types macOS characters when it is not Meta.
+    assert_eq!(
+        encoded("alt-b->∫", OptionAsAlt::None).as_deref(),
+        Some("∫".as_bytes())
+    );
+    // A modifier on its own is no key press for the program.
+    assert_eq!(encoded("shift", both), None);
+}
+
+/// A letter and Control+C, typed into the window.
+#[gpui::test]
+async fn letters_and_ctrl_keys_encode(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("a");
+    expect_received(&mut vcx, &view, b"a");
+    vcx.simulate_keystrokes("ctrl-c");
+    expect_received(&mut vcx, &view, b"a\x03");
+    vcx.simulate_keystrokes("shift-a escape");
+    expect_received(&mut vcx, &view, b"a\x03A\x1b");
+}
+
+/// Arrows send `ESC [ A` in normal cursor key mode and `ESC O A` after
+/// `CSI ? 1 h`, per pane: two windows, one in each mode.
+#[gpui::test]
+async fn arrows_follow_cursor_key_mode(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_normal_handle, mut normal, normal_view) = open_hex(cx).await;
+    relaunch(cx, &hex_script("\\033[?1h"));
+    let (_app_handle, mut app, app_view) = open_hex(cx).await;
+
+    app.simulate_keystrokes("up");
+    expect_received(&mut app, &app_view, b"\x1bOA");
+    normal.simulate_keystrokes("up");
+    expect_received(&mut normal, &normal_view, b"\x1b[A");
+    app.simulate_keystrokes("left");
+    expect_received(&mut app, &app_view, b"\x1bOA\x1bOD");
+    expect_nothing_more(&mut normal, &normal_view, b"\x1b[A");
+}
+
+#[gpui::test]
+async fn shift_enter_sends_esc_cr(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("shift-enter");
+    expect_received(&mut vcx, &view, b"\x1b\r");
+    vcx.simulate_keystrokes("enter");
+    expect_received(&mut vcx, &view, b"\x1b\r\r");
+}
+
+/// Option as Meta is on (`Both`) until the settings plan reads it from
+/// the config: Option+b sends ESC b, Shift+Option+1 ESC !.
+#[gpui::test]
+async fn option_b_sends_esc_b_with_option_as_alt(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("alt-b->∫");
+    expect_received(&mut vcx, &view, b"\x1bb");
+    vcx.simulate_keystrokes("alt-!->⁄");
+    expect_received(&mut vcx, &view, b"\x1bb\x1b!");
+}
+
+/// ⌘V pastes the clipboard, bracketed when the program asked (mode 2004).
+/// A newline stays a newline inside the brackets.
+#[gpui::test]
+async fn cmd_v_pastes_bracketed(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\nyou".into())));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"\x1b[200~hi\nyou\x1b[201~");
+}
+
+/// Without bracketed paste a newline is sent as Enter (CR).
+#[gpui::test]
+async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb".into())));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"a\rb");
+}
+
+/// A 256 KiB paste into a program that does not read for a second arrives
+/// whole: the tty's input queue fills, and the pane keeps the rest until
+/// the program reads it, instead of dropping it. Control+D typed after
+/// the paste arrives after it (wc's end of input), so the order holds.
+#[gpui::test]
+async fn paste_of_256_kib_into_a_slow_reader_arrives_whole(cx: &mut TestAppContext) {
+    install(
+        cx,
+        "stty -echo; printf 'ready\\n'; sleep 1; wc -c | tr -d ' '",
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "ready", OUTPUT_WAIT, |rows| {
+        rows.first().map(String::as_str) == Some("ready")
+    });
+    // 4096 lines of 64 bytes: no line is near the tty's line limit.
+    let line = format!("{}\n", "x".repeat(63));
+    let text = line.repeat(4096);
+    assert_eq!(text.len(), 256 * 1024);
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+    vcx.simulate_keystrokes("cmd-v");
+    vcx.simulate_keystrokes("ctrl-d");
+    let rows = wait_shown(&mut vcx, &view, "wc's count", PASTE_WAIT, |rows| {
+        rows.iter().skip(1).any(|r| !r.is_empty())
+    });
+    assert_eq!(rows[1], "262144", "every pasted byte arrived: {rows:#?}");
+}
+
+/// With any-motion tracking (1003, SGR 1006), motion is reported once per
+/// cell: moving within a cell sends nothing. Each pane keeps its own last
+/// cell: a second window reports a move to the same cell.
+#[gpui::test]
+async fn mouse_motion_reports_once_per_cell(cx: &mut TestAppContext) {
+    let script = hex_script("\\033[?1003h\\033[?1006h");
+    install(cx, &script);
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let a = cell_center(&mut vcx, &view, 2, 3);
+    vcx.simulate_mouse_move(a, None, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<35;3;4M");
+    // Elsewhere in the same cell: no report.
+    vcx.simulate_mouse_move(
+        a + point(gpui::px(2.0), gpui::px(1.0)),
+        None,
+        Modifiers::none(),
+    );
+    let b = cell_center(&mut vcx, &view, 3, 3);
+    vcx.simulate_mouse_move(b, None, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<35;3;4M\x1b[<35;4;4M");
+
+    let (_second_handle, mut second, second_view) = open_hex(cx).await;
+    let b2 = cell_center(&mut second, &second_view, 3, 3);
+    second.simulate_mouse_move(b2, None, Modifiers::none());
+    expect_received(&mut second, &second_view, b"\x1b[<35;4;4M");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[<35;3;4M\x1b[<35;4;4M");
+}
+
+/// A drag with the left button held (button tracking, 1002) reports the
+/// press, motion per cell with the button, and the release.
+#[gpui::test]
+async fn drag_reports_press_motion_and_release(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1002h\\033[?1006h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let a = cell_center(&mut vcx, &view, 0, 0);
+    let b = cell_center(&mut vcx, &view, 1, 0);
+    vcx.simulate_mouse_down(a, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(b, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(b, MouseButton::Left, Modifiers::none());
+    // Motion with no button is not reported in this mode.
+    vcx.simulate_mouse_move(a, None, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<0;1;1M\x1b[<32;2;1M\x1b[<0;2;1m");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[<0;1;1M\x1b[<32;2;1M\x1b[<0;2;1m");
+}
+
+/// Shift held bypasses mouse reporting (it is for the terminal's own
+/// selection); a plain click is reported.
+#[gpui::test]
+async fn shift_click_is_not_reported(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let at = cell_center(&mut vcx, &view, 4, 2);
+    vcx.simulate_click(at, Modifiers::shift());
+    vcx.simulate_click(at, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<0;5;3M\x1b[<0;5;3m");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[<0;5;3M\x1b[<0;5;3m");
+}
+
+/// A release outside the grid still ends a reported press; a press with
+/// Shift held is never reported, nor is its release.
+#[gpui::test]
+async fn release_follows_the_reported_press_only(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let at = cell_center(&mut vcx, &view, 1, 1);
+    vcx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::shift(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    // Shift let go before the button: still the terminal's own click.
+    vcx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    expect_nothing_more(&mut vcx, &view, b"");
+}
+
+/// With a mouse mode the wheel goes to the program as button 4 and 5
+/// presses, one per line.
+#[gpui::test]
+async fn wheel_reports_to_a_mouse_program(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let at = cell_center(&mut vcx, &view, 2, 2);
+    wheel(&mut vcx, at, 2.0, Modifiers::none());
+    wheel(&mut vcx, at, -1.0, Modifiers::none());
+    expect_received(&mut vcx, &view, b"\x1b[<64;3;3M\x1b[<64;3;3M\x1b[<65;3;3M");
+    let offset = vcx.update(|_, cx| view.read(cx).viewport_offset());
+    assert_eq!(offset, 0, "the viewport did not move");
+}
+
+/// On the alternate screen with no mouse mode the wheel sends arrow keys
+/// (alternate scroll, mode 1007, on by default), in the cursor key mode in
+/// effect; with 1007 off it sends nothing.
+#[gpui::test]
+async fn wheel_on_the_alternate_screen_sends_arrows(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1049h"));
+    let (_alt_handle, mut alt, alt_view) = open_hex(cx).await;
+    let at = cell_center(&mut alt, &alt_view, 2, 2);
+    wheel(&mut alt, at, 2.0, Modifiers::none());
+    wheel(&mut alt, at, -1.0, Modifiers::none());
+    expect_received(&mut alt, &alt_view, b"\x1b[A\x1b[A\x1b[B");
+
+    relaunch(cx, &hex_script("\\033[?1049h\\033[?1h"));
+    let (_app_handle, mut app, app_view) = open_hex(cx).await;
+    let at = cell_center(&mut app, &app_view, 2, 2);
+    wheel(&mut app, at, 1.0, Modifiers::none());
+    expect_received(&mut app, &app_view, b"\x1bOA");
+
+    relaunch(cx, &hex_script("\\033[?1049h\\033[?1007l"));
+    let (_off_handle, mut off, off_view) = open_hex(cx).await;
+    let at = cell_center(&mut off, &off_view, 2, 2);
+    wheel(&mut off, at, 3.0, Modifiers::none());
+    expect_nothing_more(&mut off, &off_view, b"");
+}
+
+/// Kitty keyboard flags come from the engine: after `CSI > 1 u` kimbo-vt
+/// sends Escape as `CSI 27 u`; alacritty has no kitty encoder and sends
+/// the legacy ESC.
+#[gpui::test]
+async fn kitty_keyboard_flags_come_from_the_engine(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[>1u"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("escape");
+    let want: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[27u",
+        EngineKind::Alacritty => b"\x1b",
+    };
+    expect_received(&mut vcx, &view, want);
+}
+
+/// Typing while scrolled back jumps to the bottom; a mouse report does
+/// not.
+#[gpui::test]
+async fn typing_scrolls_to_the_bottom_and_mouse_reports_do_not(cx: &mut TestAppContext) {
+    install(
+        cx,
+        "stty raw -echo; i=0; while [ $i -lt 60 ]; do printf 'line %s\\r\\n' $i; i=$((i+1)); done; \
+         printf '\\033[?1000h\\033[?1006hready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; done",
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "ready", OUTPUT_WAIT, |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    let offset = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).viewport_offset());
+    // Scroll back with the view's own API: the wheel goes to the program
+    // in a mouse mode.
+    vcx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    draw(&mut vcx);
+    assert_eq!(offset(&mut vcx), 10);
+    let at = cell_center(&mut vcx, &view, 0, 0);
+    vcx.simulate_click(at, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(offset(&mut vcx), 10, "a mouse report keeps the viewport");
+    vcx.simulate_keystrokes("a");
+    assert_eq!(offset(&mut vcx), 0, "typing jumps to the bottom");
+    wait_shown(
+        &mut vcx,
+        &view,
+        "the click and the key",
+        OUTPUT_WAIT,
+        |rows| {
+            rows.last()
+                .is_some_and(|r| r.ends_with(&hex(b"\x1b[<0;1;1M\x1b[<0;1;1ma")))
+        },
+    );
+}

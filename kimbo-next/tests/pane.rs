@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::engine::{EngineKind, TerminalEngine};
-use kimbo_next::pane::{Pane, PaneOptions, PaneState};
+use kimbo_next::pane::{Pane, PaneOptions, PaneState, MAX_PENDING_INPUT};
 
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
@@ -522,4 +522,43 @@ fn waker_may_set_a_new_waker() {
         Ok(2),
         "the new waker did not take over (reader stuck?)"
     );
+}
+
+/// Input a program is not reading waits in the pane, up to
+/// `MAX_PENDING_INPUT`; a write that does not fit is refused whole (none
+/// of it is sent, nothing already pending is lost), and once the program
+/// reads, everything accepted arrives in order. A second pane's pending
+/// input is its own.
+#[test]
+fn pending_input_is_capped_and_refused_writes_send_nothing() {
+    let script = "stty -echo; printf 'ready\\n'; sleep 2; wc -c | tr -d ' '";
+    let pane = spawn("pending", Some(&["sh", "-c", script]));
+    let other = spawn("pending-other", Some(&["sh", "-c", script]));
+    for p in [&pane, &other] {
+        wait_screen(p, Duration::from_secs(10), |rows| rows[0] == "ready");
+    }
+    let line = format!("{}\n", "y".repeat(63));
+    let half = line.repeat(MAX_PENDING_INPUT / 2 / line.len());
+    assert!(pane.write(half.as_bytes()), "half the cap fits");
+    let pending = pane.pending_input();
+    assert!(pending > 0, "the program is not reading yet");
+    assert!(
+        !pane.write(half.repeat(2).as_bytes()),
+        "over the cap: refused"
+    );
+    assert_eq!(
+        pane.pending_input(),
+        pending,
+        "a refused write adds nothing"
+    );
+    assert_eq!(other.pending_input(), 0, "the other pane holds nothing");
+    // More than the cap at once is refused even with nothing pending.
+    assert!(!other.write(&vec![b'z'; MAX_PENDING_INPUT + 1]));
+    assert_eq!(other.pending_input(), 0, "nothing of it was queued");
+    assert!(pane.write(b"\x04"), "a small write still fits");
+    let rows = wait_screen(&pane, Duration::from_secs(20), |rows| {
+        rows.get(1).is_some_and(|r| !r.is_empty())
+    });
+    assert_eq!(rows[1], half.len().to_string(), "{rows:?}");
+    assert_eq!(pane.pending_input(), 0, "all of it was written");
 }

@@ -397,6 +397,28 @@ impl PtySession {
         }
     }
 
+    /// One non-blocking write of as much of `data` as the PTY takes now.
+    /// Returns the bytes written, which may be fewer than `data.len()`; a
+    /// full input queue is `ErrorKind::WouldBlock`. Nothing is logged: the
+    /// caller keeps what was not written and retries when the fd is
+    /// writable.
+    pub fn try_write(&self, data: &[u8]) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let fd = self.master_fd.as_raw_fd();
+        loop {
+            let ret = unsafe { libc::write(fd, data.as_ptr() as *const libc::c_void, data.len()) };
+            if ret >= 0 {
+                return Ok(ret as usize);
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+
     /// Non-blocking read from the PTY. Returns `Err` with `WouldBlock` if
     /// nothing is available. Returns `Ok(0)` on EOF (shell exited).
     pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {

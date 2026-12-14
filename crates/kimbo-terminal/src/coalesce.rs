@@ -147,6 +147,42 @@ pub fn wait_readable_any<const N: usize>(
     Ok(pfds.map(|p| p.revents != 0))
 }
 
+/// What [`wait_ready_any`] found for one fd.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FdReady {
+    /// Something to read, or the fd hung up or failed (a read tells which).
+    pub readable: bool,
+    /// A write would not block. Only for fds asked to wait for writing.
+    pub writable: bool,
+}
+
+/// [`wait_readable_any`] that can also wait for an fd to become writable:
+/// each entry is an fd and whether to wait for writing too. A reader that
+/// holds input for its PTY polls for both this way. The timeout is rounded
+/// up to whole milliseconds.
+pub fn wait_ready_any<const N: usize>(
+    fds: [(RawFd, bool); N],
+    timeout: Duration,
+) -> io::Result<[FdReady; N]> {
+    let mut pfds = fds.map(|(fd, write)| libc::pollfd {
+        fd,
+        events: libc::POLLIN | if write { libc::POLLOUT } else { 0 },
+        revents: 0,
+    });
+    let ms = timeout
+        .as_nanos()
+        .div_ceil(1_000_000)
+        .min(libc::c_int::MAX as u128) as libc::c_int;
+    let ready = unsafe { libc::poll(pfds.as_mut_ptr(), N as libc::nfds_t, ms) };
+    if ready < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(pfds.map(|p| FdReady {
+        readable: p.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0,
+        writable: p.revents & libc::POLLOUT != 0,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +383,31 @@ mod tests {
             wait_readable_any([a], Duration::from_millis(5)).unwrap(),
             [false]
         );
+    }
+}
+
+#[cfg(test)]
+mod ready_tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::io::FromRawFd;
+    use std::time::Duration;
+
+    #[test]
+    fn wait_ready_any_reports_read_and_write_readiness() {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (r, w) = (fds[0], fds[1]);
+        // An empty pipe: its write end is writable, its read end is not
+        // readable.
+        let [rr, ww] = wait_ready_any([(r, false), (w, true)], Duration::ZERO).unwrap();
+        assert_eq!(rr, FdReady::default());
+        assert!(ww.writable);
+        let mut writer = unsafe { std::fs::File::from_raw_fd(w) };
+        writer.write_all(b"x").unwrap();
+        let [rr] = wait_ready_any([(r, false)], Duration::from_millis(100)).unwrap();
+        assert!(rr.readable);
+        assert!(!rr.writable, "not asked to wait for writing");
+        unsafe { libc::close(r) };
     }
 }

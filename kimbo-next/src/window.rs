@@ -89,7 +89,15 @@ impl KimboWindow {
             }
         };
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+        // Keys go to the terminal; the window's own handle has focus only
+        // when there is none.
+        match &terminal {
+            Some(terminal) => {
+                let terminal_focus = terminal.read(cx).focus_handle().clone();
+                window.focus(&terminal_focus, cx);
+            }
+            None => window.focus(&focus_handle, cx),
+        }
         Self {
             title_bar,
             terminal,

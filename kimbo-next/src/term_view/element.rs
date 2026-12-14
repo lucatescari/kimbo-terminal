@@ -5,8 +5,8 @@
 
 use gpui::{
     fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Pixels, ScrollEvent, Style,
-    TextAlign, Window,
+    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign, Window,
 };
 
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
@@ -76,15 +76,41 @@ impl Element for TerminalElement {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_frame(bounds, frame, window, cx)
         });
-        // The wheel scrolls the viewport. Mouse reporting to the program
-        // (and alternate scroll on the alternate screen) is input's job.
+        // Mouse and wheel input (see `input`). Releases and drags are
+        // followed outside the grid too.
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+                return;
+            }
+            if view.update(cx, |view, cx| view.mouse_down(event, window, cx)) {
+                cx.stop_propagation();
+            }
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if view.update(cx, |view, _| view.mouse_up(event)) {
+                cx.stop_propagation();
+            }
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let inside = bounds.contains(&event.position);
+            view.update(cx, |view, _| view.mouse_move(event, inside));
+        });
         let view = self.view.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
             if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
                 return;
             }
             view.update(cx, |view, cx| {
-                if view.scroll_wheel(event.delta) {
+                if view.wheel(event) {
                     cx.notify();
                 }
             });

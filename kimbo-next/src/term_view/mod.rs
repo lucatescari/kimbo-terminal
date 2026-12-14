@@ -35,6 +35,7 @@
 
 pub mod element;
 pub mod font;
+pub mod input;
 pub mod row_cache;
 
 use std::collections::HashMap;
@@ -43,15 +44,15 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    point, px, size, App, AsyncApp, Bounds, Global, Hsla, Pixels, Point, Rgba, ScrollDelta,
-    ShapedLine, Size, Task, TextRun, WeakEntity, Window,
+    div, point, px, size, App, AsyncApp, Bounds, FocusHandle, Global, Hsla, KeyDownEvent, Pixels,
+    Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity, Window,
 };
 use kimbo_config::config::FontConfig;
 use kimbo_config::JsonResolvedTheme;
 
 use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
-    EngineResolvedColors, RenderRow, RowId,
+    EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
 use crate::pane::{Pane, PaneOptions};
 
@@ -61,6 +62,8 @@ pub use row_cache::{RowCache, ShapedRow};
 
 use row_cache::{cell_colors, rgb_to_rgba, shape_row};
 
+/// The key context of a focused terminal, for key bindings (`cmd-v`).
+pub const KEY_CONTEXT: &str = "Terminal";
 /// Width of the bar cursor, in logical pixels.
 pub const BAR_CURSOR_WIDTH: f32 = 2.0;
 /// Height of the underline cursor, in logical pixels.
@@ -213,6 +216,11 @@ pub struct TerminalView {
     hold_started: Option<Instant>,
     /// Wakes the view when the hold times out, and that deadline.
     hold_timer: Option<(Instant, Task<()>)>,
+    /// Keys go to the pane while this has focus.
+    focus_handle: FocusHandle,
+    /// Option as Meta for this pane's keys.
+    option_as_alt: OptionAsAlt,
+    mouse: input::MouseState,
     _redraw: Task<()>,
 }
 
@@ -279,12 +287,20 @@ impl TerminalView {
             resized: false,
             hold_started: None,
             hold_timer: None,
+            focus_handle: cx.focus_handle(),
+            option_as_alt: input::DEFAULT_OPTION_AS_ALT,
+            mouse: input::MouseState::default(),
             _redraw: redraw,
         }
     }
 
     pub fn pane(&self) -> &Pane {
         &self.pane
+    }
+
+    /// Focus this to send keys to the pane.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus_handle
     }
 
     /// The size of one cell in logical pixels.
@@ -331,19 +347,37 @@ impl TerminalView {
         self.scroll_accum = 0.0;
     }
 
-    /// Sends the user's input to the program. Typing scrolls to the bottom.
-    pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+    /// Sends the user's input (keys, pastes) to the program. Typing
+    /// scrolls to the bottom. Returns `false` when the pane refused it
+    /// (its pending input is full; the pane logs that).
+    pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
+        if bytes.is_empty() {
+            return true;
+        }
         if self.offset != 0 {
             self.scroll_to_bottom();
             cx.notify();
         }
-        self.pane.write(bytes);
+        self.pane.write(bytes)
     }
 
-    /// One wheel or trackpad movement. Returns whether the viewport moved.
-    /// Positive `y` scrolls back; a pixel delta counts in rows of the cell
-    /// height, with the remainder kept for the next event.
+    /// One wheel or trackpad movement through history. Returns whether
+    /// the viewport moved. Positive `y` scrolls back; a pixel delta counts
+    /// in rows of the cell height, with the remainder kept for the next
+    /// event.
     pub fn scroll_wheel(&mut self, delta: ScrollDelta) -> bool {
+        let whole = self.wheel_rows(delta);
+        if whole == 0 {
+            return false;
+        }
+        let before = self.offset;
+        self.scroll_lines(whole);
+        self.offset != before
+    }
+
+    /// Whole rows of wheel movement, positive back into history, keeping
+    /// the remainder for the next event.
+    fn wheel_rows(&mut self, delta: ScrollDelta) -> isize {
         let rows = match delta {
             ScrollDelta::Lines(lines) => lines.y,
             ScrollDelta::Pixels(pixels) => {
@@ -356,18 +390,13 @@ impl TerminalView {
             }
         };
         if !rows.is_finite() {
-            return false;
+            return 0;
         }
         self.scroll_accum += rows;
         let whole = self.scroll_accum.trunc();
         self.scroll_accum -= whole;
-        if whole == 0.0 {
-            return false;
-        }
-        let before = self.offset;
         // `as` saturates for floats beyond isize.
-        self.scroll_lines(whole as isize);
-        self.offset != before
+        whole as isize
     }
 
     /// The rows drawn in the last frame, as text: wide characters once,
@@ -846,7 +875,18 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        TerminalElement::new(cx.entity())
+        // The focusable node that takes keys and the paste action; the
+        // element inside draws and handles the mouse.
+        div()
+            .id("terminal")
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| view.key_down(event, cx)))
+            .on_action(cx.listener(|view, _: &crate::Paste, _, cx| view.paste_clipboard(cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(TerminalElement::new(cx.entity()))
     }
 }
 

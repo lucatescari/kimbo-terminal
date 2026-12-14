@@ -578,6 +578,12 @@ impl TerminalEngine for AlacrittyEngine {
         encode_mouse_with(ev, tracking, format, self.cell_px, self.size(), out)
     }
 
+    fn alternate_scroll(&self) -> bool {
+        self.core.borrow_mut().settle();
+        let mode = *self.core.borrow().term.mode();
+        mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL)
+    }
+
     fn set_theme_colors(&mut self, colors: &EngineColors) {
         // The theme is the fallback only: Term::colors() keeps what the
         // program set (OSC 4, 10, 11, 12) until it resets it.

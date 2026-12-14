@@ -284,6 +284,12 @@ impl Terminal {
         self.core.modes.set(Mode::SynchronizedOutput, false);
     }
 
+    /// The alternate screen is the active one (modes 47, 1047, 1049;
+    /// Ghostty's `screens.active_key == .alternate`).
+    pub fn alt_screen_active(&self) -> bool {
+        self.core.alt_active
+    }
+
     /// The active status display (DECSASD). While it is the status line,
     /// printing is dropped, as Ghostty drops it.
     pub fn status_display(&self) -> StatusDisplay {

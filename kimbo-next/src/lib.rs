@@ -31,7 +31,9 @@ actions!(
         /// Quit the app (Kimbo > Quit Kimbo, ⌘Q).
         Quit,
         /// Debug: switch to the next built-in theme.
-        CycleTheme
+        CycleTheme,
+        /// Paste the clipboard into the focused terminal (⌘V).
+        Paste
     ]
 );
 
@@ -49,6 +51,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-m", MinimizeWindow, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
+        KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(app_menus());

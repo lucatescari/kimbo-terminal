@@ -41,6 +41,7 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     hibernate_saves_memory_and_keeps_rows(make);
     renderer_ends_a_synchronized_hold(make);
     alternate_screen_has_no_history(make);
+    alternate_scroll_follows_screen_and_mode_1007(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -561,4 +562,22 @@ pub fn alternate_screen_has_no_history(make: &MakeEngine) {
     assert_eq!(row_text(&*e, 0).as_deref(), Some("alt"));
     e.feed(b"\x1b[?1049l");
     assert_eq!(e.history_len(), primary, "the primary's history is back");
+}
+
+/// The wheel sends arrows (alternate scroll) only on the alternate screen,
+/// while mode 1007 is on (its default); each engine keeps its own.
+pub fn alternate_scroll_follows_screen_and_mode_1007(make: &MakeEngine) {
+    let mut e = make(20, 5);
+    let other = make(20, 5);
+    assert!(!e.alternate_scroll(), "not on the primary screen");
+    e.feed(b"\x1b[?1049h");
+    assert!(
+        e.alternate_scroll(),
+        "on the alternate screen, 1007 on by default"
+    );
+    assert!(!other.alternate_scroll(), "the other engine is untouched");
+    e.feed(b"\x1b[?1007l");
+    assert!(!e.alternate_scroll(), "1007 off");
+    e.feed(b"\x1b[?1007h\x1b[?1049l");
+    assert!(!e.alternate_scroll(), "back on the primary screen");
 }

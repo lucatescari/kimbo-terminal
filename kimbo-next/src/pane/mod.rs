@@ -8,6 +8,12 @@
 //! time, so the UI thread always gets the engine within a frame or two
 //! during a flood. The UI learns about new output through the waker
 //! ([`Pane::set_waker`]), at most once per [`FRAME_INTERVAL`].
+//!
+//! Input (keys, pastes, mouse reports, the engine's replies) never blocks
+//! and is never dropped while it fits: what the tty's input queue does not
+//! take at once waits in the pane's pending input, at most
+//! [`MAX_PENDING_INPUT`] bytes, and the reader thread writes it as the PTY
+//! becomes writable (it polls for that while input waits), in order.
 
 mod pump;
 
@@ -37,6 +43,12 @@ pub const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Engine events kept for [`Pane::take_events`]; older ones are dropped
 /// once the app stops taking them.
 pub const MAX_QUEUED_EVENTS: usize = 1024;
+/// The most input the pane holds for a program that is not reading it (a
+/// paste into a busy program). A write that does not fit is refused whole,
+/// with one warning until the pending input drains.
+pub const MAX_PENDING_INPUT: usize = 1024 * 1024;
+/// Pending input capacity kept once it has drained.
+const KEEP_PENDING_CAPACITY: usize = 64 * 1024;
 /// How long `Drop` waits for the reader thread to end.
 const DROP_JOIN_WAIT: Duration = Duration::from_secs(2);
 
@@ -95,8 +107,17 @@ pub enum PaneState {
 
 type Waker = Box<dyn Fn() + Send>;
 
+/// Input the PTY did not take yet, oldest first.
+#[derive(Default)]
+struct PendingInput {
+    bytes: VecDeque<u8>,
+    /// A write was refused since the input last drained (warned once).
+    overflowed: bool,
+}
+
 /// What the pane and its reader thread share.
 struct Shared {
+    input: Mutex<PendingInput>,
     engine: Mutex<Box<dyn TerminalEngine>>,
     state: Mutex<PaneState>,
     bytes_fed: AtomicU64,
@@ -105,7 +126,8 @@ struct Shared {
     /// Set by `Drop`: the reader stops at its next wakeup.
     stop: AtomicBool,
     /// The reader polls this together with the PTY; `Drop` writes to its
-    /// peer so the reader wakes at once, whatever the PTY does.
+    /// peer so the reader wakes at once, whatever the PTY does, and so
+    /// does a write that leaves input pending.
     wake_rx: UnixStream,
     /// Set by the reader thread as its last act, also on a panic.
     reader_done: Arc<AtomicBool>,
@@ -159,6 +181,7 @@ impl Pane {
         wake_rx.set_nonblocking(true)?;
         let pty = Arc::new(Mutex::new(pty));
         let shared = Arc::new(Shared {
+            input: Mutex::new(PendingInput::default()),
             engine: Mutex::new(engine),
             state: Mutex::new(PaneState::Running),
             bytes_fed: AtomicU64::new(0),
@@ -191,10 +214,27 @@ impl Pane {
     }
 
     /// Send bytes to the program (keys, pastes, mouse reports). Never
-    /// blocks: the PTY stays non-blocking, and input the program is not
-    /// reading (its input queue is full) is dropped with a warning.
-    pub fn write(&self, bytes: &[u8]) {
-        lock(&self.pty).write(bytes);
+    /// blocks: what the tty's input queue does not take now waits in the
+    /// pane and is written, in order, as the program reads. Returns `false`
+    /// when the bytes and the input already pending do not fit in
+    /// [`MAX_PENDING_INPUT`]: then none of them is sent (a paste is
+    /// refused whole, never cut; one over 1 MiB always), and the pane
+    /// warns once until its pending input drains.
+    pub fn write(&self, bytes: &[u8]) -> bool {
+        match queue_input(&self.shared, &self.pty, bytes) {
+            Queued::Refused => false,
+            Queued::Written => true,
+            Queued::Pending => {
+                // The reader may be asleep polling for output only.
+                let _ = (&self.wake_tx).write(&[1]);
+                true
+            }
+        }
+    }
+
+    /// Input written by the app that the program has not read yet.
+    pub fn pending_input(&self) -> usize {
+        lock(&self.shared.input).bytes.len()
     }
 
     /// Resize the engine and the PTY together. The engine lock is held
@@ -237,9 +277,10 @@ impl Pane {
     /// queued; it stays in the kernel's PTY buffer until the engine takes
     /// it.
     pub fn queued_bytes(&self) -> usize {
+        let input = lock(&self.shared.input).bytes.capacity();
         let events = lock(&self.shared.events);
         let payload: usize = events.iter().map(event_bytes).sum();
-        READ_CHUNK + events.len() * std::mem::size_of::<EngineEvent>() + payload
+        READ_CHUNK + input + events.len() * std::mem::size_of::<EngineEvent>() + payload
     }
 
     /// The reader thread has ended (the shell exited, or the pane is being
@@ -257,6 +298,87 @@ impl Pane {
     /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+}
+
+/// What [`queue_input`] did with a write.
+enum Queued {
+    /// All of it went to the PTY.
+    Written,
+    /// Some or all of it waits for the PTY to become writable.
+    Pending,
+    /// It did not fit in the pending input: none of it was sent.
+    Refused,
+}
+
+/// Writes `bytes` to the PTY, keeping what it does not take now after any
+/// input already pending. Never blocks. Lock order: pending input, then
+/// the PTY.
+fn queue_input(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8]) -> Queued {
+    if bytes.is_empty() {
+        return Queued::Written;
+    }
+    let mut pending = lock(&shared.input);
+    // Checked before anything is written, so a refused write sends no
+    // byte: a write larger than the cap (a paste over 1 MiB) is always
+    // refused, even into a program that reads quickly.
+    if pending.bytes.len() + bytes.len() > MAX_PENDING_INPUT {
+        if !pending.overflowed {
+            pending.overflowed = true;
+            log::warn!(
+                "pane: {} bytes of input refused: {} bytes already wait for the program, at most {} fit",
+                bytes.len(),
+                pending.bytes.len(),
+                MAX_PENDING_INPUT
+            );
+        }
+        return Queued::Refused;
+    }
+    let mut rest = bytes;
+    if pending.bytes.is_empty() {
+        match lock(pty).try_write(bytes) {
+            Ok(n) => rest = &bytes[n.min(bytes.len())..],
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => {
+                // The program is gone (EIO); the reader ends the pane.
+                log::debug!("pane: input not written: {e}");
+                return Queued::Written;
+            }
+        }
+        if rest.is_empty() {
+            return Queued::Written;
+        }
+    }
+    pending.bytes.extend(rest);
+    Queued::Pending
+}
+
+/// Writes pending input while the PTY takes it. Called by the reader
+/// thread when the PTY is writable.
+fn flush_input(shared: &Shared, pty: &Mutex<PtySession>) {
+    let mut pending = lock(&shared.input);
+    while !pending.bytes.is_empty() {
+        let written = {
+            let (front, _) = pending.bytes.as_slices();
+            lock(pty).try_write(front)
+        };
+        match written {
+            Ok(0) => break,
+            Ok(n) => {
+                pending.bytes.drain(..n);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => {
+                log::debug!("pane: pending input dropped: {e}");
+                pending.bytes.clear();
+            }
+        }
+    }
+    if pending.bytes.is_empty() {
+        pending.overflowed = false;
+        if pending.bytes.capacity() > KEEP_PENDING_CAPACITY {
+            pending.bytes.shrink_to(KEEP_PENDING_CAPACITY);
+        }
     }
 }
 

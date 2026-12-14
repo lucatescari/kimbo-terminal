@@ -1,7 +1,9 @@
 //! [`KimboVtEngine`]: Kimbo's own engine, `crates/kimbo-vt`, behind the
 //! [`TerminalEngine`] trait.
 
-use kimbo_vt::{clipboard_reply, ClipboardTarget, ColorScheme, Config, CursorStyle, Damage, Event};
+use kimbo_vt::{
+    clipboard_reply, ClipboardTarget, ColorScheme, Config, CursorStyle, Damage, Event, Mode,
+};
 
 use super::keys::{encode_key_with, encode_paste_with};
 use super::mouse::encode_mouse_with;
@@ -188,6 +190,10 @@ impl TerminalEngine for KimboVtEngine {
             self.term.size(),
             out,
         )
+    }
+
+    fn alternate_scroll(&self) -> bool {
+        self.term.alt_screen_active() && self.term.modes().get(Mode::MouseAlternateScroll)
     }
 
     fn set_theme_colors(&mut self, colors: &EngineColors) {

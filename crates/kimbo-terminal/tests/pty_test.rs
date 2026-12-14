@@ -904,3 +904,38 @@ fn killer_ends_the_shell_without_the_session() {
         "shell {pid} still alive"
     );
 }
+
+/// `try_write` never blocks: into a program that is not reading, it takes
+/// what the tty's input queue holds, then reports `WouldBlock`.
+#[test]
+#[serial(pty)]
+fn try_write_reports_would_block_when_the_input_queue_is_full() {
+    let mut session =
+        PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
+    session.write(b"stty -echo; sleep 5\n");
+    std::thread::sleep(Duration::from_millis(300));
+    let chunk = format!("{}\n", "x".repeat(63)).repeat(1024).into_bytes();
+    let started = Instant::now();
+    let mut total = 0usize;
+    let err = loop {
+        match session.try_write(&chunk) {
+            Ok(n) => total += n,
+            Err(e) => break e,
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the queue never filled ({total} bytes taken)"
+        );
+    };
+    assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
+    assert!(total > 0, "the queue took some input first");
+    assert!(
+        total < chunk.len() * 4,
+        "a non-reading program took {total} bytes"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "try_write never blocks"
+    );
+    assert_eq!(session.try_write(b"").unwrap(), 0);
+}

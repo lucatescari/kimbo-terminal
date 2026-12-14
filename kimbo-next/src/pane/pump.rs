@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 
 use std::os::fd::AsRawFd as _;
 
-use kimbo_terminal::{read_coalesced_nonblocking, wait_readable_any, PtySession};
+use std::io::Read as _;
+
+use kimbo_terminal::{read_coalesced_nonblocking, wait_ready_any, PtySession};
 
 use super::{
-    lock, PaneState, Shared, FRAME_INTERVAL, MAX_FEED_PER_LOCK, MAX_QUEUED_EVENTS, READ_CHUNK,
-    READ_SETTLE,
+    flush_input, lock, queue_input, PaneState, Shared, FRAME_INTERVAL, MAX_FEED_PER_LOCK,
+    MAX_QUEUED_EVENTS, READ_CHUNK, READ_SETTLE,
 };
 use crate::engine::EngineEvent;
 
@@ -100,20 +102,29 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
     let wake_fd = shared.wake_rx.as_raw_fd();
     while !shared.stop.load(Ordering::SeqCst) {
         let timeout = wake.due_in().unwrap_or(IDLE_POLL);
-        match wait_readable_any([fd, wake_fd], timeout) {
-            // Only Drop writes to the wake pipe; the loop condition sees
-            // its stop flag.
-            Ok([_, true]) => continue,
-            Ok([true, false]) => {}
-            Ok([false, false]) => {
-                wake.tick(shared);
-                continue;
-            }
+        // Waits for the PTY to take input too while some is pending.
+        let want_write = !lock(&shared.input).bytes.is_empty();
+        let (pty_ready, woken) = match wait_ready_any([(fd, want_write), (wake_fd, false)], timeout)
+        {
+            Ok([pty_ready, woken]) => (pty_ready, woken.readable),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => {
                 log::warn!("pane reader: poll failed: {e}");
                 break;
             }
+        };
+        if woken {
+            // Drop (the loop condition sees its stop flag) or a write that
+            // left input pending (the next poll waits for writable).
+            let mut sink = [0u8; 64];
+            while matches!((&shared.wake_rx).read(&mut sink), Ok(n) if n > 0) {}
+        }
+        if pty_ready.writable {
+            flush_input(shared, pty);
+        }
+        if !pty_ready.readable {
+            wake.tick(shared);
+            continue;
         }
         // The PTY stays non-blocking throughout: a read that toggled the
         // flag would turn a concurrent `Pane::write` into a blocking one.
@@ -163,7 +174,9 @@ fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec
             .bytes_fed
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
         if !replies.is_empty() {
-            lock(pty).write(&replies);
+            // In order after any pending input; the next poll writes what
+            // the PTY does not take now.
+            let _ = queue_input(shared, pty, &replies);
         }
         if !events.is_empty() {
             let mut queue = lock(&shared.events);
