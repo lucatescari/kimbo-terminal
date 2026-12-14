@@ -5,7 +5,8 @@
 //! calls [`encode_key_with`] with the options its terminal reports (kitty
 //! keyboard protocol included); engines without a key encoder of their own
 //! (alacritty_terminal) call [`encode_key_legacy`] with the modes they track.
-//! Both apply Kimbo's own bindings first ([`SHIFT_ENTER_BYTES`]).
+//! Both apply Kimbo's own bindings first ([`SHIFT_ENTER_BYTES`], and
+//! [`CTRL_BRACKET_BYTES`] outside the kitty keyboard protocol).
 
 use kimbo_vt::input::{
     encode_key, encode_paste, Key, KeyAction, KeyEvent, KeyOptions, Mods,
@@ -17,6 +18,12 @@ use kimbo_vt::input::{
 /// same (`src-ui/terminal.ts`). Ghostty's encoder would send
 /// `CSI 27 ; 2 ; 13 ~`.
 pub const SHIFT_ENTER_BYTES: &[u8] = b"\x1b\r";
+
+/// What Kimbo sends for Ctrl+[ while no kitty keyboard flags are set: ESC,
+/// as xterm and the Tauri app do. Ghostty's encoder would send
+/// `CSI 91 ; 5 u` (it keeps Ctrl+[ apart from Escape), which readline does
+/// not read. With kitty flags set the engine's encoding stands.
+pub const CTRL_BRACKET_BYTES: &[u8] = b"\x1b";
 
 /// A key, independent of the layout's modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -164,7 +171,7 @@ pub fn encode_key_legacy(key: &KeyInput, modes: LegacyKeyModes, out: &mut Vec<u8
 /// Returns whether it wrote anything.
 pub fn encode_key_with(key: &KeyInput, mut opts: KeyOptions, out: &mut Vec<u8>) -> bool {
     let start = out.len();
-    if kimbo_binding(key, out) {
+    if kimbo_binding(key, !opts.kitty_flags.is_empty(), out) {
         return true;
     }
     opts.macos_option_as_alt = key.option_as_alt.to_vt();
@@ -231,12 +238,17 @@ pub fn encode_paste_with(text: &str, bracketed: bool, out: &mut Vec<u8>) {
     encode_paste(text.as_bytes(), PasteOptions { bracketed }, out);
 }
 
-/// Kimbo's own key bindings, which win over every encoding. Returns whether
-/// one matched (and wrote).
-fn kimbo_binding(key: &KeyInput, out: &mut Vec<u8>) -> bool {
+/// Kimbo's own key bindings, which win over the encoding. Ctrl+[ only
+/// while the program set no kitty keyboard flags (`kitty`). Returns
+/// whether one matched (and wrote).
+fn kimbo_binding(key: &KeyInput, kitty: bool, out: &mut Vec<u8>) -> bool {
     let m = key.mods;
     if key.key == Some(KeyCode::Enter) && m.shift && !m.ctrl && !m.alt && !m.cmd {
         out.extend_from_slice(SHIFT_ENTER_BYTES);
+        return true;
+    }
+    if !kitty && key.key == Some(KeyCode::Char('[')) && m.ctrl && !m.shift && !m.alt && !m.cmd {
+        out.extend_from_slice(CTRL_BRACKET_BYTES);
         return true;
     }
     false
@@ -422,6 +434,23 @@ mod tests {
             ..d
         };
         assert!(!legacy(key(left, OptionAsAlt::Both), off).starts_with(b"\x1b"));
+    }
+
+    #[test]
+    fn ctrl_bracket_is_kimbos_escape_outside_kitty() {
+        let ctrl = mods(|m| m.ctrl = true);
+        let key = KeyInput::new(KeyCode::Char('['), "[", ctrl);
+        assert_eq!(
+            legacy(key.clone(), LegacyKeyModes::default()),
+            CTRL_BRACKET_BYTES
+        );
+        let mut out = Vec::new();
+        let kitty = KeyOptions {
+            kitty_flags: kimbo_vt::input::KittyFlags::DISAMBIGUATE,
+            ..KeyOptions::default()
+        };
+        assert!(encode_key_with(&key, kitty, &mut out));
+        assert_eq!(out, b"\x1b[91;5u", "kitty flags: the engine's encoding");
     }
 
     #[test]

@@ -25,7 +25,7 @@ pub mod mouse;
 pub use alacritty::{AlacrittyEngine, MIN_LINK_PRUNE};
 pub use keys::{
     encode_key_legacy, encode_key_with, encode_paste_with, KeyCode, KeyInput, KeyMods,
-    LegacyKeyModes, OptionAsAlt, SHIFT_ENTER_BYTES,
+    LegacyKeyModes, OptionAsAlt, CTRL_BRACKET_BYTES, SHIFT_ENTER_BYTES,
 };
 pub use kimbo::KimboVtEngine;
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};

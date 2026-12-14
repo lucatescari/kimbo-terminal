@@ -27,7 +27,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle,
 };
-use kimbo_next::engine::{EngineKind, KimboVtEngine, MouseFormat, OptionAsAlt, TerminalEngine};
+use kimbo_next::engine::{EngineKind, MouseFormat, OptionAsAlt};
 use kimbo_next::term_view::input::key_input_from;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -239,11 +239,18 @@ fn key(source: &'static str) -> KeyDownEvent {
 /// The bytes kimbo-vt sends for `source` (as gpui on macOS reports it) in
 /// its default modes, with Option as Meta set to `option`.
 fn encoded(source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
+    encoded_after(b"", source, option)
+}
+
+/// [`encoded`] on the engine `KIMBO_NEXT_ENGINE` picks, after it was fed
+/// `program` (a mode the program set).
+fn encoded_after(program: &[u8], source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
     // gpui's test platform fills `key_char` for plain keys as typing does.
     let mut event = key(source);
     event.keystroke = event.keystroke.with_simulated_ime();
     let input = key_input_from(&event, option)?;
-    let engine = KimboVtEngine::new(80, 24, 100);
+    let mut engine = EngineKind::from_env().create(80, 24, 100);
+    engine.feed(program);
     let mut out = Vec::new();
     engine.encode_key(&input, &mut out);
     Some(out)
@@ -314,10 +321,9 @@ fn key_table() {
         ("alt-!->⁄", b"\x1b!"),
         ("alt-shift-1", b"\x1b!"),
         ("alt-.->≥", b"\x1b."),
-        // kimbo-vt follows Ghostty (and kitty): Ctrl+[, Ctrl+I and Ctrl+M
-        // are left to fixterms `CSI u` so they differ from ESC, Tab and
-        // Enter. xterm and the Tauri app (xterm.js) send ESC here.
-        ("ctrl-[", b"\x1b[91;5u"),
+        // Kimbo's binding (ruling P13): Ctrl+[ is ESC, as in xterm and
+        // the Tauri app, while no kitty keyboard flags are set.
+        ("ctrl-[", b"\x1b"),
         ("ctrl-]", b"\x1d"),
         ("ctrl-\\", b"\x1c"),
         ("ctrl-space", b"\x00"),
@@ -342,6 +348,16 @@ fn key_table() {
     for side in [OptionAsAlt::Left, OptionAsAlt::Right] {
         assert_eq!(encoded("alt-b->∫", side).as_deref(), Some(&b"\x1bb"[..]));
     }
+    // With kitty flags set the engine's encoding stands: kimbo-vt's
+    // `CSI 91;5u`; alacritty has no kitty encoder and stays legacy.
+    let kitty_ctrl_bracket: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[91;5u",
+        EngineKind::Alacritty => b"\x1b",
+    };
+    assert_eq!(
+        encoded_after(b"\x1b[>1u", "ctrl-[", both).as_deref(),
+        Some(kitty_ctrl_bracket)
+    );
     // A modifier on its own is no key press for the program.
     assert_eq!(encoded("shift", both), None);
     // ⌘ keys are the app's and macOS's: never sent to the program.
