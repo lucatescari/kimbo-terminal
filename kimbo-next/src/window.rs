@@ -304,6 +304,15 @@ pub fn main_window_options(cx: &App) -> WindowOptions {
 /// returned task once the executor runs it.
 pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
+    open_window_with(options, cx)
+}
+
+/// Opens a main window with `options` (the bench opens one that does not
+/// take focus).
+pub(crate) fn open_window_with(
+    options: WindowOptions,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
     cx.open_window(options, |window, cx| {
         // The platform window exists by now; hide AppKit's own traffic
         // lights so only Kimbo's are visible.

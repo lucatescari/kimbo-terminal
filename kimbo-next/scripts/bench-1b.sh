@@ -17,7 +17,11 @@
 # nothing. --draw forced (the default, auto, picks it when the screen is
 # locked) passes --bench-draw 120: the bench draws the window itself at
 # 120 Hz (layout and paint; the Metal present is skipped). --draw real
-# leaves frames to AppKit.
+# leaves frames to AppKit: the bench window is shown but never focused, so
+# it must stay uncovered on an unlocked screen or it draws nothing (check
+# the frames column). Forced draws, and the Metal present they skip, mean
+# the footprint leaves out the drawable pool and in-flight buffers: memory
+# verdicts from a forced run are provisional.
 #
 # Bars (decimal MB, 1 MB = 1,000,000 bytes):
 #   throughput  at least 60 MB/s end to end (best of --runs)
@@ -54,7 +58,7 @@ while [ $# -gt 0 ]; do
     --skip-build) BUILD=0 ;;
     --draw) DRAW="$2"; shift ;;
     --wait) WAIT="$2"; shift ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -99,7 +103,7 @@ echo "# kimbo-next spike 1b bench"
 echo "date: $(date '+%Y-%m-%d %H:%M:%S')"
 echo "commit: $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . || echo ' (dirty)')"
 echo "machine: $(sysctl -n machdep.cpu.brand_string), $(( $(sysctl -n hw.memsize) / 1073741824 )) GB, macOS $(sw_vers -productVersion)"
-echo "screen locked: $LOCKED; drawing: $DRAW$( [ "$DRAW" = forced ] && echo ' (bench draws at 120 Hz, no present)')"
+echo "screen locked: $LOCKED; drawing: $DRAW$( [ "$DRAW" = forced ] && echo ' (bench draws at 120 Hz, no present: memory verdicts provisional)')"
 
 for engine in $ENGINES; do
   if [ "$BUILD" -eq 1 ]; then
@@ -185,7 +189,14 @@ run_one() {
     printf '%s\t%s\t%s\t%s\tFAILED\n' "$engine" "$scenario" "$run" "$load" >> "$RESULTS"
     return
   fi
-  python3 -I - "$out" "$engine" "$scenario" "$run" "$load" "$peak" "$kpeak" "${final:-0}" >> "$RESULTS" <<'PY'
+  # A run with no footprint sample after its result (or none at all) has
+  # nothing to judge a memory bar by: a failed run, never a 0 MB pass.
+  if [ -z "$final" ] || [ "$final" -eq 0 ] || [ "$peak" -eq 0 ]; then
+    echo "$engine $scenario run $run: no settled footprint sample (final '${final}', peak $peak)" >&2
+    printf '%s\t%s\t%s\t%s\tFAILED\n' "$engine" "$scenario" "$run" "$load" >> "$RESULTS"
+    return
+  fi
+  python3 -I - "$out" "$engine" "$scenario" "$run" "$load" "$peak" "$kpeak" "$final" >> "$RESULTS" <<'PY'
 import json, sys
 out, engine, scenario, run, load, peak, kpeak, final = sys.argv[1:]
 j = json.load(open(out))
@@ -211,8 +222,9 @@ done
 
 echo "load at end (1 min): $(load1)"
 echo
-python3 -I - "$RESULTS" "$MAX_LOAD" <<'PY'
+python3 -I - "$RESULTS" "$MAX_LOAD" "$DRAW" <<'PY'
 import sys
+forced = sys.argv[3] == "forced"
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]
 max_load = float(sys.argv[2])
 MB = 1e6
@@ -237,9 +249,11 @@ fails = 0
 for engine in dict.fromkeys(r[0] for r in rows):
     mine = [r for r in rows if r[0] == engine]
     def pick(scen): return [r for r in mine if r[1] == scen]
-    def line(name, value, unit, bar, passed, loads):
+    def line(name, value, unit, bar, passed, loads, memory=False):
         global fails
         label = "PASS" if passed else "FAIL"
+        if passed and memory and forced:
+            label = "PASS (provisional: forced draws, no present)"
         if not passed: fails += 1
         hot = [l for l in loads if float(l) >= max_load]
         note = f" (load {', '.join(loads)}{', above ' + str(int(max_load)) if hot else ''})"
@@ -257,7 +271,7 @@ for engine in dict.fromkeys(r[0] for r in rows):
             if not ok(r):
                 print(f"FAIL {engine} {what}: the run failed"); fails += 1; continue
             v = int(r[col]) / MB
-            line(what, f"{v:.1f}", " MB", f"< {bar} MB", v < bar, [r[3]])
+            line(what, f"{v:.1f}", " MB", f"< {bar} MB", v < bar, [r[3]], memory=True)
     for scen in ["throughput"]:
         for r in pick(scen):
             if not ok(r):

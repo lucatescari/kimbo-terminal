@@ -47,7 +47,20 @@
 //! then makes the bench call gpui's `Window::draw` itself at that rate
 //! (layout and paint, so the view copies and shapes its rows as for a real
 //! frame); the Metal present is skipped. A result says how many frames
-//! were forced that way.
+//! were forced that way. Forced draws happen only while the bench polls
+//! (waiting for prompts, output and hibernation), not during the settle
+//! time or the hold before quitting; `idle1` waits for nothing after its
+//! first frame and so forces none.
+//!
+//! The bench window is shown but never focused, and the app is never
+//! activated, so a user typing elsewhere cannot reach the bench shell.
+//! For real frames (no `--bench-draw`) the window must therefore stay
+//! uncovered on an unlocked screen: a covered window is occluded and gpui
+//! draws nothing.
+//!
+//! During a run the bench reads every engine's `memory_bytes()` on the UI
+//! thread every 250 ms, taking each engine's lock; in the `cat` scenarios
+//! that competes with the reader thread, so it can only lower throughput.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -414,7 +427,8 @@ fn run_bench(args: BenchArgs) -> anyhow::Result<()> {
     crate::application().run(move |cx| {
         crate::init(cx);
         cx.set_global(TerminalLaunch::isolated_sh(home));
-        cx.activate(true);
+        // No `cx.activate`: the bench window must never take focus, or a
+        // user typing elsewhere could send keys into the bench's shell.
         cx.spawn(
             async move |cx: &mut AsyncApp| match drive(&args, command, cx).await {
                 Ok(result) => {
@@ -592,8 +606,17 @@ async fn drive(
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Measured> {
     let opened = Instant::now();
-    let window = cx.update(crate::open_main_window).await?;
-    window.update(cx, |_, window, _| window.activate_window())?;
+    // Shown (ordered to the front) but not focused and not activated;
+    // see the module doc for what that means for real frames.
+    let window = cx
+        .update(|cx| {
+            let options = gpui::WindowOptions {
+                focus: false,
+                ..crate::main_window_options(cx)
+            };
+            crate::window::open_window_with(options, cx)
+        })
+        .await?;
     let tabs = args.scenario.tabs();
     let mut m = Measured {
         scenario: args.scenario.name(),
