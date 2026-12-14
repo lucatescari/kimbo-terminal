@@ -351,6 +351,10 @@ pub(crate) struct Core {
     /// Whether the shell redraws its prompt after a resize (OSC 133
     /// `redraw=`; Ghostty's `flags.shell_redraws_prompt`).
     pub(crate) shell_redraws_prompt: Redraw,
+    /// Name comparisons XTGETTCAP lookups made, for the tests that keep
+    /// a long request from scanning the capability table per key.
+    #[cfg(test)]
+    pub(crate) xtgettcap_comparisons: usize,
 }
 
 impl Core {
@@ -382,6 +386,8 @@ impl Core {
             cwd: None,
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
+            #[cfg(test)]
+            xtgettcap_comparisons: 0,
         }
     }
 
@@ -524,7 +530,22 @@ impl Core {
             foreground: self.palette.foreground(),
             background: self.palette.background(),
             cursor_color: self.palette.cursor(),
+            cursor_hyperlink: self.screen.cursor.hyperlink.as_ref().map(|h| h.uri.clone()),
+            cursor_hyperlink_id: self
+                .screen
+                .cursor
+                .hyperlink
+                .as_ref()
+                .and_then(|h| explicit_id(&h.id)),
         }
+    }
+}
+
+/// A link's explicit id, for the dump.
+fn explicit_id(id: &crate::storage::page::HyperlinkId) -> Option<String> {
+    match id {
+        crate::storage::page::HyperlinkId::Explicit(s) => Some(s.clone()),
+        crate::storage::page::HyperlinkId::Implicit(_) => None,
     }
 }
 
@@ -539,6 +560,11 @@ fn dump_row(row: &RowRef<'_>) -> DumpRow {
                 CellContent::Char(c) => c.to_string(),
                 CellContent::Grapheme(g) => row.grapheme(g).iter().collect(),
             };
+            // No id for a cell without text (see `dump`).
+            let link_id = row
+                .hyperlink(x as u16)
+                .filter(|_| !text.is_empty())
+                .and_then(|h| explicit_id(&h.id));
             let width = match cell.wide() {
                 Wide::Narrow => 1,
                 Wide::Wide => 2,
@@ -549,6 +575,7 @@ fn dump_row(row: &RowRef<'_>) -> DumpRow {
                 width,
                 style: *row.style(cell.style_id()),
                 hyperlink: row.hyperlink(x as u16).map(|h| h.uri.clone()),
+                hyperlink_id: link_id,
                 semantic: cell.semantic_content(),
             }
         })

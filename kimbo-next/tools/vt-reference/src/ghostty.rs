@@ -26,9 +26,15 @@
 //! * Title and pwd are bytes in Ghostty; they are read as UTF-8 (lossy), and
 //!   an empty pwd is `None`.
 //!
-//! * Hyperlinks are compared by URI (`hyperlink_uri`); libghostty-vt does
-//!   not expose a link's id, explicit or implicit, so two links with the
-//!   same URI and different ids read the same here.
+//! * Hyperlinks: the URI comes from `hyperlink_uri`. The grid API has no
+//!   link id, so the explicit id is read from Ghostty's VT formatter, which
+//!   opens each link with `OSC 8 ; id=<id> ; <uri>` (or `OSC 8 ; ; <uri>`
+//!   for an implicit id): the row is formatted from its first column to the
+//!   linked cell and the last OSC 8 in that output is the cell's link. The
+//!   cursor's open link is what the formatter's hyperlink extra adds after
+//!   the content. The formatter writes no link for a cell without text, so
+//!   `GridDump` carries the id only for cells with text. Implicit ids are not compared (they are internal
+//!   counters; the formatter does not show them).
 //! * OSC 133: the row mark (`semantic_prompt`) and the cell content kind
 //!   (`semantic_content`) map one to one.
 //!
@@ -41,12 +47,14 @@ use kimbo_vt::storage::row::PromptKind;
 use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
 use libghostty_vt::color::Rgb as GRgb;
 use libghostty_vt::error::Error;
+use libghostty_vt::fmt::{Extras, Format, Formatter};
 use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
 use libghostty_vt::screen::{
     CellContentTag, CellSemanticContent, CellWide, RowSemanticPrompt, Screen,
 };
+use libghostty_vt::selection::Selection;
 use libghostty_vt::style::{StyleColor, Underline as GUnderline};
 use libghostty_vt::terminal::CursorStyle as GCursorStyle;
 use libghostty_vt::{RenderState, Terminal};
@@ -181,6 +189,7 @@ fn dump(term: &Terminal<'static, 'static>) -> GridDump {
     };
 
     let pwd = String::from_utf8_lossy(term.pwd().expect("pwd")).into_owned();
+    let cursor_link = cursor_hyperlink(term);
     GridDump {
         cols,
         rows,
@@ -200,7 +209,74 @@ fn dump(term: &Terminal<'static, 'static>) -> GridDump {
         foreground: term.fg_color().expect("fg color").map(rgb),
         background: term.bg_color().expect("bg color").map(rgb),
         cursor_color: term.cursor_color().expect("cursor color").map(rgb),
+        cursor_hyperlink: cursor_link.as_ref().map(|(_, uri)| uri.clone()),
+        cursor_hyperlink_id: cursor_link.and_then(|(id, _)| id),
     }
+}
+
+/// VT formatter output for `term`, the range `sel` or the whole screen,
+/// untrimmed, with `extras`.
+fn format_vt(
+    term: &Terminal<'static, 'static>,
+    sel: Option<Selection<'_>>,
+    extras: Extras,
+) -> Vec<u8> {
+    let mut f = Formatter::new(term).expect("formatter");
+    f.set_format(Format::Vt)
+        .expect("format")
+        .set_trim(false)
+        .expect("trim")
+        .set_extras(extras)
+        .expect("extras")
+        .set_selection(sel)
+        .expect("selection");
+    f.format_alloc(None).expect("format").to_vec()
+}
+
+/// The last OSC 8 in `vt` that opens a link, as `(explicit id, uri)`
+/// (the formatter closes an open link at the end of its output).
+fn last_osc8(vt: &[u8]) -> Option<(Option<String>, String)> {
+    let mut last = None;
+    let mut rest = vt;
+    while let Some(i) = rest.windows(4).position(|w| w == b"\x1b]8;") {
+        rest = &rest[i + 4..];
+        let end = rest.windows(2).position(|w| w == b"\x1b\\")?;
+        let body = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 2..];
+        let Some((params, uri)) = body.split_once(';') else {
+            continue;
+        };
+        if !uri.is_empty() {
+            let id = params.strip_prefix("id=").map(str::to_owned);
+            last = Some((id, uri.to_owned()));
+        }
+    }
+    last
+}
+
+/// The link the cursor writes with: what the hyperlink extra appends.
+fn cursor_hyperlink(term: &Terminal<'static, 'static>) -> Option<(Option<String>, String)> {
+    let plain = format_vt(term, None, Extras::NONE);
+    let with = format_vt(term, None, Extras::HYPERLINK);
+    assert!(with.starts_with(&plain), "the hyperlink extra only appends");
+    last_osc8(&with[plain.len()..])
+}
+
+/// The explicit id of the link on cell `(x, y)` (screen coordinates).
+fn cell_link_id(term: &Terminal<'static, 'static>, x: u16, y: u32) -> Option<String> {
+    let at = |x: u16| {
+        term.grid_ref(Point::Screen(Coordinate { x, y }))
+            .expect("grid ref")
+    };
+    let sel = Selection::new(term, at(0), at(x), false);
+    let out = format_vt(term, Some(sel), Extras::NONE);
+    let (id, _) = last_osc8(&out).unwrap_or_else(|| {
+        panic!(
+            "no OSC 8 before linked cell ({x}, {y}): {:?}",
+            String::from_utf8_lossy(&out)
+        )
+    });
+    id
 }
 
 fn rgb(c: GRgb) -> Rgb {
@@ -220,7 +296,15 @@ fn dump_row(term: &Terminal<'static, 'static>, cols: u16, y: u32) -> DumpRow {
         RowSemanticPrompt::Prompt => PromptKind::Prompt,
         RowSemanticPrompt::Continuation => PromptKind::PromptContinuation,
     };
-    let cells = (0..cols).map(|x| dump_cell(&at(x))).collect();
+    let cells = (0..cols)
+        .map(|x| {
+            let mut cell = dump_cell(&at(x));
+            if cell.hyperlink.is_some() && !cell.text.is_empty() {
+                cell.hyperlink_id = cell_link_id(term, x, y);
+            }
+            cell
+        })
+        .collect();
     DumpRow {
         cells,
         soft_wrapped,
@@ -272,6 +356,7 @@ fn dump_cell(r: &GridRef<'_>) -> DumpCell {
         width,
         style,
         hyperlink,
+        hyperlink_id: None,
         semantic,
     }
 }

@@ -126,6 +126,34 @@ fn hyperlinks_match() {
     }
 }
 
+/// Explicit OSC 8 ids per cell and the link the cursor writes with (the
+/// converter reads them through Ghostty's VT formatter).
+#[test]
+fn hyperlink_ids_and_the_cursor_link_match() {
+    for (i, seq) in [
+        // Same URI, different ids, then no id.
+        &b"\x1b]8;id=a;http://x\x07ab\x1b]8;id=b;http://x\x07cd\x1b]8;;http://x\x07ef"[..],
+        // Other params next to the id; the id is case-sensitive.
+        b"\x1b]8;foo=1:id=Q:bar=2;http://y\x07ab\x1b]8;id=q;http://y\x07c",
+        // The link stays open at the cursor, with and without an id.
+        b"\x1b]8;id=open;http://z\x07a",
+        b"\x1b]8;;http://z\x07a",
+        // Ended: the cursor has none.
+        b"\x1b]8;id=k;http://z\x07a\x1b]8;;\x07",
+        // Wide characters and a wrap with an id, into scrollback.
+        b"\x1b]8;id=w;http://w\x07\xe4\xb8\x80abcdefghij\xe4\xb8\x80\r\n\r\n\r\n\r\n\r\nq",
+        // Save and restore bring the link back to the cursor.
+        b"\x1b]8;id=s;http://s\x07a\x1b7\x1b]8;;\x07b\x1b8",
+        // The alternate screen ends it.
+        b"\x1b]8;id=s;http://s\x07a\x1b[?1049hb",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        case(&format!("hyperlink id {i}"), seq);
+    }
+}
+
 #[test]
 fn semantic_prompts_match() {
     for (i, seq) in [
@@ -295,4 +323,42 @@ fn prompts_and_links_through_resize_match() {
         steps.push(Feed(b"X"));
         differential_steps(&format!("prompt resize {i}"), 12, 5, 1000, &steps);
     }
+}
+
+#[test]
+fn kitty_color_protocol_matches() {
+    for (i, seq) in [
+        &b"\x1b]21;5=rgb:ff/00/ff\x1b\\x"[..],
+        b"\x1b]21;7=rgb:aa/bb/cc\x1b\\\x1b]21;7=\x1b\\x",
+        b"\x1b]21;foreground=rgb:12/34/56;background=aliceblue;cursor=#102030\x07x",
+        b"\x1b]21;foreground=red\x07\x1b]21;foreground=\x07x",
+        b"\x1b]21;cursor_text=red;visual_bell=;selection_background=blue;256=red;1_0=red\x07x",
+        b"\x1b]21;3=rgbi:1.0/1.0/1.0;4= rgb:01/02/03 ;9\x07x",
+        b"\x1b]21\x07x",
+        b"\x1b]21;\x07x",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        case(&format!("kitty color {i}"), seq);
+    }
+    for (i, req) in [
+        "\x1b]21;background=?\x1b\\",
+        "\x1b]21;foreground=rgb:12/34/56;2=rgb:aa/bb/cc\x1b\\\x1b]21;foreground=?;background=?;2=?\x1b\\",
+        "\x1b]21;cursor=?;selection_background=?;cursor_text=?;255=?\x07",
+        "\x1b]21;0=?;0=red;0=?;0=;0=?\x07",
+        "\x1b]21;visual_bell=?\x07",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        reply_case(&format!("kitty color query {i}"), req.as_bytes());
+    }
+    // Short items: OSC 21 uses the 2048-byte fixed capture.
+    let many = format!("\x1b]21;0=?;{}1=red\x07x", "1;".repeat(524));
+    case("kitty color 526 requests", many.as_bytes());
+    reply_case("kitty color 526 requests reply", many.as_bytes());
+    let too_many = format!("\x1b]21;0=?;{}1=red\x07x", "1;".repeat(525));
+    case("kitty color 527 requests", too_many.as_bytes());
+    reply_case("kitty color 527 requests reply", too_many.as_bytes());
 }

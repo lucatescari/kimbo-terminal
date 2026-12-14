@@ -2,13 +2,13 @@
 
 //! The command parsers: what each OSC number's payload means. One function
 //! per Ghostty parser file. Commands Ghostty parses but whose effects live
-//! outside a terminal engine, or in later stages (kitty colour, text
-//! sizing, drag and drop, desktop notifications and clipboard; program
-//! status; hierarchical context), parse to `None` here.
+//! outside a terminal engine, or in later stages (kitty text sizing, drag
+//! and drop, desktop notifications and clipboard; program status;
+//! hierarchical context), parse to `None` here.
 
 use super::{
-    parse_int, Command, Parser, ProgressReport, ProgressState, SemanticAction, SemanticPrompt,
-    State, Terminator,
+    parse_int, Command, KittyColorKey, KittyColorRequest, Parser, ProgressReport, ProgressState,
+    SemanticAction, SemanticPrompt, State, Terminator,
 };
 
 /// Turn the ended sequence into a command.
@@ -26,6 +26,7 @@ pub(super) fn command(p: &Parser, term: Terminator) -> Option<Command<'_>> {
         b"7" => string(p, captured).map(Command::ReportPwd),
         b"8" if captured => hyperlink(p),
         b"9" if captured => osc9(p),
+        b"21" if captured => kitty_color(p, term),
         b"22" => string(p, captured).map(Command::MouseShape),
         b"52" if captured => clipboard(p, term),
         b"133" if captured => semantic_prompt(p.trailing()),
@@ -41,6 +42,48 @@ pub(super) fn command(p: &Parser, term: Terminator) -> Option<Command<'_>> {
 /// without a capture or when the terminator does not fit.
 fn string(p: &Parser, captured: bool) -> Option<&[u8]> {
     (captured && p.nul_fits()).then(|| p.trailing())
+}
+
+/// OSC 21 (`kitty_color.zig`): `;`-separated `key=value` requests. An
+/// empty or unknown key, or an invalid colour, is skipped; more than
+/// twice [`KittyColorKey::MAX`] requests make the whole OSC invalid.
+fn kitty_color(p: &Parser, term: Terminator) -> Option<Command<'_>> {
+    let mut requests = Vec::new();
+    for kv in p.trailing().split(|&b| b == b';') {
+        if requests.len() >= KittyColorKey::MAX * 2 {
+            return None;
+        }
+        let (k, value) = match kv.iter().position(|&b| b == b'=') {
+            Some(i) => (&kv[..i], &kv[i + 1..]),
+            None => (kv, &kv[kv.len()..]),
+        };
+        if k.is_empty() {
+            continue;
+        }
+        let Some(key) = KittyColorKey::parse(k) else {
+            continue;
+        };
+        let start = value.iter().position(|&b| b != b' ').unwrap_or(value.len());
+        let end = value
+            .iter()
+            .rposition(|&b| b != b' ')
+            .map_or(start, |i| i + 1);
+        let value = &value[start..end];
+        requests.push(if value.is_empty() {
+            KittyColorRequest::Reset(key)
+        } else if value == b"?" {
+            KittyColorRequest::Query(key)
+        } else {
+            let Some(color) = crate::terminal::Rgb::parse(value) else {
+                continue;
+            };
+            KittyColorRequest::Set(key, color)
+        });
+    }
+    Some(Command::KittyColorProtocol {
+        requests,
+        terminator: term,
+    })
 }
 
 /// OSC 8 (`hyperlink.zig`): `params;uri`, the params `:`-separated

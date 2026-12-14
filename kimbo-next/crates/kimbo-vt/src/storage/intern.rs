@@ -66,6 +66,14 @@ impl<T: InternValue> Intern<T> {
         h.finish()
     }
 
+    /// The id holding `value`, if it is in the table, found by reference
+    /// (no clone, no reference taken). Like [`Self::try_insert`], it only
+    /// finds the value its hash is indexed under.
+    pub fn find(&self, value: &T) -> Option<u16> {
+        let &id = self.index.get(&Self::hash_of(value))?;
+        (self.slots[id as usize].value.as_ref() == Some(value)).then_some(id)
+    }
+
     /// Takes one reference to `value`, adding it if needed. `None` if the
     /// value is new and the table already holds [`Self::MAX_ENTRIES`].
     pub fn try_insert(&mut self, value: T) -> Option<u16> {
@@ -203,6 +211,26 @@ mod tests {
     use super::*;
     use crate::storage::cell::{Color, Style, StyleFlags};
     use crate::storage::page::{Hyperlink, HyperlinkId};
+
+    #[test]
+    fn find_looks_up_by_reference_without_taking_a_reference() {
+        let mut t: Intern<Hyperlink> = Intern::new();
+        let a = Hyperlink {
+            id: HyperlinkId::Explicit("a".into()),
+            uri: "http://a".into(),
+        };
+        let b = Hyperlink {
+            id: HyperlinkId::Implicit(1),
+            uri: "http://a".into(),
+        };
+        assert_eq!(t.find(&a), None);
+        let id = t.insert(a.clone());
+        assert_eq!(t.find(&a), Some(id));
+        assert_eq!(t.ref_count(id), 1);
+        assert_eq!(t.find(&b), None);
+        t.release(id);
+        assert_eq!(t.find(&a), None);
+    }
 
     fn red() -> Style {
         Style {

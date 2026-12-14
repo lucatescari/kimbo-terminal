@@ -9,9 +9,10 @@
 //! kimbo-vt's.
 
 use kimbo_vt::osc::{
-    Click, ClickEvents, Command, Parser, ProgressState, PromptOption, Redraw, SemanticAction,
-    SemanticPrompt, Terminator, MAX_BUF,
+    Click, ClickEvents, Command, KittyColorKey, KittyColorRequest, KittySpecial, Parser,
+    ProgressState, PromptOption, Redraw, SemanticAction, SemanticPrompt, Terminator, MAX_BUF,
 };
+use kimbo_vt::Rgb;
 
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1A;
@@ -1036,4 +1037,124 @@ fn option_read_exit_code() {
     assert_eq!(sp(b"-1").exit_code(), Some(-1));
     assert_eq!(sp(b"abc").exit_code(), None);
     assert_eq!(sp(b"127;aid=foo").exit_code(), Some(127));
+}
+
+// --- OSC 21: kitty colour protocol ---
+
+const KITTY_INPUT: &[u8] = b"21;foreground=?;background=rgb:f0/f8/ff;cursor=aliceblue;cursor_text;visual_bell=;selection_foreground=#xxxyyzz;selection_background=?;selection_background=#aabbcc;2=?;3=rgbi:1.0/1.0/1.0";
+
+// Ghostty: kitty_color.zig "OSC 21: kitty color protocol".
+#[test]
+fn osc21_kitty_color_protocol() {
+    use KittyColorKey::{Palette, Special};
+    use KittyColorRequest::{Query, Reset, Set};
+    parse(KITTY_INPUT, Some(ESC), |c| {
+        let Some(Command::KittyColorProtocol {
+            requests,
+            terminator,
+        }) = c
+        else {
+            panic!("{c:?}");
+        };
+        assert_eq!(terminator, Terminator::St);
+        assert_eq!(
+            requests,
+            vec![
+                Query(Special(KittySpecial::Foreground)),
+                Set(
+                    Special(KittySpecial::Background),
+                    Rgb::new(0xf0, 0xf8, 0xff)
+                ),
+                Set(Special(KittySpecial::Cursor), Rgb::new(0xf0, 0xf8, 0xff)),
+                Reset(Special(KittySpecial::CursorText)),
+                Reset(Special(KittySpecial::VisualBell)),
+                Query(Special(KittySpecial::SelectionBackground)),
+                Set(
+                    Special(KittySpecial::SelectionBackground),
+                    Rgb::new(0xaa, 0xbb, 0xcc)
+                ),
+                Query(Palette(2)),
+                Set(Palette(3), Rgb::new(0xff, 0xff, 0xff)),
+            ]
+        );
+    });
+}
+
+// Ghostty: kitty_color.zig "OSC 21: kitty color protocol double reset".
+#[test]
+fn osc21_double_reset() {
+    let mut p = Parser::new();
+    p.next_slice(KITTY_INPUT);
+    assert!(matches!(
+        p.end(Some(ESC)),
+        Some(Command::KittyColorProtocol { .. })
+    ));
+    p.reset();
+    p.reset();
+}
+
+// Ghostty: kitty_color.zig "OSC 21: kitty color protocol reset after invalid".
+#[test]
+fn osc21_reset_after_invalid() {
+    let mut p = Parser::new();
+    p.next_slice(KITTY_INPUT);
+    assert!(matches!(
+        p.end(Some(ESC)),
+        Some(Command::KittyColorProtocol { .. })
+    ));
+    p.reset();
+    assert!(!p.is_invalid());
+    p.next(b'X');
+    assert!(p.is_invalid());
+    p.reset();
+}
+
+// Ghostty: kitty_color.zig "OSC 21: kitty color protocol no key".
+#[test]
+fn osc21_no_key() {
+    parse(b"21;", Some(ESC), |c| {
+        assert_eq!(
+            c,
+            Some(Command::KittyColorProtocol {
+                requests: vec![],
+                terminator: Terminator::St
+            })
+        );
+    });
+}
+
+// kimbo-vt: Ghostty's limits: no `;` is no command, palette indexes are
+// decimal u8 without separators, values are trimmed of spaces, and more
+// than 526 requests (twice the number of keys) make the whole OSC invalid.
+#[test]
+fn osc21_limits() {
+    assert!(is_none(b"21", Some(ESC)));
+    parse(
+        b"21;256=?;1_0=?;0x1=?;=red; 1=?;7= rgb:01/02/03 ;9",
+        Some(BEL),
+        |c| {
+            let Some(Command::KittyColorProtocol {
+                requests,
+                terminator,
+            }) = c
+            else {
+                panic!("{c:?}");
+            };
+            assert_eq!(terminator, Terminator::Bel);
+            assert_eq!(
+                requests,
+                vec![
+                    KittyColorRequest::Set(KittyColorKey::Palette(7), Rgb::new(1, 2, 3)),
+                    KittyColorRequest::Reset(KittyColorKey::Palette(9)),
+                ]
+            );
+        },
+    );
+    // Ghostty checks the count before each `;`-separated item, even an
+    // empty one, so 526 requests fit only without a trailing `;`. OSC 21
+    // uses the 2048-byte fixed capture, so the requests are short resets.
+    let many = format!("21;{}1", "1;".repeat(525));
+    parse(many.as_bytes(), Some(ESC), |c| assert!(c.is_some()));
+    let too_many = format!("21;{}1", "1;".repeat(526));
+    assert!(is_none(too_many.as_bytes(), Some(ESC)));
 }

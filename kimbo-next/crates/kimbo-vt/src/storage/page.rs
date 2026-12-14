@@ -669,15 +669,23 @@ impl Page {
                 self.hyperlinks.release(old);
             }
         }
-        let Some(id) = self.hyperlinks.try_insert(link.clone()) else {
-            for cell in &mut self.cells[range] {
-                cell.set_hyperlink_flag(false);
+        // Look the link up by reference first: it is usually already
+        // interned (a run of prints with one link open), so no clone.
+        let id = if let Some(id) = self.hyperlinks.find(link) {
+            self.hyperlinks.retain_n(id, u32::from(n));
+            id
+        } else {
+            let Some(id) = self.hyperlinks.try_insert(link.clone()) else {
+                for cell in &mut self.cells[range] {
+                    cell.set_hyperlink_flag(false);
+                }
+                return;
+            };
+            if n > 1 {
+                self.hyperlinks.retain_n(id, u32::from(n) - 1);
             }
-            return;
+            id
         };
-        if n > 1 {
-            self.hyperlinks.retain_n(id, u32::from(n) - 1);
-        }
         for i in range {
             self.hyperlink_cells.insert(i as u32, id);
             self.cells[i].set_hyperlink_flag(true);

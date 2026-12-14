@@ -13,8 +13,12 @@
 //! * `style` is the cell's full style. A blank cell that only carries a
 //!   background (from an erase or a scroll with a coloured pen) has a style
 //!   with only `bg` set.
-//! * `hyperlink` is the OSC 8 URI. The link's id is not compared: the
-//!   Ghostty library reads only the URI.
+//! * `hyperlink` is the OSC 8 URI and `hyperlink_id` the `id=` the program
+//!   gave it; a link without one has `None` (its implicit id is internal
+//!   and differs between engines only in numbering), and so has a cell
+//!   without text (Ghostty's formatter, the only way to read an id there,
+//!   writes no link for it; its URI is still compared). `cursor_hyperlink`
+//!   and `cursor_hyperlink_id` are the link the cursor writes new text with.
 //! * `prompt` is the row's OSC 133 mark and `semantic` the cell's OSC 133
 //!   content kind (Ghostty's `Row.semantic_prompt` and
 //!   `Cell.semantic_content`).
@@ -48,6 +52,10 @@ pub struct GridDump {
     pub foreground: Option<Rgb>,
     pub background: Option<Rgb>,
     pub cursor_color: Option<Rgb>,
+    /// The URI of the OSC 8 link the cursor writes with.
+    pub cursor_hyperlink: Option<String>,
+    /// That link's explicit id.
+    pub cursor_hyperlink_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +77,9 @@ pub struct DumpCell {
     pub width: u8,
     pub style: Style,
     pub hyperlink: Option<String>,
+    /// The link's explicit OSC 8 id; `None` for an implicit one and for a
+    /// cell without text.
+    pub hyperlink_id: Option<String>,
     /// What the shell marked the cell as (OSC 133).
     pub semantic: SemanticContent,
 }
@@ -81,6 +92,7 @@ impl DumpCell {
             width: 1,
             style: Style::default(),
             hyperlink: None,
+            hyperlink_id: None,
             semantic: SemanticContent::Output,
         }
     }
@@ -164,6 +176,16 @@ impl GridDump {
             "cursor_color",
             format!("{:?}", self.cursor_color),
             format!("{:?}", other.cursor_color),
+        );
+        field(
+            "cursor_hyperlink",
+            format!("{:?}", self.cursor_hyperlink),
+            format!("{:?}", other.cursor_hyperlink),
+        );
+        field(
+            "cursor_hyperlink_id",
+            format!("{:?}", self.cursor_hyperlink_id),
+            format!("{:?}", other.cursor_hyperlink_id),
         );
         field(
             "palette entries",
@@ -268,6 +290,11 @@ fn diff_row(label: &str, a: &DumpRow, b: &DumpRow, out: &mut Vec<String>) {
             format!("{:?}", cb.hyperlink),
         );
         field(
+            "hyperlink_id",
+            format!("{:?}", ca.hyperlink_id),
+            format!("{:?}", cb.hyperlink_id),
+        );
+        field(
             "semantic",
             format!("{:?}", ca.semantic),
             format!("{:?}", cb.semantic),
@@ -318,7 +345,38 @@ mod tests {
             foreground: None,
             background: None,
             cursor_color: None,
+            cursor_hyperlink: None,
+            cursor_hyperlink_id: None,
         }
+    }
+
+    #[test]
+    fn dump_carries_explicit_link_ids_and_the_cursor_link() {
+        use crate::{Config, Terminal};
+        let mut t = Terminal::new(10, 2, Config::default());
+        t.feed(b"\x1b]8;id=a;http://x\x07a\x1b]8;;http://y\x07b");
+        let d = t.dump();
+        assert_eq!(d.active[0].cells[0].hyperlink_id.as_deref(), Some("a"));
+        assert_eq!(d.active[0].cells[1].hyperlink.as_deref(), Some("http://y"));
+        assert_eq!(d.active[0].cells[1].hyperlink_id, None);
+        assert_eq!(d.active[0].cells[2].hyperlink_id, None);
+        assert_eq!(d.cursor_hyperlink.as_deref(), Some("http://y"));
+        assert_eq!(d.cursor_hyperlink_id, None);
+        t.feed(b"\x1b]8;id=c;http://z\x07");
+        let d = t.dump();
+        assert_eq!(d.cursor_hyperlink.as_deref(), Some("http://z"));
+        assert_eq!(d.cursor_hyperlink_id.as_deref(), Some("c"));
+        let mut other = d.clone();
+        other.active[0].cells[0].hyperlink_id = Some("b".into());
+        other.cursor_hyperlink_id = None;
+        assert_eq!(
+            d.diff(&other),
+            vec![
+                "cursor_hyperlink_id: kimbo=Some(\"c\") ghostty=None".to_string(),
+                "row 0: text kimbo=\"ab\" ghostty=\"ab\"".to_string(),
+                "row 0 col 0: hyperlink_id kimbo=Some(\"a\") ghostty=Some(\"b\")".to_string(),
+            ]
+        );
     }
 
     #[test]

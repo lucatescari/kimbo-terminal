@@ -22,7 +22,7 @@ use crate::storage::cell::{Color, StyleFlags, Underline};
 
 use super::cursor::CursorStyle;
 use super::modes::Mode;
-use super::terminfo::CAPABILITIES;
+use super::terminfo::{CAPABILITIES, MAX_NAME_LEN};
 use super::Core;
 
 /// Ghostty's `dcs.Handler.max_bytes`.
@@ -79,9 +79,23 @@ impl Core {
             DcsState::Ignore => {}
             DcsState::Xtgettcap(mut buf) => {
                 buf.make_ascii_uppercase();
+                let mut name = [0u8; MAX_NAME_LEN];
                 for key in buf.split(|&b| b == b';') {
-                    if let Some(reply) = xtgettcap_reply(key) {
-                        self.pty_out.extend_from_slice(&reply);
+                    // Empty, malformed and over-long keys cannot name a
+                    // capability: skipped without a lookup, so a long
+                    // request costs one pass over its bytes.
+                    let Some(raw) = decode_key(key, &mut name) else {
+                        continue;
+                    };
+                    let mut comparisons = 0;
+                    let found = lookup(raw, &mut comparisons);
+                    #[cfg(test)]
+                    {
+                        self.xtgettcap_comparisons += comparisons;
+                    }
+                    let _ = comparisons;
+                    if let Some(value) = found {
+                        xtgettcap_reply(&mut self.pty_out, key, value);
                     }
                 }
             }
@@ -172,19 +186,53 @@ fn write_color(out: &mut String, color: Color, base: u8, bright: u8, ext: u8) {
     };
 }
 
-/// The XTGETTCAP answer for one hex-encoded (uppercase) capability name,
-/// or `None` if it is not one Ghostty answers.
-fn xtgettcap_reply(key: &[u8]) -> Option<Vec<u8>> {
-    let (name, value) = CAPABILITIES
-        .iter()
-        .find(|(name, _)| hex_upper(name.as_bytes()).as_bytes() == key)?;
-    let mut out = format!("\x1bP1+r{}", hex_upper(name.as_bytes())).into_bytes();
+/// The raw capability name a hex-encoded (uppercase) key stands for,
+/// decoded into `buf`; `None` for a key that cannot name a capability
+/// (empty, odd length, not hex, or longer than every name).
+fn decode_key<'a>(key: &[u8], buf: &'a mut [u8; MAX_NAME_LEN]) -> Option<&'a [u8]> {
+    if key.is_empty() || !key.len().is_multiple_of(2) || key.len() / 2 > MAX_NAME_LEN {
+        return None;
+    }
+    fn nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let n = key.len() / 2;
+    for (i, pair) in key.as_chunks::<2>().0.iter().enumerate() {
+        buf[i] = nibble(pair[0])? << 4 | nibble(pair[1])?;
+    }
+    Some(&buf[..n])
+}
+
+/// Binary search of the sorted [`CAPABILITIES`] for `name` (Ghostty uses a
+/// comptime string map). `comparisons` counts the name comparisons.
+fn lookup(name: &[u8], comparisons: &mut usize) -> Option<&'static [u8]> {
+    let (mut lo, mut hi) = (0, CAPABILITIES.len());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        *comparisons += 1;
+        match CAPABILITIES[mid].0.as_bytes().cmp(name) {
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+            std::cmp::Ordering::Equal => return Some(CAPABILITIES[mid].1),
+        }
+    }
+    None
+}
+
+/// Writes the XTGETTCAP answer for `key` (the hex-encoded name, uppercase,
+/// as the request gave it) with `value`: `DCS 1 + r key[=hex value] ST`.
+fn xtgettcap_reply(out: &mut Vec<u8>, key: &[u8], value: &[u8]) {
+    out.extend_from_slice(b"\x1bP1+r");
+    out.extend_from_slice(key);
     if !value.is_empty() {
         out.push(b'=');
         out.extend_from_slice(hex_upper(value).as_bytes());
     }
     out.extend_from_slice(b"\x1b\\");
-    Some(out)
 }
 
 fn hex_upper(bytes: &[u8]) -> String {
@@ -193,4 +241,84 @@ fn hex_upper(bytes: &[u8]) -> String {
         let _ = write!(s, "{b:02X}");
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CAPABILITIES;
+    use crate::{Config, Terminal};
+
+    fn request(body: &[u8]) -> Vec<u8> {
+        let mut bytes = b"\x1bP+q".to_vec();
+        bytes.extend_from_slice(body);
+        bytes.extend_from_slice(b"\x1b\\");
+        bytes
+    }
+
+    #[test]
+    fn capability_table_is_sorted_and_unique() {
+        for pair in CAPABILITIES.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "{:?} before {:?}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+    }
+
+    /// Review finding: a 1 MiB request of separators scanned the whole
+    /// table (with an allocation per name) for each empty key, freezing
+    /// the engine for seconds. Empty keys must cost nothing.
+    #[test]
+    fn megabyte_of_separators_does_no_lookups() {
+        let mut t = Terminal::new(10, 2, Config::default());
+        t.feed(&request(&vec![b';'; 1024 * 1024 - 1]));
+        assert_eq!(t.core.xtgettcap_comparisons, 0);
+        assert!(t.take_pty_output().is_empty());
+        t.feed(b"ok");
+        assert_eq!(t.dump().active[0].text(), "ok");
+    }
+
+    /// Unknown keys cost a binary search each, not a scan of the table.
+    #[test]
+    fn megabyte_of_unknown_keys_is_a_binary_search_each() {
+        let mut t = Terminal::new(10, 2, Config::default());
+        let body = b"4142;".repeat(1024 * 1024 / 5);
+        let keys = body.len() / 5;
+        t.feed(&request(&body));
+        assert!(t.take_pty_output().is_empty());
+        let per_key = usize::BITS - CAPABILITIES.len().leading_zeros();
+        assert!(
+            t.core.xtgettcap_comparisons <= keys * per_key as usize,
+            "{} comparisons for {keys} keys",
+            t.core.xtgettcap_comparisons
+        );
+    }
+
+    /// Keys that cannot be a capability name (odd length, not hex, longer
+    /// than any name) are skipped without a lookup.
+    #[test]
+    fn malformed_keys_do_no_lookups() {
+        let mut t = Terminal::new(10, 2, Config::default());
+        let long = "41".repeat(64);
+        t.feed(&request(format!("5;GG;{long};4G").as_bytes()));
+        assert_eq!(t.core.xtgettcap_comparisons, 0);
+        assert!(t.take_pty_output().is_empty());
+    }
+
+    /// Every capability is still found through the new lookup.
+    #[test]
+    fn every_capability_is_answered() {
+        let mut t = Terminal::new(10, 2, Config::default());
+        for (name, _) in CAPABILITIES {
+            let hex: String = name.bytes().map(|b| format!("{b:02X}")).collect();
+            t.feed(&request(hex.as_bytes()));
+            let out = String::from_utf8(t.take_pty_output()).unwrap();
+            assert!(
+                out.starts_with(&format!("\x1bP1+r{hex}")),
+                "{name}: {out:?}"
+            );
+        }
+    }
 }

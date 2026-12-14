@@ -1,4 +1,5 @@
-// Ported from Ghostty (MIT), src/terminal/osc.zig at vt-1.0.2.
+// Ported from Ghostty (MIT), src/terminal/osc.zig and src/terminal/kitty/color.zig
+// at vt-1.0.2.
 
 //! OSC (`ESC ]`) parsing: the command number, the payload limits and the
 //! commands.
@@ -70,6 +71,102 @@ impl Terminator {
     }
 }
 
+/// A colour the kitty colour protocol (OSC 21) names (Ghostty's
+/// `kitty.color.Kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KittyColorKey {
+    Palette(u8),
+    Special(KittySpecial),
+}
+
+/// The named colours of OSC 21 (Ghostty's `kitty.color.Special`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KittySpecial {
+    Foreground,
+    Background,
+    SelectionForeground,
+    SelectionBackground,
+    Cursor,
+    CursorText,
+    VisualBell,
+    SecondTransparentBackground,
+}
+
+impl KittySpecial {
+    const ALL: [KittySpecial; 8] = [
+        KittySpecial::Foreground,
+        KittySpecial::Background,
+        KittySpecial::SelectionForeground,
+        KittySpecial::SelectionBackground,
+        KittySpecial::Cursor,
+        KittySpecial::CursorText,
+        KittySpecial::VisualBell,
+        KittySpecial::SecondTransparentBackground,
+    ];
+
+    /// The key's name in the protocol.
+    pub fn name(self) -> &'static str {
+        match self {
+            KittySpecial::Foreground => "foreground",
+            KittySpecial::Background => "background",
+            KittySpecial::SelectionForeground => "selection_foreground",
+            KittySpecial::SelectionBackground => "selection_background",
+            KittySpecial::Cursor => "cursor",
+            KittySpecial::CursorText => "cursor_text",
+            KittySpecial::VisualBell => "visual_bell",
+            KittySpecial::SecondTransparentBackground => "second_transparent_background",
+        }
+    }
+}
+
+impl KittyColorKey {
+    /// Ghostty's `Kind.max`: 255 palette indexes plus the named colours.
+    pub const MAX: usize = 255 + KittySpecial::ALL.len();
+
+    /// A key: a named colour or a decimal palette index.
+    pub fn parse(key: &[u8]) -> Option<KittyColorKey> {
+        if let Some(s) = KittySpecial::ALL
+            .iter()
+            .find(|s| s.name().as_bytes() == key)
+        {
+            return Some(KittyColorKey::Special(*s));
+        }
+        parse_int::<u8>(key).map(KittyColorKey::Palette)
+    }
+
+    /// Whether a query for this key is answered when the colour is unset
+    /// (Ghostty's `hasTerminalQueryColor`).
+    pub fn has_terminal_query_color(self) -> bool {
+        match self {
+            KittyColorKey::Palette(_) => true,
+            KittyColorKey::Special(s) => matches!(
+                s,
+                KittySpecial::Foreground | KittySpecial::Background | KittySpecial::Cursor
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for KittyColorKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KittyColorKey::Palette(i) => write!(f, "{i}"),
+            KittyColorKey::Special(s) => f.write_str(s.name()),
+        }
+    }
+}
+
+/// One request of an OSC 21.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KittyColorRequest {
+    /// `key=?`.
+    Query(KittyColorKey),
+    /// `key=spec`.
+    Set(KittyColorKey, crate::terminal::Rgb),
+    /// `key=` or `key`.
+    Reset(KittyColorKey),
+}
+
 /// A parsed OSC. Strings borrow from the [`Parser`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command<'a> {
@@ -90,6 +187,11 @@ pub enum Command<'a> {
     ReportPwd(&'a [u8]),
     /// OSC 22.
     MouseShape(&'a [u8]),
+    /// OSC 21, the kitty colour protocol: requests in order.
+    KittyColorProtocol {
+        requests: Vec<KittyColorRequest>,
+        terminator: Terminator,
+    },
     /// OSC 4, 5, 10 to 19, 104, 105, 110 to 119: the whole payload,
     /// command number included, for the colour parser.
     ColorOperation {

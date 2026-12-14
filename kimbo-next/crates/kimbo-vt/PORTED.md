@@ -1456,11 +1456,11 @@ names the assertions that were dropped and where they come back.
 - [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 13
 - [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 14
 - [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 15
-- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol
-- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol without allocator
-- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol double reset
-- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol reset after invalid
-- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol no key
+- [x] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol
+- [skip: kimbo-vt's OSC parser always has an allocator] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol without allocator
+- [x] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol double reset
+- [x] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol reset after invalid
+- [x] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol no key
 - [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata and payload
 - [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata with payload
 - [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: payload size limits

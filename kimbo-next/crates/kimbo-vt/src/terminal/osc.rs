@@ -12,13 +12,17 @@
 //! * OSC 52 and OSC 1337 `Copy` write or read a clipboard, as events.
 //! * OSC 133 (and OSC 9;12) mark prompts, input and output on the cursor
 //!   and the rows (see [`Core::semantic_prompt`]).
+//! * OSC 21 (kitty colour protocol) sets, resets and queries colours.
 //! * OSC 9, 777 (notifications), 9;4 (progress) and 22 (mouse shape) are
 //!   reported as events or state.
 //! * The other ConEmu OSC 9 forms are parsed and ignored, as Ghostty's
 //!   terminal ignores them.
 
 use crate::event::{ClipboardTarget, Event, MouseShape, PromptEvent, PromptStart};
-use crate::osc::{decode_base64, Command, PromptOption, SemanticAction, SemanticPrompt};
+use crate::osc::{
+    decode_base64, Command, KittyColorKey, KittyColorRequest, KittySpecial, PromptOption,
+    SemanticAction, SemanticPrompt, Terminator,
+};
 use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::row::PromptKind;
@@ -92,6 +96,10 @@ impl Core {
             } => {
                 self.color_osc(payload, terminator_byte(terminator));
             }
+            Command::KittyColorProtocol {
+                requests,
+                terminator,
+            } => self.kitty_color(&requests, terminator),
             Command::ShowDesktopNotification { title, body } => {
                 self.events.push(Event::Notification {
                     title: String::from_utf8_lossy(title).into_owned(),
@@ -119,6 +127,62 @@ impl Core {
             | Command::ConEmuOutputEnvironmentVariable(_)
             | Command::ConEmuXtermEmulation { .. }
             | Command::ConEmuComment(_) => {}
+        }
+    }
+
+    /// Ghostty's `kittyColorOperation` (OSC 21): sets and resets of the
+    /// palette and the foreground, background and cursor colours, in
+    /// order, and one reply holding every query (`key=rgb:rr/gg/bb`, or
+    /// `key=` for an unset colour that has a terminal colour). The other
+    /// named colours are not kept, as in Ghostty.
+    fn kitty_color(&mut self, requests: &[KittyColorRequest], terminator: Terminator) {
+        use KittyColorKey::{Palette, Special};
+        let mut changed = false;
+        let mut reply = String::new();
+        for request in requests {
+            match *request {
+                KittyColorRequest::Set(Palette(i), rgb) => changed |= self.palette.set(i, rgb),
+                KittyColorRequest::Set(Special(s), rgb) => match s {
+                    KittySpecial::Foreground => changed |= self.palette.foreground.set(rgb),
+                    KittySpecial::Background => changed |= self.palette.background.set(rgb),
+                    KittySpecial::Cursor => changed |= self.palette.cursor.set(rgb),
+                    _ => {}
+                },
+                KittyColorRequest::Reset(Palette(i)) => changed |= self.palette.reset(i),
+                KittyColorRequest::Reset(Special(s)) => match s {
+                    KittySpecial::Foreground => changed |= self.palette.foreground.reset(),
+                    KittySpecial::Background => changed |= self.palette.background.reset(),
+                    KittySpecial::Cursor => changed |= self.palette.cursor.reset(),
+                    _ => {}
+                },
+                KittyColorRequest::Query(key) => {
+                    // Ghostty's `colorForKitty`: no fallback for the cursor.
+                    let color = match key {
+                        Palette(i) => Some(self.palette.color(i)),
+                        Special(KittySpecial::Foreground) => self.palette.foreground(),
+                        Special(KittySpecial::Background) => self.palette.background(),
+                        Special(KittySpecial::Cursor) => self.palette.cursor(),
+                        Special(_) => None,
+                    };
+                    if color.is_none() && !key.has_terminal_query_color() {
+                        continue;
+                    }
+                    if reply.is_empty() {
+                        reply.push_str("\x1b]21");
+                    }
+                    reply.push_str(&format!(";{key}="));
+                    if let Some(c) = color {
+                        reply.push_str(&c.encode_rgb8());
+                    }
+                }
+            }
+        }
+        if !reply.is_empty() {
+            self.pty_out.extend_from_slice(reply.as_bytes());
+            self.pty_out.extend_from_slice(terminator.as_bytes());
+        }
+        if changed {
+            self.events.push(Event::ColorsChanged);
         }
     }
 

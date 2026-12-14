@@ -328,6 +328,74 @@ fn unknown_and_app_handled_oscs_are_ignored() {
     assert_eq!(plain(&t), "abcd");
 }
 
+// --- OSC 21: kitty colour protocol ---
+
+// Ghostty: stream_terminal.zig "kitty color protocol set palette".
+#[test]
+fn kitty_color_set_palette() {
+    let mut t = term(10, 10);
+    t.feed(b"\x1b]21;5=rgb:ff/00/ff\x1b\\");
+    assert_eq!(t.palette().color(5), kimbo_vt::Rgb::new(0xff, 0, 0xff));
+    assert!(t.palette().is_modified(5));
+    assert!(events(&mut t).contains(&Event::ColorsChanged));
+}
+
+// Ghostty: stream_terminal.zig "kitty color protocol reset palette".
+#[test]
+fn kitty_color_reset_palette() {
+    let mut t = term(10, 10);
+    let original = t.palette().defaults()[7];
+    t.feed(b"\x1b]21;7=rgb:aa/bb/cc\x1b\\");
+    assert!(t.palette().is_modified(7));
+    t.feed(b"\x1b]21;7=\x1b\\");
+    assert_eq!(t.palette().color(7), original);
+    assert!(!t.palette().is_modified(7));
+}
+
+// Ghostty: stream_terminal.zig "kitty color protocol set foreground",
+// "set background", "set cursor" and "reset foreground".
+#[test]
+fn kitty_color_dynamic_colors() {
+    let mut t = term(10, 10);
+    t.feed(b"\x1b]21;foreground=rgb:12/34/56\x1b\\");
+    assert_eq!(
+        t.palette().foreground(),
+        Some(kimbo_vt::Rgb::new(0x12, 0x34, 0x56))
+    );
+    t.feed(b"\x1b]21;background=rgb:78/9a/bc\x1b\\");
+    assert_eq!(
+        t.palette().background(),
+        Some(kimbo_vt::Rgb::new(0x78, 0x9a, 0xbc))
+    );
+    t.feed(b"\x1b]21;cursor=rgb:de/f0/12\x1b\\");
+    assert_eq!(
+        t.palette().cursor(),
+        Some(kimbo_vt::Rgb::new(0xde, 0xf0, 0x12))
+    );
+    t.feed(b"\x1b]21;foreground=\x1b\\");
+    assert_eq!(t.palette().foreground(), None);
+}
+
+// Ghostty: stream_terminal.zig "kitty color protocol query responses".
+#[test]
+fn kitty_color_query_responses() {
+    let mut t = term(10, 10);
+    t.feed(b"\x1b]21;background=?\x1b\\");
+    assert_eq!(t.take_pty_output(), b"\x1b]21;background=\x1b\\");
+    t.feed(b"\x1b]21;foreground=rgb:12/34/56;2=rgb:aa/bb/cc\x1b\\");
+    assert!(t.take_pty_output().is_empty());
+    t.feed(b"\x1b]21;foreground=?;background=?;2=?\x1b\\");
+    assert_eq!(
+        t.take_pty_output(),
+        b"\x1b]21;foreground=rgb:12/34/56;background=;2=rgb:aa/bb/cc\x1b\\"
+    );
+    // Keys with no terminal colour are not reported; BEL gets BEL.
+    t.feed(b"\x1b]21;selection_background=?;cursor_text=?\x07");
+    assert!(t.take_pty_output().is_empty());
+    t.feed(b"\x1b]21;cursor=?\x07");
+    assert_eq!(t.take_pty_output(), b"\x1b]21;cursor=\x07");
+}
+
 // --- Hyperlinks ---
 
 /// The brief's case: link text over three cells shows the URI on exactly
