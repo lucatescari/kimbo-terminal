@@ -12,6 +12,7 @@ use gpui::{
     OperatingSystem, OwnedMenuItem, Pixels, Point, Rgba, TestAppContext, VisualTestContext,
     WindowBackgroundAppearance, WindowHandle,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use kimbo_config::JsonTheme;
@@ -41,19 +42,36 @@ fn centre(light: TrafficLight) -> Point<Pixels> {
     light_bounds(light).center()
 }
 
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Installs the recording seam and Kimbo's key bindings once per app.
 fn install(cx: &mut TestAppContext) {
-    // Every window runs a real shell whose reader thread wakes the view;
-    // the test scheduler takes that for non-determinism unless parking is
-    // allowed.
+    // Why: each window's pane reader thread wakes the view from outside
+    // the test scheduler. Cost: gpui's non-determinism check is off for
+    // this test.
     cx.executor().allow_parking();
+    // Windows run /bin/sh with an empty ENV and a temp HOME, deleted when
+    // the test ends.
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-title-bar-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
     cx.update(|cx| {
         cx.set_global(WindowControls::recording());
         kimbo_next::init(cx);
-        // Windows run /bin/sh with an empty ENV and a temp HOME.
-        let home =
-            std::env::temp_dir().join(format!("kimbo-test-title-bar-{}", std::process::id()));
-        cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home));
+        cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home.clone()));
+        cx.set_global(TempHome(home));
     });
 }
 

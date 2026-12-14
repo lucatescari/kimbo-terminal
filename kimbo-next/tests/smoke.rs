@@ -3,14 +3,25 @@ use std::any::TypeId;
 use gpui::TestAppContext;
 use kimbo_next::{open_main_window, KimboWindow};
 
+/// Deletes the test's temporary `HOME` when dropped.
+struct TempHome(std::path::PathBuf);
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[gpui::test]
 async fn opens_main_window(cx: &mut TestAppContext) {
     assert!(cx.windows().is_empty(), "no window before the call");
-    // The pane's reader thread wakes the view from outside the test
-    // scheduler, which is only allowed with parking allowed.
+    // Why: the pane's reader thread wakes the view from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
     cx.executor().allow_parking();
-    // The window's pane runs /bin/sh with an empty ENV and a temp HOME.
-    let home = std::env::temp_dir().join(format!("kimbo-test-smoke-{}", std::process::id()));
+    // The window's pane runs /bin/sh with an empty ENV and a temp HOME,
+    // deleted when the test ends.
+    let home = std::env::temp_dir().join(format!("kimbo-next-test-smoke-{}", std::process::id()));
+    let _home = TempHome(home.clone());
     cx.update(|cx| cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home)));
 
     let handle = cx

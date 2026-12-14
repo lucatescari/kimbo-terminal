@@ -401,7 +401,7 @@ fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! 
     std::thread::spawn(|| {
         std::thread::sleep(APP_TEST_TIMEOUT);
         eprintln!("test {FULLSCREEN_TEST} ... FAILED (timed out after {APP_TEST_TIMEOUT:?})");
-        std::process::exit(101);
+        support::exit(101);
     });
 
     gpui_platform::application().run(move |cx| {
@@ -417,11 +417,11 @@ fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! 
             match result {
                 Ok(()) => {
                     println!("test {FULLSCREEN_TEST} ... ok");
-                    std::process::exit(if earlier_failed { 101 } else { 0 });
+                    support::exit(if earlier_failed { 101 } else { 0 });
                 }
                 Err(message) => {
                     println!("test {FULLSCREEN_TEST} ... FAILED\n  {message}");
-                    std::process::exit(101);
+                    support::exit(101);
                 }
             }
         })
@@ -596,6 +596,7 @@ fn main() -> ExitCode {
         // Ends the process, failing it if a headless test failed too.
         native_buttons_hidden_after_fullscreen_round_trip(failed);
     }
+    support::remove_test_homes();
     if failed {
         ExitCode::FAILURE
     } else {

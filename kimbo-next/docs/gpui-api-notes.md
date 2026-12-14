@@ -332,3 +332,8 @@ Real-window tests (fullscreen):
 - In the headless pixel tests a frame drawn from the waker alone (no
   `window.refresh()`) does happen: `run_until_parked` runs the woken task,
   `cx.notify()` marks the window dirty and the effect flush draws it.
+- `TestAppContext::on_quit` callbacks do **not** run at the end of a
+  `#[gpui::test]`: the macro's teardown calls `App::quit` through
+  `cx.update`, not `TestAppContext::quit` (`gpui-macros-0.3.0/src/test.rs:173`).
+  To clean up after a test, store a guard in a gpui global (dropped with the
+  app) or keep it as a local in the test function.

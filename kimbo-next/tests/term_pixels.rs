@@ -71,8 +71,7 @@ fn launch(
     format: &str,
     font: FontConfig,
 ) {
-    let home = std::env::temp_dir().join(format!("kimbo-term-pixels-{tag}-{}", std::process::id()));
-    let mut launch = TerminalLaunch::isolated_sh(home);
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
     launch.pane.cols = cols;
     launch.pane.rows = rows;
     launch.pane.command = Some(vec![
@@ -507,9 +506,242 @@ fn two_views_share_glyphs_without_corrupting_each_other() {
     );
 }
 
+/// The device rows of `bounds` whose whole width is `colour`.
+fn full_rows(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>, colour: Rgba) -> Vec<u32> {
+    let pixels = inner_pixels(image, scale, bounds);
+    let mut rows: Vec<u32> = pixels.iter().map(|(_, y, _)| *y).collect();
+    rows.dedup();
+    rows.into_iter()
+        .filter(|row| {
+            pixels
+                .iter()
+                .filter(|(_, y, _)| y == row)
+                .all(|(_, _, p)| matches(*p, colour))
+        })
+        .collect()
+}
+
+/// Concealed (SGR 8) cells show only their background: underline and
+/// strikethrough on them are hidden too, and a block cursor on a
+/// concealed character is solid cursor colour (the character is not
+/// redrawn on it).
+fn concealed_text_stays_hidden_under_the_cursor() {
+    let mut cx = headless();
+    let window = open_term(
+        &mut cx,
+        "concealed",
+        20,
+        4,
+        "\\033[8;4;9mYY\\033[0m\\r\\n\\033[8mX\\033[0m\\b",
+        font(14.0),
+    );
+    let image = wait_and_capture(&mut cx, window, "the concealed X", |rows, cursor| {
+        rows[1].starts_with('X') && (cursor.x, cursor.y) == (0, 1)
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let background = hex(&theme.background);
+    for col in 0..2 {
+        let bounds = cell(&mut cx, window, col, 0);
+        assert_cell_is(
+            &image,
+            scale,
+            bounds,
+            background,
+            &format!("concealed underlined, struck-through cell ({col}, 0)"),
+        );
+    }
+    let under_cursor = cell(&mut cx, window, 0, 1);
+    assert_cell_is(
+        &image,
+        scale,
+        under_cursor,
+        hex(&theme.cursor),
+        "block cursor on a concealed X",
+    );
+}
+
+/// Underline sits in the lower half of its cell, strikethrough near the
+/// middle, both a full device row of the foreground; faint draws the
+/// underline at half alpha over the background.
+fn underline_strikethrough_and_faint_pixels() {
+    let mut cx = headless();
+    // Spaces carry only the lines, so no glyph ink gets in the way.
+    let window = open_term(
+        &mut cx,
+        "lines",
+        20,
+        4,
+        "\\033[?25l\\033[4m    \\033[0m\\r\\n\\033[9m    \\033[0m\\r\\n\\033[2;4m    \\033[0m.",
+        font(14.0),
+    );
+    let image = wait_and_capture(&mut cx, window, "the lines", |rows, _| {
+        rows[2].starts_with("    .")
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let fg = hex(&theme.foreground);
+    let background = hex(&theme.background);
+    let faint = support::over(Rgba { a: 0.5, ..fg }, background);
+    assert!(!matches(support::to_u8(faint), fg) && !matches(support::to_u8(faint), background));
+
+    let band = |cx: &mut HeadlessAppContext, row: u16| {
+        let first = cell(cx, window, 0, row);
+        let last = cell(cx, window, 3, row);
+        Bounds::new(
+            first.origin,
+            gpui::size(
+                last.origin.x + last.size.width - first.origin.x,
+                first.size.height,
+            ),
+        )
+    };
+    let in_cell = |bounds: Bounds<Pixels>, rows: &[u32]| -> Vec<f32> {
+        rows.iter()
+            .map(|y| {
+                (*y as f32 / scale - f32::from(bounds.origin.y)) / f32::from(bounds.size.height)
+            })
+            .collect()
+    };
+
+    let underline = band(&mut cx, 0);
+    let rows = full_rows(&image, scale, underline, fg);
+    assert!(
+        !rows.is_empty(),
+        "the underline is a full row of the foreground"
+    );
+    assert!(
+        in_cell(underline, &rows).iter().all(|f| *f > 0.5),
+        "the underline is in the lower half: {:?}",
+        in_cell(underline, &rows)
+    );
+    assert!(
+        full_rows(&image, scale, underline, background).len() > rows.len(),
+        "the rest of the underlined cells is background"
+    );
+
+    let strike = band(&mut cx, 1);
+    let rows = full_rows(&image, scale, strike, fg);
+    assert!(
+        !rows.is_empty(),
+        "the strikethrough is a full row of the foreground"
+    );
+    assert!(
+        in_cell(strike, &rows)
+            .iter()
+            .all(|f| *f > 0.25 && *f < 0.75),
+        "the strikethrough is near the middle: {:?}",
+        in_cell(strike, &rows)
+    );
+
+    let faint_band = band(&mut cx, 2);
+    assert!(
+        !full_rows(&image, scale, faint_band, faint).is_empty(),
+        "the faint underline is the foreground at half alpha over the background"
+    );
+    assert!(
+        full_rows(&image, scale, faint_band, fg).is_empty(),
+        "no row of the faint cells has the full foreground"
+    );
+}
+
+/// DECSCUSR 6 draws a bar at the cell's left edge, DECSCUSR 4 a line at its
+/// bottom; the rest of the cell stays background.
+fn bar_and_underline_cursor_shapes() {
+    use kimbo_next::term_view::{BAR_CURSOR_WIDTH, UNDERLINE_CURSOR_HEIGHT};
+    let mut cx = headless();
+    let window = open_term(&mut cx, "shapes", 20, 4, "\\033[6 q", font(14.0));
+    let view = view(&mut cx, window);
+    let shape =
+        |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().engine().cursor().shape);
+    let image = wait_and_capture(&mut cx, window, "a bar cursor", |_, cursor| {
+        cursor.shape == kimbo_next::engine::CursorShape::Bar
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let cursor_colour = hex(&theme.cursor);
+    let background = hex(&theme.background);
+    let at = cell(&mut cx, window, 0, 0);
+    let w = px(BAR_CURSOR_WIDTH);
+    assert_cell_is(
+        &image,
+        scale,
+        Bounds::new(at.origin, gpui::size(w, at.size.height)),
+        cursor_colour,
+        "bar cursor",
+    );
+    assert_cell_is(
+        &image,
+        scale,
+        Bounds::new(
+            gpui::point(at.origin.x + w, at.origin.y),
+            gpui::size(at.size.width - w, at.size.height),
+        ),
+        background,
+        "the cell right of the bar",
+    );
+
+    cx.update(|cx| view.read(cx).pane().write(b"\\033[4 q\n"));
+    let image = wait_and_capture(&mut cx, window, "an underline cursor", |_, cursor| {
+        cursor.shape == kimbo_next::engine::CursorShape::Underline
+    });
+    assert_eq!(shape(&mut cx), kimbo_next::engine::CursorShape::Underline);
+    let h = px(UNDERLINE_CURSOR_HEIGHT);
+    assert_cell_is(
+        &image,
+        scale,
+        Bounds::new(
+            gpui::point(at.origin.x, at.origin.y + at.size.height - h),
+            gpui::size(at.size.width, h),
+        ),
+        cursor_colour,
+        "underline cursor",
+    );
+    assert_cell_is(
+        &image,
+        scale,
+        Bounds::new(at.origin, gpui::size(at.size.width, at.size.height - h)),
+        background,
+        "the cell above the underline cursor",
+    );
+}
+
+/// A program that sets the background (OSC 11) raises ColorsChanged; the
+/// view reads the colours again and the default background repaints.
+fn program_background_colour_reaches_pixels() {
+    let mut cx = headless();
+    let window = open_term(&mut cx, "osc11", 20, 4, "\\033[?25lok", font(14.0));
+    let before = wait_and_capture(&mut cx, window, "ok", |rows, _| rows[0].starts_with("ok"));
+    let scale = scale_factor(&mut cx, window);
+    let theme_bg = hex(&theme().background);
+    let probe = cell(&mut cx, window, 10, 2);
+    assert_cell_is(&before, scale, probe, theme_bg, "before OSC 11");
+
+    let view = view(&mut cx, window);
+    cx.update(|cx| view.read(cx).pane().write(b"\\033]11;#204060\\007\n"));
+    let program_bg = kimbo_next::engine::Rgb::new(0x20, 0x40, 0x60);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while cx.update(|cx| view.read(cx).pane().engine().colors().background) != program_bg {
+        assert!(
+            Instant::now() < deadline,
+            "the engine never took the OSC 11 colour"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    let after = capture(&mut cx, window);
+    let expected = Rgba {
+        r: f32::from(0x20u8) / 255.0,
+        g: f32::from(0x40u8) / 255.0,
+        b: f32::from(0x60u8) / 255.0,
+        a: 1.0,
+    };
+    assert_cell_is(&after, scale, probe, expected, "after OSC 11");
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 9] = [
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -527,6 +759,22 @@ fn main() -> ExitCode {
             "two_views_share_glyphs_without_corrupting_each_other",
             two_views_share_glyphs_without_corrupting_each_other,
         ),
+        (
+            "concealed_text_stays_hidden_under_the_cursor",
+            concealed_text_stays_hidden_under_the_cursor,
+        ),
+        (
+            "underline_strikethrough_and_faint_pixels",
+            underline_strikethrough_and_faint_pixels,
+        ),
+        (
+            "bar_and_underline_cursor_shapes",
+            bar_and_underline_cursor_shapes,
+        ),
+        (
+            "program_background_colour_reaches_pixels",
+            program_background_colour_reaches_pixels,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);
@@ -543,6 +791,7 @@ fn main() -> ExitCode {
             }
         }
     }
+    support::remove_test_homes();
     if failed {
         ExitCode::FAILURE
     } else {

@@ -78,7 +78,7 @@ fn child(name: &str) -> ! {
         std::thread::sleep(CHILD_TIMEOUT);
         println!("{STILL_RUNNING_MARKER} after {CHILD_TIMEOUT:?}");
         let _ = std::io::stdout().flush();
-        std::process::exit(3);
+        support::exit(3);
     });
     // The app's own builder, so the quit mode under test is the app's.
     kimbo_next::application().run(move |cx| {
@@ -104,11 +104,11 @@ fn child(name: &str) -> ! {
                 let open_windows = cx.update(|cx| cx.windows().len());
                 println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
                 let _ = std::io::stdout().flush();
-                std::process::exit(if open_windows == 1 { 0 } else { 4 });
+                support::exit(if open_windows == 1 { 0 } else { 4 });
             }
             other => {
                 println!("unknown test {other}");
-                std::process::exit(2);
+                support::exit(2);
             }
         })
         .detach();
@@ -116,7 +116,7 @@ fn child(name: &str) -> ! {
     // AppKit's terminate: exits the process itself; reaching here means
     // `run` returned without it.
     println!("gpui Application::run returned");
-    std::process::exit(5);
+    support::exit(5);
 }
 
 /// Runs `name` in a child process; returns an error message on failure.

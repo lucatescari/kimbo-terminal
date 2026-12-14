@@ -144,14 +144,18 @@ struct TextAttrs {
 fn text_attrs(cell: &RenderCell, colors: &EngineResolvedColors) -> TextAttrs {
     let c = cell_colors(&cell.style, colors);
     let flags = cell.style.flags;
+    // Concealed (SGR 8) hides the whole cell but its background, lines
+    // under and through it included, as in xterm and Ghostty.
+    let concealed = flags.contains(StyleFlags::INVISIBLE);
     TextAttrs {
         fg: c.fg,
         underline: match cell.style.underline {
+            _ if concealed => None,
             Underline::None => None,
             Underline::Curly => Some((c.underline, true)),
             _ => Some((c.underline, false)),
         },
-        strikethrough: flags.contains(StyleFlags::STRIKETHROUGH),
+        strikethrough: !concealed && flags.contains(StyleFlags::STRIKETHROUGH),
         bold: flags.contains(StyleFlags::BOLD),
         italic: flags.contains(StyleFlags::ITALIC),
     }

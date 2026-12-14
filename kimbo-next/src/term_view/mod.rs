@@ -423,6 +423,15 @@ impl TerminalView {
         Some(match cursor.shape {
             CursorShape::Block => {
                 let glyph = cell.and_then(|cell| {
+                    // A concealed (SGR 8) character stays hidden under
+                    // the cursor too.
+                    if cell
+                        .style
+                        .flags
+                        .contains(crate::engine::StyleFlags::INVISIBLE)
+                    {
+                        return None;
+                    }
                     let mut text = String::new();
                     match &cell.text {
                         crate::engine::CellText::Empty => return None,
@@ -488,7 +497,15 @@ impl Render for TerminalView {
 
 /// Opens a pane for a new window from the [`TerminalLaunch`] global (or the
 /// defaults), with its cell size measured for `window`.
-pub(crate) fn spawn_pane(window: &Window, cx: &App) -> anyhow::Result<(Pane, FontConfig)> {
+///
+/// The engine gets `theme`'s colours before the pane starts reading the
+/// PTY, so a program that asks for them at once (OSC 10, 11) is answered
+/// with the theme's, not the engine's defaults.
+pub(crate) fn spawn_pane(
+    window: &Window,
+    theme: &JsonResolvedTheme,
+    cx: &App,
+) -> anyhow::Result<(Pane, FontConfig)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
         .cloned()
@@ -496,7 +513,8 @@ pub(crate) fn spawn_pane(window: &Window, cx: &App) -> anyhow::Result<(Pane, Fon
     let metrics = CellMetrics::measure(window.text_system(), &launch.font, window.scale_factor());
     let mut options = launch.pane;
     options.cell_px = metrics.cell_px();
-    let engine = options.create_engine(crate::engine::EngineKind::from_env());
+    let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
+    engine.set_theme_colors(&EngineColors::from_theme(theme));
     let pane = Pane::spawn(engine, options)?;
     Ok((pane, launch.font))
 }

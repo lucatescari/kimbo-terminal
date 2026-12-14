@@ -79,7 +79,7 @@ impl KimboWindow {
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
             cx.notify();
         });
-        let terminal = match spawn_pane(window, cx) {
+        let terminal = match spawn_pane(window, &theme, cx) {
             Ok((pane, font)) => {
                 Some(cx.new(|cx| TerminalView::new(pane, &theme, &font, window, cx)))
             }
