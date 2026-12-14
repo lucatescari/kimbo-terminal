@@ -18,6 +18,7 @@ const FORMAT_VERSION: u32 = 1;
 const UI_PREFS_FILE: &str = "ui-prefs.json";
 const SESSION_FILE: &str = "session.json";
 
+// The lock is per process: two Kimbo processes sharing the dir can still interleave.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,10 +104,15 @@ pub fn write_session_window(dir: &Path, label: &str, snapshot_json: &str) -> Res
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join(SESSION_FILE);
     let mut windows: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|v| v.get("windows").and_then(|w| w.as_object().cloned()))
-            .unwrap_or_default(),
+        Ok(text) => {
+            let parsed = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("windows").and_then(|w| w.as_object().cloned()));
+            if parsed.is_none() {
+                log::warn!("{path:?} could not be parsed; replacing it");
+            }
+            parsed.unwrap_or_default()
+        }
         Err(_) => Default::default(),
     };
     windows.insert(label.to_string(), snapshot);

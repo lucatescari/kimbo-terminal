@@ -6,6 +6,7 @@
 // flip a class name.
 
 import type { ThemeMode } from "./theme-filter";
+import { bridgeWriteUiPrefs } from "./json-bridge";
 
 const KEY = "kimbo-ui-prefs-v1";
 
@@ -119,7 +120,9 @@ export function setPref<K extends keyof UiPrefs>(key: K, value: UiPrefs[K]): voi
   const prefs = { ...getPrefs(), [key]: value } as UiPrefs;
   cache = prefs;
   try {
-    localStorage.setItem(KEY, JSON.stringify(prefs));
+    const json = JSON.stringify(prefs);
+    localStorage.setItem(KEY, json);
+    bridgeWriteUiPrefs(json);
   } catch (_) { /* ignore */ }
   applyRoot();
   notify();
@@ -154,6 +157,14 @@ function notify(): void {
   for (const l of listeners) l(p);
 }
 
+
+/** Send the current prefs to the JSON bridge once (startup). Uses the exact
+ *  stored string, or the defaults when nothing has been saved yet. */
+export function syncPrefsToBridge(): void {
+  let json: string | null = null;
+  try { json = localStorage.getItem(KEY); } catch (_) { /* ignore */ }
+  bridgeWriteUiPrefs(json ?? JSON.stringify(getPrefs()));
+}
 
 /** For tests: reset in-memory cache so the next getPrefs() re-reads storage. */
 export function resetCache(): void {

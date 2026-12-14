@@ -21,6 +21,7 @@
 //     session — the check mainly guards against accidental garbage.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { bridgeWriteSession } from "./json-bridge";
 
 /** Legacy single-window key. Intentionally retained (never removed): the
  *  migration is read-only by design and only the "main" window ever reads it. */
@@ -57,7 +58,9 @@ export function saveSession(state: Omit<PersistedSession, "savedAt">): void {
   }
   try {
     const payload: PersistedSession = { ...state, savedAt: Date.now() };
-    localStorage.setItem(sessionKey(), JSON.stringify(payload));
+    const json = JSON.stringify(payload);
+    localStorage.setItem(sessionKey(), json);
+    bridgeWriteSession(windowLabel(), json);
   } catch (_) {
     /* quota or serialization — not worth surfacing */
   }
@@ -102,6 +105,17 @@ export function loadSession(): PersistedSession | null {
   } catch (_) {
     return null;
   }
+}
+
+/** Send this window's stored session to the JSON bridge once (startup), so a
+ *  user who changes nothing still gets a session file. No-op if none stored. */
+export function syncSessionToBridge(): void {
+  try {
+    const label = windowLabel();
+    let raw = localStorage.getItem(sessionKey());
+    if (!raw && label === "main") raw = localStorage.getItem(LEGACY_KEY);
+    if (raw) bridgeWriteSession(label, raw);
+  } catch (_) { /* ignore */ }
 }
 
 export function clearSession(): void {
