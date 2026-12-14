@@ -171,15 +171,15 @@ through Ghostty to check the expectations.
 
 ## Differences from Ghostty for the owner's review
 
-`kimbo-next/crates/kimbo-vt/tests/differences.toml` has two entries; one is
-pending. A third difference has no entry form yet and is pinned by a test.
+`kimbo-next/crates/kimbo-vt/tests/differences.toml` has two entries, both
+approved. A third difference has no entry form yet and is pinned by a test.
 
-1. **`xtversion` (pending).** What differs: kimbo-vt answers the XTVERSION
+1. **`xtversion` (approved by the owner, 2026-12-14).** What differs: kimbo-vt answers the XTVERSION
    query (`CSI > q`) with `kimbo-vt <version>`; Ghostty's library answers
    `libghostty`, the name it uses when its embedder sets none. Why: programs
    read this name to detect the terminal, and kimbo-vt should not be taken
    for Ghostty or libghostty and get behaviour meant for them. The app can
-   change the string with `Config::xtversion`. Recommendation: approve.
+   change the string with `Config::xtversion`. Approved.
    (Plan 2 may want the app to answer `Kimbo <app version>` instead; that is
    a config value, not an engine change.)
 2. **`alt ED 22` (approved).** On the alternate screen, `CSI 22 J` moves
@@ -188,7 +188,7 @@ pending. A third difference has no entry form yet and is pinned by a test.
    alternate screen no scrollback. Already approved; listed for
    completeness. The differential fuzz target accepts this class for any
    input that contains an ED 22, and the entry now says so.
-3. **Zero-scrollback reflow (no entry, pinned by a test).** With a
+3. **Zero-scrollback reflow (approved by the owner, 2026-12-14; no entry, pinned by a test).** With a
    scrollback limit of 0 lines, a long soft-wrapped line that scrolled off
    the top comes back in Ghostty when the screen is widened (its page could
    not be pruned whole, so the rows were still there); kimbo-vt keeps
@@ -198,8 +198,8 @@ pending. A third difference has no entry form yet and is pinned by a test.
    `zero_scrollback_reflow_differs_from_ghostty` in
    `tools/vt-reference/tests/differential_ports.rs` pins it. Kimbo's
    default scrollback is 10,000 lines, so the app only meets this if a
-   user sets the limit to 0. Recommendation: approve as intended (exact
-   limits are the setting's meaning), and in stage 2 add a resize form to
+   user sets the limit to 0. Approved as intended (exact limits are the
+   setting's meaning). In stage 2, add a resize form to
    `differences.toml` so it can be listed like the others.
 
 ## Performance work left for stage 2

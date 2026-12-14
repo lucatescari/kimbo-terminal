@@ -68,5 +68,5 @@ kimbo = "answers XTVERSION with `kimbo-vt <version>`"
 ghostty = "answers with `libghostty`, the name libghostty-vt uses when its embedder gives none"
 diffs = ["reply: kimbo=\"\\x1bP>|kimbo-vt <version>\\x1b\\\\\" ghostty=\"\\x1bP>|libghostty\\x1b\\\\\""]
 reason = "Programs read the XTVERSION name to detect the terminal. kimbo-vt names itself so they do not take it for Ghostty or libghostty-vt and enable behaviour that belongs to that terminal. The embedder can change the string with Config::xtversion."
-status = "pending"
+status = "approved"
 kind = "reply"

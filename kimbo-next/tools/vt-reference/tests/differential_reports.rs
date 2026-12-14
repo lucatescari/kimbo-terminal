@@ -36,7 +36,8 @@ fn xtversion_difference_is_recorded() {
         .iter()
         .find(|e| e.name == "xtversion")
         .expect("differences.toml records the XTVERSION difference");
-    assert_eq!(e.status, Status::Pending);
+    // Approved by the owner on 2026-12-14.
+    assert_eq!(e.status, Status::Approved);
     assert_eq!(e.kind, Kind::Reply);
     // Ghostty's own bytes, then the recorded comparison.
     assert_eq!(
