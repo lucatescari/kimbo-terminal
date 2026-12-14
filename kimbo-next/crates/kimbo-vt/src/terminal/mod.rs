@@ -40,8 +40,10 @@
 
 mod charsets;
 mod cursor;
+mod dcs;
 mod edit;
 mod modes;
+mod osc;
 mod osc_color;
 pub mod palette;
 mod print;
@@ -49,6 +51,7 @@ mod screen;
 mod scroll;
 pub(crate) mod sgr;
 mod tabstops;
+mod terminfo;
 mod x11_colors;
 
 #[cfg(test)]
@@ -70,10 +73,26 @@ use scroll::Region;
 use tabstops::Tabstops;
 
 use crate::dump::{DumpCell, DumpRow, GridDump};
-use crate::event::Event;
+use crate::event::{Event, MouseShape};
+use crate::osc::{Click, ClickEvents, Redraw};
 use crate::parser::Parser;
-use crate::storage::cell::{CellContent, Wide};
+use crate::storage::cell::{CellContent, SemanticContent, Wide};
+use crate::storage::page::Hyperlink;
 use crate::storage::row::RowRef;
+
+/// How a click at the shell prompt may move the cursor (Ghostty's
+/// `SemanticClick`), from the last OSC 133 `A` or `N` that said: the
+/// `click_events=` option wins over `cl=`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PromptClick {
+    /// Clicks do not move the cursor.
+    #[default]
+    None,
+    /// The shell takes mouse click reports (`click_events=1` or `2`).
+    ClickEvents(ClickEvents),
+    /// The terminal may send cursor keys (`cl=`).
+    Cl(Click),
+}
 
 /// Terminal settings that are fixed at creation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +103,15 @@ pub struct Config {
     /// `grapheme-width-method`). The default, as in Ghostty, is
     /// [`GraphemeWidthMethod::Unicode`].
     pub grapheme_width_method: GraphemeWidthMethod,
+    /// Whether the shell redraws its prompt after a resize, so the engine
+    /// clears an OSC 133 prompt the cursor is at before the shell draws it
+    /// again (Ghostty's `flags.shell_redraws_prompt`). A shell overrides it
+    /// with OSC 133 `A;redraw=`. The default is [`Redraw::False`], as in
+    /// libghostty-vt, whose embedders may not install a shell integration
+    /// that redraws; the Ghostty app, which does, starts with
+    /// [`Redraw::True`]. As in Ghostty, a reset (RIS) sets it to
+    /// [`Redraw::True`] whatever this says.
+    pub shell_redraws_prompt: Redraw,
 }
 
 impl Default for Config {
@@ -91,6 +119,7 @@ impl Default for Config {
         Config {
             scrollback_lines: 10_000,
             grapheme_width_method: GraphemeWidthMethod::Unicode,
+            shell_redraws_prompt: Redraw::False,
         }
     }
 }
@@ -197,6 +226,64 @@ impl Terminal {
         &self.core.modes
     }
 
+    /// The window title (OSC 0 and 2), empty until a program sets one.
+    pub fn title(&self) -> &str {
+        &self.core.title
+    }
+
+    /// The working directory the shell last reported (OSC 7, OSC 9;9,
+    /// OSC 1337 `CurrentDir`), as it sent it: usually a `file://` URL.
+    pub fn cwd(&self) -> Option<&str> {
+        self.core.cwd.as_deref()
+    }
+
+    /// The mouse pointer shape a program asked for (OSC 22).
+    pub fn mouse_shape(&self) -> MouseShape {
+        self.core.mouse_shape
+    }
+
+    /// Whether the cursor is at a shell prompt or its input (Ghostty's
+    /// `cursorIsAtPrompt`): never on the alternate screen; otherwise when
+    /// the cursor's row is marked as a prompt or the cursor writes prompt
+    /// or input.
+    pub fn cursor_is_at_prompt(&self) -> bool {
+        self.core.cursor_is_at_prompt()
+    }
+
+    /// What the cursor is writing, as OSC 133 marked it.
+    pub fn cursor_semantic_content(&self) -> SemanticContent {
+        self.core.screen.cursor.semantic_content
+    }
+
+    /// How a click at the prompt may move the cursor (OSC 133 options).
+    pub fn prompt_click(&self) -> PromptClick {
+        self.core.screen.prompt_click
+    }
+
+    /// The OSC 8 link on active cell `(x, y)`, if any. Out-of-range
+    /// coordinates have none.
+    pub fn hyperlink_at(&self, x: u16, y: u16) -> Option<&Hyperlink> {
+        if x >= self.core.cols() || y >= self.core.rows() {
+            return None;
+        }
+        self.core.active_row(y).hyperlink(x)
+    }
+
+    /// Distinct OSC 8 links stored in the active screen's pages.
+    pub fn hyperlink_count(&self) -> usize {
+        self.core.screen.pages.hyperlink_count()
+    }
+
+    /// Checks the storage's reference counts against its cells and panics
+    /// if they disagree. For tests; it walks every cell.
+    #[doc(hidden)]
+    pub fn assert_consistent(&self) {
+        self.core.screen.pages.assert_refs_consistent();
+        if let Some(other) = &self.core.other {
+            other.pages.assert_refs_consistent();
+        }
+    }
+
     /// Rows whose content changed since the last call, plus the rows the
     /// cursor left and entered if it changed rows. The cursor is not drawn
     /// into the grid; read it with [`Terminal::cursor`].
@@ -210,10 +297,11 @@ impl Terminal {
     }
 
     /// Bytes allocated for the grid and its scrollback (cells, row
-    /// metadata, intern tables, spare page). The parser and the event and
-    /// reply buffers are small and not counted.
+    /// metadata, intern tables, spare page) and the OSC being received.
+    /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
-        self.core.screen.pages.memory_bytes()
+        self.core.osc.memory_bytes()
+            + self.core.screen.pages.memory_bytes()
             + self
                 .core
                 .other
@@ -237,11 +325,10 @@ pub(crate) struct Core {
     tabstops: Tabstops,
     pub(crate) events: Vec<Event>,
     pub(crate) pty_out: Vec<u8>,
-    /// The payload of the OSC being received (see `stream`).
-    pub(crate) osc_buf: Vec<u8>,
-    /// The OSC being received outgrew the buffer's limit (see `stream`) and
-    /// is dropped.
-    pub(crate) osc_overflow: bool,
+    /// The OSC being received (see `stream`).
+    pub(crate) osc: crate::osc::Parser,
+    /// The DCS being received (see `dcs`).
+    pub(crate) dcs: dcs::DcsState,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
     /// screen unless set.
     region: Region,
@@ -260,6 +347,10 @@ pub(crate) struct Core {
     damage_cursor_y: u16,
     title: String,
     cwd: Option<String>,
+    pub(crate) mouse_shape: MouseShape,
+    /// Whether the shell redraws its prompt after a resize (OSC 133
+    /// `redraw=`; Ghostty's `flags.shell_redraws_prompt`).
+    pub(crate) shell_redraws_prompt: Redraw,
 }
 
 impl Core {
@@ -279,8 +370,8 @@ impl Core {
             tabstops: Tabstops::new(usize::from(cols), TABSTOP_INTERVAL),
             events: Vec::new(),
             pty_out: Vec::new(),
-            osc_buf: Vec::new(),
-            osc_overflow: false,
+            osc: crate::osc::Parser::new(),
+            dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),
             print_plain: true,
             previous_char: None,
@@ -289,6 +380,8 @@ impl Core {
             damage_cursor_y: 0,
             title: String::new(),
             cwd: None,
+            mouse_shape: MouseShape::Text,
+            shell_redraws_prompt: config.shell_redraws_prompt,
         }
     }
 
@@ -364,10 +457,21 @@ impl Core {
             self.tabstops.reset(TABSTOP_INTERVAL);
         }
         let wraparound = self.modes.get(Mode::Wraparound);
-        self.screen
-            .resize(cols, rows, wraparound && !self.alt_active);
+        // Only the primary screen reflows and redraws prompts.
+        let (redraw, alt_redraw) = (self.shell_redraws_prompt, Redraw::False);
+        self.screen.resize(
+            cols,
+            rows,
+            wraparound && !self.alt_active,
+            if self.alt_active { alt_redraw } else { redraw },
+        );
         if let Some(other) = &mut self.other {
-            other.resize(cols, rows, wraparound && self.alt_active);
+            other.resize(
+                cols,
+                rows,
+                wraparound && self.alt_active,
+                if self.alt_active { redraw } else { alt_redraw },
+            );
         }
         self.region = Region::full(cols, rows);
         self.full_damage = true;
@@ -445,6 +549,7 @@ fn dump_row(row: &RowRef<'_>) -> DumpRow {
                 width,
                 style: *row.style(cell.style_id()),
                 hyperlink: row.hyperlink(x as u16).map(|h| h.uri.clone()),
+                semantic: cell.semantic_content(),
             }
         })
         .collect();
@@ -452,5 +557,6 @@ fn dump_row(row: &RowRef<'_>) -> DumpRow {
         cells,
         soft_wrapped: row.soft_wrapped(),
         wrap_continuation: row.wrap_continuation(),
+        prompt: row.meta().prompt,
     }
 }

@@ -318,7 +318,8 @@ fn resize_extremes_match_ghostty() {
     case("extremes, output between", 80, 24, &steps);
 }
 
-/// Pseudo-random streams and sizes. Each round feeds a random stream, then
+/// Pseudo-random streams and sizes, hyperlinks and prompt marks among
+/// them. Each round feeds a random stream, then
 /// resizes, and both engines are compared after every resize. The
 /// scrollback is large enough that its limit never applies (see
 /// `small_scrollback_limit`).
@@ -375,6 +376,18 @@ fn random_streams_and_resizes() {
         "\x1b[4h",
         "\x1b[4l",
         "\x1bc",
+        // Hyperlinks (Task 11): implicit and explicit ids, and the end.
+        "\x1b]8;;http://a\x07",
+        "\x1b]8;id=x;http://b\x1b\\",
+        "\x1b]8;;\x07",
+        // Prompt marks (Task 11), so prompt redraw on resize is covered.
+        "\x1b]133;A\x07",
+        "\x1b]133;A;redraw=last\x07",
+        "\x1b]133;A;k=s\x07",
+        "\x1b]133;B\x07",
+        "\x1b]133;I\x07",
+        "\x1b]133;C\x07",
+        "\x1b]133;D;0\x07",
     ];
     let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
     let mut next = move || {

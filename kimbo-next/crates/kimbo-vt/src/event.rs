@@ -1,26 +1,215 @@
-//! Events the terminal raises for the app while it processes output.
+// Ported from Ghostty (MIT), src/terminal/stream_terminal.zig and
+// src/terminal/mouse.zig at vt-1.0.2.
 
-use crate::storage::row::PromptKind;
+//! Events the terminal raises for the app while it processes output.
+//!
+//! They are what Ghostty's stream handler hands its embedder through
+//! effect callbacks (`title_changed`, `pwd_changed`, `clipboard_write`,
+//! `clipboard_read`, `semantic_prompt`, `desktop_notification`,
+//! `progress_report`, the bell) with the same contents. The app decides
+//! policy: whether to let a program write or read the clipboard, whether to
+//! show a notification.
+
+use crate::osc::{encode_base64, ProgressReport, Terminator};
 
 /// Something the app should react to. Collected while bytes are fed and
 /// handed out by [`crate::Terminal::drain_events`], oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The window title changed (OSC 0 and 2).
+    /// The window title was set (OSC 0 and 2), even to the same value.
+    /// Invalid UTF-8 is ignored; titles are cut at 1024 bytes.
     Title(String),
-    /// The shell reported its working directory (OSC 7).
+    /// The shell reported its working directory (OSC 7, OSC 9;9, OSC 1337
+    /// `CurrentDir`), usually a `file://host/path` URL, unchecked and cut
+    /// at 4096 bytes.
     Cwd(String),
     /// BEL in the ground state.
     Bell,
-    /// The program wrote to a clipboard (OSC 52). `target` is the selection
-    /// letter (`c`, `p`, `s`, ...), `data` the decoded bytes.
-    Clipboard { target: u8, data: Vec<u8> },
-    /// The program asked to read a clipboard (OSC 52 with `?`). The app
-    /// answers through the PTY if it allows the read.
-    ClipboardRequest { target: u8 },
-    /// A semantic prompt mark (OSC 133).
-    Prompt(PromptKind),
+    /// The program wrote a clipboard (OSC 52, OSC 1337 `Copy`). `data` is
+    /// the decoded text; empty means clear that clipboard.
+    Clipboard {
+        target: ClipboardTarget,
+        data: Vec<u8>,
+    },
+    /// The program asked to read a clipboard (OSC 52 with `?`). If the app
+    /// allows it, it writes [`clipboard_reply`] to the PTY; Ghostty answers
+    /// a denied read with empty data.
+    ClipboardRequest {
+        target: ClipboardTarget,
+        terminator: Terminator,
+    },
+    /// A semantic prompt step (OSC 133).
+    Prompt(PromptEvent),
+    /// A desktop notification (OSC 9 and OSC 777 `notify`).
+    Notification { title: String, body: String },
+    /// A progress report (OSC 9;4). A full reset (RIS) reports the
+    /// progress removed.
+    Progress(ProgressReport),
+    /// The program set the mouse pointer shape (OSC 22). An empty name
+    /// resets it to [`MouseShape::Text`]; unknown names are ignored.
+    MouseShape(MouseShape),
     /// The palette or a dynamic colour changed (OSC 4, 10, 11, 12, 104 and
     /// friends).
     ColorsChanged,
+}
+
+/// Which clipboard an OSC 52 names: `s` the selection, `p` the primary,
+/// anything else the standard clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClipboardTarget {
+    Standard,
+    Selection,
+    Primary,
+}
+
+impl ClipboardTarget {
+    pub(crate) fn from_kind(kind: u8) -> Self {
+        match kind {
+            b's' => ClipboardTarget::Selection,
+            b'p' => ClipboardTarget::Primary,
+            _ => ClipboardTarget::Standard,
+        }
+    }
+
+    fn letter(self) -> u8 {
+        match self {
+            ClipboardTarget::Standard => b'c',
+            ClipboardTarget::Selection => b's',
+            ClipboardTarget::Primary => b'p',
+        }
+    }
+}
+
+/// The reply to an OSC 52 read, as Ghostty writes it:
+/// `ESC ] 52 ; <c|s|p> ; <base64> <terminator>`.
+pub fn clipboard_reply(target: ClipboardTarget, data: &[u8], terminator: Terminator) -> Vec<u8> {
+    let mut out = b"\x1b]52;".to_vec();
+    out.push(target.letter());
+    out.push(b';');
+    out.extend_from_slice(&encode_base64(data));
+    out.extend_from_slice(terminator.as_bytes());
+    out
+}
+
+/// One OSC 133 step, as Ghostty's handler reports it. `L` (fresh line)
+/// reports nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromptEvent {
+    /// `A`, `N` or `P`: a prompt starts.
+    PromptStart(PromptStart),
+    /// `B` or `I`: the prompt ended and the user's input starts.
+    InputStart,
+    /// `C`: the command runs. `command` is the decoded `cmdline=` or
+    /// `cmdline_url=` option, empty if there is none or it does not decode.
+    OutputStart { command: String },
+    /// `D`: the command finished.
+    CommandEnd { exit_code: Option<i32>, err: String },
+}
+
+/// The kind of prompt that starts (the `k=` option).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PromptStart {
+    Primary,
+    Right,
+    Continuation,
+    Secondary,
+}
+
+/// Mouse pointer shapes (Ghostty's `MouseShape`): the W3C cursor names.
+/// OSC 22 also takes the xterm and foot names for some of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MouseShape {
+    Default,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    /// The terminal's default.
+    #[default]
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    AllScroll,
+    ColResize,
+    RowResize,
+    NResize,
+    EResize,
+    SResize,
+    WResize,
+    NeResize,
+    NwResize,
+    SeResize,
+    SwResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ZoomIn,
+    ZoomOut,
+}
+
+impl MouseShape {
+    /// The shape an OSC 22 name stands for (Ghostty's `string_map`).
+    pub fn from_name(name: &[u8]) -> Option<Self> {
+        use MouseShape::*;
+        Some(match name {
+            b"default" | b"left_ptr" => Default,
+            b"context-menu" => ContextMenu,
+            b"help" | b"question_arrow" => Help,
+            b"pointer" | b"hand" => Pointer,
+            b"progress" | b"left_ptr_watch" => Progress,
+            b"wait" | b"watch" => Wait,
+            b"cell" => Cell,
+            b"crosshair" | b"cross" => Crosshair,
+            b"text" | b"xterm" => Text,
+            b"vertical-text" => VerticalText,
+            b"alias" | b"dnd-link" => Alias,
+            b"copy" | b"dnd-copy" => Copy,
+            b"move" | b"dnd-move" => Move,
+            b"no-drop" | b"dnd-no-drop" => NoDrop,
+            b"not-allowed" | b"crossed_circle" => NotAllowed,
+            b"grab" | b"hand1" => Grab,
+            b"grabbing" => Grabbing,
+            b"all-scroll" | b"fleur" => AllScroll,
+            b"col-resize" => ColResize,
+            b"row-resize" => RowResize,
+            b"n-resize" | b"top_side" => NResize,
+            b"e-resize" | b"right_side" => EResize,
+            b"s-resize" | b"bottom_side" => SResize,
+            b"w-resize" | b"left_side" => WResize,
+            b"ne-resize" | b"top_right_corner" => NeResize,
+            b"nw-resize" | b"top_left_corner" => NwResize,
+            b"se-resize" | b"bottom_right_corner" => SeResize,
+            b"sw-resize" | b"bottom_left_corner" => SwResize,
+            b"ew-resize" => EwResize,
+            b"ns-resize" => NsResize,
+            b"nesw-resize" => NeswResize,
+            b"nwse-resize" => NwseResize,
+            b"zoom-in" => ZoomIn,
+            b"zoom-out" => ZoomOut,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ghostty: mouse.zig "cursor shape from string".
+    #[test]
+    fn cursor_shape_from_string() {
+        assert_eq!(MouseShape::from_name(b"default"), Some(MouseShape::Default));
+        assert_eq!(MouseShape::from_name(b"hand"), Some(MouseShape::Pointer));
+        assert_eq!(MouseShape::from_name(b"nope"), None);
+    }
 }

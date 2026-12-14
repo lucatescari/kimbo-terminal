@@ -26,18 +26,27 @@
 //! * Title and pwd are bytes in Ghostty; they are read as UTF-8 (lossy), and
 //!   an empty pwd is `None`.
 //!
+//! * Hyperlinks are compared by URI (`hyperlink_uri`); libghostty-vt does
+//!   not expose a link's id, explicit or implicit, so two links with the
+//!   same URI and different ids read the same here.
+//! * OSC 133: the row mark (`semantic_prompt`) and the cell content kind
+//!   (`semantic_content`) map one to one.
+//!
 //! Not compared, because `GridDump` does not carry them yet: the protected
-//! flag, semantic prompt marks, Kitty images and the pending-wrap state.
-//! Every field `GridDump` has is read from Ghostty's public API.
+//! flag, Kitty images, the pending-wrap state, and the cursor's OSC 133
+//! state. Every field `GridDump` has is read from Ghostty's public API.
 
-use kimbo_vt::storage::cell::{Color, Style, StyleFlags, Underline};
+use kimbo_vt::storage::cell::{Color, SemanticContent, Style, StyleFlags, Underline};
+use kimbo_vt::storage::row::PromptKind;
 use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
 use libghostty_vt::color::Rgb as GRgb;
 use libghostty_vt::error::Error;
 use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
-use libghostty_vt::screen::{CellContentTag, CellWide, Screen};
+use libghostty_vt::screen::{
+    CellContentTag, CellSemanticContent, CellWide, RowSemanticPrompt, Screen,
+};
 use libghostty_vt::style::{StyleColor, Underline as GUnderline};
 use libghostty_vt::terminal::CursorStyle as GCursorStyle;
 use libghostty_vt::{RenderState, Terminal};
@@ -206,11 +215,17 @@ fn dump_row(term: &Terminal<'static, 'static>, cols: u16, y: u32) -> DumpRow {
     let row = at(0).row().expect("row");
     let soft_wrapped = row.is_wrapped().expect("wrap");
     let wrap_continuation = row.is_wrap_continuation().expect("wrap continuation");
+    let prompt = match row.semantic_prompt().expect("semantic prompt") {
+        RowSemanticPrompt::None => PromptKind::None,
+        RowSemanticPrompt::Prompt => PromptKind::Prompt,
+        RowSemanticPrompt::Continuation => PromptKind::PromptContinuation,
+    };
     let cells = (0..cols).map(|x| dump_cell(&at(x))).collect();
     DumpRow {
         cells,
         soft_wrapped,
         wrap_continuation,
+        prompt,
     }
 }
 
@@ -247,11 +262,17 @@ fn dump_cell(r: &GridRef<'_>) -> DumpCell {
         .has_hyperlink()
         .expect("has hyperlink")
         .then(|| hyperlink(r));
+    let semantic = match cell.semantic_content().expect("semantic content") {
+        CellSemanticContent::Output => SemanticContent::Output,
+        CellSemanticContent::Input => SemanticContent::Input,
+        CellSemanticContent::Prompt => SemanticContent::Prompt,
+    };
     DumpCell {
         text,
         width,
         style,
         hyperlink,
+        semantic,
     }
 }
 

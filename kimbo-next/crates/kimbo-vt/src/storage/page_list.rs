@@ -138,6 +138,14 @@ impl PageList {
             let cells = self.pages[sp].export_cells(sr, src_x, n);
             self.pages[dp].import_cells(dr, dst_x, &cells);
             self.pages[sp].vacate(sr, src_x, n);
+            let full = src_x == 0 && dst_x == 0 && n == self.cols;
+            let src_prompt = self.pages[sp].meta(sr).prompt;
+            let dst = self.pages[dp].meta_mut(dr);
+            dst.prompt = if full {
+                src_prompt
+            } else {
+                dst.prompt.combine(src_prompt)
+            };
         }
     }
 
@@ -284,6 +292,12 @@ impl PageList {
             + self.spare.as_ref().map_or(0, Page::memory_bytes)
     }
 
+    /// Live hyperlink entries summed over the pages (a link used on two
+    /// pages counts twice).
+    pub fn hyperlink_count(&self) -> usize {
+        self.pages.iter().map(|p| p.interned().hyperlinks).sum()
+    }
+
     pub(super) fn push_row(&mut self) {
         let id = self.fresh_id();
         self.append_row(id);
@@ -367,10 +381,9 @@ impl PageList {
     }
 }
 
-#[cfg(test)]
 impl PageList {
-    /// Test support: [`Page::assert_refs_consistent`] on every page.
-    pub(crate) fn assert_refs_consistent(&self) {
+    /// [`Page::assert_refs_consistent`] on every page.
+    pub fn assert_refs_consistent(&self) {
         for page in &self.pages {
             page.assert_refs_consistent();
         }
@@ -381,7 +394,7 @@ impl PageList {
 mod tests {
     use super::*;
     use crate::storage::cell::{CellContent, Color, Style, Wide};
-    use crate::storage::page::{Hyperlink, ROWS_PER_PAGE};
+    use crate::storage::page::{Hyperlink, HyperlinkId, ROWS_PER_PAGE};
     use crate::storage::row::PromptKind;
 
     fn rgb(i: u32) -> Style {
@@ -393,7 +406,7 @@ mod tests {
 
     fn link(i: usize) -> Hyperlink {
         Hyperlink {
-            id: Some(format!("id-{i}")),
+            id: HyperlinkId::Explicit(format!("id-{i}")),
             uri: format!("https://example.com/{i}"),
         }
     }

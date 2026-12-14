@@ -47,6 +47,20 @@ pub enum Wide {
     SpacerHead,
 }
 
+/// What kind of text a cell holds, as the shell marked it with OSC 133
+/// (Ghostty's `Cell.semantic_content`). Cells are output unless written
+/// while the shell said a prompt or input was being written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SemanticContent {
+    /// Command output, and everything not marked otherwise.
+    #[default]
+    Output,
+    /// What the user typed at the prompt.
+    Input,
+    /// The prompt itself.
+    Prompt,
+}
+
 // Flag layout, in `Cell::flags`.
 const KIND_MASK: u16 = 0b11;
 const KIND_EMPTY: u16 = 0;
@@ -57,6 +71,8 @@ const WIDE_MASK: u16 = 0b11 << WIDE_SHIFT;
 const HYPERLINK: u16 = 1 << 4;
 const PROTECTED: u16 = 1 << 5;
 const BG_FILL: u16 = 1 << 6;
+const SEMANTIC_SHIFT: u16 = 7;
+const SEMANTIC_MASK: u16 = 0b11 << SEMANTIC_SHIFT;
 
 /// One grid cell. All zero bits is the empty, default-styled, narrow cell.
 ///
@@ -286,6 +302,27 @@ impl Cell {
     pub(crate) fn set_protected(&mut self, on: bool) {
         self.set_flag(PROTECTED, on);
     }
+
+    pub fn semantic_content(&self) -> SemanticContent {
+        match (self.flags() & SEMANTIC_MASK) >> SEMANTIC_SHIFT {
+            0 => SemanticContent::Output,
+            1 => SemanticContent::Input,
+            _ => SemanticContent::Prompt,
+        }
+    }
+
+    pub(crate) fn set_semantic_content(&mut self, content: SemanticContent) {
+        let mask = u64::from(SEMANTIC_MASK) << FLAGS_SHIFT;
+        self.0 = (self.0 & !mask) | u64::from(semantic_bits(content)) << FLAGS_SHIFT;
+    }
+}
+
+const fn semantic_bits(content: SemanticContent) -> u16 {
+    (match content {
+        SemanticContent::Output => 0,
+        SemanticContent::Input => 1,
+        SemanticContent::Prompt => 2,
+    }) << SEMANTIC_SHIFT
 }
 
 const fn wide_bits(wide: Wide) -> u16 {

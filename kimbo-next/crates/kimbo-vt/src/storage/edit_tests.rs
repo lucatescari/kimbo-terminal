@@ -19,7 +19,7 @@
 //! scroll until it does, whatever the page size is.
 
 use super::cell::{Cell, CellContent, Color, Style, StyleFlags, StyleId, Wide};
-use super::page::{Hyperlink, Page, ROWS_PER_PAGE};
+use super::page::{Hyperlink, HyperlinkId, Page, ROWS_PER_PAGE};
 use super::page_list::PageList;
 use super::row::{PromptKind, RowId};
 
@@ -44,7 +44,7 @@ fn bold() -> Style {
 
 fn link(i: usize) -> Hyperlink {
     Hyperlink {
-        id: Some(format!("id-{i}")),
+        id: HyperlinkId::Explicit(format!("id-{i}")),
         uri: format!("http://example.com/{i}"),
     }
 }
@@ -820,5 +820,56 @@ fn page_list_clears_history() {
     // Every cell is blank again.
     for y in 0..24 {
         assert!(list.row(y).cells().iter().all(|c| *c == Cell::default()));
+    }
+}
+
+/// Ghostty's cases for combining two rows' prompt marks: `(dst, src,
+/// expected)`. A prompt start wins over a continuation, which wins over
+/// no mark.
+const PROMPT_COMBINE_CASES: [(PromptKind, PromptKind, PromptKind); 9] = {
+    use PromptKind::{None as N, Prompt as P, PromptContinuation as C};
+    [
+        (N, N, N),
+        (N, P, P),
+        (N, C, C),
+        (P, N, P),
+        (P, P, P),
+        (P, C, P),
+        (C, N, C),
+        (C, P, P),
+        (C, C, C),
+    ]
+};
+
+// Ghostty: page.zig "Page cloneRowFrom partial combines semantic prompt".
+#[test]
+fn page_clone_partial_row_combines_semantic_prompt() {
+    let n = PROMPT_COMBINE_CASES.len();
+    let mut src = page(10, n);
+    let mut dst = page(10, n);
+    for (y, (d, s, expected)) in PROMPT_COMBINE_CASES.into_iter().enumerate() {
+        dst.meta_mut(y).prompt = d;
+        src.meta_mut(y).prompt = s;
+        dst.clone_partial_row_from(y, &src, y, 2, 8);
+        assert_eq!(dst.meta(y).prompt, expected, "dst {d:?} src {s:?}");
+    }
+}
+
+// Ghostty: page.zig "Page moveCells combines semantic prompt".
+#[test]
+fn page_move_cells_combines_semantic_prompt() {
+    let n = PROMPT_COMBINE_CASES.len();
+    let mut page = page(10, n * 2);
+    for (i, (d, s, expected)) in PROMPT_COMBINE_CASES.into_iter().enumerate() {
+        let (src, dst) = (i * 2, i * 2 + 1);
+        page.meta_mut(src).prompt = s;
+        page.meta_mut(dst).prompt = d;
+        page.move_cells(src, 2, dst, 2, 6);
+        assert_eq!(page.meta(dst).prompt, expected, "dst {d:?} src {s:?}");
+        // A full row move takes the source's mark.
+        page.meta_mut(src).prompt = s;
+        page.meta_mut(dst).prompt = d;
+        page.move_cells(src, 0, dst, 0, 10);
+        assert_eq!(page.meta(dst).prompt, s, "full row, dst {d:?} src {s:?}");
     }
 }

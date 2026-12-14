@@ -22,7 +22,8 @@
 //! written cell by cell with that clean-up instead.
 
 use super::{Core, Mode};
-use crate::storage::cell::{Cell, CellContent, StyleId, Wide};
+use crate::storage::cell::{Cell, CellContent, SemanticContent, StyleId, Wide};
+use crate::storage::row::PromptKind;
 use crate::unicode::{self, BreakState, GraphemeBreak, WidthEffect};
 
 /// A narrow print-path cell: content and width only; the write adds the
@@ -91,9 +92,14 @@ impl Core {
             let mut row = self.screen.pages.active_row_mut(y);
             if !row.write_ascii(x, text, &style) {
                 self.write_ascii_cells(y, x, text);
-            } else if protected {
-                for px in x..x + n as u16 {
-                    row.set_protected(px, true);
+            } else {
+                if protected {
+                    for px in x..x + n as u16 {
+                        row.set_protected(px, true);
+                    }
+                }
+                if self.screen.cursor.decorates() {
+                    self.decorate(y, x, n as u16);
                 }
             }
             self.advance_after_print(x + n as u16, limit);
@@ -277,7 +283,25 @@ impl Core {
             for (k, &cell) in cells.iter().enumerate() {
                 self.write_cell(y, x + k as u16, cell);
             }
+        } else if self.screen.cursor.decorates() {
+            self.decorate(y, x, cells.len() as u16);
         }
+    }
+
+    /// Gives the `n` cells just written from `(x, y)` the cursor's
+    /// hyperlink and semantic content (Ghostty's `printCell` sets both on
+    /// every cell it writes, spacers included).
+    #[cold]
+    #[inline(never)]
+    fn decorate(&mut self, y: u16, x: u16, n: u16) {
+        let screen = &mut self.screen;
+        let cursor = &screen.cursor;
+        screen.pages.active_row_mut(y).decorate(
+            x,
+            n,
+            cursor.semantic_content,
+            cursor.hyperlink.as_ref(),
+        );
     }
 
     /// Ghostty's `writeCell`: replaces cell `(x, y)` with a print-path cell
@@ -308,6 +332,9 @@ impl Core {
             .pages
             .active_row_mut(y)
             .put_cell(x, cell, &style, protected);
+        if self.screen.cursor.decorates() {
+            self.decorate(y, x, 1);
+        }
     }
 
     /// Blanks `cols` of row `y` with the pen's background (Ghostty's
@@ -586,8 +613,24 @@ impl Core {
                 .active_row_mut(self.screen.cursor.y)
                 .set_soft_wrapped(true);
         }
+        // The line feed may end input started with OSC 133 `I`; a wrap is
+        // not the end of the line, so the cursor keeps what it writes. A
+        // prompt that wraps continues on the new row.
+        let semantic = self.screen.cursor.semantic_content;
+        let clear_eol = self.screen.cursor.semantic_clear_eol;
         self.index();
         self.screen.cursor.x = self.region.left;
+        if semantic != SemanticContent::Output {
+            self.screen.cursor.semantic_content = semantic;
+            self.screen.cursor.semantic_clear_eol = clear_eol;
+            if semantic == SemanticContent::Prompt {
+                let y = self.screen.cursor.y;
+                self.screen
+                    .pages
+                    .active_row_mut(y)
+                    .set_prompt(PromptKind::PromptContinuation);
+            }
+        }
         if mark_wrap {
             self.screen
                 .pages

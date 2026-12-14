@@ -17,7 +17,7 @@
 //! path on the alternate screen, as in Ghostty (`index` and `scrollUp`
 //! disagree: a one-row region, or the whole screen).
 
-use crate::storage::cell::Wide;
+use crate::storage::cell::{SemanticContent, Wide};
 use crate::terminal::{Core, Mode};
 
 /// The scrolling region: inclusive row and column bounds.
@@ -104,6 +104,15 @@ impl Core {
     /// bottom of the region.
     #[inline]
     pub(crate) fn index(&mut self) {
+        self.index_move();
+        if self.screen.cursor.semantic_content != SemanticContent::Output {
+            self.index_semantic();
+        }
+    }
+
+    /// [`Self::index`] without the OSC 133 bookkeeping.
+    #[inline(always)]
+    fn index_move(&mut self) {
         self.screen.cursor.pending_wrap = false;
         let y = self.screen.cursor.y;
         if y + 1 < self.rows() && y != self.region.bottom {

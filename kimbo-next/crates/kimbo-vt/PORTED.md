@@ -20,8 +20,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Parser.zig: csi: colon for non-m final
 - [x] terminal/Parser.zig: csi: request mode decrqm
 - [x] terminal/Parser.zig: csi: change cursor
-- [later: Task 11] terminal/Parser.zig: osc: change window title
-- [later: Task 11] terminal/Parser.zig: osc: change window title (end in esc)
+- [x] terminal/Parser.zig: osc: change window title
+- [x] terminal/Parser.zig: osc: change window title (end in esc)
 - [x] terminal/Parser.zig: osc: 112 incomplete sequence
 - [x] terminal/Parser.zig: osc: 104 empty
 - [x] terminal/Parser.zig: osc: 105 empty
@@ -46,10 +46,10 @@ names the assertions that were dropped and where they come back.
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: resize failure paths preserve consistent state
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: alternate resize failure replaces active alternate screen
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: alternate resize replacement failure falls back to primary
-- [ ] terminal/Terminal.zig: Terminal: setPwd preserves a sentinel on allocation failure
-- [ ] terminal/Terminal.zig: Terminal: setPwd accepts its current value
-- [ ] terminal/Terminal.zig: Terminal: setTitle preserves a sentinel on allocation failure
-- [ ] terminal/Terminal.zig: Terminal: setTitle accepts its current value
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: setPwd preserves a sentinel on allocation failure
+- [x] terminal/Terminal.zig: Terminal: setPwd accepts its current value
+- [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: setTitle preserves a sentinel on allocation failure
+- [x] terminal/Terminal.zig: Terminal: setTitle accepts its current value
 - [x] terminal/Terminal.zig: Terminal: setCursorPos saturates overflowing origin offsets
 - [x] terminal/Terminal.zig: Terminal: setCursorRow and setCursorCol in origin mode
 - [x] terminal/Terminal.zig: Terminal: cursorRowRelative and cursorColRelative in origin mode
@@ -96,8 +96,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under cursor with wraparound disabled
 - [x] terminal/Terminal.zig: Terminal: VS15 narrows wide cell under restored pending cursor
 - [x] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line
-- [later: Task 11] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line with hyperlink
-- [later: Task 11] terminal/Terminal.zig: Terminal: VS16 widening when the spacer tail grows the page
+- [x] terminal/Terminal.zig: Terminal: VS16 to make wide character on next line with hyperlink
+- [x] terminal/Terminal.zig: Terminal: VS16 widening when the spacer tail grows the page
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps to the next line
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening wraps below the scroll region
 - [x] terminal/Terminal.zig: Terminal: grapheme transfer when widening scrolls a single row
@@ -126,7 +126,7 @@ names the assertions that were dropped and where they come back.
 - [x] (partial: Ghostty single-shifts G1 which no byte sequence can express; G2 via SS2 used instead, rest in Task 17) terminal/Terminal.zig: Terminal: print invoke charset single
 - [later: stage 3] terminal/Terminal.zig: Terminal: print kitty unicode placeholder
 - [x] terminal/Terminal.zig: Terminal: soft wrap
-- [ ] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
+- [x] terminal/Terminal.zig: Terminal: soft wrap with semantic prompt
 - [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and one space
 - [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide char and no space
 - [x] terminal/Terminal.zig: Terminal: disabled wraparound with wide grapheme and half space
@@ -140,13 +140,13 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: print wide wrapping from outside right margin lands on margin
 - [x] terminal/Terminal.zig: Terminal: print grapheme widened at outside right margin wraps onto margin
 - [x] terminal/Terminal.zig: Terminal: print wide char at right margin does not create spacer head
-- [ ] terminal/Terminal.zig: Terminal: print with hyperlink
-- [ ] terminal/Terminal.zig: Terminal: print over cell with same hyperlink
-- [ ] terminal/Terminal.zig: Terminal: print and end hyperlink
-- [ ] terminal/Terminal.zig: Terminal: print and change hyperlink
-- [ ] terminal/Terminal.zig: Terminal: overwrite hyperlink
-- [later: Task 11] terminal/Terminal.zig: Terminal: print wide char at right edge with hyperlink
-- [ ] terminal/Terminal.zig: Terminal: scrollClear across pages keeps cursor hyperlink refs page-local
+- [x] terminal/Terminal.zig: Terminal: print with hyperlink
+- [x] terminal/Terminal.zig: Terminal: print over cell with same hyperlink
+- [x] terminal/Terminal.zig: Terminal: print and end hyperlink
+- [x] terminal/Terminal.zig: Terminal: print and change hyperlink
+- [x] terminal/Terminal.zig: Terminal: overwrite hyperlink
+- [x] terminal/Terminal.zig: Terminal: print wide char at right edge with hyperlink
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: scrollClear across pages keeps cursor hyperlink refs page-local
 - [x] terminal/Terminal.zig: Terminal: linefeed and carriage return
 - [x] terminal/Terminal.zig: Terminal: linefeed unsets pending wrap
 - [x] terminal/Terminal.zig: Terminal: linefeed mode automatic carriage return
@@ -183,7 +183,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines outside of scroll region
 - [x] terminal/Terminal.zig: Terminal: insertLines top/bottom scroll region
 - [x] terminal/Terminal.zig: Terminal: insertLines across page boundary marks all shifted rows dirty
-- [ ] terminal/Terminal.zig: Terminal: insertLines hyperlink-dense row crosses page boundary
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: insertLines hyperlink-dense row crosses page boundary
 - [x] terminal/Terminal.zig: Terminal: insertLines (legacy test)
 - [x] terminal/Terminal.zig: Terminal: insertLines zero
 - [x] terminal/Terminal.zig: Terminal: insertLines with scroll region
@@ -193,11 +193,11 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines multi-codepoint graphemes
 - [x] terminal/Terminal.zig: Terminal: insertLines left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: scrollUp simple
-- [ ] terminal/Terminal.zig: Terminal: scrollUp moves hyperlink
-- [ ] terminal/Terminal.zig: Terminal: scrollUp clears hyperlink
+- [x] terminal/Terminal.zig: Terminal: scrollUp moves hyperlink
+- [x] terminal/Terminal.zig: Terminal: scrollUp clears hyperlink
 - [x] terminal/Terminal.zig: Terminal: scrollUp top/bottom scroll region
 - [x] terminal/Terminal.zig: Terminal: scrollUp left/right scroll region
-- [ ] terminal/Terminal.zig: Terminal: scrollUp left/right scroll region hyperlink
+- [x] terminal/Terminal.zig: Terminal: scrollUp left/right scroll region hyperlink
 - [x] terminal/Terminal.zig: Terminal: scrollUp preserves pending wrap
 - [x] terminal/Terminal.zig: Terminal: scrollUp full top/bottom region
 - [x] terminal/Terminal.zig: Terminal: scrollUp full top/bottomleft/right scroll region
@@ -206,10 +206,10 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: scrollUp with max_scrollback_bytes zero and top margin
 - [x] terminal/Terminal.zig: Terminal: scrollUp with max_scrollback_bytes zero and left/right margin
 - [x] terminal/Terminal.zig: Terminal: scrollDown simple
-- [ ] terminal/Terminal.zig: Terminal: scrollDown hyperlink moves
+- [x] terminal/Terminal.zig: Terminal: scrollDown hyperlink moves
 - [x] terminal/Terminal.zig: Terminal: scrollDown outside of scroll region
 - [x] terminal/Terminal.zig: Terminal: scrollDown left/right scroll region
-- [ ] terminal/Terminal.zig: Terminal: scrollDown left/right scroll region hyperlink
+- [x] terminal/Terminal.zig: Terminal: scrollDown left/right scroll region hyperlink
 - [x] terminal/Terminal.zig: Terminal: scrollDown outside of left/right scroll region
 - [x] terminal/Terminal.zig: Terminal: scrollDown preserves pending wrap
 - [x] terminal/Terminal.zig: Terminal: eraseChars simple operation
@@ -238,15 +238,15 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: reverseIndex outside left/right margins
 - [x] terminal/Terminal.zig: Terminal: index
 - [x] terminal/Terminal.zig: Terminal: index from the bottom
-- [later: Task 11] terminal/Terminal.zig: Terminal: index scrolling with hyperlink
+- [x] terminal/Terminal.zig: Terminal: index scrolling with hyperlink
 - [x] terminal/Terminal.zig: Terminal: index outside of scrolling region
 - [x] terminal/Terminal.zig: Terminal: index from the bottom outside of scroll region
 - [x] terminal/Terminal.zig: Terminal: index no scroll region, top of screen
 - [x] terminal/Terminal.zig: Terminal: index bottom of primary screen
 - [x] terminal/Terminal.zig: Terminal: index bottom of primary screen background sgr
 - [x] terminal/Terminal.zig: Terminal: index inside scroll region
-- [later: Task 11] terminal/Terminal.zig: Terminal: index bottom of scroll region with hyperlinks
-- [later: Task 11] terminal/Terminal.zig: Terminal: index bottom of scroll region clear hyperlinks
+- [x] terminal/Terminal.zig: Terminal: index bottom of scroll region with hyperlinks
+- [x] terminal/Terminal.zig: Terminal: index bottom of scroll region clear hyperlinks
 - [x] terminal/Terminal.zig: Terminal: index bottom of scroll region with background SGR
 - [x] terminal/Terminal.zig: Terminal: index bottom of primary screen with scroll region
 - [x] terminal/Terminal.zig: Terminal: index outside left/right margin
@@ -290,7 +290,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: deleteLines simple
 - [x] terminal/Terminal.zig: Terminal: deleteLines colors with bg color
 - [x] terminal/Terminal.zig: Terminal: deleteLines across page boundary marks all shifted rows dirty
-- [ ] terminal/Terminal.zig: Terminal: deleteLines hyperlink-dense row crosses page boundary
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: deleteLines hyperlink-dense row crosses page boundary
 - [x] terminal/Terminal.zig: Terminal: deleteLines (legacy)
 - [x] terminal/Terminal.zig: Terminal: deleteLines with scroll region
 - [x] terminal/Terminal.zig: Terminal: deleteLines with scroll region, large count
@@ -330,8 +330,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertBlanks deleting graphemes
 - [x] terminal/Terminal.zig: Terminal: insertBlanks shift graphemes
 - [x] terminal/Terminal.zig: Terminal: insertBlanks split multi-cell character from tail
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks shifts hyperlinks
-- [ ] terminal/Terminal.zig: Terminal: insertBlanks pushes hyperlink off end completely
+- [x] terminal/Terminal.zig: Terminal: insertBlanks shifts hyperlinks
+- [x] terminal/Terminal.zig: Terminal: insertBlanks pushes hyperlink off end completely
 - [x] terminal/Terminal.zig: Terminal: insertBlanks wide char straddling right margin
 - [x] terminal/Terminal.zig: Terminal: insertBlanks wide char spacer_tail orphaned beyond right margin
 - [x] terminal/Terminal.zig: Terminal: insert mode with space
@@ -375,7 +375,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: saveCursor origin mode
 - [x] terminal/Terminal.zig: Terminal: saveCursor resize
 - [x] terminal/Terminal.zig: Terminal: saveCursor protected pen
-- [later: Task 11] terminal/Terminal.zig: Terminal: saveCursor doesn't modify hyperlink state
+- [x] terminal/Terminal.zig: Terminal: saveCursor doesn't modify hyperlink state
 - [skip: kimbo-vt has no fallible allocation] terminal/Terminal.zig: Terminal: restoreCursor uses default style on OutOfSpace
 - [x] terminal/Terminal.zig: Terminal: setProtectedMode
 - [x] terminal/Terminal.zig: Terminal: eraseLine simple erase right
@@ -414,11 +414,11 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: printSlice charset single shift and repeat
 - [x] terminal/Terminal.zig: Terminal: printSlice wraps and scrolls
 - [x] terminal/Terminal.zig: Terminal: printSlice pending wrap state
-- [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink takes the fast path
-- [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink matches print
-- [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink map full mid-run
-- [ ] terminal/Terminal.zig: Terminal: printSlice with hyperlink onto a new page mid-slice
-- [ ] terminal/Terminal.zig: Terminal: printSlice over linked cells matches print
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: printSlice with hyperlink takes the fast path
+- [x] terminal/Terminal.zig: Terminal: printSlice with hyperlink matches print
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: printSlice with hyperlink map full mid-run
+- [skip: layout-specific] terminal/Terminal.zig: Terminal: printSlice with hyperlink onto a new page mid-slice
+- [x] terminal/Terminal.zig: Terminal: printSlice over linked cells matches print
 - [x] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print
 - [x] terminal/Terminal.zig: Terminal: printSlice differential fuzz vs print, CJK with spaces
 - [x] terminal/Terminal.zig: Terminal: printSlice wide, space, wide at the right edge
@@ -427,7 +427,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: printSlice width transition without a grapheme break
 - [x] terminal/Terminal.zig: Terminal: printSlice grapheme cluster inside a run
 - [later: stage 3] terminal/Terminal.zig: Terminal: printSlice run ending on a kitty placeholder
-- [later: Task 11] terminal/Terminal.zig: Terminal: printAttributes
+- [x] terminal/Terminal.zig: Terminal: printAttributes
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay complete then wide char at right edge
 - [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete twice leaves blank rows undirtied
 - [ ] terminal/Terminal.zig: Terminal: blank bit with colored blank cells
@@ -456,28 +456,28 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay scroll complete
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay protected above
 - [x] terminal/Terminal.zig: Terminal: eraseDisplay complete preserves cursor
-- [ ] terminal/Terminal.zig: Terminal: semantic prompt
-- [ ] terminal/Terminal.zig: Terminal: semantic prompt continuations
-- [ ] terminal/Terminal.zig: Terminal: index in prompt mode marks new row as prompt continuation
-- [ ] terminal/Terminal.zig: Terminal: index in input mode does not mark new row as prompt
-- [ ] terminal/Terminal.zig: Terminal: index in output mode does not mark new row as prompt
-- [ ] terminal/Terminal.zig: Terminal: OSC133C at x=0 on prompt row clears prompt mark
-- [ ] terminal/Terminal.zig: Terminal: OSC133C at x>0 on prompt row does not clear prompt mark
-- [ ] terminal/Terminal.zig: Terminal: multiple newlines in prompt mode marks all rows
-- [ ] terminal/Terminal.zig: Terminal: OSC133A click_events=1 sets click to click_events
-- [ ] terminal/Terminal.zig: Terminal: OSC133A click_events=2 sets click to click_events (relative)
-- [ ] terminal/Terminal.zig: Terminal: OSC133A click_events=0 does not set click_events
-- [ ] terminal/Terminal.zig: Terminal: OSC133A cl option sets click to cl value
-- [ ] terminal/Terminal.zig: Terminal: OSC133A cl=line sets click to line
-- [ ] terminal/Terminal.zig: Terminal: OSC133A click_events=1 takes priority over cl
-- [ ] terminal/Terminal.zig: Terminal: OSC133A click_events=0 falls back to cl
-- [ ] terminal/Terminal.zig: Terminal: OSC133A no click options leaves click as none
-- [ ] terminal/Terminal.zig: Terminal: cursorIsAtPrompt
-- [ ] terminal/Terminal.zig: Terminal: cursorIsAtPrompt alternate screen
+- [x] terminal/Terminal.zig: Terminal: semantic prompt
+- [x] terminal/Terminal.zig: Terminal: semantic prompt continuations
+- [x] terminal/Terminal.zig: Terminal: index in prompt mode marks new row as prompt continuation
+- [x] terminal/Terminal.zig: Terminal: index in input mode does not mark new row as prompt
+- [x] terminal/Terminal.zig: Terminal: index in output mode does not mark new row as prompt
+- [x] terminal/Terminal.zig: Terminal: OSC133C at x=0 on prompt row clears prompt mark
+- [x] terminal/Terminal.zig: Terminal: OSC133C at x>0 on prompt row does not clear prompt mark
+- [x] terminal/Terminal.zig: Terminal: multiple newlines in prompt mode marks all rows
+- [x] terminal/Terminal.zig: Terminal: OSC133A click_events=1 sets click to click_events
+- [x] terminal/Terminal.zig: Terminal: OSC133A click_events=2 sets click to click_events (relative)
+- [x] terminal/Terminal.zig: Terminal: OSC133A click_events=0 does not set click_events
+- [x] terminal/Terminal.zig: Terminal: OSC133A cl option sets click to cl value
+- [x] terminal/Terminal.zig: Terminal: OSC133A cl=line sets click to line
+- [x] terminal/Terminal.zig: Terminal: OSC133A click_events=1 takes priority over cl
+- [x] terminal/Terminal.zig: Terminal: OSC133A click_events=0 falls back to cl
+- [x] terminal/Terminal.zig: Terminal: OSC133A no click options leaves click as none
+- [x] terminal/Terminal.zig: Terminal: cursorIsAtPrompt
+- [x] terminal/Terminal.zig: Terminal: cursorIsAtPrompt alternate screen
 - [later: stage 2] terminal/Terminal.zig: Terminal: cursor defaults update current default cursor
 - [later: stage 2] terminal/Terminal.zig: Terminal: cursor defaults do not override explicit cursor
-- [x] (partial: semantic content of the cursor, rest in Task 11) terminal/Terminal.zig: Terminal: fullReset with a non-empty pen
-- [later: Task 11] terminal/Terminal.zig: Terminal: fullReset hyperlink
+- [x] terminal/Terminal.zig: Terminal: fullReset with a non-empty pen
+- [x] terminal/Terminal.zig: Terminal: fullReset hyperlink
 - [x] terminal/Terminal.zig: Terminal: fullReset with a non-empty saved cursor
 - [x] terminal/Terminal.zig: Terminal: fullReset origin mode
 - [later: Task 12] terminal/Terminal.zig: Terminal: fullReset status display
@@ -501,9 +501,9 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: resize less cols without reflow cutting wide char tail
 - [x] terminal/Terminal.zig: Terminal: resize with left and right margin set
 - [skip: kimbo-vt always pulls scrollback, Ghostty's default] terminal/Terminal.zig: Terminal: resize without scrollback pull
-- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw clears prompts that reflow splits or joins
-- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw keeps the previous prompt when reflow joins rows
-- [later: Task 11] terminal/Terminal.zig: Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws
+- [x] terminal/Terminal.zig: Terminal: resize prompt redraw clears prompts that reflow splits or joins
+- [x] terminal/Terminal.zig: Terminal: resize prompt redraw keeps the previous prompt when reflow joins rows
+- [x] terminal/Terminal.zig: Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws
 - [x] terminal/Terminal.zig: Terminal: resize with wraparound off
 - [x] terminal/Terminal.zig: Terminal: resize with wraparound on
 - [x] terminal/Terminal.zig: Terminal: resize with high unique style per cell
@@ -529,12 +529,12 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Terminal.zig: Terminal: insertLines count over region blanks row metadata
 - [x] terminal/Terminal.zig: Terminal: deleteLines count over region blanks row metadata
 - [x] terminal/Terminal.zig: Terminal: deleteLines blank row does not retain semantic prompt
-- [ ] terminal/Terminal.zig: Terminal: insertLines and deleteLines in margins keep semantic prompt
+- [x] terminal/Terminal.zig: Terminal: insertLines and deleteLines in margins keep semantic prompt
 - [ ] terminal/Terminal.zig: Terminal: insertLines in margins keeps kitty placeholder flag
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete ignores stale prompt on recycled row
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at prompt not on last row scrolls
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at input-only prompt scrolls
-- [ ] terminal/Terminal.zig: Terminal: eraseDisplay complete at input prompt copied from alt screen scrolls
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete ignores stale prompt on recycled row
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete at prompt not on last row scrolls
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete at input-only prompt scrolls
+- [x] terminal/Terminal.zig: Terminal: eraseDisplay complete at input prompt copied from alt screen scrolls
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/Terminal.zig: Terminal: resize grows rows while viewport is scrolled up, cursor not at bottom
 - [x] terminal/Terminal.zig: Terminal: insertLines preserves wrap of rows shifted together
@@ -554,12 +554,12 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen cursorCopy style deref
 - [ ] terminal/Screen.zig: Screen cursorCopy style deref new page
 - [ ] terminal/Screen.zig: Screen cursorCopy style copy
-- [ ] terminal/Screen.zig: Screen cursorCopy hyperlink deref
+- [skip: layout-specific] terminal/Screen.zig: Screen cursorCopy hyperlink deref
 - [ ] terminal/Screen.zig: Screen write regrows compacted page capacity
-- [ ] terminal/Screen.zig: Screen scrollClear across pages migrates cursor style and hyperlink
-- [ ] terminal/Screen.zig: Screen cursorCopy hyperlink deref new page
-- [ ] terminal/Screen.zig: Screen cursorCopy hyperlink copy
-- [ ] terminal/Screen.zig: Screen cursorCopy hyperlink copy disabled
+- [skip: layout-specific] terminal/Screen.zig: Screen scrollClear across pages migrates cursor style and hyperlink
+- [skip: layout-specific] terminal/Screen.zig: Screen cursorCopy hyperlink deref new page
+- [skip: layout-specific] terminal/Screen.zig: Screen cursorCopy hyperlink copy
+- [skip: layout-specific] terminal/Screen.zig: Screen cursorCopy hyperlink copy disabled
 - [ ] terminal/Screen.zig: Screen style basics
 - [ ] terminal/Screen.zig: Screen setAttributes applies several attributes with one style
 - [ ] terminal/Screen.zig: Screen setAttributes failure restores the previous style
@@ -575,14 +575,14 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen eraseRows history with more lines
 - [ ] terminal/Screen.zig: Screen eraseRows active partial
 - [ ] terminal/Screen.zig: Screen: cursorCellEndOfPrev across mixed-width pages
-- [ ] terminal/Screen.zig: Screen: cursorDown across pages preserves style
-- [ ] terminal/Screen.zig: Screen: cursorUp across pages preserves style
-- [ ] terminal/Screen.zig: Screen: cursorAbsolute across pages preserves style
+- [skip: layout-specific] terminal/Screen.zig: Screen: cursorDown across pages preserves style
+- [skip: layout-specific] terminal/Screen.zig: Screen: cursorUp across pages preserves style
+- [skip: layout-specific] terminal/Screen.zig: Screen: cursorAbsolute across pages preserves style
 - [ ] terminal/Screen.zig: Screen: cursorAbsolute to page with insufficient capacity
 - [ ] terminal/Screen.zig: Screen: scrolling
 - [ ] terminal/Screen.zig: Screen: scrolling with a single-row screen no scrollback
 - [ ] terminal/Screen.zig: Screen: scrolling with a single-row screen with scrollback
-- [ ] terminal/Screen.zig: Screen: scrolling across pages preserves style
+- [skip: layout-specific] terminal/Screen.zig: Screen: scrolling across pages preserves style
 - [ ] terminal/Screen.zig: Screen: scroll down from 0
 - [ ] terminal/Screen.zig: Screen: scrollback various cases
 - [ ] terminal/Screen.zig: Screen: scrollback with multi-row delta
@@ -607,10 +607,10 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: scroll above creates new page
 - [ ] terminal/Screen.zig: Screen: scroll above with cursor on non-final row
 - [ ] terminal/Screen.zig: Screen: scroll above no scrollback bottom of page
-- [ ] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to fresh page
-- [ ] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to existing page
+- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to fresh page
+- [skip: layout-specific] terminal/Screen.zig: Screen: scroll above hyperlink-dense row to existing page
 - [ ] terminal/Screen.zig: Screen: clone
-- [ ] terminal/Screen.zig: Screen: clone copies semantic prompt state
+- [skip: kimbo-vt has no Screen.clone] terminal/Screen.zig: Screen: clone copies semantic prompt state
 - [ ] terminal/Screen.zig: Screen: clone partial
 - [ ] terminal/Screen.zig: Screen: clone partial cursor out of bounds
 - [ ] terminal/Screen.zig: Screen: clone contains full selection
@@ -652,7 +652,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Screen.zig: Screen: resize more cols perfect split
 - [x] (partial: the viewport scroll is dropped, the viewport lives in the app) terminal/Screen.zig: Screen: resize (no reflow) more cols with scrollback scrolled up
 - [x] (partial: the viewport scroll is dropped, the viewport lives in the app) terminal/Screen.zig: Screen: resize (no reflow) less cols with scrollback scrolled up
-- [later: Task 11] terminal/Screen.zig: Screen: resize more cols no reflow preserves semantic prompt
+- [x] terminal/Screen.zig: Screen: resize more cols no reflow preserves semantic prompt
 - [x] terminal/Screen.zig: Screen: resize more cols with reflow that fits full width
 - [x] terminal/Screen.zig: Screen: resize more cols with reflow that ends in newline
 - [x] terminal/Screen.zig: Screen: resize more cols with reflow that forces more wrapping
@@ -688,10 +688,10 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Screen.zig: Screen: resize more cols with wide spacer head
 - [x] terminal/Screen.zig: Screen: resize more cols with wide spacer head multiple lines
 - [x] terminal/Screen.zig: Screen: resize more cols requiring a wide spacer head
-- [later: Task 11] terminal/Screen.zig: Screen: resize more cols with cursor at prompt
-- [later: Task 11] terminal/Screen.zig: Screen: resize more cols with cursor not at prompt
-- [later: Task 11] terminal/Screen.zig: Screen: resize with prompt_redraw last clears only one line
-- [later: Task 11] terminal/Screen.zig: Screen: resize with prompt_redraw last multiline prompt clears only last line
+- [x] terminal/Screen.zig: Screen: resize more cols with cursor at prompt
+- [x] terminal/Screen.zig: Screen: resize more cols with cursor not at prompt
+- [x] terminal/Screen.zig: Screen: resize with prompt_redraw last clears only one line
+- [x] terminal/Screen.zig: Screen: resize with prompt_redraw last multiline prompt clears only last line
 - [ ] terminal/Screen.zig: Screen: select untracked
 - [ ] terminal/Screen.zig: Screen: select replaces existing pins
 - [ ] terminal/Screen.zig: Screen: reselecting tracked selection preserves its pins
@@ -702,16 +702,16 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: selectLine across soft-wrap ignores blank lines
 - [ ] terminal/Screen.zig: Screen: selectLine disabled whitespace trimming
 - [ ] terminal/Screen.zig: Screen: selectLine with scrollback
-- [ ] terminal/Screen.zig: Screen: selectLine semantic prompt boundary
-- [ ] terminal/Screen.zig: Screen: selectLine semantic boundary around unwritten cells
-- [ ] terminal/Screen.zig: Screen: selectLine semantic prompt to input boundary
-- [ ] terminal/Screen.zig: Screen: selectLine semantic input to output boundary
-- [ ] terminal/Screen.zig: Screen: selectLine semantic mid-row boundary
-- [ ] terminal/Screen.zig: Screen: selectLine semantic boundary soft-wrap with mid-row transition
-- [ ] terminal/Screen.zig: Screen: selectLine semantic boundary disabled
-- [ ] terminal/Screen.zig: Screen: selectLine semantic boundary first cell of row
-- [ ] terminal/Screen.zig: Screen: selectLine semantic boundary across mixed-width pages
-- [ ] terminal/Screen.zig: Screen: selectLine semantic all same content
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic prompt boundary
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic boundary around unwritten cells
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic prompt to input boundary
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic input to output boundary
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic mid-row boundary
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic boundary soft-wrap with mid-row transition
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic boundary disabled
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic boundary first cell of row
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic boundary across mixed-width pages
+- [later: stage 2] terminal/Screen.zig: Screen: selectLine semantic all same content
 - [ ] terminal/Screen.zig: Screen: selectWord
 - [ ] terminal/Screen.zig: Screen: selectWord at hard line breaks
 - [ ] terminal/Screen.zig: Screen: selectWord across soft-wrap at right edge
@@ -736,44 +736,44 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: selectionString multi-page
 - [ ] terminal/Screen.zig: Screen: lineIterator
 - [ ] terminal/Screen.zig: Screen: lineIterator soft wrap
-- [ ] terminal/Screen.zig: Screen: hyperlink start/end
-- [ ] terminal/Screen.zig: Screen: hyperlink accepts its current values
-- [ ] terminal/Screen.zig: Screen: implicit hyperlink ID wraps
-- [ ] terminal/Screen.zig: Screen: hyperlink reuse
-- [later: Task 11] terminal/Screen.zig: Screen: hyperlink cursor state on resize
-- [ ] terminal/Screen.zig: Screen: cursorSetHyperlink OOM + URI too large for string alloc
-- [ ] terminal/Screen.zig: Screen: increaseCapacity cursor style ref count preserved
-- [ ] terminal/Screen.zig: Screen: increaseCapacity cursor hyperlink ref count preserved
-- [ ] terminal/Screen.zig: Screen: increaseCapacity cursor with both style and hyperlink preserved
+- [x] terminal/Screen.zig: Screen: hyperlink start/end
+- [x] terminal/Screen.zig: Screen: hyperlink accepts its current values
+- [x] terminal/Screen.zig: Screen: implicit hyperlink ID wraps
+- [x] terminal/Screen.zig: Screen: hyperlink reuse
+- [x] terminal/Screen.zig: Screen: hyperlink cursor state on resize
+- [skip: kimbo-vt has no fallible allocation] terminal/Screen.zig: Screen: cursorSetHyperlink OOM + URI too large for string alloc
+- [skip: layout-specific] terminal/Screen.zig: Screen: increaseCapacity cursor style ref count preserved
+- [skip: layout-specific] terminal/Screen.zig: Screen: increaseCapacity cursor hyperlink ref count preserved
+- [skip: layout-specific] terminal/Screen.zig: Screen: increaseCapacity cursor with both style and hyperlink preserved
 - [ ] terminal/Screen.zig: Screen: increaseCapacity non-cursor page returns early
 - [ ] terminal/Screen.zig: Screen: cursorDown to page with insufficient capacity
 - [ ] terminal/Screen.zig: Screen setAttribute increases capacity when style map is full
 - [ ] terminal/Screen.zig: Screen setAttribute splits page on OutOfSpace at max styles
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right basic
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right cursor not on input
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right click on same position
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right skips non-input cells
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right soft-wrapped line
-- [ ] terminal/Screen.zig: Screen: promptClickMove disabled when click is none
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right stops at hard wrap
-- [ ] terminal/Screen.zig: Screen: promptClickMove line right stops at non-continuation row
-- [ ] terminal/Screen.zig: Screen: promptClickMove line left basic
-- [ ] terminal/Screen.zig: Screen: promptClickMove line left skips non-input cells
-- [ ] terminal/Screen.zig: Screen: promptClickMove line left soft-wrapped line
-- [ ] terminal/Screen.zig: Screen: promptClickMove line left stops at hard wrap
-- [ ] terminal/Screen.zig: Screen: promptClickMove click right of input same line
-- [ ] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end
-- [ ] terminal/Screen.zig: Screen: promptClickMove click right of input on lower line
-- [ ] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end lower line
-- [ ] terminal/Screen.zig: Screen: promptClickMove click right of input cursor on last char
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right basic
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right cursor not on input
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right click on same position
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right skips non-input cells
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right soft-wrapped line
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove disabled when click is none
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right stops at hard wrap
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right stops at non-continuation row
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left basic
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left skips non-input cells
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left soft-wrapped line
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left stops at hard wrap
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input same line
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input on lower line
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end lower line
+- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor on last char
 - [ ] terminal/Screen.zig: Screen: cursorScrollRegionUp recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorScrollRegionUp cross-page recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorScrollAbove cross-page recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorDownScroll no scrollback recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorDownScroll single row no scrollback resets metadata
 - [ ] terminal/Screen.zig: Screen: selectLine does not join lines across a recycled row
-- [ ] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page style id
-- [ ] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page hyperlink id
+- [skip: layout-specific] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page style id
+- [skip: layout-specific] terminal/Screen.zig: Screen: scrollClear cursor page pruned keeps per-page hyperlink id
 - [skip: layout-specific] terminal/PageList.zig: PageList Builder transfers mixed-width pages
 - [skip: layout-specific] terminal/PageList.zig: PageList Builder validates the finished list
 - [skip: layout-specific] terminal/PageList.zig: PageList Builder finish is transactional on allocation failure
@@ -1004,8 +1004,8 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head
 - [x] terminal/PageList.zig: PageList resize reflow more cols unwrap wide spacer head across two rows
 - [x] terminal/PageList.zig: PageList resize reflow more cols unwrap still requires wide spacer head
-- [later: Task 11] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
-- [later: Task 11] terminal/PageList.zig: PageList resize reflow semantic prompt marks
+- [x] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt
+- [x] terminal/PageList.zig: PageList resize reflow semantic prompt marks
 - [x] terminal/PageList.zig: PageList resize reflow less cols no reflow preserves semantic prompt on first line
 - [x] terminal/PageList.zig: PageList resize reflow less cols wrap preserves semantic prompt
 - [x] terminal/PageList.zig: PageList resize reflow less cols no wrapped rows
@@ -1145,8 +1145,8 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/page.zig: Page moveCells clears blank on the destination row
 - [skip: layout-specific] terminal/page.zig: Page cloneRowFrom partial keeps blank only if both parts are blank
 - [later: stage 3] terminal/page.zig: Page cloneRowFrom partial keeps kitty placeholder flag
-- [later: Task 11] terminal/page.zig: Page cloneRowFrom partial combines semantic prompt
-- [later: Task 11] terminal/page.zig: Page moveCells combines semantic prompt
+- [x] terminal/page.zig: Page cloneRowFrom partial combines semantic prompt
+- [x] terminal/page.zig: Page moveCells combines semantic prompt
 - [skip: layout-specific] terminal/page.zig: Page exactRowCapacity empty rows
 - [skip: layout-specific] terminal/page.zig: Page exactRowCapacity styles
 - [skip: layout-specific] terminal/page.zig: Page exactRowCapacity single style clone
@@ -1179,9 +1179,9 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: DECSCUSR
 - [ ] terminal/stream.zig: stream: DECSCUSR without space
 - [ ] terminal/stream.zig: stream: XTSHIFTESCAPE
-- [ ] terminal/stream.zig: stream: change window title with invalid utf-8
-- [ ] terminal/stream.zig: stream: osc 52 large payload in chunks
-- [ ] terminal/stream.zig: stream: osc bulk path matches per-byte path
+- [x] terminal/stream.zig: stream: change window title with invalid utf-8
+- [x] terminal/stream.zig: stream: osc 52 large payload in chunks
+- [x] terminal/stream.zig: stream: osc bulk path matches per-byte path
 - [x] terminal/stream.zig: stream: printable ASCII with C0 controls matches per-byte path
 - [ ] terminal/stream.zig: stream: insert characters
 - [ ] terminal/stream.zig: stream: insert characters explicit zero clamps to 1
@@ -1194,14 +1194,14 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: send report with CSI t
 - [ ] terminal/stream.zig: stream: CSI 8 t resize window
 - [ ] terminal/stream.zig: stream: invalid CSI t
-- [ ] terminal/stream.zig: stream: CSI t push title
-- [ ] terminal/stream.zig: stream: CSI t push title with explicit window
-- [ ] terminal/stream.zig: stream: CSI t push title with explicit icon
-- [ ] terminal/stream.zig: stream: CSI t push title with index
-- [ ] terminal/stream.zig: stream: CSI t pop title
-- [ ] terminal/stream.zig: stream: CSI t pop title with explicit window
-- [ ] terminal/stream.zig: stream: CSI t pop title with explicit icon
-- [ ] terminal/stream.zig: stream: CSI t pop title with index
+- [later: Task 12] terminal/stream.zig: stream: CSI t push title
+- [later: Task 12] terminal/stream.zig: stream: CSI t push title with explicit window
+- [later: Task 12] terminal/stream.zig: stream: CSI t push title with explicit icon
+- [later: Task 12] terminal/stream.zig: stream: CSI t push title with index
+- [later: Task 12] terminal/stream.zig: stream: CSI t pop title
+- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with explicit window
+- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with explicit icon
+- [later: Task 12] terminal/stream.zig: stream: CSI t pop title with index
 - [ ] terminal/stream.zig: stream CSI W clear tab stops
 - [ ] terminal/stream.zig: stream CSI W tab set
 - [ ] terminal/stream.zig: stream CSI ? W reset tab stops
@@ -1215,33 +1215,33 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: apc aborted by CAN
 - [ ] terminal/stream.zig: stream: apc scalar path matches
 - [ ] terminal/stream.zig: stream: apc vector boundaries match scalar path
-- [ ] terminal/stream.zig: stream: nextSliceUntil ground stops at the earliest boundary
-- [ ] terminal/stream.zig: stream: nextSliceUntil ground consumes all input without a boundary
-- [ ] terminal/stream.zig: stream: nextSliceUntil ground handles UTF-8 boundaries
-- [ ] terminal/stream.zig: stream: nextSliceUntil ground handles aborts and bulk strings
-- [ ] terminal/stream.zig: stream: nextSliceUntil ground tracks only the consumed prefix
-- [ ] terminal/stream.zig: stream: nextSliceUntil every apc exit
-- [ ] terminal/stream.zig: stream: nextSliceUntil every apc exit through the scalar path
-- [ ] terminal/stream.zig: stream: nextSliceUntil apc st_esc leaves the next byte for the next call
-- [ ] terminal/stream.zig: stream: nextSliceUntil apc introducers
-- [ ] terminal/stream.zig: stream: nextSliceUntil stops do not depend on the split
-- [ ] terminal/stream.zig: stream: nextSliceUntil C1 introducer inside an apc is dropped
-- [ ] terminal/stream.zig: stream: nextSliceUntil combined ground and apc end
-- [ ] terminal/stream.zig: stream: nextSliceUntil apc start with ground requested
-- [ ] terminal/stream.zig: stream: nextSliceUntil every osc exit
-- [ ] terminal/stream.zig: stream: nextSliceUntil every osc exit through the scalar path
-- [ ] terminal/stream.zig: stream: nextSliceUntil osc end without a dispatch
-- [ ] terminal/stream.zig: stream: nextSliceUntil osc st_esc leaves the next byte for the next call
-- [ ] terminal/stream.zig: stream: nextSliceUntil every dcs exit
-- [ ] terminal/stream.zig: stream: nextSliceUntil every dcs exit through the scalar path
-- [ ] terminal/stream.zig: stream: nextSliceUntil dcs header restart is not a boundary
-- [ ] terminal/stream.zig: stream: nextSliceUntil dcs and osc introducers
-- [ ] terminal/stream.zig: stream: nextSliceUntil osc stops do not depend on the split
-- [ ] terminal/stream.zig: stream: nextSliceUntil dcs stops do not depend on the split
-- [ ] terminal/stream.zig: stream: nextSliceUntil string end that is also a string start
-- [ ] terminal/stream.zig: stream: nextSliceUntil combined ground and osc end
-- [ ] terminal/stream.zig: stream: nextSliceUntil differential on generated streams
-- [ ] terminal/stream.zig: stream: nextSliceUntil differential on the fuzz corpus
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil ground stops at the earliest boundary
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil ground consumes all input without a boundary
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil ground handles UTF-8 boundaries
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil ground handles aborts and bulk strings
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil ground tracks only the consumed prefix
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every apc exit
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every apc exit through the scalar path
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil apc st_esc leaves the next byte for the next call
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil apc introducers
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil stops do not depend on the split
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil C1 introducer inside an apc is dropped
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil combined ground and apc end
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil apc start with ground requested
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every osc exit
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every osc exit through the scalar path
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil osc end without a dispatch
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil osc st_esc leaves the next byte for the next call
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every dcs exit
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil every dcs exit through the scalar path
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil dcs header restart is not a boundary
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil dcs and osc introducers
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil osc stops do not depend on the split
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil dcs stops do not depend on the split
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil string end that is also a string start
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil combined ground and osc end
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil differential on generated streams
+- [skip: Ghostty's nextSliceUntil API has no kimbo-vt counterpart] terminal/stream.zig: stream: nextSliceUntil differential on the fuzz corpus
 - [ ] terminal/stream.zig: stream: continuation lifecycle
 - [ ] terminal/stream.zig: stream: continuation suffixes are replay safe
 - [ ] terminal/stream.zig: stream: continuation reconstructs every unfinished VT state
@@ -1347,28 +1347,28 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/Tabstops.zig: Tabstops: interval with zero columns
 - [x] terminal/Tabstops.zig: Tabstops: count on 80
 - [skip: kimbo-vt has no fallible allocation] terminal/Tabstops.zig: Tabstops: resize alloc failure preserves state
-- [ ] terminal/osc.zig: ghostty.h Command.ProgressReport.State
-- [ ] terminal/osc.zig: Parser end with CAN or SUB cancels the command
-- [ ] terminal/osc.zig: Parser allocating captures have a hard limit
-- [ ] terminal/osc.zig: Parser nextSlice allocating captures have a hard limit
-- [ ] terminal/osc.zig: Parser nextSlice overflowing slice is truncated at the limit
-- [ ] terminal/osc.zig: Parser nextSlice matches per-byte parsing
-- [ ] terminal/osc.zig: Parser allocating capture limit includes parser-added bytes
-- [ ] terminal/osc/kitty_metadata.zig: ValueIterator skips malformed and prefix-matching keys
-- [ ] terminal/osc/kitty_metadata.zig: ValueIterator skips values containing disallowed characters
-- [ ] terminal/osc/parsers/change_window_icon.zig: OSC 1: change_window_icon
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 0: change_window_title
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 0: longer than buffer
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 0: one shorter than buffer length
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 0: exactly at buffer length
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title with 2
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title with utf8
-- [ ] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title empty
-- [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard
-- [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get clipboard with BEL terminator
-- [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard (optional parameter)
-- [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard with allocator
-- [ ] terminal/osc/parsers/clipboard_operation.zig: OSC 52: clear clipboard
+- [skip: C header constants, not behaviour] terminal/osc.zig: ghostty.h Command.ProgressReport.State
+- [x] terminal/osc.zig: Parser end with CAN or SUB cancels the command
+- [x] terminal/osc.zig: Parser allocating captures have a hard limit
+- [x] terminal/osc.zig: Parser nextSlice allocating captures have a hard limit
+- [x] terminal/osc.zig: Parser nextSlice overflowing slice is truncated at the limit
+- [x] terminal/osc.zig: Parser nextSlice matches per-byte parsing
+- [x] terminal/osc.zig: Parser allocating capture limit includes parser-added bytes
+- [later: stage 3] terminal/osc/kitty_metadata.zig: ValueIterator skips malformed and prefix-matching keys
+- [later: stage 3] terminal/osc/kitty_metadata.zig: ValueIterator skips values containing disallowed characters
+- [x] terminal/osc/parsers/change_window_icon.zig: OSC 1: change_window_icon
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 0: change_window_title
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 0: longer than buffer
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 0: one shorter than buffer length
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 0: exactly at buffer length
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title with 2
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title with utf8
+- [x] terminal/osc/parsers/change_window_title.zig: OSC 2: change_window_title empty
+- [x] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard
+- [x] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get clipboard with BEL terminator
+- [x] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard (optional parameter)
+- [x] terminal/osc/parsers/clipboard_operation.zig: OSC 52: get/set clipboard with allocator
+- [x] terminal/osc/parsers/clipboard_operation.zig: OSC 52: clear clipboard
 - [x] (partial: Ghostty checks that a parser without an allocator returns no command, here a colour OSC with no requests) terminal/osc/parsers/color.zig: OSC 4: empty param
 - [x] terminal/osc/parsers/color.zig: OSC color indexes reject digit separators
 - [x] terminal/osc/parsers/color.zig: OSC 4:
@@ -1382,318 +1382,318 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic
 - [x] terminal/osc/parsers/color.zig: OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic multiple
 - [x] terminal/osc/parsers/color.zig: OSC 110: OSC 111: OSC 112: OSC: 113: OSC 114: OSC 115: OSC: 116: OSC 117: OSC 118: OSC 119: reset dynamic
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic start command
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic end command
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start with metadata fields
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start with all common fields
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: end with exit metadata
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: end with failure exit
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: numeric fields reject non-digits
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: unknown fields are ignored
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: missing field returns null
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: invalid prefix
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: empty data
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: max length context ID
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: over-length context ID
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: context type enum coverage
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: exit status enum coverage
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: spec example - container start
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: spec example - context end
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: cwd and cmdline fields
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start command with no fields
-- [ ] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: string unescaping
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with id set
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty id
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with incomplete key
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty key
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty key and id
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty uri
-- [ ] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink end
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with no value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with non-empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with no value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with non-empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with no value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with non-empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with no value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with only prefix colon
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with question mark
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is invalid base64
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is valid base64 but not prefixed with a colon
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is valid base64
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with no value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with empty value
-- [ ] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with non-empty value
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty metadata and missing payload
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty metadata and empty payload
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: non-empty metadata and payload
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty id
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid id
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid id
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid status
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid status
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid location
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid location
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: password 1
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: password 2
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 1
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 2
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 3
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 4
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 5
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 6
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 7
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 8
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 9
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 10
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 11
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 12
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 13
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 14
-- [ ] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 15
-- [ ] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol
-- [ ] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol without allocator
-- [ ] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol double reset
-- [ ] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol reset after invalid
-- [ ] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol no key
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata and payload
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata with payload
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: payload size limits
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: unknown prefix does not hide dotted identifier
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: single parameter i
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: repeated parameter i
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: multiple types
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: f 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: f 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: g 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: g 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 5
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 6
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: n 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: n 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 5
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 5
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 6
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 7
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 8
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 9
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: s 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: t 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: t 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 1
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 2
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 3
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 4
-- [ ] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 5
-- [ ] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata only, no payload
-- [ ] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata and empty payload
-- [ ] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata and non-empty payload
-- [ ] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: empty metadata with payload
-- [ ] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: BEL terminator recorded
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: numeric fields reject digit separators
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: empty parameters
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: single parameter
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: multiple parameters
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: scale is zero
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: invalid parameters
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: UTF-8
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: unsafe UTF-8
-- [ ] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: overlong UTF-8
-- [ ] terminal/osc/parsers/mouse_shape.zig: OSC 22: pointer cursor
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9: numeric fields reject digit separators
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9: show desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9: show single character desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: ConEmu sleep
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: ConEmu sleep with no value default to 100ms
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep cannot exceed 10000ms
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep invalid input
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep -> desktop notification 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep -> desktop notification 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box invalid input
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box empty message
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box spaces only message
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: message box -> desktop notification 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;2: message box -> desktop notification 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title reset
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title spaces only
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;3: change tab title -> desktop notification 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;3: message box -> desktop notification 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set overflow
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set single digit
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set double digit
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set extra semicolon ignored
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove with no progress
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove with double semicolon
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove ignores progress
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove extra semicolon
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress error
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress error with progress
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: progress pause
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress pause with progress
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 3
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 4
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;5: ConEmu wait input
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;5: ConEmu wait ignores trailing characters
-- [ ] terminal/osc/parsers/osc9.zig: OSC 9;6: ConEmu guimacro 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;6: ConEmu guimacro 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;6: ConEmu guimacro 3 incomplete -> desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process incomplete -> desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable incomplete -> desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;9: ConEmu set current working directory
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;9: ConEmu set current working directory incomplete -> desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 2
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 3
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 4
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 5
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 6
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 7
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 8
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;11: ConEmu comment
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;11: ConEmu comment incomplete -> desktop notification
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;12: ConEmu mark prompt start 1
-- [ ] terminal/osc/parsers/osc9.zig: OSC: 9;12: ConEmu mark prompt start 2
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: query
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: query reply lists every state and kind
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: minimal report
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: all keys
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: base64 padding is optional
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: whitespace around keys and values
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: last value wins
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: malformed pairs and unknown keys are skipped
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: kind and progress only apply to some states
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: out of range progress is absent
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: invalid app is ignored
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: ids
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: limits apply to values with disallowed bytes
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: text must decode to safe UTF-8
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: empty text is absent
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: discarded reports
-- [ ] terminal/osc/parsers/program_status.zig: OSC 7501: no allocator
-- [ ] terminal/osc/parsers/report_pwd.zig: OSC 7: report pwd
-- [ ] terminal/osc/parsers/report_pwd.zig: OSC 7: report pwd empty
-- [ ] terminal/osc/parsers/rxvt_extension.zig: OSC: OSC 777 show desktop notification with title
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with options
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 3
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 4
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 5
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 6
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 7
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 8
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 9
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 1
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 2
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 3
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 4
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 5
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 6
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 7
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 8
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with aid
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with '=' in aid
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with cl=line
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with cl=m
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with invalid cl
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with trailing ;
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with bare key
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with multiple options
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt default redraw
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with redraw=0
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with redraw=1
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with invalid redraw
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=i
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=r
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=c
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=s
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with invalid k
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with aid
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with cl=line
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with multiple options
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input with options
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol with options
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command extra contents
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command with exit code 0
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command with exit code and aid
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read aid
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read cl
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read prompt_kind
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read err
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read redraw
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read special_key
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read click_events
-- [ ] terminal/osc/parsers/semantic_prompt.zig: Option.read exit_code
-- [ ] terminal/osc/parsers/semantic_prompt.zig: OSC 133: exit codes reject digit separators
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: prefix state names are the bytes consumed
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: disabled by default
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: reported
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: supported commands are unchanged
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: aborted sequences are dropped
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: truncated at the limit
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: limit smaller than the identifier
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: fixed tier does not allocate
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: allocating tier
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: large limit without allocator uses fixed buffer
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure falls back to fixed buffer
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure while growing truncates
-- [ ] terminal/osc/parsers/unknown.zig: OSC unknown: nextSlice matches per-byte parsing
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic start command
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: basic end command
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start with metadata fields
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start with all common fields
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: end with exit metadata
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: end with failure exit
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: numeric fields reject non-digits
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: unknown fields are ignored
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: missing field returns null
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: invalid prefix
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: empty data
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: max length context ID
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: over-length context ID
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: context type enum coverage
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: exit status enum coverage
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: spec example - container start
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: spec example - context end
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: cwd and cmdline fields
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: start command with no fields
+- [later: stage 2] terminal/osc/parsers/hierarchical_context.zig: OSC 3008: string unescaping
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with id set
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty id
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with incomplete key
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty key
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty key and id
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink with empty uri
+- [x] terminal/osc/parsers/hyperlink.zig: OSC 8: hyperlink end
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with no value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid unimplemented key with non-empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with no value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test valid key with lower case and with non-empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with no value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test invalid key with non-empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with no value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with only prefix colon
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with question mark
+- [skip: Ghostty skips this test (SkipZigTest)] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is invalid base64
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is valid base64 but not prefixed with a colon
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test Copy with non-empty value that is valid base64
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with no value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with empty value
+- [x] terminal/osc/parsers/iterm2.zig: OSC: 1337: test CurrentDir with non-empty value
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty metadata and missing payload
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty metadata and empty payload
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: non-empty metadata and payload
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: empty id
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid id
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid id
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid status
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid status
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: invalid location
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: valid location
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: password 1
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: password 2
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 1
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 2
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 3
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 4
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 5
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 6
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 7
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 8
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 9
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 10
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 11
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 12
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 13
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 14
+- [later: stage 3] terminal/osc/parsers/kitty_clipboard_protocol.zig: OSC: 5522: example 15
+- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol
+- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol without allocator
+- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol double reset
+- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol reset after invalid
+- [later: stage 2] terminal/osc/parsers/kitty_color.zig: OSC 21: kitty color protocol no key
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata and payload
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: empty metadata with payload
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: payload size limits
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: unknown prefix does not hide dotted identifier
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: single parameter i
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: repeated parameter i
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: multiple types
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: a 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: c 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: d 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: e 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: f 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: f 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: g 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: g 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 5
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: i 6
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: n 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: n 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: o 5
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 5
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 6
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 7
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 8
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: p 9
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: s 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: t 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: t 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: u 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 1
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 2
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 3
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 4
+- [later: stage 3] terminal/osc/parsers/kitty_desktop_notification.zig: OSC 99: w 5
+- [later: stage 3] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata only, no payload
+- [later: stage 3] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata and empty payload
+- [later: stage 3] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: metadata and non-empty payload
+- [later: stage 3] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: empty metadata with payload
+- [later: stage 3] terminal/osc/parsers/kitty_dnd_protocol.zig: OSC 72: BEL terminator recorded
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: numeric fields reject digit separators
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: empty parameters
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: single parameter
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: multiple parameters
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: scale is zero
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: invalid parameters
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: UTF-8
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: unsafe UTF-8
+- [later: stage 3] terminal/osc/parsers/kitty_text_sizing.zig: OSC 66: overlong UTF-8
+- [x] terminal/osc/parsers/mouse_shape.zig: OSC 22: pointer cursor
+- [x] terminal/osc/parsers/osc9.zig: OSC 9: numeric fields reject digit separators
+- [x] terminal/osc/parsers/osc9.zig: OSC 9: show desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC 9: show single character desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: ConEmu sleep
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: ConEmu sleep with no value default to 100ms
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep cannot exceed 10000ms
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep invalid input
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep -> desktop notification 1
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;1: conemu sleep -> desktop notification 2
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box invalid input
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box empty message
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: ConEmu message box spaces only message
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: message box -> desktop notification 1
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;2: message box -> desktop notification 2
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title reset
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;3: ConEmu change tab title spaces only
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;3: change tab title -> desktop notification 1
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;3: message box -> desktop notification 2
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set overflow
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set single digit
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set double digit
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress set extra semicolon ignored
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove with no progress
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove with double semicolon
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove ignores progress
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress remove extra semicolon
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress error
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress error with progress
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: progress pause
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: ConEmu progress pause with progress
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 1
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 2
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 3
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;4: progress -> desktop notification 4
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;5: ConEmu wait input
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;5: ConEmu wait ignores trailing characters
+- [x] terminal/osc/parsers/osc9.zig: OSC 9;6: ConEmu guimacro 1
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;6: ConEmu guimacro 2
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;6: ConEmu guimacro 3 incomplete -> desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process 1
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process 2
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;7: ConEmu run process incomplete -> desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable 1
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable 2
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;8: ConEmu output environment variable incomplete -> desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;9: ConEmu set current working directory
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;9: ConEmu set current working directory incomplete -> desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 1
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 2
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 3
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 4
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 5
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 6
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 7
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;10: ConEmu xterm keyboard and output emulation 8
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;11: ConEmu comment
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;11: ConEmu comment incomplete -> desktop notification
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;12: ConEmu mark prompt start 1
+- [x] terminal/osc/parsers/osc9.zig: OSC: 9;12: ConEmu mark prompt start 2
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: query
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: query reply lists every state and kind
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: minimal report
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: all keys
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: base64 padding is optional
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: whitespace around keys and values
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: last value wins
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: malformed pairs and unknown keys are skipped
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: kind and progress only apply to some states
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: out of range progress is absent
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: invalid app is ignored
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: ids
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: limits apply to values with disallowed bytes
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: text must decode to safe UTF-8
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: empty text is absent
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: discarded reports
+- [later: stage 2] terminal/osc/parsers/program_status.zig: OSC 7501: no allocator
+- [x] terminal/osc/parsers/report_pwd.zig: OSC 7: report pwd
+- [x] terminal/osc/parsers/report_pwd.zig: OSC 7: report pwd empty
+- [x] terminal/osc/parsers/rxvt_extension.zig: OSC: OSC 777 show desktop notification with title
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with options
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 3
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 4
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 5
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 6
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 7
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 8
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline 9
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 1
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 2
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 3
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 4
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 5
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 6
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 7
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_input_start_output with cmdline_url 8
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with aid
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with '=' in aid
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with cl=line
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with cl=m
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with invalid cl
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with trailing ;
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with bare key
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with multiple options
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt default redraw
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with redraw=0
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with redraw=1
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: fresh_line_new_prompt with invalid redraw
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=i
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=r
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=c
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with k=s
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start with invalid k
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: prompt_start extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with aid
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with cl=line
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command with multiple options
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: new_command extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input with options
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_prompt_start_input_terminate_eol with options
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command extra contents
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command with exit code 0
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: end_command with exit code and aid
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read aid
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read cl
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read prompt_kind
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read err
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read redraw
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read special_key
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read click_events
+- [x] terminal/osc/parsers/semantic_prompt.zig: Option.read exit_code
+- [x] terminal/osc/parsers/semantic_prompt.zig: OSC 133: exit codes reject digit separators
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: prefix state names are the bytes consumed
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: disabled by default
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: reported
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: supported commands are unchanged
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: aborted sequences are dropped
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: truncated at the limit
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: limit smaller than the identifier
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: fixed tier does not allocate
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: allocating tier
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: large limit without allocator uses fixed buffer
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure falls back to fixed buffer
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure while growing truncates
+- [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: nextSlice matches per-byte parsing
 - [ ] input/key_encode.zig: modifier sequence values
 - [ ] input/key_encode.zig: modifier sequence values #2
 - [ ] input/key_encode.zig: KittySequence: backspace

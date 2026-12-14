@@ -1294,13 +1294,22 @@ fn full_reset_resets_everything() {
     assert_eq!(plain(&t), "");
 }
 
-// Ghostty: Terminal.zig "Terminal: fullReset with a non-empty pen" (the
-// style). Dropped: the semantic content of the cursor (OSC 133, Task 11).
+// Ghostty: Terminal.zig "Terminal: fullReset with a non-empty pen".
 #[test]
 fn full_reset_with_a_non_empty_pen() {
     let mut t = term(80, 80);
     t.feed(b"\x1b[38;2;255;0;127m\x1b[48;2;255;0;127m");
+    // Ghostty sets the cursor's semantic content to input directly.
+    t.feed(b"\x1b]133;B\x07");
+    assert_eq!(
+        t.cursor_semantic_content(),
+        kimbo_vt::storage::cell::SemanticContent::Input
+    );
     t.feed(b"\x1bc");
+    assert_eq!(
+        t.cursor_semantic_content(),
+        kimbo_vt::storage::cell::SemanticContent::Output
+    );
     t.feed(b"x");
     assert_eq!(
         t.dump().active[0].cells[0].style,

@@ -1717,6 +1717,11 @@ pub(super) fn assert_same_state(a: &Terminal, b: &Terminal) {
             assert_eq!(ca.wide(), cb.wide(), "wide at {x},{y}");
             assert_eq!(ca.protected(), cb.protected(), "protected at {x},{y}");
             assert_eq!(cps(a, x, y), cps(b, x, y), "codepoints at {x},{y}");
+            assert_eq!(
+                active(a, y).hyperlink(x),
+                active(b, y).hyperlink(x),
+                "hyperlink at {x},{y}"
+            );
         }
     }
 }
@@ -1928,9 +1933,7 @@ fn print_slice_differential(seed: u64, alphabet: &[u32], ops: usize, cols: u16, 
         t2.feed(bytes);
     };
     for op in 0..ops {
-        // Ghostty's operations 18 and 19 (OSC 8 hyperlinks) are left out
-        // until hyperlinks exist (Task 11).
-        match rng.range(0, 19) {
+        match rng.range(0, 21) {
             0..=9 => {
                 let n = rng.range(1, 64);
                 let cps: Vec<char> = (0..n)
@@ -1995,6 +1998,23 @@ fn print_slice_differential(seed: u64, alphabet: &[u32], ops: usize, cols: u16, 
             }
             17 => both(&mut t1, &mut t2, b"\x1b[s"),
             18 => {
+                // A few links, some with explicit ids, so that slices
+                // overwrite cells linked to the same or another link.
+                let uris = [
+                    "http://example.com",
+                    "http://example.com/a",
+                    "http://example.org/a/much/longer/path?with=a&query",
+                ];
+                let uri = uris[rng.range(0, uris.len() - 1)];
+                let id = if rng.range(0, 1) == 1 { "id=x" } else { "" };
+                both(
+                    &mut t1,
+                    &mut t2,
+                    format!("\x1b]8;{id};{uri}\x07").as_bytes(),
+                );
+            }
+            19 => both(&mut t1, &mut t2, b"\x1b]8;;\x07"),
+            20 => {
                 let set = ["B", "0", "A"][rng.range(0, 2)];
                 both(&mut t1, &mut t2, format!("\x1b({set}").as_bytes());
             }
@@ -2140,4 +2160,69 @@ fn region_scroll_keeps_the_moved_rows_wrap_continuation() {
     assert_eq!(wide(&t, 0, 1), Wide::Wide);
     t.feed(b"\x1b[2;1H\x1b[41m\x1b[X");
     assert_eq!(wide(&t, 4, 0), Wide::SpacerHead);
+}
+
+/// Ghostty's `testPrintSliceLinked`: after the same `setup` bytes, print
+/// `cps` one at a time into one terminal and as one batch into another;
+/// cursors, cells and links must match.
+fn print_slice_linked(cols: u16, rows: u16, setup: &[u8], cps: &[u32]) {
+    let chars: Vec<char> = cps.iter().map(|&c| char::from_u32(c).unwrap()).collect();
+    let mut t1 = term(cols, rows);
+    let mut t2 = term(cols, rows);
+    t1.feed(setup);
+    t2.feed(setup);
+    for &c in &chars {
+        t1.core.print_slow(c);
+    }
+    t2.core.print_chars(&chars);
+    assert_same_state(&t1, &t2);
+    t1.assert_consistent();
+    t2.assert_consistent();
+}
+
+const LINKED_NARROW: [u32; 15] = [
+    'h' as u32, 'e' as u32, 'l' as u32, 'l' as u32, 'o' as u32, ' ' as u32, 'w' as u32, 'o' as u32,
+    'r' as u32, 'l' as u32, 'd' as u32, '!' as u32, 'a' as u32, 'b' as u32, 'c' as u32,
+];
+const LINKED_WIDE: [u32; 8] = [
+    0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x6F22, 0x5B57, 0x3042, 0x30A2,
+];
+const LINKED_MIXED: [u32; 12] = [
+    0x4E00, ' ' as u32, 0x4E8C, '1' as u32, '2' as u32, 0x4E09, ' ' as u32, 0x56DB, 'a' as u32,
+    0x6F22, 0x5B57, ' ' as u32,
+];
+
+// Ghostty: Terminal.zig "Terminal: printSlice with hyperlink matches print".
+#[test]
+fn print_slice_with_hyperlink_matches_print() {
+    let link: &[u8] = b"\x1b]8;;http://example.com\x07";
+    let styled_link: &[u8] = b"\x1b[1m\x1b]8;id=id;http://example.com\x07";
+    for setup in [link, styled_link] {
+        for cps in [&LINKED_NARROW[..], &LINKED_WIDE, &LINKED_MIXED] {
+            print_slice_linked(7, 3, setup, cps);
+            print_slice_linked(80, 3, setup, cps);
+        }
+    }
+}
+
+// Ghostty: Terminal.zig "Terminal: printSlice over linked cells matches print".
+#[test]
+fn print_slice_over_linked_cells_matches_print() {
+    // Twelve linked 'o's and a wide character, then the cursor to column 3.
+    let linked = format!(
+        "\x1b]8;;http://example.com\x07{}\u{4e00}\x1b[1;3H",
+        "o".repeat(12)
+    );
+    let other = format!("{linked}\x1b]8;;http://example.org\x07");
+    let none = format!("{linked}\x1b]8;;\x07");
+    let narrow: Vec<u32> = "abcdefghijklmnopq".chars().map(u32::from).collect();
+    let mixed = [
+        'a' as u32, 0x4E8C, 'b' as u32, 0x4E09, 0x56DB, ' ' as u32, 'c' as u32, 0x6F22, 'd' as u32,
+        'e' as u32, 'f' as u32, 'g' as u32,
+    ];
+    for setup in [&linked, &other, &none] {
+        for cps in [&narrow[..], &mixed] {
+            print_slice_linked(15, 3, setup.as_bytes(), cps);
+        }
+    }
 }

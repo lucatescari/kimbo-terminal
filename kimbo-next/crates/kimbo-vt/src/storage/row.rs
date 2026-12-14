@@ -13,14 +13,32 @@ use super::page::{Hyperlink, InternCounts, Page};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RowId(pub u64);
 
-/// Semantic prompt marking of a row (OSC 133).
+/// Semantic prompt marking of a row (OSC 133), Ghostty's
+/// `Row.semantic_prompt`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PromptKind {
+    /// No prompt starts or continues on this row.
     #[default]
     None,
+    /// A prompt starts on this row (`k=i` or `k=r`).
     Prompt,
-    Input,
-    Output,
+    /// The row continues a prompt: a secondary prompt (`k=c`, `k=s`), a
+    /// prompt that wrapped, or a new line typed while at a prompt.
+    PromptContinuation,
+}
+
+impl PromptKind {
+    /// Ghostty's `SemanticPrompt.combine`: a prompt start beats a
+    /// continuation, which beats no mark. Used when cells of one row are
+    /// copied into part of another.
+    pub(crate) fn combine(self, other: PromptKind) -> PromptKind {
+        use PromptKind::*;
+        match (self, other) {
+            (Prompt, _) | (_, Prompt) => Prompt,
+            (PromptContinuation, _) | (_, PromptContinuation) => PromptContinuation,
+            _ => None,
+        }
+    }
 }
 
 /// Per-row metadata, 16 bytes.
@@ -190,6 +208,18 @@ impl RowMut<'_> {
         self.page.set_grapheme(self.row, x, cluster, wide, style);
     }
 
+    /// Sets the hyperlink and the semantic content of the `n` cells from
+    /// column `x` (see `Page::decorate`).
+    pub(crate) fn decorate(
+        &mut self,
+        x: u16,
+        n: u16,
+        semantic: super::cell::SemanticContent,
+        link: Option<&Hyperlink>,
+    ) {
+        self.page.decorate(self.row, x, n, semantic, link);
+    }
+
     /// Sets or clears the hyperlink of one cell.
     pub fn set_hyperlink(&mut self, x: u16, link: Option<&Hyperlink>) {
         self.page.set_hyperlink(self.row, x, link);
@@ -218,10 +248,10 @@ impl RowMut<'_> {
         self.page.meta_mut(self.row).wrap_continuation = on;
     }
 
+    /// Sets the row's prompt mark. Does not mark the row dirty: the mark
+    /// changes nothing drawn (Ghostty writes it directly).
     pub fn set_prompt(&mut self, prompt: PromptKind) {
-        let meta = self.page.meta_mut(self.row);
-        meta.prompt = prompt;
-        meta.dirty = true;
+        self.page.meta_mut(self.row).prompt = prompt;
     }
 
     pub fn mark_dirty(&mut self) {

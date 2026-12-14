@@ -185,7 +185,8 @@ fn bell_raises_an_event() {
     assert_eq!(t.drain_events().count(), 0, "drained");
     // BEL inside an OSC terminates it; it is no bell.
     t.feed(b"\x1b]0;x\x07");
-    assert_eq!(t.drain_events().count(), 0);
+    let events: Vec<Event> = t.drain_events().collect();
+    assert_eq!(events, [Event::Title("x".into())]);
     assert!(t.take_pty_output().is_empty(), "nothing to reply yet");
 }
 

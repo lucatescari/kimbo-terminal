@@ -202,7 +202,7 @@ pub(crate) fn map_bytes<K, V>(buckets: usize) -> usize {
 mod tests {
     use super::*;
     use crate::storage::cell::{Color, Style, StyleFlags};
-    use crate::storage::page::Hyperlink;
+    use crate::storage::page::{Hyperlink, HyperlinkId};
 
     fn red() -> Style {
         Style {
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn insert_reclaims_dead_ids_once_ids_run_out() {
         let link = |p: &str, x: usize| Hyperlink {
-            id: Some(format!("{p}{x}")),
+            id: HyperlinkId::Explicit(format!("{p}{x}")),
             uri: format!("https://example.com/{p}/{x}"),
         };
         let mut t = Intern::new();

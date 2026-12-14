@@ -61,6 +61,16 @@ pub struct Pin {
     pub x: u16,
 }
 
+/// Rows a column reflow turns into blank rows (see
+/// [`PageList::resize_with_blank`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blank {
+    /// Index into the pins of the pin on the first row.
+    pub pin: usize,
+    /// Every row from there to the bottom, not only the first.
+    pub to_bottom: bool,
+}
+
 /// Id of a reflowed row that no old row starts; replaced by a fresh id
 /// before the reflow returns.
 const UNASSIGNED: RowId = RowId(u64::MAX);
@@ -78,6 +88,25 @@ impl PageList {
     ///
     /// Panics with more than 64 pins.
     pub fn resize(&mut self, cols: u16, rows: u16, reflow: bool, pins: &mut [Option<Pin>]) {
+        self.resize_with_blank(cols, rows, reflow, pins, None);
+    }
+
+    /// [`Self::resize`], with rows a column reflow turns into blank rows
+    /// (Ghostty's `Resize.blank`): from the row of `pins[blank.pin]`, that
+    /// row alone or every row to the bottom. Each becomes exactly one blank
+    /// row that ends its line, keeping its prompt mark and its pins (their
+    /// columns clamped), so a prompt the shell redraws after the resize
+    /// keeps the row count it had. Blank rows with neither are dropped like
+    /// any blank row. The cells are not cleared when the resize does not
+    /// reflow; the caller clears them after.
+    pub fn resize_with_blank(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        reflow: bool,
+        pins: &mut [Option<Pin>],
+        blank: Option<Blank>,
+    ) {
         assert!(pins.len() <= 64, "at most 64 pins");
         let (cols, rows) = (cols.max(1), rows.max(1));
         // Nothing is evicted until the end, so pins only move with their
@@ -94,7 +123,7 @@ impl PageList {
             self.resize_without_reflow(cols, rows, cursor_y, pins);
         } else if cols > self.cols {
             // Unwrap first, then change the row count.
-            self.reflow_cols(cols, cursor_y, pins);
+            self.reflow_cols(cols, cursor_y, pins, blank);
             self.resize_without_reflow(cols, rows, cursor_y, pins);
         } else {
             // Change the row count first, so the narrower lines have the
@@ -111,7 +140,7 @@ impl PageList {
                     y
                 }
             });
-            self.reflow_cols(cols, cursor_y, pins);
+            self.reflow_cols(cols, cursor_y, pins, blank);
         }
 
         self.hold_eviction = false;
@@ -253,7 +282,13 @@ impl PageList {
 
     /// Ghostty's `resizeCols`: rewrap every row at width `cols`. `cursor_y`
     /// is the cursor's active row as the row resize before this left it.
-    fn reflow_cols(&mut self, cols: u16, cursor_y: Option<u16>, pins: &mut [Option<Pin>]) {
+    fn reflow_cols(
+        &mut self,
+        cols: u16,
+        cursor_y: Option<u16>,
+        pins: &mut [Option<Pin>],
+        blank: Option<Blank>,
+    ) {
         let rows = usize::from(self.rows);
 
         // How many rows the cursor had below it, and how many rows of the
@@ -285,9 +320,21 @@ impl PageList {
         };
         let mut front = self.front;
         let mut y = 0;
+        // The first blanked row, checked before its pins move.
+        let mut blank_start = blank.and_then(|b| pins.get(b.pin).copied().flatten().map(|p| p.y));
+        let mut blanking = false;
         for page in std::mem::take(&mut self.pages) {
             for r in front..page.row_count() {
-                cursor.reflow_row(&page, r, y, pins);
+                if blank_start == Some(y) {
+                    blanking = true;
+                    blank_start = None;
+                }
+                if blanking {
+                    cursor.reflow_blank_row(&page, r, y, pins);
+                    blanking = blank.is_some_and(|b| b.to_bottom);
+                } else {
+                    cursor.reflow_row(&page, r, y, pins);
+                }
                 y += 1;
             }
             front = 0;
@@ -503,11 +550,11 @@ impl ReflowCursor {
                 self.new_row(if x == 0 { meta.id } else { UNASSIGNED });
                 let (page, dr) = self.dst.last_row();
                 let row = page.meta_mut(dr);
-                // Kimbo has no prompt-continuation mark (Ghostty's
-                // `prompt_continuation`); a row that continues a prompt
-                // line carries no mark.
+                // This row continues the old one, so it cannot be a prompt
+                // start: splitting a prompt row gives the marks printing it
+                // at the new width would.
                 row.prompt = match meta.prompt {
-                    PromptKind::Prompt => PromptKind::None,
+                    PromptKind::Prompt => PromptKind::PromptContinuation,
                     other => other,
                 };
                 row.wrap_continuation = true;
@@ -541,6 +588,55 @@ impl ReflowCursor {
         if !meta.soft_wrapped {
             self.new_rows += 1;
         }
+    }
+
+    /// Ghostty's `reflowBlankRow`: row `r` of `src` (old row `y`) becomes
+    /// one blank row that ends its line, keeping only its prompt mark and
+    /// its pins (see [`PageList::resize_with_blank`]).
+    fn reflow_blank_row(&mut self, src: &Page, r: usize, y: usize, pins: &mut [Option<Pin>]) {
+        let meta = *src.meta(r);
+        // A line this row continued now ends at the row before.
+        if self.new_rows == 0 && (self.x > 0 || self.pending_wrap) {
+            self.new_rows = 1;
+        }
+        let has_pins = y == 0
+            || pins
+                .iter()
+                .enumerate()
+                .any(|(i, p)| p.is_some_and(|p| p.y == y) && self.moved & (1 << i) == 0);
+        if meta.prompt == PromptKind::None && !has_pins {
+            if self.new_rows > 0 {
+                self.starts.push_back(meta.id);
+            }
+            self.new_rows += 1;
+            return;
+        }
+        if self.new_rows > 0 {
+            self.starts.push_back(meta.id);
+        }
+        while self.new_rows > 0 {
+            let id = self.starts.pop_front().unwrap_or(UNASSIGNED);
+            self.new_row(id);
+            self.new_rows -= 1;
+        }
+        let cols = self.dst.cols;
+        let dst_y = self.dst.total - 1;
+        {
+            let (page, dr) = self.dst.last_row();
+            page.meta_mut(dr).prompt = meta.prompt;
+        }
+        for (i, pin) in pins.iter_mut().enumerate() {
+            let Some(p) = pin else { continue };
+            let bit = 1u64 << i;
+            if self.moved & bit == 0 && p.y == y {
+                *p = Pin {
+                    y: dst_y,
+                    x: p.x.min(cols - 1),
+                };
+                self.moved |= bit;
+            }
+        }
+        self.new_rows += 1;
     }
 
     /// Moves the pins on old cell `(x, y)` to the cursor.
@@ -651,7 +747,7 @@ fn bulk_run_length(cells: &[Cell]) -> usize {
 mod tests {
     use super::*;
     use crate::storage::cell::Color;
-    use crate::storage::page::Hyperlink;
+    use crate::storage::page::{Hyperlink, HyperlinkId};
 
     /// Fills the list with styled text, graphemes, hyperlinks, wide
     /// characters and soft wraps chosen by `next`.
@@ -669,11 +765,11 @@ mod tests {
             .collect();
         let links = [
             Hyperlink {
-                id: None,
+                id: HyperlinkId::Implicit(0),
                 uri: "https://a".into(),
             },
             Hyperlink {
-                id: Some("b".into()),
+                id: HyperlinkId::Explicit("b".into()),
                 uri: "https://b".into(),
             },
         ];

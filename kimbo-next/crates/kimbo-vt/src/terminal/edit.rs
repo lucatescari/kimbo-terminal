@@ -173,6 +173,13 @@ impl Core {
                 }
             }
             2 => {
+                // At a shell prompt (Ctrl+L), the screen goes into history
+                // first, so clearing keeps it (Ghostty's "clearing at a
+                // prompt"), and the cursor moves up with its row as in
+                // ED 22.
+                if self.erase_at_prompt() {
+                    self.scroll_clear();
+                }
                 for y in 0..self.rows() {
                     self.clear_row(y, protected);
                 }
@@ -180,22 +187,27 @@ impl Core {
             }
             3 => self.screen.pages.erase_history(),
             22 => {
-                let scrolled = self.screen.pages.scroll_clear();
-                // The cursor stays on the row it was on, which moved up
-                // with the content. A cursor whose row went into scrollback
-                // lands on the top left of the screen, as in Ghostty.
-                match self.screen.cursor.y.checked_sub(scrolled) {
-                    Some(y) => self.screen.cursor.y = y,
-                    None => {
-                        self.screen.cursor.x = 0;
-                        self.screen.cursor.y = 0;
-                    }
-                }
+                self.scroll_clear();
                 self.screen.cursor.pending_wrap = false;
-                self.full_damage = true;
             }
             _ => {}
         }
+    }
+
+    /// Ghostty's `Screen.scrollClear`: the screen's rows down to the last
+    /// one with text go into history. The cursor stays on the row it was
+    /// on, which moved up with the content; a cursor whose row went into
+    /// history lands on the top left of the screen.
+    fn scroll_clear(&mut self) {
+        let scrolled = self.screen.pages.scroll_clear();
+        match self.screen.cursor.y.checked_sub(scrolled) {
+            Some(y) => self.screen.cursor.y = y,
+            None => {
+                self.screen.cursor.x = 0;
+                self.screen.cursor.y = 0;
+            }
+        }
+        self.full_damage = true;
     }
 
     /// Blank a whole active row. A protected clear spares protected cells

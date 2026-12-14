@@ -8,10 +8,13 @@
 //! Ghostty's tests build terminals with its library defaults, where mode
 //! 2027 (grapheme clustering) is off; so do these
 //! ([`GraphemeWidthMethod::Legacy`]). Kimbo's own default turns it on, as
-//! the Ghostty app does.
+//! the Ghostty app does. Ghostty's `Terminal.init` also starts with
+//! `shell_redraws_prompt = .true` (libghostty-vt's C API and Kimbo's
+//! default turn it off), so these turn it on.
 
 #![allow(dead_code)]
 
+use kimbo_vt::osc::Redraw;
 use kimbo_vt::storage::cell::Color;
 use kimbo_vt::{Config, Damage, GraphemeWidthMethod, Terminal};
 
@@ -23,6 +26,7 @@ pub fn term(cols: u16, rows: u16) -> Terminal {
         rows,
         Config {
             grapheme_width_method: GraphemeWidthMethod::Legacy,
+            shell_redraws_prompt: Redraw::True,
             ..Config::default()
         },
     )
@@ -38,6 +42,7 @@ pub fn term_no_scrollback(cols: u16, rows: u16) -> Terminal {
         Config {
             scrollback_lines: 0,
             grapheme_width_method: GraphemeWidthMethod::Legacy,
+            shell_redraws_prompt: Redraw::True,
             ..Config::default()
         },
     )

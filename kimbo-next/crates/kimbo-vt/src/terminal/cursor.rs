@@ -5,7 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::cell::Style;
+use crate::storage::cell::{SemanticContent, Style};
+use crate::storage::page::Hyperlink;
 use crate::terminal::charsets::CharsetState;
 use crate::terminal::modes::Mode;
 use crate::terminal::Core;
@@ -62,6 +63,16 @@ pub(crate) struct Cursor {
     pub shape: CursorStyle,
     /// Printed cells are protected from selective erase (DECSCA, SPA).
     pub protected: bool,
+    /// The OSC 8 link printed cells get, if one is open.
+    pub hyperlink: Option<Hyperlink>,
+    /// The id the next OSC 8 without an `id=` gets (Ghostty's
+    /// `hyperlink_implicit_id`); it wraps.
+    pub hyperlink_implicit_id: u32,
+    /// What printed cells are marked as (OSC 133).
+    pub semantic_content: SemanticContent,
+    /// The semantic content goes back to output at the next line feed
+    /// (OSC 133 `I`).
+    pub semantic_clear_eol: bool,
 }
 
 /// Which kind of protection was set most recently (see `Core`).
@@ -90,6 +101,13 @@ pub(crate) struct SavedCursor {
 impl Cursor {
     pub fn new() -> Self {
         Cursor::default()
+    }
+
+    /// Whether printed cells get a hyperlink or a semantic content besides
+    /// the pen (the print path's rare case).
+    #[inline(always)]
+    pub fn decorates(&self) -> bool {
+        self.hyperlink.is_some() || self.semantic_content != SemanticContent::Output
     }
 
     /// The style erased and scrolled-in cells get: the pen's background

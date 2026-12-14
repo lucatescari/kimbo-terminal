@@ -13,7 +13,7 @@
 //! ([`ROWS_PER_PAGE`] rows), where Ghostty's depend on the page capacity.
 
 use kimbo_vt::storage::cell::{Cell, CellContent, Color, Style, StyleFlags, Wide};
-use kimbo_vt::storage::page::{Hyperlink, ROWS_PER_PAGE};
+use kimbo_vt::storage::page::{Hyperlink, HyperlinkId, ROWS_PER_PAGE};
 use kimbo_vt::storage::page_list::PageList;
 use kimbo_vt::storage::reflow::Pin;
 use kimbo_vt::storage::row::{PromptKind, RowId};
@@ -689,11 +689,11 @@ fn reflow_joins_hyperlinks_across_a_page_boundary() {
     let mut l = list(2, 10);
     let last = fill_to_second_page(&mut l, 1);
     let a = Hyperlink {
-        id: None,
+        id: HyperlinkId::Implicit(0),
         uri: "a".repeat(500),
     };
     let b = Hyperlink {
-        id: Some("i".repeat(31)),
+        id: HyperlinkId::Explicit("i".repeat(31)),
         uri: "b".repeat(33),
     };
     put(&mut l, last, 1, "A");
@@ -1361,6 +1361,79 @@ fn trimmed_rows_have_default_state() {
     assert_eq!(row.cell(0), Cell::EMPTY);
 }
 
+// Ghostty: PageList.zig "PageList resize reflow less cols no reflow preserves semantic prompt".
+#[test]
+fn reflow_less_cols_preserves_semantic_prompt() {
+    let mut l = PageList::new(4, 4, 0);
+    l.row_mut(1).set_prompt(PromptKind::Prompt);
+    // Ghostty writes codepoints 0 to 3; codepoint 0 is an empty cell.
+    put(&mut l, 1, 1, "abc");
+    l.resize(2, 4, true, &mut pins(None, &[]));
+    assert_eq!(l.cols(), 2);
+    assert_eq!(l.total_rows(), 4);
+    let y = active(&l, 1);
+    assert!(l.row(y).soft_wrapped());
+    assert_eq!(l.row(y).meta().prompt, PromptKind::Prompt);
+    // The rest of the split row continues the prompt. It isn't a second
+    // prompt start.
+    assert_eq!(
+        l.row(active(&l, 2)).meta().prompt,
+        PromptKind::PromptContinuation
+    );
+}
+
+// Ghostty: PageList.zig "PageList resize reflow semantic prompt marks".
+#[test]
+fn reflow_semantic_prompt_marks() {
+    // Each case writes rows `(text, mark, soft-wrapped)` at `cols`,
+    // reflows to `new_cols`, and checks the marks from the top. A
+    // reflowed prompt has the marks printing it at the new width would
+    // give: only its first row is a prompt, the others continuations.
+    use PromptKind::{None as N, Prompt as P, PromptContinuation as C};
+    type Case = (
+        u16,
+        u16,
+        &'static [(&'static str, PromptKind, bool)],
+        &'static [PromptKind],
+    );
+    let cases: [Case; 6] = [
+        // Splitting a prompt row.
+        (4, 2, &[("abcd", P, false)], &[P, C]),
+        // Splitting a wrapped prompt, where the continuation starts a row.
+        (4, 2, &[("abcd", P, true), ("ef", C, false)], &[P, C, C]),
+        // Joining a prompt with its continuation into one row.
+        (2, 4, &[("ab", P, true), ("cd", C, false)], &[P, N]),
+        // Joining part of a continuation.
+        (3, 4, &[("abc", P, true), ("def", C, false)], &[P, C]),
+        // Joining two prompts in a row, each into its own row.
+        (
+            2,
+            4,
+            &[
+                ("ab", P, true),
+                ("cd", C, false),
+                ("ef", P, true),
+                ("gh", C, false),
+            ],
+            &[P, P, N],
+        ),
+        // Splitting output doesn't add marks.
+        (4, 2, &[("abcd", N, false), ("ef", P, false)], &[N, N, P]),
+    ];
+    for (i, (cols, new_cols, rows, marks)) in cases.into_iter().enumerate() {
+        let mut l = PageList::new(cols, 4, 0);
+        for (y, &(text, mark, soft)) in rows.iter().enumerate() {
+            l.row_mut(y).set_prompt(mark);
+            wrap(&mut l, y, soft, y > 0 && rows[y - 1].2);
+            put(&mut l, y, 0, text);
+        }
+        l.resize(new_cols, 4, true, &mut pins(None, &[]));
+        for (y, &mark) in marks.iter().enumerate() {
+            assert_eq!(l.row(y).meta().prompt, mark, "case {i} row {y}");
+        }
+    }
+}
+
 // kimbo-vt: OSC 133 prompt marks stay with the first row of their logical
 // line through reflows that split and join it, and its rows keep their
 // identity (Task 14's prompt navigation finds the prompt row by id).
@@ -1393,10 +1466,17 @@ fn reflow_keeps_prompt_rows_attached() {
         assert_eq!(line, "$ make all", "{cols} cols");
         // The prompt row starts its line.
         assert!(!l.row(y).wrap_continuation() && !l.row(y - 1).soft_wrapped());
-        for r in y + 1..l.total_rows() {
-            if l.row(r).wrap_continuation() {
-                assert_eq!(l.row(r).meta().prompt, PromptKind::None, "{cols} cols");
-            }
+        // As in Ghostty, the rows the prompt line wraps onto are prompt
+        // continuations; the output line below keeps no mark.
+        for &r in &rows[1..] {
+            assert_eq!(
+                l.row(r).meta().prompt,
+                PromptKind::PromptContinuation,
+                "{cols} cols"
+            );
+        }
+        for r in rows[rows.len() - 1] + 1..l.total_rows() {
+            assert_eq!(l.row(r).meta().prompt, PromptKind::None, "{cols} cols");
         }
     }
 }

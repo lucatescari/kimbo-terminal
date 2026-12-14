@@ -6,15 +6,18 @@
 //! primary and alternate, and one is active at a time.
 
 use crate::event::Event;
-use crate::storage::cell::Style;
+use crate::osc::{ProgressReport, ProgressState, Redraw};
+use crate::storage::cell::{SemanticContent, Style};
+use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::page_list::PageList;
-use crate::storage::reflow::Pin;
+use crate::storage::reflow::{Blank, Pin};
+use crate::storage::row::PromptKind;
 
 use super::charsets::{ActiveSlot, Charset, CharsetState, Slot};
 use super::cursor::{Cursor, CursorStyle, ProtectedMode, SavedCursor, TABSTOP_INTERVAL};
 use super::modes::Mode;
 use super::scroll::Region;
-use super::Core;
+use super::{Core, PromptClick};
 
 pub(crate) struct Screen {
     pub(crate) pages: PageList,
@@ -26,6 +29,13 @@ pub(crate) struct Screen {
     /// on which mode was set last. Only a reset clears it.
     pub(crate) protected_mode: ProtectedMode,
     pub(crate) charset: CharsetState,
+    /// OSC 133 marked a prompt or input on this screen at some point
+    /// (Ghostty's `semantic_prompt.seen`); until then a full erase need
+    /// not look for a prompt.
+    pub(crate) semantic_seen: bool,
+    /// How a click at the prompt may move the cursor (OSC 133 `cl=` and
+    /// `click_events=`).
+    pub(crate) prompt_click: PromptClick,
 }
 
 impl Screen {
@@ -36,6 +46,8 @@ impl Screen {
             saved_cursor: None,
             protected_mode: ProtectedMode::Off,
             charset: CharsetState::default(),
+            semantic_seen: false,
+            prompt_click: PromptClick::None,
         }
     }
 
@@ -47,6 +59,8 @@ impl Screen {
         self.saved_cursor = None;
         self.protected_mode = ProtectedMode::Off;
         self.charset = CharsetState::default();
+        self.semantic_seen = false;
+        self.prompt_click = PromptClick::None;
     }
 
     /// Change the size (Ghostty's `Screen.resize`), reflowing soft-wrapped
@@ -55,7 +69,17 @@ impl Screen {
     /// ends up in scrollback goes to the top left. A pending wrap that the
     /// resize moved away from the right edge becomes a move one cell right,
     /// so the next character lands where it would have.
-    pub(crate) fn resize(&mut self, cols: u16, rows: u16, reflow: bool) {
+    ///
+    /// With the cursor at a prompt the shell redraws (`prompt_redraw`, from
+    /// OSC 133 `redraw=`), the prompt is cleared for the shell to draw
+    /// again: the cursor's row with [`Redraw::Last`], the whole prompt and
+    /// everything below with [`Redraw::True`]. A column reflow keeps the
+    /// cleared rows one row each, so the shell finds the prompt where it
+    /// left it (Ghostty's `promptRedrawStart` and `Resize.blank`).
+    ///
+    /// An open hyperlink starts again after the resize, a link without an
+    /// `id=` with a new implicit id, as Ghostty's resize does.
+    pub(crate) fn resize(&mut self, cols: u16, rows: u16, reflow: bool, prompt_redraw: Redraw) {
         let top = self.pages.scrollback_rows();
         let (old_cols, old_rows) = (self.pages.cols(), self.pages.rows());
         let saved = self
@@ -66,14 +90,23 @@ impl Screen {
                 y: top + usize::from(sc.y),
                 x: sc.x,
             });
+        let prompt = self
+            .prompt_redraw_start(prompt_redraw)
+            .map(|y| Pin { y, x: 0 });
         let mut pins = [
             Some(Pin {
                 y: top + usize::from(self.cursor.y),
                 x: self.cursor.x,
             }),
             saved,
+            prompt,
         ];
-        self.pages.resize(cols, rows, reflow, &mut pins);
+        let blank = prompt.map(|_| Blank {
+            pin: 2,
+            to_bottom: prompt_redraw == Redraw::True,
+        });
+        self.pages
+            .resize_with_blank(cols, rows, reflow, &mut pins, blank);
 
         let (cols, rows) = (self.pages.cols(), self.pages.rows());
         let top = self.pages.scrollback_rows();
@@ -101,6 +134,74 @@ impl Screen {
                     (sc.x, sc.y) = (0, 0);
                     sc.pending_wrap = false;
                 }
+            }
+        }
+
+        // Clear the prompt for the shell to redraw, in the default style.
+        if let Some(start) = pins[2].filter(|_| prompt.is_some()) {
+            let end = if prompt_redraw == Redraw::Last {
+                start.y + 1
+            } else {
+                self.pages.total_rows()
+            };
+            for y in start.y..end {
+                self.pages.row_mut(y).erase(0..cols, &Style::default());
+            }
+        }
+
+        if let Some(link) = self.cursor.hyperlink.take() {
+            let id = match link.id {
+                HyperlinkId::Explicit(id) => HyperlinkId::Explicit(id),
+                HyperlinkId::Implicit(_) => {
+                    let id = self.cursor.hyperlink_implicit_id;
+                    self.cursor.hyperlink_implicit_id = id.wrapping_add(1);
+                    HyperlinkId::Implicit(id)
+                }
+            };
+            self.cursor.hyperlink = Some(Hyperlink { id, uri: link.uri });
+        }
+    }
+
+    /// Ghostty's `promptRedrawStart`: the row (in the whole list) the
+    /// prompt the shell will redraw starts on, or `None` if the cursor is
+    /// not at a prompt or the shell does not redraw.
+    fn prompt_redraw_start(&self, redraw: Redraw) -> Option<usize> {
+        if self.cursor.semantic_content == SemanticContent::Output {
+            return None;
+        }
+        let cursor_y = self.pages.scrollback_rows() + usize::from(self.cursor.y);
+        match redraw {
+            Redraw::False => None,
+            Redraw::Last => Some(cursor_y),
+            Redraw::True => self.prompt_start_above(cursor_y),
+        }
+    }
+
+    /// Ghostty's `promptIterator(.left_up)`, first result: from row `y`
+    /// up, the first prompt start; or, for a prompt continuation, the
+    /// first row of its run of continuations when a row without a mark is
+    /// above it (the continuation row itself when the run reaches the top
+    /// of the history).
+    fn prompt_start_above(&self, y: usize) -> Option<usize> {
+        let mark = |y: usize| self.pages.row(y).meta().prompt;
+        let mut y = y;
+        loop {
+            match mark(y) {
+                PromptKind::Prompt => return Some(y),
+                PromptKind::PromptContinuation => {
+                    let mut end = y;
+                    while end > 0 {
+                        match mark(end - 1) {
+                            PromptKind::None => return Some(end),
+                            PromptKind::PromptContinuation => end -= 1,
+                            PromptKind::Prompt => return Some(end - 1),
+                        }
+                    }
+                    // No rows above (history trimmed): Ghostty returns the
+                    // row it started the run from, not the top one.
+                    return Some(y);
+                }
+                PromptKind::None => y = y.checked_sub(1)?,
             }
         }
     }
@@ -179,11 +280,13 @@ impl Core {
     /// Make the alternate (`alt`) or the primary screen the active one.
     /// Nothing is cleared or copied here. Returns the cursor of the screen
     /// that was left, or `None` if `alt` was already active. The charsets
-    /// come along to the new screen, as in Ghostty.
+    /// come along to the new screen, as in Ghostty, and the hyperlink of
+    /// the screen that is left ends (Ghostty's `switchScreen`).
     fn switch_screen(&mut self, alt: bool) -> Option<Cursor> {
         if self.alt_active == alt {
             return None;
         }
+        self.screen.cursor.hyperlink = None;
         if self.other.is_none() {
             // Only the alternate can be missing, and only on the way in.
             self.other = Some(Screen::new(self.cols(), self.rows(), 0));
@@ -230,7 +333,7 @@ impl Core {
             // state) whichever way the screens switch, but only if they did.
             ScreenMode::M47 | ScreenMode::M1047 => {
                 if let Some(cursor) = old_cursor {
-                    self.screen.cursor = cursor;
+                    self.cursor_copy(cursor);
                 }
             }
             ScreenMode::M1049 => {
@@ -239,13 +342,25 @@ impl Core {
                     // own pen, then takes the primary cursor.
                     self.erase_display(2, false);
                     if let Some(cursor) = old_cursor {
-                        self.screen.cursor = cursor;
+                        self.cursor_copy(cursor);
                     }
                 } else {
                     self.restore_cursor();
                 }
             }
         }
+    }
+
+    /// Ghostty's `cursorCopy` with `hyperlink = false`: the screen takes
+    /// the other screen's cursor, all of it (position, pen, shape, wrap
+    /// state, OSC 133 state, the implicit link counter) except an open
+    /// hyperlink, which ends.
+    fn cursor_copy(&mut self, mut cursor: Cursor) {
+        cursor.hyperlink = None;
+        if cursor.semantic_content != SemanticContent::Output {
+            self.screen.semantic_seen = true;
+        }
+        self.screen.cursor = cursor;
     }
 
     /// DECCOLM (mode 3): 132 or 80 columns, only while mode 40 allows it.
@@ -287,6 +402,12 @@ impl Core {
         self.previous_char = None;
         self.title.clear();
         self.cwd = None;
+        self.shell_redraws_prompt = Redraw::True;
+        // Ghostty's handler reports the progress bar removed.
+        self.events.push(Event::Progress(ProgressReport {
+            state: ProgressState::Remove,
+            progress: None,
+        }));
         self.region = Region::full(self.cols(), self.rows());
         self.set_cursor_style(CursorStyle::Block, false);
         // The palette goes back to its defaults; the dynamic colours (OSC 10

@@ -24,7 +24,9 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::cell::{Cell, CellContent, Color, GraphemeId, Style, StyleId, Wide, DEFAULT_STYLE};
+use super::cell::{
+    Cell, CellContent, Color, GraphemeId, SemanticContent, Style, StyleId, Wide, DEFAULT_STYLE,
+};
 use super::intern::{map_buckets, map_bytes, FixedHasher, Intern, InternValue};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 
@@ -39,14 +41,26 @@ pub const GRAPHEME_MAX_LEN: usize = 64;
 /// An OSC 8 hyperlink.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Hyperlink {
-    /// The `id=` parameter, if the program gave one.
-    pub id: Option<String>,
+    pub id: HyperlinkId,
     pub uri: String,
+}
+
+/// What makes an OSC 8 link the same link (Ghostty's `hyperlink.Id`): the
+/// `id=` the program gave, or else a number the terminal gives each OSC 8
+/// that has none.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HyperlinkId {
+    Explicit(String),
+    Implicit(u32),
 }
 
 impl InternValue for Hyperlink {
     fn heap_bytes(&self) -> usize {
-        self.uri.capacity() + self.id.as_ref().map_or(0, String::capacity)
+        self.uri.capacity()
+            + match &self.id {
+                HyperlinkId::Explicit(id) => id.capacity(),
+                HyperlinkId::Implicit(_) => 0,
+            }
     }
 }
 
@@ -75,6 +89,7 @@ pub(crate) struct CellData {
     pub(crate) style: Style,
     pub(crate) link: Option<Hyperlink>,
     pub(crate) protected: bool,
+    pub(crate) semantic: SemanticContent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -582,6 +597,11 @@ impl Page {
         let d = self.index(dst_row, dst_x);
         self.rows[src_row].dirty = true;
         self.rows[dst_row].dirty = true;
+        if src_row != dst_row {
+            let full = src_x == 0 && dst_x == 0 && n == usize::from(self.cols);
+            let src_prompt = self.rows[src_row].prompt;
+            self.rows[dst_row].prompt = moved_prompt(self.rows[dst_row].prompt, src_prompt, full);
+        }
         if s == d {
             return;
         }
@@ -620,6 +640,52 @@ impl Page {
         self.hyperlink_cell_buckets = self.hyperlink_cell_buckets.max(buckets);
     }
 
+    /// Sets the hyperlink and the semantic content of the `n` cells from
+    /// `(row, x)` (the print path's cell attributes besides style and
+    /// protection; Ghostty's `printCell` sets them on every cell written).
+    /// The link is interned once for all of them. A full hyperlink table
+    /// leaves the cells without a link.
+    pub(crate) fn decorate(
+        &mut self,
+        row: usize,
+        x: u16,
+        n: u16,
+        semantic: SemanticContent,
+        link: Option<&Hyperlink>,
+    ) {
+        if n == 0 {
+            return;
+        }
+        let start = self.index(row, x);
+        let range = start..start + usize::from(n);
+        if semantic != SemanticContent::Output {
+            for cell in &mut self.cells[range.clone()] {
+                cell.set_semantic_content(semantic);
+            }
+        }
+        let Some(link) = link else { return };
+        for i in range.clone() {
+            if let Some(old) = self.hyperlink_cells.remove(&(i as u32)) {
+                self.hyperlinks.release(old);
+            }
+        }
+        let Some(id) = self.hyperlinks.try_insert(link.clone()) else {
+            for cell in &mut self.cells[range] {
+                cell.set_hyperlink_flag(false);
+            }
+            return;
+        };
+        if n > 1 {
+            self.hyperlinks.retain_n(id, u32::from(n) - 1);
+        }
+        for i in range {
+            self.hyperlink_cells.insert(i as u32, id);
+            self.cells[i].set_hyperlink_flag(true);
+        }
+        let buckets = map_buckets(self.hyperlink_cells.capacity());
+        self.hyperlink_cell_buckets = self.hyperlink_cell_buckets.max(buckets);
+    }
+
     /// A copy of `n` cells that can be written into another page.
     pub(crate) fn export_cells(&self, row: usize, x: u16, n: u16) -> Vec<CellData> {
         let start = self.index(row, x);
@@ -641,6 +707,7 @@ impl Page {
                         .filter(|_| cell.has_hyperlink())
                         .map(|id| self.hyperlinks.get(*id).clone()),
                     protected: cell.protected(),
+                    semantic: cell.semantic_content(),
                 }
             })
             .collect()
@@ -665,6 +732,10 @@ impl Page {
             if data.protected {
                 self.set_protected(row, x, true);
             }
+            if data.semantic != SemanticContent::Output {
+                let i = self.index(row, x);
+                self.cells[i].set_semantic_content(data.semantic);
+            }
         }
         self.rows[row].dirty = true;
     }
@@ -687,6 +758,10 @@ impl Page {
             let cells = src.export_cells(src_row, x0, x1 - x0);
             self.import_cells(dst_row, x0, &cells);
         }
+        // Part of a row brings its prompt mark along (Ghostty's
+        // `clonePartialRowFrom`); a whole row's is set by `clone_row_from`.
+        let dst = &mut self.rows[dst_row];
+        dst.prompt = dst.prompt.combine(src.meta(src_row).prompt);
     }
 
     /// Copies a whole row of `src` into `dst_row`: its cells (cut at the
@@ -844,10 +919,25 @@ impl Page {
     }
 }
 
-/// Test support: checks that every intern table's reference counts are
-/// exactly the references the page's cells hold, and that no entry is live
-/// without a reference.
-#[cfg(test)]
+/// The prompt mark of a row that cells were moved into (Ghostty's
+/// `moveCells`): a whole row takes the source's mark, part of one combines
+/// them.
+fn moved_prompt(
+    dst: super::row::PromptKind,
+    src: super::row::PromptKind,
+    full: bool,
+) -> super::row::PromptKind {
+    if full {
+        src
+    } else {
+        dst.combine(src)
+    }
+}
+
+/// Integrity check: every intern table's reference counts are exactly the
+/// references the page's cells hold, and no entry is live without a
+/// reference. Panics otherwise. Tests (also the integration tests, through
+/// `Terminal::assert_consistent`) call it; it walks every cell.
 impl Page {
     pub(crate) fn assert_refs_consistent(&self) {
         let mut styles: HashMap<u16, u32> = HashMap::new();
@@ -964,7 +1054,7 @@ mod tests {
         page.push_row(RowId(0));
         page.push_row(RowId(1));
         let link = Hyperlink {
-            id: None,
+            id: HyperlinkId::Implicit(0),
             uri: "https://example.com".into(),
         };
         page.set_char(0, 0, 'a', Wide::Narrow, &fg(1));

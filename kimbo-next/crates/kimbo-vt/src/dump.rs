@@ -13,7 +13,11 @@
 //! * `style` is the cell's full style. A blank cell that only carries a
 //!   background (from an erase or a scroll with a coloured pen) has a style
 //!   with only `bg` set.
-//! * `hyperlink` is the OSC 8 URI.
+//! * `hyperlink` is the OSC 8 URI. The link's id is not compared: the
+//!   Ghostty library reads only the URI.
+//! * `prompt` is the row's OSC 133 mark and `semantic` the cell's OSC 133
+//!   content kind (Ghostty's `Row.semantic_prompt` and
+//!   `Cell.semantic_content`).
 //! * Colours stay unresolved in cells: a cell's `fg`, `bg` and
 //!   `underline_color` are `Default`, a palette index or a direct colour, as
 //!   the program set them. `palette` holds the 256 colours now in effect
@@ -26,7 +30,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::cell::Style;
+use crate::storage::cell::{SemanticContent, Style};
+use crate::storage::row::PromptKind;
 use crate::terminal::{CursorState, Rgb};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +59,8 @@ pub struct DumpRow {
     /// `wrap_continuation`). Usually the row above's `soft_wrapped`, but
     /// rows moved by scrolls and line edits keep their own.
     pub wrap_continuation: bool,
+    /// The row's OSC 133 prompt mark.
+    pub prompt: PromptKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +69,8 @@ pub struct DumpCell {
     pub width: u8,
     pub style: Style,
     pub hyperlink: Option<String>,
+    /// What the shell marked the cell as (OSC 133).
+    pub semantic: SemanticContent,
 }
 
 impl DumpCell {
@@ -72,6 +81,7 @@ impl DumpCell {
             width: 1,
             style: Style::default(),
             hyperlink: None,
+            semantic: SemanticContent::Output,
         }
     }
 }
@@ -211,6 +221,12 @@ fn diff_row(label: &str, a: &DumpRow, b: &DumpRow, out: &mut Vec<String>) {
             a.wrap_continuation, b.wrap_continuation
         ));
     }
+    if a.prompt != b.prompt {
+        out.push(format!(
+            "{label}: prompt kimbo={:?} ghostty={:?}",
+            a.prompt, b.prompt
+        ));
+    }
     if a.cells.len() != b.cells.len() {
         out.push(format!(
             "{label}: cells kimbo={} ghostty={}",
@@ -251,6 +267,11 @@ fn diff_row(label: &str, a: &DumpRow, b: &DumpRow, out: &mut Vec<String>) {
             format!("{:?}", ca.hyperlink),
             format!("{:?}", cb.hyperlink),
         );
+        field(
+            "semantic",
+            format!("{:?}", ca.semantic),
+            format!("{:?}", cb.semantic),
+        );
     }
 }
 
@@ -273,6 +294,7 @@ mod tests {
             cells,
             soft_wrapped: false,
             wrap_continuation: false,
+            prompt: PromptKind::None,
         }
     }
 

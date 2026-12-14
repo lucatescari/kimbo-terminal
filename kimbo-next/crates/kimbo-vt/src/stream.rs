@@ -17,10 +17,13 @@
 //!   ESC followed by `byte - 0x40`, as Ghostty's `execute` does.
 //! * CAN and SUB reach `execute` when they abort a sequence; Ghostty's
 //!   `execute` ignores them, and so does this one.
-//! * DCS and APC payloads are not interpreted yet. OSC payloads are
-//!   collected, and the colour OSCs (4, 5, 10 to 19, 104, 105, 110 to 119)
-//!   are dispatched; the other OSCs wait for Task 11. A cancelled OSC
-//!   (`osc_end` with 0x18 or 0x1A) is never dispatched.
+//! * OSC strings go through [`crate::osc::Parser`], with Ghostty's limits
+//!   per command, and are run by `terminal::osc` (the colour ones by
+//!   `terminal::osc_color`). A cancelled OSC (`osc_end` with 0x18 or 0x1A)
+//!   is never dispatched.
+//! * DCS: XTGETTCAP and DECRQSS are answered (`terminal::dcs`); other DCS
+//!   strings are dropped. APC strings are dropped (kitty graphics come in a
+//!   later stage).
 
 use crate::parser::{Params, Perform};
 use crate::terminal::{
@@ -325,56 +328,41 @@ impl Perform for Core {
     }
 
     fn osc_start(&mut self) {
-        self.osc_buf.clear();
-        self.osc_overflow = false;
+        self.osc.reset();
     }
 
     fn osc_put(&mut self, byte: u8) {
-        self.osc_put_slice(&[byte]);
+        self.osc.next(byte);
     }
 
     fn osc_put_slice(&mut self, bytes: &[u8]) {
-        if self.osc_overflow {
-            return;
-        }
-        if self.osc_buf.len() + bytes.len() > OSC_BUFFER_LIMIT {
-            // Too long for any OSC handled so far: drop it and stop
-            // buffering, so a huge string costs no memory.
-            self.osc_overflow = true;
-            self.osc_buf.clear();
-            return;
-        }
-        self.osc_buf.extend_from_slice(bytes);
+        self.osc.next_slice(bytes);
     }
 
+    /// CAN and SUB cancel the string; the OSC parser never dispatches it.
     #[inline(never)]
     fn osc_end(&mut self, terminator: u8) {
-        // CAN and SUB cancel the string: it is never dispatched.
-        let cancelled = terminator == 0x18 || terminator == 0x1A;
-        if !cancelled && !self.osc_overflow {
-            let payload = std::mem::take(&mut self.osc_buf);
-            self.osc_dispatch(&payload, terminator);
-            self.osc_buf = payload;
-        }
-        self.osc_buf.clear();
-        self.osc_overflow = false;
+        self.osc_finish(terminator);
     }
+
+    fn dcs_hook(&mut self, params: &Params, intermediates: &[u8], final_byte: u8) {
+        self.dcs_start(params, intermediates, final_byte);
+    }
+
+    fn dcs_put(&mut self, byte: u8) {
+        self.dcs_byte(byte);
+    }
+
+    fn dcs_unhook(&mut self) {
+        self.dcs_end();
+    }
+
+    // APC: Ghostty acts only on kitty graphics (`G`) and its glyph
+    // protocol, both later stages; every APC is dropped here, its bytes
+    // never stored.
 }
 
-/// The most OSC payload bytes buffered: the longest colour OSC (a command
-/// number of up to three digits, the `;`, and Ghostty's 2048 bytes of data).
-/// Task 11 replaces this with a limit per command.
-const OSC_BUFFER_LIMIT: usize = 4 + 2048;
-
 impl Core {
-    /// Run a complete OSC string: `payload` is the bytes between the
-    /// introducer and the terminator, `terminator` the byte that ended it.
-    fn osc_dispatch(&mut self, payload: &[u8], terminator: u8) {
-        // The other OSCs (title, cwd, hyperlinks, clipboard, prompts) are
-        // tried after this in Task 11.
-        let _handled = self.color_osc(payload, terminator);
-    }
-
     fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8) {
         match (final_byte, intermediates) {
             // IND
