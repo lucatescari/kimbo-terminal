@@ -52,11 +52,14 @@
 //! time or the hold before quitting; `idle1` waits for nothing after its
 //! first frame and so forces none.
 //!
-//! The bench window is shown but never focused, and the app is never
-//! activated, so a user typing elsewhere cannot reach the bench shell.
-//! For real frames (no `--bench-draw`) the window must therefore stay
-//! uncovered on an unlocked screen: a covered window is occluded and gpui
-//! draws nothing.
+//! By default the bench window is shown but never focused, and the app is
+//! never activated, so a user typing elsewhere cannot reach the bench
+//! shell. gpui does not draw such a window either, so for real frames (no
+//! `--bench-draw`) pass `--bench-focus`: the app activates and the window
+//! takes focus, draws and presents like a window in use. Nobody may type
+//! or click during such a run: keys would reach the bench shell (an
+//! isolated `/bin/sh` in a temp home) and spoil the numbers. A focused
+//! window must also stay uncovered on an unlocked screen.
 //!
 //! During a run the bench reads every engine's `memory_bytes()` on the UI
 //! thread every 250 ms, taking each engine's lock; in the `cat` scenarios
@@ -156,6 +159,9 @@ pub struct BenchArgs {
     /// Draw the window this often (`--bench-draw <hz>`) whether or not
     /// AppKit asks for frames (a locked screen).
     pub draw_every: Option<Duration>,
+    /// Activate the app and focus the window (`--bench-focus`), so gpui
+    /// draws real frames.
+    pub focus: bool,
 }
 
 /// An input file for the bench.
@@ -208,6 +214,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut hold = Duration::from_secs(2);
     let mut timeout = Duration::from_secs(600);
     let mut draw_every = None;
+    let mut focus = false;
     let mut it = args.into_iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -248,6 +255,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
                     .ok_or_else(|| format!("--bench-draw wants frames per second, got {v:?}"))?;
                 draw_every = Some(Duration::from_secs_f64(1.0 / hz));
             }
+            "--bench-focus" => focus = true,
             other => return Err(format!("unknown argument {other:?} in a bench run")),
         }
     }
@@ -279,6 +287,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
                 hold,
                 timeout,
                 draw_every,
+                focus,
             }))
         }
     }
@@ -427,8 +436,12 @@ fn run_bench(args: BenchArgs) -> anyhow::Result<()> {
     crate::application().run(move |cx| {
         crate::init(cx);
         cx.set_global(TerminalLaunch::isolated_sh(home));
-        // No `cx.activate`: the bench window must never take focus, or a
-        // user typing elsewhere could send keys into the bench's shell.
+        // Only with `--bench-focus`: otherwise the bench window must never
+        // take focus, or a user typing elsewhere could send keys into the
+        // bench's shell.
+        if args.focus {
+            cx.activate(true);
+        }
         cx.spawn(
             async move |cx: &mut AsyncApp| match drive(&args, command, cx).await {
                 Ok(result) => {
@@ -606,12 +619,13 @@ async fn drive(
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Measured> {
     let opened = Instant::now();
-    // Shown (ordered to the front) but not focused and not activated;
-    // see the module doc for what that means for real frames.
+    // Shown (ordered to the front); focused only with `--bench-focus`. See
+    // the module doc for what that means for real frames.
+    let focus = args.focus;
     let window = cx
         .update(|cx| {
             let options = gpui::WindowOptions {
-                focus: false,
+                focus,
                 ..crate::main_window_options(cx)
             };
             crate::window::open_window_with(options, cx)
@@ -844,6 +858,17 @@ mod tests {
         assert_eq!(b.file.as_deref(), Some(Path::new("/tmp/cat.bin")));
         assert_eq!(b.data_dir.as_deref(), Some(Path::new("/tmp/d")));
         assert_eq!(b.hold, Duration::from_millis(500));
+        assert!(!b.focus, "the bench window takes focus only when asked");
+        let Ok(Command::Bench(b)) = parse(&[
+            "--bench",
+            "idle1",
+            "--bench-out",
+            "/tmp/x.json",
+            "--bench-focus",
+        ]) else {
+            panic!("a bench command");
+        };
+        assert!(b.focus);
     }
 
     #[test]

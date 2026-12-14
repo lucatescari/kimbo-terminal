@@ -43,13 +43,13 @@ to 2.66). It drew 0 or 1 frames per scenario with `window active` false:
 the bench window opens unfocused so typing elsewhere cannot reach its
 shell, and gpui does not draw an inactive window, so that run counts as
 no draw at all. Its numbers (throughput 114.1 MB/s best of 3, 238 MB cat
-peak 155.4 MB, 10 full tabs 79.1 MB) are not a verdict. Closing the
-memory bars needs a follow-up: an opt-in bench flag that lets the window
-take focus for `--draw real`, run while nobody types, and a fix to the
-script so a real-draw run is never labelled "forced draws".
+peak 155.4 MB, 10 full tabs 79.1 MB) are not a verdict. `--draw real` now
+passes `--bench-focus`, so each run's window takes focus and draws, and a
+real-draw line whose window was not active prints NO VERDICT.
 
 Unlock the screen, leave the bench window uncovered (a covered window is
-occluded and draws nothing), and run from `kimbo-next/`:
+occluded and draws nothing), do not type or click while it runs (the
+window has focus), and run from `kimbo-next/`:
 
 ```sh
 cd kimbo-next

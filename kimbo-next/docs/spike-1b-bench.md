@@ -55,11 +55,13 @@ output and hibernation), not during the settle time before the result or
 the hold before quitting. `idle1` waits for nothing after its first frame,
 so it forces none (forced draws 0, frames 1).
 
-The bench window is shown but never focused, and the app is never
-activated, so a user typing elsewhere cannot send keys into the bench
-shell. For `--draw real` the window must therefore stay uncovered on an
-unlocked screen; a covered window is occluded and draws nothing (the
-frames column shows it).
+In forced mode the bench window is shown but never focused, and the app
+is never activated, so a user typing elsewhere cannot send keys into the
+bench shell. gpui does not draw an inactive window, so `--draw real`
+passes `--bench-focus`: each run activates the bench and focuses its
+window. Nobody may type or click during such a run, and the window must
+stay uncovered on an unlocked screen. A real-draw memory line whose window
+was not active prints NO VERDICT instead of a pass or fail.
 
 ## How it measures
 
@@ -187,7 +189,8 @@ not needed for 1b. alacritty has nothing to compress (0.0 ms).
    (instance buffers, atlas, pipeline compiles) before spike 1c.
 3. **Rerun unlocked (required to close the memory bars).** Confirm all
    five bars with real presented frames: `scripts/bench-1b.sh --draw real`
-   on an unlocked screen, with the bench window left uncovered.
+   on an unlocked screen, with the bench window left uncovered and
+   nobody typing (the window takes focus for each run).
 
 ## Running it
 
@@ -195,7 +198,7 @@ not needed for 1b. alacritty has nothing to compress (0.0 ms).
 cd kimbo-next
 scripts/bench-1b.sh                       # both engines, waits for load < 4
 scripts/bench-1b.sh --engine kimbo-vt --scenarios "idle1 throughput" --runs 5
-scripts/bench-1b.sh --draw real           # unlocked screen, real frames
+scripts/bench-1b.sh --draw real           # unlocked screen, real frames, takes focus: hands off
 scripts/bench-1b.sh --force               # run at any load, labelled
 ```
 

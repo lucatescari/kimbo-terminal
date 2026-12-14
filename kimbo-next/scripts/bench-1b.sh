@@ -17,11 +17,14 @@
 # nothing. --draw forced (the default, auto, picks it when the screen is
 # locked) passes --bench-draw 120: the bench draws the window itself at
 # 120 Hz (layout and paint; the Metal present is skipped). --draw real
-# leaves frames to AppKit: the bench window is shown but never focused, so
-# it must stay uncovered on an unlocked screen or it draws nothing (check
-# the frames column). Forced draws, and the Metal present they skip, mean
-# the footprint leaves out the drawable pool and in-flight buffers: memory
-# verdicts from a forced run are provisional.
+# (auto on an unlocked screen) leaves frames to AppKit and passes
+# --bench-focus: each run activates the bench and focuses its window, so it
+# draws and presents like a window in use. Do not type or click while it
+# runs (keys would reach the bench's isolated shell and spoil the numbers),
+# and leave the window uncovered. A real-draw memory line whose window was
+# not active says NO VERDICT. Forced draws, and the Metal present they
+# skip, mean the footprint leaves out the drawable pool and in-flight
+# buffers: memory verdicts from a forced run are provisional.
 #
 # Bars (decimal MB, 1 MB = 1,000,000 bytes):
 #   throughput  at least 60 MB/s end to end (best of --runs)
@@ -82,7 +85,7 @@ case "$DRAW" in
   *) echo "--draw wants auto, real or forced" >&2; exit 2 ;;
 esac
 DRAW_ARGS=()
-if [ "$DRAW" = forced ]; then DRAW_ARGS=(--bench-draw 120); fi
+if [ "$DRAW" = forced ]; then DRAW_ARGS=(--bench-draw 120); else DRAW_ARGS=(--bench-focus); fi
 
 load1() { sysctl -n vm.loadavg | awk '{print $2}'; }
 above() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
@@ -104,6 +107,9 @@ echo "date: $(date '+%Y-%m-%d %H:%M:%S')"
 echo "commit: $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . || echo ' (dirty)')"
 echo "machine: $(sysctl -n machdep.cpu.brand_string), $(( $(sysctl -n hw.memsize) / 1073741824 )) GB, macOS $(sw_vers -productVersion)"
 echo "screen locked: $LOCKED; drawing: $DRAW$( [ "$DRAW" = forced ] && echo ' (bench draws at 120 Hz, no present: memory verdicts provisional)')"
+if [ "$DRAW" = real ]; then
+  echo "NOTE: each run brings the bench window to the front with focus. Do not type or click until the script ends." >&2
+fi
 
 for engine in $ENGINES; do
   if [ "$BUILD" -eq 1 ]; then
@@ -237,11 +243,11 @@ for r in rows:
         print(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | FAILED |" + " |" * 12)
         continue
     (engine, scen, run, load, _, sec, nbytes, mbs, frames, emem, epeak, hist, hib,
-     hmax, hmean, final, peak, kpeak, active, forced) = r
+     hmax, hmean, final, peak, kpeak, active, fdraws) = r
     print(f"| {engine} | {scen} | {run} | {load} | {float(sec):.3f} | {float(mbs):.1f} | {frames} "
           f"| {int(emem)/MB:.1f} | {int(epeak)/MB:.1f} | {hist} | {hib} "
           f"| {float(hmax):.1f}/{float(hmean):.1f} | {int(final)/MB:.1f} | {int(peak)/MB:.1f} "
-          f"| {int(kpeak)/MB:.1f} | {active} | {forced} |")
+          f"| {int(kpeak)/MB:.1f} | {active} | {fdraws} |")
 print()
 
 def ok(r): return r[4] == "ok"
@@ -271,6 +277,10 @@ for engine in dict.fromkeys(r[0] for r in rows):
             if not ok(r):
                 print(f"FAIL {engine} {what}: the run failed"); fails += 1; continue
             v = int(r[col]) / MB
+            if not forced and r[18] != "True":
+                print(f"NO VERDICT {engine} {what}: {v:.1f} MB, but the window was not active, "
+                      "so it did not draw (screen locked, window covered, or focus taken away)")
+                fails += 1; continue
             line(what, f"{v:.1f}", " MB", f"< {bar} MB", v < bar, [r[3]], memory=True)
     for scen in ["throughput"]:
         for r in pick(scen):
