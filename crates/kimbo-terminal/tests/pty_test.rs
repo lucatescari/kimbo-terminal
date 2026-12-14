@@ -882,3 +882,25 @@ fn try_wait_reports_a_signal_as_128_plus_signal() {
         Some(128 + libc::SIGKILL)
     );
 }
+
+/// A killer ends the shell's tree without the session itself, so a caller
+/// can kill while another thread holds the session (for example inside a
+/// write), and the session's own Drop does not kill a second time.
+#[test]
+#[serial(pty)]
+fn killer_ends_the_shell_without_the_session() {
+    let home = temp_home("killer");
+    let session = PtySession::with_options(plain_sh(&home, vec!["sleep", "30"]))
+        .expect("failed to spawn PTY");
+    let pid = session.pid();
+    let killer = session.killer();
+    let held = std::sync::Mutex::new(session);
+    let _guard = held.lock().unwrap();
+    std::thread::spawn(move || killer.kill_tree())
+        .join()
+        .unwrap();
+    assert!(
+        wait_dead(pid, Duration::from_secs(3)),
+        "shell {pid} still alive"
+    );
+}

@@ -18,7 +18,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use kimbo_terminal::{PtyOptions, PtySession};
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
+
+use kimbo_terminal::{PtyKiller, PtyOptions, PtySession};
 
 use crate::engine::{EngineEvent, EngineKind, TerminalEngine};
 
@@ -101,6 +104,9 @@ struct Shared {
     events: Mutex<VecDeque<EngineEvent>>,
     /// Set by `Drop`: the reader stops at its next wakeup.
     stop: AtomicBool,
+    /// The reader polls this together with the PTY; `Drop` writes to its
+    /// peer so the reader wakes at once, whatever the PTY does.
+    wake_rx: UnixStream,
     /// Set by the reader thread as its last act, also on a panic.
     reader_done: Arc<AtomicBool>,
 }
@@ -115,6 +121,9 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Pane {
     shared: Arc<Shared>,
     pty: Arc<Mutex<PtySession>>,
+    /// Kills the shell without the PTY lock, which a writer may hold.
+    killer: PtyKiller,
+    wake_tx: UnixStream,
     reader: Option<JoinHandle<()>>,
     pid: u32,
 }
@@ -144,6 +153,10 @@ impl Pane {
         })?;
         let fd = pty.master_raw_fd();
         let pid = pty.pid();
+        let killer = pty.killer();
+        let (wake_tx, wake_rx) = UnixStream::pair()?;
+        wake_tx.set_nonblocking(true)?;
+        wake_rx.set_nonblocking(true)?;
         let pty = Arc::new(Mutex::new(pty));
         let shared = Arc::new(Shared {
             engine: Mutex::new(engine),
@@ -152,6 +165,7 @@ impl Pane {
             waker: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             stop: AtomicBool::new(false),
+            wake_rx,
             reader_done: Arc::new(AtomicBool::new(false)),
         });
         let reader = {
@@ -164,6 +178,8 @@ impl Pane {
         Ok(Pane {
             shared,
             pty,
+            killer,
+            wake_tx,
             reader: Some(reader),
             pid,
         })
@@ -174,7 +190,9 @@ impl Pane {
         lock(&self.shared.engine)
     }
 
-    /// Send bytes to the program (keys, pastes, mouse reports).
+    /// Send bytes to the program (keys, pastes, mouse reports). Never
+    /// blocks: the PTY stays non-blocking, and input the program is not
+    /// reading (its input queue is full) is dropped with a warning.
     pub fn write(&self, bytes: &[u8]) {
         lock(&self.pty).write(bytes);
     }
@@ -193,8 +211,8 @@ impl Pane {
 
     /// Called on the reader thread after new output, at most once per
     /// [`FRAME_INTERVAL`], and once more after the last output of a burst
-    /// and when the pane ends. It must not block; it is called without the
-    /// engine lock held.
+    /// and when the pane ends. It must not block. It is called with no lock
+    /// of the pane held, so it may lock the engine or set a new waker.
     pub fn set_waker(&self, f: Box<dyn Fn() + Send>) {
         *lock(&self.shared.waker) = Some(f);
     }
@@ -205,7 +223,11 @@ impl Pane {
     }
 
     /// Move the engine events raised since the last call into `out`,
-    /// oldest first. At most [`MAX_QUEUED_EVENTS`] wait here.
+    /// oldest first. At most [`MAX_QUEUED_EVENTS`] wait here: beyond that the
+    /// oldest are dropped, which under a flood can lose bells and
+    /// notifications (accepted: the app is not keeping up with them anyway).
+    /// Only the newest clipboard write of each kind is kept, since a later
+    /// one replaces an earlier one.
     pub fn take_events(&self, out: &mut Vec<EngineEvent>) {
         out.extend(lock(&self.shared.events).drain(..));
     }
@@ -249,11 +271,13 @@ fn event_bytes(ev: &EngineEvent) -> usize {
 
 impl Drop for Pane {
     /// Ends the shell's whole process tree and waits a bounded time for the
-    /// reader thread. The reader polls with a timeout and checks the stop
-    /// flag, so it ends even if some process keeps the PTY open.
+    /// reader thread. The reader is woken through its wake pipe, so it ends
+    /// at once even if some process keeps the PTY open. Nothing here waits
+    /// for the PTY lock.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        lock(&self.pty).kill_tree();
+        let _ = (&self.wake_tx).write(&[1]);
+        self.killer.kill_tree();
         let Some(reader) = self.reader.take() else {
             return;
         };

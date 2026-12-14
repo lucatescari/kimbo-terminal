@@ -357,3 +357,169 @@ fn drop_ends_the_shell_and_the_reader() {
     }
     assert!(!alive, "shell {pid} still running after drop");
 }
+
+/// Kill a process group the test started, if a pane failed to.
+fn kill_group(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-9", "--", &format!("-{pid}")])
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Writes into a program that never reads its input, while it floods
+/// output, must not block: the tty input queue fills at once, and a
+/// blocking write would hold the PTY for good (no resize, no reply, no
+/// kill on close). Every write returns within a bound and the pane closes
+/// within a bound.
+#[test]
+fn writes_to_a_program_that_never_reads_do_not_block() {
+    let pane = spawn("nowrite", Some(&["sh", "-c", "stty raw -echo; yes kimbo"]));
+    let pid = pane.pid();
+    let pane = Arc::new(pane);
+    let writer = {
+        let pane = pane.clone();
+        std::thread::spawn(move || {
+            let chunk = vec![b'x'; 4096];
+            let mut slowest = Duration::ZERO;
+            let until = Instant::now() + Duration::from_secs(3);
+            let mut written = 0usize;
+            while Instant::now() < until {
+                let t = Instant::now();
+                pane.write(&chunk);
+                slowest = slowest.max(t.elapsed());
+                written += chunk.len();
+            }
+            (slowest, written)
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !writer.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !writer.is_finished() {
+        kill_group(pid);
+        panic!("a write to the pane blocked for more than 7 s");
+    }
+    let (slowest, written) = writer.join().unwrap();
+    println!("writes: {written} bytes offered, slowest write {slowest:?}");
+    assert!(
+        slowest < Duration::from_millis(500),
+        "a write took {slowest:?}"
+    );
+    assert!(pane.bytes_fed() > 0, "the flood was not read");
+
+    let pane = Arc::into_inner(pane).expect("only the test holds the pane");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        drop(pane);
+        let _ = tx.send(t.elapsed());
+    });
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(took) => assert!(took < Duration::from_secs(3), "drop took {took:?}"),
+        Err(_) => {
+            kill_group(pid);
+            panic!("dropping the pane blocked for more than 5 s");
+        }
+    }
+}
+
+/// Closing a pane must not wait for the PTY to close: here the shell and
+/// its job ignore SIGHUP, so only kill_tree's SIGKILL, 150 ms later, frees
+/// the PTY. The reader is woken at once by Drop instead of when the PTY
+/// closes or its poll times out.
+#[test]
+fn drop_is_quick_when_the_shell_ignores_hangup() {
+    let pane = spawn(
+        "nohup",
+        Some(&["eval", "trap '' HUP; echo HUP-IGNORED; sleep 30"]),
+    );
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r.starts_with("HUP-IGNORED"))
+    });
+    assert!(
+        rows.iter().any(|r| r.starts_with("HUP-IGNORED")),
+        "{rows:#?}"
+    );
+    let pid = pane.pid();
+    let probe = pane.reader_probe();
+    let started = Instant::now();
+    drop(pane);
+    let took = started.elapsed();
+    println!("drop with a shell ignoring SIGHUP: {took:?}");
+    assert!(probe.finished(), "reader outlived the pane");
+    assert!(took < Duration::from_millis(100), "drop took {took:?}");
+    // kill_tree's SIGKILL still ends the shell.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && process_alive(pid) {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(!process_alive(pid), "shell {pid} survived the pane");
+}
+
+fn process_alive(pid: u32) -> bool {
+    // A zombie (stat Z) has ended; only a live process counts.
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().starts_with('Z'))
+        .unwrap_or(false)
+}
+
+/// Several clipboard writes (OSC 52) waiting for the app collapse to the
+/// newest one, so a program writing the clipboard in a loop cannot fill the
+/// event queue with payloads.
+#[test]
+fn clipboard_writes_collapse_to_the_newest() {
+    let pane = spawn(
+        "clip",
+        Some(&[
+            "printf",
+            "\\033]52;c;YQ==\\007\\033]52;c;Yg==\\007\\033]52;c;Yw==\\007clip-done\\n",
+        ]),
+    );
+    wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r.starts_with("clip-done"))
+    });
+    let mut events = Vec::new();
+    pane.take_events(&mut events);
+    let clips: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            kimbo_next::engine::EngineEvent::Clipboard { data, .. } => Some(data.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips, vec![b"c".to_vec()], "events: {events:?}");
+}
+
+/// A waker may replace itself (or lock the pane) without deadlocking the
+/// reader.
+#[test]
+fn waker_may_set_a_new_waker() {
+    let pane = Arc::new(spawn("rewake", None));
+    let (tx, rx) = mpsc::channel::<u8>();
+    let weak = Arc::downgrade(&pane);
+    let first = Mutex::new(tx.clone());
+    let second = Mutex::new(tx);
+    let second = Arc::new(second);
+    pane.set_waker(Box::new(move || {
+        let _ = first.lock().unwrap().send(1);
+        if let Some(pane) = weak.upgrade() {
+            let second = second.clone();
+            pane.set_waker(Box::new(move || {
+                let _ = second.lock().unwrap().send(2);
+            }));
+        }
+    }));
+    pane.write(b"printf 'one\\n'\n");
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(1));
+    std::thread::sleep(Duration::from_millis(100));
+    while rx.try_recv().is_ok() {}
+    pane.write(b"printf 'two\\n'\n");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Ok(2),
+        "the new waker did not take over (reader stuck?)"
+    );
+}

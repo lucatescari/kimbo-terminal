@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use kimbo_terminal::{read_coalesced, wait_readable, PtySession};
+use std::os::fd::AsRawFd as _;
+
+use kimbo_terminal::{read_coalesced_nonblocking, wait_readable_any, PtySession};
 
 use super::{
     lock, PaneState, Shared, FRAME_INTERVAL, MAX_FEED_PER_LOCK, MAX_QUEUED_EVENTS, READ_CHUNK,
@@ -15,10 +17,9 @@ use super::{
 };
 use crate::engine::EngineEvent;
 
-/// How long the reader sleeps in `poll` with nothing to read before it
-/// looks at the stop flag again. Only matters when something keeps the PTY
-/// open after `Drop` killed the shell.
-const IDLE_POLL: Duration = Duration::from_millis(500);
+/// How long the reader sleeps in `poll` with nothing to read. `Drop` wakes
+/// it through the wake pipe, so this is only a backstop.
+const IDLE_POLL: Duration = Duration::from_secs(60);
 /// How long to wait for the shell's exit status after its output ended.
 const EXIT_STATUS_WAIT: Duration = Duration::from_secs(2);
 
@@ -71,8 +72,15 @@ impl Wake {
     fn fire(&mut self, shared: &Shared) {
         self.last = Some(Instant::now());
         self.owed = false;
-        if let Some(waker) = lock(&shared.waker).as_ref() {
-            waker();
+        // Called outside the waker's lock, so the waker may set a new one.
+        let Some(waker) = lock(&shared.waker).take() else {
+            return;
+        };
+        waker();
+        let mut slot = lock(&shared.waker);
+        // A waker set meanwhile replaces this one.
+        if slot.is_none() {
+            *slot = Some(waker);
         }
     }
 }
@@ -89,11 +97,15 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
     // Read until the program's side of the PTY is gone. Everything the
     // program wrote before it exited is read before the end of stream
     // shows up, so the loop ending means all output is in the engine.
+    let wake_fd = shared.wake_rx.as_raw_fd();
     while !shared.stop.load(Ordering::SeqCst) {
         let timeout = wake.due_in().unwrap_or(IDLE_POLL);
-        match wait_readable(fd, timeout) {
-            Ok(true) => {}
-            Ok(false) => {
+        match wait_readable_any([fd, wake_fd], timeout) {
+            // Only Drop writes to the wake pipe; the loop condition sees
+            // its stop flag.
+            Ok([_, true]) => continue,
+            Ok([true, false]) => {}
+            Ok([false, false]) => {
                 wake.tick(shared);
                 continue;
             }
@@ -103,7 +115,9 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
                 break;
             }
         }
-        let n = match read_coalesced(fd, &mut buf, READ_SETTLE) {
+        // The PTY stays non-blocking throughout: a read that toggled the
+        // flag would turn a concurrent `Pane::write` into a blocking one.
+        let n = match read_coalesced_nonblocking(fd, &mut buf, READ_SETTLE) {
             // End of stream; macOS reports EIO instead once the slave
             // closes.
             Ok(0) => break,
@@ -153,7 +167,16 @@ fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec
         }
         if !events.is_empty() {
             let mut queue = lock(&shared.events);
-            queue.extend(events.drain(..));
+            for ev in events.drain(..) {
+                if let EngineEvent::Clipboard { kind, .. } = &ev {
+                    // The newest clipboard write of a kind replaces the
+                    // older ones.
+                    queue.retain(
+                        |old| !matches!(old, EngineEvent::Clipboard { kind: k, .. } if k == kind),
+                    );
+                }
+                queue.push_back(ev);
+            }
             let excess = queue.len().saturating_sub(MAX_QUEUED_EVENTS);
             queue.drain(..excess);
         }

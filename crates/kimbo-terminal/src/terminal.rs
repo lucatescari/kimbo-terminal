@@ -4,6 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Get the current working directory of a process by PID.
 #[cfg(target_os = "macos")]
@@ -62,7 +63,7 @@ pub struct PtySession {
     /// calls — including the safety-net call in `Drop` — return immediately.
     /// Without this, `Drop` would re-broadcast SIGHUP/SIGKILL to PIDs the
     /// kernel may have already recycled.
-    killed: AtomicBool,
+    killed: Arc<AtomicBool>,
     /// The exit code `try_wait` saw, once the shell has exited. Kept because
     /// the status is only peeked at (`WNOWAIT`), never consumed here.
     exit_code: std::sync::OnceLock<i32>,
@@ -367,7 +368,7 @@ impl PtySession {
         Ok(Self {
             master_fd: master_owned,
             child_pid: pid as u32,
-            killed: AtomicBool::new(false),
+            killed: Arc::new(AtomicBool::new(false)),
             exit_code: std::sync::OnceLock::new(),
         })
     }
@@ -526,6 +527,31 @@ impl PtySession {
     /// app. The kill works fine without it: SIGHUP/SIGKILL → shell exits →
     /// slave closes → reader's read returns 0 → reader thread exits → master
     /// fd is finally closed when the session is dropped.
+    pub fn kill_tree(&self) {
+        self.killer().kill_tree();
+    }
+
+    /// A handle that runs [`PtySession::kill_tree`] without the session, so
+    /// an owner that keeps the session behind a lock can kill the shell even
+    /// while another thread holds that lock. Shares the session's
+    /// once-only guard: whichever kills first, the other is a no-op.
+    pub fn killer(&self) -> PtyKiller {
+        PtyKiller {
+            child_pid: self.child_pid,
+            killed: self.killed.clone(),
+        }
+    }
+}
+
+/// Kills a [`PtySession`]'s process tree; see [`PtySession::killer`].
+#[derive(Clone, Debug)]
+pub struct PtyKiller {
+    child_pid: u32,
+    killed: Arc<AtomicBool>,
+}
+
+impl PtyKiller {
+    /// [`PtySession::kill_tree`].
     pub fn kill_tree(&self) {
         if self.killed.swap(true, Ordering::SeqCst) {
             return;
