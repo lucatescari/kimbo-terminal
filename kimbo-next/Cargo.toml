@@ -41,6 +41,14 @@ kimbo-vt = { path = "crates/kimbo-vt" }
 anyhow = "1"
 log = "0.4"
 raw-window-handle = "0.6"
+# The safety-net engine (src/engine/alacritty.rs), off by default: it exists
+# so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
+# 1b can measure both engines. Build with `--features engine-alacritty` and
+# run with KIMBO_NEXT_ENGINE=alacritty.
+alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
+
+[features]
+engine-alacritty = ["dep:alacritty_terminal"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.

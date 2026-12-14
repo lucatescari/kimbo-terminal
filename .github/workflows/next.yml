@@ -51,6 +51,14 @@ jobs:
         working-directory: kimbo-next
         run: cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
 
+      # The alacritty_terminal safety-net engine is behind a feature the
+      # step above does not build: lint it and run its conformance tests.
+      - name: Safety-net engine (engine-alacritty feature)
+        working-directory: kimbo-next
+        run: |
+          cargo clippy --features engine-alacritty --all-targets -- -D warnings
+          cargo test --features engine-alacritty --test engine_alacritty
+
   # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
   # source with Zig, runs the differential tests and the benchmarks once in
   # criterion's quick mode, and checks that the fuzz targets still compile.
