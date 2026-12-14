@@ -5,13 +5,14 @@
 //! `recordings/local/` (git-ignored, the owner's own) is fed to both
 //! engines frame by frame. The grids are compared after every resize and
 //! at the end, as `differential_steps` does. A recording is evidence: a
-//! difference is fixed in kimbo-vt or recorded in `differences.toml`,
-//! never by editing the recording.
+//! difference is fixed in kimbo-vt or recorded in `differences.toml` (an
+//! entry of kind `recording` per differing step), never by editing the
+//! recording.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use vt_record::format::{self, Frame, Recording};
-use vt_reference::{compare_steps, Step};
+use vt_reference::{compare_steps, judge_recording, Step};
 
 const SCROLLBACK: usize = 10_000;
 
@@ -31,37 +32,18 @@ fn recordings_in(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn steps(rec: &Recording) -> Vec<Step<'_>> {
-    rec.frames
-        .iter()
-        .map(|f| match f {
-            Frame::Output(b) => Step::Feed(b),
-            Frame::Resize(c, r) => Step::Resize(*c, *r),
-        })
-        .collect()
-}
-
-fn describe(step: &Step<'_>) -> String {
-    match step {
-        Step::Feed(b) => format!("output of {} bytes", b.len()),
-        Step::Resize(c, r) => format!("resize to {c}x{r}"),
-    }
-}
-
-/// The differences of one recording, or `None` when the engines agree.
+/// The differences of one recording not accounted for in
+/// differences.toml, or `None` when it passes.
 fn replay(path: &Path) -> Option<String> {
     let rec = format::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let steps = steps(&rec);
-    let diff = compare_steps(rec.cols, rec.rows, SCROLLBACK, &steps).err()?;
+    let file = path.file_name().unwrap().to_string_lossy();
+    let lines = judge_recording(&file, &rec).err()?;
     Some(format!(
-        "recording {} ({}x{}) differs from Ghostty after frame {} of {} ({}):\n{}",
+        "recording {} ({}x{}):\n{}",
         path.display(),
         rec.cols,
         rec.rows,
-        diff.step + 1,
-        steps.len(),
-        describe(&steps[diff.step]),
-        diff.diffs.join("\n")
+        lines.join("\n")
     ))
 }
 
@@ -117,7 +99,7 @@ fn a_differing_recording_fails_with_the_diff_lines() {
     .unwrap();
     let msg = replay(&path).expect("the engines differ on this recording");
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(msg.contains("after frame 2 of 2"), "{msg}");
+    assert!(msg.contains("after step 1 of 2 (resize to 10x6)"), "{msg}");
     assert!(msg.contains("scrollback rows: kimbo=0 ghostty=5"), "{msg}");
 }
 
@@ -135,7 +117,14 @@ fn a_scrubbed_recording_still_matches_ghostty() {
     let (scrubbed, report) = scrub_recording(&rec, &secrets);
     assert_ne!(scrubbed, rec);
     assert!(report.counts()[&Category::Host] > 0);
-    let steps = steps(&scrubbed);
+    let steps: Vec<Step<'_>> = scrubbed
+        .frames
+        .iter()
+        .map(|f| match f {
+            Frame::Output(b) => Step::Feed(b),
+            Frame::Resize(c, r) => Step::Resize(*c, *r),
+        })
+        .collect();
     if let Err(d) = compare_steps(scrubbed.cols, scrubbed.rows, SCROLLBACK, &steps) {
         panic!(
             "scrubbed recording differs after frame {}:\n{}",
@@ -143,4 +132,23 @@ fn a_scrubbed_recording_still_matches_ghostty() {
             d.diffs.join("\n")
         );
     }
+}
+
+#[test]
+fn a_recording_without_output_fails() {
+    let dir = std::env::temp_dir().join(format!("vt-replay-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("empty.kvtrec");
+    format::write(
+        &path,
+        &Recording {
+            cols: 80,
+            rows: 24,
+            frames: vec![Frame::Resize(100, 30)],
+        },
+    )
+    .unwrap();
+    let msg = replay(&path);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(msg.is_some_and(|m| m.contains("no output")));
 }

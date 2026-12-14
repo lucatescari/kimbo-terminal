@@ -19,6 +19,10 @@
 //!
 //! Text is searched with the escape sequences taken out, so a word that a
 //! shell's syntax highlighting split into several colours is still found.
+//! Literals are also found cut off (htop's fixed-width columns, a partly
+//! typed path), hard-wrapped onto the next row (with gutters and box
+//! borders around the break) and percent-encoded in URIs (see
+//! `literal_hits`). Matching ignores ASCII case only.
 
 use crate::format::{Frame, Recording};
 use regex::bytes::Regex;
@@ -38,6 +42,10 @@ pub enum Category {
     Project,
     Extra,
     Clipboard,
+    /// An account or repository in a git hosting URL.
+    Account,
+    /// An IP or MAC address.
+    Address,
 }
 
 impl Category {
@@ -52,6 +60,8 @@ impl Category {
             Category::Project => "project",
             Category::Extra => "extra",
             Category::Clipboard => "clipboard",
+            Category::Account => "account",
+            Category::Address => "address",
         }
     }
 
@@ -64,6 +74,8 @@ impl Category {
             Category::Name => b"name",
             Category::Email => b"mail",
             Category::Project => b"proj",
+            Category::Account => b"acct",
+            Category::Address => b"ip",
             Category::Token | Category::Extra | Category::Clipboard => b"x",
         }
     }
@@ -203,6 +215,16 @@ pub fn scrub(bytes: &[u8], secrets: &Secrets) -> Scrubbed {
     let mut done = vec![false; bytes.len()];
     let mut report = Report::default();
     let views = views(bytes);
+    // Accounts in git hosting URLs are replaced wherever else they appear.
+    let mut secrets = secrets.clone();
+    for view in &views {
+        let vb: Vec<u8> = view.positions.iter().map(|&p| bytes[p]).collect();
+        for (_, owner) in git_host_parts(&vb) {
+            if let Some((s, e)) = owner {
+                secrets.add(Category::Account, &String::from_utf8_lossy(&vb[s..e]));
+            }
+        }
+    }
     for view in &views {
         let mut pass = Pass {
             out: &mut out,
@@ -214,9 +236,9 @@ pub fn scrub(bytes: &[u8], secrets: &Secrets) -> Scrubbed {
         match view.kind {
             ViewKind::Clipboard => pass.clipboard(),
             ViewKind::Cwd => pass.uri_host(),
-            ViewKind::Text => {}
+            ViewKind::Text | ViewKind::Link => {}
         }
-        pass.general(secrets);
+        pass.general(&secrets, view.kind);
     }
     report.sort();
     Scrubbed { bytes: out, report }
@@ -260,22 +282,28 @@ pub fn scrub_recording(rec: &Recording, secrets: &Secrets) -> (Recording, Report
 }
 
 /// The self-check: every literal of `secrets` still found in `bytes`,
-/// anywhere in the raw bytes (ignoring ASCII case) or in text or payloads
-/// with the escape sequences taken out.
+/// anywhere in the raw bytes (ignoring ASCII case), or in the text or a
+/// payload the way the scrubber looks: with the escape sequences taken out,
+/// across a hard wrap, cut off at a cell boundary, or percent-encoded.
 pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
     let raw = bytes.to_ascii_lowercase();
-    let views: Vec<Vec<u8>> = views(bytes)
-        .iter()
-        .map(|v| v.positions.iter().map(|&p| raw[p]).collect())
-        .collect();
+    let mut found = vec![false; secrets.literals.len()];
+    for (i, (_, lit)) in secrets.literals.iter().enumerate() {
+        let needle = lit.to_ascii_lowercase().into_bytes();
+        found[i] = find(&raw, &needle, 0).is_some();
+    }
+    for view in views(bytes) {
+        let vb: Vec<u8> = view.positions.iter().map(|&p| bytes[p]).collect();
+        for hit in literal_hits(&vb, &view.positions, view.kind, secrets) {
+            found[hit.literal] = true;
+        }
+    }
     secrets
         .literals
         .iter()
-        .filter(|(_, lit)| {
-            let needle = lit.to_ascii_lowercase().into_bytes();
-            find(&raw, &needle, 0).is_some() || views.iter().any(|v| find(v, &needle, 0).is_some())
-        })
-        .cloned()
+        .zip(found)
+        .filter(|(_, f)| *f)
+        .map(|(l, _)| l.clone())
         .collect()
 }
 
@@ -287,6 +315,17 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     (from..=hay.len() - needle.len()).find(|&i| hay[i..].starts_with(needle))
 }
 
+/// All non-overlapping occurrences of `needle` in `hay`.
+fn find_all(hay: &[u8], needle: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = find(hay, needle, from) {
+        out.push(i);
+        from = i + needle.len();
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewKind {
     /// Printed text, or a payload scrubbed like text.
@@ -295,6 +334,8 @@ enum ViewKind {
     Clipboard,
     /// An OSC 7 working directory URI.
     Cwd,
+    /// An OSC 8 hyperlink (parameters and URI).
+    Link,
 }
 
 /// A run of scrubbable bytes, by position in the stream: either all the
@@ -464,11 +505,233 @@ fn osc_payload(bytes: &[u8], seq: &[usize]) -> Vec<View> {
             kind: ViewKind::Cwd,
             positions: rest.to_vec(),
         }],
+        b"8" => vec![View {
+            kind: ViewKind::Link,
+            positions: rest.to_vec(),
+        }],
         _ => vec![View {
             kind: ViewKind::Text,
             positions: rest.to_vec(),
         }],
     }
+}
+
+/// One place a literal was found in a view: the view indices of its bytes
+/// (whole characters, in order, not always contiguous).
+struct Hit {
+    literal: usize,
+    indices: Vec<usize>,
+}
+
+/// Every place a literal of `secrets` appears in a view (`bytes` are the
+/// view's original bytes, `positions` their stream positions):
+/// 1. whole, ignoring ASCII case;
+/// 2. whole across a hard wrap: CR and LF, cursor moves and other escape
+///    sequences, and the gutter, padding and box borders next to them
+///    (spaces, `|`, box drawing) taken out;
+/// 3. cut off: a prefix of at least four characters that ends inside a word
+///    of the literal and is followed by something that is not a letter or
+///    digit (a padded column, a line end, a cursor move, the end);
+/// 4. percent-encoded, in a URI payload.
+fn literal_hits(bytes: &[u8], positions: &[usize], kind: ViewKind, secrets: &Secrets) -> Vec<Hit> {
+    let lower = bytes.to_ascii_lowercase();
+    let mut order: Vec<usize> = (0..secrets.literals.len()).collect();
+    // Longest first, so the home path is one replacement, not a user name
+    // inside a path.
+    order.sort_by_key(|&i| std::cmp::Reverse(secrets.literals[i].1.len()));
+    let dewrapped = dewrap(bytes, positions);
+    let dewrapped_lower: Vec<u8> = dewrapped.iter().map(|&i| lower[i]).collect();
+    let decoded = matches!(kind, ViewKind::Cwd | ViewKind::Link).then(|| percent_decode(&lower));
+    let mut hits = Vec::new();
+    for &li in &order {
+        let lit = &secrets.literals[li].1;
+        let needle = lit.to_ascii_lowercase().into_bytes();
+        for i in find_all(&lower, &needle) {
+            hits.push(Hit {
+                literal: li,
+                indices: (i..i + needle.len()).collect(),
+            });
+        }
+        for i in find_all(&dewrapped_lower, &needle) {
+            hits.push(Hit {
+                literal: li,
+                indices: dewrapped[i..i + needle.len()].to_vec(),
+            });
+        }
+        for (s, e) in cut_off(&lower, &needle) {
+            hits.push(Hit {
+                literal: li,
+                indices: (s..e).collect(),
+            });
+        }
+        if let Some((dec, groups)) = &decoded {
+            for i in find_all(dec, &needle) {
+                let (s, e) = (groups[i].0, groups[i + needle.len() - 1].1);
+                if lower[s..e].contains(&b'%') {
+                    hits.push(Hit {
+                        literal: li,
+                        indices: (s..e).collect(),
+                    });
+                }
+            }
+        }
+    }
+    hits
+}
+
+/// Prefixes of `needle` in `hay` that look cut off (see [`literal_hits`]).
+fn cut_off(hay: &[u8], needle: &[u8]) -> Vec<(usize, usize)> {
+    let Ok(lit) = std::str::from_utf8(needle) else {
+        return Vec::new();
+    };
+    let first4: usize = lit.chars().take(4).map(char::len_utf8).sum();
+    if lit.chars().count() <= 4 {
+        return Vec::new();
+    }
+    let word = |c: char| c.is_alphanumeric();
+    let mut out = Vec::new();
+    for i in find_all(hay, &needle[..first4]) {
+        let mut m = first4;
+        while m < needle.len() && i + m < hay.len() && hay[i + m] == needle[m] {
+            m += 1;
+        }
+        while !lit.is_char_boundary(m) {
+            m -= 1;
+        }
+        if m >= needle.len() {
+            continue; // whole: found as such
+        }
+        let (Some(last), Some(next_lit)) = (lit[..m].chars().last(), lit[m..].chars().next())
+        else {
+            continue;
+        };
+        // Cut inside a word of the literal, not at its own word break.
+        if !word(last) || !word(next_lit) {
+            continue;
+        }
+        // Followed by a cell boundary, not by more of another word.
+        let follows = hay.get(i + m).copied();
+        if follows.is_some_and(|b| b.is_ascii_alphanumeric()) {
+            continue;
+        }
+        out.push((i, i + m));
+    }
+    out
+}
+
+fn is_newline(b: u8) -> bool {
+    b == b'\r' || b == b'\n'
+}
+
+/// The byte length of a wrap decoration (space, tab, `|` or a box drawing
+/// character) that ends just before `end`, if there is one.
+fn decoration_before(bytes: &[u8], end: usize) -> Option<usize> {
+    if end >= 1 && matches!(bytes[end - 1], b' ' | b'\t' | b'|') {
+        return Some(1);
+    }
+    (end >= 3 && is_box(&bytes[end - 3..end])).then_some(3)
+}
+
+fn decoration_after(bytes: &[u8], start: usize) -> Option<usize> {
+    if start < bytes.len() && matches!(bytes[start], b' ' | b'\t' | b'|') {
+        return Some(1);
+    }
+    (start + 3 <= bytes.len() && is_box(&bytes[start..start + 3])).then_some(3)
+}
+
+/// U+2500 to U+257F, box drawing.
+fn is_box(b: &[u8]) -> bool {
+    b[0] == 0xe2 && (b[1] == 0x94 || b[1] == 0x95) && (0x80..=0xbf).contains(&b[2])
+}
+
+/// The view indices left once line breaks, escape-sequence gaps and the
+/// wrap decorations around them are taken out.
+fn dewrap(bytes: &[u8], positions: &[usize]) -> Vec<usize> {
+    let n = bytes.len();
+    let mut drop = vec![false; n];
+    let mut breaks = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if is_newline(bytes[i]) {
+            let mut j = i;
+            while j < n && is_newline(bytes[j]) {
+                drop[j] = true;
+                j += 1;
+            }
+            breaks.push((i, j));
+            i = j;
+        } else {
+            if i > 0 && positions[i] != positions[i - 1] + 1 && !is_newline(bytes[i - 1]) {
+                breaks.push((i, i));
+            }
+            i += 1;
+        }
+    }
+    for (left, right) in breaks {
+        let mut k = left;
+        for _ in 0..16 {
+            let Some(len) = decoration_before(bytes, k) else {
+                break;
+            };
+            k -= len;
+            drop[k..k + len].iter_mut().for_each(|d| *d = true);
+        }
+        let mut k = right;
+        for _ in 0..16 {
+            let Some(len) = decoration_after(bytes, k) else {
+                break;
+            };
+            drop[k..k + len].iter_mut().for_each(|d| *d = true);
+            k += len;
+        }
+    }
+    (0..n).filter(|&i| !drop[i]).collect()
+}
+
+/// `bytes` with `%XX` decoded (lowercased), and for each decoded byte the
+/// view index range it came from.
+fn percent_decode(bytes: &[u8]) -> (Vec<u8>, Vec<(usize, usize)>) {
+    let hex = |b: u8| (b as char).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut groups = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(((h * 16 + l) as u8).to_ascii_lowercase());
+                groups.push((i, i + 3));
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        groups.push((i, i + 1));
+        i += 1;
+    }
+    (out, groups)
+}
+
+/// The owner and repository parts (view byte ranges) of git hosting URLs:
+/// `github.com:owner/repo`, `https://gitlab.com/owner/repo`, bitbucket.org.
+/// A trailing `.git` is not part of the repository name.
+type Range = (usize, usize);
+fn git_host_parts(bytes: &[u8]) -> Vec<(Option<Range>, Option<Range>)> {
+    patterns()
+        .git_host
+        .captures_iter(bytes)
+        .map(|c| {
+            let owner = c.get(1).map(|m| (m.start(), m.end()));
+            let repo = c.get(2).map(|m| {
+                let end = if bytes[m.start()..m.end()].ends_with(b".git") {
+                    m.end() - 4
+                } else {
+                    m.end()
+                };
+                (m.start(), end)
+            });
+            (repo, owner)
+        })
+        .collect()
 }
 
 /// Scrubbing one view.
@@ -482,42 +745,30 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Replace the view bytes `start..end` (whole characters) and count it,
-    /// unless every byte there was already replaced.
     fn replace(&mut self, start: usize, end: usize, category: Category) {
-        let range = &self.positions[start..end];
-        if range.iter().all(|&p| self.done[p]) {
+        let indices: Vec<usize> = (start..end).collect();
+        self.replace_indices(&indices, category);
+    }
+
+    /// Replace the view bytes at `indices` (whole characters, in order) and
+    /// count it, unless every byte there was already replaced.
+    fn replace_indices(&mut self, indices: &[usize], category: Category) {
+        if indices.is_empty() || indices.iter().all(|&k| self.done[self.positions[k]]) {
             return;
         }
-        let original = String::from_utf8_lossy(&self.bytes[start..end]).into_owned();
-        let mut fill = Fill::new(category);
-        let mut k = start;
-        while k < end {
-            let len = utf8_len(self.bytes[k]).min(end - k);
-            let chunk = &self.bytes[k..k + len];
-            let mut buf = [0u8; 4];
-            let new: &[u8] = match std::str::from_utf8(chunk)
-                .ok()
-                .and_then(|s| s.chars().next())
-            {
-                Some(c) => fill.next(c).encode_utf8(&mut buf).as_bytes(),
-                // Not UTF-8: one byte, replaced by a letter.
-                None => {
-                    buf[0] = fill.letter();
-                    &buf[..1]
-                }
-            };
-            let len = new.len();
-            for (j, &nb) in new.iter().enumerate() {
-                let p = self.positions[k + j];
-                if !self.done[p] {
-                    self.out[p] = nb;
-                    self.done[p] = true;
-                }
+        let original_bytes: Vec<u8> = indices.iter().map(|&k| self.bytes[k]).collect();
+        let original = String::from_utf8_lossy(&original_bytes).into_owned();
+        let new = fill_bytes(&original_bytes, category);
+        debug_assert_eq!(new.len(), indices.len());
+        for (&k, &nb) in indices.iter().zip(&new) {
+            let p = self.positions[k];
+            if !self.done[p] {
+                self.out[p] = nb;
+                self.done[p] = true;
             }
-            k += len;
         }
-        self.report.record(category, original, range[0]);
+        self.report
+            .record(category, original, self.positions[indices[0]]);
     }
 
     /// OSC 52 data: every byte becomes `A` (still valid base64), unless it
@@ -552,19 +803,10 @@ impl Pass<'_> {
     }
 
     /// Literals, then the shapes, over the whole view.
-    fn general(&mut self, secrets: &Secrets) {
-        let lower = self.bytes.to_ascii_lowercase();
-        let mut literals: Vec<&(Category, String)> = secrets.literals.iter().collect();
-        // Longest first, so the home path is one replacement, not a user
-        // name inside a path.
-        literals.sort_by_key(|(_, l)| std::cmp::Reverse(l.len()));
-        for (category, lit) in literals {
-            let needle = lit.to_ascii_lowercase().into_bytes();
-            let mut from = 0;
-            while let Some(i) = find(&lower, &needle, from) {
-                self.replace(i, i + needle.len(), *category);
-                from = i + needle.len();
-            }
+    fn general(&mut self, secrets: &Secrets, kind: ViewKind) {
+        for hit in literal_hits(&self.bytes, self.positions, kind, secrets) {
+            let category = secrets.literals[hit.literal].0;
+            self.replace_indices(&hit.indices, category);
         }
         let p = patterns();
         // Tokens with a known prefix: the prefix stays, the rest goes.
@@ -572,10 +814,36 @@ impl Pass<'_> {
             self.replace(m.0, m.1, Category::Token);
         }
         for m in captures(&p.email, &self.bytes, 0) {
-            self.replace(m.0, m.1, Category::Email);
+            // The ssh user of a git host is not anybody's address.
+            let ssh = [
+                &b"git@github.com"[..],
+                b"git@gitlab.com",
+                b"git@bitbucket.org",
+            ];
+            if !ssh.contains(&&self.bytes[m.0..m.1]) {
+                self.replace(m.0, m.1, Category::Email);
+            }
+        }
+        for (repo, owner) in git_host_parts(&self.bytes) {
+            for (s, e) in [owner, repo].into_iter().flatten() {
+                self.replace(s, e, Category::Account);
+            }
         }
         for m in captures(&p.project, &self.bytes, 1) {
             self.replace(m.0, m.1, Category::Project);
+        }
+        for m in captures(&p.project_host, &self.bytes, 1) {
+            self.replace(m.0, m.1, Category::Project);
+        }
+        for m in captures(&p.ipv4, &self.bytes, 0) {
+            if is_ipv4(&self.bytes, m) {
+                self.replace(m.0, m.1, Category::Address);
+            }
+        }
+        for m in captures(&p.ipv6, &self.bytes, 0) {
+            if is_ipv6(&self.bytes, m) {
+                self.replace(m.0, m.1, Category::Address);
+            }
         }
         for m in captures(&p.long_run, &self.bytes, 0) {
             // A run that overlaps a replacement already made (the prefix of
@@ -588,6 +856,41 @@ impl Pass<'_> {
     }
 }
 
+/// A dotted quad with octets up to 255, not part of a longer dotted or
+/// numbered run, and not 127.0.0.1 or 0.0.0.0.
+fn is_ipv4(bytes: &[u8], (s, e): Range) -> bool {
+    let joined = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_digit() || *b == b'.');
+    if joined(s.checked_sub(1).map(|i| &bytes[i])) || joined(bytes.get(e)) {
+        return false;
+    }
+    let text = &bytes[s..e];
+    if text == b"127.0.0.1" || text == b"0.0.0.0" {
+        return false;
+    }
+    text.split(|&b| b == b'.').all(|o| {
+        std::str::from_utf8(o)
+            .ok()
+            .and_then(|o| o.parse::<u16>().ok())
+            .is_some_and(|n| n <= 255)
+    })
+}
+
+/// An IPv6 address or a MAC address: hex groups joined by `:`, with `::`
+/// or at least five colons, at least two groups, standing alone (so
+/// `std::io` and `10:42:01` are not). `::1` stays.
+fn is_ipv6(bytes: &[u8], (s, e): Range) -> bool {
+    let joined =
+        |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b':' || *b == b'.');
+    if joined(s.checked_sub(1).map(|i| &bytes[i])) || joined(bytes.get(e)) {
+        return false;
+    }
+    let text = &bytes[s..e];
+    let colons = text.iter().filter(|&&b| b == b':').count();
+    let groups = text.split(|&b| b == b':').filter(|g| !g.is_empty()).count();
+    let double = find(text, b"::", 0).is_some();
+    groups >= 2 && (double || colons >= 5)
+}
+
 fn captures(re: &Regex, hay: &[u8], group: usize) -> Vec<(usize, usize)> {
     re.captures_iter(hay)
         .filter_map(|c| c.get(group).map(|m| (m.start(), m.end())))
@@ -598,6 +901,10 @@ struct Patterns {
     prefixed: Regex,
     email: Regex,
     project: Regex,
+    git_host: Regex,
+    project_host: Regex,
+    ipv4: Regex,
+    ipv6: Regex,
     long_run: Regex,
 }
 
@@ -605,7 +912,7 @@ fn patterns() -> &'static Patterns {
     static P: OnceLock<Patterns> = OnceLock::new();
     P.get_or_init(|| Patterns {
         prefixed: Regex::new(
-            r"(?-u)(?:^|[^A-Za-z0-9])(ya29\.|AIza|sk-|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[abposr]-)([A-Za-z0-9_.\-]{16,})",
+            r"(?-u)(?:^|[^A-Za-z0-9])(ya29\.|AIza|AKIA|ASIA|eyJ|sk-|sk_live_|sk_test_|rk_live_|rk_test_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[abposr]-)([A-Za-z0-9_.\-]{16,})",
         )
         .expect("prefixed token pattern"),
         email: Regex::new(
@@ -616,6 +923,16 @@ fn patterns() -> &'static Patterns {
             r"(?-u)(?:--project[= ]|projects?/|project = |project: |[Uu]sing project |Project ID: )([a-z][a-z0-9\-]{4,28}[a-z0-9])",
         )
         .expect("project pattern"),
+        git_host: Regex::new(
+            r"(?-u)(?:github\.com|gitlab\.com|bitbucket\.org)[:/]([A-Za-z0-9_.\-]+)(?:/([A-Za-z0-9_.\-]+))?",
+        )
+        .expect("git host pattern"),
+        project_host: Regex::new(
+            r"(?-u)(?:^|[^A-Za-z0-9\-.])([a-z][a-z0-9\-]{4,28}[a-z0-9])\.(?:web\.app|firebaseapp\.com|firebaseio\.com|appspot\.com|cloudfunctions\.net)",
+        )
+        .expect("project host pattern"),
+        ipv4: Regex::new(r"(?-u)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}").expect("ipv4 pattern"),
+        ipv6: Regex::new(r"(?-u)[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}").expect("ipv6 pattern"),
         long_run: Regex::new(r"(?-u)[A-Za-z0-9+/_\-]{32,}={0,2}").expect("long run pattern"),
     })
 }
@@ -652,6 +969,83 @@ fn utf8_len(first: u8) -> usize {
     }
 }
 
+/// The replacement for `original` (whole characters): same byte length,
+/// and every grapheme cluster as wide as before.
+fn fill_bytes(original: &[u8], category: Category) -> Vec<u8> {
+    let mut fill = Fill::new(category);
+    let mut out = Vec::with_capacity(original.len());
+    // Split into characters; bytes that are not UTF-8 become letters.
+    let mut chars: Vec<Option<char>> = Vec::new();
+    let mut k = 0;
+    while k < original.len() {
+        let len = utf8_len(original[k]).min(original.len() - k);
+        match std::str::from_utf8(&original[k..k + len]) {
+            Ok(s) => {
+                chars.push(s.chars().next());
+                k += len;
+            }
+            Err(_) => {
+                chars.push(None);
+                k += 1;
+            }
+        }
+    }
+    let mut i = 0;
+    while i < chars.len() {
+        let Some(c) = chars[i] else {
+            out.push(fill.letter());
+            i += 1;
+            continue;
+        };
+        // The cluster starting here (up to the next non-UTF-8 byte).
+        let run: Vec<char> = chars[i..].iter().map_while(|c| *c).collect();
+        let (n, width) = kimbo_vt::unicode::grapheme_width(&run);
+        let cluster = &run[..n.max(1)];
+        let joins = cluster.iter().any(|&c| {
+            c == '\u{200d}' || c == kimbo_vt::unicode::VS15 || c == kimbo_vt::unicode::VS16
+        });
+        if cluster.len() > 1 && width > 0 && (joins || width != kimbo_vt::unicode::width(c)) {
+            let len: usize = cluster.iter().map(|c| c.len_utf8()).sum();
+            fill.i += 1;
+            out.extend(cluster_fill(len, width));
+            i += cluster.len();
+        } else {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(fill.next(c).encode_utf8(&mut buf).as_bytes());
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Zero-width characters used to pad a cluster's replacement to its byte
+/// length: combining marks of two and three bytes.
+const PAD2: char = '\u{300}';
+const PAD3: char = '\u{20d0}';
+
+/// A replacement cluster of `len` bytes and `width` columns: one filler
+/// character, then combining marks.
+fn cluster_fill(len: usize, width: u8) -> Vec<u8> {
+    let bases: &[(usize, char)] = if width == 2 {
+        &[(4, '\u{20000}'), (3, '\u{ff58}')]
+    } else {
+        &[(4, '\u{1d431}'), (3, '\u{1e8b}'), (2, '\u{f8}'), (1, 'x')]
+    };
+    let (blen, base) = bases
+        .iter()
+        .copied()
+        .find(|(b, _)| *b <= len && len - b != 1)
+        .expect("a cluster of at least three bytes");
+    let mut s = String::from(base);
+    let mut rest = len - blen;
+    while rest > 0 {
+        let pad = if rest == 3 || rest == 5 { PAD3 } else { PAD2 };
+        s.push(pad);
+        rest -= pad.len_utf8();
+    }
+    s.into_bytes()
+}
+
 /// The replacement characters for one match.
 struct Fill {
     letters: &'static [u8],
@@ -683,10 +1077,9 @@ impl Fill {
     }
 
     /// The replacement for `c`. ASCII punctuation and white space stay, so
-    /// do zero-width characters (combining marks, joiners, variation
-    /// selectors, which carry no letters and change how neighbours join);
-    /// everything else becomes a letter or a filler character of the same
-    /// byte length and width.
+    /// do zero-width characters outside a joined cluster (combining marks
+    /// carry no letters); everything else becomes a letter or a filler
+    /// character of the same byte length and width.
     fn next(&mut self, c: char) -> char {
         if c.is_ascii() {
             return if c.is_ascii_alphanumeric() {
@@ -724,6 +1117,26 @@ mod tests {
             assert_eq!(c.len_utf8(), len, "{c:?}");
             assert_eq!(kimbo_vt::unicode::width(c), width, "{c:?}");
             assert!(!kimbo_vt::unicode::props(c).emoji_vs_base(), "{c:?}");
+        }
+        for pad in [PAD2, PAD3] {
+            assert_eq!(kimbo_vt::unicode::width(pad), 0);
+            assert!(kimbo_vt::unicode::props(pad).width_zero_in_grapheme());
+        }
+    }
+
+    #[test]
+    fn cluster_fillers_have_the_length_and_width_asked_for() {
+        for width in [1u8, 2] {
+            for len in 3..=24 {
+                let b = cluster_fill(len, width);
+                assert_eq!(b.len(), len);
+                let s: Vec<char> = std::str::from_utf8(&b).unwrap().chars().collect();
+                assert_eq!(
+                    kimbo_vt::unicode::grapheme_width(&s),
+                    (s.len(), width),
+                    "{s:?}"
+                );
+            }
         }
     }
 }

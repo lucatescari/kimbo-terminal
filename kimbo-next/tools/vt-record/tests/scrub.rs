@@ -297,3 +297,228 @@ fn the_summary_lists_categories_and_at_most_20_masked_originals() {
     assert_eq!(listed, 20, "{summary}");
     assert_eq!(out.report.originals().len(), 32);
 }
+
+/// A longer made-up identity, so cut-off parts of it are still long.
+fn long_secrets() -> Secrets {
+    let mut s = Secrets::new();
+    s.add(Category::User, "jdoeexample");
+    s.add(Category::Home, "/Users/jdoeexample");
+    s.add(Category::Host, "Jdoes-MacBook-Pro");
+    s.add(Category::Name, "Jane Doeson");
+    s
+}
+
+fn lossy(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn a_literal_cut_off_by_a_fixed_width_column_is_replaced() {
+    // htop cuts a long user name to its USER column.
+    let input =
+        b"  PID USER      PRI  NI\r\n 4242 jdoeexamp  17   0 x\r\n 4243 jdoeexamp  17   0 y\r\n";
+    let s = long_secrets();
+    assert!(
+        !scrub::remaining(input, &s).is_empty(),
+        "the self-check must see the cut-off name"
+    );
+    let out = scrub::scrub(input, &s);
+    let text = lossy(&out.bytes);
+    assert_eq!(out.bytes.len(), input.len());
+    assert!(!contains(&out.bytes, "jdoe"), "{text:?}");
+    assert!(
+        text.contains("  PID USER      PRI  NI\r\n 4242 "),
+        "{text:?}"
+    );
+    assert!(scrub::remaining(&out.bytes, &s).is_empty(), "{text:?}");
+}
+
+#[test]
+fn a_partly_typed_literal_redrawn_by_the_shell_is_replaced() {
+    // zsh-syntax-highlighting: the typed part, backspaces, and a redraw in
+    // another style.
+    let mut input = b"cd /Users/jdoeexa".to_vec();
+    input.extend(std::iter::repeat_n(b'\x08', 14));
+    input.extend_from_slice(b"\x1b[4m/Users/jdoeexam\x1b[24m");
+    let s = long_secrets();
+    assert!(!scrub::remaining(&input, &s).is_empty());
+    let out = scrub::scrub(&input, &s);
+    let text = lossy(&out.bytes);
+    assert_eq!(out.bytes.len(), input.len());
+    assert!(!contains(&out.bytes, "jdoe"), "{text:?}");
+    assert!(text.contains("\x1b[4m/"), "{text:?}");
+    assert!(text.ends_with("\x1b[24m"), "{text:?}");
+    assert!(scrub::remaining(&out.bytes, &s).is_empty(), "{text:?}");
+}
+
+#[test]
+fn a_hard_wrapped_literal_is_replaced_on_both_rows() {
+    let s = long_secrets();
+    for input in [
+        // A plain hard wrap with a gutter.
+        &b"| /Users/jdoeexa\r\n| mple/src/main.rs"[..],
+        // Ink: a box with padding and borders on both rows.
+        "\u{2502} /Users/jdoeexa \u{2502}\r\n\u{2502} mple/src      \u{2502}".as_bytes(),
+        // ratatui: the next row is reached by a cursor move, not CR LF.
+        b"\x1b[3;3H/Users/jdoeex\x1b[4;3Hample/src",
+        // Wrapped after only three characters.
+        b"  jdo\r\n  eexample is here",
+    ] {
+        assert!(
+            !scrub::remaining(input, &s).is_empty(),
+            "self-check misses {:?}",
+            lossy(input)
+        );
+        let out = scrub::scrub(input, &s);
+        let text = lossy(&out.bytes);
+        assert_eq!(out.bytes.len(), input.len());
+        for gone in ["jdo", "mple", "ample", "eexample"] {
+            assert!(!contains(&out.bytes, gone), "{gone} left in {text:?}");
+        }
+        assert!(scrub::remaining(&out.bytes, &s).is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_prefix_that_ends_where_the_literal_has_a_word_break_is_left() {
+    // `/Users` and `/Users/` are prefixes of the home path, `Jdoes` of the
+    // host name, but at a word break of the literal: other people's paths
+    // and the word stay.
+    let input = b"ls /Users/other /Users\r\nJdoes, and Jane\r\n";
+    let out = scrub::scrub(input, &long_secrets());
+    assert_eq!(lossy(&out.bytes), lossy(input));
+}
+
+#[test]
+fn more_token_shapes_are_found() {
+    let input = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE ASIAY34FZKBOKMUTVV7A\r\n\
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\r\n\
+stripe sk_live_51HabcdefGHIJKLmnop rk_test_51HabcdefGHIJKLmnop\r\n";
+    let out = scrub::scrub(input.as_bytes(), &secrets());
+    let text = lossy(&out.bytes);
+    assert_eq!(text.len(), input.len());
+    for gone in [
+        "IOSFODNN7EXAMPLE",
+        "Y34FZKBOKMUTVV7A",
+        "hbGciOiJIUzI1NiJ9",
+        "dozjgNryP4J3",
+        "51HabcdefGHIJKLmnop",
+    ] {
+        assert!(!text.contains(gone), "{gone} left in {text:?}");
+    }
+    assert!(text.contains("AWS_ACCESS_KEY_ID=AKIA"), "{text:?}");
+}
+
+#[test]
+fn the_account_in_a_git_hosting_url_is_replaced() {
+    let input = "origin  git@github.com:octo-person/secret-client-repo.git (fetch)\r\n\
+origin  https://gitlab.com/octo-person/secret-client-repo (push)\r\n\
+see https://bitbucket.org/octo-person/other\r\n";
+    let out = scrub::scrub(input.as_bytes(), &secrets());
+    let text = lossy(&out.bytes);
+    assert_eq!(text.len(), input.len());
+    for gone in ["octo-person", "secret-client-repo", "other"] {
+        assert!(!text.contains(gone), "{gone} left in {text:?}");
+    }
+    assert!(text.contains("git@github.com:"), "{text:?}");
+    assert!(text.contains("https://gitlab.com/"), "{text:?}");
+    assert!(text.contains(".git (fetch)"), "{text:?}");
+}
+
+#[test]
+fn ip_addresses_are_replaced_except_loopback_and_any() {
+    let input = "inet 192.0.2.107 netmask 0xffffff00 peer 10.0.0.2\r\n\
+listening on 127.0.0.1:8080 and 0.0.0.0:22\r\n\
+inet6 fe80::1c2b:3d4e:5f60:7182%en0 and 2001:db8:85a3::8a2e:370:7334, lo ::1\r\n\
+ether a4:83:e7:1f:2b:9c\r\n\
+std::io::Read at 10:42:01, v1.2.3\r\n";
+    let out = scrub::scrub(input.as_bytes(), &secrets());
+    let text = lossy(&out.bytes);
+    assert_eq!(text.len(), input.len());
+    for gone in [
+        "192.0.2.107",
+        "10.0.0.2",
+        "1c2b:3d4e",
+        "2001:db8",
+        "8a2e:370",
+        "a4:83:e7",
+    ] {
+        assert!(!text.contains(gone), "{gone} left in {text:?}");
+    }
+    for kept in [
+        "127.0.0.1:8080",
+        "0.0.0.0:22",
+        "lo ::1",
+        "std::io::Read at 10:42:01, v1.2.3",
+    ] {
+        assert!(text.contains(kept), "{kept} changed in {text:?}");
+    }
+}
+
+#[test]
+fn percent_encoded_literals_in_uris_are_replaced() {
+    let mut s = long_secrets();
+    s.add(Category::User, "jöße");
+    let input =
+        b"\x1b]7;file://h/Users/j%64oeexample/x\x07\x1b]7;file://h/Users/j%C3%B6%C3%9Fe\x07\
+\x1b]8;;file:///home/Jane%20Doeson/cv.pdf\x1b\\cv\x1b]8;;\x1b\\";
+    assert!(!scrub::remaining(input, &s).is_empty());
+    let out = scrub::scrub(input, &s);
+    let text = lossy(&out.bytes);
+    assert_eq!(out.bytes.len(), input.len());
+    assert!(scrub::remaining(&out.bytes, &s).is_empty(), "{text:?}");
+    for gone in ["%64oe", "%C3%B6", "Jane%20Doeson"] {
+        assert!(!text.contains(gone), "{gone} left in {text:?}");
+    }
+    assert!(text.starts_with("\x1b]7;file://"), "{text:?}");
+    assert!(text.ends_with("\x1b\\cv\x1b]8;;\x1b\\"), "{text:?}");
+}
+
+/// The cursor column after `bytes`, as kimbo-vt prints them.
+fn cursor_x(bytes: &[u8]) -> u16 {
+    let mut t = kimbo_vt::Terminal::new(80, 4, kimbo_vt::Config::default());
+    t.feed(bytes);
+    t.cursor().x
+}
+
+#[test]
+fn emoji_sequences_keep_their_width() {
+    // VS16 widens a narrow emoji base, ZWJ joins two wide emoji into one
+    // wide cluster: a replacement must print as wide as the original.
+    let mut s = Secrets::new();
+    s.add(Category::Name, "zoe\u{263a}\u{fe0f}");
+    s.add(Category::Extra, "dev\u{1f469}\u{200d}\u{1f4bb}");
+    for line in [
+        "hi zoe\u{263a}\u{fe0f}!",
+        "by dev\u{1f469}\u{200d}\u{1f4bb} ok",
+    ] {
+        let out = scrub::scrub(line.as_bytes(), &s);
+        let text = String::from_utf8(out.bytes.clone()).expect("valid UTF-8");
+        assert_eq!(text.len(), line.len(), "{text:?}");
+        assert_eq!(cursor_x(&out.bytes), cursor_x(line.as_bytes()), "{text:?}");
+        assert!(!text.contains("zoe") && !text.contains("dev"), "{text:?}");
+        assert!(
+            !text.contains('\u{263a}') && !text.contains('\u{1f469}'),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn project_ids_in_firebase_and_app_engine_host_names_are_replaced() {
+    let input =
+        "Hosting URL: https://acme-web-4821.web.app and https://other-proj-77.firebaseapp.com\r\n\
+db https://acme-rtdb-11.firebaseio.com, app https://acme-gae-5.appspot.com\r\n";
+    let out = scrub::scrub(input.as_bytes(), &secrets());
+    let text = lossy(&out.bytes);
+    assert_eq!(text.len(), input.len());
+    for gone in [
+        "acme-web-4821",
+        "other-proj-77",
+        "acme-rtdb-11",
+        "acme-gae-5",
+    ] {
+        assert!(!text.contains(gone), "{gone} left in {text:?}");
+    }
+    assert!(text.contains(".web.app and https://"), "{text:?}");
+}

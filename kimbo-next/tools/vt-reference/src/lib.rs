@@ -266,31 +266,9 @@ pub fn compare_steps(
     scrollback: usize,
     steps: &[Step<'_>],
 ) -> Result<(), StepsDifference> {
-    let mut kimbo = Terminal::new(
-        cols,
-        rows,
-        Config {
-            scrollback_lines: scrollback,
-            ..Config::default()
-        },
-    );
-    let mut ghostty = GhosttyTerminal::new(cols, rows, scrollback);
-    for (i, step) in steps.iter().enumerate() {
-        match *step {
-            Step::Feed(bytes) => {
-                kimbo.feed(bytes);
-                ghostty.feed(bytes);
-            }
-            Step::Resize(c, r) => {
-                kimbo.resize(c, r);
-                ghostty.resize(c, r);
-            }
-        }
-        let last = i + 1 == steps.len();
-        if last || matches!(step, Step::Resize(..)) {
-            if let Err(diffs) = compare_dumps_at_limit(&kimbo.dump(), &ghostty.dump(), scrollback) {
-                return Err(StepsDifference { step: i, diffs });
-            }
+    for (step, result) in compare_each_step(cols, rows, scrollback, steps) {
+        if let Err(diffs) = result {
+            return Err(StepsDifference { step, diffs });
         }
     }
     Ok(())
@@ -305,6 +283,131 @@ fn describe_steps(steps: &[Step<'_>]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Replay a recorded session through both engines, comparing after every
+/// resize and at the end, and judge every compared step against the
+/// `differences.toml` entries of kind `recording` for this file (`input`
+/// is the file name, `step` the step). The rules are those of every other
+/// entry: a step that differs needs an entry with exactly its lines, an
+/// entry whose step no longer differs (or is never compared) is stale, a
+/// pending entry passes but is reported. A recording with no output fails.
+pub fn judge_recording(file: &str, rec: &vt_record::format::Recording) -> Result<(), Vec<String>> {
+    judge_recording_with(&differences(), file, rec)
+}
+
+fn judge_recording_with(
+    entries: &[Difference],
+    file: &str,
+    rec: &vt_record::format::Recording,
+) -> Result<(), Vec<String>> {
+    use vt_record::format::Frame;
+    let has_output = rec
+        .frames
+        .iter()
+        .any(|f| matches!(f, Frame::Output(b) if !b.is_empty()));
+    if !has_output {
+        return Err(vec![format!("recording {file} has no output to replay")]);
+    }
+    let steps: Vec<Step<'_>> = rec
+        .frames
+        .iter()
+        .map(|f| match f {
+            Frame::Output(b) => Step::Feed(b),
+            Frame::Resize(c, r) => Step::Resize(*c, *r),
+        })
+        .collect();
+    let mine: Vec<&Difference> = entries
+        .iter()
+        .filter(|e| e.kind == Kind::Recording && e.input == file)
+        .collect();
+    let mut problems = Vec::new();
+    let mut compared = Vec::new();
+    for (i, result) in compare_each_step(
+        rec.cols,
+        rec.rows,
+        Config::default().scrollback_lines,
+        &steps,
+    ) {
+        compared.push(i);
+        let entry = mine.iter().copied().find(|e| e.step == Some(i));
+        if let Err(lines) = judge(entry, result) {
+            let what = match steps[i] {
+                Step::Feed(b) => format!("output of {} bytes", b.len()),
+                Step::Resize(c, r) => format!("resize to {c}x{r}"),
+            };
+            problems.extend(
+                lines
+                    .into_iter()
+                    .map(|l| format!("after step {i} of {} ({what}): {l}", steps.len())),
+            );
+        }
+    }
+    for e in &mine {
+        if !e.step.is_some_and(|s| compared.contains(&s)) {
+            problems.push(format!(
+                "differences.toml entry {:?} is stale: step {:?} of {file} is not compared \
+                 (only resizes and the last step are)",
+                e.name, e.step
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// Every comparison [`compare_steps`] makes, without stopping at the first
+/// difference: the step index and its result.
+fn compare_each_step(
+    cols: u16,
+    rows: u16,
+    scrollback: usize,
+    steps: &[Step<'_>],
+) -> Vec<(usize, Result<(), Vec<String>>)> {
+    let mut kimbo = Terminal::new(
+        cols,
+        rows,
+        Config {
+            scrollback_lines: scrollback,
+            ..Config::default()
+        },
+    );
+    let mut ghostty = GhosttyTerminal::new(cols, rows, scrollback);
+    let mut out = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        match *step {
+            Step::Feed(bytes) => {
+                kimbo.feed(bytes);
+                ghostty.feed(bytes);
+            }
+            Step::Resize(c, r) => {
+                kimbo.resize(c, r);
+                ghostty.resize(c, r);
+            }
+        }
+        if i + 1 == steps.len() || matches!(step, Step::Resize(..)) {
+            out.push((
+                i,
+                compare_dumps_at_limit(&kimbo.dump(), &ghostty.dump(), scrollback),
+            ));
+        }
+    }
+    out
+}
+
+/// Where a recording named in `differences.toml` lives: committed, or the
+/// owner's local folder.
+fn recording_path(file: &str) -> Option<std::path::PathBuf> {
+    let next = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    [
+        next.join("crates/kimbo-vt/tests/recordings").join(file),
+        next.join("recordings/local").join(file),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
 }
 
 /// The reply bytes of both engines after `bytes`, judged against an entry of
@@ -419,11 +522,27 @@ pub fn check_differences() -> Result<Vec<String>, Vec<String>> {
 fn check_entries(entries: &[Difference]) -> Result<Vec<String>, Vec<String>> {
     let mut problems = Vec::new();
     let mut pending = Vec::new();
+    let mut recordings_done: Vec<&str> = Vec::new();
     for e in entries {
         let bytes = unescape(&e.input);
         let result = match e.kind {
             Kind::Grid => compare_with(Some(e), e.cols, e.rows, &bytes),
             Kind::Reply => compare_reply_with(Some(e), e.cols, e.rows, &bytes),
+            // All entries of one recording are judged together, once.
+            Kind::Recording if recordings_done.contains(&e.input.as_str()) => Ok(()),
+            Kind::Recording => {
+                recordings_done.push(&e.input);
+                match recording_path(&e.input) {
+                    None => Err(vec![format!(
+                        "differences.toml entry {:?}: recording {} not found",
+                        e.name, e.input
+                    )]),
+                    Some(path) => match vt_record::format::read(&path) {
+                        Err(err) => Err(vec![format!("{}: {err}", path.display())]),
+                        Ok(rec) => judge_recording_with(entries, &e.input, &rec),
+                    },
+                }
+            }
         };
         match result {
             Ok(()) if e.status == Status::Pending => pending.push(e.name.clone()),
@@ -493,6 +612,9 @@ pub struct Difference {
     /// to the pty.
     #[serde(default)]
     pub kind: Kind,
+    /// For kind `recording`: the step (0-based frame index) compared.
+    #[serde(default)]
+    pub step: Option<usize>,
 }
 
 /// What a `differences.toml` entry is about.
@@ -505,6 +627,9 @@ pub enum Kind {
     /// The bytes the engines write back to the program differ; `diffs` holds
     /// one `reply: kimbo=".." ghostty=".."` line per differing case.
     Reply,
+    /// A recorded session differs: `input` is the recording's file name,
+    /// `step` the step after which the grids differ, `diffs` the lines.
+    Recording,
 }
 
 thread_local! {
@@ -633,5 +758,141 @@ mod tests {
         let bytes: Vec<u8> = (0..=255).collect();
         assert_eq!(unescape(&escape(&bytes)), bytes);
         assert_eq!(unescape(&escape(b"\x1b[3J a\\b\"'")), b"\x1b[3J a\\b\"'");
+    }
+
+    // Recording entries (ruling R20).
+
+    use vt_record::format::{Frame, Recording};
+
+    /// A recording the engines differ on: the "alt ED 22" bytes, then a
+    /// resize to the same size (step 1, the only compared step).
+    fn differing_recording() -> Recording {
+        let e = differences()
+            .into_iter()
+            .find(|d| d.name == "alt ED 22")
+            .unwrap();
+        Recording {
+            cols: e.cols,
+            rows: e.rows,
+            frames: vec![
+                Frame::Output(unescape(&e.input)),
+                Frame::Resize(e.cols, e.rows),
+            ],
+        }
+    }
+
+    const FOUND: &str = "scrollback rows: kimbo=0 ghostty=5";
+
+    fn rec_entry(file: &str, step: usize, status: Status, diffs: &[&str]) -> Difference {
+        let mut e = entry(status, diffs);
+        e.kind = Kind::Recording;
+        e.name = format!("recording {file} step {step}");
+        e.input = file.to_string();
+        e.step = Some(step);
+        e
+    }
+
+    #[test]
+    fn a_differing_recording_without_an_entry_fails_with_the_lines() {
+        let err = judge_recording_with(&[], "r.kvtrec", &differing_recording()).unwrap_err();
+        assert!(err.iter().any(|l| l.contains(FOUND)), "{err:?}");
+        assert!(err.iter().any(|l| l.contains("step 1")), "{err:?}");
+    }
+
+    #[test]
+    fn a_recording_entry_with_the_exact_lines_passes() {
+        let rec = differing_recording();
+        let approved = rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND]);
+        assert_eq!(judge_recording_with(&[approved], "r.kvtrec", &rec), Ok(()));
+        // Pending passes too, but is reported.
+        let pending = rec_entry("r.kvtrec", 1, Status::Pending, &[FOUND]);
+        PENDING.with(|p| p.borrow_mut().clear());
+        assert_eq!(
+            judge_recording_with(std::slice::from_ref(&pending), "r.kvtrec", &rec),
+            Ok(())
+        );
+        assert_eq!(PENDING.with(|p| p.borrow().clone()), [pending.name]);
+        // An entry for another file does not apply.
+        let other = rec_entry("other.kvtrec", 1, Status::Approved, &[FOUND]);
+        assert!(judge_recording_with(&[other], "r.kvtrec", &rec).is_err());
+    }
+
+    #[test]
+    fn a_recording_entry_does_not_hide_other_lines() {
+        let rec = differing_recording();
+        // The entry lacks the found line: it is not hidden.
+        let lacking = rec_entry("r.kvtrec", 1, Status::Approved, &["something else"]);
+        let err = judge_recording_with(&[lacking], "r.kvtrec", &rec).unwrap_err();
+        assert!(err.iter().any(|l| l.contains(FOUND)), "{err:?}");
+        // A recorded line that no longer appears fails as well.
+        let extra = rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND, "gone line"]);
+        let err = judge_recording_with(&[extra], "r.kvtrec", &rec).unwrap_err();
+        assert!(err.iter().any(|l| l.contains("gone line")), "{err:?}");
+    }
+
+    #[test]
+    fn a_stale_recording_entry_fails() {
+        // The engines agree on this recording now.
+        let same = Recording {
+            cols: 10,
+            rows: 6,
+            frames: vec![Frame::Output(b"hello".to_vec()), Frame::Resize(12, 6)],
+        };
+        let e = rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND]);
+        let err = judge_recording_with(&[e], "r.kvtrec", &same).unwrap_err();
+        assert!(err[0].contains("stale"), "{err:?}");
+        // An entry for a step that is never compared (0 is a feed that is
+        // not the last step) or past the end is stale too.
+        for step in [0, 7] {
+            let e = rec_entry("r.kvtrec", step, Status::Pending, &[FOUND]);
+            let mut entries = vec![e];
+            entries.push(rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND]));
+            let err =
+                judge_recording_with(&entries, "r.kvtrec", &differing_recording()).unwrap_err();
+            assert!(err.iter().any(|l| l.contains("stale")), "{step}: {err:?}");
+        }
+        // And the whole-file check finds an entry whose recording is gone.
+        let missing = rec_entry("no-such-recording.kvtrec", 1, Status::Approved, &[FOUND]);
+        assert!(check_entries(&[missing]).is_err());
+    }
+
+    #[test]
+    fn a_recording_without_output_fails() {
+        for frames in [
+            vec![],
+            vec![Frame::Resize(5, 5)],
+            vec![Frame::Output(vec![])],
+        ] {
+            let rec = Recording {
+                cols: 10,
+                rows: 6,
+                frames,
+            };
+            let err = judge_recording_with(&[], "r.kvtrec", &rec).unwrap_err();
+            assert!(err[0].contains("no output"), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn a_recording_entry_parses() {
+        let one: DifferencesFile = toml::from_str(
+            r#"
+            [[difference]]
+            name = "recording vim.kvtrec step 4"
+            kind = "recording"
+            input = "vim.kvtrec"
+            step = 4
+            kimbo = "a"
+            ghostty = "b"
+            reason = "r"
+            status = "pending"
+            cols = 80
+            rows = 24
+            diffs = ["x"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(one.difference[0].kind, Kind::Recording);
+        assert_eq!(one.difference[0].step, Some(4));
     }
 }

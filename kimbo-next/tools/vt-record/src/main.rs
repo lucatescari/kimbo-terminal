@@ -12,7 +12,9 @@ use vt_record::scrub::{self, mask, Category, Secrets};
 
 const USAGE: &str = "usage:
   vt-record record [--size COLSxROWS] --out recordings/local/NAME.kvtrec -- COMMAND [ARGS...]
-  vt-record scrub IN.kvtrec --out OUT.kvtrec [--extra TEXT]...";
+  vt-record scrub IN.kvtrec --out OUT.kvtrec [--extra TEXT]...
+      [--user TEXT] [--home PATH] [--host TEXT] [--name TEXT]   more literals of that kind
+      [--no-detect]   read nothing from the environment (for tests only)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -76,6 +78,8 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
     let mut input = None;
     let mut out = None;
     let mut extra = Vec::new();
+    let mut named = Vec::new();
+    let mut detect = true;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -86,6 +90,20 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
             "--extra" => {
                 extra.push(value(args, i)?.to_string());
                 i += 2;
+            }
+            "--user" | "--home" | "--host" | "--name" => {
+                let category = match args[i].as_str() {
+                    "--user" => Category::User,
+                    "--home" => Category::Home,
+                    "--host" => Category::Host,
+                    _ => Category::Name,
+                };
+                named.push((category, value(args, i)?.to_string()));
+                i += 2;
+            }
+            "--no-detect" => {
+                detect = false;
+                i += 1;
             }
             a if !a.starts_with("--") && input.is_none() => {
                 input = Some(PathBuf::from(a));
@@ -106,10 +124,20 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
         ));
     }
 
-    let secrets = Secrets::detect(&extra);
+    let mut secrets = if detect {
+        Secrets::detect(&[])
+    } else {
+        Secrets::new()
+    };
+    for (category, literal) in &named {
+        secrets.add(*category, literal);
+    }
+    for e in &extra {
+        secrets.add(Category::Extra, e);
+    }
     let has = |c: Category| secrets.literals().iter().any(|(k, _)| *k == c);
     if !has(Category::User) && !has(Category::Home) {
-        return Err("could not detect the user name or the home folder (USER and HOME are unset); refusing to scrub without them".into());
+        return Err("no user name or home folder to look for (USER and HOME are unset; name them with --user and --home); refusing to scrub without them".into());
     }
 
     let (scrubbed, report) = scrub::scrub_recording(&rec, &secrets);
@@ -126,10 +154,7 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
     let left = scrub::remaining(&all, &secrets);
 
     println!("vt-record scrub: {} -> {}", input.display(), out.display());
-    println!(
-        "searched for {} detected literals:",
-        secrets.literals().len()
-    );
+    println!("searched for {} literals:", secrets.literals().len());
     for (c, l) in secrets.literals() {
         println!("  {:<9} {}", c.to_string(), mask(l));
     }
@@ -142,9 +167,21 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
         println!("nothing was written.");
         return Ok(ExitCode::from(1));
     }
-    format::write(&out, &scrubbed).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    // Never overwrite: an earlier scrubbed copy stays until it is deleted.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&out)
+        .map_err(|e| {
+            format!(
+                "cannot create {}: {e} (scrubbed copies are never overwritten)",
+                out.display()
+            )
+        })?;
+    std::io::Write::write_all(&mut file, &format::encode(&scrubbed))
+        .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     println!(
-        "self-check passed: none of the {} detected literals remain",
+        "self-check passed: none of the {} literals remain",
         secrets.literals().len()
     );
     println!("wrote {}", out.display());

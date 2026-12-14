@@ -15,6 +15,12 @@
 #             compares the bytes written back to the program, and `diffs`
 #             holds one `reply: kimbo=".." ghostty=".."` line (escaped as
 #             `input` is, with the crate version written `<version>`).
+#             "recording" is a recorded session (tools/vt-reference/tests/
+#             recordings.rs): `input` is the .kvtrec file name, `cols` and
+#             `rows` its starting size, and `diffs` the lines after step
+#             `step` (0-based frame index; only resizes and the last step
+#             are compared). One entry per differing step.
+#   step    = for kind "recording" only, see above.
 #
 # A listed case passes only when the differences found equal `diffs` line
 # for line; any other difference, or a recorded one that went away, fails

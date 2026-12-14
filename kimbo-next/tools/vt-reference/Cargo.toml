@@ -19,10 +19,11 @@ libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "1f92d0
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# The .kvtrec recording format: recorded sessions are replayed, and their
+# differences.toml entries checked, through this crate.
+vt-record = { path = "../vt-record" }
 
 [dev-dependencies]
-# The .kvtrec format, for the recorded-session replay test.
-vt-record = { path = "../vt-record" }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]

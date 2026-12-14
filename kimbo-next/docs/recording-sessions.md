@@ -68,6 +68,8 @@ inside Kimbo.
 - Do not open files with secrets (`.env`, credentials, private keys).
 - Password prompts do not echo, so a typed password is not recorded. A
   password pasted at a prompt that does echo is.
+- Do not run `env`, `printenv`, `set` or `export` without arguments while
+  recording. They print every environment variable, tokens included.
 
 ### The programs to record
 
@@ -93,9 +95,29 @@ cd ~/scratch/some-open-source-project
 vt-record record --out "$KVT_LOCAL/vim.kvtrec" -- vim README.md
 ```
 
-gcloud and firebase print project ids, project numbers and account emails.
-Note every project id, project number and client name you see on screen;
-you pass them to the scrubber in the next step.
+### What each program shows that the scrubber cannot know
+
+Watch for these while you record, and write each one down; you pass them
+to the scrubber with `--extra` in the next step.
+
+- Claude Code: your organization name and plan on the welcome screen, the
+  names of projects and files it reads, anything it prints from them.
+- Codex and Antigravity CLI: the account or workspace name on the start
+  screen, project and file names.
+- git: other authors' names and emails in `git log`, private repository
+  and branch names, file names. The account and repository in github.com,
+  gitlab.com and bitbucket.org remote URLs are replaced on their own.
+- gcloud: in `gcloud projects list` and `gcloud config list`, every project
+  id and project number, configuration names, service account names, and
+  the region names of private resources. Only the active project is found
+  on its own.
+- firebase: in `firebase projects:list`, every project id and number and
+  every display name. Project ids in hosting addresses (`*.web.app`,
+  `*.firebaseapp.com`) are replaced on their own.
+- htop: other users' names and the full command lines of every process,
+  which can contain paths, hosts and tokens. Sort or filter so that mostly
+  your own harmless processes show.
+- vim and less: everything in the file you open.
 
 ## 3. Scrub it
 
@@ -114,20 +136,38 @@ The scrubber finds on its own, from your environment at scrub time:
   working directory report), your full name, and your git and gcloud
   identities;
 - the active gcloud and firebase projects;
-- by shape: email addresses, tokens (`ya29.`, `AIza`, `sk-`, `ghp_` and
-  similar), long base64 and hex strings (keys, hashes, ids), and project ids
-  after `--project`, `projects/` and similar;
+- by shape: email addresses, tokens (`ya29.`, `AIza`, `AKIA`, `eyJ`, `sk-`,
+  `ghp_` and similar), long base64 and hex strings (keys, hashes, ids),
+  project ids after `--project`, `projects/` and similar and in firebase and
+  App Engine addresses, IP addresses (except `127.0.0.1`, `0.0.0.0` and
+  `::1`), MAC addresses, and the account and repository in git hosting URLs;
 - window titles, link addresses and clipboard contents that a program sends
   to the terminal. A clipboard payload is always replaced in full.
+
+The literals it detects (and your `--extra` values) are also found when
+they are not whole on screen:
+
+- cut off, for example a long user name shortened to fit htop's USER
+  column, as long as at least four characters show;
+- partly typed, while the shell redraws what you are typing;
+- wrapped onto the next row, also inside a box drawn by Claude Code or
+  Codex, with or without a border or gutter;
+- percent-encoded in a link or working directory address (`Jane%20Doe`).
+
+Matching ignores upper and lower case for the letters A to Z only. For
+other letters (`ö`, `É`), name every spelling you use with `--extra`.
 
 Every replacement has the same length and width as the original, so the
 recording still lines up column for column. Long hashes (git commit ids,
 for example) are replaced too; that is expected.
 
 At the end the scrubber checks its own output for every literal it looked
-for. If one is still there, it prints `self-check FAILED`, writes nothing
-and exits with an error. Send that output as it is; do not try to work
-around it.
+for, whole, cut off, wrapped and encoded. If one is still there, it prints
+`self-check FAILED`, writes nothing and exits with an error. Send that
+output as it is; do not try to work around it.
+
+The scrubber never overwrites a file. To scrub again (with more
+`--extra` values), delete the old `.scrubbed.kvtrec` first.
 
 The scrubber cannot know everything on screen. Before you send anything,
 search the scrubbed file for words you are worried about:
@@ -184,6 +224,6 @@ The replay test fails with the frame and the lines where kimbo-vt and
 Ghostty differ. A recording is evidence and is never edited to make a test
 pass. The difference is fixed in kimbo-vt, or written up in
 `crates/kimbo-vt/tests/differences.toml` with a reason and status `pending`
-for your review, like every other difference. (That file has no entry form
-for recorded sessions yet; it gets one the first time a recording needs
-it. Until then a differing recording keeps the test failing.)
+for your review, like every other difference. An entry for a recording has
+`kind = "recording"`, the file name as `input`, the step that differs as
+`step`, and the exact difference lines; one entry per differing step.

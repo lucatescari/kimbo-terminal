@@ -20,6 +20,15 @@ fn vt_record(args: &[&str], home: &Path) -> Output {
         .unwrap()
 }
 
+/// `scrub` arguments that turn off reading the identity from the
+/// environment and name a made-up one instead, so a test never depends on
+/// (or prints) the real user, host or full name.
+fn hermetic<'a>(args: &[&'a str], home: &'a str) -> Vec<&'a str> {
+    let mut v = args.to_vec();
+    v.extend(["--no-detect", "--user", "jdoe", "--home", home]);
+    v
+}
+
 fn text(o: &Output) -> String {
     format!(
         "status {:?}\nstdout:\n{}\nstderr:\n{}",
@@ -132,16 +141,19 @@ fn scrub_writes_a_scrubbed_copy_and_prints_the_summary() {
     );
     write_rec(&input, raw.as_bytes());
     let o = vt_record(
-        &[
-            "scrub",
-            input.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-            "--extra",
-            "acme-launch",
-            "--extra",
-            "SecretCodename",
-        ],
+        &hermetic(
+            &[
+                "scrub",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+                "--extra",
+                "acme-launch",
+                "--extra",
+                "SecretCodename",
+            ],
+            home.to_str().unwrap(),
+        ),
         &home,
     );
     assert!(o.status.success(), "{}", text(&o));
@@ -172,12 +184,15 @@ fn scrub_refuses_to_overwrite_its_input() {
     let other_spelling = dir.path().join(".").join("in.kvtrec");
     for out in [&input, &other_spelling] {
         let o = vt_record(
-            &[
-                "scrub",
-                input.to_str().unwrap(),
-                "--out",
-                out.to_str().unwrap(),
-            ],
+            &hermetic(
+                &[
+                    "scrub",
+                    input.to_str().unwrap(),
+                    "--out",
+                    out.to_str().unwrap(),
+                ],
+                dir.path().to_str().unwrap(),
+            ),
             dir.path(),
         );
         assert!(!o.status.success(), "{}", text(&o));
@@ -194,14 +209,17 @@ fn scrub_fails_and_writes_nothing_when_the_self_check_finds_a_literal() {
     // The literal only occurs inside a CSI parameter, which is never altered.
     write_rec(&input, b"a\x1b[4242mb");
     let o = vt_record(
-        &[
-            "scrub",
-            input.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-            "--extra",
-            "4242",
-        ],
+        &hermetic(
+            &[
+                "scrub",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+                "--extra",
+                "4242",
+            ],
+            dir.path().to_str().unwrap(),
+        ),
         dir.path(),
     );
     assert!(!o.status.success(), "{}", text(&o));
@@ -216,14 +234,80 @@ fn scrub_refuses_a_path_in_the_repo_outside_the_local_folder() {
     write_rec(&input, b"hello");
     let out = repo_root().join("kimbo-next/crates/kimbo-vt/tests/vt-record-test-refused.kvtrec");
     let o = vt_record(
-        &[
-            "scrub",
-            input.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-        ],
+        &hermetic(
+            &[
+                "scrub",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ],
+            dir.path().to_str().unwrap(),
+        ),
         dir.path(),
     );
     assert!(!o.status.success(), "{}", text(&o));
     assert!(!out.exists());
+}
+
+#[test]
+fn scrub_refuses_to_overwrite_an_existing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.kvtrec");
+    let out = dir.path().join("out.kvtrec");
+    write_rec(&input, b"jdoe here");
+    std::fs::write(&out, b"keep").unwrap();
+    let o = vt_record(
+        &hermetic(
+            &[
+                "scrub",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ],
+            dir.path().to_str().unwrap(),
+        ),
+        dir.path(),
+    );
+    assert!(!o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read(&out).unwrap(), b"keep");
+}
+
+#[test]
+fn no_detect_reads_no_identity_from_the_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.kvtrec");
+    write_rec(&input, b"jdoe here");
+    let run = |args: &[&str]| {
+        // USER, HOME and everything else unset.
+        Command::new(env!("CARGO_BIN_EXE_vt-record"))
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = dir.path().join("a.kvtrec");
+    let o = run(&[
+        "scrub",
+        input.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--no-detect",
+        "--user",
+        "jdoe",
+    ]);
+    assert!(o.status.success(), "{}", text(&o));
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    // Only the named literal: no host name, full name or git identity.
+    assert!(stdout.contains("searched for 1 literals:"), "{}", text(&o));
+    assert!(stdout.contains("user: 1"), "{}", text(&o));
+    // Without --no-detect and with neither USER nor HOME, it refuses.
+    let b = dir.path().join("b.kvtrec");
+    let o = run(&[
+        "scrub",
+        input.to_str().unwrap(),
+        "--out",
+        b.to_str().unwrap(),
+    ]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(!b.exists());
 }
