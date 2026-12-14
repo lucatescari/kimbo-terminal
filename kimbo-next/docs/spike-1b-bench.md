@@ -29,6 +29,35 @@ under) are within that range and could fail with real presenting; `idle1`
 and `idle10` have room to spare. A rerun with `scripts/bench-1b.sh --draw
 real` on an unlocked screen is required to close them.
 
+## Real-draw run (screen unlocked, window focused)
+
+`scripts/bench-1b.sh --draw real --engine kimbo-vt`, commit a83773f,
+Apple M4 Pro, 48 GB, macOS 27.0.1, load 2.40 to 2.77.
+
+| scenario | run | load | seconds | MB/s | frames | footprint final MB | footprint peak MB (sampled) | phys_footprint_peak MB | window active | forced draws |
+|---|---|---|---|---|---|---|---|---|---|---|
+| idle1 | 1 | 2.43 | 3.319 | 0.0 | 2 | 54.5 | 157.5 | 157.6 | True | 0 |
+| idle10 | 1 | 2.40 | 6.680 | 0.0 | 11 | 56.6 | 159.7 | 159.7 | True | 0 |
+| full10 | 1 | 2.56 | 6.683 | 1.8 | 12 | 180.7 | 279.6 | 279.6 | True | 0 |
+| cat238 | 1 | 2.62 | 2.226 | 106.9 | 263 | 98.6 | 199.3 | 199.3 | True | 0 |
+| throughput | 1 | 2.49 | 1.862 | 107.4 | 219 | 91.0 | 194.0 | 194.0 | True | 0 |
+| throughput | 2 | 2.77 | 1.863 | 107.4 | 219 | 98.8 | 204.1 | 204.1 | True | 0 |
+| throughput | 3 | 2.71 | 1.859 | 107.6 | 221 | 101.0 | 206.3 | 206.3 | True | 0 |
+
+```
+PASS kimbo-vt throughput best of 3: 107.6 MB/s (bar >= 60 MB/s)
+PASS kimbo-vt 1 idle tab footprint: 54.5 MB (bar < 120 MB)
+PASS kimbo-vt 10 idle tabs footprint: 56.6 MB (bar < 200 MB)
+PASS kimbo-vt 10 full tabs footprint: 180.7 MB (bar < 200 MB)
+PASS kimbo-vt 238 MB cat footprint peak: 199.3 MB (bar < 200 MB)
+```
+
+The `cat` bar passes by 0.7 MB, and two of the three 200 MB throughput
+runs peaked above 200 MB, so that bar is at the limit. One idle tab
+already peaks at 157.5 MB during start-up: the start-up GPU peak
+(follow-up 2) is where the room has to come from. The forced-draw tables
+below are kept for comparison.
+
 ## Read this first: the screen was locked
 
 The Mac's screen was locked for these runs. gpui draws a window only while
@@ -55,11 +84,13 @@ output and hibernation), not during the settle time before the result or
 the hold before quitting. `idle1` waits for nothing after its first frame,
 so it forces none (forced draws 0, frames 1).
 
-The bench window is shown but never focused, and the app is never
-activated, so a user typing elsewhere cannot send keys into the bench
-shell. For `--draw real` the window must therefore stay uncovered on an
-unlocked screen; a covered window is occluded and draws nothing (the
-frames column shows it).
+In forced mode the bench window is shown but never focused, and the app
+is never activated, so a user typing elsewhere cannot send keys into the
+bench shell. gpui does not draw an inactive window, so `--draw real`
+passes `--bench-focus`: each run activates the bench and focuses its
+window. Nobody may type or click during such a run, and the window must
+stay uncovered on an unlocked screen. A real-draw memory line whose window
+was not active prints NO VERDICT instead of a pass or fail.
 
 ## How it measures
 
@@ -187,7 +218,8 @@ not needed for 1b. alacritty has nothing to compress (0.0 ms).
    (instance buffers, atlas, pipeline compiles) before spike 1c.
 3. **Rerun unlocked (required to close the memory bars).** Confirm all
    five bars with real presented frames: `scripts/bench-1b.sh --draw real`
-   on an unlocked screen, with the bench window left uncovered.
+   on an unlocked screen, with the bench window left uncovered and
+   nobody typing (the window takes focus for each run).
 
 ## Running it
 
@@ -195,7 +227,7 @@ not needed for 1b. alacritty has nothing to compress (0.0 ms).
 cd kimbo-next
 scripts/bench-1b.sh                       # both engines, waits for load < 4
 scripts/bench-1b.sh --engine kimbo-vt --scenarios "idle1 throughput" --runs 5
-scripts/bench-1b.sh --draw real           # unlocked screen, real frames
+scripts/bench-1b.sh --draw real           # unlocked screen, real frames, takes focus: hands off
 scripts/bench-1b.sh --force               # run at any load, labelled
 ```
 

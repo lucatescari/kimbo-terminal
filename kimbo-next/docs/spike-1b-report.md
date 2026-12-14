@@ -8,8 +8,43 @@ feature, so the same app and tests can run on either.
 
 ## Verdict
 
-Throughput passes. The four memory bars pass **provisionally**. Spike 1b is
-not closed until one more run is done on an unlocked screen (next section).
+With real frames (commit a83773f, screen unlocked, bench window focused,
+load 2.40 to 2.77, kimbo-vt) all five bars pass. One passes only at the
+edge:
+
+| Bar | kimbo-vt, real frames | Margin |
+|---|---|---|
+| At least 60 MB/s end to end, best of 3 | 107.6 MB/s | plenty |
+| 1 idle tab under 120 MB | 54.5 MB | 65 MB |
+| 10 idle tabs under 200 MB | 56.6 MB | 143 MB |
+| 10 tabs with full scrollback under 200 MB | 180.7 MB | 19 MB |
+| 238 MB `cat` peaks under 200 MB | 199.3 MB | **0.7 MB** |
+
+- **The `cat` peak is not reliably under 200 MB.** The three throughput
+  runs push a 200 MB file through the same path and peaked at 194.0, 204.1
+  and 206.3 MB. Treat this bar as at the limit, not as a clear pass.
+- **Where the peak comes from: the GPU driver.** While a Metal app draws,
+  Apple's driver holds about 110 MB in the process, whatever the window
+  size (113 MB for a 16 x 16 target, 126 MB at this window's size). It
+  gives the memory back about a second after the last frame. A bare Metal
+  program without gpui does the same, so neither gpui nor Kimbo causes it,
+  and it is real memory that Activity Monitor shows while output streams.
+  Kimbo's own share of the `cat` peak is therefore about 90 MB.
+- **Decision (owner, 2026-12-14):** the bar stays as defined (total
+  footprint), spike 1b counts as passed with this bar at the limit, and
+  cutting Kimbo's own share is a phase 2 item, starting with the freed
+  memory the history storage does not give back (bench doc, follow-up 1).
+- **Real presenting cost what the earlier estimate said.** It adds 12 to
+  24 MB over the forced-draw numbers below, inside the estimated 20 to
+  35 MB. That run had idle1 at 42.1 MB, full10 at 160.0 MB and the cat
+  peak at 175.8 MB.
+- **Frames were real.** Every run had `window active` True and 0 forced
+  draws, with 263 frames during the `cat` run. Idle runs draw only when
+  something changes (2 and 11 frames).
+- **alacritty was not rerun.** Its forced-draw result below already fails
+  the 10 full tabs bar.
+
+The earlier forced-draw verdict follows for reference.
 
 | Bar | kimbo-vt | alacritty (safety net) | Verdict |
 |---|---|---|---|
@@ -43,13 +78,13 @@ to 2.66). It drew 0 or 1 frames per scenario with `window active` false:
 the bench window opens unfocused so typing elsewhere cannot reach its
 shell, and gpui does not draw an inactive window, so that run counts as
 no draw at all. Its numbers (throughput 114.1 MB/s best of 3, 238 MB cat
-peak 155.4 MB, 10 full tabs 79.1 MB) are not a verdict. Closing the
-memory bars needs a follow-up: an opt-in bench flag that lets the window
-take focus for `--draw real`, run while nobody types, and a fix to the
-script so a real-draw run is never labelled "forced draws".
+peak 155.4 MB, 10 full tabs 79.1 MB) are not a verdict. `--draw real` now
+passes `--bench-focus`, so each run's window takes focus and draws, and a
+real-draw line whose window was not active prints NO VERDICT.
 
 Unlock the screen, leave the bench window uncovered (a covered window is
-occluded and draws nothing), and run from `kimbo-next/`:
+occluded and draws nothing), do not type or click while it runs (the
+window has focus), and run from `kimbo-next/`:
 
 ```sh
 cd kimbo-next
