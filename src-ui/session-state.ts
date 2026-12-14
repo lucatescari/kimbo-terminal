@@ -111,10 +111,10 @@ export function loadSession(): PersistedSession | null {
  *  user who changes nothing still gets a session file. No-op if none stored. */
 export function syncSessionToBridge(): void {
   try {
-    const label = windowLabel();
-    let raw = localStorage.getItem(sessionKey());
-    if (!raw && label === "main") raw = localStorage.getItem(LEGACY_KEY);
-    if (raw) bridgeWriteSession(label, raw);
+    // The normalised session: an old single-window snapshot may lack savedAt
+    // or names, which the Rust side would reject.
+    const session = loadSession();
+    if (session) bridgeWriteSession(windowLabel(), JSON.stringify(session));
   } catch (_) { /* ignore */ }
 }
 

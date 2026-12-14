@@ -104,3 +104,34 @@ describe("json bridge from the frontend", () => {
     expect(JSON.parse((args as { prefs: string }).prefs).density).toBe("comfortable");
   });
 });
+
+describe("bridge hardening", () => {
+  it("the logged warning carries no error text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    invokeMock.mockRejectedValue(new Error("EACCES /Users/someone/secret"));
+    saveSession({ tabs: [{ cwd: "/tmp", name: "tmp" }], activeIndex: 0 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain("someone");
+    warn.mockRestore();
+  });
+
+  it("startup sync of a legacy snapshot without savedAt sends a normalised payload", () => {
+    localStorage.setItem(
+      "kimbo-session-v1",
+      JSON.stringify({ tabs: [{ cwd: "/work", name: "work" }, { cwd: "/x" }], activeIndex: 1 }),
+    );
+    syncSessionToBridge();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    const [cmd, args] = invokeMock.mock.calls[0];
+    expect(cmd).toBe("bridge_write_session");
+    const snap = JSON.parse((args as { snapshot: string }).snapshot);
+    expect(typeof snap.savedAt).toBe("number");
+    expect(snap.activeIndex).toBe(1);
+    for (const t of snap.tabs) {
+      expect(typeof t.cwd).toBe("string");
+      expect(typeof t.name).toBe("string");
+    }
+  });
+});

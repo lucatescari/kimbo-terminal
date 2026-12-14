@@ -64,10 +64,10 @@ fn check_size(payload: &str) -> Result<()> {
 /// Writes `bytes` to `dir/name` via a temp file in `dir` and a rename. On any
 /// failure the previous file is untouched and the temp file is removed.
 fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    fs::create_dir_all(dir).with_context(|| format!("create {dir:?}"))?;
+    fs::create_dir_all(dir).context("could not create the config dir")?;
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     let result = (|| -> Result<()> {
-        let mut f = fs::File::create(&tmp).with_context(|| format!("create {tmp:?}"))?;
+        let mut f = fs::File::create(&tmp).context("could not create the temp file")?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
@@ -99,7 +99,7 @@ pub fn write_session_window(dir: &Path, label: &str, snapshot_json: &str) -> Res
         serde_json::from_str(snapshot_json).context("snapshot is not valid JSON")?;
     // Must fit the typed contract, or the reader could not load the file.
     serde_json::from_value::<WindowSession>(snapshot.clone())
-        .map_err(|e| anyhow!("snapshot is not a session window: {e}"))?;
+        .map_err(|_| anyhow!("snapshot is not a session window"))?;
 
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join(SESSION_FILE);
@@ -109,7 +109,7 @@ pub fn write_session_window(dir: &Path, label: &str, snapshot_json: &str) -> Res
                 .ok()
                 .and_then(|v| v.get("windows").and_then(|w| w.as_object().cloned()));
             if parsed.is_none() {
-                log::warn!("{path:?} could not be parsed; replacing it");
+                log::warn!("{SESSION_FILE} could not be parsed; replacing it");
             }
             parsed.unwrap_or_default()
         }
@@ -124,11 +124,13 @@ pub fn write_session_window(dir: &Path, label: &str, snapshot_json: &str) -> Res
 pub fn read_session(dir: &Path) -> Result<Option<BridgeSession>> {
     let path = dir.join(SESSION_FILE);
     match fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(
-            serde_json::from_str(&text).with_context(|| format!("parse {path:?}"))?,
-        )),
+        Ok(text) => {
+            Ok(Some(serde_json::from_str(&text).with_context(|| {
+                format!("could not parse {}", SESSION_FILE)
+            })?))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {path:?}")),
+        Err(e) => Err(e).with_context(|| format!("could not read {}", SESSION_FILE)),
     }
 }
 
@@ -137,15 +139,15 @@ pub fn read_ui_prefs(dir: &Path) -> Result<Option<serde_json::Value>> {
     let path = dir.join(UI_PREFS_FILE);
     match fs::read_to_string(&path) {
         Ok(text) => {
-            let mut doc: serde_json::Value =
-                serde_json::from_str(&text).with_context(|| format!("parse {path:?}"))?;
+            let mut doc: serde_json::Value = serde_json::from_str(&text)
+                .with_context(|| format!("could not parse {}", UI_PREFS_FILE))?;
             Ok(Some(
                 doc.get_mut("prefs")
                     .map(serde_json::Value::take)
-                    .ok_or_else(|| anyhow!("{path:?} has no \"prefs\""))?,
+                    .ok_or_else(|| anyhow!("{UI_PREFS_FILE} has no \"prefs\""))?,
             ))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {path:?}")),
+        Err(e) => Err(e).with_context(|| format!("could not read {}", UI_PREFS_FILE)),
     }
 }
