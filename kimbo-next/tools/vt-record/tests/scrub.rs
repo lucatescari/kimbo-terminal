@@ -18,6 +18,20 @@ fn width(s: &str) -> usize {
         .sum()
 }
 
+/// The byte length and width of every grapheme cluster of `s`.
+fn clusters(s: &str) -> Vec<(usize, u8)> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let (n, w) = kimbo_vt::unicode::grapheme_width(&chars[i..]);
+        let n = n.max(1);
+        out.push((chars[i..i + n].iter().map(|c| c.len_utf8()).sum(), w));
+        i += n;
+    }
+    out
+}
+
 fn contains(hay: &[u8], needle: &str) -> bool {
     let hay = String::from_utf8_lossy(hay).to_lowercase();
     hay.contains(&needle.to_lowercase())
@@ -95,18 +109,11 @@ fn a_non_ascii_user_keeps_byte_length_and_width() {
     let text = String::from_utf8(out.bytes.clone()).expect("valid UTF-8 out");
     assert_eq!(out.bytes.len(), line.len());
     assert_eq!(width(&text), width(line), "{text:?}");
-    assert_eq!(text.chars().count(), line.chars().count(), "{text:?}");
-    // Char by char, each replacement has the byte length and width of the
-    // character it replaces.
-    for (a, b) in line.chars().zip(text.chars()) {
-        assert_eq!(a.len_utf8(), b.len_utf8(), "{a:?} -> {b:?}");
-        assert_eq!(
-            kimbo_vt::unicode::width(a),
-            kimbo_vt::unicode::width(b),
-            "{a:?} -> {b:?}"
-        );
-    }
-    for gone in ["jöße", "山田", "𠮷", "Jose\u{301}"] {
+    // Grapheme cluster by cluster, each replacement has the byte length
+    // and width of the cluster it replaces (a letter and its combining
+    // mark are replaced together, by one filler: R24).
+    assert_eq!(clusters(&text), clusters(line), "{text:?}");
+    for gone in ["jöße", "山田", "𠮷", "Jose\u{301}", "\u{301}"] {
         assert!(!text.contains(gone), "{gone} left in {text:?}");
     }
     assert!(text.contains("/Projekte; author "), "{text:?}");
@@ -890,5 +897,265 @@ fn r23_a_weakened_scrub_is_caught_without_a_resize() {
                 "{name}: the weakened scrub left {screen:?} and passed"
             );
         }
+    }
+}
+
+// Ruling R24: the screen check follows the exact rows of the active area,
+// whichever alternate screen mode switched screens; combining marks; top
+// level domains.
+
+/// Mixed 47/1047/1049 switches (each mode is its own flag in kimbo-vt,
+/// and any of them switches screens), each after a frame that printed all
+/// of the name but its last letter, which is then placed by a cursor
+/// address on the primary screen.
+fn r24_cases() -> Vec<(&'static str, Vec<Frame>)> {
+    let first = || out(b"\x1b[Hxx jdoa\r\n");
+    vec![
+        (
+            "1049h then 47l",
+            vec![first(), out(b"\x1b[?1049h"), out(b"\x1b[?47l\x1b[1;7He")],
+        ),
+        (
+            "1049h then 47l, edit in a later chunk",
+            vec![
+                first(),
+                out(b"\x1b[?1049h"),
+                out(b"\x1b[?47l"),
+                out(b"\x1b[1;7He"),
+            ],
+        ),
+        (
+            "47h then 1049l",
+            vec![first(), out(b"\x1b[?47h"), out(b"\x1b[?1049l\x1b[1;7He")],
+        ),
+        (
+            "1047h then 47l",
+            vec![first(), out(b"\x1b[?1047h"), out(b"\x1b[?47l\x1b[1;7He")],
+        ),
+        (
+            "edit, then into the alternate screen and out in one chunk",
+            vec![first(), out(b"\x1b[1;7He\x1b[?1049h\x1b[?1049l")],
+        ),
+        (
+            "the alternate screen kept by 47, finished after coming back",
+            vec![
+                out(b"\x1b[?47h\x1b[Hxx jdoa"),
+                out(b"\x1b[?47l"),
+                out(b"\x1b[?47h"),
+                out(b"\x1b[1;7He"),
+            ],
+        ),
+    ]
+}
+
+fn r24_rec(frames: Vec<Frame>) -> Recording {
+    Recording {
+        cols: 80,
+        rows: 24,
+        frames,
+    }
+}
+
+#[test]
+fn r24_mixed_alternate_screen_modes_are_seen() {
+    let s = user("jdoe");
+    for (name, frames) in r24_cases() {
+        let r = r24_rec(frames);
+        assert!(
+            final_screen(&r).contains("xx jdoe"),
+            "{name}: the case does not show the name"
+        );
+        // Unscrubbed: the name is on the primary screen at the end.
+        let hits = screen_check(&r, &s);
+        assert!(
+            hits.iter().any(|h| h.piece.eq_ignore_ascii_case("jdoe")),
+            "{name}: the unscrubbed screen passed: {hits:?}"
+        );
+        // Scrubbed: either the screen is clean, or the scrub fails loudly.
+        let (scrubbed, _) = scrub::scrub_recording(&r, &s);
+        let hits = screen_check(&scrubbed, &s);
+        let screen = final_screen(&scrubbed);
+        if hits.is_empty() {
+            for w in windows("jdoe") {
+                assert!(!screen.contains(&w), "{name}: {w:?} left: {screen:?}");
+            }
+        } else {
+            assert!(screen.contains("jdoe"), "{name}: {hits:?} on {screen:?}");
+        }
+    }
+}
+
+#[test]
+fn r24_a_weakened_scrub_is_caught_after_mixed_switches() {
+    let s = user("jdoe");
+    for (name, frames) in r24_cases() {
+        let r = r24_rec(frames);
+        let mut weak = Secrets::new();
+        weak.add(Category::Project, "jdoe");
+        let (weakened, _) = scrub::scrub_recording(&r, &weak);
+        assert!(final_screen(&weakened).contains("jdoe"), "{name}");
+        assert!(
+            !screen_check(&weakened, &s).is_empty(),
+            "{name}: the weakened scrub passed"
+        );
+    }
+}
+
+/// A status row held at the bottom by a scroll region (DECSTBM 1;23) and
+/// one line per chunk scrolling above it into the scrollback.
+fn pinned_status(lines: usize) -> Recording {
+    let mut frames = vec![out(b"\x1b[24;1Hstatus\x1b[1;23r\x1b[23;1H")];
+    for i in 0..lines {
+        frames.push(out(format!("line {i}\r\n").as_bytes()));
+    }
+    r24_rec(frames)
+}
+
+#[test]
+fn r24_a_pinned_status_row_does_not_make_every_chunk_rescan_the_history() {
+    let s = user("jdoe");
+    let (hits, scanned) = scrub::screen_check_counted(&pinned_status(12000), &s);
+    assert!(hits.is_empty(), "{hits:?}");
+    // The active area (24 rows), the new row and the row above it, per
+    // chunk: linear in the number of chunks.
+    assert!(
+        scanned <= 12001 * 30,
+        "{scanned} rows scanned for 12000 chunks"
+    );
+    // And a name in one of those lines is still seen.
+    let mut r = pinned_status(3000);
+    if let Frame::Output(b) = &mut r.frames[1500] {
+        *b = b"x jdoe\r\n".to_vec();
+    }
+    let hits = scrub::screen_check(&r, &s);
+    assert!(hits.iter().any(|h| h.frame == 1500), "{hits:?}");
+}
+
+#[test]
+fn r24_a_row_edited_in_the_scrollback_of_a_pinned_region_is_seen() {
+    // The name's last letter is placed on a row that is still in the
+    // scroll region, then that row scrolls into the scrollback in the same
+    // chunk.
+    let s = user("jdoe");
+    let mut f = b"\x1b[1;23r\x1b[1;7He\x1b[23;1H".to_vec();
+    f.extend(b"\n".repeat(40));
+    let r = r24_rec(vec![out(b"\x1b[Hxx jdoa\r\n"), out(&f)]);
+    assert!(final_screen(&r).contains("xx jdoe"));
+    let hits = screen_check(&r, &s);
+    assert!(hits.iter().any(|h| h.frame == 1), "{hits:?}");
+}
+
+#[test]
+fn r24_combining_marks_do_not_hide_a_name() {
+    let s = user("jdoe");
+    for text in [
+        "jd\u{301}oe",
+        "jd\u{200d}oe",
+        "j\u{fe0f}doe",
+        "jdoe\u{20dd}",
+    ] {
+        let line = format!("cd /Users/{text}/src\r\n");
+        let r = rec(line.as_bytes());
+        assert!(
+            !screen_check(&r, &s).is_empty(),
+            "{text:?}: the unscrubbed screen passed"
+        );
+        let out = scrub::scrub(line.as_bytes(), &s);
+        let scrubbed = String::from_utf8(out.bytes.clone()).unwrap();
+        assert_eq!(out.bytes.len(), line.len(), "{scrubbed:?}");
+        assert_eq!(width(&scrubbed), width(&line), "{scrubbed:?}");
+        // Neither the letters nor the marks are left.
+        assert!(scrubbed.starts_with("cd /Users/"), "{scrubbed:?}");
+        assert!(scrubbed.ends_with("/src\r\n"), "{scrubbed:?}");
+        let base: String = scrubbed.chars().filter(|c| c.is_ascii()).collect();
+        assert!(!base.contains("jd") && !base.contains("oe"), "{scrubbed:?}");
+        assert!(
+            !scrubbed.contains('\u{301}') && !scrubbed.contains('\u{200d}'),
+            "{scrubbed:?}"
+        );
+        assert!(
+            scrub::remaining(&out.bytes, &s).is_empty(),
+            "{text:?}: {scrubbed:?}"
+        );
+        // The width on screen is the same, and nothing is left there.
+        let sr = rec(&out.bytes);
+        assert!(screen_check(&sr, &s).is_empty(), "{scrubbed:?}");
+        assert_eq!(
+            kimbo_vt::Terminal::new(80, 24, kimbo_vt::Config::default())
+                .tap_cursor(line.trim_end().as_bytes()),
+            kimbo_vt::Terminal::new(80, 24, kimbo_vt::Config::default())
+                .tap_cursor(scrubbed.trim_end().as_bytes()),
+            "{text:?}"
+        );
+        // The unscrubbed bytes fail the byte check.
+        assert!(
+            !scrub::remaining(line.as_bytes(), &s).is_empty(),
+            "{text:?}"
+        );
+    }
+}
+
+trait TapCursor {
+    fn tap_cursor(self, b: &[u8]) -> u16;
+}
+
+impl TapCursor for kimbo_vt::Terminal {
+    fn tap_cursor(mut self, b: &[u8]) -> u16 {
+        self.feed(b);
+        self.cursor().x
+    }
+}
+
+#[test]
+fn r24_top_level_domains_of_an_email_are_public() {
+    let mut s = Secrets::new();
+    s.add(Category::User, "jdoe");
+    s.add(Category::Email, "jdoe@example.com");
+    let line = "git clone https://github.com/rust-lang/rust.git; open google.com, \
+                mail jdoe@example.com or see www.example.org and examples\r\n";
+    let out = scrub::scrub(line.as_bytes(), &s);
+    let text = String::from_utf8(out.bytes.clone()).unwrap();
+    assert_eq!(out.bytes.len(), line.len());
+    assert!(text.contains("https://github.com/"), "{text}");
+    assert!(text.contains("open google.com,"), "{text}");
+    assert!(!contains(&out.bytes, "jdoe@example.com"), "{text}");
+    assert!(!contains(&out.bytes, "exam"), "{text}");
+    assert!(!contains(&out.bytes, "mple"), "{text}");
+    assert!(text.contains(".org and "), "{text}");
+    // On screen, the public domains do not fail the check; the email does.
+    assert!(screen_check(&rec(&out.bytes), &s).is_empty(), "{text}");
+    let hits = screen_check(&rec(b"open google.com and github.com\r\n"), &s);
+    assert!(hits.is_empty(), "{hits:?}");
+    let hits = screen_check(&rec(b"mail jdoe@example.com\r\n"), &s);
+    assert!(!hits.is_empty());
+    // A literal that is nothing but a top level domain and public words is
+    // still looked for whole.
+    let mut h = Secrets::new();
+    h.add(Category::Host, "box.io");
+    assert!(!screen_check(&rec(b"ssh box.io\r\n"), &h).is_empty());
+}
+
+#[test]
+fn r24_a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
+    // `jd` ends a soft-wrapped row that scrolls into the scrollback; the
+    // rest of the name is placed on its continuation row, still active.
+    let s = user("jdoe");
+    let mut first = b"\x1b[24;1H".to_vec();
+    first.extend(vec![b'a'; 78]);
+    first.extend(b"jd");
+    let mut second = b"oQ\r\n".to_vec();
+    second.extend(b"\r\n".repeat(22));
+    for frames in [
+        vec![out(&first), out(&second), out(b"\x1b[1;2He")],
+        vec![
+            out(&first),
+            out(&[second.as_slice(), b"\x1b[1;2He"].concat()),
+        ],
+    ] {
+        let r = r24_rec(frames);
+        assert!(final_screen(&r).contains("jdoe"));
+        let n = r.frames.len();
+        let hits = screen_check(&r, &s);
+        assert!(hits.iter().any(|h| h.frame == n - 1), "{hits:?}");
     }
 }

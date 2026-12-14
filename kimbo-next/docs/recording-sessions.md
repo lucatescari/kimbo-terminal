@@ -158,15 +158,20 @@ piece of four characters of one (taken across punctuation, so `n.li` of
 key, corrected with backspace, printed in bold by overstriking, wrapped
 onto the next row or split by escape sequences. Pieces made only of public
 words and punctuation (`/Use` of `/Users/...`, `Book` of `MacBook`) are
-left alone, unless the user or host name is itself such a word (a user
-called `mini`).
+left alone, and so are pieces that touch a common top level domain after
+a `.` (com, net, org, io, dev, app, co, uk, de, ch, at, fr, eu, us, info,
+biz, me, ai), so `e.co` of `jdoe@example.com` does not change every
+`google.com`; the whole literal and its other pieces are still replaced.
+Neither rule applies when the user or host name is itself nothing but
+such words (a user called `mini`, a host `box.io`).
 
 Then the scrubber plays the scrubbed recording on kimbo-vt and checks the
 screen. What is checked, exactly: at the end of every recorded output chunk
 (and after every resize), no whole sensitive literal and no 4-character
 piece of one is visible in the active area or the scrollback (soft-wrapped
-rows joined), in the window title or in the working directory. If one is,
-the scrub fails, says after which chunk, and writes nothing.
+rows joined), in the window title or in the working directory, whichever
+of the alternate screen modes (47, 1047, 1049) switched screens. If one
+is, the scrub fails, says after which chunk, and writes nothing.
 
 That can happen on a real session: when a program prints most of a name
 and later places its last letter with a cursor move, no rule on the bytes
@@ -191,6 +196,9 @@ become `x`.
 
 Matching ignores upper and lower case for the letters A to Z only. For
 other letters (`ö`, `É`), name every spelling you use with `--extra`.
+Combining marks, zero-width joiners and variation selectors between
+characters are ignored too (`jd́oe` is `jdoe`), in the bytes and on
+screen; a letter is replaced together with its marks.
 
 Every replacement has the same length and width as the original, so the
 recording still lines up column for column. Long hashes (git commit ids,

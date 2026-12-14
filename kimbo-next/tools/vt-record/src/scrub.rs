@@ -24,7 +24,8 @@
 //! four-character piece of one (see `piece_map`), wherever it appears, also
 //! with backspaces applied (overstrike, typos). [`screen_check`] then plays
 //! the result on kimbo-vt and fails on any whole sensitive literal or piece
-//! of one visible at the end of a frame. Matching ignores ASCII case only.
+//! of one visible at the end of a frame. Matching ignores ASCII case, and
+//! combining marks between characters (see `marks`).
 
 use crate::format::{Frame, Recording};
 use regex::bytes::Regex;
@@ -118,13 +119,23 @@ const PUBLIC_WORDS: [&str; 23] = [
     "box",
 ];
 
+/// Common top level domains. Where one stands as a whole label after a
+/// `.` of a literal, it is public, and so is every window that holds a
+/// character of it: `e.co` and `le.c` of `jdoe@example.com` would
+/// otherwise be replaced in every `google.com`.
+const PUBLIC_TLDS: [&str; 18] = [
+    "com", "net", "org", "io", "dev", "app", "co", "uk", "de", "ch", "at", "fr", "eu", "us",
+    "info", "biz", "me", "ai",
+];
+
 /// The pieces looked for: every four-character window (ASCII-lowercased
 /// bytes) of every sensitive literal, taken across punctuation, with the
 /// index of its literal. A window made only of public words
 /// ([`PUBLIC_WORDS`], where they stand as whole words of the literal)
-/// and punctuation is left out (`/Use` of `/Users/jdoe`), except for a
-/// user or host literal that is nothing but such words (a user called
-/// `mini`): there every window counts.
+/// and punctuation is left out (`/Use` of `/Users/jdoe`), and so is a
+/// window that touches a top level domain label ([`PUBLIC_TLDS`]), except
+/// for a user or host literal that is nothing but such words (a user
+/// called `mini`, a host `box.io`): there every window counts.
 fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
     let mut map = HashMap::new();
     for (i, (category, lit)) in secrets.literals.iter().enumerate() {
@@ -135,8 +146,10 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
         if chars.len() < 4 {
             continue;
         }
-        // Which characters are punctuation or part of a public word.
+        // Which characters are punctuation or part of a public word, and
+        // which are part of a top level domain label.
         let mut public = vec![false; chars.len()];
+        let mut tld = vec![false; chars.len()];
         let mut k = 0;
         while k < chars.len() {
             if !chars[k].is_alphanumeric() {
@@ -151,12 +164,16 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
             if PUBLIC_WORDS.contains(&word.as_str()) {
                 public[k..end].iter_mut().for_each(|p| *p = true);
             }
+            if k > 0 && chars[k - 1] == '.' && PUBLIC_TLDS.contains(&word.as_str()) {
+                public[k..end].iter_mut().for_each(|p| *p = true);
+                tld[k..end].iter_mut().for_each(|t| *t = true);
+            }
             k = end;
         }
         let all_public = public.iter().all(|&p| p);
         let keep_all = all_public && matches!(category, Category::User | Category::Host);
-        for (w, flags) in chars.windows(4).zip(public.windows(4)) {
-            if !keep_all && flags.iter().all(|&p| p) {
+        for ((w, flags), tlds) in chars.windows(4).zip(public.windows(4)).zip(tld.windows(4)) {
+            if !keep_all && (flags.iter().all(|&p| p) || tlds.iter().any(|&t| t)) {
                 continue;
             }
             let piece: String = w.iter().collect();
@@ -183,6 +200,65 @@ fn sensitive_runs(
         }
     }
     runs
+}
+
+/// Combining marks (general categories Mn and Me), ZWNJ, ZWJ and
+/// variation selectors: characters that add to the one before them.
+fn marks() -> &'static Regex {
+    static M: OnceLock<Regex> = OnceLock::new();
+    M.get_or_init(|| {
+        Regex::new(r"[\p{Mn}\p{Me}\x{200C}\x{200D}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+")
+            .expect("marks pattern")
+    })
+}
+
+/// The end of the run of combining marks that starts at `at` in `text`
+/// (`at` itself when none does). Looks only at the characters there.
+fn marks_end(text: &[u8], mut at: usize) -> usize {
+    while at < text.len() && text[at] >= 0xc0 {
+        let len = utf8_len(text[at]).min(text.len() - at);
+        if !marks().is_match(&text[at..at + len]) {
+            break;
+        }
+        at += len;
+    }
+    at
+}
+
+/// `text` with every combining mark taken out (see [`marks`]), and for
+/// each byte kept, its index in `text`. `None` when `text` has none.
+fn skeleton(text: &[u8]) -> Option<(Vec<u8>, Vec<usize>)> {
+    let mut found = marks().find_iter(text).peekable();
+    found.peek()?;
+    let mut kept = Vec::with_capacity(text.len());
+    let mut map = Vec::with_capacity(text.len());
+    let mut at = 0;
+    for m in found {
+        kept.extend_from_slice(&text[at..m.start()]);
+        map.extend(at..m.start());
+        at = m.end();
+    }
+    kept.extend_from_slice(&text[at..]);
+    map.extend(at..text.len());
+    Some((kept, map))
+}
+
+/// [`sensitive_runs`] of `text` (any case) with combining marks between
+/// characters ignored: `jd\u{301}oe` holds `jdoe`. Each range covers the
+/// characters and the marks on them, those after its last character too.
+fn marked_runs(
+    text: &[u8],
+    pieces: &HashMap<Vec<u8>, usize>,
+    secrets: &Secrets,
+) -> Vec<(usize, usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    let Some((kept, map)) = skeleton(&lower) else {
+        return sensitive_runs(&lower, pieces, secrets);
+    };
+    sensitive_runs(&kept, pieces, secrets)
+        .into_iter()
+        .map(|(s, e, li)| (map[s], marks_end(&lower, map[e - 1] + 1), li))
+        .collect()
 }
 
 /// The view as a line editor shows it once backspaces are applied: a
@@ -265,9 +341,8 @@ fn overstruck_hits(
     let Some((visible, cell_of, cells)) = overstruck(bytes) else {
         return Vec::new();
     };
-    let lower = visible.to_ascii_lowercase();
     let mut out = Vec::new();
-    for (s, e, li) in sensitive_runs(&lower, pieces, secrets) {
+    for (s, e, li) in marked_runs(&visible, pieces, secrets) {
         let mut ids: Vec<usize> = cell_of[s..e]
             .iter()
             .copied()
@@ -564,7 +639,7 @@ pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
             found[hit.literal] = true;
         }
         let lower = vb.to_ascii_lowercase();
-        for (_, _, li) in piece_runs(&lower, &pieces) {
+        for (_, _, li) in marked_runs(&vb, &pieces, secrets) {
             found[li] = true;
         }
         for (_, li) in overstruck_hits(&vb, &pieces, secrets) {
@@ -598,31 +673,51 @@ pub struct ScreenHit {
 /// sensitive literal and every piece of one (`piece_map`) in what a
 /// person can see: the active area and the scrollback (soft-wrapped rows
 /// joined with their neighbours), the window title and the working
-/// directory (percent-decoded).
+/// directory (percent-decoded). Combining marks between characters are
+/// ignored (see `skeleton`).
 ///
-/// Rows are rescanned when they can have changed: after a frame, every
-/// row from the oldest row that was in the active area at the end of the
-/// previous frame down (edits happen only in the active area, so a row
-/// edited and then scrolled off within one frame is rescanned too), plus
-/// the row above it, so a soft wrap across the scrollback edge is joined
-/// again. A resize, the first frame and a switch between the primary and
-/// the alternate screen rescan every row. What a frame draws and erases
-/// again before it ends is never seen. At most 100 hits are returned.
+/// Rows are rescanned when they can have changed. Only rows of the active
+/// area are ever edited, and a row's id names it for as long as it exists
+/// (see `kimbo_vt::links`), so the check keeps the exact ids of the
+/// active area at the end of the previous frame and the largest id seen.
+/// After a frame it rescans the active area and, walking up from it, every
+/// row whose id was in that set or is newer than that largest id (rows
+/// that scrolled into the scrollback during the frame sit there, below
+/// all older history), plus the row above them, so a soft wrap across
+/// the edge is joined again. Everything is rescanned on the first frame,
+/// after a resize, when the active area changed screens (its ids are
+/// primary ids or alternate ids, whichever mode switched) or its column
+/// count, and when a row of the set cannot be found where the walk
+/// expects it or is gone while older history is still kept. What a frame
+/// draws and erases again before it ends is never seen. At most 100 hits
+/// are returned.
 pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
+    screen_check_counted(rec, secrets).0
+}
+
+/// [`screen_check`], and how many rows it scanned (each soft-wrapped row
+/// joined with its neighbours counts once).
+pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHit>, usize) {
     use kimbo_vt::Mode;
+    use std::collections::HashSet;
+    /// kimbo-vt numbers the rows of the alternate screen from here.
+    const ALT_FIRST_ID: u64 = 1 << 63;
     const MAX_HITS: usize = 100;
     let pieces = piece_map(secrets);
     let mut hits: Vec<ScreenHit> = Vec::new();
+    let mut scanned = 0;
     if !secrets.literals.iter().any(|(c, _)| c.sensitive()) {
-        return hits;
+        return (hits, scanned);
     }
     let mut term = kimbo_vt::Terminal::new(rec.cols, rec.rows, kimbo_vt::Config::default());
     let mut rows = rec.rows as usize;
-    let mut oldest_active = None;
-    let mut was_alt = false;
+    // The ids of the active area at the end of the previous frame, whether
+    // they were alternate screen ids, the 132-column mode, and the largest
+    // id seen on the active screen. `None` before the first frame.
+    let mut prev: Option<(HashSet<u64>, bool, bool)> = None;
+    let mut max_seen: u64 = 0;
     let check = |frame: usize, text: &[u8], hits: &mut Vec<ScreenHit>| {
-        let lower = text.to_ascii_lowercase();
-        for (s, e, li) in sensitive_runs(&lower, &pieces, secrets) {
+        for (s, e, li) in marked_runs(text, &pieces, secrets) {
             if hits.len() < MAX_HITS {
                 hits.push(ScreenHit {
                     frame,
@@ -633,7 +728,7 @@ pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
         }
     };
     for (frame, f) in rec.frames.iter().enumerate() {
-        let mut full = oldest_active.is_none();
+        let mut full = false;
         match f {
             Frame::Output(b) => term.feed(b),
             Frame::Resize(c, r) => {
@@ -642,36 +737,55 @@ pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
                 full = true;
             }
         }
-        let m = term.modes();
-        let alt = m.get(Mode::AltScreen)
-            || m.get(Mode::AltScreenLegacy)
-            || m.get(Mode::AltScreenSaveCursorClearEnter);
-        if alt != was_alt {
-            full = true;
-            was_alt = alt;
-        }
         let total = total_rows(&term);
-        let first = if full {
-            0
-        } else {
-            let mut y = total;
-            while y > 0 && term.row_id_at(y - 1) >= oldest_active {
-                y -= 1;
+        let active_top = total.saturating_sub(rows);
+        let id_at = |y: usize| term.row_id_at(y).map(|id| id.0);
+        let active: HashSet<u64> = (active_top..total).filter_map(id_at).collect();
+        let alt = active.iter().any(|&id| id >= ALT_FIRST_ID);
+        let wide = term.modes().get(Mode::Column132);
+        let first = match &prev {
+            Some((ids, was_alt, was_wide)) if !full && alt == *was_alt && wide == *was_wide => {
+                // Walk up from the active area through the rows that were
+                // active before or are new; above them is older history.
+                let mut stop = active_top;
+                while stop > 0 {
+                    let id = id_at(stop - 1).expect("a row above the active area");
+                    if !ids.contains(&id) && id <= max_seen {
+                        break;
+                    }
+                    stop -= 1;
+                }
+                // Every row of the set is in the scanned part, or gone
+                // because the history overflowed (then nothing older is
+                // kept, stop is 0 and everything is scanned anyway).
+                let lost =
+                    ids.iter()
+                        .any(|&id| match term.row_y(kimbo_vt::storage::row::RowId(id)) {
+                            Some(y) => y < stop,
+                            None => stop > 0,
+                        });
+                if lost {
+                    0
+                } else {
+                    stop.saturating_sub(1)
+                }
             }
-            // And the row above, for a wrap across the edge.
-            y.saturating_sub(1)
+            _ => 0,
         };
+        if first == 0 {
+            max_seen = 0;
+        }
         for y in first..total {
             let Some(id) = term.row_id_at(y) else {
                 continue;
             };
+            max_seen = max_seen.max(id.0);
+            scanned += 1;
             if let Some(line) = term.line_text(id, 1) {
                 check(frame, line.text.as_bytes(), &mut hits);
             }
         }
-        oldest_active = (total.saturating_sub(rows)..total)
-            .filter_map(|y| term.row_id_at(y))
-            .min();
+        prev = Some((active, alt, wide));
         check(frame, term.title().as_bytes(), &mut hits);
         if let Some(cwd) = term.cwd() {
             let (dec, _) = percent_decode(cwd.as_bytes());
@@ -681,7 +795,7 @@ pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
             break;
         }
     }
-    hits
+    (hits, scanned)
 }
 
 /// The number of rows of the active screen (scrollback and active area).
@@ -1163,6 +1277,18 @@ impl Pass<'_> {
     /// Replace the view bytes at `indices` (whole characters, in order) and
     /// count it, unless every byte there was already replaced.
     fn replace_indices(&mut self, indices: &[usize], category: Category) {
+        // The combining marks on the last character go with it, so every
+        // replacement ends where a character with its marks ends.
+        let mut extended;
+        let mut indices = indices;
+        if let Some(&last) = indices.last() {
+            let end = marks_end(&self.bytes, last + 1);
+            if end > last + 1 {
+                extended = indices.to_vec();
+                extended.extend(last + 1..end);
+                indices = &extended;
+            }
+        }
         if indices.is_empty() || indices.iter().all(|&k| self.done[self.positions[k]]) {
             return;
         }
@@ -1234,12 +1360,13 @@ impl Pass<'_> {
             let category = secrets.literals[hit.literal].0;
             self.replace_indices(&hit.indices, category);
         }
-        // Pieces of sensitive literals, anywhere in the view: escape
-        // sequences are taken out, so a piece split by one is found, and a
-        // piece cut off by one is a piece all the same.
+        // Sensitive literals and their pieces, anywhere in the view:
+        // escape sequences are taken out, so a piece split by one is found,
+        // and a piece cut off by one is a piece all the same. Combining
+        // marks between the characters are ignored, and replaced with them.
         let pieces = piece_map(secrets);
         let lower = self.bytes.to_ascii_lowercase();
-        for (s, e, li) in piece_runs(&lower, &pieces) {
+        for (s, e, li) in marked_runs(&self.bytes, &pieces, secrets) {
             self.replace(s, e, secrets.literals[li].0);
         }
         if matches!(kind, ViewKind::Cwd | ViewKind::Link) {
@@ -1444,10 +1571,10 @@ fn fill_bytes(original: &[u8], category: Category) -> Vec<u8> {
         let run: Vec<char> = chars[i..].iter().map_while(|c| *c).collect();
         let (n, width) = kimbo_vt::unicode::grapheme_width(&run);
         let cluster = &run[..n.max(1)];
-        let joins = cluster.iter().any(|&c| {
-            c == '\u{200d}' || c == kimbo_vt::unicode::VS15 || c == kimbo_vt::unicode::VS16
-        });
-        if cluster.len() > 1 && width > 0 && (joins || width != kimbo_vt::unicode::width(c)) {
+        // A cluster of several characters (a letter and its combining
+        // marks, a joined emoji) becomes one filler of the same width, so
+        // no mark is left to show what was there.
+        if cluster.len() > 1 && width > 0 {
             let len: usize = cluster.iter().map(|c| c.len_utf8()).sum();
             fill.i += 1;
             out.extend(cluster_fill(len, width));
@@ -1520,8 +1647,8 @@ impl Fill {
     }
 
     /// The replacement for `c`. ASCII punctuation and white space stay, so
-    /// do zero-width characters outside a joined cluster (combining marks
-    /// carry no letters); everything else becomes a letter or a filler
+    /// do zero-width characters on their own (a mark at the start of a
+    /// match, with no letter of the match under it); everything else becomes a letter or a filler
     /// character of the same byte length and width.
     fn next(&mut self, c: char) -> char {
         if c.is_ascii() {
