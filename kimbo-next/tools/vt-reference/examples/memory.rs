@@ -8,7 +8,10 @@
 //!
 //! How each engine is measured:
 //! - kimbo-vt: `Terminal::memory_bytes()`, cross-checked against the live
-//!   heap bytes the terminal added (a counting global allocator).
+//!   heap bytes the terminal added (a counting global allocator). Also
+//!   after `compress_cold`, and the peak heap while a compressed full
+//!   scrollback is reflowed to one column less (it should stay near the
+//!   compressed size, not the uncompressed one).
 //! - Ghostty: its own `MEMORY_USAGE` query (`resident_bytes`: physical
 //!   memory of its pages, both screens). Its pages do not come from Rust's
 //!   allocator. Also after a full compression pass.
@@ -30,10 +33,16 @@ mod inputs;
 struct Counting;
 
 static LIVE: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
+
+fn grow(bytes: isize) {
+    let now = LIVE.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    PEAK.fetch_max(now, Ordering::Relaxed);
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        LIVE.fetch_add(layout.size() as isize, Ordering::Relaxed);
+        grow(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -41,14 +50,11 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        LIVE.fetch_add(layout.size() as isize, Ordering::Relaxed);
+        grow(layout.size() as isize);
         unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        LIVE.fetch_add(
-            new_size as isize - layout.size() as isize,
-            Ordering::Relaxed,
-        );
+        grow(new_size as isize - layout.size() as isize);
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -110,6 +116,32 @@ fn main() {
                 kept,
                 &format!("memory_bytes (heap delta {})", mib(heap as f64)),
             );
+            k.compress_cold();
+            let heap = live() - before;
+            row(
+                "kimbo-vt",
+                cols,
+                rows,
+                &format!("{load}, compressed"),
+                k.memory_bytes() as f64,
+                kept,
+                &format!(
+                    "memory_bytes after compress_cold (heap delta {})",
+                    mib(heap as f64)
+                ),
+            );
+            if load == "full" {
+                let start = live();
+                PEAK.store(start, Ordering::Relaxed);
+                k.resize(cols - 1, rows);
+                let peak = PEAK.load(Ordering::Relaxed) - before;
+                println!(
+                    "|  | reflow to {}x{rows} of the compressed tab | peak heap {} | | | after {} |",
+                    cols - 1,
+                    mib(peak as f64),
+                    mib(k.memory_bytes() as f64),
+                );
+            }
             drop(k);
 
             // Ghostty

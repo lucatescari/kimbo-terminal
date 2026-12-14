@@ -30,8 +30,17 @@
 //! [`Terminal::line_text`], [`Terminal::hyperlink_at`]) resolve an id on
 //! the screen that made it, active or not, while positions
 //! ([`Terminal::row_id_at`], [`Terminal::row_y`]) are on the active
-//! screen. A lookup by id costs the same whatever edits came before (see
-//! [`crate::storage::page_list::PageList::find_row`]).
+//! screen. Finding a row by id reads the metadata of at most two rows
+//! whatever edits came before (see
+//! [`crate::storage::page_list::PageList::find_row`]); keeping it that
+//! cheap costs output an amortized constant number of row reads per new
+//! row (see `storage::row_index`).
+//!
+//! Ids, positions and prompt marks are row metadata, which compressed
+//! history ([`Terminal::compress_cold`]) keeps uncompressed: `row_id_at`,
+//! `row_y`, `prompt_rows` and `prompt_starts` never decode a page. Reading
+//! a row's text or links decodes the one page that holds it (see
+//! `storage::compress`).
 //!
 //! # Row text
 //!
@@ -130,7 +139,7 @@ impl Terminal {
     /// active area, 0 being the oldest row kept. `None` past the last row.
     pub fn row_id_at(&self, y: usize) -> Option<RowId> {
         let list = &self.core.screen.pages;
-        (y < list.total_rows()).then(|| list.row(y).id())
+        (y < list.total_rows()).then(|| list.row_meta(y).id)
     }
 
     /// Where row `id` is on the active screen, numbered as
@@ -164,7 +173,7 @@ impl Terminal {
     /// run). `None` once the row is gone.
     pub fn line_text(&self, id: RowId, max_rows: usize) -> Option<LineText> {
         let (list, y) = self.locate(id)?;
-        let wraps = |y: usize| list.row(y).soft_wrapped();
+        let wraps = |y: usize| list.row_meta(y).soft_wrapped;
         let mut start = y;
         while start > 0 && y - start < max_rows && wraps(start - 1) {
             start -= 1;
@@ -175,7 +184,7 @@ impl Terminal {
         }
         // The oldest row kept may continue a row already evicted.
         let starts_line = if start == 0 {
-            !list.row(0).wrap_continuation()
+            !list.row_meta(0).wrap_continuation
         } else {
             !wraps(start - 1)
         };
@@ -220,9 +229,8 @@ impl Terminal {
     pub fn prompt_rows(&self) -> impl Iterator<Item = (RowId, PromptKind)> + '_ {
         let list = &self.core.screen.pages;
         (0..list.total_rows()).filter_map(move |y| {
-            let row = list.row(y);
-            let kind = row.meta().prompt;
-            (kind != PromptKind::None).then(|| (row.id(), kind))
+            let meta = list.row_meta(y);
+            (meta.prompt != PromptKind::None).then_some((meta.id, meta.prompt))
         })
     }
 
@@ -234,7 +242,7 @@ impl Terminal {
     pub fn prompt_starts(&self) -> impl Iterator<Item = RowId> + '_ {
         let list = &self.core.screen.pages;
         list.prompts(Direction::Down, 0, None)
-            .map(move |y| list.row(y).id())
+            .map(move |y| list.row_meta(y).id)
     }
 
     fn locate(&self, id: RowId) -> Option<(&PageList, usize)> {

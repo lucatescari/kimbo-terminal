@@ -191,11 +191,13 @@ times the columns.
 | alacritty | 200x50 | full | 48.75 MiB | 10_050 | 25.4 |
 
 "Compressed" is Ghostty after `compress(Full)`, its cold-scrollback
-compression, for scale: kimbo-vt has none yet.
+compression. kimbo-vt had none at this checkpoint; Task 14b added it (see
+"Compressed cold scrollback (Task 14b)" below: 1.05 MiB and 1.28 MiB).
 
 Ten tabs, engine only (10 x one tab with full scrollback): kimbo-vt 65 MiB at
-80 columns, 159 MiB at 200 columns. With Ghostty-style compression the same
-would be about 16 MiB and 20 MiB.
+80 columns, 159 MiB at 200 columns uncompressed. With Ghostty-style
+compression the same would be about 16 MiB and 20 MiB; with kimbo-vt's own,
+since Task 14b, 10.5 MiB and 12.8 MiB.
 
 ## Is kimbo-vt on track?
 
@@ -219,6 +221,83 @@ would be about 16 MiB and 20 MiB.
   scrollback cannot meet the bar without compression, and per the design,
   compressed cold scrollback moves into stage 1 (a new task after Task 14).
   Ghostty's numbers show the size of the win: 1.6 to 2 MiB a tab compressed.
+  Task 14b did it: a hidden, idle tab with full scrollback is 1.05 MiB at 80
+  columns and 1.28 MiB at 200 after `compress_cold`, below Ghostty's
+  compressed size.
+
+## Compressed cold scrollback (Task 14b)
+
+`Terminal::compress_cold()` compresses every page that is entirely history
+(no row in the active area) and frees the spare page; the app calls it when
+a tab is hidden and idle. Nothing compresses on its own. How it works is in
+the module docs of `crates/kimbo-vt/src/storage/compress.rs`; in short:
+
+- Codec: `lz4_flex` 0.14.2, block format, with only the `safe-encode` and
+  `safe-decode` features (plus `alloc`), so the crate itself forbids unsafe
+  code. No other codec was measured: LZ4 with byte planes already lands
+  below Ghostty's compressed size.
+- A cold page keeps its row metadata (16 bytes a row: id, wrap and prompt
+  marks) uncompressed, so row ids, `row_y`, eviction, the row index and
+  prompt walks never decode. Cells, the intern tables (values, reference
+  counts, free lists, hash index) and the hyperlink map are serialised
+  explicitly and compressed as one LZ4 block.
+- Cells go in as eight byte planes (each cell's lowest byte, then each
+  cell's second byte, and so on). Without the planes the same full tab
+  compresses to 1.68 MiB at 80 columns and 2.04 MiB at 200, instead of
+  1.05 and 1.28.
+- Reading a cold page's cells decodes it into a copy the page keeps, so a
+  hover over old history costs one page (about 41 KiB of cells at 80
+  columns plus its tables) and later reads of that page are free; a full
+  dump decodes everything. `memory_bytes` counts the copies, and the next
+  `compress_cold` drops them without compressing again. Writing to a cold
+  page makes it hot for good (only the newest history row is ever written).
+  Evicting a cold page frees it without decoding.
+- Resizes work page by page: a width change without reflow decodes,
+  changes and recompresses one page at a time; a reflow decodes one old
+  page at a time and compresses each new page once it is full and all its
+  rows came from compressed pages.
+
+Memory, `cargo run -p vt-reference --release --example memory` (same
+workloads as the memory table above; deterministic, measured at any load):
+
+| size | load | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed |
+|---|---|---|---|---|---|
+| 80x24 | idle | 0.04 MiB | 0.04 MiB | 0.39 MiB | |
+| 80x24 | full | 6.56 MiB | 1.05 MiB (16 %, 1.4 bytes a cell) | 6.64 MiB | 1.58 MiB |
+| 200x50 | idle | 0.10 MiB | 0.10 MiB | 0.39 MiB | |
+| 200x50 | full | 15.91 MiB | 1.28 MiB (8 %, 0.7 bytes a cell) | 16.41 MiB | 2.01 MiB |
+
+An idle tab has no page that is entirely history, so nothing changes. Of
+the 1.05 MiB at 80 columns, 0.16 MiB is the uncompressed row metadata. The
+counting allocator's heap delta agrees with `memory_bytes` within 0.01 MiB. Reflowing the compressed full tab to one
+column less peaks at 1.58 MiB of heap at 80 columns (2.02 MiB at 200) and
+leaves 1.20 MiB (1.37 MiB): history stays compressed through the resize
+instead of growing back to 6.5 MiB.
+
+The test `compress_cold_shrinks_memory` (link-heavy input: a link on most
+rows) asserts at most 35 % and measures 19.8 % at 80 columns and 11.9 % at
+200.
+
+Timings, `cargo bench -p kimbo-vt --bench compress` (Criterion medians):
+
+Run started at a 1-minute load of 3.7; other work pushed it to 17.8 by the
+end, so the 200x50 rows (run last, wide spreads) are noisy. 10_024 and
+10_050 rows are 157 pages.
+
+| bench | 80x24 | 200x50 |
+|---|---|---|
+| `compress_10k_lines` (one `compress_cold` of a full tab) | 2.13 ms (14 us a page) | 3.66 ms (23 us a page) |
+| `decompress_on_scroll/cold` (text of every history row, newest first, all pages compressed) | 10.43 ms | 20.4 ms (17.8 to 24.0) |
+| `decompress_on_scroll/hot` (same walk, uncompressed) | 3.53 ms | 6.58 ms (5.9 to 7.5) |
+| decode cost, (cold minus hot) / 157 pages | 44 us a page | about 88 us a page |
+| `hover_one_row/cold` (one row's text, its page compressed) | 45.8 us | 62.7 us |
+| `hover_one_row/hot` | 1.4 us | 0.43 us |
+
+So compressing a hidden tab takes 2 to 4 ms, and the first read of a
+compressed page (a hover, or the renderer reaching it while scrolling
+back) costs about 45 to 90 us once, well inside a frame; scrolling back
+through the whole compressed history costs about 7 to 14 ms of decoding
+in total.
 
 ## The Ghostty reference build
 

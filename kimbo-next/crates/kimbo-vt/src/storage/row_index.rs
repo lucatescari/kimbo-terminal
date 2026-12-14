@@ -25,6 +25,15 @@
 //! that rebuilds the list rebuilds the index from the rows (linear, as the
 //! reflow itself is).
 //!
+//! Lookups are cheap whatever came before; keeping them so is paid on
+//! writes. Rows that reach history outside any run (a region scrolling
+//! under a status line) collect in the map until a rebuild folds them back
+//! into runs. A rebuild reads every row's id, so it waits until the map
+//! has grown by a fixed fraction of all rows ([`RowIndex::wants_rebuild`]):
+//! amortized, a constant number of row reads per new row, however long
+//! the scrollback. Ids are row metadata, which compressed pages keep
+//! uncompressed, so neither lookups nor rebuilds decode a page.
+//!
 //! [`PageList`]: super::page_list::PageList
 //! [`PageList::find_row`]: super::page_list::PageList::find_row
 
@@ -33,9 +42,14 @@ use std::collections::{HashMap, VecDeque};
 use super::intern::{map_buckets, map_bytes, FixedHasher};
 use super::row::RowId;
 
-/// Map entries that start [`RowIndex::wants_rebuild`] asking for a
-/// rebuild, at the least.
+/// New map entries since the last rebuild that start
+/// [`RowIndex::wants_rebuild`] asking for another, at the least.
 const REBUILD_MIN: usize = 1024;
+
+/// A rebuild also waits for at least `rows / REBUILD_FRACTION` new map
+/// entries, `rows` being all rows kept, so its cost (one metadata read per
+/// row) is at most this many reads per new row, amortized.
+const REBUILD_FRACTION: usize = 8;
 
 /// Rows at slots `slot..slot + len` have ids `id..id + len`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,10 +125,17 @@ impl RowIndex {
     /// would shrink it: rows that reached history outside any run (a
     /// region scrolling under a status line puts every row there) stay in
     /// the map until evicted. The list rebuilds the index when this says
-    /// so; with at least [`REBUILD_MIN`] new entries in between, that costs
-    /// a few row reads per new row at most.
-    pub(super) fn wants_rebuild(&self) -> bool {
-        self.moved.len() > REBUILD_MIN.max(2 * self.moved_at_rebuild)
+    /// so, reading the id of each of its `rows` rows. A rebuild waits for
+    /// at least as many new entries as the map had after the last one, at
+    /// least [`REBUILD_MIN`] and at least `rows / REBUILD_FRACTION`; each
+    /// new row adds at most one entry, so a rebuild costs at most
+    /// [`REBUILD_FRACTION`] row reads per new row, amortized, however long
+    /// the scrollback. The map stays below about twice that many entries.
+    pub(super) fn wants_rebuild(&self, rows: usize) -> bool {
+        let growth = REBUILD_MIN
+            .max(self.moved_at_rebuild)
+            .max(rows / REBUILD_FRACTION);
+        self.moved.len() > self.moved_at_rebuild + growth
     }
 
     /// Row `id` was appended at the bottom.
@@ -414,6 +435,28 @@ mod tests {
             let (_, n) = probes(&list, list.row(y).id());
             assert!(n <= 2, "row {y} read {n} rows");
         }
+    }
+
+    // With a long scrollback, a status line held below a scrolling region
+    // sends every row into history outside any run, so the map fills and
+    // the index is rebuilt again and again, each rebuild reading every
+    // row. That must stay a constant number of reads per line however
+    // long the scrollback, not grow with it.
+    #[test]
+    fn index_rebuilds_read_a_constant_number_of_rows_per_line() {
+        let mut list = PageList::new(20, 10, 30_000);
+        for _ in 0..32_000 {
+            list.scroll_above(7, &Style::default());
+        }
+        list.index_rebuild_reads.set(0);
+        let lines = 20_000;
+        for _ in 0..lines {
+            list.scroll_above(7, &Style::default());
+        }
+        let per_line = list.index_rebuild_reads.get() as f64 / lines as f64;
+        println!("index rebuilds: {per_line:.1} row reads per line");
+        assert!(per_line <= 10.0, "{per_line:.1} row reads per line");
+        assert_index(&list, &[], "after the region scroll");
     }
 
     #[test]

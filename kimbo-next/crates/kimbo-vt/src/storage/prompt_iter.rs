@@ -51,7 +51,7 @@ impl PageList {
 
 impl PromptIter<'_> {
     fn mark(&self, y: usize) -> PromptKind {
-        self.list.row(y).meta().prompt
+        self.list.row_meta(y).prompt
     }
 
     fn next_down(&mut self) -> Option<usize> {

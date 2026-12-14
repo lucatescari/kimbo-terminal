@@ -400,6 +400,31 @@ impl Terminal {
         self.core.take_damage()
     }
 
+    /// Compresses cold scrollback: every page of history with no row in
+    /// the active area, on both screens. Returns the bytes saved (the drop
+    /// in [`Self::memory_bytes`]). The app calls it when a tab is hidden
+    /// and idle; nothing compresses on its own.
+    ///
+    /// Every read works on compressed history as before. Ids, positions
+    /// and prompt marks decode nothing; reading a row's cells (row text,
+    /// links, [`Self::dump`]) decodes the page holding it and keeps the
+    /// decoded copy, so one hover over old history costs about one page
+    /// (41 KiB at 80 columns) and a full dump decodes everything, until
+    /// the next call drops those copies again (cheaply: the compressed
+    /// bytes are kept). Writing to a compressed page decodes it for good;
+    /// output only ever writes to the newest history row. Evicting a
+    /// compressed page frees it without decoding. Also frees the spare
+    /// page kept for the next page of output. See
+    /// `storage::compress`.
+    pub fn compress_cold(&mut self) -> usize {
+        let before = self.memory_bytes();
+        self.core.screen.pages.compress_cold();
+        if let Some(other) = &mut self.core.other {
+            other.pages.compress_cold();
+        }
+        before.saturating_sub(self.memory_bytes())
+    }
+
     /// A snapshot of the whole terminal in plain values.
     pub fn dump(&self) -> GridDump {
         self.core.dump()

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::cell::{
     Cell, CellContent, Color, GraphemeId, SemanticContent, Style, StyleId, Wide, DEFAULT_STYLE,
 };
+use super::compress::{Reader, Writer};
 use super::intern::{map_buckets, map_bytes, FixedHasher, Intern, InternValue};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 
@@ -172,7 +173,6 @@ impl Page {
         self.recent_next = 0;
     }
 
-    #[cfg(test)]
     pub(crate) fn cols(&self) -> u16 {
         self.cols
     }
@@ -240,6 +240,11 @@ impl Page {
 
     pub(crate) fn meta(&self, row: usize) -> &RowMeta {
         &self.rows[row]
+    }
+
+    /// Every row's metadata, in order.
+    pub(crate) fn metas(&self) -> &[RowMeta] {
+        &self.rows
     }
 
     pub(crate) fn meta_mut(&mut self, row: usize) -> &mut RowMeta {
@@ -924,6 +929,85 @@ impl Page {
                 self.release_cell(i);
             }
         }
+    }
+}
+
+// Serialisation for cold pages (see `super::compress`).
+impl Page {
+    /// Writes the cells and everything they refer to: the intern tables
+    /// with their reference counts and the hyperlink map. Width, stride
+    /// and row metadata are kept outside by the cold page. The recent
+    /// style list is a cache and is not kept.
+    pub(crate) fn encode_body(&self, w: &mut Writer<'_>) {
+        w.cells(&self.cells);
+        self.styles.encode(w, |w, style| w.style(style));
+        self.graphemes.encode(w, |w, cluster| w.grapheme(cluster));
+        self.hyperlinks.encode(w, |w, link| w.hyperlink(link));
+        w.len(self.hyperlink_cells.len());
+        for (&cell, &id) in &self.hyperlink_cells {
+            w.u32(cell);
+            w.u16(id);
+        }
+    }
+
+    /// The page [`Self::encode_body`] wrote, with its width, stride and
+    /// row metadata. Vectors and maps are sized to fit (a read-only copy);
+    /// [`Self::reserve_full`] gives it a hot page's capacity.
+    pub(crate) fn decode_body(
+        cols: u16,
+        stride: u16,
+        rows: Vec<RowMeta>,
+        r: &mut Reader<'_>,
+    ) -> Page {
+        let cells = r.cells();
+        assert_eq!(
+            cells.len(),
+            rows.len() * usize::from(stride),
+            "cells of a cold page"
+        );
+        let styles = Intern::decode(r, |r| r.style());
+        let graphemes = Intern::decode(r, |r| r.grapheme());
+        let hyperlinks = Intern::decode(r, |r| r.hyperlink());
+        let n = r.len();
+        let mut hyperlink_cells = HashMap::with_capacity_and_hasher(n, FixedHasher::default());
+        for _ in 0..n {
+            let cell = r.u32();
+            hyperlink_cells.insert(cell, r.u16());
+        }
+        let hyperlink_cell_buckets = map_buckets(hyperlink_cells.capacity());
+        Page {
+            cols,
+            stride,
+            cells,
+            rows,
+            styles,
+            graphemes,
+            hyperlinks,
+            hyperlink_cells,
+            hyperlink_cell_buckets,
+            recent_styles: [None; RECENT_STYLES],
+            recent_next: 0,
+        }
+    }
+
+    /// Free entries in the style, grapheme and hyperlink tables.
+    #[cfg(test)]
+    pub(crate) fn free_counts(&self) -> [usize; 3] {
+        [
+            self.styles.free_count(),
+            self.graphemes.free_count(),
+            self.hyperlinks.free_count(),
+        ]
+    }
+
+    /// Reserves the cells and rows of a full page, as a new page has, so
+    /// a page that was decoded can be written like any other.
+    pub(crate) fn reserve_full(&mut self) {
+        let stride = usize::from(self.stride);
+        self.cells
+            .reserve_exact((ROWS_PER_PAGE * stride).saturating_sub(self.cells.len()));
+        self.rows
+            .reserve_exact(ROWS_PER_PAGE.saturating_sub(self.rows.len()));
     }
 }
 

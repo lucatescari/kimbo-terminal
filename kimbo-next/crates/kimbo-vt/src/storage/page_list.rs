@@ -12,10 +12,15 @@
 //!
 //! Every page except the last is full ([`ROWS_PER_PAGE`] rows) and the first
 //! page may start with evicted rows, so finding row `y` is arithmetic.
+//!
+//! Pages that are entirely history can be compressed on request
+//! ([`PageList::compress_cold`], see `storage::compress`); every read and
+//! write below works on compressed pages too.
 
 use std::collections::VecDeque;
 
 use super::cell::{CellContent, Color, Style, Wide};
+use super::compress::PageSlot;
 use super::page::{Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 use super::row_index::RowIndex;
@@ -24,7 +29,7 @@ pub struct PageList {
     pub(super) cols: u16,
     pub(super) rows: u16,
     pub(super) scrollback_lines: usize,
-    pub(super) pages: VecDeque<Page>,
+    pub(super) pages: VecDeque<PageSlot>,
     /// Evicted rows still physically at the front of `pages[0]`.
     pub(super) front: usize,
     /// Rows kept: scrollback plus the active area.
@@ -35,12 +40,16 @@ pub struct PageList {
     /// Set while a resize rebuilds the list: the scrollback limit is
     /// applied once at the end instead of on every new row.
     pub(super) hold_eviction: bool,
-    /// Where each row is by its id (see [`super::row_index`]).
+    /// Where each row is by its id (see `storage::row_index`).
     pub(super) index: RowIndex,
     /// Rows `find_row` read, for the tests that keep a lookup from
     /// scanning.
     #[cfg(test)]
     pub(super) find_row_probes: std::cell::Cell<usize>,
+    /// Rows the index rebuilds read, for the test that keeps them
+    /// amortized constant per new row.
+    #[cfg(test)]
+    pub(super) index_rebuild_reads: std::cell::Cell<usize>,
 }
 
 impl PageList {
@@ -67,6 +76,8 @@ impl PageList {
             index: RowIndex::default(),
             #[cfg(test)]
             find_row_probes: Default::default(),
+            #[cfg(test)]
+            index_rebuild_reads: Default::default(),
         };
         for _ in 0..list.rows {
             list.push_row();
@@ -121,6 +132,13 @@ impl PageList {
     pub fn row(&self, y: usize) -> RowRef<'_> {
         let (page, row) = self.locate(y);
         self.pages[page].row(row)
+    }
+
+    /// The metadata of row `y` (id, wrap and prompt marks). Unlike
+    /// [`Self::row`] it never decodes a compressed page.
+    pub(crate) fn row_meta(&self, y: usize) -> &RowMeta {
+        let (page, row) = self.locate(y);
+        self.pages[page].meta(row)
     }
 
     /// Row `y` over scrollback plus active, writable. Panics if
@@ -319,28 +337,56 @@ impl PageList {
     /// Where the row with `id` is now (same numbering as [`Self::row`]), or
     /// `None` once the row is gone (evicted, removed by a line delete or a
     /// region scroll, dropped by a reflow or a reset). A row rewritten in
-    /// place keeps its id. Reads at most two
-    /// rows, whatever edits came before (see [`super::row_index`]).
+    /// place keeps its id. Reads the metadata of at most two rows,
+    /// whatever edits came before, and decodes no compressed page (see
+    /// `storage::row_index`).
     pub fn find_row(&self, id: RowId) -> Option<usize> {
         self.index.find(id, |y| {
             #[cfg(test)]
             self.find_row_probes.set(self.find_row_probes.get() + 1);
-            self.row(y).id() == id
+            self.row_meta(y).id == id
         })
     }
 
-    /// Indexes the rows from scratch, after a resize rebuilt the list.
+    /// Indexes the rows from scratch, after a resize rebuilt the list or
+    /// the index asked for it.
     pub(super) fn rebuild_index(&mut self) {
-        let ids: Vec<RowId> = (0..self.total).map(|y| self.row(y).id()).collect();
+        #[cfg(test)]
+        self.index_rebuild_reads
+            .set(self.index_rebuild_reads.get() + self.total);
+        let ids: Vec<RowId> = (0..self.total).map(|y| self.row_meta(y).id).collect();
         self.index.rebuild(&ids);
+    }
+
+    /// Compresses every page that is entirely history (none of its rows in
+    /// the active area), drops the decoded copies reads made of pages
+    /// already compressed, and frees the spare page. See
+    /// `storage::compress`.
+    pub fn compress_cold(&mut self) {
+        let active = self.front + self.scrollback_rows();
+        let mut scratch = Vec::new();
+        for page in self.pages.iter_mut().take(active / ROWS_PER_PAGE) {
+            page.compress(&mut scratch);
+        }
+        self.spare = None;
+    }
+
+    /// Makes the pages holding active rows hot again, after a resize that
+    /// may have moved compressed history into the active area. Only a
+    /// matter of speed: a write to a compressed page decodes it anyway.
+    pub(super) fn heat_active(&mut self) {
+        let first = (self.front + self.scrollback_rows()) / ROWS_PER_PAGE;
+        for page in self.pages.range_mut(first..) {
+            page.make_hot();
+        }
     }
 
     /// Bytes allocated by the list: page vector capacities, intern tables,
     /// the spare page, the page deque itself and the row index.
     pub fn memory_bytes(&self) -> usize {
         std::mem::size_of::<PageList>()
-            + self.pages.capacity() * std::mem::size_of::<Page>()
-            + self.pages.iter().map(Page::memory_bytes).sum::<usize>()
+            + self.pages.capacity() * std::mem::size_of::<PageSlot>()
+            + self.pages.iter().map(PageSlot::memory_bytes).sum::<usize>()
             + self.spare.as_ref().map_or(0, Page::memory_bytes)
             + self.index.memory_bytes()
     }
@@ -355,7 +401,7 @@ impl PageList {
         let id = self.fresh_id();
         self.append_row(id);
         self.enforce_limit();
-        if self.index.wants_rebuild() {
+        if self.index.wants_rebuild(self.total) {
             self.rebuild_index();
         }
     }
@@ -370,7 +416,7 @@ impl PageList {
     /// Appends a blank row with identity `id` at the bottom, without
     /// enforcing the scrollback limit.
     pub(super) fn append_row(&mut self, id: RowId) {
-        if self.pages.back().is_none_or(Page::is_full) {
+        if self.pages.back().is_none_or(PageSlot::is_full) {
             let stride = self.new_page_stride();
             let page = match self.spare.take() {
                 Some(page) if page.stride() == stride => page,
@@ -378,7 +424,7 @@ impl PageList {
             };
             let mut page = page;
             page.set_cols(self.cols);
-            self.pages.push_back(page);
+            self.pages.push_back(page.into());
         }
         let pushed = self.pages.back_mut().expect("a page").push_row(id);
         debug_assert!(pushed);
@@ -395,9 +441,8 @@ impl PageList {
         self.total -= 1;
         self.index.pop(id);
         if last.row_count() == 0 && self.pages.len() > 1 {
-            let mut page = self.pages.pop_back().expect("last page");
-            page.reset();
-            self.spare = Some(page);
+            let page = self.pages.pop_back().expect("last page");
+            self.recycle(page);
         }
     }
 
@@ -409,7 +454,7 @@ impl PageList {
         if self.scrollback_lines == 0 {
             self.pages
                 .iter()
-                .map(Page::stride)
+                .map(PageSlot::stride)
                 .fold(self.cols, u16::max)
         } else {
             self.cols
@@ -433,8 +478,16 @@ impl PageList {
         // The active area is never evicted, so an emptied first page is
         // never the last page.
         if self.front == self.pages[0].row_count() {
-            let mut page = self.pages.pop_front().expect("first page");
+            let page = self.pages.pop_front().expect("first page");
             self.front = 0;
+            self.recycle(page);
+        }
+    }
+
+    /// Keeps an emptied page as the spare. A compressed page has no cell
+    /// allocation to reuse; it is simply freed.
+    fn recycle(&mut self, page: PageSlot) {
+        if let Some(mut page) = page.into_hot() {
             page.reset();
             self.spare = Some(page);
         }
@@ -442,10 +495,14 @@ impl PageList {
 }
 
 impl PageList {
-    /// [`Page::assert_refs_consistent`] on every page.
+    /// [`Page::assert_refs_consistent`] on every page (decoding compressed
+    /// ones) and on the spare page.
     pub fn assert_refs_consistent(&self) {
         for page in &self.pages {
             page.assert_refs_consistent();
+        }
+        if let Some(spare) = &self.spare {
+            spare.assert_refs_consistent();
         }
     }
 }

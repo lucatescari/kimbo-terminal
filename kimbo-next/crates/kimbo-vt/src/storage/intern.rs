@@ -12,6 +12,8 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 
+use super::compress::{Reader, Writer};
+
 /// A value that can live in an [`Intern`] table.
 pub trait InternValue: Eq + Hash {
     /// Heap bytes owned by the value, for [`Intern::memory_bytes`].
@@ -170,6 +172,12 @@ impl<T: InternValue> Intern<T> {
         self.slots.get(id as usize).map_or(0, |s| s.refs)
     }
 
+    /// Freed ids waiting for reuse.
+    #[cfg(test)]
+    pub(crate) fn free_count(&self) -> usize {
+        self.free.len()
+    }
+
     /// Number of live entries.
     pub fn len(&self) -> usize {
         self.live
@@ -185,6 +193,63 @@ impl<T: InternValue> Intern<T> {
         let slots = self.slots.capacity() * std::mem::size_of::<Slot<T>>();
         let free = self.free.capacity() * std::mem::size_of::<u16>();
         slots + free + map_bytes::<u64, u16>(self.index_buckets) + self.heap
+    }
+}
+
+impl<T: InternValue> Intern<T> {
+    /// Writes the table exactly as it is (every slot with its reference
+    /// count, the free list in order, the hash index), for a cold page.
+    /// Ids, and the ids later inserts get, are the same after
+    /// [`Self::decode`].
+    pub(crate) fn encode(&self, w: &mut Writer<'_>, value: impl Fn(&mut Writer<'_>, &T)) {
+        w.len(self.slots.len());
+        for slot in &self.slots {
+            // A slot holds a value exactly while it has references.
+            debug_assert_eq!(slot.refs > 0, slot.value.is_some());
+            w.u32(slot.refs);
+            if let Some(v) = &slot.value {
+                value(w, v);
+            }
+        }
+        w.len(self.free.len());
+        for &id in &self.free {
+            w.u16(id);
+        }
+        w.len(self.index.len());
+        for (&hash, &id) in &self.index {
+            w.u64(hash);
+            w.u16(id);
+        }
+    }
+
+    /// Reads a table [`Self::encode`] wrote. Its vectors and map are
+    /// sized to fit, so it may report less memory than before encoding.
+    pub(crate) fn decode(r: &mut Reader<'_>, value: impl Fn(&mut Reader<'_>) -> T) -> Self {
+        let mut table = Intern::default();
+        let n = r.len();
+        table.slots.reserve_exact(n);
+        for _ in 0..n {
+            let refs = r.u32();
+            let value = (refs > 0).then(|| value(r));
+            if let Some(v) = &value {
+                table.heap += v.heap_bytes();
+                table.live += 1;
+            }
+            table.slots.push(Slot { value, refs });
+        }
+        let n = r.len();
+        table.free.reserve_exact(n);
+        for _ in 0..n {
+            table.free.push(r.u16());
+        }
+        let n = r.len();
+        table.index.reserve(n);
+        for _ in 0..n {
+            let hash = r.u64();
+            table.index.insert(hash, r.u16());
+        }
+        table.index_buckets = map_buckets(table.index.capacity());
+        table
     }
 }
 

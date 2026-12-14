@@ -146,6 +146,7 @@ impl PageList {
         self.hold_eviction = false;
         let evicted = self.scrollback_rows().saturating_sub(self.scrollback_lines);
         self.enforce_limit();
+        self.heat_active();
         // A pin on an evicted row moves to the first cell of the oldest row
         // left, as Ghostty's pruning and history erase move tracked pins.
         for p in pins.iter_mut().flatten() {
@@ -213,20 +214,26 @@ impl PageList {
     /// flags only for a full-width copy, the rows lose their soft-wrap and
     /// wrap-continuation marks. A screen without scrollback is one Ghostty
     /// page, so it is copied or not as a whole. Rows keep their identity.
+    ///
+    /// Compressed pages are changed one at a time and compressed again
+    /// (see [`super::compress`]).
     fn rewidth(&mut self, cols: u16) {
         let old_cols = self.cols;
         self.cols = cols;
+        let mut scratch = Vec::new();
         if cols < old_cols {
             for page in self.pages.iter_mut() {
-                for r in 0..page.row_count() {
-                    let cut = if page.cells(r)[usize::from(cols) - 1].wide() == Wide::Wide {
-                        cols - 1
-                    } else {
-                        cols
-                    };
-                    page.erase(r, cut..old_cols, &Style::default());
-                }
-                page.set_cols(cols);
+                page.edit_in_place(&mut scratch, |page| {
+                    for r in 0..page.row_count() {
+                        let cut = if page.cells(r)[usize::from(cols) - 1].wide() == Wide::Wide {
+                            cols - 1
+                        } else {
+                            cols
+                        };
+                        page.erase(r, cut..old_cols, &Style::default());
+                    }
+                    page.set_cols(cols);
+                });
             }
             return;
         }
@@ -240,26 +247,30 @@ impl PageList {
                 && (first..page.row_count())
                     .all(|r| page.cells(r)[usize::from(old_cols) - 1].wide() != Wide::SpacerHead)
         };
+        // A screen without scrollback has no compressed pages (none is
+        // entirely history), so reading them all here decodes nothing.
         let whole = self.scrollback_lines == 0;
         let all_fit = whole && self.pages.iter().enumerate().all(|(i, p)| fits(i, p));
         for (i, page) in self.pages.iter_mut().enumerate() {
-            if if whole { all_fit } else { fits(i, page) } {
-                page.set_cols(cols);
-                continue;
-            }
-            let mut new = Page::new(cols);
-            for r in 0..page.row_count() {
-                let meta = *page.meta(r);
-                new.push_row(meta.id);
-                new.copy_cells_from(r, 0, page, r, 0, old_cols);
-                if page.cells(r)[usize::from(old_cols) - 1].wide() == Wide::SpacerHead {
-                    new.set_wide(r, old_cols - 1, Wide::Narrow);
+            page.edit_in_place(&mut scratch, |page| {
+                if if whole { all_fit } else { fits(i, page) } {
+                    page.set_cols(cols);
+                    return;
                 }
-                let m = new.meta_mut(r);
-                m.prompt = meta.prompt;
-                m.dirty = true;
-            }
-            *page = new;
+                let mut new = Page::new(cols);
+                for r in 0..page.row_count() {
+                    let meta = *page.meta(r);
+                    new.push_row(meta.id);
+                    new.copy_cells_from(r, 0, page, r, 0, old_cols);
+                    if page.cells(r)[usize::from(old_cols) - 1].wide() == Wide::SpacerHead {
+                        new.set_wide(r, old_cols - 1, Wide::Narrow);
+                    }
+                    let m = new.meta_mut(r);
+                    m.prompt = meta.prompt;
+                    m.dirty = true;
+                }
+                *page = new;
+            });
         }
     }
 
@@ -308,7 +319,7 @@ impl PageList {
         };
 
         let mut dst = PageList::empty(cols, self.rows, self.scrollback_lines, self.next_id);
-        let first_id = self.row(0).id();
+        let first_id = self.row_meta(0).id;
         dst.append_row(first_id);
         let mut cursor = ReflowCursor {
             dst,
@@ -317,23 +328,31 @@ impl PageList {
             new_rows: 0,
             starts: VecDeque::new(),
             moved: 0,
+            src_cold: false,
+            page_cold: true,
+            scratch: Vec::new(),
         };
         let mut front = self.front;
         let mut y = 0;
         // The first blanked row, checked before its pins move.
         let mut blank_start = blank.and_then(|b| pins.get(b.pin).copied().flatten().map(|p| p.y));
         let mut blanking = false;
-        for page in std::mem::take(&mut self.pages) {
+        for slot in std::mem::take(&mut self.pages) {
+            // A compressed page is decoded here and dropped with its copy
+            // after the loop body; the new pages it fills are compressed
+            // once full (see `ReflowCursor::new_row`).
+            cursor.src_cold = slot.is_cold();
+            let page: &Page = &slot;
             for r in front..page.row_count() {
                 if blank_start == Some(y) {
                     blanking = true;
                     blank_start = None;
                 }
                 if blanking {
-                    cursor.reflow_blank_row(&page, r, y, pins);
+                    cursor.reflow_blank_row(page, r, y, pins);
                     blanking = blank.is_some_and(|b| b.to_bottom);
                 } else {
-                    cursor.reflow_row(&page, r, y, pins);
+                    cursor.reflow_row(page, r, y, pins);
                 }
                 y += 1;
             }
@@ -368,7 +387,7 @@ impl PageList {
     /// Rows in `from..=to` marked as continuing a wrap.
     fn count_wrap_continuations(&self, from: usize, to: usize) -> usize {
         (from..=to)
-            .filter(|&y| self.row(y).wrap_continuation())
+            .filter(|&y| self.row_meta(y).wrap_continuation)
             .count()
     }
 
@@ -388,6 +407,8 @@ impl PageList {
             index: super::row_index::RowIndex::off(),
             #[cfg(test)]
             find_row_probes: Default::default(),
+            #[cfg(test)]
+            index_rebuild_reads: Default::default(),
         }
     }
 
@@ -404,7 +425,7 @@ impl PageList {
 
     /// The page and in-page index of the bottom row.
     fn last_row(&mut self) -> (&mut Page, usize) {
-        let page = self.pages.back_mut().expect("a page");
+        let page = self.pages.back_mut().expect("a page").make_hot();
         let row = page.row_count() - 1;
         (page, row)
     }
@@ -440,6 +461,13 @@ struct ReflowCursor {
     /// Pins already moved to the new list, one bit per index into the pins:
     /// their coordinates are new-list coordinates from then on.
     moved: u64,
+    /// The old page being read was compressed.
+    src_cold: bool,
+    /// Every old row that reached the bottom page of `dst` came from a
+    /// compressed page: the page is compressed once it is full.
+    page_cold: bool,
+    /// Reused by those compressions.
+    scratch: Vec<u8>,
 }
 
 /// What writing one cell did.
@@ -457,6 +485,7 @@ enum Written {
 impl ReflowCursor {
     /// Rewrap row `r` of `src`, row `y` of the old list.
     fn reflow_row(&mut self, src: &Page, r: usize, y: usize, pins: &mut [Option<Pin>]) {
+        self.page_cold &= self.src_cold;
         let meta = *src.meta(r);
         let cells = src.cells(r);
         let cols = self.dst.cols;
@@ -598,6 +627,7 @@ impl ReflowCursor {
     /// one blank row that ends its line, keeping only its prompt mark and
     /// its pins (see [`PageList::resize_with_blank`]).
     fn reflow_blank_row(&mut self, src: &Page, r: usize, y: usize, pins: &mut [Option<Pin>]) {
+        self.page_cold &= self.src_cold;
         let meta = *src.meta(r);
         // A line this row continued now ends at the row before.
         if self.new_rows == 0 && (self.x > 0 || self.pending_wrap) {
@@ -717,9 +747,19 @@ impl ReflowCursor {
         }
     }
 
-    /// Starts a new row at the bottom with identity `id`.
+    /// Starts a new row at the bottom with identity `id`. When that starts
+    /// a new page, the full page before it is compressed if all of its
+    /// rows came from compressed pages, so reflowing compressed history
+    /// holds about one page of it decoded at a time.
     fn new_row(&mut self, id: RowId) {
+        let pages = self.dst.pages.len();
         self.dst.append_row(id);
+        if self.dst.pages.len() > pages {
+            if self.page_cold && pages > 0 {
+                self.dst.pages[pages - 1].compress(&mut self.scratch);
+            }
+            self.page_cold = self.src_cold;
+        }
         self.x = 0;
         self.pending_wrap = false;
     }
