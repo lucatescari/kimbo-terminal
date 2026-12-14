@@ -347,6 +347,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::bridge::bridge_write_ui_prefs,
+            commands::bridge::bridge_write_session,
             commands::pty::create_pty,
             commands::pty::write_pty,
             commands::pty::ack_pty,
