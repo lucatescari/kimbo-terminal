@@ -8,8 +8,36 @@ feature, so the same app and tests can run on either.
 
 ## Verdict
 
-Throughput passes. The four memory bars pass **provisionally**. Spike 1b is
-not closed until one more run is done on an unlocked screen (next section).
+With real frames (commit a83773f, screen unlocked, bench window focused,
+load 2.40 to 2.77, kimbo-vt) all five bars pass. One passes only at the
+edge:
+
+| Bar | kimbo-vt, real frames | Margin |
+|---|---|---|
+| At least 60 MB/s end to end, best of 3 | 107.6 MB/s | plenty |
+| 1 idle tab under 120 MB | 54.5 MB | 65 MB |
+| 10 idle tabs under 200 MB | 56.6 MB | 143 MB |
+| 10 tabs with full scrollback under 200 MB | 180.7 MB | 19 MB |
+| 238 MB `cat` peaks under 200 MB | 199.3 MB | **0.7 MB** |
+
+- **The `cat` peak is not reliably under 200 MB.** The three throughput
+  runs push a 200 MB file through the same path and peaked at 194.0, 204.1
+  and 206.3 MB. Treat this bar as at the limit, not as a clear pass.
+- **Where the peak comes from: start-up, not the flood.** A single idle
+  tab already peaks at 157.5 MB while it starts. The 238 MB `cat` adds
+  only about 42 MB on top. The fix is the start-up GPU peak (bench doc,
+  follow-up 2), not the engine.
+- **Real presenting cost what the earlier estimate said.** It adds 12 to
+  24 MB over the forced-draw numbers below, inside the estimated 20 to
+  35 MB. That run had idle1 at 42.1 MB, full10 at 160.0 MB and the cat
+  peak at 175.8 MB.
+- **Frames were real.** Every run had `window active` True and 0 forced
+  draws, with 263 frames during the `cat` run. Idle runs draw only when
+  something changes (2 and 11 frames).
+- **alacritty was not rerun.** Its forced-draw result below already fails
+  the 10 full tabs bar.
+
+The earlier forced-draw verdict follows for reference.
 
 | Bar | kimbo-vt | alacritty (safety net) | Verdict |
 |---|---|---|---|
