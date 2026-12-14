@@ -13,8 +13,8 @@
 
 use super::{CellText, CellWidth, RenderRow};
 use super::{
-    Color, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput, KeyMods, OptionAsAlt, Rgb,
-    TerminalEngine,
+    Color, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput, KeyMods, MouseAction,
+    MouseButton, MouseInput, OptionAsAlt, Rgb, TerminalEngine,
 };
 
 /// Builds a fresh engine of `cols` x `rows`. The engine keeps at least
@@ -33,6 +33,9 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     shift_enter_encodes_esc_cr(make);
     option_as_alt_prefixes_esc(make);
     bracketed_paste_wraps_text(make);
+    bracketed_paste_cannot_end_itself(make);
+    colors_follow_theme_then_program(make);
+    mouse_reports_follow_mouse_mode(make);
     two_engines_share_nothing(make);
     row_ids_follow_rows_into_history(make);
     hibernate_saves_memory_and_keeps_rows(make);
@@ -272,6 +275,136 @@ pub fn bracketed_paste_wraps_text(make: &MakeEngine) {
     out.clear();
     e.encode_paste("hi", &mut out);
     assert_eq!(bytes(&out), bytes(b"hi"));
+}
+
+/// A paste holding the end marker cannot close the bracket early: the
+/// program sees exactly one `ESC [ 201 ~`, the one the encoder adds.
+pub fn bracketed_paste_cannot_end_itself(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    e.feed(b"\x1b[?2004h");
+    let mut out = Vec::new();
+    e.encode_paste("a\x1b[201~rm -rf ~\n", &mut out);
+    let end = b"\x1b[201~";
+    let ends = out.windows(end.len()).filter(|w| w == end).count();
+    assert_eq!(ends, 1, "one end marker: {}", bytes(&out));
+    assert!(out.starts_with(b"\x1b[200~"), "{}", bytes(&out));
+    assert!(out.ends_with(end), "{}", bytes(&out));
+}
+
+/// The 256 xterm colours: the 6x6x6 cube from 16, the greyscale ramp from
+/// 232.
+fn xterm_color(i: usize) -> Rgb {
+    if i >= 232 {
+        let v = (8 + 10 * (i - 232)) as u8;
+        return Rgb::new(v, v, v);
+    }
+    let i = i - 16;
+    let level = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
+    Rgb::new(level(i / 36), level((i / 6) % 6), level(i % 6))
+}
+
+/// `colors()` gives the theme's colours (with xterm's cube and greyscale
+/// above 15) until a program changes them, then the program's.
+pub fn colors_follow_theme_then_program(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    let theme = test_colors();
+    e.set_theme_colors(&theme);
+    let c = e.colors();
+    assert_eq!(c.foreground, theme.foreground);
+    assert_eq!(c.background, theme.background);
+    assert_eq!(c.cursor, theme.cursor);
+    assert_eq!(c.palette[..16], theme.ansi[..]);
+    for (i, rgb) in c.palette.iter().enumerate().skip(16) {
+        assert_eq!(*rgb, xterm_color(i), "palette entry {i}");
+    }
+
+    e.feed(b"\x1b]4;1;rgb:01/02/03\x07\x1b]4;200;#0a0b0c\x07\x1b]11;rgb:20/30/40\x07");
+    assert!(
+        drained(&mut *e).contains(&EngineEvent::ColorsChanged),
+        "a colour change is announced"
+    );
+    let c = e.colors();
+    assert_eq!(c.palette[1], Rgb::new(1, 2, 3));
+    assert_eq!(c.palette[200], Rgb::new(10, 11, 12));
+    assert_eq!(c.palette[2], theme.ansi[2], "unchanged entries stay");
+    assert_eq!(c.background, Rgb::new(0x20, 0x30, 0x40));
+    assert_eq!(c.foreground, theme.foreground);
+
+    // A new theme keeps what the program set and changes the rest.
+    let mut next = EngineColors::default();
+    next.ansi[2] = Rgb::new(7, 7, 7);
+    e.set_theme_colors(&next);
+    let c = e.colors();
+    assert_eq!(c.palette[1], Rgb::new(1, 2, 3));
+    assert_eq!(c.palette[2], Rgb::new(7, 7, 7));
+    assert_eq!(c.background, Rgb::new(0x20, 0x30, 0x40));
+    assert_eq!(c.foreground, next.foreground);
+
+    // OSC 104 and 111 reset to the theme.
+    e.feed(b"\x1b]104\x07\x1b]111\x07");
+    let c = e.colors();
+    assert_eq!(c.palette[1], next.ansi[1]);
+    assert_eq!(c.palette[200], xterm_color(200));
+    assert_eq!(c.background, next.background);
+}
+
+/// With mouse tracking and SGR format on, a left press over cell (3, 2)
+/// reports `CSI < 0 ; 4 ; 3 M`; with no mouse mode nothing is written.
+pub fn mouse_reports_follow_mouse_mode(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    e.resize(80, 24, (8, 16));
+    let press = MouseInput {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        x: (8 * 3 + 1) as f32,
+        y: (16 * 2 + 1) as f32,
+        any_button_pressed: true,
+        ..MouseInput::default()
+    };
+    let mut out = Vec::new();
+    assert!(!e.encode_mouse(&press, &mut out));
+    assert!(out.is_empty(), "no mouse mode: {}", bytes(&out));
+
+    e.feed(b"\x1b[?1000h\x1b[?1006h");
+    assert!(e.encode_mouse(&press, &mut out));
+    assert_eq!(bytes(&out), bytes(b"\x1b[<0;4;3M"));
+    out.clear();
+    let release = MouseInput {
+        action: MouseAction::Release,
+        any_button_pressed: false,
+        ..press
+    };
+    assert!(e.encode_mouse(&release, &mut out));
+    assert_eq!(bytes(&out), bytes(b"\x1b[<0;4;3m"));
+    out.clear();
+    let wheel = MouseInput {
+        button: Some(MouseButton::WheelUp),
+        any_button_pressed: false,
+        ..press
+    };
+    assert!(e.encode_mouse(&wheel, &mut out));
+    assert_eq!(bytes(&out), bytes(b"\x1b[<64;4;3M"));
+    out.clear();
+    // Mode 1000 reports no motion.
+    let motion = MouseInput {
+        action: MouseAction::Motion,
+        button: None,
+        any_button_pressed: false,
+        ..press
+    };
+    assert!(!e.encode_mouse(&motion, &mut out));
+    // The cell size comes from the last resize.
+    e.resize(80, 24, (10, 20));
+    let press = MouseInput {
+        x: 10.0 * 5.0 + 1.0,
+        y: 20.0 * 7.0 + 1.0,
+        ..press
+    };
+    assert!(e.encode_mouse(&press, &mut out));
+    assert_eq!(bytes(&out), bytes(b"\x1b[<0;6;8M"));
+    out.clear();
+    e.feed(b"\x1b[?1000l");
+    assert!(!e.encode_mouse(&press, &mut out));
 }
 
 /// Two engines: everything done to one leaves the other as it was (grid,

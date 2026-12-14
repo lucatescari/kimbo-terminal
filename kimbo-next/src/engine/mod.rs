@@ -16,14 +16,18 @@
 pub mod conformance;
 pub mod keys;
 mod kimbo;
+pub mod mouse;
 
 pub use keys::{
-    encode_key_legacy, KeyCode, KeyInput, KeyMods, LegacyKeyModes, OptionAsAlt, SHIFT_ENTER_BYTES,
+    encode_key_legacy, encode_key_with, encode_paste_with, KeyCode, KeyInput, KeyMods,
+    LegacyKeyModes, OptionAsAlt, SHIFT_ENTER_BYTES,
 };
 pub use kimbo::KimboVtEngine;
+pub use kimbo_vt::input::{MouseFormat, MouseTracking};
 pub use kimbo_vt::{
     CellText, CellWidth, Color, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags, Underline,
 };
+pub use mouse::encode_mouse_with;
 
 /// What changed since the last [`TerminalEngine::take_damage`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +189,20 @@ impl Default for EngineColors {
     }
 }
 
+/// The colours in effect: what [`TerminalEngine::colors`] returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineResolvedColors {
+    /// `Color::Default` as a foreground (OSC 10 or the theme's).
+    pub foreground: Rgb,
+    /// `Color::Default` as a background (OSC 11 or the theme's).
+    pub background: Rgb,
+    /// The cursor (OSC 12 or the theme's).
+    pub cursor: Rgb,
+    /// `Color::Palette(n)`: the theme's 16 ANSI colours, then xterm's
+    /// 6x6x6 cube and greyscale ramp, with any OSC 4 changes.
+    pub palette: [Rgb; 256],
+}
+
 /// What the mouse did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MouseAction {
@@ -245,6 +263,13 @@ pub trait TerminalEngine: Send {
     /// Read row `y` into `out`: `0` is the top of the screen, negative rows
     /// are history (`-1` the newest). `false` leaves `out` as it was, for a
     /// row outside history and screen.
+    ///
+    /// Cell colours are unresolved (`Color::Default`, palette index or
+    /// direct): resolve them with [`Self::colors`].
+    /// [`RenderCell::hyperlink`] ids are engine specific: they name one link
+    /// within this engine only (kimbo-vt keeps them per screen), mean
+    /// nothing to another engine, and an engine without link support fills
+    /// `None`. Compare them only with ids read from the same engine.
     fn read_row(&self, y: isize, out: &mut RenderRow) -> bool;
     /// Rows of history above the screen.
     fn history_len(&self) -> usize;
@@ -264,6 +289,10 @@ pub trait TerminalEngine: Send {
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool;
     /// The theme's default colours and ANSI palette.
     fn set_theme_colors(&mut self, colors: &EngineColors);
+    /// The colours in effect, to resolve cell colours with: the theme's
+    /// unless a program changed them (OSC 4, 10, 11, 12). Re-read after
+    /// [`EngineEvent::ColorsChanged`].
+    fn colors(&self) -> EngineResolvedColors;
     /// The pane can be seen (not a hidden tab, not minimised).
     fn set_visible(&mut self, visible: bool);
     /// Shrink a hidden, idle pane. Returns the bytes saved (0 for an

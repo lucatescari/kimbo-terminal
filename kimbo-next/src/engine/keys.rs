@@ -8,7 +8,8 @@
 //! Both apply Kimbo's own bindings first ([`SHIFT_ENTER_BYTES`]).
 
 use kimbo_vt::input::{
-    encode_key, Key, KeyAction, KeyEvent, KeyOptions, Mods, OptionAsAlt as VtOptionAsAlt,
+    encode_key, encode_paste, Key, KeyAction, KeyEvent, KeyOptions, Mods,
+    OptionAsAlt as VtOptionAsAlt, PasteOptions,
 };
 
 /// What Kimbo sends for Shift+Enter: ESC CR, which Claude Code and readline
@@ -220,6 +221,14 @@ pub fn encode_key_with(key: &KeyInput, mut opts: KeyOptions, out: &mut Vec<u8>) 
     };
     encode_key(&event, &opts, out);
     out.len() > start
+}
+
+/// Append a paste, wrapped in the bracketed paste markers when the
+/// program set mode 2004 (`bracketed`), with newlines as CR otherwise.
+/// ESC and the other control bytes that act on the tty become spaces, so a
+/// paste can never end its own bracket. Shared by every engine.
+pub fn encode_paste_with(text: &str, bracketed: bool, out: &mut Vec<u8>) {
+    encode_paste(text.as_bytes(), PasteOptions { bracketed }, out);
 }
 
 /// Kimbo's own key bindings, which win over every encoding. Returns whether

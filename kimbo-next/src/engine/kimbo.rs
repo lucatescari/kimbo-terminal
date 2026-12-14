@@ -1,16 +1,13 @@
 //! [`KimboVtEngine`]: Kimbo's own engine, `crates/kimbo-vt`, behind the
 //! [`TerminalEngine`] trait.
 
-use kimbo_vt::input::{
-    encode_mouse, encode_paste, Mods, MouseAction as VtMouseAction, MouseButton as VtMouseButton,
-    MouseEvent, MouseOptions, MouseSize,
-};
 use kimbo_vt::{clipboard_reply, ClipboardTarget, ColorScheme, Config, CursorStyle, Damage, Event};
 
-use super::keys::encode_key_with;
+use super::keys::{encode_key_with, encode_paste_with};
+use super::mouse::encode_mouse_with;
 use super::{
     ClipboardKind, CursorShape, EngineCaps, EngineColors, EngineCursor, EngineDamage, EngineEvent,
-    KeyInput, MouseAction, MouseButton, MouseInput, RenderRow, TerminalEngine,
+    EngineResolvedColors, KeyInput, MouseInput, RenderRow, Rgb, TerminalEngine,
 };
 
 /// The cell size in pixels until the app passes the real one with
@@ -20,9 +17,10 @@ pub const DEFAULT_CELL_PX: (u16, u16) = (8, 16);
 
 /// kimbo-vt as a [`TerminalEngine`].
 ///
-/// It does the engine duties of the stage 1 report itself: default colours,
-/// cell pixel size and colour scheme are set in [`KimboVtEngine::new`] and
-/// on every [`TerminalEngine::set_theme_colors`], and every call that can
+/// It does the engine duties of the stage 1 report itself: cell pixel size,
+/// default colours and colour scheme are set in [`KimboVtEngine::new`]; the
+/// cell size again on every [`TerminalEngine::resize`], the colours and
+/// scheme on every [`TerminalEngine::set_theme_colors`]; and every call that can
 /// make the terminal reply or raise events moves those into this engine's
 /// own buffers at once.
 pub struct KimboVtEngine {
@@ -46,6 +44,11 @@ impl KimboVtEngine {
             pty_out: Vec::new(),
             events: Vec::new(),
         };
+        // Stage 1 duties before the first PTY read: cell size (size
+        // reports), then colours and colour scheme (OSC 10 to 12, DSR 996).
+        engine
+            .term
+            .set_cell_pixel_size(DEFAULT_CELL_PX.0, DEFAULT_CELL_PX.1);
         engine.set_theme_colors(&EngineColors::default());
         engine
     }
@@ -167,52 +170,18 @@ impl TerminalEngine for KimboVtEngine {
     }
 
     fn encode_paste(&self, text: &str, out: &mut Vec<u8>) {
-        encode_paste(text.as_bytes(), self.term.paste_options(), out);
+        encode_paste_with(text, self.term.paste_options().bracketed, out);
     }
 
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool {
-        let start = out.len();
-        let (cols, rows) = self.term.size();
-        let (cw, ch) = (u32::from(self.cell_px.0), u32::from(self.cell_px.1));
-        let opts = MouseOptions {
-            tracking: self.term.mouse_tracking(),
-            format: self.term.mouse_format(),
-            size: MouseSize {
-                screen_width: u32::from(cols) * cw,
-                screen_height: u32::from(rows) * ch,
-                cell_width: cw,
-                cell_height: ch,
-                ..MouseSize::default()
-            },
-            any_button_pressed: ev.any_button_pressed,
-        };
-        let mut mods = Mods::empty();
-        mods.set(Mods::SHIFT, ev.mods.shift);
-        mods.set(Mods::CTRL, ev.mods.ctrl);
-        mods.set(Mods::ALT, ev.mods.alt);
-        mods.set(Mods::SUPER, ev.mods.cmd);
-        let event = MouseEvent {
-            action: match ev.action {
-                MouseAction::Press => VtMouseAction::Press,
-                MouseAction::Release => VtMouseAction::Release,
-                MouseAction::Motion => VtMouseAction::Motion,
-            },
-            button: ev.button.map(|b| match b {
-                MouseButton::Left => VtMouseButton::Left,
-                MouseButton::Middle => VtMouseButton::Middle,
-                MouseButton::Right => VtMouseButton::Right,
-                MouseButton::WheelUp => VtMouseButton::Four,
-                MouseButton::WheelDown => VtMouseButton::Five,
-                MouseButton::WheelLeft => VtMouseButton::Six,
-                MouseButton::WheelRight => VtMouseButton::Seven,
-            }),
-            mods,
-            x: ev.x,
-            y: ev.y,
-        };
-        // The view keeps the last reported cell (motion deduplication).
-        encode_mouse(&event, &opts, None, out);
-        out.len() > start
+        encode_mouse_with(
+            ev,
+            self.term.mouse_tracking(),
+            self.term.mouse_format(),
+            self.cell_px,
+            self.term.size(),
+            out,
+        )
     }
 
     fn set_theme_colors(&mut self, colors: &EngineColors) {
@@ -230,6 +199,19 @@ impl TerminalEngine for KimboVtEngine {
             ColorScheme::Light
         });
         self.drain_terminal();
+    }
+
+    fn colors(&self) -> EngineResolvedColors {
+        let p = self.term.palette();
+        // set_theme_colors always sets all three defaults, so these are
+        // only `None` if that ever changes; fall back like a renderer would.
+        let foreground = p.foreground().unwrap_or(Rgb::new(0xff, 0xff, 0xff));
+        EngineResolvedColors {
+            foreground,
+            background: p.background().unwrap_or(Rgb::new(0, 0, 0)),
+            cursor: p.cursor().unwrap_or(foreground),
+            palette: *p.colors(),
+        }
     }
 
     fn set_visible(&mut self, visible: bool) {
