@@ -9,8 +9,26 @@
 //! thread: its waker only pokes a channel, and a task on the UI thread
 //! turns that into `cx.notify()`.
 //!
+//! The viewport can be scrolled back into history ([`TerminalView::scroll_lines`],
+//! the mouse wheel). Screen row `r` then shows engine row `r - offset`
+//! (negative rows are history). New output keeps a scrolled back viewport
+//! on the same rows: when history grows by `k` rows the offset grows by
+//! `k`. Once the scrollback is full, history stops growing (the oldest rows
+//! are dropped as new ones arrive), so the offset stays and the rows under
+//! the viewport move up with the output; when the offset is more than the
+//! history holds it is clamped to the top. At offset 0 the view follows
+//! the bottom.
+//!
+//! The grid follows the element's size: each frame computes the columns
+//! and rows the bounds hold, and once that size has not changed for
+//! [`RESIZE_DEBOUNCE`] the pane (engine and PTY together) is resized, once
+//! per settled size.
+//!
 //! While a program holds synchronized output (mode 2026) the view reads
-//! nothing and draws its last frame again.
+//! nothing and draws its last frame again, for at most
+//! [`SYNC_HOLD_TIMEOUT`] from when it first saw the hold; a timer wakes it
+//! then, so it draws even when no more output comes. After that it draws
+//! every frame until the hold ends.
 
 pub mod element;
 pub mod font;
@@ -18,11 +36,12 @@ pub mod row_cache;
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    point, px, size, App, AsyncApp, Bounds, Global, Hsla, Pixels, Point, Rgba, ShapedLine, Size,
-    Task, TextRun, WeakEntity, Window,
+    point, px, size, App, AsyncApp, Bounds, Global, Hsla, Pixels, Point, Rgba, ScrollDelta,
+    ShapedLine, Size, Task, TextRun, WeakEntity, Window,
 };
 use kimbo_config::config::FontConfig;
 use kimbo_config::JsonResolvedTheme;
@@ -45,6 +64,12 @@ pub const BAR_CURSOR_WIDTH: f32 = 2.0;
 pub const UNDERLINE_CURSOR_HEIGHT: f32 = 2.0;
 /// Border of the hollow block cursor (inactive window), in logical pixels.
 pub const HOLLOW_CURSOR_BORDER: f32 = 1.0;
+/// How long the content size must stay the same before the pane is
+/// resized to it (a window drag resizes the PTY once, at the end).
+pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
+/// The longest the view keeps its last frame for a synchronized output
+/// hold (Ghostty's `sync_reset_ms`).
+pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How a new window starts its terminal: the pane options (shell, size,
 /// scrollback) and the font. Without this gpui global a window runs the
@@ -142,6 +167,26 @@ pub struct TerminalView {
     events: Vec<crate::engine::EngineEvent>,
     grid_origin: Option<Point<Pixels>>,
     frames: u64,
+    /// The engine's grid size as last read.
+    grid: (u16, u16),
+    /// Rows the viewport is scrolled back into history (0: at the bottom).
+    offset: usize,
+    /// The offset of the rows in `rows`.
+    drawn_offset: usize,
+    /// History length at the last read, to keep a scrolled back viewport
+    /// on its rows as history grows.
+    last_history: usize,
+    /// Wheel movement not yet a whole row, in rows.
+    scroll_accum: f32,
+    /// The grid size the content bounds hold, last computed.
+    resize_target: Option<(u16, u16)>,
+    /// Resizes the pane to `resize_target` once it has settled.
+    resize_task: Option<Task<()>>,
+    /// When the view first saw the synchronized output hold in progress
+    /// (test clock in tests).
+    hold_started: Option<Instant>,
+    /// Wakes the view when the hold times out, and that deadline.
+    hold_timer: Option<(Instant, Task<()>)>,
     _redraw: Task<()>,
 }
 
@@ -156,10 +201,10 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let colors = {
+        let (colors, grid, history) = {
             let mut engine = pane.engine();
             engine.set_theme_colors(&EngineColors::from_theme(theme));
-            engine.colors()
+            (engine.colors(), engine.size(), engine.history_len())
         };
         let metrics = CellMetrics::measure(window.text_system(), font, window.scale_factor());
 
@@ -192,6 +237,15 @@ impl TerminalView {
             events: Vec::new(),
             grid_origin: None,
             frames: 0,
+            grid,
+            offset: 0,
+            drawn_offset: 0,
+            last_history: history,
+            scroll_accum: 0.0,
+            resize_target: None,
+            resize_task: None,
+            hold_started: None,
+            hold_timer: None,
             _redraw: redraw,
         }
     }
@@ -215,6 +269,93 @@ impl TerminalView {
 
     pub fn row_cache(&self) -> &RowCache {
         &self.cache
+    }
+
+    /// Scrolls the viewport `delta` rows: positive back into history,
+    /// negative towards the bottom, clamped to the history the engine
+    /// holds. The caller redraws (`cx.notify()`).
+    pub fn scroll_lines(&mut self, delta: isize) {
+        let history = self.pane.engine().history_len();
+        let offset = isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let target = offset
+            .saturating_add(delta)
+            .clamp(0, isize::try_from(history).unwrap_or(isize::MAX));
+        self.offset = usize::try_from(target).unwrap_or(0);
+        if self.offset == 0 || self.offset == history {
+            // At an end, leftover wheel movement must not carry over.
+            self.scroll_accum = 0.0;
+        }
+    }
+
+    /// Rows the viewport is scrolled back into history; 0 at the bottom.
+    pub fn viewport_offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Back to the bottom, following new output again. The caller redraws.
+    pub fn scroll_to_bottom(&mut self) {
+        self.offset = 0;
+        self.scroll_accum = 0.0;
+    }
+
+    /// Sends the user's input to the program. Typing scrolls to the bottom.
+    pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if self.offset != 0 {
+            self.scroll_to_bottom();
+            cx.notify();
+        }
+        self.pane.write(bytes);
+    }
+
+    /// One wheel or trackpad movement. Returns whether the viewport moved.
+    /// Positive `y` scrolls back; a pixel delta counts in rows of the cell
+    /// height, with the remainder kept for the next event.
+    pub fn scroll_wheel(&mut self, delta: ScrollDelta) -> bool {
+        let rows = match delta {
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pixels(pixels) => {
+                let cell = f32::from(self.cell_size().height);
+                if cell > 0.0 {
+                    f32::from(pixels.y) / cell
+                } else {
+                    0.0
+                }
+            }
+        };
+        if !rows.is_finite() {
+            return false;
+        }
+        self.scroll_accum += rows;
+        let whole = self.scroll_accum.trunc();
+        self.scroll_accum -= whole;
+        if whole == 0.0 {
+            return false;
+        }
+        let before = self.offset;
+        // `as` saturates for floats beyond isize.
+        self.scroll_lines(whole as isize);
+        self.offset != before
+    }
+
+    /// The rows drawn in the last frame, as text: wide characters once,
+    /// blank cells as spaces, trailing blanks trimmed. What the user sees,
+    /// for tests.
+    pub fn visible_text(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .map(|snap| {
+                let mut s = String::new();
+                for cell in &snap.row.cells {
+                    match (&cell.width, &cell.text) {
+                        (CellWidth::Spacer, _) => {}
+                        (_, crate::engine::CellText::Empty) => s.push(' '),
+                        (_, crate::engine::CellText::Char(c)) => s.push(*c),
+                        (_, crate::engine::CellText::Cluster(g)) => s.push_str(g),
+                    }
+                }
+                s.trim_end().to_owned()
+            })
+            .collect()
     }
 
     /// Drops every shaped row; the next frame shapes the screen again.
@@ -287,42 +428,86 @@ impl TerminalView {
 
     /// Copies what changed out of the engine. The engine lock is held only
     /// here, never while shaping or painting.
-    fn sync(&mut self) {
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
         self.events.clear();
         self.pane.take_events(&mut self.events);
-        if self
-            .events
-            .iter()
-            .any(|e| matches!(e, EngineEvent::ColorsChanged))
-        {
-            self.colors_dirty = true;
+        for event in &self.events {
+            match event {
+                EngineEvent::ColorsChanged => self.colors_dirty = true,
+                EngineEvent::RenderHold(true) => {
+                    self.hold_started.get_or_insert(now);
+                }
+                EngineEvent::RenderHold(false) => self.hold_started = None,
+                // Titles, bells, clipboard and the rest are the tab's
+                // business (later tasks); this view only draws.
+                _ => {}
+            }
         }
-        // Titles, bells, clipboard and the rest are the tab's business
-        // (later tasks); this view only draws.
 
         let mut engine = self.pane.engine();
+        // The engine's state, not the events, is the truth: a hold can end
+        // without an event (DECCOLM), and alacritty ends its own on a
+        // deadline it checks in this call.
         if engine.synchronized() {
-            // Mid-hold: draw the last frame again, read nothing.
-            return;
+            let started = *self.hold_started.get_or_insert(now);
+            let deadline = started + SYNC_HOLD_TIMEOUT;
+            if now < deadline {
+                // Mid-hold: draw the last frame again, read nothing. The
+                // timer draws at the deadline even if no output comes.
+                drop(engine);
+                if self.hold_timer.as_ref().map(|(at, _)| *at) != Some(deadline) {
+                    let wait = deadline - now;
+                    let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                    self.hold_timer = Some((deadline, timer));
+                }
+                return;
+            }
+            // The hold ran out: draw anyway, every frame, until it ends.
+        } else {
+            self.hold_started = None;
+            self.hold_timer = None;
         }
+
+        let history = engine.history_len();
+        if self.offset > 0 && history > self.last_history {
+            // Keep a scrolled back viewport on its rows.
+            self.offset = self.offset.saturating_add(history - self.last_history);
+        }
+        self.offset = self.offset.min(history);
+        self.last_history = history;
+        let offset = self.offset;
+
         let colors = self.colors_dirty.then(|| engine.colors());
         let damage = engine.take_damage();
-        let (_, rows) = engine.size();
+        let (cols, rows) = engine.size();
+        self.grid = (cols, rows);
         let cursor = engine.cursor();
-        let full = matches!(damage, EngineDamage::Full) || usize::from(rows) != self.rows.len();
+        // Damage names screen rows. A scrolled viewport shows other rows,
+        // so it reads every visible row; unchanged ones keep their shaped
+        // copy (see below).
+        let full = matches!(damage, EngineDamage::Full)
+            || usize::from(rows) != self.rows.len()
+            || offset != 0
+            || offset != self.drawn_offset;
         let wanted: Vec<u16> = match damage {
             _ if full => (0..rows).collect(),
             EngineDamage::Rows(ys) => ys.into_iter().filter(|y| *y < rows).collect(),
             EngineDamage::Full => unreachable!("full damage is handled above"),
         };
+        let shift = isize::try_from(offset).unwrap_or(isize::MAX);
         let mut fresh = Vec::with_capacity(wanted.len());
         for y in wanted {
             let mut row = RenderRow::default();
-            if engine.read_row(y as isize, &mut row) {
+            if engine.read_row(y as isize - shift, &mut row) {
                 fresh.push((y, row));
             }
         }
         drop(engine);
+        self.drawn_offset = offset;
 
         if let Some(colors) = colors {
             self.colors_dirty = false;
@@ -366,13 +551,19 @@ impl TerminalView {
     }
 
     /// Prepares one frame for the grid at `bounds`.
-    pub(crate) fn prepare_frame(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
+    pub(crate) fn prepare_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
         self.frames += 1;
         self.grid_origin = Some(bounds.origin);
         if window.scale_factor() != self.metrics.scale {
             self.remeasure(window);
         }
-        self.sync();
+        self.sync(cx);
+        self.track_size(bounds.size, cx);
 
         let text_system = window.text_system().clone();
         let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
@@ -397,12 +588,55 @@ impl TerminalView {
         }
     }
 
+    /// Starts (or restarts) the resize debounce when the grid `content`
+    /// holds differs from the last one computed.
+    fn track_size(&mut self, content: Size<Pixels>, cx: &mut Context<Self>) {
+        let want = grid_for(content, self.cell_size());
+        if self.resize_target == Some(want) {
+            return;
+        }
+        self.resize_target = Some(want);
+        if want == self.grid {
+            // Back to the size the pane has: nothing to do.
+            self.resize_task = None;
+            return;
+        }
+        // Replacing the task drops (cancels) the one for the previous size.
+        self.resize_task = Some(cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(RESIZE_DEBOUNCE).await;
+                let _ = this.update(cx, |view, cx| view.apply_resize(cx));
+            },
+        ));
+    }
+
+    /// Resizes the pane to the settled size. Damage is then full by the
+    /// engine's contract, so the next frame reads every row.
+    fn apply_resize(&mut self, cx: &mut Context<Self>) {
+        let Some((cols, rows)) = self.resize_target else {
+            return;
+        };
+        if self.grid == (cols, rows) && self.pane.engine().size() == (cols, rows) {
+            return;
+        }
+        self.pane.resize(cols, rows, self.metrics.cell_px());
+        // A reflow changes history; that is not output to follow.
+        let history = self.pane.engine().history_len();
+        self.last_history = history;
+        self.offset = self.offset.min(history);
+        self.grid = (cols, rows);
+        cx.notify();
+    }
+
     fn cursor_paint(&self, origin: Point<Pixels>, window: &mut Window) -> Option<CursorPaint> {
         let cursor = self.cursor;
         if !cursor.visible {
             return None;
         }
-        let snap = self.rows.get(usize::from(cursor.y))?;
+        // The cursor's screen row, moved down by the viewport's offset; off
+        // the bottom when scrolled far enough back.
+        let row = usize::from(cursor.y).checked_add(self.drawn_offset)?;
+        let snap = self.rows.get(row)?;
         let cell = snap.row.cells.get(usize::from(cursor.x));
         let wide = cell.is_some_and(|c| c.width == CellWidth::Wide);
         let cell_size = self.cell_size();
@@ -413,7 +647,7 @@ impl TerminalView {
         };
         let top_left = point(
             origin.x + cell_size.width * f32::from(cursor.x),
-            origin.y + cell_size.height * f32::from(cursor.y),
+            origin.y + cell_size.height * row as f32,
         );
         let bounds = Bounds::new(top_left, size(width, cell_size.height));
         let color: Hsla = rgb_to_rgba(self.colors.cursor).into();
@@ -493,6 +727,22 @@ impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         TerminalElement::new(cx.entity())
     }
+}
+
+/// The grid `content` holds: whole cells, at least one of each.
+pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
+    let fit = |length: Pixels, cell: Pixels| {
+        let n = (f32::from(length) / f32::from(cell)).floor();
+        if n.is_finite() {
+            n.clamp(1.0, f32::from(u16::MAX)) as u16
+        } else {
+            1
+        }
+    };
+    (
+        fit(content.width, cell.width),
+        fit(content.height, cell.height),
+    )
 }
 
 /// Opens a pane for a new window from the [`TerminalLaunch`] global (or the

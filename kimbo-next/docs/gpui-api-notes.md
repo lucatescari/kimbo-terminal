@@ -337,3 +337,26 @@ Real-window tests (fullscreen):
   `cx.update`, not `TestAppContext::quit` (`gpui-macros-0.3.0/src/test.rs:173`).
   To clean up after a test, store a guard in a gpui global (dropped with the
   app) or keep it as a local in the test function.
+
+## Viewport, resize and the hold timer (spike 1b, Task 6)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `ScrollEvent` | `G/interactive.rs:522` | `pub struct ScrollEvent { pub position, pub delta: ScrollDelta, pub modifiers, pub touch_phase: TouchPhase, pub source: ScrollSource }` | Renamed in 0.3.0: `ScrollWheelEvent` is now a deprecated alias (`:542`). `#[derive(Default)]`. |
+| `ScrollDelta` | `G/interactive.rs:575` | `enum { Pixels(Point<Pixels>), Lines(Point<f32>) }` | Positive `y` moves content down, towards the top (div scrolling adds it to `scroll_offset.y`, `G/elements/div.rs:3503`), so it scrolls a terminal back into history. `pixel_delta(line_height)` converts lines to pixels. |
+| `Window::on_mouse_event` | `G/window.rs:6443` | `pub fn on_mouse_event<Event: MouseEvent>(&mut self, listener: impl FnMut(&Event, DispatchPhase, &mut Window, &mut App) + 'static)` | Paint phase only (`debug_assert_paint`). A custom element registers its wheel handler here, checks `DispatchPhase::Bubble` and its own bounds, and may `cx.stop_propagation()`. |
+| `BackgroundExecutor::timer` | `G/executor.rs:200` | `pub fn timer(&self, duration: Duration) -> Task<()>` | Used for the resize debounce and the hold timer, spawned with `cx.spawn` on the view; replacing the stored `Task` cancels the old one. |
+| `BackgroundExecutor::advance_clock` | `G/executor.rs:215` | `pub fn advance_clock(&self, duration: Duration)` | test-support. `HeadlessAppContext::background_executor` is a pub field, so pixel tests call it directly. |
+
+- **Timers in tests run on a virtual clock.** Under the test dispatcher
+  (`TestAppContext` and `HeadlessAppContext`), `run_until_parked` only runs
+  timers whose deadline has passed on the test clock; it never moves the
+  clock (`gpui_scheduler-0.3.0/src/test_scheduler.rs`, `step_filtered`).
+  So a timer fires in a test only after `advance_clock`. Kimbo relies on
+  this: windows in tests keep their pane's launch size unless the test
+  advances the clock past `RESIZE_DEBOUNCE`, and the hold test drives the
+  1 s timer with `advance_clock`. `BackgroundExecutor::now` reads the same
+  clock, so deadlines compare against it, never `std::time::Instant::now`.
+- The element's `prepaint` gets `&mut App`; `Entity::update` hands the
+  view a `Context<Self>`, so `prepare_frame` can spawn the debounce and
+  hold tasks while drawing.

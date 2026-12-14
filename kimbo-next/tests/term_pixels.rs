@@ -84,6 +84,16 @@ fn launch(
     cx.update(|cx| cx.set_global(launch));
 }
 
+/// Makes the next window's pane run `/bin/sh -c SCRIPT` at `cols` x `rows`.
+fn launch_script(cx: &mut HeadlessAppContext, tag: &str, cols: u16, rows: u16, script: &str) {
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
+    launch.pane.cols = cols;
+    launch.pane.rows = rows;
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+    launch.font = font(14.0);
+    cx.update(|cx| cx.set_global(launch));
+}
+
 /// Opens an active window whose pane prints `format`.
 fn open_term(
     cx: &mut HeadlessAppContext,
@@ -739,9 +749,275 @@ fn program_background_colour_reaches_pixels() {
     assert_cell_is(&after, scale, probe, expected, "after OSC 11");
 }
 
+/// Draws a frame without reading it back.
+fn draw(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
+    cx.update_window(window.into(), |_, window, _| window.refresh())
+        .expect("window open");
+    cx.run_until_parked();
+}
+
+/// Moves the test clock (the view's resize debounce and hold timer run on
+/// it) and runs what became due.
+fn advance(cx: &mut HeadlessAppContext, by: Duration) {
+    cx.background_executor.advance_clock(by);
+    cx.run_until_parked();
+}
+
+/// The grid the window's content area holds: whole cells right of and
+/// below the grid's origin, as the user sees them.
+fn fitted_grid(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> (u16, u16) {
+    let view = view(cx, window);
+    let origin = cell(cx, window, 0, 0).origin;
+    let cell_size = cx.update(|cx| view.read(cx).cell_size());
+    let viewport = cx
+        .update_window(window.into(), |_, window, _| window.viewport_size())
+        .expect("window open");
+    let cols = ((viewport.width - origin.x) / cell_size.width).floor() as u16;
+    let rows = ((viewport.height - origin.y) / cell_size.height).floor() as u16;
+    (cols, rows)
+}
+
+fn engine_size(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> (u16, u16) {
+    let view = view(cx, window);
+    cx.update(|cx| view.read(cx).pane().engine().size())
+}
+
+/// Lets the window's first resize settle: the pane grows from its launch
+/// size to the window's content area.
+fn settle_size(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
+    draw(cx, window);
+    advance(
+        cx,
+        kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10),
+    );
+    let fitted = fitted_grid(cx, window);
+    assert_eq!(
+        engine_size(cx, window),
+        fitted,
+        "the pane fits the window once the resize settled"
+    );
+}
+
+/// The alternate screen program in the resize test: on every SIGWINCH it
+/// clears the screen and prints `stty size` and how many it got; on the
+/// first it also fills every other row, so stale rows would show.
+const WINCH_SCRIPT: &str = r#"printf '\033[?1049h\033[?25l'
+n=0
+winch() {
+  n=$((n+1))
+  printf '\033[2J\033[H'
+  stty size
+  printf 'winch %s' "$n"
+  if [ "$n" -eq 1 ]; then
+    set -- $(stty size)
+    i=2
+    while [ "$i" -lt "$1" ]; do printf '\033[%d;1Hstale row %d' $((i+1)) "$i"; i=$((i+1)); done
+  fi
+}
+trap winch WINCH
+while :; do sleep 0.1; done"#;
+
+/// Review Focus 2. A full-screen program on the alternate screen redraws on
+/// SIGWINCH. A window drag through two sizes within the debounce resizes
+/// the PTY once, to the last size: `stty size` reports exactly the grid the
+/// content area holds, and no row drawn before the resize is still on
+/// screen (every cell but the program's two lines is background, also
+/// where the old, larger grid was).
+fn resize_during_alt_screen_redraws_and_resizes_pty() {
+    use gpui::size;
+    let mut cx = headless();
+    launch_script(&mut cx, "resize", 20, 6, WINCH_SCRIPT);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    settle_size(&mut cx, window);
+    let (cols0, rows0) = engine_size(&mut cx, window);
+    let before = wait_and_capture(&mut cx, window, "the first redraw", |rows, _| {
+        rows.get(1).map(String::as_str) == Some("winch 1")
+            && rows.last().is_some_and(|r| r.starts_with("stale row"))
+    });
+    assert_eq!(screen(&mut cx, window)[0], format!("{rows0} {cols0}"));
+    let scale = scale_factor(&mut cx, window);
+    let background = hex(&theme().background);
+    let last_row = cell(&mut cx, window, 0, rows0 - 1);
+    assert!(
+        ink(&before, scale, last_row, background) > 0,
+        "sanity: the stale rows are drawn before the resize"
+    );
+
+    // A drag: two sizes, the second within the debounce of the first.
+    support::resize(&mut cx, window, size(px(800.0), px(500.0)));
+    draw(&mut cx, window);
+    advance(&mut cx, Duration::from_millis(30));
+    support::resize(&mut cx, window, size(px(700.0), px(450.0)));
+    draw(&mut cx, window);
+    advance(&mut cx, Duration::from_millis(30));
+    assert_eq!(
+        engine_size(&mut cx, window),
+        (cols0, rows0),
+        "no resize before the size settled for 50 ms"
+    );
+    advance(&mut cx, Duration::from_millis(30));
+    let (cols, rows) = fitted_grid(&mut cx, window);
+    assert!(cols < cols0 && rows < rows0, "the grid shrank");
+    assert_eq!(engine_size(&mut cx, window), (cols, rows));
+
+    let after = wait_and_capture(&mut cx, window, "the redraw after the resize", |rows, _| {
+        rows.get(1).map(String::as_str) == Some("winch 2")
+    });
+    let text = screen(&mut cx, window);
+    assert_eq!(
+        text[0],
+        format!("{rows} {cols}"),
+        "the program sees the new size"
+    );
+    // One resize for the whole drag: no third SIGWINCH comes.
+    std::thread::sleep(Duration::from_millis(400));
+    draw(&mut cx, window);
+    assert_eq!(
+        screen(&mut cx, window)[1],
+        "winch 2",
+        "one SIGWINCH per drag"
+    );
+
+    for row in 0..2 {
+        let first = cell(&mut cx, window, 0, row);
+        assert!(
+            ink(&after, scale, first, background) > 0,
+            "row {row} is drawn"
+        );
+    }
+    // Everything else is background: the rest of the new grid, and the
+    // strip right of and below it, where the old grid's rows were.
+    let viewport = cx
+        .update_window(window.into(), |_, window, _| window.viewport_size())
+        .expect("window open");
+    let origin = cell(&mut cx, window, 0, 0).origin;
+    let third = cell(&mut cx, window, 0, 2).origin;
+    let rest = Bounds::new(
+        third,
+        gpui::size(viewport.width - origin.x, viewport.height - third.y),
+    );
+    assert_cell_is(&after, scale, rest, background, "rows 2 and below");
+    let text_end = cell(&mut cx, window, 12, 0).origin;
+    let right = Bounds::new(
+        text_end,
+        gpui::size(viewport.width - text_end.x, third.y - origin.y),
+    );
+    assert_cell_is(&after, scale, right, background, "right of the two lines");
+}
+
+/// The program in the hold test: after the first line it reads, it begins
+/// a synchronized update and changes `old` to `new` without ever ending
+/// it. It begins the update again every 100 ms for 0.6 s, which keeps
+/// alacritty's own 150 ms limit from ending it while the frame is checked;
+/// kimbo-vt holds until the renderer gives up.
+const HOLD_SCRIPT: &str = r#"stty -echo; printf '\033[?25lold'; read l
+printf '\033[?2026h\rnew'
+i=0; while [ "$i" -lt 6 ]; do sleep 0.1; printf '\033[?2026h'; i=$((i+1)); done
+while :; do sleep 1; done"#;
+
+/// Bytes the program writes when the hold begins.
+const HOLD_BYTES: u64 = b"\x1b[?2026h\rnew".len() as u64;
+
+/// While the program holds synchronized output, the view keeps its last
+/// frame although the engine already has new text; 1 s after the hold
+/// began it draws anyway, woken by its own timer, with no further output.
+fn synchronized_output_holds_last_frame_then_times_out() {
+    let mut cx = headless();
+    launch_script(&mut cx, "hold", 20, 4, HOLD_SCRIPT);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    settle_size(&mut cx, window);
+    let before = wait_and_capture(&mut cx, window, "old", |rows, _| rows[0] == "old");
+    let view = view(&mut cx, window);
+    let kimbo_vt =
+        kimbo_next::engine::EngineKind::from_env() == kimbo_next::engine::EngineKind::KimboVt;
+    let synchronized =
+        |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().engine().synchronized());
+    let fed = |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().bytes_fed());
+
+    let fed_before = fed(&mut cx);
+    let started = Instant::now();
+    cx.update(|cx| view.read(cx).pane().write(b"go\n"));
+    let deadline = started + OUTPUT_WAIT;
+    while !(synchronized(&mut cx) && fed(&mut cx) >= fed_before + HOLD_BYTES) {
+        assert!(Instant::now() < deadline, "the hold never began");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    if kimbo_vt {
+        // kimbo-vt keeps processing during a hold: drawing now would show it.
+        assert_eq!(
+            screen(&mut cx, window)[0],
+            "new",
+            "the engine has the new text"
+        );
+    }
+    let held = capture(&mut cx, window);
+    assert!(
+        held.as_raw() == before.as_raw(),
+        "the frame is unchanged during the hold"
+    );
+    // 0.9 s into the hold (test clock) the frame is still the old one.
+    advance(&mut cx, Duration::from_millis(900));
+    let later = capture(&mut cx, window);
+    assert!(
+        synchronized(&mut cx),
+        "the hold was still on for both checks (a loaded machine can miss alacritty's window: rerun at load < 4)"
+    );
+    assert!(
+        later.as_raw() == before.as_raw(),
+        "the frame is unchanged 0.9 s into the hold"
+    );
+
+    // alacritty's hold ends 150 ms after the program's last begin, at the
+    // next call; wait that out in real time too. The program's last output
+    // comes at about 0.6 s; polling draws the frames that output wakes
+    // while alacritty still holds, so from then on nothing but the view's
+    // timer can wake the view.
+    while started.elapsed() < Duration::from_millis(1100) {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| view.read(cx).visible_text())[0],
+        "old",
+        "no frame drew the new text before the timer (on alacritty a poll stalled past its 150 ms: rerun at load < 4)"
+    );
+    let frames = cx.update(|cx| view.read(cx).frames_drawn());
+    advance(&mut cx, Duration::from_millis(200));
+    assert!(
+        cx.update(|cx| view.read(cx).frames_drawn()) > frames,
+        "the view's own timer drew a frame at 1 s, with no output to wake it"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).visible_text())[0],
+        "new",
+        "the timed out frame shows the new text"
+    );
+    if kimbo_vt {
+        assert!(
+            synchronized(&mut cx),
+            "kimbo-vt still holds: the view's timeout drew the frame, not the program"
+        );
+    }
+    let after = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    for col in 0..3 {
+        let bounds = cell(&mut cx, window, col, 0);
+        let changed = inner_pixels(&before, scale, bounds)
+            .iter()
+            .zip(inner_pixels(&after, scale, bounds))
+            .filter(|(a, b)| a.2 != b.2)
+            .count();
+        assert!(changed > 0, "cell ({col}, 0) shows the new text");
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 9] = [
+    let tests: [(&str, fn()); 11] = [
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -774,6 +1050,14 @@ fn main() -> ExitCode {
         (
             "program_background_colour_reaches_pixels",
             program_background_colour_reaches_pixels,
+        ),
+        (
+            "resize_during_alt_screen_redraws_and_resizes_pty",
+            resize_during_alt_screen_redraws_and_resizes_pty,
+        ),
+        (
+            "synchronized_output_holds_last_frame_then_times_out",
+            synchronized_output_holds_last_frame_then_times_out,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

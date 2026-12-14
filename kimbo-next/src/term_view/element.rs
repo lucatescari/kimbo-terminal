@@ -4,8 +4,9 @@
 //! the text runs and the cursor, clipped to the element.
 
 use gpui::{
-    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, Element, ElementId,
-    Entity, GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, TextAlign, Window,
+    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
+    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Pixels, ScrollEvent, Style,
+    TextAlign, Window,
 };
 
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
@@ -59,7 +60,7 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.view
-            .update(cx, |view, _| view.prepare_frame(bounds, window))
+            .update(cx, |view, cx| view.prepare_frame(bounds, window, cx))
     }
 
     fn paint(
@@ -74,6 +75,20 @@ impl Element for TerminalElement {
     ) {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_frame(bounds, frame, window, cx)
+        });
+        // The wheel scrolls the viewport. Mouse reporting to the program
+        // (and alternate scroll on the alternate screen) is input's job.
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+                return;
+            }
+            view.update(cx, |view, cx| {
+                if view.scroll_wheel(event.delta) {
+                    cx.notify();
+                }
+            });
+            cx.stop_propagation();
         });
     }
 }
