@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod claude;
 pub mod claude_notifications;
 pub mod claude_rate_limits;
