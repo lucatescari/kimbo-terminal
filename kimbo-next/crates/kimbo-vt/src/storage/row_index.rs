@@ -39,7 +39,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use super::intern::{map_buckets, map_bytes, FixedHasher};
+use super::intern::{map_buckets, map_bytes, IdHashBuilder};
 use super::row::RowId;
 
 /// New map entries since the last rebuild that start
@@ -67,7 +67,7 @@ pub(super) struct RowIndex {
     end: u64,
     runs: VecDeque<Run>,
     /// Rows outside any run, by id.
-    moved: HashMap<RowId, u64, FixedHasher>,
+    moved: HashMap<RowId, u64, IdHashBuilder>,
     /// Largest bucket count `moved` has had (see [`map_buckets`]).
     moved_buckets: usize,
     /// Entries in `moved` right after the last rebuild.
@@ -146,6 +146,34 @@ impl RowIndex {
         }
         let slot = self.end;
         self.end += 1;
+        if !self.extend_runs(slot, id) {
+            self.insert_moved(id, slot);
+        }
+    }
+
+    /// A row with id `id` was inserted at row `y`: the rows that were at
+    /// `y` and below (ids `shifted`, top to bottom) are one row further
+    /// down. Runs over the shifted rows are cut back and those rows go into
+    /// the map (a region scroll under a status line shifts only the status
+    /// rows), so the new row can extend the run above it.
+    pub(super) fn insert(&mut self, y: usize, id: RowId, shifted: &[RowId]) {
+        if self.off {
+            return;
+        }
+        let slot = self.top + y as u64;
+        debug_assert_eq!(slot + shifted.len() as u64, self.end);
+        self.end += 1;
+        while let Some(run) = self.runs.back_mut() {
+            if run.slot >= slot {
+                self.runs.pop_back();
+                continue;
+            }
+            run.len = run.len.min(slot - run.slot);
+            break;
+        }
+        for (k, &moved) in shifted.iter().enumerate() {
+            self.insert_moved(moved, slot + 1 + k as u64);
+        }
         if !self.extend_runs(slot, id) {
             self.insert_moved(id, slot);
         }
@@ -271,7 +299,8 @@ impl RowIndex {
     /// Forgets `id` if the map places it at `slot` (it was overwritten
     /// there).
     fn remove_at(&mut self, slot: u64, id: RowId) {
-        if self.moved.get(&id) == Some(&slot) {
+        // Most lists have no moved rows: skip the hashing.
+        if !self.moved.is_empty() && self.moved.get(&id) == Some(&slot) {
             self.moved.remove(&id);
         }
     }
@@ -457,6 +486,27 @@ mod tests {
         println!("index rebuilds: {per_line:.1} row reads per line");
         assert!(per_line <= 10.0, "{per_line:.1} row reads per line");
         assert_index(&list, &[], "after the region scroll");
+    }
+
+    // The rows a region scroll under a status line sends into history
+    // carry consecutive ids in consecutive places, so they extend the
+    // history's run: only the status rows below the region sit in the map,
+    // and no rebuild is ever needed.
+    #[test]
+    fn region_scroll_under_a_status_line_keeps_history_in_one_run() {
+        let mut list = PageList::new(20, 10, 30_000);
+        list.index_rebuild_reads.set(0);
+        for _ in 0..40_000 {
+            list.scroll_above(7, &Style::default());
+        }
+        assert_eq!(list.index_rebuild_reads.get(), 0, "rebuilds ran");
+        assert!(
+            list.index.moved.len() <= 2,
+            "{} rows in the map",
+            list.index.moved.len()
+        );
+        assert!(list.index.runs.len() <= 3, "{} runs", list.index.runs.len());
+        assert_index(&list, &[], "region scroll");
     }
 
     #[test]

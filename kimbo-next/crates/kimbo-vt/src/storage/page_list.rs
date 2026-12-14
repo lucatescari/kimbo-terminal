@@ -19,7 +19,7 @@
 
 use std::collections::VecDeque;
 
-use super::cell::{CellContent, Color, Style, Wide};
+use super::cell::{Cell, CellContent, Color, Style, Wide};
 use super::compress::PageSlot;
 use super::page::{Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
@@ -203,16 +203,24 @@ impl PageList {
         if src_y == dst_y {
             return;
         }
-        self.move_cells(src_y, 0, dst_y, 0, self.cols);
         let dst = self.scrollback_rows() + usize::from(dst_y);
+        let old = self.row_meta(dst).id;
+        let new = self.move_row_cells(src_y, dst_y);
+        self.index.replace(dst, old, new);
+    }
+
+    /// [`Self::move_row`] without telling the row index; returns the id
+    /// the destination row has now.
+    fn move_row_cells(&mut self, src_y: u16, dst_y: u16) -> RowId {
+        self.move_cells(src_y, 0, dst_y, 0, self.cols);
         let (sp, sr) = self.locate(self.scrollback_rows() + usize::from(src_y));
-        let (dp, dr) = self.locate(dst);
+        let (dp, dr) = self.locate(self.scrollback_rows() + usize::from(dst_y));
         let meta = *self.pages[sp].meta(sr);
-        self.index.replace(dst, self.pages[dp].meta(dr).id, meta.id);
         *self.pages[dp].meta_mut(dr) = RowMeta {
             dirty: true,
             ..meta
         };
+        meta.id
     }
 
     /// Makes active row `y` a new blank row: cells filled with `style`
@@ -230,14 +238,50 @@ impl PageList {
     /// Ghostty, which rotates the row added at the bottom up to `y`, the
     /// new row has that row's id, so the rows reaching history keep
     /// consecutive ids.
+    ///
+    /// In list terms a blank row is inserted under the cursor's row, so
+    /// the row index learns it as one insertion: the new row continues the
+    /// run of history above it, and only the rows below `y` change places
+    /// (see [`RowIndex::insert`]).
     pub fn scroll_above(&mut self, y: u16, style: &Style) {
         assert!(y < self.rows, "active row {y} out of range");
-        self.push_row();
-        let id = self.row(self.total - 1).id();
-        for from in (y..self.rows - 1).rev() {
-            self.move_row(from, from + 1);
+        // Where the new row goes, counted before the bottom row is added
+        // (the row below the cursor's), and the rows from there down.
+        let at = self.scrollback_rows() + usize::from(y) + 1;
+        // Usually only the status rows: kept on the stack.
+        let n = self.total - at;
+        let mut small = [RowId(0); 4];
+        let mut big = Vec::new();
+        let shifted: &mut [RowId] = if n <= small.len() {
+            &mut small[..n]
+        } else {
+            big.resize(n, RowId(0));
+            &mut big
+        };
+        for (k, id) in shifted.iter_mut().enumerate() {
+            *id = self.row_meta(at + k).id;
         }
-        self.blank_row_as(y, style, id);
+        let id = self.fresh_id();
+        self.append_row_cells(id);
+        for from in (y..self.rows - 1).rev() {
+            self.move_row_cells(from, from + 1);
+        }
+        let (page, row) = self.locate(self.scrollback_rows() + usize::from(y));
+        let cols = self.cols;
+        let page = &mut self.pages[page];
+        // Row `y` is the new bottom row or the row moved down from it:
+        // either way its cells are already empty, so a default style has
+        // nothing left to write.
+        debug_assert!(page.row(row).cells().iter().all(|c| *c == Cell::EMPTY));
+        if !style.is_default() {
+            page.erase(row, 0..cols, style);
+        }
+        *page.meta_mut(row) = RowMeta::new(id);
+        self.index.insert(at, id, shifted);
+        self.enforce_limit();
+        if self.index.wants_rebuild(self.total) {
+            self.rebuild_index();
+        }
     }
 
     /// [`Self::blank_row`] with the identity `id`, which no other row has.
@@ -416,6 +460,12 @@ impl PageList {
     /// Appends a blank row with identity `id` at the bottom, without
     /// enforcing the scrollback limit.
     pub(super) fn append_row(&mut self, id: RowId) {
+        self.append_row_cells(id);
+        self.index.push(id);
+    }
+
+    /// [`Self::append_row`] without telling the row index.
+    fn append_row_cells(&mut self, id: RowId) {
         if self.pages.back().is_none_or(PageSlot::is_full) {
             let stride = self.new_page_stride();
             let page = match self.spare.take() {
@@ -429,7 +479,6 @@ impl PageList {
         let pushed = self.pages.back_mut().expect("a page").push_row(id);
         debug_assert!(pushed);
         self.total += 1;
-        self.index.push(id);
     }
 
     /// Removes the bottom row. The caller keeps `total_rows() >= 1`.

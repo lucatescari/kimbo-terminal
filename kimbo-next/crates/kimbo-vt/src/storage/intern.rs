@@ -24,6 +24,41 @@ pub trait InternValue: Eq + Hash {
 
 pub(crate) type FixedHasher = BuildHasherDefault<DefaultHasher>;
 
+/// Hashes the integer keys the engine makes itself (row ids, cell
+/// indexes), never program input, so they need no protection against
+/// chosen collisions: one multiply (Fibonacci hashing) and a fold of the
+/// high half, instead of SipHash. Sequential keys spread over both the
+/// low bits (the bucket) and the high bits (the tag) of the table.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        let h = (self.0 ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = h ^ (h >> 32);
+    }
+}
+
+pub(crate) type IdHashBuilder = BuildHasherDefault<IdHasher>;
+
 struct Slot<T> {
     value: Option<T>,
     refs: u32,

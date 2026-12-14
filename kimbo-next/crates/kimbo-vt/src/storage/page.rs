@@ -28,7 +28,7 @@ use super::cell::{
     Cell, CellContent, Color, GraphemeId, SemanticContent, Style, StyleId, Wide, DEFAULT_STYLE,
 };
 use super::compress::{Reader, Writer};
-use super::intern::{map_buckets, map_bytes, FixedHasher, Intern, InternValue};
+use super::intern::{map_buckets, map_bytes, IdHashBuilder, Intern, InternValue};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 
 /// Rows per page. See the module docs for the reasoning.
@@ -117,7 +117,7 @@ pub(crate) struct Page {
     graphemes: Intern<Box<[char]>>,
     hyperlinks: Intern<Hyperlink>,
     /// Cell index in this page to hyperlink id, for cells with the flag set.
-    hyperlink_cells: HashMap<u32, u16, FixedHasher>,
+    hyperlink_cells: HashMap<u32, u16, IdHashBuilder>,
     /// Largest bucket count `hyperlink_cells` has had.
     hyperlink_cell_buckets: usize,
     /// Styles acquired recently and their intern ids, newest replacing the
@@ -616,7 +616,11 @@ impl Page {
         // Hyperlink entries are keyed by cell index: take the moving ones
         // out now and put them back under their new index.
         let mut links: Vec<(u32, u16)> = Vec::new();
-        if self.cells[src.clone()].iter().any(Cell::has_hyperlink) {
+        // One branch-free pass, not a search that stops at the first link.
+        let linked = self.cells[src.clone()]
+            .iter()
+            .fold(false, |acc, c| acc | c.has_hyperlink());
+        if linked {
             for i in src.clone() {
                 if self.cells[i].has_hyperlink() {
                     if let Some(id) = self.hyperlink_cells.remove(&(i as u32)) {
@@ -626,16 +630,36 @@ impl Page {
             }
         }
 
-        // Destination cells that are not themselves moving are overwritten.
-        for i in dst.clone() {
-            if !src.contains(&i) && self.cells[i].holds_refs() {
-                self.release_cell(i);
+        if src_row != dst_row {
+            // Ranges on different rows never overlap: release what the
+            // destination held (only if any cell holds a reference, the
+            // common case being a blank row), copy, empty the source.
+            if self.cells[dst.clone()]
+                .iter()
+                .fold(0, |a, c| a | c.ref_bits())
+                != 0
+            {
+                for i in dst {
+                    if self.cells[i].holds_refs() {
+                        self.release_cell(i);
+                    }
+                }
             }
-        }
-        self.cells.copy_within(src.clone(), d);
-        for i in src {
-            if !dst.contains(&i) {
-                self.cells[i] = Cell::EMPTY;
+            self.cells.copy_within(src.clone(), d);
+            self.cells[src].fill(Cell::EMPTY);
+        } else {
+            // Destination cells that are not themselves moving are
+            // overwritten.
+            for i in dst.clone() {
+                if !src.contains(&i) && self.cells[i].holds_refs() {
+                    self.release_cell(i);
+                }
+            }
+            self.cells.copy_within(src.clone(), d);
+            for i in src {
+                if !dst.contains(&i) {
+                    self.cells[i] = Cell::EMPTY;
+                }
             }
         }
         for (i, id) in links {
@@ -969,7 +993,7 @@ impl Page {
         let graphemes = Intern::decode(r, |r| r.grapheme());
         let hyperlinks = Intern::decode(r, |r| r.hyperlink());
         let n = r.len();
-        let mut hyperlink_cells = HashMap::with_capacity_and_hasher(n, FixedHasher::default());
+        let mut hyperlink_cells = HashMap::with_capacity_and_hasher(n, IdHashBuilder::default());
         for _ in 0..n {
             let cell = r.u32();
             hyperlink_cells.insert(cell, r.u16());
