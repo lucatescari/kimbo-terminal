@@ -143,3 +143,9 @@ harness = false
 name = "lifecycle"
 path = "tests/lifecycle.rs"
 harness = false
+
+# VoiceOver labels: walks a real window's accessibility tree in-process.
+[[test]]
+name = "accessibility"
+path = "tests/accessibility.rs"
+harness = false

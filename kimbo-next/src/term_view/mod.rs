@@ -1009,6 +1009,8 @@ impl Render for TerminalView {
         // element inside draws and handles the mouse.
         div()
             .id("terminal")
+            .role(gpui::Role::Terminal)
+            .aria_label("Terminal")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
