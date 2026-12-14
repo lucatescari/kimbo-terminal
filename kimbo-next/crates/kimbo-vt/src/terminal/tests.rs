@@ -315,3 +315,16 @@ fn resize_preserves_pixel_dimensions_when_omitted() {
     assert_eq!(t.dump().cols, 132);
     assert_eq!(t.pixel_size(), (90, 90));
 }
+
+// Kimbo's own: the size accessor follows resizes and DECCOLM.
+#[test]
+fn size_follows_resize_and_deccolm() {
+    let mut t = term(100, 24);
+    assert_eq!(t.size(), (100, 24));
+    t.resize(90, 30);
+    assert_eq!(t.size(), (90, 30));
+    t.feed(b"\x1b[?40h\x1b[?3l");
+    assert_eq!(t.size(), (80, 30));
+    t.feed(b"\x1b[?3h");
+    assert_eq!(t.size(), (132, 30));
+}

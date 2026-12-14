@@ -120,9 +120,11 @@ const PUBLIC_WORDS: [&str; 23] = [
 ];
 
 /// Common top level domains. Where one stands as a whole label after a
-/// `.` of a literal, it is public, and so is every window that holds a
-/// character of it: `e.co` and `le.c` of `jdoe@example.com` would
-/// otherwise be replaced in every `google.com`.
+/// `.` of an email or account literal, and the label before that `.` has
+/// at least four characters, it is public, and so is every window that
+/// holds a character of it: `e.co` and `le.c` of `jdoe@example.com` would
+/// otherwise be replaced in every `google.com`. With a shorter label
+/// (`jdoe@ab.co`) those windows are the name, and are kept.
 const PUBLIC_TLDS: [&str; 18] = [
     "com", "net", "org", "io", "dev", "app", "co", "uk", "de", "ch", "at", "fr", "eu", "us",
     "info", "biz", "me", "ai",
@@ -133,9 +135,9 @@ const PUBLIC_TLDS: [&str; 18] = [
 /// index of its literal. A window made only of public words
 /// ([`PUBLIC_WORDS`], where they stand as whole words of the literal)
 /// and punctuation is left out (`/Use` of `/Users/jdoe`), and so is a
-/// window that touches a top level domain label ([`PUBLIC_TLDS`]), except
-/// for a user or host literal that is nothing but such words (a user
-/// called `mini`, a host `box.io`): there every window counts.
+/// window that touches a top level domain label of an email or account
+/// ([`PUBLIC_TLDS`]). A user or host literal that is nothing but public
+/// words (a user called `mini`) keeps every window.
 fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
     let mut map = HashMap::new();
     for (i, (category, lit)) in secrets.literals.iter().enumerate() {
@@ -150,6 +152,9 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
         // which are part of a top level domain label.
         let mut public = vec![false; chars.len()];
         let mut tld = vec![false; chars.len()];
+        // Email addresses and accounts hold domains; a user, host or
+        // name literal with `.de` in it is a name.
+        let domains = matches!(category, Category::Email | Category::Account);
         let mut k = 0;
         while k < chars.len() {
             if !chars[k].is_alphanumeric() {
@@ -164,7 +169,18 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
             if PUBLIC_WORDS.contains(&word.as_str()) {
                 public[k..end].iter_mut().for_each(|p| *p = true);
             }
-            if k > 0 && chars[k - 1] == '.' && PUBLIC_TLDS.contains(&word.as_str()) {
+            // The label before the `.`, which must be a real name.
+            let label = chars[..k.saturating_sub(1)]
+                .iter()
+                .rev()
+                .take_while(|c| c.is_alphanumeric())
+                .count();
+            if domains
+                && k > 0
+                && chars[k - 1] == '.'
+                && label >= 4
+                && PUBLIC_TLDS.contains(&word.as_str())
+            {
                 public[k..end].iter_mut().for_each(|p| *p = true);
                 tld[k..end].iter_mut().for_each(|t| *t = true);
             }
@@ -646,7 +662,7 @@ pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
             found[li] = true;
         }
         if matches!(view.kind, ViewKind::Cwd | ViewKind::Link) {
-            for (_, _, li) in piece_runs(&percent_decode(&lower).0, &pieces) {
+            for (_, _, li) in marked_runs(&percent_decode(&lower).0, &pieces, secrets) {
                 found[li] = true;
             }
         }
@@ -672,7 +688,8 @@ pub struct ScreenHit {
 /// every output frame and after every resize, look for every whole
 /// sensitive literal and every piece of one (`piece_map`) in what a
 /// person can see: the active area and the scrollback (soft-wrapped rows
-/// joined with their neighbours), the window title and the working
+/// joined with their neighbours), the OSC 8 link target of every cell of
+/// every row scanned (percent-decoded), the window title and the working
 /// directory (percent-decoded). Combining marks between characters are
 /// ignored (see `skeleton`).
 ///
@@ -685,9 +702,10 @@ pub struct ScreenHit {
 /// that scrolled into the scrollback during the frame sit there, below
 /// all older history), plus the row above them, so a soft wrap across
 /// the edge is joined again. Everything is rescanned on the first frame,
-/// after a resize, when the active area changed screens (its ids are
-/// primary ids or alternate ids, whichever mode switched) or its column
-/// count, and when a row of the set cannot be found where the walk
+/// after a resize, when the grid's size changed (DECCOLM changes it
+/// without a resize frame), when the active area changed screens (its
+/// ids are primary ids or alternate ids, whichever mode switched), and
+/// when a row of the set cannot be found where the walk
 /// expects it or is gone while older history is still kept. What a frame
 /// draws and erases again before it ends is never seen. At most 100 hits
 /// are returned.
@@ -698,7 +716,6 @@ pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
 /// [`screen_check`], and how many rows it scanned (each soft-wrapped row
 /// joined with its neighbours counts once).
 pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHit>, usize) {
-    use kimbo_vt::Mode;
     use std::collections::HashSet;
     /// kimbo-vt numbers the rows of the alternate screen from here.
     const ALT_FIRST_ID: u64 = 1 << 63;
@@ -710,11 +727,24 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
         return (hits, scanned);
     }
     let mut term = kimbo_vt::Terminal::new(rec.cols, rec.rows, kimbo_vt::Config::default());
-    let mut rows = rec.rows as usize;
+    // Without an OSC 8 in the recording no cell has a link. The output is
+    // one stream: a sequence may be split across frames.
+    let links = {
+        let mut tail: Vec<u8> = Vec::new();
+        rec.frames.iter().any(|f| {
+            let Frame::Output(b) = f else {
+                return false;
+            };
+            tail.extend_from_slice(b);
+            let found = find(&tail, b"\x1b]8;", 0).is_some();
+            tail.drain(..tail.len().saturating_sub(3));
+            found
+        })
+    };
     // The ids of the active area at the end of the previous frame, whether
-    // they were alternate screen ids, the 132-column mode, and the largest
-    // id seen on the active screen. `None` before the first frame.
-    let mut prev: Option<(HashSet<u64>, bool, bool)> = None;
+    // they were alternate screen ids, the grid's size, and the largest id
+    // seen on the active screen. `None` before the first frame.
+    let mut prev: Option<(HashSet<u64>, bool, (u16, u16))> = None;
     let mut max_seen: u64 = 0;
     let check = |frame: usize, text: &[u8], hits: &mut Vec<ScreenHit>| {
         for (s, e, li) in marked_runs(text, &pieces, secrets) {
@@ -733,18 +763,18 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
             Frame::Output(b) => term.feed(b),
             Frame::Resize(c, r) => {
                 term.resize(*c, *r);
-                rows = *r as usize;
                 full = true;
             }
         }
+        let size = term.size();
+        let (cols, rows) = (size.0, size.1 as usize);
         let total = total_rows(&term);
         let active_top = total.saturating_sub(rows);
         let id_at = |y: usize| term.row_id_at(y).map(|id| id.0);
         let active: HashSet<u64> = (active_top..total).filter_map(id_at).collect();
         let alt = active.iter().any(|&id| id >= ALT_FIRST_ID);
-        let wide = term.modes().get(Mode::Column132);
         let first = match &prev {
-            Some((ids, was_alt, was_wide)) if !full && alt == *was_alt && wide == *was_wide => {
+            Some((ids, was_alt, was_size)) if !full && alt == *was_alt && size == *was_size => {
                 // Walk up from the active area through the rows that were
                 // active before or are new; above them is older history.
                 let mut stop = active_top;
@@ -784,8 +814,21 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
             if let Some(line) = term.line_text(id, 1) {
                 check(frame, line.text.as_bytes(), &mut hits);
             }
+            if links {
+                let mut last: Option<String> = None;
+                for col in 0..cols {
+                    let Some(link) = term.hyperlink_at(id, col) else {
+                        continue;
+                    };
+                    if last.as_deref() != Some(link.uri.as_str()) {
+                        let (dec, _) = percent_decode(link.uri.as_bytes());
+                        check(frame, &dec, &mut hits);
+                        last = Some(link.uri);
+                    }
+                }
+            }
         }
-        prev = Some((active, alt, wide));
+        prev = Some((active, alt, size));
         check(frame, term.title().as_bytes(), &mut hits);
         if let Some(cwd) = term.cwd() {
             let (dec, _) = percent_decode(cwd.as_bytes());
@@ -1371,7 +1414,7 @@ impl Pass<'_> {
         }
         if matches!(kind, ViewKind::Cwd | ViewKind::Link) {
             let (dec, groups) = percent_decode(&lower);
-            for (s, e, li) in piece_runs(&dec, &pieces) {
+            for (s, e, li) in marked_runs(&dec, &pieces, secrets) {
                 let (from, to) = (groups[s].0, groups[e - 1].1);
                 self.replace(from, to, secrets.literals[li].0);
             }

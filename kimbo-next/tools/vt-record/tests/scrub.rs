@@ -1159,3 +1159,109 @@ fn r24_a_wrap_across_the_scrollback_edge_finished_later_is_seen() {
         assert!(hits.iter().any(|h| h.frame == n - 1), "{hits:?}");
     }
 }
+
+// Ruling R25: the top level domain rule only for email domains with a
+// real label, marks in percent-encoded URIs, link targets on screen, and
+// grid size changes without a resize frame.
+
+#[test]
+fn r25_the_tld_rule_does_not_hide_pieces_of_a_user_name() {
+    let s = user("jan.de");
+    let line = b"~/..an.de\r\n";
+    assert!(!screen_check(&rec(line), &s).is_empty());
+    let out = scrub::scrub(line, &s);
+    assert!(!contains(&out.bytes, "an.de"), "{}", lossy(&out.bytes));
+    assert!(scrub::remaining(&out.bytes, &s).is_empty());
+    assert!(screen_check(&rec(&out.bytes), &s).is_empty());
+}
+
+#[test]
+fn r25_a_short_domain_label_keeps_its_tld_windows() {
+    for (email, shown, piece) in [
+        ("jdoe@ab.co", &b"see https://git.ab.co/x\r\n"[..], "ab.co"),
+        ("ai@io.ai", &b"see io.ai/x\r\n"[..], "io.ai"),
+    ] {
+        let mut s = Secrets::new();
+        s.add(Category::Email, email);
+        assert!(
+            !screen_check(&rec(shown), &s).is_empty(),
+            "{email}: the unscrubbed screen passed"
+        );
+        let out = scrub::scrub(shown, &s);
+        assert!(
+            !contains(&out.bytes, piece),
+            "{email}: {}",
+            lossy(&out.bytes)
+        );
+        assert!(screen_check(&rec(&out.bytes), &s).is_empty(), "{email}");
+    }
+}
+
+#[test]
+fn r25_a_combining_mark_in_a_percent_encoded_uri_is_seen() {
+    let s = user("jdoe");
+    for b in [
+        &b"\x1b]8;;https://x.test/u/jd%CC%81oe\x1b\\link\x1b]8;;\x1b\\\r\n"[..],
+        &b"\x1b]7;file://h/Users/jd%CC%81oe/src\x07ok\r\n"[..],
+    ] {
+        assert!(!scrub::remaining(b, &s).is_empty(), "{}", lossy(b));
+        let out = scrub::scrub(b, &s);
+        assert_eq!(out.bytes.len(), b.len());
+        assert!(!contains(&out.bytes, "jd%cc%81oe"), "{}", lossy(&out.bytes));
+        assert!(
+            scrub::remaining(&out.bytes, &s).is_empty(),
+            "{}",
+            lossy(&out.bytes)
+        );
+        assert!(screen_check(&rec(&out.bytes), &s).is_empty());
+    }
+}
+
+#[test]
+fn r25_the_screen_check_reads_link_targets() {
+    let s = user("jdoe");
+    // The name only in the target, plain, encoded and with a mark.
+    for b in [
+        &b"\x1b]8;;https://x.test/u/jdoe\x1b\\link\x1b]8;;\x1b\\\r\n"[..],
+        &b"\x1b]8;;https://x.test/u/j%64oe\x1b\\link\x1b]8;;\x1b\\\r\n"[..],
+        &b"\x1b]8;;https://x.test/u/jd%CC%81oe\x1b\\link\x1b]8;;\x1b\\\r\n"[..],
+    ] {
+        let hits = screen_check(&rec(b), &s);
+        assert!(!hits.is_empty(), "{}", lossy(b));
+    }
+    // And a link scrolled into the scrollback in a later chunk.
+    let mut more = b"x\r\n".repeat(40);
+    more.extend(b"done");
+    let r = r24_rec(vec![
+        out(b"\x1b]8;;https://x.test/u/j%64oe\x1b\\link\x1b]8;;\x1b\\\r\n"),
+        out(&more),
+    ]);
+    assert!(screen_check(&r, &s).iter().any(|h| h.frame == 1));
+}
+
+#[test]
+fn r25_deccolm_on_a_recording_of_another_width_rescans_everything() {
+    // DECCOLM 80 on a 100-column recording changes the grid without a
+    // resize frame and without the 132-column mode changing.
+    let s = user("jdoe");
+    let mut first = b"x jdoe\r\n".to_vec();
+    first.extend(b"hist\r\n".repeat(40));
+    let r = Recording {
+        cols: 100,
+        rows: 24,
+        frames: vec![out(&first), out(b"\x1b[?40h\x1b[?3l")],
+    };
+    let hits = screen_check(&r, &s);
+    assert!(hits.iter().any(|h| h.frame == 1), "{hits:?}");
+}
+
+#[test]
+fn r25_a_link_split_across_frames_is_read() {
+    let s = user("jdoe");
+    let r = r24_rec(vec![
+        out(b"\x1b]"),
+        // Not closed: no other OSC 8 in the stream.
+        out(b"8;;https://x.test/u/j%64oe\x1b\\link\r\n"),
+    ]);
+    assert!(screen_check(&r, &s).iter().any(|h| h.frame == 1));
+}

@@ -303,6 +303,12 @@ impl Terminal {
         self.core.cursor_state()
     }
 
+    /// The grid's size as `(cols, rows)`: what it was created or resized
+    /// to, or what DECCOLM (mode 3) set.
+    pub fn size(&self) -> (u16, u16) {
+        (self.core.cols(), self.core.rows())
+    }
+
     /// The colour palette and the dynamic colours (OSC 4, 10, 11, 12).
     pub fn palette(&self) -> &Palette {
         &self.core.palette
