@@ -382,3 +382,19 @@ Real-window tests (fullscreen):
 | `Window::play_system_bell` | `G/window.rs:8017` | `pub fn play_system_bell(&self)` | macOS: `NSBeep()` (`M/window.rs:2597`). The test platform's window keeps the trait default, a no-op (`G/platform.rs:1532`), so tests cannot observe it. Kimbo plays it when the pane refuses typed or pasted input. |
 | Keypad keys | `M/events.rs:348` | | gpui 0.3.0 does not mark keypad keys: keypad digits arrive as `"1"` and keypad Enter as `"enter"` (`NUMPAD_ENTER_KEY`). Application keypad mode (DECKPAM) therefore has no effect in Kimbo. |
 | Mouse events in a custom element | `G/window.rs:6443` | `window.on_mouse_event::<MouseDownEvent / MouseUpEvent / MouseMoveEvent / ScrollEvent>` | Global listeners: they see events outside the element too, so a release or drag outside the grid is still seen. `MouseMoveEvent::pressed_button` gives the held button. `VisualTestContext::simulate_mouse_move/down/up/click` and `simulate_event(ScrollEvent)` drive them. |
+
+## Tabs and hibernation (spike 1b, Task 8)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `EventEmitter` / `Context::emit` | `G/gpui.rs`, `G/app/context.rs:739` | `impl EventEmitter<E> for V {}`; `cx.emit(event)` | `TerminalView` emits `TerminalEvent` (output, engine events for the tab, exit) for its tab. Emitting is cheap and works while the view is not rendered. |
+| `Context::subscribe_in` | `G/app/context.rs:336` | `fn subscribe_in(&mut self, emitter: &Entity<E>, window: &Window, f: impl FnMut(&mut T, &Entity<E>, &Evt, &mut Window, &mut Context<T>))` | The callback gets the `Window`, which closing a tab needs (the last tab closes the window through `perform`). Keep the returned `Subscription`: dropping it unsubscribes. |
+| Views not rendered | | | A view entity that is not a child of the window's tree this frame gets no `render` or prepaint, but its tasks and subscriptions keep running. Hidden tabs rely on this: their pane wakes the view, which drains events and emits without `cx.notify()`. |
+| `Task::detach` inside its own task | `G/executor.rs` | | Dropping a `Task` cancels it. When the hibernation timer decides to stop, `Tabs` takes the timer's own handle and `detach`es it rather than dropping it from inside its own poll, then the loop ends; this way the outcome does not depend on how a cancelled task finishes the poll it is in. |
+| Mouse down propagation | `G/window.rs` | `cx.stop_propagation()` | Mouse listeners of every hit element run, topmost first (bubble). The tab strip lies over the title bar, whose press starts a window move, so a press on a tab label stops propagation. |
+| Tab key bindings | `G/keymap/binding.rs` | `ctrl-tab`, `ctrl-shift-tab`, `cmd-1`..`cmd-9`, `cmd-t` | Bound with no context, handled on the root div: bindings run before the terminal's key-down listener, so the program never sees these keys. |
+
+Not gpui, but it matters to tab tests: a pane's `command` runs as
+`sh -l -c "COMMAND; exec sh -l"` (`crates/kimbo-terminal`), so a command
+that exits hands the PTY to a login shell and the pane stays Running. A
+test that needs the pane to end kills that outer shell (`kill -KILL $PPID`).

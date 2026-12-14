@@ -1,0 +1,628 @@
+//! Tabs in a window and hibernation of hidden tabs, on the gpui test
+//! platform.
+//!
+//! Every tab runs a real pane: `/bin/sh` with an empty `ENV` and a
+//! temporary `HOME`, on the engine `KIMBO_NEXT_ENGINE` picks (kimbo-vt by
+//! default). Most panes run a script that prints every line the test writes
+//! to it as a `printf` format, with echo off, so the test decides what the
+//! program prints and when. Keys go in through `simulate_keystrokes` (the
+//! keymap and gpui's dispatch, no System Events). The assertions read what
+//! the user sees: the rows a view drew (`TerminalView::visible_text`), the
+//! tab labels, the open windows. The pixels of a tab that comes back from
+//! hibernation are compared in `tests/term_pixels.rs`.
+//!
+//! The hibernation timers (5 s hidden, 2 s without output) run on gpui's
+//! test clock, which the tests move with `advance_clock`; no test sleeps
+//! real time for them.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use kimbo_next::engine::conformance::row_text;
+use kimbo_next::engine::EngineKind;
+use kimbo_next::tabs::{HIBERNATE_HIDDEN_FOR, HIBERNATE_IDLE_FOR};
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+
+/// How long a pane gets to show its output.
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
+/// No echo, the first format (`$0`), then each line written to the pane
+/// as a format of its own.
+const PRINTF_SCRIPT: &str =
+    "stty -echo; printf \"$0\"; while IFS= read -r l; do printf \"$l\"; done";
+
+/// Kimbo's default scrollback, filled.
+const FILL_SCRIPT: &str = "stty -echo; seq 1 10000; exec cat >/dev/null";
+
+/// Deletes a test's temporary `HOME`s when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn install(cx: &mut TestAppContext) {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-tabs-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(TempHome(home));
+    });
+}
+
+/// The next tab (or window) runs `/bin/sh -c script arg` at 80 x 24.
+fn set_launch(cx: &mut gpui::App, script: &str, arg: &str) {
+    let home = cx.global::<TempHome>().0.clone();
+    let mut launch = TerminalLaunch::isolated_sh(home);
+    launch.pane.cols = 80;
+    launch.pane.rows = 24;
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        script.into(),
+        arg.into(),
+    ]);
+    launch.fit_to_window = false;
+    cx.set_global(launch);
+}
+
+async fn open(
+    cx: &mut TestAppContext,
+    script: &str,
+    arg: &str,
+) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    cx.update(|cx| set_launch(cx, script, arg));
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    (handle, vcx)
+}
+
+/// Opens a tab with ⌘T whose pane runs `script` with `arg`.
+fn new_tab(vcx: &mut VisualTestContext, script: &str, arg: &str) {
+    vcx.update(|_, cx| set_launch(cx, script, arg));
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+}
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+fn active(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .expect("window open")
+}
+
+fn tab_view(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    ix: usize,
+) -> Entity<TerminalView> {
+    handle
+        .update(vcx, |root, _, _| root.tabs().view(ix).clone())
+        .expect("window open")
+}
+
+fn label(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> String {
+    handle
+        .update(vcx, |root, _, _| root.tabs().label(ix))
+        .expect("window open")
+}
+
+fn hibernated(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> bool {
+    handle
+        .update(vcx, |root, _, _| root.tabs().is_hibernated(ix))
+        .expect("window open")
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    vcx.update(|_, cx| view.read(cx).visible_text())
+}
+
+/// The pane's screen as the engine holds it (also for a hidden tab).
+fn engine_screen(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    vcx.update(|_, cx| {
+        let engine = view.read(cx).pane().engine();
+        let (_, rows) = engine.size();
+        (0..rows as isize)
+            .map(|y| row_text(&**engine, y).unwrap_or_default())
+            .collect()
+    })
+}
+
+fn cache_len(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> usize {
+    vcx.update(|_, cx| view.read(cx).row_cache().len())
+}
+
+fn memory(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> usize {
+    vcx.update(|_, cx| view.read(cx).pane().engine().memory_bytes())
+}
+
+/// Draws frames until the rows `view` drew satisfy `pred`.
+fn wait_shown(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        let rows = shown(vcx, view);
+        if pred(&rows) {
+            return rows;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the view never showed {what}; it shows: {rows:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs the app until the engine of `view` holds a screen satisfying
+/// `pred`, drawing nothing on purpose (the view may be hidden), then lets
+/// the pane's last wake reach the app.
+fn wait_engine(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&[String]) -> bool,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        vcx.run_until_parked();
+        let rows = engine_screen(vcx, view);
+        if pred(&rows) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the engine never held {what}; screen: {rows:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settle(vcx);
+}
+
+/// Lets a pane's wake (at most every 8 ms, once more after a burst) reach
+/// the app.
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+fn write(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, line: &str) {
+    let ok = vcx.update(|_, cx| view.read(cx).pane().write(format!("{line}\n").as_bytes()));
+    assert!(ok, "the pane took the input");
+}
+
+fn advance(vcx: &mut VisualTestContext, by: Duration) {
+    vcx.executor().advance_clock(by);
+    vcx.run_until_parked();
+}
+
+fn engine_kind() -> EngineKind {
+    EngineKind::from_env()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/// Two tabs: once the first is hidden its row cache is empty, and the tab
+/// in front (the other instance of the shared state) keeps drawing with a
+/// full cache. Switching back draws the first tab from scratch.
+#[gpui::test]
+async fn hidden_tab_holds_no_row_cache(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    assert!(cache_len(&mut vcx, &first) > 0, "a drawn tab caches rows");
+
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(active(&mut vcx, handle), 1, "the new tab is in front");
+    let second = tab_view(&mut vcx, handle, 1);
+    wait_shown(&mut vcx, &second, "two", |rows| rows[0] == "two");
+
+    assert_eq!(
+        cache_len(&mut vcx, &first),
+        0,
+        "the hidden tab holds no shaped rows"
+    );
+    assert!(
+        !vcx.update(|_, cx| first.read(cx).is_visible()),
+        "the first tab is hidden"
+    );
+    assert!(
+        cache_len(&mut vcx, &second) > 0,
+        "the tab in front keeps its cache"
+    );
+    // Frames go to the tab in front only.
+    let frames = vcx.update(|_, cx| first.read(cx).frames_drawn());
+    draw(&mut vcx);
+    draw(&mut vcx);
+    assert_eq!(
+        vcx.update(|_, cx| first.read(cx).frames_drawn()),
+        frames,
+        "a hidden tab draws no frames"
+    );
+    assert_eq!(shown(&mut vcx, &second)[0], "two");
+
+    vcx.simulate_keystrokes("cmd-1");
+    assert_eq!(active(&mut vcx, handle), 0);
+    let rows = wait_shown(&mut vcx, &first, "one again", |rows| rows[0] == "one");
+    assert_eq!(rows.len(), 24, "the whole screen is drawn again");
+    assert!(cache_len(&mut vcx, &first) > 0);
+    assert_eq!(cache_len(&mut vcx, &second), 0, "now the second is hidden");
+}
+
+/// A tab with 10,000 lines of history is hibernated once it has been
+/// hidden for 5 s and quiet for 2 s, not before, and its engine then holds
+/// at least 65 % less memory (kimbo-vt; alacritty has no compression).
+#[gpui::test]
+async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, FILL_SCRIPT, "").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "10000", |rows| {
+        rows.iter().any(|r| r == "10000")
+    });
+    settle(&mut vcx);
+    let before = memory(&mut vcx, &first);
+
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    assert_eq!(cache_len(&mut vcx, &first), 0, "hidden: no row cache");
+    assert!(!hibernated(&mut vcx, handle, 0));
+
+    advance(&mut vcx, HIBERNATE_HIDDEN_FOR - Duration::from_millis(500));
+    assert!(
+        !hibernated(&mut vcx, handle, 0),
+        "hibernated before 5 s hidden"
+    );
+    advance(
+        &mut vcx,
+        Duration::from_secs(7) - HIBERNATE_HIDDEN_FOR + Duration::from_millis(500),
+    );
+    assert!(hibernated(&mut vcx, handle, 0), "hibernated after 7 s");
+    assert!(
+        !hibernated(&mut vcx, handle, 1),
+        "the tab in front is never hibernated"
+    );
+    assert_eq!(cache_len(&mut vcx, &first), 0);
+
+    let after = memory(&mut vcx, &first);
+    match engine_kind() {
+        EngineKind::KimboVt => {
+            println!("kimbo-vt engine memory: {before} -> {after} bytes");
+            assert!(
+                after * 100 <= before * 35,
+                "memory dropped from {before} to {after} bytes, less than 65 %"
+            );
+        }
+        #[allow(unreachable_patterns)]
+        other => println!(
+            "note: memory assertion skipped on {other:?}: its hibernate() compresses nothing \
+             ({before} -> {after} bytes); the row cache was dropped and hibernate() ran"
+        ),
+    }
+
+    // Back in front: the history is all there.
+    vcx.simulate_keystrokes("cmd-1");
+    let rows = wait_shown(&mut vcx, &first, "10000", |rows| {
+        rows.iter().any(|r| r == "10000")
+    });
+    assert!(rows.iter().any(|r| r == "9990"), "{rows:#?}");
+    let oldest = vcx.update(|_, cx| {
+        let engine = first.read(cx).pane().engine();
+        let history = engine.history_len() as isize;
+        row_text(&**engine, -history)
+    });
+    assert!(oldest.is_some(), "the oldest history row reads back");
+}
+
+/// Output to a hidden tab re-arms the 2 s idle timer: the tab hibernates
+/// only 2 s after its last output, even when it has been hidden for more
+/// than 5 s.
+#[gpui::test]
+async fn hidden_output_rearms_idle_timer(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+
+    advance(&mut vcx, HIBERNATE_HIDDEN_FOR - Duration::from_millis(500));
+    write(&mut vcx, &first, "more\\n");
+    wait_engine(&mut vcx, &first, "more", |rows| rows[1] == "more");
+    advance(&mut vcx, Duration::from_secs(1));
+    assert!(
+        !hibernated(&mut vcx, handle, 0),
+        "hibernated 1 s after output, 5.5 s hidden"
+    );
+    advance(&mut vcx, HIBERNATE_IDLE_FOR);
+    assert!(
+        hibernated(&mut vcx, handle, 0),
+        "not hibernated 3 s after output"
+    );
+
+    // More output after hibernation: hibernated again 2 s later.
+    write(&mut vcx, &first, "again\\n");
+    wait_engine(&mut vcx, &first, "again", |rows| rows[2] == "again");
+    assert!(!hibernated(&mut vcx, handle, 0), "output wakes the tab");
+    advance(&mut vcx, HIBERNATE_IDLE_FOR + Duration::from_millis(100));
+    assert!(hibernated(&mut vcx, handle, 0), "hibernated again");
+}
+
+/// A hidden tab's shell keeps running: what it prints while hidden is on
+/// screen when the tab comes back.
+#[gpui::test]
+async fn hidden_tab_keeps_receiving_output(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(
+        cx,
+        "stty -echo; printf 'ready\\n'; read l; sleep 1; echo later; exec cat >/dev/null",
+        "",
+    )
+    .await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "ready", |rows| rows[0] == "ready");
+    write(&mut vcx, &first, "go");
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    assert!(
+        engine_screen(&mut vcx, &first)[1].is_empty(),
+        "`later` came before the tab was hidden"
+    );
+    let frames = vcx.update(|_, cx| first.read(cx).frames_drawn());
+    wait_engine(&mut vcx, &first, "later", |rows| rows[1] == "later");
+    assert_eq!(
+        vcx.update(|_, cx| first.read(cx).frames_drawn()),
+        frames,
+        "the hidden tab drew a frame"
+    );
+    assert_eq!(cache_len(&mut vcx, &first), 0);
+
+    vcx.simulate_keystrokes("ctrl-shift-tab");
+    assert_eq!(active(&mut vcx, handle), 0);
+    let rows = wait_shown(&mut vcx, &first, "later", |rows| rows[1] == "later");
+    assert_eq!(rows[0], "ready");
+}
+
+/// Two tabs: ⌘W closes the tab in front (its shell ends) and leaves the
+/// other tab and the window; ⌘W on the last tab closes the window.
+#[gpui::test]
+async fn cmd_w_closes_tab_then_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    let second = tab_view(&mut vcx, handle, 1);
+    wait_shown(&mut vcx, &second, "two", |rows| rows[0] == "two");
+    let probe = vcx.update(|_, cx| second.read(cx).pane().reader_probe());
+    drop(second);
+
+    vcx.simulate_keystrokes("cmd-w");
+    assert_eq!(tab_count(&mut vcx, handle), 1, "one tab left");
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1, "the window stays");
+    assert_eq!(active(&mut vcx, handle), 0);
+    assert_eq!(
+        tab_view(&mut vcx, handle, 0).entity_id(),
+        first.entity_id(),
+        "the first tab is the one left"
+    );
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !probe.finished() {
+        assert!(
+            Instant::now() < deadline,
+            "the closed tab's pane still runs"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    // Keys reach the tab left in front.
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    assert!(vcx.update(|window, cx| first.read(cx).focus_handle().is_focused(window)));
+
+    vcx.simulate_keystrokes("cmd-w");
+    assert!(
+        cx.update(|cx| cx.windows().is_empty()),
+        "⌘W on the last tab closes the window"
+    );
+}
+
+/// ⌃Tab and ⌃⇧Tab cycle through the tabs (wrapping), ⌘1 to ⌘9 pick one,
+/// and keys go to the tab in front.
+#[gpui::test]
+async fn tab_shortcuts_switch_tabs(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "t0\\n").await;
+    new_tab(&mut vcx, PRINTF_SCRIPT, "t1\\n");
+    new_tab(&mut vcx, PRINTF_SCRIPT, "t2\\n");
+    assert_eq!(tab_count(&mut vcx, handle), 3);
+    assert_eq!(active(&mut vcx, handle), 2);
+    vcx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(active(&mut vcx, handle), 0, "⌃Tab wraps to the first");
+    vcx.simulate_keystrokes("ctrl-shift-tab");
+    assert_eq!(active(&mut vcx, handle), 2, "⌃⇧Tab wraps to the last");
+    vcx.simulate_keystrokes("cmd-2");
+    assert_eq!(active(&mut vcx, handle), 1);
+    vcx.simulate_keystrokes("cmd-9");
+    assert_eq!(
+        active(&mut vcx, handle),
+        1,
+        "⌘9 with three tabs does nothing"
+    );
+
+    let view = tab_view(&mut vcx, handle, 1);
+    assert_eq!(
+        handle
+            .update(&mut vcx, |root, _, _| root.terminal().cloned())
+            .expect("window open")
+            .map(|v| v.entity_id()),
+        Some(view.entity_id()),
+        "terminal() is the tab in front"
+    );
+    wait_shown(&mut vcx, &view, "t1", |rows| rows[0] == "t1");
+    vcx.simulate_keystrokes("x");
+    vcx.simulate_keystrokes("enter");
+    // The script prints the line it read: `x`.
+    wait_shown(&mut vcx, &view, "x", |rows| rows[1] == "x");
+}
+
+/// A tab is labelled with the title its program sets (OSC 0/2), and with
+/// the shell's name until then. A bell in a hidden tab marks its label
+/// until the tab is shown.
+#[gpui::test]
+async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    assert_eq!(label(&mut vcx, handle, 0), "sh", "the shell's name");
+
+    write(&mut vcx, &first, "\\033]0;build\\007");
+    wait_engine(&mut vcx, &first, "the title", |_| true);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while label(&mut vcx, handle, 0) != "build" {
+        assert!(
+            Instant::now() < deadline,
+            "label: {}",
+            label(&mut vcx, handle, 0)
+        );
+        settle(&mut vcx);
+    }
+
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    write(&mut vcx, &first, "\\007rang\\n");
+    wait_engine(&mut vcx, &first, "rang", |rows| rows[1] == "rang");
+    assert_eq!(
+        label(&mut vcx, handle, 0),
+        "• build",
+        "a hidden bell marks it"
+    );
+    assert_eq!(label(&mut vcx, handle, 1), "sh");
+
+    vcx.simulate_keystrokes("cmd-1");
+    assert_eq!(
+        label(&mut vcx, handle, 0),
+        "build",
+        "showing clears the mark"
+    );
+}
+
+/// OSC 52 writes reach the system clipboard, also from a hidden tab.
+#[gpui::test]
+async fn osc52_writes_the_clipboard(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    // "kimbo" in base64.
+    write(&mut vcx, &first, "\\033]52;c;a2ltYm8=\\007done\\n");
+    wait_engine(&mut vcx, &first, "done", |rows| rows[1] == "done");
+    let text = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(text.as_deref(), Some("kimbo"));
+
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    // "hidden" in base64.
+    write(&mut vcx, &first, "\\033]52;c;aGlkZGVu\\007ok\\n");
+    wait_engine(&mut vcx, &first, "ok", |rows| rows[2] == "ok");
+    let text = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(text.as_deref(), Some("hidden"));
+}
+
+/// A tab whose shell exits closes; the window closes with its last tab.
+#[gpui::test]
+async fn exited_shell_closes_its_tab(cx: &mut TestAppContext) {
+    install(cx);
+    // The pane runs `sh -c "SCRIPT; exec sh -l"`: the script ends that
+    // outer shell itself, so the PTY closes once the script exits.
+    let exit_script = "stty -echo; printf \"$0\"; read l; kill -KILL $PPID; exit 0";
+    let (handle, mut vcx) = open(cx, exit_script, "first\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "first", |rows| rows[0] == "first");
+    new_tab(&mut vcx, exit_script, "second\\n");
+    let second = tab_view(&mut vcx, handle, 1);
+    wait_shown(&mut vcx, &second, "second", |rows| rows[0] == "second");
+
+    // The hidden tab's shell exits.
+    write(&mut vcx, &first, "bye");
+    drop(first);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while tab_count(&mut vcx, handle) != 1 {
+        assert!(Instant::now() < deadline, "the exited tab stayed open");
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        tab_view(&mut vcx, handle, 0).entity_id(),
+        second.entity_id(),
+        "the running tab is left"
+    );
+    assert_eq!(active(&mut vcx, handle), 0);
+
+    write(&mut vcx, &second, "bye");
+    drop(second);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !cx.update(|cx| cx.windows().is_empty()) {
+        assert!(Instant::now() < deadline, "the window stayed open");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+}
+
+/// Window > Close and the red light (CloseWindow) close the whole window,
+/// with all its tabs, not just the tab in front (ruling P2).
+#[gpui::test]
+async fn close_window_closes_every_tab(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    new_tab(&mut vcx, PRINTF_SCRIPT, "two\\n");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    let probes: Vec<_> = (0..2)
+        .map(|ix| {
+            let view = tab_view(&mut vcx, handle, ix);
+            vcx.update(|_, cx| view.read(cx).pane().reader_probe())
+        })
+        .collect();
+    vcx.dispatch_action(kimbo_next::CloseWindow);
+    assert!(
+        cx.update(|cx| cx.windows().is_empty()),
+        "CloseWindow closes the window with two tabs"
+    );
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !probes.iter().all(|p| p.finished()) {
+        assert!(Instant::now() < deadline, "a tab's pane still runs");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+}

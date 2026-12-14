@@ -1,5 +1,5 @@
-//! The main window: options, the `KimboWindow` root view and its handlers
-//! for the window-control actions.
+//! The main window: options, the `KimboWindow` root view, its tabs and its
+//! handlers for the window-control and tab actions.
 
 use gpui::prelude::*;
 use gpui::{
@@ -10,8 +10,13 @@ use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
 use crate::chrome::TitleBar;
 use crate::controls::{perform, WindowControl};
-use crate::term_view::{spawn_pane, TerminalView};
-use crate::{CloseWindow, CycleTheme, MinimizeWindow, ToggleFullscreen, ZoomWindow};
+use crate::tabs::Tabs;
+use crate::term_view::TerminalView;
+use crate::{
+    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
+    ToggleFullscreen, ZoomWindow,
+};
 
 /// Title the window reports to the OS (Mission Control, Window menu).
 const WINDOW_TITLE: &str = "Kimbo";
@@ -27,9 +32,10 @@ fn builtin_theme(name: &str) -> JsonResolvedTheme {
 /// Root view of every Kimbo window.
 pub struct KimboWindow {
     title_bar: Entity<TitleBar>,
-    /// The terminal under the title bar; `None` when its shell could not
-    /// be started (the error is logged and the content area stays empty).
-    terminal: Option<Entity<TerminalView>>,
+    /// The terminals; the one in front is drawn under the title bar. Empty
+    /// when the first shell could not be started (the error is logged and
+    /// the content area stays empty).
+    tabs: Tabs,
     focused: bool,
     theme: JsonResolvedTheme,
     opacity: f32,
@@ -79,28 +85,17 @@ impl KimboWindow {
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
             cx.notify();
         });
-        let terminal = match spawn_pane(window, &theme, cx) {
-            Ok((pane, font)) => {
-                Some(cx.new(|cx| TerminalView::new(pane, &theme, &font, window, cx)))
-            }
-            Err(error) => {
-                log::error!("could not start the terminal: {error:#}");
-                None
-            }
-        };
         let focus_handle = cx.focus_handle();
-        // Keys go to the terminal; the window's own handle has focus only
-        // when there is none.
-        match &terminal {
-            Some(terminal) => {
-                let terminal_focus = terminal.read(cx).focus_handle().clone();
-                window.focus(&terminal_focus, cx);
-            }
-            None => window.focus(&focus_handle, cx),
+        let mut tabs = Tabs::new();
+        // Keys go to the terminal in front (`new_tab` focuses it); the
+        // window's own handle has focus only when there is none.
+        if let Err(error) = tabs.new_tab(&theme, opacity, window, cx) {
+            log::error!("could not start the terminal: {error:#}");
+            window.focus(&focus_handle, cx);
         }
         Self {
             title_bar,
-            terminal,
+            tabs,
             focused,
             theme,
             opacity,
@@ -114,9 +109,47 @@ impl KimboWindow {
         &self.title_bar
     }
 
-    /// The terminal under the title bar.
+    /// The terminal in front.
     pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
-        self.terminal.as_ref()
+        self.tabs.active_view()
+    }
+
+    pub fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    pub(crate) fn tabs_mut(&mut self) -> &mut Tabs {
+        &mut self.tabs
+    }
+
+    /// Opens a tab in front (⌘T). A shell that cannot start is logged and
+    /// no tab opens.
+    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.tabs.new_tab(&self.theme, self.opacity, window, cx) {
+            log::error!("could not open a tab: {error:#}");
+            window.play_system_bell();
+        }
+    }
+
+    /// Closes tab `ix`; the last tab closes the window.
+    pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.close_tab(ix, window, cx);
+    }
+
+    /// Brings tab `ix` to the front.
+    pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.activate(ix, window, cx);
+    }
+
+    /// Closes the tab in front (⌘W); the last tab closes the window, as
+    /// does a window with no terminal.
+    fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            perform(WindowControl::Close, window, cx);
+        } else {
+            let ix = self.tabs.active();
+            self.tabs.close_tab(ix, window, cx);
+        }
     }
 
     pub fn theme(&self) -> &JsonResolvedTheme {
@@ -135,9 +168,8 @@ impl KimboWindow {
     pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
         self.title_bar
             .update(cx, |bar, cx| bar.set_theme(theme.clone(), cx));
-        if let Some(terminal) = &self.terminal {
-            terminal.update(cx, |terminal, cx| terminal.set_theme(&theme, cx));
-        }
+        self.tabs
+            .for_each_view(cx, |terminal, cx| terminal.set_theme(&theme, cx));
         self.theme = theme;
         cx.notify();
     }
@@ -147,9 +179,8 @@ impl KimboWindow {
         self.opacity = opacity;
         self.title_bar
             .update(cx, |bar, cx| bar.set_opacity(opacity, cx));
-        if let Some(terminal) = &self.terminal {
-            terminal.update(cx, |terminal, cx| terminal.set_opacity(opacity, cx));
-        }
+        self.tabs
+            .for_each_view(cx, |terminal, cx| terminal.set_opacity(opacity, cx));
         cx.notify();
     }
 
@@ -203,11 +234,37 @@ impl Render for KimboWindow {
                 perform(WindowControl::ToggleFullscreen, window, cx)
             }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NextTab, window, cx| this.tabs.activate_next(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PrevTab, window, cx| this.tabs.activate_prev(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.activate_tab(1, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.activate_tab(2, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab4, w, cx| this.activate_tab(3, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab5, w, cx| this.activate_tab(4, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab6, w, cx| this.activate_tab(5, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab7, w, cx| this.activate_tab(6, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab8, w, cx| this.activate_tab(7, w, cx)))
+            .on_action(cx.listener(|this, _: &SelectTab9, w, cx| this.activate_tab(8, w, cx)))
             .size_full()
             .flex()
             .flex_col()
-            .child(self.title_bar.clone())
-            .child(match &self.terminal {
+            // The tab strip lies over the bar, right of the lights.
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.title_bar.clone())
+                    .children(self.tabs.strip(&self.theme, &cx.entity())),
+            )
+            .child(match self.tabs.active_view() {
                 // The terminal paints its own background (the engine's,
                 // which a program may change), at the window opacity.
                 Some(terminal) => div()

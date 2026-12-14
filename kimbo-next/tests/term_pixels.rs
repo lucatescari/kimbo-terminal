@@ -1051,9 +1051,126 @@ fn synchronized_output_holds_last_frame_then_times_out() {
     hold_then_time_out(&mut cx, window, &first, "new", "two");
 }
 
+/// 5,000 coloured lines, then nothing more (the pane stays open).
+const COLOUR_FILL_SCRIPT: &str = r#"stty -echo; awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "\033[3%dm%05d \033[4%dmcolour\033[0m row\n", i % 8, i, (i + 3) % 8 }'; exec cat >/dev/null"#;
+
+/// Review Focus 5: a tab that was hidden and hibernated draws exactly the
+/// same pixels when it comes back. The tab is scrolled 100 rows back into
+/// its history, so the frame after the round trip is read from the
+/// compressed pages (kimbo-vt) and the viewport must find the same rows.
+fn hidden_tab_comes_back_pixel_identical() {
+    let mut cx = headless();
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home("hibernate-a"));
+    launch.pane.cols = 40;
+    launch.pane.rows = 12;
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        COLOUR_FILL_SCRIPT.into(),
+    ]);
+    launch.font = font(14.0);
+    launch.fit_to_window = false;
+    cx.update(|cx| cx.set_global(launch));
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let first = view(&mut cx, window);
+    wait_and_capture(&mut cx, window, "05000", |rows, _| {
+        rows.iter().any(|r| r.starts_with("05000"))
+    });
+
+    // A second tab, then the first in front again: both captures below
+    // show the same tab strip.
+    let mut other = TerminalLaunch::isolated_sh(support::test_home("hibernate-b"));
+    other.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "exec cat >/dev/null".into(),
+    ]);
+    other.fit_to_window = false;
+    cx.update(|cx| cx.set_global(other));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::NewTab), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let tabs = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| {
+            let root = window.read(cx).expect("window open");
+            (root.tabs().len(), root.tabs().active())
+        })
+    };
+    assert_eq!(tabs(&mut cx), (2, 1), "the new tab is in front");
+    let select = |cx: &mut HeadlessAppContext, ix: usize| {
+        window
+            .update(cx, |root, window, cx| root.activate_tab(ix, window, cx))
+            .expect("window open");
+        cx.run_until_parked();
+    };
+    select(&mut cx, 0);
+    cx.update(|cx| {
+        first.update(cx, |view, cx| {
+            view.scroll_lines(100);
+            cx.notify();
+        })
+    });
+    draw(&mut cx, window);
+    let shown = cx.update(|cx| first.read(cx).visible_text());
+    assert!(
+        shown[0].starts_with("04890"),
+        "100 rows back the top row is 04890: {shown:#?}"
+    );
+    let before = capture(&mut cx, window);
+    let memory =
+        |cx: &mut HeadlessAppContext| cx.update(|cx| first.read(cx).pane().engine().memory_bytes());
+    let memory_before = memory(&mut cx);
+
+    select(&mut cx, 1);
+    draw(&mut cx, window);
+    assert_eq!(
+        cx.update(|cx| first.read(cx).row_cache().len()),
+        0,
+        "the hidden tab holds no shaped rows"
+    );
+    advance(&mut cx, Duration::from_secs(7));
+    assert!(
+        cx.update(|cx| window
+            .read(cx)
+            .expect("window open")
+            .tabs()
+            .is_hibernated(0)),
+        "the hidden tab hibernated"
+    );
+    let memory_hibernated = memory(&mut cx);
+    println!("hibernated tab engine memory: {memory_before} -> {memory_hibernated} bytes");
+    if kimbo_next::engine::EngineKind::from_env() == kimbo_next::engine::EngineKind::KimboVt {
+        assert!(
+            memory_hibernated * 2 < memory_before,
+            "kimbo-vt compressed the history: {memory_before} -> {memory_hibernated} bytes"
+        );
+    }
+
+    select(&mut cx, 0);
+    let after = capture(&mut cx, window);
+    assert_eq!(
+        cx.update(|cx| first.read(cx).viewport_offset()),
+        100,
+        "the viewport stayed 100 rows back"
+    );
+    let differing = before
+        .pixels()
+        .zip(after.pixels())
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "{differing} device pixels differ after hide, hibernate and show"
+    );
+    assert!(before.as_raw() == after.as_raw());
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 11] = [
+    let tests: [(&str, fn()); 12] = [
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -1094,6 +1211,10 @@ fn main() -> ExitCode {
         (
             "synchronized_output_holds_last_frame_then_times_out",
             synchronized_output_holds_last_frame_then_times_out,
+        ),
+        (
+            "hidden_tab_comes_back_pixel_identical",
+            hidden_tab_comes_back_pixel_identical,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

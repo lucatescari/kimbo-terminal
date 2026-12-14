@@ -62,8 +62,9 @@ async fn open(cx: &mut AsyncApp) -> WindowHandle<KimboWindow> {
 }
 
 fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
-    // Same route as the red light, Window > Close and ⌘W: the CloseWindow
-    // action, handled by the window, through the real (native) seam.
+    // Same route as the red light and Window > Close: the CloseWindow
+    // action, handled by the window, through the real (native) seam. ⌘W
+    // on the last tab ends in the same seam.
     window
         .update(cx, |_, window, cx| {
             window.dispatch_action(Box::new(CloseWindow), cx)

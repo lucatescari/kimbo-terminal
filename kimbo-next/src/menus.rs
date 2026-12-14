@@ -3,21 +3,34 @@
 
 use gpui::{Menu, MenuItem};
 
-use crate::{CloseWindow, MinimizeWindow, Quit, ToggleFullscreen, ZoomWindow};
+use crate::{
+    CloseTab, CloseWindow, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, ToggleFullscreen,
+    ZoomWindow,
+};
 
 /// Name of the app menu and of its Quit item.
 pub const APP_NAME: &str = "Kimbo";
 
-/// The app menu (Quit) and the Window menu (Minimize, Zoom, Enter Full
-/// Screen, Close). Shortcuts come from the key bindings in [`crate::init`].
+/// The app menu (Quit), the File menu (New Tab, Close Tab) and the Window
+/// menu (Minimize, Zoom, Enter Full Screen, Show Next Tab, Show Previous
+/// Tab, Close). Shortcuts come from the key bindings in [`crate::init`];
+/// ⌘W sits on File > Close Tab, so it never falls through to macOS.
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([MenuItem::action(format!("Quit {APP_NAME}"), Quit)]),
+        Menu::new("File").items([
+            MenuItem::action("New Tab", NewTab),
+            MenuItem::separator(),
+            MenuItem::action("Close Tab", CloseTab),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", MinimizeWindow),
             MenuItem::action("Zoom", ZoomWindow),
             MenuItem::separator(),
             MenuItem::action("Enter Full Screen", ToggleFullscreen),
+            MenuItem::separator(),
+            MenuItem::action("Show Next Tab", NextTab),
+            MenuItem::action("Show Previous Tab", PrevTab),
             MenuItem::separator(),
             MenuItem::action("Close", CloseWindow),
         ]),

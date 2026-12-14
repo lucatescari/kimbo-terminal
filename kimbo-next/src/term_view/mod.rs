@@ -32,6 +32,18 @@
 //! then, so it draws even when no more output comes, and the view ends the
 //! hold in the engine (`TerminalEngine::end_synchronized`). The program's
 //! next begin is a new hold with its own timeout.
+//!
+//! The view is the only consumer of the pane's events
+//! ([`Pane::take_events`]): it drains them when the pane wakes it, also
+//! while hidden, and before each frame. Colour changes and synchronized
+//! output holds it handles itself; titles, working directories, bells,
+//! clipboard writes and notifications it re-emits as
+//! [`TerminalEvent::Engine`] for its tab, with [`TerminalEvent::Output`]
+//! after new output and [`TerminalEvent::Exited`] once the shell has ended.
+//!
+//! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
+//! keeps no shaped rows and no copy of the grid, and draws from scratch
+//! when it is shown again.
 
 pub mod element;
 pub mod font;
@@ -44,8 +56,9 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    div, point, px, size, App, AsyncApp, Bounds, FocusHandle, Global, Hsla, KeyDownEvent, Pixels,
-    Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity, Window,
+    div, point, px, size, App, AsyncApp, Bounds, EventEmitter, FocusHandle, Global, Hsla,
+    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity,
+    Window,
 };
 use kimbo_config::config::FontConfig;
 use kimbo_config::JsonResolvedTheme;
@@ -54,7 +67,7 @@ use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
-use crate::pane::{Pane, PaneOptions};
+use crate::pane::{Pane, PaneOptions, PaneState};
 
 pub use element::TerminalElement;
 pub use font::{CellMetrics, FALLBACK_FAMILY};
@@ -171,6 +184,19 @@ pub struct Frame {
     pub(crate) cursor: Option<CursorPaint>,
 }
 
+/// What a view tells its tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalEvent {
+    /// The pane had new output (at most once per wake of the pane, so at
+    /// most every `FRAME_INTERVAL` during a flood).
+    Output,
+    /// An engine event for the tab: `Title`, `Cwd`, `Bell`, `Clipboard` or
+    /// `Notification`. The view keeps colour changes and render holds.
+    Engine(EngineEvent),
+    /// The shell exited and all its output was fed (raised once).
+    Exited(Option<i32>),
+}
+
 /// A pane's grid as a gpui view.
 pub struct TerminalView {
     pane: Pane,
@@ -221,8 +247,15 @@ pub struct TerminalView {
     /// Option as Meta for this pane's keys.
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
+    /// Drawn in a window (the tab in front). A hidden view keeps no
+    /// shaped rows and no copy of the grid.
+    visible: bool,
+    /// [`TerminalEvent::Exited`] was raised.
+    exit_reported: bool,
     _redraw: Task<()>,
 }
+
+impl EventEmitter<TerminalEvent> for TerminalView {}
 
 impl TerminalView {
     /// A view of `pane`, coloured by `theme` and drawn in `font`. The pane's
@@ -246,15 +279,16 @@ impl TerminalView {
         let metrics = CellMetrics::measure(window.text_system(), font, window.scale_factor());
 
         // The reader thread calls the waker at most every 8 ms; it only
-        // pokes this channel (a full channel already means "redraw"), and
-        // the task below notifies the view on the UI thread.
+        // pokes this channel (a full channel already means "woken"), and
+        // the task below hands the wake to the view on the UI thread, which
+        // takes the pane's events and redraws if it is visible.
         let (tx, rx) = async_channel::bounded::<()>(1);
         pane.set_waker(Box::new(move || {
             let _ = tx.try_send(());
         }));
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
                     break;
                 }
             }
@@ -290,6 +324,8 @@ impl TerminalView {
             focus_handle: cx.focus_handle(),
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
+            visible: true,
+            exit_reported: false,
             _redraw: redraw,
         }
     }
@@ -488,24 +524,80 @@ impl TerminalView {
         self.cache.clear();
     }
 
-    /// Copies what changed out of the engine. The engine lock is held only
-    /// here, never while shaping or painting.
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    /// The view is drawn (its tab is in front).
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Shows or hides the view (its tab comes to the front or goes behind
+    /// another). Hiding tells the engine, drops every shaped row and the
+    /// copy of the grid; the shell keeps running and its output is still
+    /// fed. Showing tells the engine and draws the next frame from
+    /// scratch, fitted at once to the content area (the window may have
+    /// been resized meanwhile).
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible == self.visible {
+            return;
+        }
+        self.visible = visible;
+        self.pane.engine().set_visible(visible);
+        if visible {
+            self.fitted_once = false;
+            cx.notify();
+        } else {
+            self.cache.clear();
+            self.rows = Vec::new();
+            self.drawn_offset = 0;
+            self.resize_task = None;
+            self.resize_pending = false;
+            self.hold_timer = None;
+        }
+    }
+
+    /// The pane woke the view: new output, or its shell ended.
+    fn pane_woke(&mut self, cx: &mut Context<Self>) {
+        self.drain_events(cx);
+        cx.emit(TerminalEvent::Output);
+        if !self.exit_reported {
+            if let PaneState::Exited(code) = self.pane.state() {
+                self.exit_reported = true;
+                cx.emit(TerminalEvent::Exited(code));
+            }
+        }
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    /// Takes the pane's events: the view's own are handled here, the tab's
+    /// are emitted. The only place that drains the pane's events.
+    fn drain_events(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        self.events.clear();
-        self.pane.take_events(&mut self.events);
-        for event in &self.events {
+        let mut events = std::mem::take(&mut self.events);
+        self.pane.take_events(&mut events);
+        for event in events.drain(..) {
             match event {
                 EngineEvent::ColorsChanged => self.colors_dirty = true,
                 EngineEvent::RenderHold(true) => {
                     self.hold_started.get_or_insert(now);
                 }
                 EngineEvent::RenderHold(false) => self.hold_started = None,
-                // Titles, bells, clipboard and the rest are the tab's
-                // business (later tasks); this view only draws.
-                _ => {}
+                event @ (EngineEvent::Title(_)
+                | EngineEvent::Cwd(_)
+                | EngineEvent::Bell
+                | EngineEvent::Clipboard { .. }
+                | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
             }
         }
+        // Kept for its capacity.
+        self.events = events;
+    }
+
+    /// Copies what changed out of the engine. The engine lock is held only
+    /// here, never while shaping or painting.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.drain_events(cx);
 
         let mut engine = self.pane.engine();
         // The engine's state, not the events, is the truth: a hold can end
@@ -910,8 +1002,9 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
     )
 }
 
-/// Opens a pane for a new window from the [`TerminalLaunch`] global (or the
-/// defaults), with its cell size measured for `window`.
+/// Opens a pane for a new tab from the [`TerminalLaunch`] global (or the
+/// defaults), with its cell size measured for `window`. Returns the pane,
+/// its font and the shell the launch names (`None`: `$SHELL`).
 ///
 /// The engine gets `theme`'s colours before the pane starts reading the
 /// PTY, so a program that asks for them at once (OSC 10, 11) is answered
@@ -920,7 +1013,7 @@ pub(crate) fn spawn_pane(
     window: &Window,
     theme: &JsonResolvedTheme,
     cx: &App,
-) -> anyhow::Result<(Pane, FontConfig)> {
+) -> anyhow::Result<(Pane, FontConfig, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
         .cloned()
@@ -928,8 +1021,9 @@ pub(crate) fn spawn_pane(
     let metrics = CellMetrics::measure(window.text_system(), &launch.font, window.scale_factor());
     let mut options = launch.pane;
     options.cell_px = metrics.cell_px();
+    let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
     engine.set_theme_colors(&EngineColors::from_theme(theme));
     let pane = Pane::spawn(engine, options)?;
-    Ok((pane, launch.font))
+    Ok((pane, launch.font, shell))
 }
