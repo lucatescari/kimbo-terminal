@@ -10,8 +10,9 @@ use crate::osc::{ProgressReport, ProgressState, Redraw};
 use crate::storage::cell::{SemanticContent, Style};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::page_list::PageList;
+use crate::storage::prompt_iter::Direction;
 use crate::storage::reflow::{Blank, Pin};
-use crate::storage::row::PromptKind;
+use crate::storage::row::RowId;
 
 use super::charsets::{ActiveSlot, Charset, CharsetState, Slot};
 use super::cursor::{Cursor, CursorStyle, ProtectedMode, SavedCursor, TABSTOP_INTERVAL};
@@ -45,9 +46,11 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    pub(crate) fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+    /// A blank screen whose rows get ids from `first_id` on (see
+    /// [`PageList::with_first_id`]).
+    pub(crate) fn new(cols: u16, rows: u16, scrollback_lines: usize, first_id: RowId) -> Self {
         Screen {
-            pages: PageList::new(cols, rows, scrollback_lines),
+            pages: PageList::with_first_id(cols, rows, scrollback_lines, first_id),
             cursor: Cursor::new(),
             saved_cursor: None,
             protected_mode: ProtectedMode::Off,
@@ -185,33 +188,11 @@ impl Screen {
         }
     }
 
-    /// Ghostty's `promptIterator(.left_up)`, first result: from row `y`
-    /// up, the first prompt start; or, for a prompt continuation, the
-    /// first row of its run of continuations when a row without a mark is
-    /// above it (the continuation row itself when the run reaches the top
-    /// of the history).
+    /// Ghostty's `promptIterator(.left_up)`, first result: the row the
+    /// prompt at or above row `y` starts on (see
+    /// [`crate::storage::prompt_iter`]).
     fn prompt_start_above(&self, y: usize) -> Option<usize> {
-        let mark = |y: usize| self.pages.row(y).meta().prompt;
-        let mut y = y;
-        loop {
-            match mark(y) {
-                PromptKind::Prompt => return Some(y),
-                PromptKind::PromptContinuation => {
-                    let mut end = y;
-                    while end > 0 {
-                        match mark(end - 1) {
-                            PromptKind::None => return Some(end),
-                            PromptKind::PromptContinuation => end -= 1,
-                            PromptKind::Prompt => return Some(end - 1),
-                        }
-                    }
-                    // No rows above (history trimmed): Ghostty returns the
-                    // row it started the run from, not the top one.
-                    return Some(y);
-                }
-                PromptKind::None => y = y.checked_sub(1)?,
-            }
-        }
+        self.pages.prompts(Direction::Up, y, None).next()
     }
 }
 
@@ -323,7 +304,8 @@ impl Core {
         self.screen.cursor.hyperlink = None;
         if self.other.is_none() {
             // Only the alternate can be missing, and only on the way in.
-            self.other = Some(Screen::new(self.cols(), self.rows(), 0));
+            let first = self.alt_next_id;
+            self.other = Some(Screen::new(self.cols(), self.rows(), 0, first));
         }
         let old_cursor = self.screen.cursor.clone();
         let charset = self.screen.charset;
@@ -435,7 +417,11 @@ impl Core {
         if self.alt_active {
             self.switch_screen(false);
         }
-        self.other = None;
+        // A new alternate screen goes on counting where this one stopped,
+        // so its ids never name a row of the old one.
+        if let Some(alt) = self.other.take() {
+            self.alt_next_id = alt.pages.next_id();
+        }
         self.screen.reset();
         let was_synchronized = self.modes.get(Mode::SynchronizedOutput);
         self.modes.reset();

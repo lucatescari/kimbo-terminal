@@ -8,7 +8,7 @@
 //! Ghostty's tests call `startHyperlink`, `semanticPrompt` and friends;
 //! these send the OSC each call stands for (`ESC ] 8 ; ; uri BEL`,
 //! `ESC ] 133 ; A BEL`, ...). Ghostty checks a cell's hyperlink by its
-//! per-page id; kimbo-vt reads the link itself (`Terminal::hyperlink_at`),
+//! per-page id; kimbo-vt reads the link itself (`Terminal::active_hyperlink`),
 //! whose identity is the URI plus the explicit or implicit id.
 
 mod common;
@@ -34,7 +34,7 @@ const END_LINK: &[u8] = b"\x1b]8;;\x07";
 
 /// The URI on active cell (x, y).
 fn uri_at(t: &Terminal, x: u16, y: u16) -> Option<String> {
-    t.hyperlink_at(x, y).map(|h| h.uri.clone())
+    t.active_hyperlink(x, y).map(|h| h.uri.clone())
 }
 
 fn prompt_row(t: &Terminal, y: usize) -> PromptKind {
@@ -424,9 +424,9 @@ fn print_with_hyperlink() {
     let mut t = term(80, 80);
     t.feed(&link("http://example.com"));
     t.feed(b"123456");
-    let first = t.hyperlink_at(0, 0).cloned().expect("linked");
+    let first = t.active_hyperlink(0, 0).cloned().expect("linked");
     for x in 0..6 {
-        assert_eq!(t.hyperlink_at(x, 0), Some(&first));
+        assert_eq!(t.active_hyperlink(x, 0), Some(&first));
     }
     assert_eq!(first.uri, "http://example.com");
     assert_eq!(first.id, HyperlinkId::Implicit(0));
@@ -622,7 +622,7 @@ fn full_reset_hyperlink() {
     t.feed(&link("http://example.com"));
     t.feed(b"b");
     assert_eq!(
-        t.hyperlink_at(1, 0).map(|h| h.id.clone()),
+        t.active_hyperlink(1, 0).map(|h| h.id.clone()),
         Some(HyperlinkId::Implicit(0))
     );
 }
@@ -640,16 +640,16 @@ fn hyperlink_start_end_and_reuse() {
     t.feed(b"b");
     t.feed(END_LINK);
     t.feed(b"c");
-    let a = t.hyperlink_at(0, 0).cloned().unwrap();
-    let b = t.hyperlink_at(1, 0).cloned().unwrap();
+    let a = t.active_hyperlink(0, 0).cloned().unwrap();
+    let b = t.active_hyperlink(1, 0).cloned().unwrap();
     assert_eq!(a.id, HyperlinkId::Implicit(0));
     assert_eq!(b.id, HyperlinkId::Implicit(1));
     assert_eq!(uri_at(&t, 2, 0), None);
     // An explicit id is the link's identity: the same id is the same link.
     t.feed(b"\x1b]8;id=x;http://e\x07de\x1b]8;id=x;http://e\x07f");
-    assert_eq!(t.hyperlink_at(3, 0), t.hyperlink_at(5, 0));
+    assert_eq!(t.active_hyperlink(3, 0), t.active_hyperlink(5, 0));
     assert_eq!(
-        t.hyperlink_at(3, 0).map(|h| h.id.clone()),
+        t.active_hyperlink(3, 0).map(|h| h.id.clone()),
         Some(HyperlinkId::Explicit("x".into()))
     );
     t.assert_consistent();
@@ -669,8 +669,14 @@ fn implicit_hyperlink_id_wraps() {
     a.feed(b"x");
     b.feed(&link("http://e"));
     b.feed(b"x");
-    assert_eq!(a.hyperlink_at(1, 0).unwrap().id, HyperlinkId::Implicit(1));
-    assert_eq!(b.hyperlink_at(0, 0).unwrap().id, HyperlinkId::Implicit(0));
+    assert_eq!(
+        a.active_hyperlink(1, 0).unwrap().id,
+        HyperlinkId::Implicit(1)
+    );
+    assert_eq!(
+        b.active_hyperlink(0, 0).unwrap().id,
+        HyperlinkId::Implicit(0)
+    );
 }
 
 // Ghostty: Screen.zig "Screen: hyperlink cursor state on resize".
@@ -684,7 +690,10 @@ fn hyperlink_cursor_state_on_resize() {
     // Still linked after the resize, with a new implicit id as Ghostty's
     // startHyperlink gives it.
     assert_eq!(uri_at(&t, 1, 0).as_deref(), Some("http://example.com"));
-    assert_eq!(t.hyperlink_at(1, 0).unwrap().id, HyperlinkId::Implicit(1));
+    assert_eq!(
+        t.active_hyperlink(1, 0).unwrap().id,
+        HyperlinkId::Implicit(1)
+    );
     t.feed(END_LINK);
     t.feed(b"c");
     assert_eq!(uri_at(&t, 2, 0), None);
@@ -856,7 +865,7 @@ fn hyperlink_accepts_its_current_values() {
     let mut t = term(5, 5);
     t.feed(b"\x1b]8;id=current;http://example.com\x07");
     t.feed(b"\x1b]8;id=current;http://example.com\x07a");
-    let link = t.hyperlink_at(0, 0).unwrap();
+    let link = t.active_hyperlink(0, 0).unwrap();
     assert_eq!(link.uri, "http://example.com");
     assert_eq!(link.id, HyperlinkId::Explicit("current".into()));
 }

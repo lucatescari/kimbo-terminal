@@ -8,11 +8,19 @@
 //! `moveCells`, and page lists with `eraseRow`, `eraseRowBounded` and
 //! `eraseActive`. They are ported at the level of what a reader of the grid
 //! sees: the cells, their styles, graphemes and hyperlinks, the row marks,
-//! the dirty flags and the intern tables. Tracked pins, the viewport,
-//! capacity growth and `verifyIntegrity` have no counterpart here yet. A
-//! test that drops such an assertion says so in a `// Dropped:` comment and
-//! is marked `(partial: ...)` in `PORTED.md`; every assertion that can be
-//! expressed today is kept exactly.
+//! the dirty flags and the intern tables. The viewport, capacity growth
+//! and `verifyIntegrity` have no counterpart here yet. A test that drops
+//! such an assertion says so in a `// Dropped:` comment and is marked
+//! `(partial: ...)` in `PORTED.md`; every assertion that can be expressed
+//! today is kept exactly.
+//!
+//! Ghostty's tracked pins are expressed with [`RowId`]s, the identity the
+//! app holds on to: a pin on a row that moves is the row's id, found where
+//! the row went (and the pin's column, where it had one, still holds the
+//! same cell); a pin on a row that was erased is an id that no longer
+//! resolves (`find_row` gives `None`). Ghostty parks such a pin on a
+//! nearby cell or marks it garbage; a `RowId` of erased content resolves to
+//! nothing instead, so it can never name the wrong row.
 //!
 //! A page here holds [`ROWS_PER_PAGE`] rows, where Ghostty's holds as many
 //! as fit in 512 KiB. Tests that need the active area to straddle two pages
@@ -461,6 +469,17 @@ fn clear_dirty(list: &mut PageList) {
     }
 }
 
+/// The id of active row `y` (where Ghostty tracks a pin).
+fn active_id(list: &PageList, y: u16) -> RowId {
+    list.row(list.scrollback_rows() + usize::from(y)).id()
+}
+
+/// The active row `id` is on now, if it is still there.
+fn active_y(list: &PageList, id: RowId) -> Option<u16> {
+    let y = list.find_row(id)?;
+    y.checked_sub(list.scrollback_rows()).map(|y| y as u16)
+}
+
 fn mark_rows(list: &mut PageList) {
     for y in 0..list.rows() {
         put(
@@ -508,6 +527,60 @@ fn page_list_erase() {
     assert_eq!(column(&list).chars().nth(7), Some('M'));
 }
 
+// Ghostty: PageList.zig "PageList erase row with tracked pin resets to top-left".
+#[test]
+fn page_list_erase_row_with_tracked_pin_resets_to_top_left() {
+    let mut list = PageList::new(80, 24, 100_000);
+    for _ in 0..ROWS_PER_PAGE * 5 {
+        list.scroll_up(1);
+    }
+    assert!(list.total_rows() > usize::from(list.rows()));
+    // A pin on the first row of history.
+    let pin = list.row(0).id();
+    list.erase_history();
+    assert_eq!(list.total_rows(), usize::from(list.rows()));
+    assert_eq!(list.find_row(pin), None, "its row was erased: garbage");
+}
+
+// Ghostty: PageList.zig "PageList eraseHistory marks pins in erased rows as garbage".
+#[test]
+fn page_list_erase_history_marks_pins_in_erased_rows_as_garbage() {
+    let mut list = PageList::new(80, 24, 100_000);
+    list.scroll_up(10);
+    assert_eq!(list.total_rows(), 34);
+    let history = list.row(5).id();
+    let active = active_id(&list, 2);
+    list.erase_history();
+    assert_eq!(list.total_rows(), 24);
+    assert_eq!(list.find_row(history), None, "garbage");
+    // The active row moved up with the screen: row 2 of the whole list.
+    assert_eq!(list.find_row(active), Some(2));
+}
+
+// Ghostty: PageList.zig "PageList erase row with tracked pin shifts".
+#[test]
+fn page_list_erase_row_with_tracked_pin_shifts() {
+    let mut list = PageList::new(80, 24, 10_000);
+    // The pin is at (2, 4): mark that cell so it can be found again.
+    list.active_row_mut(4)
+        .set_char(2, 'p', Wide::Narrow, &Style::default());
+    let pin = active_id(&list, 4);
+    list.erase_active(3);
+    assert_eq!(list.total_rows(), 24);
+    assert_eq!(active_y(&list, pin), Some(0));
+    assert_eq!(list.row(0).cell(2).content(), CellContent::Char('p'));
+}
+
+// Ghostty: PageList.zig "PageList erase row with tracked pin is erased".
+#[test]
+fn page_list_erase_row_with_tracked_pin_is_erased() {
+    let mut list = PageList::new(80, 24, 10_000);
+    let pin = active_id(&list, 2);
+    list.erase_active(3);
+    assert_eq!(list.total_rows(), 24);
+    assert_eq!(list.find_row(pin), None, "its row was erased");
+}
+
 // Ghostty: PageList.zig "PageList erase active regrows automatically".
 #[test]
 fn page_list_erase_active_regrows_automatically() {
@@ -536,10 +609,11 @@ fn page_list_erase_a_one_row_active() {
 // Ghostty: PageList.zig "PageList eraseRowBounded less than full row".
 #[test]
 fn page_list_erase_row_bounded_less_than_full_row() {
-    // Dropped: tracked pins at active y 5, 8 and 9 (their rows must keep their place), see Task 14
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
+    // Pins on active rows 5 (the erased row), 8 and 9.
+    let [p_top, p_bot, p_out] = [5, 8, 9].map(|y| active_id(&list, y));
     list.erase_row_bounded(5, 3);
     assert_eq!(list.page_count(), 1);
     assert_eq!(list.total_rows(), 10);
@@ -552,15 +626,38 @@ fn page_list_erase_row_bounded_less_than_full_row() {
     for y in [0, 4, 9] {
         assert!(!dirty(&list, y), "row {y} was not touched");
     }
+    assert_eq!(active_y(&list, p_top), None, "its row was erased");
+    assert_eq!(active_y(&list, p_bot), Some(7));
+    assert_eq!(active_y(&list, p_out), Some(9));
+}
+
+// Ghostty: PageList.zig "PageList eraseRowBounded with pin at top".
+#[test]
+fn page_list_erase_row_bounded_with_pin_at_top() {
+    let mut list = PageList::new(80, 10, 10_000);
+    mark_rows(&mut list);
+    clear_dirty(&mut list);
+    // Ghostty's pin is at (5, 0) on the row that is erased; the row below
+    // it moves up to the top.
+    let p_top = active_id(&list, 0);
+    let below = active_id(&list, 1);
+    list.erase_row_bounded(0, 3);
+    assert_eq!(list.total_rows(), 10);
+    for y in 0..3 {
+        assert!(dirty(&list, y), "row {y}");
+    }
+    assert_eq!(active_y(&list, p_top), None, "its row was erased");
+    assert_eq!(active_y(&list, below), Some(0));
+    assert_eq!(column(&list), "123.456789");
 }
 
 // Ghostty: PageList.zig "PageList eraseRowBounded full rows single page".
 #[test]
 fn page_list_erase_row_bounded_full_rows_single_page() {
-    // Dropped: tracked pins at active y 7 and 9, see Task 14
     let mut list = PageList::new(80, 10, 10_000);
     mark_rows(&mut list);
     clear_dirty(&mut list);
+    let [p_in, p_out] = [7, 9].map(|y| active_id(&list, y));
     // A limit past the bottom is cut there.
     list.erase_row_bounded(5, 10);
     assert_eq!(list.page_count(), 1);
@@ -570,17 +667,27 @@ fn page_list_erase_row_bounded_full_rows_single_page() {
         assert!(dirty(&list, y), "row {y}");
     }
     assert!(!dirty(&list, 4));
+    assert_eq!(active_y(&list, p_in), Some(6));
+    assert_eq!(active_y(&list, p_out), Some(8));
 }
 
 // Ghostty: PageList.zig "PageList eraseRowBounded full rows two pages".
 #[test]
 fn page_list_erase_row_bounded_full_rows_two_pages() {
-    // Dropped: tracked pins at active y 3, 4, 8 and 9, see Task 14
     let mut list = straddling(80, 10, 5);
     assert_eq!(list.page_count(), 2);
     assert_eq!(list.row(list.total_rows() - 1).page.row_count(), 5);
     mark_rows(&mut list);
     clear_dirty(&mut list);
+    // Pins on the last two rows of the first page (active 3 and 4) and on
+    // rows 3 and 4 of the second page (active 8 and 9).
+    let [p_first, p_first_out, p_in, p_out] = [4, 3, 8, 9].map(|y| active_id(&list, y));
+    let first_page = |list: &PageList, id| {
+        let y = list.find_row(id).unwrap();
+        std::ptr::eq(list.row(y).page, list.row(0).page)
+    };
+    assert!(first_page(&list, p_first) && first_page(&list, p_first_out));
+    assert!(!first_page(&list, p_in) && !first_page(&list, p_out));
     // Rows 0 to 4 are on the first page and 5 to 9 on the second: the
     // erase moves rows across the boundary.
     list.erase_row_bounded(4, 4);
@@ -592,6 +699,13 @@ fn page_list_erase_row_bounded_full_rows_two_pages() {
     for y in [3, 9] {
         assert!(!dirty(&list, y), "row {y} was not touched");
     }
+    // The erased row's pin has no row any more; the row above it stays,
+    // the rows within the limit move up one (across the page boundary)
+    // and the row past it stays.
+    assert_eq!(active_y(&list, p_first), None, "its row was erased");
+    assert_eq!(active_y(&list, p_first_out), Some(3));
+    assert_eq!(active_y(&list, p_in), Some(7));
+    assert_eq!(active_y(&list, p_out), Some(9));
 }
 
 /// The straddling list the hyperlink tests share: row y holds `'0' + y`,
@@ -623,17 +737,30 @@ fn assert_dense_row_at(list: &PageList, y: u16) {
 // Ghostty: PageList.zig "PageList eraseRow hyperlink-dense row crosses page boundary".
 #[test]
 fn page_list_erase_row_hyperlink_dense_row_crosses_page_boundary() {
-    // Dropped: tracked pin at active (3,1), see Task 14 (its row keeps its
-    // identity below). Capacity: not applicable, the tables grow; the intent
-    // is checked by the intern counts before and after the move.
+    // Dropped: capacity growth of the first page, not applicable because
+    // the tables grow; the intent is checked by the intern counts before
+    // and after the move.
     let mut list = dense_links();
     // Before the move the first page holds no links at all and the row to
     // move needs ten: the destination has to grow its table.
     assert_eq!(list.row(0).interned().hyperlinks, 0);
     assert_eq!(list.row(list.total_rows() - 1).interned().hyperlinks, 10);
-    let pinned_row = list.row(list.scrollback_rows() + 1).id();
+    // Ghostty's pin is at (3, 1), in the part of the first page that
+    // shifts.
+    let pinned_row = active_id(&list, 1);
+    let pinned_cell = list.row(list.scrollback_rows() + 1).cell(3);
     list.erase_row(0);
-    assert_eq!(list.row(list.scrollback_rows()).id(), pinned_row);
+    assert_eq!(active_y(&list, pinned_row), Some(0));
+    let y = list.find_row(pinned_row).unwrap();
+    assert!(
+        std::ptr::eq(list.row(y).page, list.row(0).page),
+        "first page"
+    );
+    assert_eq!(
+        list.row(y).cell(3),
+        pinned_cell,
+        "the pinned cell came along"
+    );
     // Every row moved up one; the dense row crossed the page boundary to
     // row 4 and the last row is blank.
     assert_eq!(column(&list), "1234A6789.");
@@ -782,9 +909,9 @@ fn page_list_erase_active_regrown_rows_have_default_metadata() {
     }
 }
 
-// Ghostty: PageList.zig "PageList reset". Dropped: the viewport and the pin
-// of the top left of the active area (no viewport or pins here); the active
-// area starting at the first row is that there is no scrollback.
+// Ghostty: PageList.zig "PageList reset". Dropped: the viewport, which is
+// the app's (plan 2). The top left of the active area being the first row
+// is that there is no scrollback.
 #[test]
 fn page_list_reset() {
     let mut list = PageList::new(80, 24, 100);
@@ -792,9 +919,23 @@ fn page_list_reset() {
     assert_eq!(list.total_rows(), 24);
     assert_eq!(list.scrollback_rows(), 0);
     assert_eq!(list.rows(), 24);
+    assert_eq!(active_y(&list, list.row(0).id()), Some(0));
 }
 
-// Ghostty: PageList.zig "PageList reset across two pages". Dropped: as above.
+// Ghostty: PageList.zig "PageList reset moves tracked pins and marks them as garbage".
+// Dropped: the viewport pin, which is the app's (plan 2).
+#[test]
+fn page_list_reset_moves_tracked_pins_and_marks_them_as_garbage() {
+    let mut list = PageList::new(80, 24, 100);
+    let pin = active_id(&list, 12);
+    list.reset();
+    assert_eq!(list.find_row(pin), None, "garbage: names no row");
+    let ids: Vec<RowId> = (0..list.total_rows()).map(|y| list.row(y).id()).collect();
+    assert!(!ids.contains(&pin), "and no new row has its id");
+}
+
+// Ghostty: PageList.zig "PageList reset across two pages". Dropped: the
+// viewport, as above.
 #[test]
 fn page_list_reset_across_two_pages() {
     // More rows than one page holds.
@@ -807,7 +948,8 @@ fn page_list_reset_across_two_pages() {
     assert!(list.page_count() > 1);
 }
 
-// Ghostty: PageList.zig "PageList clears history". Dropped: as above.
+// Ghostty: PageList.zig "PageList clears history". Dropped: the viewport,
+// as above.
 #[test]
 fn page_list_clears_history() {
     let mut list = PageList::new(80, 24, 1000);
@@ -817,6 +959,7 @@ fn page_list_clears_history() {
     list.reset();
     assert_eq!(list.total_rows(), 24);
     assert_eq!(list.scrollback_rows(), 0);
+    assert_eq!(active_y(&list, list.row(0).id()), Some(0));
     // Every cell is blank again.
     for y in 0..24 {
         assert!(list.row(y).cells().iter().all(|c| *c == Cell::default()));

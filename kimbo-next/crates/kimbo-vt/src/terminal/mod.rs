@@ -82,7 +82,11 @@ use crate::osc::{Click, ClickEvents, Redraw};
 use crate::parser::Parser;
 use crate::storage::cell::{CellContent, SemanticContent, Wide};
 use crate::storage::page::Hyperlink;
-use crate::storage::row::RowRef;
+use crate::storage::row::{RowId, RowRef};
+
+/// Row ids of the alternate screen start here, the primary's at 0, so an
+/// id names a row of one screen (see [`crate::links`]).
+pub(crate) const ALT_FIRST_ID: RowId = RowId(1 << 63);
 
 /// How a click at the shell prompt may move the cursor (Ghostty's
 /// `SemanticClick`), from the last OSC 133 `A` or `N` that said: the
@@ -177,7 +181,7 @@ pub enum Damage {
 /// Instances share nothing; each owns its parser, screen and buffers.
 pub struct Terminal {
     parser: Parser,
-    core: Core,
+    pub(crate) core: Core,
 }
 
 impl Terminal {
@@ -364,9 +368,10 @@ impl Terminal {
         self.core.screen.prompt_click
     }
 
-    /// The OSC 8 link on active cell `(x, y)`, if any. Out-of-range
-    /// coordinates have none.
-    pub fn hyperlink_at(&self, x: u16, y: u16) -> Option<&Hyperlink> {
+    /// The OSC 8 link on active cell `(x, y)` as stored, implicit id
+    /// included, if any. Out-of-range coordinates have none. The app reads
+    /// links with [`Terminal::hyperlink_at`], by row id.
+    pub fn active_hyperlink(&self, x: u16, y: u16) -> Option<&Hyperlink> {
         if x >= self.core.cols() || y >= self.core.rows() {
             return None;
         }
@@ -401,7 +406,8 @@ impl Terminal {
     }
 
     /// Bytes allocated for the grid and its scrollback (cells, row
-    /// metadata, intern tables, spare page) and the OSC being received.
+    /// metadata, intern tables, spare page, row index) and the OSC being
+    /// received.
     /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
@@ -424,6 +430,8 @@ pub(crate) struct Core {
     /// until a full reset.
     other: Option<Screen>,
     alt_active: bool,
+    /// The first row id of the next alternate screen made.
+    alt_next_id: RowId,
     pub(crate) modes: Modes,
     pub(crate) palette: Palette,
     tabstops: Tabstops,
@@ -474,8 +482,9 @@ impl Core {
             config.grapheme_width_method == GraphemeWidthMethod::Unicode,
         );
         Core {
-            screen: Screen::new(cols, rows, config.scrollback_lines),
+            screen: Screen::new(cols, rows, config.scrollback_lines, RowId(0)),
             other: None,
+            alt_next_id: ALT_FIRST_ID,
             alt_active: false,
             modes,
             palette: Palette::default(),
@@ -527,6 +536,18 @@ impl Core {
 
     fn rows(&self) -> u16 {
         self.screen.pages.rows()
+    }
+
+    /// The rows of the screen whose row ids start like `id`'s: the
+    /// primary's, or the alternate's if it exists. An id resolves on the
+    /// screen that made it, active or not.
+    pub(crate) fn pages_for(&self, id: RowId) -> Option<&crate::storage::page_list::PageList> {
+        let alt_id = id >= ALT_FIRST_ID;
+        if alt_id == self.alt_active {
+            Some(&self.screen.pages)
+        } else {
+            self.other.as_ref().map(|screen| &screen.pages)
+        }
     }
 
     /// Row `y` of the screen.

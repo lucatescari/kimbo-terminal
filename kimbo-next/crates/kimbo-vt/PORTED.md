@@ -487,7 +487,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: fullReset changes kitty dirty
 - [x] terminal/Terminal.zig: Terminal: fullReset clears alt screen kitty keyboard state
 - [later: stage 2] terminal/Terminal.zig: Terminal: fullReset default modes
-- [skip: tracked pins are not modelled until Task 14] terminal/Terminal.zig: Terminal: fullReset tracked pins
+- [x] terminal/Terminal.zig: Terminal: fullReset tracked pins
 - [ ] terminal/Terminal.zig: Terminal: default xt checksum survives resets
 - [x] terminal/Terminal.zig: Terminal: softReset modes
 - [x] terminal/Terminal.zig: Terminal: softReset margins
@@ -907,12 +907,12 @@ names the assertions that were dropped and where they come back.
 - [skip: layout-specific] terminal/PageList.zig: PageList PageIterator count crosses page boundaries
 - [skip: layout-specific] terminal/PageList.zig: PageList cellIterator
 - [skip: layout-specific] terminal/PageList.zig: PageList cellIterator reverse
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator left_up
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down continuation at start
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down with prompt before continuation
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator right_down limit inclusive
-- [later: Task 14] terminal/PageList.zig: PageList promptIterator left_up limit inclusive
+- [x] terminal/PageList.zig: PageList promptIterator left_up
+- [x] terminal/PageList.zig: PageList promptIterator right_down
+- [x] terminal/PageList.zig: PageList promptIterator right_down continuation at start
+- [x] terminal/PageList.zig: PageList promptIterator right_down with prompt before continuation
+- [x] terminal/PageList.zig: PageList promptIterator right_down limit inclusive
+- [x] terminal/PageList.zig: PageList promptIterator left_up limit inclusive
 - [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt
 - [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt with output
 - [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent prompt multiline
@@ -932,20 +932,20 @@ names the assertions that were dropped and where they come back.
 - [later: stage 2] terminal/PageList.zig: PageList highlightSemanticContent output skips empty cells
 - [x] terminal/PageList.zig: PageList erase
 - [skip: layout-specific] terminal/PageList.zig: PageList erase reaccounts page size
-- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseHistory marks pins in erased rows as garbage
-- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin shifts
-- [skip: layout-specific] terminal/PageList.zig: PageList erase row with tracked pin is erased
+- [x] terminal/PageList.zig: PageList erase row with tracked pin resets to top-left
+- [x] terminal/PageList.zig: PageList eraseHistory marks pins in erased rows as garbage
+- [x] terminal/PageList.zig: PageList erase row with tracked pin shifts
+- [x] terminal/PageList.zig: PageList erase row with tracked pin is erased
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if moves within active
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport if inside erased page but not active
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList erase resets viewport to active if top is inside active
 - [x] terminal/PageList.zig: PageList erase active regrows automatically
 - [x] terminal/PageList.zig: PageList erase a one-row active
-- [x] (partial: tracked pins, rest in Task 14) terminal/PageList.zig: PageList eraseRowBounded less than full row
-- [skip: layout-specific] terminal/PageList.zig: PageList eraseRowBounded with pin at top
-- [x] (partial: tracked pins, rest in Task 14) terminal/PageList.zig: PageList eraseRowBounded full rows single page
-- [x] (partial: tracked pins, rest in Task 14) terminal/PageList.zig: PageList eraseRowBounded full rows two pages
-- [x] (partial: tracked pin and table capacity growth, rest in Task 14) terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
+- [x] terminal/PageList.zig: PageList eraseRowBounded less than full row
+- [x] terminal/PageList.zig: PageList eraseRowBounded with pin at top
+- [x] terminal/PageList.zig: PageList eraseRowBounded full rows single page
+- [x] terminal/PageList.zig: PageList eraseRowBounded full rows two pages
+- [x] (partial: table capacity growth not applicable as tables grow, rest in Task 17) terminal/PageList.zig: PageList eraseRow hyperlink-dense row crosses page boundary
 - [x] (partial: table capacity growth not applicable as tables grow, rest in Task 17) terminal/PageList.zig: PageList eraseRowBounded hyperlink-dense row crosses page boundary
 - [later: stage 2] terminal/PageList.zig: PageList clone
 - [later: stage 2] terminal/PageList.zig: PageList clone partial trimmed right
@@ -1036,11 +1036,11 @@ names the assertions that were dropped and where they come back.
 - [later: stage 3] terminal/PageList.zig: PageList resize reflow less cols copy kitty placeholder
 - [later: stage 3] terminal/PageList.zig: PageList resize reflow more cols clears kitty placeholder
 - [later: stage 3] terminal/PageList.zig: PageList resize reflow wrap moves kitty placeholder
-- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset
+- [x] (partial: viewport, rest in plan 2) terminal/PageList.zig: PageList reset
 - [skip: layout-specific] terminal/PageList.zig: PageList reset invalidates stale untracked refs even if node memory is reused
-- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList reset across two pages
-- [skip: layout-specific] terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
-- [x] (partial: viewport and tracked pins, rest in Task 14) terminal/PageList.zig: PageList clears history
+- [x] (partial: viewport, rest in plan 2) terminal/PageList.zig: PageList reset across two pages
+- [x] (partial: viewport pin, rest in plan 2) terminal/PageList.zig: PageList reset moves tracked pins and marks them as garbage
+- [x] (partial: viewport, rest in plan 2) terminal/PageList.zig: PageList clears history
 - [x] (partial: grapheme memory limits dropped, kimbo-vt's tables grow) terminal/PageList.zig: PageList resize reflow grapheme map capacity exceeded
 - [skip: viewport scrolling lives in the app, not kimbo-vt] terminal/PageList.zig: PageList resize grow cols with unwrap fixes viewport pin
 - [skip: layout-specific] terminal/PageList.zig: PageList grow reuses non-standard page without leak

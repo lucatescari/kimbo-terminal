@@ -385,6 +385,9 @@ impl PageList {
             next_id,
             spare: None,
             hold_eviction: true,
+            index: super::row_index::RowIndex::off(),
+            #[cfg(test)]
+            find_row_probes: Default::default(),
         }
     }
 
@@ -396,6 +399,7 @@ impl PageList {
         self.total = new.total;
         self.next_id = new.next_id;
         self.spare = None;
+        self.rebuild_index();
     }
 
     /// The page and in-page index of the bottom row.

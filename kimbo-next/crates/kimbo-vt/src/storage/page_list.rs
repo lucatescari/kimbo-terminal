@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 use super::cell::{CellContent, Color, Style, Wide};
 use super::page::{Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
+use super::row_index::RowIndex;
 
 pub struct PageList {
     pub(super) cols: u16,
@@ -34,12 +35,25 @@ pub struct PageList {
     /// Set while a resize rebuilds the list: the scrollback limit is
     /// applied once at the end instead of on every new row.
     pub(super) hold_eviction: bool,
+    /// Where each row is by its id (see [`super::row_index`]).
+    pub(super) index: RowIndex,
+    /// Rows `find_row` read, for the tests that keep a lookup from
+    /// scanning.
+    #[cfg(test)]
+    pub(super) find_row_probes: std::cell::Cell<usize>,
 }
 
 impl PageList {
     /// A blank screen of `cols` x `rows` (each at least 1) that keeps up to
     /// `scrollback_lines` rows of history.
     pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+        Self::with_first_id(cols, rows, scrollback_lines, RowId(0))
+    }
+
+    /// [`Self::new`], handing out row ids from `first` on. The two screens
+    /// of a terminal count from different starts, so an id names one row
+    /// of one screen.
+    pub fn with_first_id(cols: u16, rows: u16, scrollback_lines: usize, first: RowId) -> Self {
         let mut list = PageList {
             cols: cols.max(1),
             rows: rows.max(1),
@@ -47,9 +61,12 @@ impl PageList {
             pages: VecDeque::new(),
             front: 0,
             total: 0,
-            next_id: 0,
+            next_id: first.0,
             spare: None,
             hold_eviction: false,
+            index: RowIndex::default(),
+            #[cfg(test)]
+            find_row_probes: Default::default(),
         };
         for _ in 0..list.rows {
             list.push_row();
@@ -58,9 +75,20 @@ impl PageList {
     }
 
     /// Back to a blank screen of the same size: all content and scrollback
-    /// gone.
+    /// gone. Row ids keep counting, so no id of a row that was dropped
+    /// names a new row.
     pub fn reset(&mut self) {
-        *self = PageList::new(self.cols, self.rows, self.scrollback_lines);
+        *self = PageList::with_first_id(
+            self.cols,
+            self.rows,
+            self.scrollback_lines,
+            RowId(self.next_id),
+        );
+    }
+
+    /// The id the next new row gets.
+    pub fn next_id(&self) -> RowId {
+        RowId(self.next_id)
     }
 
     pub fn cols(&self) -> u16 {
@@ -158,9 +186,11 @@ impl PageList {
             return;
         }
         self.move_cells(src_y, 0, dst_y, 0, self.cols);
+        let dst = self.scrollback_rows() + usize::from(dst_y);
         let (sp, sr) = self.locate(self.scrollback_rows() + usize::from(src_y));
-        let (dp, dr) = self.locate(self.scrollback_rows() + usize::from(dst_y));
+        let (dp, dr) = self.locate(dst);
         let meta = *self.pages[sp].meta(sr);
+        self.index.replace(dst, self.pages[dp].meta(dr).id, meta.id);
         *self.pages[dp].meta_mut(dr) = RowMeta {
             dirty: true,
             ..meta
@@ -171,12 +201,13 @@ impl PageList {
     /// (the background an erase keeps), a fresh identity and default
     /// metadata, as a row that scrolled in.
     pub fn blank_row(&mut self, y: u16, style: &Style) {
-        let id = RowId(self.next_id);
-        self.next_id += 1;
+        let id = self.fresh_id();
         let cols = self.cols;
-        let (page, row) = self.locate(self.scrollback_rows() + usize::from(y));
+        let at = self.scrollback_rows() + usize::from(y);
+        let (page, row) = self.locate(at);
         let page = &mut self.pages[page];
         page.erase(row, 0..cols, style);
+        self.index.replace(at, page.meta(row).id, id);
         *page.meta_mut(row) = RowMeta::new(id);
     }
 
@@ -264,32 +295,30 @@ impl PageList {
     }
 
     /// Where the row with `id` is now (same numbering as [`Self::row`]), or
-    /// `None` once it has been evicted.
+    /// `None` once it has been evicted or overwritten. Reads at most two
+    /// rows, whatever edits came before (see [`super::row_index`]).
     pub fn find_row(&self, id: RowId) -> Option<usize> {
-        if self.total == 0 {
-            return None;
-        }
-        // Rows are created in id order and appended at the bottom, so ids
-        // normally run contiguously from the oldest row.
-        let oldest = self.row(0).id().0;
-        if let Some(y) = id.0.checked_sub(oldest) {
-            let y = y as usize;
-            if y < self.total && self.row(y).id() == id {
-                return Some(y);
-            }
-        }
-        // Edits that replace rows in the middle can break the run; fall back
-        // to a scan.
-        (0..self.total).find(|&y| self.row(y).id() == id)
+        self.index.find(id, |y| {
+            #[cfg(test)]
+            self.find_row_probes.set(self.find_row_probes.get() + 1);
+            self.row(y).id() == id
+        })
+    }
+
+    /// Indexes the rows from scratch, after a resize rebuilt the list.
+    pub(super) fn rebuild_index(&mut self) {
+        let ids: Vec<RowId> = (0..self.total).map(|y| self.row(y).id()).collect();
+        self.index.rebuild(&ids);
     }
 
     /// Bytes allocated by the list: page vector capacities, intern tables,
-    /// the spare page and the page deque itself.
+    /// the spare page, the page deque itself and the row index.
     pub fn memory_bytes(&self) -> usize {
         std::mem::size_of::<PageList>()
             + self.pages.capacity() * std::mem::size_of::<Page>()
             + self.pages.iter().map(Page::memory_bytes).sum::<usize>()
             + self.spare.as_ref().map_or(0, Page::memory_bytes)
+            + self.index.memory_bytes()
     }
 
     /// Live hyperlink entries summed over the pages (a link used on two
@@ -327,14 +356,17 @@ impl PageList {
         let pushed = self.pages.back_mut().expect("a page").push_row(id);
         debug_assert!(pushed);
         self.total += 1;
+        self.index.push(id);
     }
 
     /// Removes the bottom row. The caller keeps `total_rows() >= 1`.
     pub(super) fn pop_row(&mut self) {
         debug_assert!(self.total > 0);
         let last = self.pages.back_mut().expect("a page");
+        let id = last.meta(last.row_count() - 1).id;
         last.pop_row();
         self.total -= 1;
+        self.index.pop(id);
         if last.row_count() == 0 && self.pages.len() > 1 {
             let mut page = self.pages.pop_back().expect("last page");
             page.reset();
@@ -368,6 +400,7 @@ impl PageList {
     }
 
     fn evict_oldest(&mut self) {
+        self.index.evict(self.pages[0].meta(self.front).id);
         self.front += 1;
         self.total -= 1;
         // The active area is never evicted, so an emptied first page is
