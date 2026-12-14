@@ -299,11 +299,16 @@ pub struct MouseInput {
 /// A terminal emulator as the app uses it. Implementations share nothing
 /// between instances.
 ///
-/// The app's duties: drain [`Self::take_pty_output`] into the PTY and
+/// The app's duties: drain [`Self::take_pty_output`] into the PTY after
+/// every call, not only after [`Self::feed`], since other calls make
+/// replies too ([`Self::resize`] sends the mode 2048 size report,
+/// [`Self::set_theme_colors`] the mode 2031 colour scheme report, and an
+/// engine may finish a timed out synchronized update inside a read); drain
 /// [`Self::drain_events`] after every [`Self::feed`] (engines buffer both
 /// without a cap, because dropping a reply would break the program that
-/// asked), and call [`Self::set_theme_colors`] and [`Self::resize`] with the
-/// real cell size before the first PTY read.
+/// asked); and call [`Self::set_theme_colors`] and [`Self::resize`] with
+/// the real cell size before the first PTY read. `Pane` does the draining
+/// for every lock of its engine.
 pub trait TerminalEngine: Send {
     /// Process program output. Input may be split anywhere.
     fn feed(&mut self, bytes: &[u8]);

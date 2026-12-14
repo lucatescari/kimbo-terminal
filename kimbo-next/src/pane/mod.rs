@@ -4,10 +4,20 @@
 //! [`pump`]). Flow control is the PTY itself: the reader holds no queue of
 //! its own, so when the engine falls behind the kernel's PTY buffer fills
 //! and the program blocks in `write`, instead of output piling up in memory.
-//! The engine lock is held for at most [`MAX_FEED_PER_LOCK`] bytes at a
-//! time, so the UI thread always gets the engine within a frame or two
-//! during a flood. The UI learns about new output through the waker
-//! ([`Pane::set_waker`]), at most once per [`FRAME_INTERVAL`].
+//! One hold of the engine lock feeds what one read returned, at most
+//! [`READ_CHUNK`] bytes, and the reader releases it fairly: a thread
+//! waiting for the engine (the UI in [`Pane::engine`]) gets it next, before
+//! the reader feeds again. So during a flood the UI waits at most one
+//! feed of [`READ_CHUNK`] bytes (about a millisecond in a release build,
+//! some 15 ms in a debug build). The UI learns about new output through
+//! the waker ([`Pane::set_waker`]), at most once per [`FRAME_INTERVAL`].
+//!
+//! The engine's replies to the program (query answers, the mode 2048 size
+//! report after a resize, the mode 2031 colour scheme report after a theme
+//! change) go to the PTY at the end of every hold of the engine lock that
+//! made them, on the reader thread and on the UI thread alike: the reader
+//! after each feed, [`EngineGuard`] when it is dropped. None waits for the
+//! program's next output.
 //!
 //! Input (keys, pastes, mouse reports, the engine's replies) never blocks
 //! and is never dropped while it fits: what the tty's input queue does not
@@ -19,6 +29,7 @@
 mod pump;
 
 use std::collections::VecDeque;
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,13 +43,12 @@ use kimbo_terminal::{PtyKiller, PtyOptions, PtySession};
 
 use crate::engine::{EngineEvent, EngineKind, TerminalEngine};
 
-/// Bytes the reader asks the PTY for at a time.
+/// Bytes the reader asks the PTY for at a time. Also the most output fed
+/// to the engine in one hold of its lock.
 pub const READ_CHUNK: usize = 64 * 1024;
 /// How long a bulk read waits for the next chunk before handing over what
 /// it has (`read_coalesced`'s settle time).
 pub const READ_SETTLE: Duration = Duration::from_millis(2);
-/// The most output fed to the engine in one hold of its lock.
-pub const MAX_FEED_PER_LOCK: usize = 1024 * 1024;
 /// The waker is called at most once per this interval.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Engine events kept for [`Pane::take_events`]; older ones are dropped
@@ -125,7 +135,10 @@ struct PendingInput {
 /// What the pane and its reader thread share.
 struct Shared {
     input: Mutex<PendingInput>,
-    engine: Mutex<Box<dyn TerminalEngine>>,
+    /// A `parking_lot` mutex for `unlock_fair`: std's mutex is not fair,
+    /// and a reader that relocks at once after each feed would starve a
+    /// waiting UI thread during a flood.
+    engine: parking_lot::Mutex<Box<dyn TerminalEngine>>,
     state: Mutex<PaneState>,
     bytes_fed: AtomicU64,
     waker: Mutex<Option<Waker>>,
@@ -189,7 +202,7 @@ impl Pane {
         let pty = Arc::new(Mutex::new(pty));
         let shared = Arc::new(Shared {
             input: Mutex::new(PendingInput::default()),
-            engine: Mutex::new(engine),
+            engine: parking_lot::Mutex::new(engine),
             state: Mutex::new(PaneState::Running),
             bytes_fed: AtomicU64::new(0),
             waker: Mutex::new(None),
@@ -216,8 +229,17 @@ impl Pane {
     }
 
     /// The engine, locked. Hold it briefly: the reader thread waits for it.
-    pub fn engine(&self) -> MutexGuard<'_, Box<dyn TerminalEngine>> {
-        lock(&self.shared.engine)
+    ///
+    /// Any engine call may make replies for the program (a resize sends
+    /// the mode 2048 report, a theme change the mode 2031 report, and
+    /// alacritty applies a timed out synchronized update on a read). The
+    /// guard sends them to the PTY when it is dropped, still under the
+    /// engine lock, so they go out at once and in order with the reader's.
+    pub fn engine(&self) -> EngineGuard<'_> {
+        EngineGuard {
+            guard: Some(self.shared.engine.lock()),
+            pane: self,
+        }
     }
 
     /// Send bytes to the program (keys, pastes, mouse reports). Never
@@ -246,9 +268,11 @@ impl Pane {
     }
 
     /// Resize the engine and the PTY together. The engine lock is held
-    /// across both, so no output is fed between the two.
+    /// across both, so no output is fed between the two. A program that
+    /// asked for size reports (mode 2048) gets one after the PTY's size
+    /// changed.
     pub fn resize(&self, cols: u16, rows: u16, cell_px: (u16, u16)) {
-        let mut engine = lock(&self.shared.engine);
+        let mut engine = self.engine();
         engine.resize(cols, rows, cell_px);
         lock(&self.pty).resize(cols, rows);
     }
@@ -307,6 +331,63 @@ impl Pane {
     pub fn pid(&self) -> u32 {
         self.pid
     }
+}
+
+/// The locked engine ([`Pane::engine`]). Dropping it sends the replies the
+/// engine made meanwhile to the program, then unlocks.
+pub struct EngineGuard<'a> {
+    /// `None` only inside `drop`.
+    guard: Option<parking_lot::MutexGuard<'a, Box<dyn TerminalEngine>>>,
+    pane: &'a Pane,
+}
+
+impl Deref for EngineGuard<'_> {
+    type Target = Box<dyn TerminalEngine>;
+
+    fn deref(&self) -> &Self::Target {
+        self.guard
+            .as_ref()
+            .expect("engine guard is live until dropped")
+    }
+}
+
+impl DerefMut for EngineGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard
+            .as_mut()
+            .expect("engine guard is live until dropped")
+    }
+}
+
+impl Drop for EngineGuard<'_> {
+    fn drop(&mut self) {
+        let Some(mut engine) = self.guard.take() else {
+            return;
+        };
+        // Lock order: engine, pending input, PTY (as the reader's feed).
+        let queued = queue_engine_replies(&self.pane.shared, &self.pane.pty, &mut **engine);
+        drop(engine);
+        if matches!(queued, Queued::Pending) {
+            // The reader may be asleep polling for output only.
+            let _ = (&self.pane.wake_tx).write(&[1]);
+        }
+    }
+}
+
+/// Sends the replies `engine` holds to the program. Called with the engine
+/// locked, after every hold that may have made some, so a reply never
+/// waits for the program's next output and replies keep their order.
+fn queue_engine_replies(
+    shared: &Shared,
+    pty: &Mutex<PtySession>,
+    engine: &mut dyn TerminalEngine,
+) -> Queued {
+    let replies = engine.take_pty_output();
+    // In order after any pending input; the next poll writes what the PTY
+    // does not take now. If the input queue is full (MAX_PENDING_INPUT
+    // behind a paste the program is not reading) the reply is dropped,
+    // with the pane's one warning.
+    queue_input(shared, pty, &replies)
 }
 
 /// What [`queue_input`] did with a write.

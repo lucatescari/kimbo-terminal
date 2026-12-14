@@ -43,6 +43,9 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
 # Wakes the UI thread from a pane's reader thread (already in gpui's tree).
 async-channel = "2"
+# The engine lock (src/pane): handed to a waiting UI thread on unlock
+# (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
+parking_lot = "0.12"
 log = "0.4"
 raw-window-handle = "0.6"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists

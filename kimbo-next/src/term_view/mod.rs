@@ -218,8 +218,13 @@ pub struct TerminalView {
     grid: (u16, u16),
     /// Rows the viewport is scrolled back into history (0: at the bottom).
     offset: usize,
-    /// The offset of the rows in `rows`.
+    /// The offset of the rows in `rows` (kept while hidden: the offset
+    /// `hidden_anchor` was drawn at).
     drawn_offset: usize,
+    /// The id of the top row drawn before the view was hidden, when it was
+    /// scrolled back on an engine with row ids: a hidden view keeps no
+    /// rows, and this lets it find the same rows when it is shown again.
+    hidden_anchor: Option<RowId>,
     /// History length at the last read, to keep a scrolled back viewport
     /// on its rows as history grows.
     last_history: usize,
@@ -283,9 +288,16 @@ impl TerminalView {
         // the task below hands the wake to the view on the UI thread, which
         // takes the pane's events and redraws if it is visible.
         let (tx, rx) = async_channel::bounded::<()>(1);
+        let waker_tx = tx.clone();
         pane.set_waker(Box::new(move || {
-            let _ = tx.try_send(());
+            let _ = waker_tx.try_send(());
         }));
+        // A shell that ended before the waker was set woke nobody: wake
+        // the view once so it reports the exit (and its tab closes). A
+        // shell that ends from here on wakes it through the waker.
+        if pane.state() != PaneState::Running {
+            let _ = tx.try_send(());
+        }
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -311,6 +323,7 @@ impl TerminalView {
             grid,
             offset: 0,
             drawn_offset: 0,
+            hidden_anchor: None,
             last_history: history,
             scroll_accum: 0.0,
             resize_target: None,
@@ -545,9 +558,14 @@ impl TerminalView {
             self.fitted_once = false;
             cx.notify();
         } else {
+            // The anchor outlives the rows; `drawn_offset` stays with it.
+            self.hidden_anchor = self
+                .rows
+                .first()
+                .filter(|_| self.drawn_offset > 0)
+                .map(|snap| snap.row.id);
             self.cache.clear();
             self.rows = Vec::new();
-            self.drawn_offset = 0;
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
@@ -633,6 +651,7 @@ impl TerminalView {
         if self.offset > 0 {
             self.offset = self.follow_rows(&**engine, history, resized);
         }
+        self.hidden_anchor = None;
         self.offset = self.offset.min(history);
         self.last_history = history;
         let offset = self.offset;
@@ -773,8 +792,9 @@ impl TerminalView {
         let anchor = self
             .rows
             .first()
-            .filter(|_| self.drawn_offset > 0 && engine.capabilities().row_ids)
-            .map(|snap| snap.row.id);
+            .map(|snap| snap.row.id)
+            .or(self.hidden_anchor)
+            .filter(|_| self.drawn_offset > 0 && engine.capabilities().row_ids);
         let Some(anchor) = anchor else {
             return if resized {
                 self.offset

@@ -14,6 +14,8 @@
 //! `fit_to_window` off); the resize test lets the grid follow the window
 //! and moves the test clock past the resize debounce.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -408,4 +410,125 @@ async fn grid_the_program_resized_is_fitted_back(cx: &mut TestAppContext) {
         .advance_clock(kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10));
     draw(&mut vcx);
     assert_eq!(size(&mut vcx), fitted, "fitted back to the window");
+}
+
+/// Final review minor 2. A view hidden while scrolled back (its tab went
+/// behind another) finds its rows again when it is shown, with the
+/// scrollback full and output arriving meanwhile: a hidden view keeps no
+/// rows, only the id of its top row. Without row ids the offset stays.
+#[gpui::test]
+async fn hidden_view_keeps_a_scrolled_back_viewport_on_its_rows(cx: &mut TestAppContext) {
+    install_with(
+        cx,
+        "stty -echo; seq 1 300; while IFS= read -r l; do printf \"$l\"; done",
+        Some(100),
+        false,
+    );
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "seq's last line", |rows| {
+        rows.get(usize::from(ROWS) - 2).map(String::as_str) == Some("300")
+    });
+    assert_eq!(history(&mut vcx, &view), 100, "the scrollback is full");
+    wheel(&mut vcx, &view, 20.0);
+    let back = shown(&mut vcx, &view);
+    assert_eq!(back[0], "256", "20 rows back from 276");
+
+    // A second tab hides the first.
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| view.read(cx).is_visible()), "hidden");
+    print_lines(&mut vcx, &view, "more", 10);
+    assert_eq!(history(&mut vcx, &view), 100, "history did not grow");
+
+    vcx.simulate_keystrokes("cmd-1");
+    assert!(vcx.update(|_, cx| view.read(cx).is_visible()), "shown");
+    assert_eq!(
+        handle
+            .update(&mut vcx, |root, _, _| root.terminal().cloned())
+            .expect("window open")
+            .map(|v| v.entity_id()),
+        Some(view.entity_id()),
+        "the first tab is in front"
+    );
+    draw(&mut vcx);
+    if row_ids(&mut vcx, &view) {
+        assert_eq!(shown(&mut vcx, &view), back, "the viewport kept its rows");
+        assert_eq!(offset(&mut vcx, &view), 30);
+    } else {
+        assert_eq!(offset(&mut vcx, &view), 20, "without row ids it stays");
+    }
+}
+
+/// Final review minor 1. A shell that ended before its view set the
+/// pane's waker (it exits at once) still reports its exit, so its tab
+/// closes.
+#[gpui::test]
+async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    use kimbo_next::engine::EngineKind;
+    use kimbo_next::pane::{Pane, PaneState};
+    use kimbo_next::TerminalEvent;
+
+    cx.executor().allow_parking();
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-term-view-early-exit-{}",
+        std::process::id()
+    ));
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.command = Some(vec!["exit".into(), "7".into()]);
+    cx.update(|cx| cx.set_global(TempHome(home)));
+    let pane = Pane::spawn(
+        launch.pane.create_engine(EngineKind::from_env()),
+        launch.pane.clone(),
+    )
+    .expect("spawn pane");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while pane.state() == PaneState::Running {
+        assert!(Instant::now() < deadline, "the shell never exited");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Its reader is done: the exit's one wake found no waker.
+    while !pane.reader_finished() {
+        assert!(Instant::now() < deadline, "the reader never ended");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let theme = kimbo_config::JsonTheme::builtin("kimbo-dark")
+        .expect("builtin theme")
+        .resolve();
+    let font = launch.font.clone();
+    // Subscribed as the view is made, as a tab subscribes, so no event
+    // the view raises on its first wake is missed.
+    let exits = Rc::new(RefCell::new(Vec::new()));
+    let seen = exits.clone();
+    let (_host, vcx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| TerminalView::new(pane, &theme, &font, window, cx));
+        let subscription = cx.subscribe(&view, move |_, _, event: &TerminalEvent, _| {
+            if let TerminalEvent::Exited(code) = event {
+                seen.borrow_mut().push(*code);
+            }
+        });
+        Host {
+            view,
+            _subscription: subscription,
+        }
+    });
+    vcx.run_until_parked();
+    assert_eq!(*exits.borrow(), vec![Some(7)], "one exit, with its code");
+}
+
+/// A window root holding one terminal view.
+struct Host {
+    view: Entity<TerminalView>,
+    _subscription: gpui::Subscription,
+}
+
+impl gpui::Render for Host {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        self.view.clone()
+    }
 }

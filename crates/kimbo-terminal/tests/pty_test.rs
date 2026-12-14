@@ -906,14 +906,25 @@ fn killer_ends_the_shell_without_the_session() {
 }
 
 /// `try_write` never blocks: into a program that is not reading, it takes
-/// what the tty's input queue holds, then reports `WouldBlock`.
+/// what the tty's input queue holds, then reports `WouldBlock`. How much
+/// that is depends on the OS (a few KiB on macOS; Linux buffers up to
+/// about 640 KiB behind its 4 KiB line discipline buffer), so the test
+/// writes until `WouldBlock` and bounds only the total.
 #[test]
 #[serial(pty)]
 fn try_write_reports_would_block_when_the_input_queue_is_full() {
-    let mut session =
-        PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
-    session.write(b"stty -echo; sleep 5\n");
-    std::thread::sleep(Duration::from_millis(300));
+    let home = temp_home("trywrite");
+    let mut session = PtySession::with_options(plain_sh(
+        &home,
+        vec!["sh", "-c", "stty -echo; printf 'ready\\n'; sleep 5"],
+    ))
+    .expect("failed to spawn PTY");
+    // Wait until echo is off, so nothing the test writes comes back.
+    let mut out = String::new();
+    drain_until(&mut session, &mut out, Duration::from_secs(5), |s| {
+        s.contains("ready")
+    });
+    assert!(out.contains("ready"), "the program never started: {out:?}");
     let chunk = format!("{}\n", "x".repeat(63)).repeat(1024).into_bytes();
     let started = Instant::now();
     let mut total = 0usize;
@@ -930,7 +941,7 @@ fn try_write_reports_would_block_when_the_input_queue_is_full() {
     assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
     assert!(total > 0, "the queue took some input first");
     assert!(
-        total < chunk.len() * 4,
+        total < 16 * 1024 * 1024,
         "a non-reading program took {total} bytes"
     );
     assert!(

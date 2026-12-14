@@ -14,8 +14,8 @@ use std::io::Read as _;
 use kimbo_terminal::{read_coalesced_nonblocking, wait_ready_any, PtySession};
 
 use super::{
-    flush_input, lock, queue_input, PaneState, Shared, FRAME_INTERVAL, MAX_FEED_PER_LOCK,
-    MAX_QUEUED_EVENTS, READ_CHUNK, READ_SETTLE,
+    flush_input, lock, queue_engine_replies, PaneState, Shared, FRAME_INTERVAL, MAX_QUEUED_EVENTS,
+    READ_CHUNK, READ_SETTLE,
 };
 use crate::engine::EngineEvent;
 
@@ -160,41 +160,38 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
     wake.fire(shared);
 }
 
-/// Feed `bytes`, at most [`MAX_FEED_PER_LOCK`] per hold of the engine lock,
-/// then write the engine's replies back and queue its events.
+/// Feed `bytes` (one read, at most [`READ_CHUNK`]) in one hold of the
+/// engine lock, write the engine's replies back and queue its events.
+///
+/// The lock is released fairly: a thread waiting for it (the UI) gets it
+/// before this thread can lock it again for the next read. A plain unlock
+/// lets the reader, which relocks within microseconds, win the race again
+/// and again during a flood.
 fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec<EngineEvent>) {
-    for piece in bytes.chunks(MAX_FEED_PER_LOCK) {
-        let replies = {
-            let mut engine = lock(&shared.engine);
-            engine.feed(piece);
-            engine.drain_events(events);
-            engine.take_pty_output()
-        };
-        shared
-            .bytes_fed
-            .fetch_add(piece.len() as u64, Ordering::Relaxed);
-        if !replies.is_empty() {
-            // In order after any pending input; the next poll writes what
-            // the PTY does not take now. If the input queue is full
-            // (MAX_PENDING_INPUT behind a paste the program is not
-            // reading) the reply is dropped, with the pane's one warning.
-            let _ = queue_input(shared, pty, &replies);
-        }
-        if !events.is_empty() {
-            let mut queue = lock(&shared.events);
-            for ev in events.drain(..) {
-                if let EngineEvent::Clipboard { kind, .. } = &ev {
-                    // The newest clipboard write of a kind replaces the
-                    // older ones.
-                    queue.retain(
-                        |old| !matches!(old, EngineEvent::Clipboard { kind: k, .. } if k == kind),
-                    );
-                }
-                queue.push_back(ev);
+    let mut engine = shared.engine.lock();
+    engine.feed(bytes);
+    engine.drain_events(events);
+    // Under the engine lock, so replies made on the UI thread (resize,
+    // theme) and here reach the program in the order they were made.
+    let _ = queue_engine_replies(shared, pty, &mut **engine);
+    parking_lot::MutexGuard::unlock_fair(engine);
+    shared
+        .bytes_fed
+        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    if !events.is_empty() {
+        let mut queue = lock(&shared.events);
+        for ev in events.drain(..) {
+            if let EngineEvent::Clipboard { kind, .. } = &ev {
+                // The newest clipboard write of a kind replaces the older
+                // ones.
+                queue.retain(
+                    |old| !matches!(old, EngineEvent::Clipboard { kind: k, .. } if k == kind),
+                );
             }
-            let excess = queue.len().saturating_sub(MAX_QUEUED_EVENTS);
-            queue.drain(..excess);
+            queue.push_back(ev);
         }
+        let excess = queue.len().saturating_sub(MAX_QUEUED_EVENTS);
+        queue.drain(..excess);
     }
 }
 

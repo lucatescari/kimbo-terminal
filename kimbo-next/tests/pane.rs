@@ -573,3 +573,115 @@ fn pending_input_is_capped_and_refused_writes_send_nothing() {
     });
     assert_eq!(rows[1], (large.len() + half.len()).to_string(), "{rows:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Replies the engine makes outside a feed (review important 2): they reach
+// a program that prints nothing more and only reads.
+// ---------------------------------------------------------------------------
+
+/// Echo off and no line buffering, so the program reads each reply as it
+/// comes; `tr` shows ESC as `E` and ends a line at the reply's final byte
+/// (`$0`), which flushes its output. After the setup it prints only what
+/// it reads.
+fn reply_reader(setup: &str, final_byte: &str) -> Vec<String> {
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("stty -echo -icanon; printf '{setup}'; exec tr '\\033'\"$0\" 'E\\n'"),
+        final_byte.into(),
+    ]
+}
+
+fn spawn_argv(tag: &str, argv: Vec<String>) -> Pane {
+    let mut opts = options(tag, None);
+    opts.command = Some(argv);
+    Pane::spawn(engine(), opts).expect("spawn pane")
+}
+
+fn kimbo_vt_only(what: &str) -> bool {
+    let kimbo = EngineKind::from_env() == EngineKind::KimboVt;
+    if !kimbo {
+        println!("{what}: alacritty_terminal has no such report; kimbo-vt only");
+    }
+    kimbo
+}
+
+/// A program that set mode 2048 hears the new size when the pane resizes,
+/// although it prints nothing after the resize. The other pane, which did
+/// not resize, hears nothing.
+#[test]
+fn size_report_after_a_resize_reaches_a_reading_program() {
+    if !kimbo_vt_only("mode 2048") {
+        return;
+    }
+    let pane = spawn_argv("report2048", reply_reader("\\033[?2048h", "t"));
+    let other = spawn_argv("report2048b", reply_reader("\\033[?2048h", "t"));
+    // Setting the mode sends the current size at once.
+    for p in [&pane, &other] {
+        let rows = wait_screen(p, Duration::from_secs(5), |rows| {
+            rows[0] == "E[48;24;80;384;640"
+        });
+        assert_eq!(rows[0], "E[48;24;80;384;640", "{rows:#?}");
+    }
+
+    pane.resize(100, 30, (8, 16));
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows[1] == "E[48;30;100;480;800"
+    });
+    assert_eq!(
+        rows[1], "E[48;30;100;480;800",
+        "the size report did not reach the program: {rows:#?}"
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    let rows = screen(&other);
+    assert!(rows[1].is_empty(), "the other pane got a report: {rows:#?}");
+}
+
+/// A program that set mode 2031 hears the new colour scheme when the theme
+/// changes from dark to light, although it prints nothing after that.
+#[test]
+fn colour_scheme_report_after_a_theme_change_reaches_a_reading_program() {
+    if !kimbo_vt_only("mode 2031") {
+        return;
+    }
+    let pane = spawn_argv("report2031", reply_reader("\\033[?2031hready\\n", "n"));
+    wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let light = kimbo_next::engine::EngineColors {
+        dark: false,
+        ..kimbo_next::engine::EngineColors::default()
+    };
+    pane.engine().set_theme_colors(&light);
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r == "E[?997;2")
+    });
+    assert!(
+        rows.iter().any(|r| r == "E[?997;2"),
+        "the light scheme report did not reach the program: {rows:#?}"
+    );
+}
+
+/// A query sent inside a synchronized update is answered when the update
+/// times out, which alacritty finds on a read (`synchronized()`, as the
+/// view calls it each frame), not in a feed; the answer reaches a program
+/// that prints nothing more. kimbo-vt answers in the feed.
+#[test]
+fn reply_made_when_a_synchronized_update_times_out_reaches_the_program() {
+    let pane = spawn_argv("syncreply", reply_reader("\\033[?2026h\\033[c", "c"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rows = loop {
+        // A frame: the view asks whether a hold is on, then reads rows.
+        let _ = pane.engine().synchronized();
+        let rows = screen(&pane);
+        if rows.iter().any(|r| r.starts_with("E[?")) || Instant::now() >= deadline {
+            break rows;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        rows.iter().any(|r| r.starts_with("E[?")),
+        "the device attributes reply did not reach the program: {rows:#?}"
+    );
+}
