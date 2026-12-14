@@ -1167,8 +1167,8 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/stream.zig: stream: dec set mode (SM) and reset mode (RM)
 - [ ] terminal/stream.zig: stream: ansi set mode (SM) and reset mode (RM)
 - [ ] terminal/stream.zig: stream: DECSTR dispatch
-- [ ] terminal/stream.zig: stream: DECRQCRA dispatch
-- [ ] terminal/stream.zig: stream: XTCHECKSUM dispatch
+- [skip: Ghostty's checksum report is off by default, silence is parity] terminal/stream.zig: stream: DECRQCRA dispatch
+- [skip: Ghostty's checksum report is off by default, silence is parity] terminal/stream.zig: stream: XTCHECKSUM dispatch
 - [x] terminal/stream.zig: stream: DECRQM dispatch
 - [ ] terminal/stream.zig: stream: ansi set mode (SM) and reset mode (RM) with unknown value
 - [ ] terminal/stream.zig: stream: restore mode

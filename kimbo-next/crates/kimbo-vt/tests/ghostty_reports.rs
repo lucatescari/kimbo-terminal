@@ -760,3 +760,32 @@ fn queries_split_across_feeds_answer_once() {
     );
     assert_eq!(String::from_utf8(t.take_pty_output()).unwrap(), want);
 }
+
+// The documented hand-off (see `Event::RenderHold`): `feed` runs to the end
+// of its input, so the grid already holds what followed the sequence that
+// began the hold. A renderer must not capture the grid on the event.
+#[test]
+fn the_grid_already_holds_the_frame_when_the_hold_is_seen() {
+    let mut t = term(20, 4);
+    t.feed(b"\x1b[?2026hHALF");
+    assert!(t.synchronized());
+    assert_eq!(plain(&t), "HALF");
+    assert_eq!(holds(&mut t), [true]);
+}
+
+// A hold can end without an event: DECCOLM (as in Ghostty) and the
+// renderer's timeout. `synchronized()` is the truth.
+#[test]
+fn a_hold_can_end_without_an_event() {
+    let mut t = term(20, 4);
+    t.feed(b"\x1b[?40h\x1b[?2026h");
+    assert_eq!(holds(&mut t), [true]);
+    t.feed(b"\x1b[?3h");
+    assert!(!t.synchronized());
+    assert!(holds(&mut t).is_empty(), "no RenderHold(false) on DECCOLM");
+    t.feed(b"\x1b[?2026h");
+    holds(&mut t);
+    t.end_synchronized_output();
+    assert!(!t.synchronized());
+    assert!(holds(&mut t).is_empty());
+}

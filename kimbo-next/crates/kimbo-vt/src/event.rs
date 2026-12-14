@@ -52,15 +52,22 @@ pub enum Event {
     /// friends).
     ColorsChanged,
     /// A synchronized output hold (mode 2026) began (`true`) or ended
-    /// (`false`), Ghostty's `render_hold` effect. Calls come in pairs:
-    /// setting the mode during a hold and resetting it with none do nothing.
-    /// A resize and a full reset end a hold. When a hold begins, nothing
-    /// after the sequence that began it has been processed, so the grid is
-    /// exactly the frame the program wants left on screen; a renderer can
-    /// capture it now and skip frames until the hold ends. It also starts
-    /// its timer of [`crate::terminal::SYNC_OUTPUT_TIMEOUT`] here.
-    /// [`crate::Terminal::end_synchronized_output`] ends a hold that timed
-    /// out, without an event.
+    /// (`false`), Ghostty's `render_hold` effect. Setting the mode during a
+    /// hold and resetting it with none raise nothing. A resize and a full
+    /// reset end a hold with an event.
+    ///
+    /// Events are queued while [`crate::Terminal::feed`] runs to the end of
+    /// its input, so by the time a renderer drains `RenderHold(true)` the
+    /// grid may already hold bytes that came after the sequence (a half
+    /// drawn frame). The renderer must therefore not capture the grid then:
+    /// it keeps showing the last frame it actually drew, and starts its
+    /// timer of [`crate::terminal::SYNC_OUTPUT_TIMEOUT`].
+    ///
+    /// The events do not always pair up. A hold also ends without an event
+    /// on DECCOLM (as in Ghostty) and on
+    /// [`crate::Terminal::end_synchronized_output`]. After each feed the
+    /// renderer must read [`crate::Terminal::synchronized`] and treat it,
+    /// not the events, as the truth.
     RenderHold(bool),
 }
 

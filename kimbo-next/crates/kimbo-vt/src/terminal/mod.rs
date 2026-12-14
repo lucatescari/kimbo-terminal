@@ -220,8 +220,10 @@ impl Terminal {
     /// Set the size of a cell in pixels (the font's cell, scaled for the
     /// display). Ghostty reads it from its embedder when a program asks
     /// (`CSI 14 t`, `CSI 16 t`, mode 2048); here the embedder says it once
-    /// and again whenever the font changes. Until it is set, size reports
-    /// say 0 pixels.
+    /// at startup. Until it is set, size reports say 0 pixels. When the font
+    /// changes, call [`Terminal::resize_with_cell_size`] instead: like
+    /// Ghostty's `Handler.resize` it also sends the mode 2048 report to a
+    /// program that asked for it, which this setter does not.
     pub fn set_cell_pixel_size(&mut self, width: u16, height: u16) {
         self.core
             .set_pixel_size((u32::from(width), u32::from(height)));
@@ -237,7 +239,10 @@ impl Terminal {
     /// Tell the engine the colour scheme of the app. Until it is set a
     /// `CSI ? 996 n` query is ignored, as in Ghostty without a
     /// `color_scheme` effect. When the scheme changes while the program has
-    /// mode 2031 set, the program gets an unsolicited report.
+    /// mode 2031 set, the program gets an unsolicited report. The first
+    /// call counts as a change from "not set", so the embedder should call
+    /// it before spawning the shell, or a program that already set mode 2031
+    /// gets a report it did not ask for.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.core.set_color_scheme(scheme);
     }
@@ -256,8 +261,11 @@ impl Terminal {
 
     /// Whether a synchronized output hold (mode 2026) is in progress. The
     /// renderer keeps showing the last frame while this is true; the engine
-    /// keeps processing bytes. [`Event::RenderHold`] marks the transitions.
-    /// The renderer owns the safety timeout, [`SYNC_OUTPUT_TIMEOUT`].
+    /// keeps processing bytes, so the grid may already hold part of the
+    /// frame being drawn. [`Event::RenderHold`] marks most transitions, but
+    /// DECCOLM and [`Terminal::end_synchronized_output`] end a hold without
+    /// one: read this after every feed. The renderer owns the safety
+    /// timeout, [`SYNC_OUTPUT_TIMEOUT`].
     pub fn synchronized(&self) -> bool {
         self.core.modes.get(Mode::SynchronizedOutput)
     }
