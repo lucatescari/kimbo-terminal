@@ -120,8 +120,8 @@ const PUBLIC_WORDS: [&str; 23] = [
 ];
 
 /// Common top level domains. Where one stands as a whole label after a
-/// `.` of an email or account literal, and the label before that `.` has
-/// at least four characters, it is public, and so is every window that
+/// `.` in the domain of an email literal (after its `@`), and the label
+/// before that `.` has at least four characters, it is public, and so is every window that
 /// holds a character of it: `e.co` and `le.c` of `jdoe@example.com` would
 /// otherwise be replaced in every `google.com`. With a shorter label
 /// (`jdoe@ab.co`) those windows are the name, and are kept.
@@ -135,7 +135,7 @@ const PUBLIC_TLDS: [&str; 18] = [
 /// index of its literal. A window made only of public words
 /// ([`PUBLIC_WORDS`], where they stand as whole words of the literal)
 /// and punctuation is left out (`/Use` of `/Users/jdoe`), and so is a
-/// window that touches a top level domain label of an email or account
+/// window that touches a top level domain label of an email domain
 /// ([`PUBLIC_TLDS`]). A user or host literal that is nothing but public
 /// words (a user called `mini`) keeps every window.
 fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
@@ -152,9 +152,13 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
         // which are part of a top level domain label.
         let mut public = vec![false; chars.len()];
         let mut tld = vec![false; chars.len()];
-        // Email addresses and accounts hold domains; a user, host or
-        // name literal with `.de` in it is a name.
-        let domains = matches!(category, Category::Email | Category::Account);
+        // Only the part of an email after its `@` is a domain. Its local
+        // part, an account (a git owner name, dots allowed) and a user,
+        // host or name literal with `.de` in it are names.
+        let domain_from = match category {
+            Category::Email => chars.iter().position(|&c| c == '@').map(|at| at + 1),
+            _ => None,
+        };
         let mut k = 0;
         while k < chars.len() {
             if !chars[k].is_alphanumeric() {
@@ -175,7 +179,7 @@ fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
                 .rev()
                 .take_while(|c| c.is_alphanumeric())
                 .count();
-            if domains
+            if domain_from.is_some_and(|from| k > from)
                 && k > 0
                 && chars[k - 1] == '.'
                 && label >= 4
@@ -727,20 +731,6 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
         return (hits, scanned);
     }
     let mut term = kimbo_vt::Terminal::new(rec.cols, rec.rows, kimbo_vt::Config::default());
-    // Without an OSC 8 in the recording no cell has a link. The output is
-    // one stream: a sequence may be split across frames.
-    let links = {
-        let mut tail: Vec<u8> = Vec::new();
-        rec.frames.iter().any(|f| {
-            let Frame::Output(b) = f else {
-                return false;
-            };
-            tail.extend_from_slice(b);
-            let found = find(&tail, b"\x1b]8;", 0).is_some();
-            tail.drain(..tail.len().saturating_sub(3));
-            found
-        })
-    };
     // The ids of the active area at the end of the previous frame, whether
     // they were alternate screen ids, the grid's size, and the largest id
     // seen on the active screen. `None` before the first frame.
@@ -814,17 +804,17 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
             if let Some(line) = term.line_text(id, 1) {
                 check(frame, line.text.as_bytes(), &mut hits);
             }
-            if links {
-                let mut last: Option<String> = None;
-                for col in 0..cols {
-                    let Some(link) = term.hyperlink_at(id, col) else {
-                        continue;
-                    };
-                    if last.as_deref() != Some(link.uri.as_str()) {
-                        let (dec, _) = percent_decode(link.uri.as_bytes());
-                        check(frame, &dec, &mut hits);
-                        last = Some(link.uri);
-                    }
+            // Every cell's link target: a link can be opened by any OSC
+            // introducer, C1 0x9D too, so no byte pattern rules them out.
+            let mut last: Option<String> = None;
+            for col in 0..cols {
+                let Some(link) = term.hyperlink_at(id, col) else {
+                    continue;
+                };
+                if last.as_deref() != Some(link.uri.as_str()) {
+                    let (dec, _) = percent_decode(link.uri.as_bytes());
+                    check(frame, &dec, &mut hits);
+                    last = Some(link.uri);
                 }
             }
         }
@@ -902,114 +892,75 @@ struct View {
     positions: Vec<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Ground,
-    Esc,
-    EscInter,
-    Csi,
-    Osc,
-    DcsHead,
-    /// DCS data or an APC/PM/SOS string, up to ST.
-    Str,
-}
+/// A parser sink that does nothing: [`views`] only needs the states.
+struct NoSink;
 
-const ESC: u8 = 0x1b;
-const BEL: u8 = 0x07;
-const CAN: u8 = 0x18;
-const SUB: u8 = 0x1a;
+impl kimbo_vt::parser::Perform for NoSink {
+    fn print(&mut self, _c: char) {}
+    fn print_ascii_run(&mut self, _run: &[u8]) {}
+    fn print_chars(&mut self, _chars: &[char]) {}
+    fn execute(&mut self, _byte: u8) {}
+    fn csi(&mut self, _params: &kimbo_vt::parser::Params, _intermediates: &[u8], _final: u8) {}
+    fn esc(&mut self, _intermediates: &[u8], _final_byte: u8) {}
+}
 
 /// Split `bytes` into the printed text and the payloads of OSC, DCS and
 /// APC/PM/SOS sequences. Bytes in neither (escape sequence structure,
 /// OSC numbers, separators, terminators) are never scrubbed.
+///
+/// The bytes go through kimbo-vt's own parser one at a time, so every
+/// introducer it accepts is seen exactly as it sees it: 7-bit ones after
+/// ESC and 8-bit C1 ones (0x9B CSI, 0x9D OSC, 0x90 DCS, 0x98, 0x9E and
+/// 0x9F strings) in any state but ground. A byte is text when the parser
+/// is in ground before and after it, and payload when it stays in a
+/// string state and the parser hands it on: an OSC drops the C0 controls
+/// in it (so they are not part of its view either), an APC string the
+/// bytes from 0x80 up (which are not payload there, so the scrubber never
+/// rewrites them).
 fn views(bytes: &[u8]) -> Vec<View> {
+    use kimbo_vt::parser::{Parser, State};
+    let mut parser = Parser::new();
     let mut text = Vec::new();
     let mut payloads = Vec::new();
-    let mut state = State::Ground;
+    // The string being read and its bytes.
     let mut seq: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    let finish = |state: State, seq: &mut Vec<usize>, payloads: &mut Vec<View>| {
         match state {
-            State::Ground => {
-                if b == ESC {
-                    state = State::Esc;
-                } else {
-                    text.push(i);
-                }
-            }
-            State::Esc => {
-                state = match b {
-                    b'[' => State::Csi,
-                    b']' => State::Osc,
-                    b'P' => State::DcsHead,
-                    b'X' | b'^' | b'_' => State::Str,
-                    0x20..=0x2f => State::EscInter,
-                    ESC => State::Esc,
-                    _ => State::Ground,
-                };
-                seq.clear();
-            }
-            State::EscInter => {
-                state = match b {
-                    0x20..=0x2f => State::EscInter,
-                    ESC => State::Esc,
-                    _ => State::Ground,
-                }
-            }
-            State::Csi => {
-                state = match b {
-                    0x40..=0x7e | CAN | SUB => State::Ground,
-                    ESC => State::Esc,
-                    _ => State::Csi,
-                }
-            }
-            State::DcsHead => {
-                state = match b {
-                    0x40..=0x7e => State::Str,
-                    CAN | SUB => State::Ground,
-                    ESC => State::Esc,
-                    _ => State::DcsHead,
-                }
-            }
-            State::Osc | State::Str => {
-                let st = b == ESC && bytes.get(i + 1) == Some(&b'\\');
-                let end =
-                    st || b == CAN || b == SUB || b == ESC || (state == State::Osc && b == BEL);
-                if end {
-                    if state == State::Osc {
-                        payloads.extend(osc_payload(bytes, &seq));
-                    } else {
-                        payloads.push(View {
-                            kind: ViewKind::Text,
-                            positions: std::mem::take(&mut seq),
-                        });
-                    }
-                    seq.clear();
-                    state = if st {
-                        i += 1;
-                        State::Ground
-                    } else if b == ESC {
-                        State::Esc
-                    } else {
-                        State::Ground
-                    };
-                } else {
-                    seq.push(i);
-                }
-            }
+            State::OscString => payloads.extend(osc_payload(bytes, seq)),
+            State::DcsPassthrough | State::SosPmApcString => payloads.push(View {
+                kind: ViewKind::Text,
+                positions: std::mem::take(seq),
+            }),
+            _ => {}
         }
-        i += 1;
+        seq.clear();
+    };
+    for (i, &b) in bytes.iter().enumerate() {
+        let before = parser.state();
+        parser.advance(&[b], &mut NoSink);
+        let after = parser.state();
+        if before != after {
+            // Only ESC leaves ground; it is structure, like every byte
+            // that moves the parser.
+            finish(before, &mut seq, &mut payloads);
+            continue;
+        }
+        let payload = match after {
+            State::Ground => {
+                text.push(i);
+                false
+            }
+            State::OscString => b >= 0x20,
+            State::DcsPassthrough => b != 0x7f,
+            State::SosPmApcString => b < 0x80,
+            _ => false,
+        };
+        if payload {
+            seq.push(i);
+        }
     }
     // A sequence cut off at the end of the recording: its payload so far.
-    match state {
-        State::Osc => payloads.extend(osc_payload(bytes, &seq)),
-        State::Str => payloads.push(View {
-            kind: ViewKind::Text,
-            positions: seq,
-        }),
-        _ => {}
-    }
+    finish(parser.state(), &mut seq, &mut payloads);
     let mut all = vec![View {
         kind: ViewKind::Text,
         positions: text,

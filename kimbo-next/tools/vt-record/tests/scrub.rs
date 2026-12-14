@@ -1265,3 +1265,100 @@ fn r25_a_link_split_across_frames_is_read() {
     ]);
     assert!(screen_check(&r, &s).iter().any(|h| h.frame == 1));
 }
+
+// Ruling R26: the top level domain rule only after the `@` of an email,
+// and every sequence introducer kimbo-vt accepts, C1 bytes included.
+
+#[test]
+fn r26_the_tld_rule_ignores_the_local_part_of_an_email() {
+    let mut s = Secrets::new();
+    s.add(Category::Email, "jana.de@mail.test");
+    let line = b"hi na.de here\r\n";
+    assert!(!screen_check(&rec(line), &s).is_empty());
+    let out = scrub::scrub(line, &s);
+    assert!(!contains(&out.bytes, "na.de"), "{}", lossy(&out.bytes));
+    assert!(scrub::remaining(&out.bytes, &s).is_empty());
+    assert!(screen_check(&rec(&out.bytes), &s).is_empty());
+}
+
+#[test]
+fn r26_an_account_name_with_a_dot_has_no_public_tld() {
+    let b = b"remote https://gitlab.com/jana.de/repo\r\nsee ~/na.de/x\r\n";
+    let r = rec(b);
+    let (scrubbed, report) = scrub::scrub_recording(&r, &Secrets::new());
+    let mut checked = Secrets::new();
+    for (c, l) in report.found_literals() {
+        checked.add(*c, l);
+    }
+    assert!(!screen_check(&r, &checked).is_empty());
+    let mut all = Vec::new();
+    for f in &scrubbed.frames {
+        if let Frame::Output(b) = f {
+            all.extend_from_slice(b);
+        }
+    }
+    assert!(!contains(&all, "na.de"), "{}", lossy(&all));
+    assert!(scrub::remaining(&all, &checked).is_empty());
+    assert!(screen_check(&scrubbed, &checked).is_empty());
+}
+
+/// Every link target kimbo-vt keeps for `b` at 80x24.
+fn link_targets(b: &[u8]) -> Vec<String> {
+    let mut t = kimbo_vt::Terminal::new(80, 24, kimbo_vt::Config::default());
+    t.feed(b);
+    let mut v = Vec::new();
+    let mut y = 0;
+    while let Some(id) = t.row_id_at(y) {
+        for c in 0..80 {
+            if let Some(l) = t.hyperlink_at(id, c) {
+                if !v.contains(&l.uri) {
+                    v.push(l.uri);
+                }
+            }
+        }
+        y += 1;
+    }
+    v
+}
+
+#[test]
+fn r26_sequences_opened_by_c1_bytes_are_scrubbed() {
+    let s = user("jdoe");
+    for b in [
+        // OSC opened by C1 0x9D after ESC, and from inside a CSI.
+        &b"\x1b\x9d8;;https://x.test/u/j%64oe\x1b\\link\r\n"[..],
+        &b"\x1b[\x9d8;;https://x.test/u/j%64oe\x1b\\link\r\n"[..],
+        // An OSC made of two C1 introducers in a row.
+        &b"\x1b\x9b\x9d8;;https://x.test/u/j%64oe\x07link\r\n"[..],
+        // C0 controls inside an OSC are dropped by the parser.
+        &b"\x1b]8;;https://x.test/u/jd\x01o\x02e\x1b\\link\r\n"[..],
+        // The title, through a C1 OSC from a DCS header.
+        &b"\x1bP\x9d2;j%64oe jdo\x05e\x07ok\r\n"[..],
+    ] {
+        let before = link_targets(b);
+        let out = scrub::scrub(b, &s);
+        assert_eq!(out.bytes.len(), b.len());
+        assert!(
+            scrub::remaining(&out.bytes, &s).is_empty(),
+            "{} -> {}",
+            lossy(b),
+            lossy(&out.bytes)
+        );
+        let hits = screen_check(&rec(&out.bytes), &s);
+        assert!(hits.is_empty(), "{} -> {hits:?}", lossy(&out.bytes));
+        // The link is still there, with its target scrubbed.
+        let after = link_targets(&out.bytes);
+        assert_eq!(after.len(), before.len(), "{}", lossy(&out.bytes));
+        for t in after {
+            assert!(!t.contains("jdoe") && !t.contains("%64"), "{t}");
+        }
+    }
+}
+
+#[test]
+fn r26_the_screen_check_reads_a_c1_link_target() {
+    let s = user("jdoe");
+    let b = b"\x1b\x9d8;;https://x.test/u/j%64oe\x1b\\link\r\n";
+    assert_eq!(link_targets(b), vec!["https://x.test/u/j%64oe".to_string()]);
+    assert!(!screen_check(&rec(b), &s).is_empty());
+}
