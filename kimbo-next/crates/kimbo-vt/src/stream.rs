@@ -25,6 +25,7 @@
 //!   strings are dropped. APC strings are dropped (kitty graphics come in a
 //!   later stage).
 
+use crate::input::{KittyFlags, KittySetMode};
 use crate::parser::{Params, Perform};
 use crate::terminal::reports::{
     device_status_from_int, parse_xtwinops, AttributesRequest, StatusDisplay, Xtwinops,
@@ -238,6 +239,42 @@ impl Perform for Core {
                 _ => {}
             },
             (b'u', []) => self.restore_cursor(),
+            // The kitty keyboard protocol: query, push, pop and set the
+            // active screen's flags. Flags past the five defined bits drop
+            // the sequence.
+            (b'u', [b'?']) => self.kitty_keyboard_query(),
+            (b'u', [b'>']) => {
+                let flags = if let [f] = p {
+                    kitty_flags(*f)
+                } else {
+                    Some(KittyFlags::empty())
+                };
+                if let Some(flags) = flags {
+                    self.kitty_keyboard_push(flags);
+                }
+            }
+            (b'u', [b'<']) => self.kitty_keyboard_pop(if let [n] = p { *n } else { 1 }),
+            (b'u', [b'=']) => {
+                let flags = match p.first() {
+                    Some(f) => kitty_flags(*f),
+                    None => Some(KittyFlags::empty()),
+                };
+                let mode = match p.get(1).copied().unwrap_or(1) {
+                    1 => Some(KittySetMode::Set),
+                    2 => Some(KittySetMode::Or),
+                    3 => Some(KittySetMode::Not),
+                    _ => None,
+                };
+                if let (Some(flags), Some(mode)) = (flags, mode) {
+                    self.kitty_keyboard_set(mode, flags);
+                }
+            }
+            // XTSHIFTESCAPE: whether Shift-clicks go to the program.
+            (b's', [b'>']) => match p {
+                [] | [0] => self.set_mouse_shift_capture(false),
+                [1] => self.set_mouse_shift_capture(true),
+                _ => {}
+            },
             // DECSCA: 0 and 2 clear protection, 1 sets it.
             (b'q', [b'"']) => match p {
                 [] | [0 | 2] => self.set_protected_mode(ProtectedMode::Off),
@@ -356,6 +393,18 @@ impl Perform for Core {
                 sgr::apply(&mut style, params);
                 self.screen.cursor.style = style;
             }
+            // XTMODKEYS: only modifyOtherKeys state 2 (`4 ; 2`) changes
+            // the encoding; every other valid form clears it.
+            (b'm', [b'>']) => match p {
+                [] => self.set_modify_other_keys_2(false),
+                [0 | 1 | 2 | 4] | [0 | 1 | 2 | 4, _] => {
+                    self.set_modify_other_keys_2(matches!(p, [4, 2]))
+                }
+                _ => {}
+            },
+            // Disabling a modify keys resource reverts modifyOtherKeys to
+            // its default, whatever the parameters.
+            (b'n', [b'>']) => self.set_modify_other_keys_2(false),
             _ => {}
         }
     }
@@ -459,4 +508,12 @@ impl Core {
             _ => {}
         }
     }
+}
+
+/// A kitty keyboard flags parameter, `None` past the five defined bits.
+fn kitty_flags(value: u16) -> Option<KittyFlags> {
+    u8::try_from(value)
+        .ok()
+        .filter(|v| *v <= 31)
+        .map(KittyFlags::from_bits_truncate)
 }

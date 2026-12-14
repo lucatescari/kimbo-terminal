@@ -15,10 +15,12 @@ use crate::storage::row::PromptKind;
 
 use super::charsets::{ActiveSlot, Charset, CharsetState, Slot};
 use super::cursor::{Cursor, CursorStyle, ProtectedMode, SavedCursor, TABSTOP_INTERVAL};
+use super::input::InputFlags;
 use super::modes::Mode;
 use super::reports::StatusDisplay;
 use super::scroll::Region;
 use super::{Core, PromptClick};
+use crate::input::KittyFlagStack;
 
 pub(crate) struct Screen {
     pub(crate) pages: PageList,
@@ -37,6 +39,9 @@ pub(crate) struct Screen {
     /// How a click at the prompt may move the cursor (OSC 133 `cl=` and
     /// `click_events=`).
     pub(crate) prompt_click: PromptClick,
+    /// The kitty keyboard flags (Ghostty keeps a stack per screen, so a
+    /// program on the alternate screen leaves the shell's alone).
+    pub(crate) kitty_keyboard: KittyFlagStack,
 }
 
 impl Screen {
@@ -49,6 +54,7 @@ impl Screen {
             charset: CharsetState::default(),
             semantic_seen: false,
             prompt_click: PromptClick::None,
+            kitty_keyboard: KittyFlagStack::default(),
         }
     }
 
@@ -62,6 +68,7 @@ impl Screen {
         self.charset = CharsetState::default();
         self.semantic_seen = false;
         self.prompt_click = PromptClick::None;
+        self.kitty_keyboard = KittyFlagStack::default();
     }
 
     /// Change the size (Ghostty's `Screen.resize`), reflowing soft-wrapped
@@ -272,6 +279,14 @@ impl Core {
                 self.report_mode_2048(self.cols(), self.rows(), cell);
             }
             Mode::ReportVisibility if enabled => self.report_visibility(),
+            Mode::MouseEventX10
+            | Mode::MouseEventNormal
+            | Mode::MouseEventButton
+            | Mode::MouseEventAny
+            | Mode::MouseFormatUtf8
+            | Mode::MouseFormatSgr
+            | Mode::MouseFormatUrxvt
+            | Mode::MouseFormatSgrPixels => self.set_mouse_mode(mode, enabled),
             _ => {}
         }
     }
@@ -434,6 +449,7 @@ impl Core {
         self.title.clear();
         self.cwd = None;
         self.shell_redraws_prompt = Redraw::True;
+        self.input = InputFlags::default();
         // Ghostty's handler reports the progress bar removed.
         self.events.push(Event::Progress(ProgressReport {
             state: ProgressState::Remove,
@@ -468,6 +484,7 @@ impl Core {
         self.screen.charset = CharsetState::default();
         // A saved cursor now restores to the home position with defaults.
         self.screen.saved_cursor = None;
+        self.input.modify_other_keys_2 = false;
         self.set_cursor_style(CursorStyle::Block, false);
         // xterm resets the palette for DECSTR as well as RIS, as OSC 104
         // with no arguments would. Dynamic colours (OSC 10 to 12) are kept.

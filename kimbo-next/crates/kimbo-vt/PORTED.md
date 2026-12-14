@@ -485,7 +485,7 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty changes on scrollback erase and limits
 - [ ] terminal/Terminal.zig: Terminal: kitty dirty differs across screen switch
 - [ ] terminal/Terminal.zig: Terminal: fullReset changes kitty dirty
-- [ ] terminal/Terminal.zig: Terminal: fullReset clears alt screen kitty keyboard state
+- [x] terminal/Terminal.zig: Terminal: fullReset clears alt screen kitty keyboard state
 - [later: stage 2] terminal/Terminal.zig: Terminal: fullReset default modes
 - [skip: tracked pins are not modelled until Task 14] terminal/Terminal.zig: Terminal: fullReset tracked pins
 - [ ] terminal/Terminal.zig: Terminal: default xt checksum survives resets
@@ -749,23 +749,23 @@ names the assertions that were dropped and where they come back.
 - [ ] terminal/Screen.zig: Screen: cursorDown to page with insufficient capacity
 - [ ] terminal/Screen.zig: Screen setAttribute increases capacity when style map is full
 - [ ] terminal/Screen.zig: Screen setAttribute splits page on OutOfSpace at max styles
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right basic
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right cursor not on input
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right click on same position
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right skips non-input cells
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right soft-wrapped line
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove disabled when click is none
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right stops at hard wrap
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line right stops at non-continuation row
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left basic
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left skips non-input cells
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left soft-wrapped line
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove line left stops at hard wrap
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input same line
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input on lower line
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end lower line
-- [later: Task 13] terminal/Screen.zig: Screen: promptClickMove click right of input cursor on last char
+- [x] terminal/Screen.zig: Screen: promptClickMove line right basic
+- [x] terminal/Screen.zig: Screen: promptClickMove line right cursor not on input
+- [x] terminal/Screen.zig: Screen: promptClickMove line right click on same position
+- [x] terminal/Screen.zig: Screen: promptClickMove line right skips non-input cells
+- [x] terminal/Screen.zig: Screen: promptClickMove line right soft-wrapped line
+- [x] terminal/Screen.zig: Screen: promptClickMove disabled when click is none
+- [x] terminal/Screen.zig: Screen: promptClickMove line right stops at hard wrap
+- [x] terminal/Screen.zig: Screen: promptClickMove line right stops at non-continuation row
+- [x] terminal/Screen.zig: Screen: promptClickMove line left basic
+- [x] terminal/Screen.zig: Screen: promptClickMove line left skips non-input cells
+- [x] terminal/Screen.zig: Screen: promptClickMove line left soft-wrapped line
+- [x] terminal/Screen.zig: Screen: promptClickMove line left stops at hard wrap
+- [x] terminal/Screen.zig: Screen: promptClickMove click right of input same line
+- [x] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end
+- [x] terminal/Screen.zig: Screen: promptClickMove click right of input on lower line
+- [x] terminal/Screen.zig: Screen: promptClickMove click right of input cursor at end lower line
+- [x] terminal/Screen.zig: Screen: promptClickMove click right of input cursor on last char
 - [ ] terminal/Screen.zig: Screen: cursorScrollRegionUp recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorScrollRegionUp cross-page recycled row has default metadata
 - [ ] terminal/Screen.zig: Screen: cursorScrollAbove cross-page recycled row has default metadata
@@ -1172,7 +1172,7 @@ names the assertions that were dropped and where they come back.
 - [x] terminal/stream.zig: stream: DECRQM dispatch
 - [ ] terminal/stream.zig: stream: ansi set mode (SM) and reset mode (RM) with unknown value
 - [ ] terminal/stream.zig: stream: restore mode
-- [ ] terminal/stream.zig: stream: pop kitty keyboard with no params defaults to 1
+- [x] terminal/stream.zig: stream: pop kitty keyboard with no params defaults to 1
 - [ ] terminal/stream.zig: stream: DECSCA
 - [ ] terminal/stream.zig: stream: DECED, DECSED
 - [ ] terminal/stream.zig: stream: DECEL, DECSEL
@@ -1694,146 +1694,146 @@ names the assertions that were dropped and where they come back.
 - [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure falls back to fixed buffer
 - [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: allocation failure while growing truncates
 - [skip: unknown-OSC reporting is opt-in in Ghostty and kimbo-vt has no consumer] terminal/osc/parsers/unknown.zig: OSC unknown: nextSlice matches per-byte parsing
-- [ ] input/key_encode.zig: modifier sequence values
-- [ ] input/key_encode.zig: modifier sequence values #2
-- [ ] input/key_encode.zig: KittySequence: backspace
-- [ ] input/key_encode.zig: KittySequence: text
-- [ ] input/key_encode.zig: KittySequence: text with control characters
-- [ ] input/key_encode.zig: KittySequence: special no mods
-- [ ] input/key_encode.zig: KittySequence: special mods only
-- [ ] input/key_encode.zig: KittySequence: special mods and event
-- [ ] input/key_encode.zig: kitty: plain text
-- [ ] input/key_encode.zig: kitty: repeat with just disambiguate
-- [ ] input/key_encode.zig: kitty: enter, backspace, tab
-- [ ] input/key_encode.zig: kitty: shift+backspace emits CSI u
-- [ ] input/key_encode.zig: kitty: alt+backspace emits CSI u
-- [ ] input/key_encode.zig: kitty: shift+enter emits CSI u
-- [ ] input/key_encode.zig: kitty: shift+tab emits CSI u
-- [ ] input/key_encode.zig: kitty: enter with all flags
-- [ ] input/key_encode.zig: kitty: ctrl with all flags
-- [ ] input/key_encode.zig: kitty: ctrl release with ctrl mod set
-- [ ] input/key_encode.zig: kitty: delete
-- [ ] input/key_encode.zig: kitty: composing with no modifier
-- [ ] input/key_encode.zig: kitty: composing with modifier
-- [ ] input/key_encode.zig: kitty: composed text with report all
-- [ ] input/key_encode.zig: kitty: text fallback on release
-- [ ] input/key_encode.zig: kitty: text fallback on repeat
-- [ ] input/key_encode.zig: kitty: shift+a on US keyboard
-- [ ] input/key_encode.zig: kitty: matching unshifted codepoint
-- [ ] input/key_encode.zig: kitty: report alternates with caps
-- [ ] input/key_encode.zig: kitty: report alternates colon (shift+';')
-- [ ] input/key_encode.zig: kitty: report alternates with ru layout
-- [ ] input/key_encode.zig: kitty: report alternates with ru layout shifted
-- [ ] input/key_encode.zig: kitty: report alternates with ru layout caps lock
-- [ ] input/key_encode.zig: kitty: report alternates with hu layout release
-- [ ] input/key_encode.zig: kitty: up arrow with utf8
-- [ ] input/key_encode.zig: kitty: shift+tab
-- [ ] input/key_encode.zig: kitty: left shift
-- [ ] input/key_encode.zig: kitty: left shift with report all
-- [ ] input/key_encode.zig: kitty: report associated with alt text on macOS with option
-- [ ] input/key_encode.zig: kitty: report associated with alt text on macOS with alt
-- [ ] input/key_encode.zig: kitty: report associated with modifiers
-- [ ] input/key_encode.zig: kitty: report associated
-- [ ] input/key_encode.zig: kitty: report associated on release
-- [ ] input/key_encode.zig: kitty: alternates omit control characters
-- [ ] input/key_encode.zig: kitty: enter with utf8 (dead key state)
-- [ ] input/key_encode.zig: kitty: keypad number
-- [ ] input/key_encode.zig: kitty: backspace with utf8 (dead key state)
-- [ ] input/key_encode.zig: legacy: backspace with utf8 (dead key state)
-- [ ] input/key_encode.zig: kitty: backspace (DECBKM reset) (report_all: true)
-- [ ] input/key_encode.zig: kitty: backspace (DECBKM set) (report_all: true)
-- [ ] input/key_encode.zig: legacy: enter with utf8 (dead key state)
-- [ ] input/key_encode.zig: legacy: esc with utf8 (dead key state)
-- [ ] input/key_encode.zig: legacy: alt+escape with modify other state 2
-- [ ] input/key_encode.zig: legacy: ctrl+shift+minus (underscore on US)
-- [ ] input/key_encode.zig: legacy: ctrl+alt+c
-- [ ] input/key_encode.zig: legacy: alt+c
-- [ ] input/key_encode.zig: legacy: alt+e only unshifted
-- [ ] input/key_encode.zig: legacy: alt+unicode
-- [ ] input/key_encode.zig: legacy: alt+unicode only unshifted
-- [ ] input/key_encode.zig: legacy: alt+unicode without unshifted
-- [ ] input/key_encode.zig: legacy: alt+x macos
-- [ ] input/key_encode.zig: legacy: shift+alt+. macos
-- [ ] input/key_encode.zig: legacy: alt+ф
-- [ ] input/key_encode.zig: legacy: ctrl+c
-- [ ] input/key_encode.zig: legacy: ctrl+space
-- [ ] input/key_encode.zig: legacy: ctrl+shift+backspace
-- [ ] input/key_encode.zig: legacy: ctrl+alt+shift+backspace
-- [ ] input/key_encode.zig: legacy: backspace (DECBKM reset)
-- [ ] input/key_encode.zig: legacy: backspace (DECBKM reset, with ctrl)
-- [ ] input/key_encode.zig: legacy: backspace (DECBKM set)
-- [ ] input/key_encode.zig: legacy: backspace (DECBKM set, with ctrl)
-- [ ] input/key_encode.zig: legacy: ctrl+shift+char with modify other state 2
-- [ ] input/key_encode.zig: legacy: ctrl+char with modify other state 2
-- [ ] input/key_encode.zig: legacy: ctrl+char without modify other state 2
-- [ ] input/key_encode.zig: legacy: ctrl+shift+char with modify other state 2 and consumed mods
-- [ ] input/key_encode.zig: legacy: alt+digit with modify other state 2
-- [ ] input/key_encode.zig: legacy: alt+digit with modify other state 2 and macos-option-as-alt = false
-- [ ] input/key_encode.zig: legacy: fixterm awkward letters
-- [ ] input/key_encode.zig: legacy: ctrl+shift+letter ascii
-- [ ] input/key_encode.zig: legacy: shift+function key should use all mods
-- [ ] input/key_encode.zig: legacy: keypad enter
-- [ ] input/key_encode.zig: legacy: keypad 1
-- [ ] input/key_encode.zig: legacy: keypad 1 with modify other state 2
-- [ ] input/key_encode.zig: legacy: keypad 1 with application keypad
-- [ ] input/key_encode.zig: legacy: keypad 1 with application keypad and numlock
-- [ ] input/key_encode.zig: legacy: keypad 1 with application keypad and numlock ignore
-- [ ] input/key_encode.zig: legacy: f1
-- [ ] input/key_encode.zig: legacy: f13 through f25
-- [ ] input/key_encode.zig: legacy: help and context menu
-- [ ] input/key_encode.zig: legacy: left_shift+tab
-- [ ] input/key_encode.zig: legacy: right_shift+tab
-- [ ] input/key_encode.zig: legacy: hu layout ctrl+ő sends proper codepoint
-- [ ] input/key_encode.zig: legacy: super-only on macOS with text
-- [ ] input/key_encode.zig: legacy: super and other mods on macOS with text
-- [ ] input/key_encode.zig: legacy: backspace with DEL utf8 (DECBKM reset)
-- [ ] input/key_encode.zig: legacy: backspace with DEL utf8 (DECBKM set)
-- [ ] input/key_encode.zig: ctrlseq: normal ctrl c
-- [ ] input/key_encode.zig: ctrlseq: normal ctrl c, right control
-- [ ] input/key_encode.zig: ctrlseq: alt should be allowed
-- [ ] input/key_encode.zig: ctrlseq: no ctrl does nothing
-- [ ] input/key_encode.zig: ctrlseq: shifted non-character
-- [ ] input/key_encode.zig: ctrlseq: caps ascii letter
-- [ ] input/key_encode.zig: ctrlseq: shift does not generate ctrl seq
-- [ ] input/key_encode.zig: ctrlseq: russian ctrl c
-- [ ] input/key_encode.zig: ctrlseq: russian shifted ctrl c
-- [ ] input/key_encode.zig: ctrlseq: russian alt ctrl c
-- [ ] input/key_encode.zig: ctrlseq: right ctrl c
-- [ ] input/mouse_encode.zig: shouldReport: none mode never reports
-- [ ] input/mouse_encode.zig: shouldReport: x10 reports only left/middle/right press
-- [ ] input/mouse_encode.zig: shouldReport: normal reports press and release but not motion
-- [ ] input/mouse_encode.zig: shouldReport: button mode requires a button
-- [ ] input/mouse_encode.zig: shouldReport: any mode reports everything
-- [ ] input/mouse_encode.zig: x10 press left
-- [ ] input/mouse_encode.zig: x10 ignores release
-- [ ] input/mouse_encode.zig: normal ignores motion
-- [ ] input/mouse_encode.zig: button mode requires button
-- [ ] input/mouse_encode.zig: sgr release keeps button identity
-- [ ] input/mouse_encode.zig: sgr motion with no button
-- [ ] input/mouse_encode.zig: urxvt with modifiers
-- [ ] input/mouse_encode.zig: utf8 encodes large coordinates
-- [ ] input/mouse_encode.zig: utf8 encodes extended mouse buttons
-- [ ] input/mouse_encode.zig: x10 coordinate limit
-- [ ] input/mouse_encode.zig: sgr wheel button mappings
-- [ ] input/mouse_encode.zig: urxvt release uses legacy button 3 encoding
-- [ ] input/mouse_encode.zig: unsupported button is ignored
-- [ ] input/mouse_encode.zig: sgr pixels uses terminal-space cursor coordinates
-- [ ] input/mouse_encode.zig: sgr pixels release keeps button identity
-- [ ] input/mouse_encode.zig: position exactly at viewport boundary is encoded in final cell
-- [ ] input/mouse_encode.zig: outside viewport motion with no pressed button is ignored
-- [ ] input/mouse_encode.zig: outside viewport motion with pressed button is reported
-- [ ] input/mouse_encode.zig: motion is deduped by last cell except sgr pixels
-- [ ] input/paste.zig: encodeWriter bracketed
-- [ ] input/paste.zig: encodeWriter unbracketed
-- [ ] input/paste.zig: encodeWriter empty
-- [ ] input/paste.zig: encodeWriter chunks through a small writer buffer
-- [ ] input/paste.zig: encodeWriter too small
-- [ ] input/paste.zig: encode bracketed
-- [ ] input/paste.zig: encode unbracketed no newlines
-- [ ] input/paste.zig: encode unbracketed newlines const
-- [ ] input/paste.zig: encode unbracketed newlines
-- [ ] input/paste.zig: encode unbracketed windows-stye newline
-- [ ] input/paste.zig: encode strip unsafe bytes const
-- [ ] input/paste.zig: encode strip unsafe bytes mutable bracketed
-- [ ] input/paste.zig: encode strip unsafe bytes mutable unbracketed
-- [ ] input/paste.zig: encode strip multiple unsafe bytes
+- [x] input/key_encode.zig: modifier sequence values
+- [x] input/key_encode.zig: modifier sequence values #2
+- [x] input/key_encode.zig: KittySequence: backspace
+- [x] input/key_encode.zig: KittySequence: text
+- [x] input/key_encode.zig: KittySequence: text with control characters
+- [x] input/key_encode.zig: KittySequence: special no mods
+- [x] input/key_encode.zig: KittySequence: special mods only
+- [x] input/key_encode.zig: KittySequence: special mods and event
+- [x] input/key_encode.zig: kitty: plain text
+- [x] input/key_encode.zig: kitty: repeat with just disambiguate
+- [x] input/key_encode.zig: kitty: enter, backspace, tab
+- [x] input/key_encode.zig: kitty: shift+backspace emits CSI u
+- [x] input/key_encode.zig: kitty: alt+backspace emits CSI u
+- [x] input/key_encode.zig: kitty: shift+enter emits CSI u
+- [x] input/key_encode.zig: kitty: shift+tab emits CSI u
+- [x] input/key_encode.zig: kitty: enter with all flags
+- [x] input/key_encode.zig: kitty: ctrl with all flags
+- [x] input/key_encode.zig: kitty: ctrl release with ctrl mod set
+- [x] input/key_encode.zig: kitty: delete
+- [x] input/key_encode.zig: kitty: composing with no modifier
+- [x] input/key_encode.zig: kitty: composing with modifier
+- [x] input/key_encode.zig: kitty: composed text with report all
+- [x] input/key_encode.zig: kitty: text fallback on release
+- [x] input/key_encode.zig: kitty: text fallback on repeat
+- [x] input/key_encode.zig: kitty: shift+a on US keyboard
+- [x] input/key_encode.zig: kitty: matching unshifted codepoint
+- [x] input/key_encode.zig: kitty: report alternates with caps
+- [x] input/key_encode.zig: kitty: report alternates colon (shift+';')
+- [x] input/key_encode.zig: kitty: report alternates with ru layout
+- [x] input/key_encode.zig: kitty: report alternates with ru layout shifted
+- [x] input/key_encode.zig: kitty: report alternates with ru layout caps lock
+- [x] input/key_encode.zig: kitty: report alternates with hu layout release
+- [x] input/key_encode.zig: kitty: up arrow with utf8
+- [x] input/key_encode.zig: kitty: shift+tab
+- [x] input/key_encode.zig: kitty: left shift
+- [x] input/key_encode.zig: kitty: left shift with report all
+- [x] input/key_encode.zig: kitty: report associated with alt text on macOS with option
+- [x] input/key_encode.zig: kitty: report associated with alt text on macOS with alt
+- [x] input/key_encode.zig: kitty: report associated with modifiers
+- [x] input/key_encode.zig: kitty: report associated
+- [x] input/key_encode.zig: kitty: report associated on release
+- [x] input/key_encode.zig: kitty: alternates omit control characters
+- [x] input/key_encode.zig: kitty: enter with utf8 (dead key state)
+- [x] input/key_encode.zig: kitty: keypad number
+- [x] input/key_encode.zig: kitty: backspace with utf8 (dead key state)
+- [x] input/key_encode.zig: legacy: backspace with utf8 (dead key state)
+- [x] input/key_encode.zig: kitty: backspace (DECBKM reset) (report_all: true)
+- [x] input/key_encode.zig: kitty: backspace (DECBKM set) (report_all: true)
+- [x] input/key_encode.zig: legacy: enter with utf8 (dead key state)
+- [x] input/key_encode.zig: legacy: esc with utf8 (dead key state)
+- [x] input/key_encode.zig: legacy: alt+escape with modify other state 2
+- [x] input/key_encode.zig: legacy: ctrl+shift+minus (underscore on US)
+- [x] input/key_encode.zig: legacy: ctrl+alt+c
+- [x] input/key_encode.zig: legacy: alt+c
+- [x] input/key_encode.zig: legacy: alt+e only unshifted
+- [x] input/key_encode.zig: legacy: alt+unicode
+- [x] input/key_encode.zig: legacy: alt+unicode only unshifted
+- [x] input/key_encode.zig: legacy: alt+unicode without unshifted
+- [x] input/key_encode.zig: legacy: alt+x macos
+- [x] input/key_encode.zig: legacy: shift+alt+. macos
+- [x] input/key_encode.zig: legacy: alt+ф
+- [x] input/key_encode.zig: legacy: ctrl+c
+- [x] input/key_encode.zig: legacy: ctrl+space
+- [x] input/key_encode.zig: legacy: ctrl+shift+backspace
+- [x] input/key_encode.zig: legacy: ctrl+alt+shift+backspace
+- [x] input/key_encode.zig: legacy: backspace (DECBKM reset)
+- [x] input/key_encode.zig: legacy: backspace (DECBKM reset, with ctrl)
+- [x] input/key_encode.zig: legacy: backspace (DECBKM set)
+- [x] input/key_encode.zig: legacy: backspace (DECBKM set, with ctrl)
+- [x] input/key_encode.zig: legacy: ctrl+shift+char with modify other state 2
+- [x] input/key_encode.zig: legacy: ctrl+char with modify other state 2
+- [x] input/key_encode.zig: legacy: ctrl+char without modify other state 2
+- [x] input/key_encode.zig: legacy: ctrl+shift+char with modify other state 2 and consumed mods
+- [x] input/key_encode.zig: legacy: alt+digit with modify other state 2
+- [x] input/key_encode.zig: legacy: alt+digit with modify other state 2 and macos-option-as-alt = false
+- [x] input/key_encode.zig: legacy: fixterm awkward letters
+- [x] input/key_encode.zig: legacy: ctrl+shift+letter ascii
+- [x] input/key_encode.zig: legacy: shift+function key should use all mods
+- [x] input/key_encode.zig: legacy: keypad enter
+- [x] input/key_encode.zig: legacy: keypad 1
+- [x] input/key_encode.zig: legacy: keypad 1 with modify other state 2
+- [x] input/key_encode.zig: legacy: keypad 1 with application keypad
+- [x] input/key_encode.zig: legacy: keypad 1 with application keypad and numlock
+- [x] input/key_encode.zig: legacy: keypad 1 with application keypad and numlock ignore
+- [x] input/key_encode.zig: legacy: f1
+- [x] input/key_encode.zig: legacy: f13 through f25
+- [x] input/key_encode.zig: legacy: help and context menu
+- [x] input/key_encode.zig: legacy: left_shift+tab
+- [x] input/key_encode.zig: legacy: right_shift+tab
+- [x] input/key_encode.zig: legacy: hu layout ctrl+ő sends proper codepoint
+- [x] input/key_encode.zig: legacy: super-only on macOS with text
+- [x] input/key_encode.zig: legacy: super and other mods on macOS with text
+- [x] input/key_encode.zig: legacy: backspace with DEL utf8 (DECBKM reset)
+- [x] input/key_encode.zig: legacy: backspace with DEL utf8 (DECBKM set)
+- [x] input/key_encode.zig: ctrlseq: normal ctrl c
+- [x] input/key_encode.zig: ctrlseq: normal ctrl c, right control
+- [x] input/key_encode.zig: ctrlseq: alt should be allowed
+- [x] input/key_encode.zig: ctrlseq: no ctrl does nothing
+- [x] input/key_encode.zig: ctrlseq: shifted non-character
+- [x] input/key_encode.zig: ctrlseq: caps ascii letter
+- [x] input/key_encode.zig: ctrlseq: shift does not generate ctrl seq
+- [x] input/key_encode.zig: ctrlseq: russian ctrl c
+- [x] input/key_encode.zig: ctrlseq: russian shifted ctrl c
+- [x] input/key_encode.zig: ctrlseq: russian alt ctrl c
+- [x] input/key_encode.zig: ctrlseq: right ctrl c
+- [x] input/mouse_encode.zig: shouldReport: none mode never reports
+- [x] input/mouse_encode.zig: shouldReport: x10 reports only left/middle/right press
+- [x] input/mouse_encode.zig: shouldReport: normal reports press and release but not motion
+- [x] input/mouse_encode.zig: shouldReport: button mode requires a button
+- [x] input/mouse_encode.zig: shouldReport: any mode reports everything
+- [x] input/mouse_encode.zig: x10 press left
+- [x] input/mouse_encode.zig: x10 ignores release
+- [x] input/mouse_encode.zig: normal ignores motion
+- [x] input/mouse_encode.zig: button mode requires button
+- [x] input/mouse_encode.zig: sgr release keeps button identity
+- [x] input/mouse_encode.zig: sgr motion with no button
+- [x] input/mouse_encode.zig: urxvt with modifiers
+- [x] input/mouse_encode.zig: utf8 encodes large coordinates
+- [x] input/mouse_encode.zig: utf8 encodes extended mouse buttons
+- [x] input/mouse_encode.zig: x10 coordinate limit
+- [x] input/mouse_encode.zig: sgr wheel button mappings
+- [x] input/mouse_encode.zig: urxvt release uses legacy button 3 encoding
+- [x] input/mouse_encode.zig: unsupported button is ignored
+- [x] input/mouse_encode.zig: sgr pixels uses terminal-space cursor coordinates
+- [x] input/mouse_encode.zig: sgr pixels release keeps button identity
+- [x] input/mouse_encode.zig: position exactly at viewport boundary is encoded in final cell
+- [x] input/mouse_encode.zig: outside viewport motion with no pressed button is ignored
+- [x] input/mouse_encode.zig: outside viewport motion with pressed button is reported
+- [x] input/mouse_encode.zig: motion is deduped by last cell except sgr pixels
+- [x] input/paste.zig: encodeWriter bracketed
+- [x] input/paste.zig: encodeWriter unbracketed
+- [x] input/paste.zig: encodeWriter empty
+- [x] input/paste.zig: encodeWriter chunks through a small writer buffer
+- [skip: the output is a growing Vec, so a full writer cannot happen] input/paste.zig: encodeWriter too small
+- [x] input/paste.zig: encode bracketed
+- [x] input/paste.zig: encode unbracketed no newlines
+- [skip: encode_paste reads a slice and writes a copy, so no mutable input is required] input/paste.zig: encode unbracketed newlines const
+- [x] input/paste.zig: encode unbracketed newlines
+- [x] input/paste.zig: encode unbracketed windows-stye newline
+- [skip: encode_paste reads a slice and writes a copy, so no mutable input is required] input/paste.zig: encode strip unsafe bytes const
+- [x] input/paste.zig: encode strip unsafe bytes mutable bracketed
+- [x] input/paste.zig: encode strip unsafe bytes mutable unbracketed
+- [x] input/paste.zig: encode strip multiple unsafe bytes

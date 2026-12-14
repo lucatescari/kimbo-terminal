@@ -42,6 +42,7 @@ mod charsets;
 mod cursor;
 mod dcs;
 mod edit;
+mod input;
 mod modes;
 mod osc;
 mod osc_color;
@@ -63,6 +64,7 @@ mod tests;
 mod unicode_tests;
 
 pub use cursor::{CursorState, CursorStyle};
+pub use input::PromptClickMove;
 pub use modes::{mode_from_int, Mode, Modes};
 pub use palette::{Palette, Rgb};
 pub use reports::{ColorScheme, DeviceAttributes, StatusDisplay, SYNC_OUTPUT_TIMEOUT};
@@ -455,6 +457,8 @@ pub(crate) struct Core {
     /// Whether the shell redraws its prompt after a resize (OSC 133
     /// `redraw=`; Ghostty's `flags.shell_redraws_prompt`).
     pub(crate) shell_redraws_prompt: Redraw,
+    /// What the input encoders read besides the modes (see `input`).
+    pub(crate) input: input::InputFlags,
     /// Name comparisons XTGETTCAP lookups made, for the tests that keep
     /// a long request from scanning the capability table per key.
     #[cfg(test)]
@@ -491,6 +495,7 @@ impl Core {
             cwd: None,
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
+            input: input::InputFlags::default(),
             #[cfg(test)]
             xtgettcap_comparisons: 0,
         }

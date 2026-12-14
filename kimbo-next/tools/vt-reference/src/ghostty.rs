@@ -239,6 +239,25 @@ impl GhosttyTerminal {
         }
     }
 
+    /// The libghostty-vt terminal, for the input encoders' options
+    /// (`set_options_from_terminal`) and state getters.
+    pub fn terminal(&self) -> &Terminal<'static, 'static> {
+        &self.term
+    }
+
+    /// Paste `text` as `text/plain` through Ghostty's terminal paste (with
+    /// its default options). `Err(Rejected)` means Ghostty judged the text
+    /// unsafe for the terminal's mode; the bytes it writes go to
+    /// [`GhosttyTerminal::take_pty_output`].
+    pub fn paste_text(&mut self, text: &[u8]) -> libghostty_vt::error::Result<bool> {
+        use libghostty_vt::effect::ClipboardMime;
+        let mime = ClipboardMime::new(b"text/plain");
+        self.term
+            .paste(libghostty_vt::paste::Options::new(), &[mime], |_, w| {
+                w.write_all(text)
+            })
+    }
+
     /// The bytes Ghostty wrote to the pty since the last call.
     pub fn take_pty_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut *self.pty.borrow_mut())

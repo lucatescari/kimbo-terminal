@@ -6,9 +6,10 @@
 //!
 //! Every mode Ghostty knows is here, set or not, so a program that sets one
 //! reads it back with [`Modes::get`]. What a mode does lives with the
-//! operation it changes (printing, cursor movement, screens); the mouse
-//! reporting modes only store their bit until key and mouse encoding
-//! arrives (Task 13).
+//! operation it changes (printing, cursor movement, screens). The modes
+//! the input encoders read reach them through `Terminal::key_options`,
+//! `Terminal::paste_options` and the mouse tracking and format, which
+//! follow the last mouse mode set (see `crate::input`).
 
 macro_rules! modes {
     ($( $name:ident = $value:literal, $ansi:literal, default $default:literal, configurable $cfg:literal; )*) => {
