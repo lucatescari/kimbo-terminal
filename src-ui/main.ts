@@ -21,8 +21,8 @@ import { initStatusBar, stopStatusBarPolling } from "./status-bar";
 import { startTabActivityPoll, stopTabActivityPoll } from "./tab-activity";
 import { initCommandPalette } from "./command-palette";
 import { initWindowActivationTracking } from "./window-activation";
-import { applyRoot, onChange as onPrefsChange, getPrefs } from "./ui-prefs";
-import { loadSession, startSessionAutosave } from "./session-state";
+import { applyRoot, onChange as onPrefsChange, getPrefs, syncPrefsToBridge } from "./ui-prefs";
+import { loadSession, startSessionAutosave, syncSessionToBridge } from "./session-state";
 import { setToastPosition, normalizeToastPosition } from "./toast";
 
 interface BootConfig {
@@ -137,6 +137,10 @@ async function init() {
   // first snapshot the poller sees is a real session and we don't blow the
   // saved state away with a "zero tabs" write during the split-second
   // before openInitialTabs awaits its first createTab.
+  // One copy of both to the JSON bridge, so an unchanged install still gets
+  // its files.
+  syncPrefsToBridge();
+  syncSessionToBridge();
   const stopSessionAutosave = startSessionAutosave(() => snapshotOpenTabs());
 
   // Tear down polling intervals on page unload so closures and Tauri IPC
