@@ -16,7 +16,7 @@
 use std::time::{Duration, Instant};
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use kimbo_vt::storage::row::RowId;
+use kimbo_vt::RowId;
 use kimbo_vt::{Config, Terminal};
 
 mod inputs;

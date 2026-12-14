@@ -37,9 +37,25 @@ gpui = "=0.3.0"
 # no text at all.
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 kimbo-config = { path = "../crates/kimbo-config" }
+kimbo-vt = { path = "crates/kimbo-vt" }
+# PTY spawning and coalesced reads, shared with the shipping app.
+kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
+# Wakes the UI thread from a pane's reader thread (already in gpui's tree).
+async-channel = "2"
+# The engine lock (src/pane): handed to a waiting UI thread on unlock
+# (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
+parking_lot = "0.12"
 log = "0.4"
 raw-window-handle = "0.6"
+# The safety-net engine (src/engine/alacritty.rs), off by default: it exists
+# so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
+# 1b can measure both engines. Build with `--features engine-alacritty` and
+# run with KIMBO_NEXT_ENGINE=alacritty.
+alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
+
+[features]
+engine-alacritty = ["dep:alacritty_terminal"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
@@ -63,6 +79,9 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
+# Reads the bench harness's JSON result (tests/bench_cli.rs); already in
+# gpui's tree.
+serde_json = "1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -87,6 +106,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 [[test]]
 name = "pixels"
 path = "tests/pixels.rs"
+harness = false
+
+# Terminal drawing pixel tests: same runner pattern as pixels.
+[[test]]
+name = "term_pixels"
+path = "tests/term_pixels.rs"
 harness = false
 
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view

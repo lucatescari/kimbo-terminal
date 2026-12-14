@@ -1,0 +1,1049 @@
+//! The terminal view: one pane's grid, drawn on the GPU.
+//!
+//! [`TerminalView`] owns a [`Pane`] and keeps a copy of the rows it last
+//! drew. Each frame it locks the engine only to copy out what changed
+//! (`take_damage`, then `read_row` for the damaged rows, the cursor and,
+//! after a colour change, the colours), then shapes rows through its
+//! [`RowCache`] and hands them to [`TerminalElement`], which paints
+//! backgrounds, text and the cursor. Nothing gpui runs on the pane's reader
+//! thread: its waker only pokes a channel, and a task on the UI thread
+//! turns that into `cx.notify()`.
+//!
+//! The viewport can be scrolled back into history ([`TerminalView::scroll_lines`],
+//! the mouse wheel). Screen row `r` then shows engine row `r - offset`
+//! (negative rows are history). New output keeps a scrolled back viewport
+//! on the same rows. On an engine with stable row ids (kimbo-vt) the view
+//! finds the row it showed at the top again, so this holds also once the
+//! scrollback is full and across a resize; when that row is evicted the
+//! viewport goes to the oldest row. Without row ids (alacritty) the offset
+//! grows with history only: once the scrollback is full the offset stays
+//! and the rows under the viewport move up with the output, and a resize
+//! keeps the offset. At offset 0 the view follows the bottom.
+//!
+//! The grid follows the element's size. A new window's pane is fitted on
+//! its first frame. Later, each frame computes the columns and rows the
+//! bounds hold, and once that size has not changed for [`RESIZE_DEBOUNCE`]
+//! the pane (engine and PTY together) is resized, once per settled size.
+//! A grid the program resized itself (DECCOLM) is fitted back the same way.
+//!
+//! While a program holds synchronized output (mode 2026) the view reads
+//! nothing and draws its last frame again, for at most
+//! [`SYNC_HOLD_TIMEOUT`] from when it first saw the hold; a timer wakes it
+//! then, so it draws even when no more output comes, and the view ends the
+//! hold in the engine (`TerminalEngine::end_synchronized`). The program's
+//! next begin is a new hold with its own timeout.
+//!
+//! The view is the only consumer of the pane's events
+//! ([`Pane::take_events`]): it drains them when the pane wakes it, also
+//! while hidden, and before each frame. Colour changes and synchronized
+//! output holds it handles itself; titles, working directories, bells,
+//! clipboard writes and notifications it re-emits as
+//! [`TerminalEvent::Engine`] for its tab, with [`TerminalEvent::Output`]
+//! after new output and [`TerminalEvent::Exited`] once the shell has ended.
+//!
+//! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
+//! keeps no shaped rows and no copy of the grid, and draws from scratch
+//! when it is shown again.
+
+pub mod element;
+pub mod font;
+pub mod input;
+pub mod row_cache;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{
+    div, point, px, size, App, AsyncApp, Bounds, EventEmitter, FocusHandle, Global, Hsla,
+    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity,
+    Window,
+};
+use kimbo_config::config::FontConfig;
+use kimbo_config::JsonResolvedTheme;
+
+use crate::engine::{
+    CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
+    EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
+};
+use crate::pane::{Pane, PaneOptions, PaneState};
+
+pub use element::TerminalElement;
+pub use font::{CellMetrics, FALLBACK_FAMILY};
+pub use row_cache::{RowCache, ShapedRow};
+
+use row_cache::{cell_colors, rgb_to_rgba, shape_row};
+
+/// The key context of a focused terminal, for key bindings (`cmd-v`).
+pub const KEY_CONTEXT: &str = "Terminal";
+/// Width of the bar cursor, in logical pixels.
+pub const BAR_CURSOR_WIDTH: f32 = 2.0;
+/// Height of the underline cursor, in logical pixels.
+pub const UNDERLINE_CURSOR_HEIGHT: f32 = 2.0;
+/// Border of the hollow block cursor (inactive window), in logical pixels.
+pub const HOLLOW_CURSOR_BORDER: f32 = 1.0;
+/// How long the content size must stay the same before the pane is
+/// resized to it (a window drag resizes the PTY once, at the end).
+pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
+/// The longest the view keeps its last frame for a synchronized output
+/// hold (Ghostty's `sync_reset_ms`).
+pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How a new window starts its terminal: the pane options (shell, size,
+/// scrollback) and the font. Without this gpui global a window runs the
+/// user's login shell with the default font. Tests install one that runs
+/// `/bin/sh` with an empty `ENV` and a temporary `HOME`.
+#[derive(Clone, Debug)]
+pub struct TerminalLaunch {
+    pub pane: PaneOptions,
+    pub font: FontConfig,
+    /// The grid follows the window's content area (the default). Off, the
+    /// pane keeps `pane.cols` x `pane.rows`: for tests that draw a fixed
+    /// grid.
+    pub fit_to_window: bool,
+}
+
+impl Default for TerminalLaunch {
+    fn default() -> Self {
+        TerminalLaunch {
+            pane: PaneOptions::default(),
+            font: FontConfig::default(),
+            fit_to_window: true,
+        }
+    }
+}
+
+impl Global for TerminalLaunch {}
+
+impl TerminalLaunch {
+    /// `/bin/sh` with an empty `ENV` and `home` (created) as `HOME`, so the
+    /// shell reads none of the user's config. For tests and benchmarks;
+    /// the default font and size.
+    pub fn isolated_sh(home: std::path::PathBuf) -> Self {
+        if let Err(error) = std::fs::create_dir_all(&home) {
+            log::warn!("could not create {}: {error}", home.display());
+        }
+        TerminalLaunch {
+            pane: PaneOptions {
+                shell: Some("/bin/sh".into()),
+                env: vec![
+                    ("ENV".into(), String::new()),
+                    ("HOME".into(), home.display().to_string()),
+                ],
+                ..PaneOptions::default()
+            },
+            font: FontConfig::default(),
+            fit_to_window: true,
+        }
+    }
+}
+
+/// One row as last copied from the engine, with the row cache key its
+/// shaped copy lives under: the row's id and a generation that changes only
+/// when the cells change. A re-read row whose cells did not change keeps
+/// its key, also when the engine gave it a new id (alacritty numbers every
+/// read afresh), so it is not shaped again.
+#[derive(Clone, Debug)]
+struct SnapRow {
+    row: RenderRow,
+    key: (RowId, u64),
+}
+
+impl Default for SnapRow {
+    /// A row not read yet: no cells, a key no shaped row uses.
+    fn default() -> Self {
+        SnapRow {
+            row: RenderRow::default(),
+            key: (RowId(0), 0),
+        }
+    }
+}
+
+/// How the cursor is drawn this frame.
+#[derive(Clone, Debug)]
+pub(crate) enum CursorPaint {
+    /// A filled block, with the glyph under it drawn again in the cell's
+    /// background colour so it stays readable.
+    Block {
+        bounds: Bounds<Pixels>,
+        color: Hsla,
+        glyph: Option<Box<ShapedLine>>,
+    },
+    /// The cell outline: a block cursor in an inactive window.
+    Hollow { bounds: Bounds<Pixels>, color: Hsla },
+    /// A filled rectangle: bar and underline cursors.
+    Rect { bounds: Bounds<Pixels>, color: Hsla },
+}
+
+/// Everything [`TerminalElement`] paints in one frame (its prepaint state).
+pub struct Frame {
+    pub(crate) rows: Vec<Rc<ShapedRow>>,
+    pub(crate) cell: Size<Pixels>,
+    pub(crate) background: Hsla,
+    pub(crate) cursor: Option<CursorPaint>,
+}
+
+/// What a view tells its tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalEvent {
+    /// The pane had new output (at most once per wake of the pane, so at
+    /// most every `FRAME_INTERVAL` during a flood).
+    Output,
+    /// An engine event for the tab: `Title`, `Cwd`, `Bell`, `Clipboard` or
+    /// `Notification`. The view keeps colour changes and render holds.
+    Engine(EngineEvent),
+    /// The shell exited and all its output was fed (raised once).
+    Exited(Option<i32>),
+}
+
+/// A pane's grid as a gpui view.
+pub struct TerminalView {
+    pane: Pane,
+    font: FontConfig,
+    metrics: CellMetrics,
+    colors: EngineResolvedColors,
+    /// A `ColorsChanged` arrived and the colours were not read yet (a
+    /// synchronized output hold defers the read).
+    colors_dirty: bool,
+    opacity: f32,
+    rows: Vec<SnapRow>,
+    cursor: EngineCursor,
+    next_generation: u64,
+    cache: RowCache,
+    events: Vec<crate::engine::EngineEvent>,
+    grid_origin: Option<Point<Pixels>>,
+    frames: u64,
+    /// The engine's grid size as last read.
+    grid: (u16, u16),
+    /// Rows the viewport is scrolled back into history (0: at the bottom).
+    offset: usize,
+    /// The offset of the rows in `rows` (kept while hidden: the offset
+    /// `hidden_anchor` was drawn at).
+    drawn_offset: usize,
+    /// The id of the top row drawn before the view was hidden, when it was
+    /// scrolled back on an engine with row ids: a hidden view keeps no
+    /// rows, and this lets it find the same rows when it is shown again.
+    hidden_anchor: Option<RowId>,
+    /// History length at the last read, to keep a scrolled back viewport
+    /// on its rows as history grows.
+    last_history: usize,
+    /// Wheel movement not yet a whole row, in rows.
+    scroll_accum: f32,
+    /// The grid size the content bounds hold, last computed.
+    resize_target: Option<(u16, u16)>,
+    /// Resizes the pane to `resize_target` once it has settled.
+    resize_task: Option<Task<()>>,
+    /// `resize_task` has not run yet.
+    resize_pending: bool,
+    /// The pane was fitted to the content area at least once.
+    fitted_once: bool,
+    /// The grid follows the content area (off: the pane keeps its size).
+    fit_to_window: bool,
+    /// A resize happened since the last read.
+    resized: bool,
+    /// When the view first saw the synchronized output hold in progress
+    /// (test clock in tests).
+    hold_started: Option<Instant>,
+    /// Wakes the view when the hold times out, and that deadline.
+    hold_timer: Option<(Instant, Task<()>)>,
+    /// Keys go to the pane while this has focus.
+    focus_handle: FocusHandle,
+    /// Option as Meta for this pane's keys.
+    option_as_alt: OptionAsAlt,
+    mouse: input::MouseState,
+    /// Drawn in a window (the tab in front). A hidden view keeps no
+    /// shaped rows and no copy of the grid.
+    visible: bool,
+    /// [`TerminalEvent::Exited`] was raised.
+    exit_reported: bool,
+    _redraw: Task<()>,
+}
+
+impl EventEmitter<TerminalEvent> for TerminalView {}
+
+impl TerminalView {
+    /// A view of `pane`, coloured by `theme` and drawn in `font`. The pane's
+    /// engine gets the theme's colours here; the caller sizes the pane (its
+    /// cell size comes from [`CellMetrics::measure`] with the same font).
+    pub fn new(
+        pane: Pane,
+        theme: &JsonResolvedTheme,
+        font: &FontConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fit_to_window = cx
+            .try_global::<TerminalLaunch>()
+            .is_none_or(|launch| launch.fit_to_window);
+        let (colors, grid, history) = {
+            let mut engine = pane.engine();
+            engine.set_theme_colors(&EngineColors::from_theme(theme));
+            (engine.colors(), engine.size(), engine.history_len())
+        };
+        let metrics = CellMetrics::measure(window.text_system(), font, window.scale_factor());
+
+        // The reader thread calls the waker at most every 8 ms; it only
+        // pokes this channel (a full channel already means "woken"), and
+        // the task below hands the wake to the view on the UI thread, which
+        // takes the pane's events and redraws if it is visible.
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        let waker_tx = tx.clone();
+        pane.set_waker(Box::new(move || {
+            let _ = waker_tx.try_send(());
+        }));
+        // A shell that ended before the waker was set woke nobody: wake
+        // the view once so it reports the exit (and its tab closes). A
+        // shell that ends from here on wakes it through the waker.
+        if pane.state() != PaneState::Running {
+            let _ = tx.try_send(());
+        }
+        let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while rx.recv().await.is_ok() {
+                if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+
+        TerminalView {
+            pane,
+            font: font.clone(),
+            metrics,
+            colors,
+            colors_dirty: false,
+            opacity: 1.0,
+            rows: Vec::new(),
+            cursor: EngineCursor::default(),
+            next_generation: 0,
+            cache: RowCache::new(),
+            events: Vec::new(),
+            grid_origin: None,
+            frames: 0,
+            grid,
+            offset: 0,
+            drawn_offset: 0,
+            hidden_anchor: None,
+            last_history: history,
+            scroll_accum: 0.0,
+            resize_target: None,
+            resize_task: None,
+            resize_pending: false,
+            fitted_once: false,
+            fit_to_window,
+            resized: false,
+            hold_started: None,
+            hold_timer: None,
+            focus_handle: cx.focus_handle(),
+            option_as_alt: input::DEFAULT_OPTION_AS_ALT,
+            mouse: input::MouseState::default(),
+            visible: true,
+            exit_reported: false,
+            _redraw: redraw,
+        }
+    }
+
+    pub fn pane(&self) -> &Pane {
+        &self.pane
+    }
+
+    /// Focus this to send keys to the pane.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    /// The size of one cell in logical pixels.
+    pub fn cell_size(&self) -> Size<Pixels> {
+        self.metrics.cell_size()
+    }
+
+    pub fn metrics(&self) -> &CellMetrics {
+        &self.metrics
+    }
+
+    pub fn font(&self) -> &FontConfig {
+        &self.font
+    }
+
+    pub fn row_cache(&self) -> &RowCache {
+        &self.cache
+    }
+
+    /// Scrolls the viewport `delta` rows: positive back into history,
+    /// negative towards the bottom, clamped to the history the engine
+    /// holds. The caller redraws (`cx.notify()`).
+    pub fn scroll_lines(&mut self, delta: isize) {
+        let history = self.pane.engine().history_len();
+        let offset = isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let target = offset
+            .saturating_add(delta)
+            .clamp(0, isize::try_from(history).unwrap_or(isize::MAX));
+        self.offset = usize::try_from(target).unwrap_or(0);
+        if self.offset == 0 || self.offset == history {
+            // At an end, leftover wheel movement must not carry over.
+            self.scroll_accum = 0.0;
+        }
+    }
+
+    /// Rows the viewport is scrolled back into history; 0 at the bottom.
+    pub fn viewport_offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Back to the bottom, following new output again. The caller redraws.
+    pub fn scroll_to_bottom(&mut self) {
+        self.offset = 0;
+        self.scroll_accum = 0.0;
+    }
+
+    /// Sends the user's input (keys, pastes) to the program. Typing
+    /// scrolls to the bottom. Returns `false` when the pane refused it
+    /// (its pending input is full; the pane logs that).
+    pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
+        if bytes.is_empty() {
+            return true;
+        }
+        if self.offset != 0 {
+            self.scroll_to_bottom();
+            cx.notify();
+        }
+        self.pane.write(bytes)
+    }
+
+    /// One wheel or trackpad movement through history. Returns whether
+    /// the viewport moved. Positive `y` scrolls back; a pixel delta counts
+    /// in rows of the cell height, with the remainder kept for the next
+    /// event.
+    pub fn scroll_wheel(&mut self, delta: ScrollDelta) -> bool {
+        let whole = self.wheel_rows(delta);
+        if whole == 0 {
+            return false;
+        }
+        let before = self.offset;
+        self.scroll_lines(whole);
+        self.offset != before
+    }
+
+    /// Whole rows of wheel movement, positive back into history, keeping
+    /// the remainder for the next event.
+    fn wheel_rows(&mut self, delta: ScrollDelta) -> isize {
+        let rows = match delta {
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pixels(pixels) => {
+                let cell = f32::from(self.cell_size().height);
+                if cell > 0.0 {
+                    f32::from(pixels.y) / cell
+                } else {
+                    0.0
+                }
+            }
+        };
+        if !rows.is_finite() {
+            return 0;
+        }
+        self.scroll_accum += rows;
+        let whole = self.scroll_accum.trunc();
+        self.scroll_accum -= whole;
+        // `as` saturates for floats beyond isize.
+        whole as isize
+    }
+
+    /// The rows drawn in the last frame, as text: wide characters once,
+    /// blank cells as spaces, trailing blanks trimmed. What the user sees,
+    /// for tests.
+    pub fn visible_text(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .map(|snap| {
+                let mut s = String::new();
+                for cell in &snap.row.cells {
+                    match (&cell.width, &cell.text) {
+                        (CellWidth::Spacer, _) => {}
+                        (_, crate::engine::CellText::Empty) => s.push(' '),
+                        (_, crate::engine::CellText::Char(c)) => s.push(*c),
+                        (_, crate::engine::CellText::Cluster(g)) => s.push_str(g),
+                    }
+                }
+                s.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    /// Drops every shaped row; the next frame shapes the screen again.
+    pub fn clear_row_cache(&mut self) {
+        self.cache.clear();
+    }
+
+    /// The colours cells were last resolved with.
+    pub fn colors(&self) -> &EngineResolvedColors {
+        &self.colors
+    }
+
+    /// Frames drawn so far.
+    pub fn frames_drawn(&self) -> u64 {
+        self.frames
+    }
+
+    /// Where cell (`col`, `row`) was drawn in the last frame, in window
+    /// coordinates. `None` before the first frame.
+    pub fn cell_bounds(&self, col: u16, row: u16) -> Option<Bounds<Pixels>> {
+        let origin = self.grid_origin?;
+        let cell = self.cell_size();
+        Some(Bounds::new(
+            point(
+                origin.x + cell.width * f32::from(col),
+                origin.y + cell.height * f32::from(row),
+            ),
+            cell,
+        ))
+    }
+
+    /// Recolours the grid. Colours a program set stay (see
+    /// `TerminalEngine::set_theme_colors`); the engine raises no
+    /// `ColorsChanged` for a theme change on every engine, so the colours
+    /// are read back here.
+    pub fn set_theme(&mut self, theme: &JsonResolvedTheme, cx: &mut Context<Self>) {
+        let colors = {
+            let mut engine = self.pane.engine();
+            engine.set_theme_colors(&EngineColors::from_theme(theme));
+            engine.colors()
+        };
+        self.colors = colors;
+        self.cache.clear();
+        cx.notify();
+    }
+
+    /// Draws in `font` from the next frame on. The pane keeps its grid size
+    /// and learns the new cell size.
+    pub fn set_font(&mut self, font: &FontConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.font = font.clone();
+        self.remeasure(window);
+        cx.notify();
+    }
+
+    /// Opacity of the default background (window opacity).
+    pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        self.opacity = opacity.clamp(0.0, 1.0);
+        cx.notify();
+    }
+
+    fn remeasure(&mut self, window: &mut Window) {
+        let metrics = CellMetrics::measure(window.text_system(), &self.font, window.scale_factor());
+        if metrics.cell_px() != self.metrics.cell_px() {
+            let (cols, rows) = self.pane.engine().size();
+            self.pane.resize(cols, rows, metrics.cell_px());
+        }
+        self.metrics = metrics;
+        self.cache.clear();
+    }
+
+    /// The view is drawn (its tab is in front).
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Shows or hides the view (its tab comes to the front or goes behind
+    /// another). Hiding tells the engine, drops every shaped row and the
+    /// copy of the grid; the shell keeps running and its output is still
+    /// fed. Showing tells the engine and draws the next frame from
+    /// scratch, fitted at once to the content area (the window may have
+    /// been resized meanwhile).
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible == self.visible {
+            return;
+        }
+        self.visible = visible;
+        self.pane.engine().set_visible(visible);
+        if visible {
+            self.fitted_once = false;
+            cx.notify();
+        } else {
+            // The anchor outlives the rows; `drawn_offset` stays with it.
+            self.hidden_anchor = self
+                .rows
+                .first()
+                .filter(|_| self.drawn_offset > 0)
+                .map(|snap| snap.row.id);
+            self.cache.clear();
+            self.rows = Vec::new();
+            self.resize_task = None;
+            self.resize_pending = false;
+            self.hold_timer = None;
+        }
+    }
+
+    /// The pane woke the view: new output, or its shell ended.
+    fn pane_woke(&mut self, cx: &mut Context<Self>) {
+        self.drain_events(cx);
+        cx.emit(TerminalEvent::Output);
+        if !self.exit_reported {
+            if let PaneState::Exited(code) = self.pane.state() {
+                self.exit_reported = true;
+                cx.emit(TerminalEvent::Exited(code));
+            }
+        }
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    /// Takes the pane's events: the view's own are handled here, the tab's
+    /// are emitted. The only place that drains the pane's events.
+    fn drain_events(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let mut events = std::mem::take(&mut self.events);
+        self.pane.take_events(&mut events);
+        for event in events.drain(..) {
+            match event {
+                EngineEvent::ColorsChanged => self.colors_dirty = true,
+                EngineEvent::RenderHold(true) => {
+                    self.hold_started.get_or_insert(now);
+                }
+                EngineEvent::RenderHold(false) => self.hold_started = None,
+                event @ (EngineEvent::Title(_)
+                | EngineEvent::Cwd(_)
+                | EngineEvent::Bell
+                | EngineEvent::Clipboard { .. }
+                | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
+            }
+        }
+        // Kept for its capacity.
+        self.events = events;
+    }
+
+    /// Copies what changed out of the engine. The engine lock is held only
+    /// here, never while shaping or painting.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.drain_events(cx);
+
+        let mut engine = self.pane.engine();
+        // The engine's state, not the events, is the truth: a hold can end
+        // without an event (DECCOLM), and alacritty ends its own on a
+        // deadline it checks in this call.
+        if engine.synchronized() {
+            let started = *self.hold_started.get_or_insert(now);
+            let deadline = started + SYNC_HOLD_TIMEOUT;
+            if now < deadline {
+                // Mid-hold: draw the last frame again, read nothing. The
+                // timer draws at the deadline even if no output comes.
+                drop(engine);
+                if self.hold_timer.as_ref().map(|(at, _)| *at) != Some(deadline) {
+                    let wait = deadline - now;
+                    let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                    self.hold_timer = Some((deadline, timer));
+                }
+                return;
+            }
+            // The hold ran out: end it in the engine (what the program wrote
+            // during it is on the grid then) and draw. The program's next
+            // begin is a new hold.
+            engine.end_synchronized();
+        }
+        self.hold_started = None;
+        self.hold_timer = None;
+
+        let history = engine.history_len();
+        let resized = std::mem::take(&mut self.resized);
+        if self.offset > 0 {
+            self.offset = self.follow_rows(&**engine, history, resized);
+        }
+        self.hidden_anchor = None;
+        self.offset = self.offset.min(history);
+        self.last_history = history;
+        let offset = self.offset;
+
+        let colors = self.colors_dirty.then(|| engine.colors());
+        let damage = engine.take_damage();
+        let (cols, rows) = engine.size();
+        self.grid = (cols, rows);
+        let cursor = engine.cursor();
+        // Damage names screen rows. A scrolled viewport shows other rows,
+        // so it reads every visible row; unchanged ones keep their shaped
+        // copy (see below).
+        let full = matches!(damage, EngineDamage::Full)
+            || usize::from(rows) != self.rows.len()
+            || offset != 0
+            || offset != self.drawn_offset;
+        let wanted: Vec<u16> = match damage {
+            _ if full => (0..rows).collect(),
+            EngineDamage::Rows(ys) => ys.into_iter().filter(|y| *y < rows).collect(),
+            EngineDamage::Full => unreachable!("full damage is handled above"),
+        };
+        let shift = isize::try_from(offset).unwrap_or(isize::MAX);
+        let mut fresh = Vec::with_capacity(wanted.len());
+        for y in wanted {
+            let mut row = RenderRow::default();
+            if engine.read_row(y as isize - shift, &mut row) {
+                fresh.push((y, row));
+            }
+        }
+        drop(engine);
+        self.drawn_offset = offset;
+
+        if let Some(colors) = colors {
+            self.colors_dirty = false;
+            if colors != self.colors {
+                self.colors = colors;
+                self.cache.clear();
+            }
+        }
+        self.cursor = cursor;
+
+        // A row keeps its cache key when its cells did not change: found
+        // by id when it moved (scrolling), else at the same position (an
+        // engine without stable row ids, or a damaged row that did not
+        // change). Its shaped copy is then reused.
+        let old: HashMap<RowId, usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, snap)| (snap.row.id, i))
+            .collect();
+        let mut updates = Vec::with_capacity(fresh.len());
+        for (y, row) in fresh {
+            let same = |snap: &&SnapRow| snap.row.cells == row.cells;
+            let by_id = old.get(&row.id).map(|&i| &self.rows[i]).filter(same);
+            let in_place = self.rows.get(usize::from(y)).filter(same);
+            let key = match by_id.or(in_place) {
+                Some(snap) => snap.key,
+                None => {
+                    self.next_generation += 1;
+                    (row.id, self.next_generation)
+                }
+            };
+            updates.push((y, SnapRow { row, key }));
+        }
+        if full {
+            self.rows = vec![SnapRow::default(); usize::from(rows)];
+        }
+        for (y, snap) in updates {
+            self.rows[usize::from(y)] = snap;
+        }
+    }
+
+    /// Prepares one frame for the grid at `bounds`.
+    pub(crate) fn prepare_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
+        self.frames += 1;
+        self.grid_origin = Some(bounds.origin);
+        if window.scale_factor() != self.metrics.scale {
+            self.remeasure(window);
+        }
+        // Sized first, so a new window's first frame reads the fitted grid.
+        self.track_size(bounds.size, cx);
+        self.sync(cx);
+
+        let text_system = window.text_system().clone();
+        let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
+        let rows: Vec<Rc<ShapedRow>> = self
+            .rows
+            .iter()
+            .map(|snap| {
+                cache.get_or_shape(snap.key, || {
+                    shape_row(&snap.row, colors, metrics, &text_system)
+                })
+            })
+            .collect();
+        cache.end_frame();
+
+        let mut background = rgb_to_rgba(self.colors.background);
+        background.a = self.opacity;
+        Frame {
+            rows,
+            cell: self.cell_size(),
+            background: background.into(),
+            cursor: self.cursor_paint(bounds.origin, window),
+        }
+    }
+
+    /// The offset that keeps a scrolled back viewport on the rows it showed,
+    /// now that history holds `history` rows.
+    ///
+    /// With stable row ids the top row's id is looked up, starting where
+    /// history growth puts it and searching outwards: this also holds when
+    /// the scrollback is full (old rows evicted, history no longer growing)
+    /// and across a resize (reflow). If the row is gone it was evicted (the
+    /// viewport goes to the oldest row), or after a resize the estimate
+    /// stays. Without row ids only growth counts: once the scrollback is
+    /// full the offset stays and the rows under the viewport move up with
+    /// the output, and a resize keeps the offset.
+    fn follow_rows(
+        &self,
+        engine: &dyn crate::engine::TerminalEngine,
+        history: usize,
+        resized: bool,
+    ) -> usize {
+        let grown = history.saturating_sub(self.last_history);
+        let shrunk = self.last_history.saturating_sub(history);
+        // The anchor is the top row of the last frame, at `drawn_offset`
+        // then; a scroll by the user since that frame moves the viewport
+        // on from wherever that row is now.
+        let estimate = (self.drawn_offset + grown).saturating_sub(shrunk);
+        let scrolled = self.offset as isize - self.drawn_offset as isize;
+        let moved = |at: usize| usize::try_from(at as isize + scrolled).unwrap_or(0);
+        let anchor = self
+            .rows
+            .first()
+            .map(|snap| snap.row.id)
+            .or(self.hidden_anchor)
+            .filter(|_| self.drawn_offset > 0 && engine.capabilities().row_ids);
+        let Some(anchor) = anchor else {
+            return if resized {
+                self.offset
+            } else {
+                self.offset + grown
+            };
+        };
+        if !resized && grown == 0 && scrolled >= 0 && self.drawn_offset >= self.last_history {
+            // Already at the oldest row of a full scrollback: it stays
+            // there (no search each frame while output evicts rows).
+            return history;
+        }
+        let mut row = RenderRow::default();
+        let mut is_anchor = |offset: usize| {
+            offset >= 1
+                && offset <= history
+                && engine.read_row(-(offset as isize), &mut row)
+                && row.id == anchor
+        };
+        // Output moves rows up (a larger offset), a reflow either way. The
+        // search reads at most `history + 1` rows, and usually one.
+        let mut d = 0;
+        while d <= history {
+            if is_anchor(estimate + d) {
+                return moved(estimate + d);
+            }
+            if d > 0 && d <= estimate && is_anchor(estimate - d) {
+                return moved(estimate - d);
+            }
+            d += 1;
+        }
+        if resized {
+            moved(estimate)
+        } else {
+            history
+        }
+    }
+
+    /// Starts (or restarts) the resize debounce when the grid `content`
+    /// holds differs from the last one computed.
+    fn track_size(&mut self, content: Size<Pixels>, cx: &mut Context<Self>) {
+        if !self.fit_to_window {
+            return;
+        }
+        let want = grid_for(content, self.cell_size());
+        if want == self.grid {
+            // The size the pane has: nothing to do, and any pending resize
+            // to another size is cancelled.
+            self.resize_target = Some(want);
+            self.resize_task = None;
+            self.resize_pending = false;
+            return;
+        }
+        if !self.fitted_once {
+            // A new window: fit it at once, before any output is laid out
+            // at the launch size, so nothing reflows just after opening.
+            self.resize_target = Some(want);
+            self.apply_resize(cx);
+            return;
+        }
+        if self.resize_target == Some(want) && self.resize_pending {
+            return;
+        }
+        // A new size, or the engine changed its own size (DECCOLM) with no
+        // resize pending: fit it back after the debounce. Replacing the
+        // task drops (cancels) the one for the previous size.
+        self.resize_target = Some(want);
+        self.resize_pending = true;
+        self.resize_task = Some(cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(RESIZE_DEBOUNCE).await;
+                let _ = this.update(cx, |view, cx| view.apply_resize(cx));
+            },
+        ));
+    }
+
+    /// Resizes the pane to the settled size. Damage is then full by the
+    /// engine's contract, so the next frame reads every row.
+    fn apply_resize(&mut self, cx: &mut Context<Self>) {
+        self.resize_pending = false;
+        self.fitted_once = true;
+        let Some((cols, rows)) = self.resize_target else {
+            return;
+        };
+        if self.grid == (cols, rows) && self.pane.engine().size() == (cols, rows) {
+            return;
+        }
+        self.pane.resize(cols, rows, self.metrics.cell_px());
+        // The next read finds the viewport's rows again (a reflow changes
+        // history, and output may have come since the last read).
+        self.resized = true;
+        self.grid = (cols, rows);
+        cx.notify();
+    }
+
+    fn cursor_paint(&self, origin: Point<Pixels>, window: &mut Window) -> Option<CursorPaint> {
+        let cursor = self.cursor;
+        if !cursor.visible {
+            return None;
+        }
+        // The cursor's screen row, moved down by the viewport's offset; off
+        // the bottom when scrolled far enough back.
+        let row = usize::from(cursor.y).checked_add(self.drawn_offset)?;
+        let snap = self.rows.get(row)?;
+        let cell = snap.row.cells.get(usize::from(cursor.x));
+        let wide = cell.is_some_and(|c| c.width == CellWidth::Wide);
+        let cell_size = self.cell_size();
+        let width = if wide {
+            cell_size.width * 2.0
+        } else {
+            cell_size.width
+        };
+        let top_left = point(
+            origin.x + cell_size.width * f32::from(cursor.x),
+            origin.y + cell_size.height * row as f32,
+        );
+        let bounds = Bounds::new(top_left, size(width, cell_size.height));
+        let color: Hsla = rgb_to_rgba(self.colors.cursor).into();
+        if !window.is_window_active() {
+            return Some(CursorPaint::Hollow { bounds, color });
+        }
+        Some(match cursor.shape {
+            CursorShape::Block => {
+                let glyph = cell.and_then(|cell| {
+                    // A concealed (SGR 8) character stays hidden under
+                    // the cursor too.
+                    if cell
+                        .style
+                        .flags
+                        .contains(crate::engine::StyleFlags::INVISIBLE)
+                    {
+                        return None;
+                    }
+                    let mut text = String::new();
+                    match &cell.text {
+                        crate::engine::CellText::Empty => return None,
+                        crate::engine::CellText::Char(c) => text.push(*c),
+                        crate::engine::CellText::Cluster(s) => text.push_str(s),
+                    }
+                    let on_cursor: Rgba = cell_colors(&cell.style, &self.colors)
+                        .bg
+                        .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
+                    let flags = cell.style.flags;
+                    let run = TextRun {
+                        len: text.len(),
+                        font: font::cell_font(
+                            &self.metrics.family,
+                            flags.contains(crate::engine::StyleFlags::BOLD),
+                            flags.contains(crate::engine::StyleFlags::ITALIC),
+                        ),
+                        color: Rgba {
+                            a: 1.0,
+                            ..on_cursor
+                        }
+                        .into(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    Some(Box::new(window.text_system().shape_line(
+                        text.into(),
+                        self.metrics.font_size,
+                        &[run],
+                        None,
+                    )))
+                });
+                CursorPaint::Block {
+                    bounds,
+                    color,
+                    glyph,
+                }
+            }
+            CursorShape::Bar => CursorPaint::Rect {
+                bounds: Bounds::new(top_left, size(px(BAR_CURSOR_WIDTH), cell_size.height)),
+                color,
+            },
+            CursorShape::Underline => CursorPaint::Rect {
+                bounds: Bounds::new(
+                    point(
+                        top_left.x,
+                        top_left.y + cell_size.height - px(UNDERLINE_CURSOR_HEIGHT),
+                    ),
+                    size(width, px(UNDERLINE_CURSOR_HEIGHT)),
+                ),
+                color,
+            },
+        })
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The focusable node that takes keys and the paste action; the
+        // element inside draws and handles the mouse.
+        div()
+            .id("terminal")
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                view.key_down(event, window, cx)
+            }))
+            .on_action(
+                cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
+            )
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(TerminalElement::new(cx.entity()))
+    }
+}
+
+/// The grid `content` holds: whole cells, at least one of each.
+pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
+    let fit = |length: Pixels, cell: Pixels| {
+        let n = (f32::from(length) / f32::from(cell)).floor();
+        if n.is_finite() {
+            n.clamp(1.0, f32::from(u16::MAX)) as u16
+        } else {
+            1
+        }
+    };
+    (
+        fit(content.width, cell.width),
+        fit(content.height, cell.height),
+    )
+}
+
+/// Opens a pane for a new tab from the [`TerminalLaunch`] global (or the
+/// defaults), with its cell size measured for `window`. Returns the pane,
+/// its font and the shell the launch names (`None`: `$SHELL`).
+///
+/// The engine gets `theme`'s colours before the pane starts reading the
+/// PTY, so a program that asks for them at once (OSC 10, 11) is answered
+/// with the theme's, not the engine's defaults.
+pub(crate) fn spawn_pane(
+    window: &Window,
+    theme: &JsonResolvedTheme,
+    cx: &App,
+) -> anyhow::Result<(Pane, FontConfig, Option<String>)> {
+    let launch = cx
+        .try_global::<TerminalLaunch>()
+        .cloned()
+        .unwrap_or_default();
+    let metrics = CellMetrics::measure(window.text_system(), &launch.font, window.scale_factor());
+    let mut options = launch.pane;
+    options.cell_px = metrics.cell_px();
+    let shell = options.shell.clone();
+    let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
+    engine.set_theme_colors(&EngineColors::from_theme(theme));
+    let pane = Pane::spawn(engine, options)?;
+    Ok((pane, launch.font, shell))
+}

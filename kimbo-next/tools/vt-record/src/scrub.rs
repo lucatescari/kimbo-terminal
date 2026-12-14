@@ -779,12 +779,10 @@ pub fn screen_check_counted(rec: &Recording, secrets: &Secrets) -> (Vec<ScreenHi
                 // Every row of the set is in the scanned part, or gone
                 // because the history overflowed (then nothing older is
                 // kept, stop is 0 and everything is scanned anyway).
-                let lost =
-                    ids.iter()
-                        .any(|&id| match term.row_y(kimbo_vt::storage::row::RowId(id)) {
-                            Some(y) => y < stop,
-                            None => stop > 0,
-                        });
+                let lost = ids.iter().any(|&id| match term.row_y(kimbo_vt::RowId(id)) {
+                    Some(y) => y < stop,
+                    None => stop > 0,
+                });
                 if lost {
                     0
                 } else {

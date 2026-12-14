@@ -597,3 +597,22 @@ fn resize_resets_synchronized_output() {
     t.core.resize(10, 5, None);
     assert!(!t.modes().get(Mode::SynchronizedOutput));
 }
+
+// Kimbo: the public accessor follows every way in and out of the
+// alternate screen, also a full reset.
+#[test]
+fn alt_screen_active_follows_the_screen() {
+    let mut t = term(5, 3);
+    assert!(!t.alt_screen_active());
+    for (enter, leave) in [
+        (&b"\x1b[?47h"[..], &b"\x1b[?47l"[..]),
+        (b"\x1b[?1047h", b"\x1b[?1047l"),
+        (b"\x1b[?1049h", b"\x1b[?1049l"),
+        (b"\x1b[?1049h", b"\x1bc"),
+    ] {
+        t.feed(enter);
+        assert!(t.alt_screen_active());
+        t.feed(leave);
+        assert!(!t.alt_screen_active());
+    }
+}

@@ -15,7 +15,7 @@
 #![allow(dead_code)]
 
 use kimbo_vt::osc::Redraw;
-use kimbo_vt::storage::cell::Color;
+use kimbo_vt::Color;
 use kimbo_vt::{Config, Damage, GraphemeWidthMethod, Terminal};
 
 pub const RED_BG: &[u8] = b"\x1b[48;2;255;0;0m";

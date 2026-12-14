@@ -25,14 +25,14 @@
 //! says which active rows changed since the renderer last asked.
 //!
 //! Through a resize, a row keeps its id unless a reflow splits or joins it
-//! (see [`crate::storage::reflow`]). The primary and the alternate screen
+//! (see `storage::reflow`). The primary and the alternate screen
 //! count from different starts: content lookups ([`Terminal::row_text`],
 //! [`Terminal::line_text`], [`Terminal::hyperlink_at`]) resolve an id on
 //! the screen that made it, active or not, while positions
 //! ([`Terminal::row_id_at`], [`Terminal::row_y`]) are on the active
 //! screen. Finding a row by id reads the metadata of at most two rows
 //! whatever edits came before (see
-//! [`crate::storage::page_list::PageList::find_row`]); keeping it that
+//! `storage::page_list::PageList::find_row`); keeping it that
 //! cheap costs output an amortized constant number of row reads per new
 //! row (see `storage::row_index`).
 //!

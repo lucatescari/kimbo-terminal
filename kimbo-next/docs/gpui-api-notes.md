@@ -300,3 +300,111 @@ Real-window tests (fullscreen):
 | `Application::with_quit_mode` | `G/app.rs:296` | `pub fn with_quit_mode(self, mode: QuitMode) -> Self` | Builder on `Application`. `App::set_quit_mode` (`G/app.rs:2358`) also exists. `QuitMode::Default` is `Explicit` on macOS (`G/app.rs:531`, checked at `:3584`). Kimbo uses `LastWindowClosed` through `kimbo_next::application()`. There is no getter, and the test platform's `quit` is a no-op, so the quit mode is tested in a real app (`tests/lifecycle.rs`). |
 | `App::on_app_quit` | `G/app.rs:3107` | `pub fn on_app_quit<Fut>(&self, f: impl FnMut(&mut App) -> Fut + 'static) -> Subscription` | Runs from `applicationWillTerminate:` on macOS (`App::shutdown`), so it only fires on a real `NSApp terminate:`. |
 | `App::quit` | `G/app.rs:1456` | `pub fn quit(&self)` | macOS: `NSApp terminate:` on the main queue. |
+
+## Terminal view (spike 1b, Task 5)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `Element` | `G/element.rs` | `type RequestLayoutState; type PrepaintState; fn id; fn source_location; fn request_layout; fn prepaint; fn paint` | `IntoElement` has a blanket impl for every `Element` (`G/element.rs:146`), so a custom element must not implement it itself (E0119). `PrepaintState` is part of the public trait, so it must be a `pub` type (a `pub(crate)` one is E0446); its fields can stay crate-private. |
+| `WindowTextSystem::shape_line` | `G/text_system.rs:784` | `pub fn shape_line(&self, text: SharedString, font_size: Pixels, runs: &[TextRun], force_width: Option<Pixels>) -> ShapedLine` | No `\n` in `text`. The runs' `len` must add up to `text.len()` (bytes). `force_width` puts every base glyph on a multiple of that width and leaves combining marks on their base (`apply_force_width_to_layout`, `G/text_system/line_layout.rs:958`): the terminal grid for narrow runs. |
+| `ShapedLine::paint` | `G/text_system/line.rs:107` | `pub fn paint(&self, origin: Point<Pixels>, line_height: Pixels, align: TextAlign, align_width: Option<Pixels>, window: &mut Window, cx: &mut App) -> Result<()>` | Draws underline and strikethrough from the `TextRun`. A `ShapedLine` holds an `Arc` of its layout, so keeping one across frames (the row cache) is cheap and safe. |
+| `TextSystem::all_font_names` | `G/text_system.rs:293` | `pub fn all_font_names(&self) -> Vec<String>` | Used to fall back to Menlo when the configured family is missing. |
+| `TextSystem::advance` | `G/text_system.rs:406` | `pub fn advance(&self, font_id: FontId, font_size: Pixels, ch: char) -> Result<Size<Pixels>>` | Cell width is the advance of `M`. `resolve_font` (`:354`) gives the `FontId`. |
+| `FontFeatures::disable_ligatures` | `G/text_system/font_features.rs:21` | `pub fn disable_ligatures() -> Self` | A ligature would join cells. |
+| `Window::with_content_mask` | `G/window.rs:4972` | `pub fn with_content_mask<R>(&mut self, mask: Option<ContentMask<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R` | Clips a wide glyph to its two cells and the block cursor's glyph to its cell. |
+
+- `kimbo_config::FontConfig` lives at `kimbo_config::config::FontConfig` (not
+  re-exported at the crate root).
+- Waking a view from another thread: the pane's waker (reader thread) only
+  `try_send`s on a bounded `async_channel` of 1; a task from `cx.spawn` on
+  the view awaits the receiver and calls `cx.notify()`. `notify` on a child
+  view redraws the window that shows it. In the real app this is all it
+  takes.
+- **Test scheduler and real threads.** In `#[gpui::test]` (`TestAppContext`),
+  a foreground task woken from a thread the scheduler does not own (the
+  pane's reader) records "Detected activity on thread ... Your test is not
+  deterministic" and fails the test at its end
+  (`gpui_scheduler-0.3.0/src/test_scheduler.rs:565`). Any test that opens a
+  window with a live pane must call `cx.executor().allow_parking()` first
+  (it sets `parking_allowed_once`, which skips that check).
+  `HeadlessAppContext` (pixel tests) does not need it: poll with
+  `run_until_parked` plus a short sleep until the engine shows the output.
+- In the headless pixel tests a frame drawn from the waker alone (no
+  `window.refresh()`) does happen: `run_until_parked` runs the woken task,
+  `cx.notify()` marks the window dirty and the effect flush draws it.
+- `TestAppContext::on_quit` callbacks do **not** run at the end of a
+  `#[gpui::test]`: the macro's teardown calls `App::quit` through
+  `cx.update`, not `TestAppContext::quit` (`gpui-macros-0.3.0/src/test.rs:173`).
+  To clean up after a test, store a guard in a gpui global (dropped with the
+  app) or keep it as a local in the test function.
+
+## Viewport, resize and the hold timer (spike 1b, Task 6)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `ScrollEvent` | `G/interactive.rs:522` | `pub struct ScrollEvent { pub position, pub delta: ScrollDelta, pub modifiers, pub touch_phase: TouchPhase, pub source: ScrollSource }` | Renamed in 0.3.0: `ScrollWheelEvent` is now a deprecated alias (`:542`). `#[derive(Default)]`. |
+| `ScrollDelta` | `G/interactive.rs:575` | `enum { Pixels(Point<Pixels>), Lines(Point<f32>) }` | Positive `y` moves content down, towards the top (div scrolling adds it to `scroll_offset.y`, `G/elements/div.rs:3503`), so it scrolls a terminal back into history. `pixel_delta(line_height)` converts lines to pixels. |
+| `Window::on_mouse_event` | `G/window.rs:6443` | `pub fn on_mouse_event<Event: MouseEvent>(&mut self, listener: impl FnMut(&Event, DispatchPhase, &mut Window, &mut App) + 'static)` | Paint phase only (`debug_assert_paint`). A custom element registers its wheel handler here, checks `DispatchPhase::Bubble` and its own bounds, and may `cx.stop_propagation()`. |
+| `BackgroundExecutor::timer` | `G/executor.rs:200` | `pub fn timer(&self, duration: Duration) -> Task<()>` | Used for the resize debounce and the hold timer, spawned with `cx.spawn` on the view; replacing the stored `Task` cancels the old one. |
+| `BackgroundExecutor::advance_clock` | `G/executor.rs:215` | `pub fn advance_clock(&self, duration: Duration)` | test-support. `HeadlessAppContext::background_executor` is a pub field, so pixel tests call it directly. |
+
+- **Timers in tests run on a virtual clock.** Under the test dispatcher
+  (`TestAppContext` and `HeadlessAppContext`), `run_until_parked` only runs
+  timers whose deadline has passed on the test clock; it never moves the
+  clock (`gpui_scheduler-0.3.0/src/test_scheduler.rs`, `step_filtered`).
+  So a timer fires in a test only after `advance_clock`. Kimbo relies on
+  this: windows in tests keep their pane's launch size unless the test
+  advances the clock past `RESIZE_DEBOUNCE`, and the hold test drives the
+  1 s timer with `advance_clock`. `BackgroundExecutor::now` reads the same
+  clock, so deadlines compare against it, never `std::time::Instant::now`.
+- The element's `prepaint` gets `&mut App`; `Entity::update` hands the
+  view a `Context<Self>`, so `prepare_frame` can spawn the debounce and
+  hold tasks while drawing.
+- `VisualTestContext::simulate_resize(size)` (`G/app/test_context.rs:1045`)
+  relayouts a `TestAppContext` window at the new size; with
+  `vcx.executor().advance_clock(..)` it drives the resize debounce in
+  `tests/term_view.rs`. Kimbo fits a new window's pane on its first frame
+  (no debounce), so tests that need a fixed grid set
+  `TerminalLaunch::fit_to_window = false`.
+
+## Keyboard, paste and mouse input (spike 1b, Task 7)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `KeyDownEvent` | `G/interactive.rs:25` | `pub struct KeyDownEvent { pub keystroke: Keystroke, pub is_held: bool, pub prefer_character_input: bool }` | `is_held` is an auto-repeat. There is no key-up for terminal use yet. |
+| `Keystroke` | `G/platform/keystroke.rs:18` | `pub struct Keystroke { pub modifiers: Modifiers, pub key: String, pub key_char: Option<String> }` | `key` is lowercase (`"a"` with `shift` for Shift+A) or a name: `space`, `tab`, `enter`, `backspace`, `escape`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1`..`f35` (`M/events.rs:348`). `key_char` is the typed text; `None` with Control, Command or Function held. |
+| macOS shifted symbols | `M/events.rs:476` | | For a non-letter with Shift, macOS gpui reports the layout's shifted character as `key` and clears `shift` (Shift+1 is key `"!"`, no shift). With Option held, `key` is still that character and `key_char` is the Option character (`"⁄"`), so Option as Meta sends ESC `!`. |
+| `Modifiers` | `G/platform/keystroke.rs:492` | `control, alt, shift, platform, function` | No left or right Option: Kimbo's `OptionAsAlt::Left`/`Right` cannot tell the sides apart through gpui 0.3.0. |
+| `Keystroke::parse` | `G/platform/keystroke.rs:118` | `pub fn parse(source: &'static str) -> Result<Self, InvalidKeystrokeError>` | Test syntax `alt-b->∫` sets `key_char`. `with_simulated_ime` (`:268`) fills `key_char` for plain keys only (not with Option), as `simulate_keystrokes` does. |
+| Key dispatch order | `G/window.rs:7032` | | Bindings first: an action bound to the keystroke whose handler is on the focus path runs and stops the event; only then do key-down listeners run (capture, then bubble). So `cmd-v` bound in context `Terminal` reaches the paste action and never the terminal's key-down listener, and Control+C (no binding) reaches it. |
+| `div().track_focus` / `key_context` / `on_key_down` / `on_action` | `G/elements/div.rs` | | The terminal view wraps its element in a focusable div with key context `Terminal`. Window-level actions on the root div (⌘W, ⌘Q) still fire: the root is on the focus path. |
+| `App::read_from_clipboard` / `write_to_clipboard` | `G/app.rs:2088`, `:2122` | `-> Option<ClipboardItem>`; `ClipboardItem::text() -> Option<String>` (`G/platform.rs:3418`) | The test platform keeps the last written item, so tests paste through the real ⌘V path. |
+| `Window::play_system_bell` | `G/window.rs:8017` | `pub fn play_system_bell(&self)` | macOS: `NSBeep()` (`M/window.rs:2597`). The test platform's window keeps the trait default, a no-op (`G/platform.rs:1532`), so tests cannot observe it. Kimbo plays it when the pane refuses typed or pasted input. |
+| Keypad keys | `M/events.rs:348` | | gpui 0.3.0 does not mark keypad keys: keypad digits arrive as `"1"` and keypad Enter as `"enter"` (`NUMPAD_ENTER_KEY`). Application keypad mode (DECKPAM) therefore has no effect in Kimbo. |
+| Mouse events in a custom element | `G/window.rs:6443` | `window.on_mouse_event::<MouseDownEvent / MouseUpEvent / MouseMoveEvent / ScrollEvent>` | Global listeners: they see events outside the element too, so a release or drag outside the grid is still seen. `MouseMoveEvent::pressed_button` gives the held button. `VisualTestContext::simulate_mouse_move/down/up/click` and `simulate_event(ScrollEvent)` drive them. |
+
+## Tabs and hibernation (spike 1b, Task 8)
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| `EventEmitter` / `Context::emit` | `G/gpui.rs`, `G/app/context.rs:739` | `impl EventEmitter<E> for V {}`; `cx.emit(event)` | `TerminalView` emits `TerminalEvent` (output, engine events for the tab, exit) for its tab. Emitting is cheap and works while the view is not rendered. |
+| `Context::subscribe_in` | `G/app/context.rs:336` | `fn subscribe_in(&mut self, emitter: &Entity<E>, window: &Window, f: impl FnMut(&mut T, &Entity<E>, &Evt, &mut Window, &mut Context<T>))` | The callback gets the `Window`, which closing a tab needs (the last tab closes the window through `perform`). Keep the returned `Subscription`: dropping it unsubscribes. |
+| Views not rendered | | | A view entity that is not a child of the window's tree this frame gets no `render` or prepaint, but its tasks and subscriptions keep running. Hidden tabs rely on this: their pane wakes the view, which drains events and emits without `cx.notify()`. |
+| `Task::detach` inside its own task | `G/executor.rs` | | Dropping a `Task` cancels it. When the hibernation timer decides to stop, `Tabs` takes the timer's own handle and `detach`es it rather than dropping it from inside its own poll, then the loop ends; this way the outcome does not depend on how a cancelled task finishes the poll it is in. |
+| Mouse down propagation | `G/window.rs` | `cx.stop_propagation()` | Mouse listeners of every hit element run, topmost first (bubble). The tab strip lies over the title bar, whose press starts a window move, so a press on a tab label stops propagation. |
+| Tab key bindings | `G/keymap/binding.rs` | `ctrl-tab`, `ctrl-shift-tab`, `cmd-1`..`cmd-9`, `cmd-t` | Bound with no context, handled on the root div: bindings run before the terminal's key-down listener, so the program never sees these keys. |
+
+Not gpui, but it matters to tab tests: a pane's `command` runs as
+`sh -l -c "COMMAND; exec sh -l"` (`crates/kimbo-terminal`), so a command
+that exits hands the PTY to a login shell and the pane stays Running. A
+test that needs the pane to end kills that outer shell (`kill -KILL $PPID`).
+
+## Frames on a locked screen, and the bench harness (spike 1b, Task 9)
+
+`M/` here is `gpui_platform_macos-0.3.0/src`.
+
+| Item | Location | Signature | Note |
+|---|---|---|---|
+| Display link and occlusion | `M/window.rs:883`, `:3354` | `start_display_link` | gpui starts a window's display link only while `occlusionState()` contains `Visible`, and stops it when the window becomes occluded. With the screen locked every window is occluded, so the window gets no frame requests and draws nothing after its first frame. |
+| Inactive window throttling | `G/window.rs:2192` (`on_request_frame`) | `minimum_frame_interval(...)` | A window that is not active is drawn at the inactive frame interval unless input is arriving fast. A locked screen also keeps the window from becoming active. |
+| `Window::draw` | `G/window.rs:4186` | `pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded` | Public: layout, prepaint and paint into the next scene, without presenting (`present` is private). Call it through `cx.update_window(any_handle, ...)` so the root view is not leased, then `ArenaClearNeeded::clear(cx)`. The bench's `--bench-draw <hz>` uses it to draw on a locked screen; the Metal present is skipped. |

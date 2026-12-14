@@ -5,7 +5,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use super::cell::{Cell, GraphemeId, Style, StyleId, Wide};
-use super::page::{Hyperlink, InternCounts, Page};
+use super::page::{Hyperlink, Page};
 
 /// Stable identity of a row: a counter per `PageList`, never reused. It keeps
 /// naming the same row while output scrolls, and stops resolving once the
@@ -109,6 +109,7 @@ impl<'a> RowRef<'a> {
     }
 
     /// References held on a style in this row's page (0 for the default).
+    #[cfg(test)]
     pub fn style_ref_count(&self, id: StyleId) -> u32 {
         self.page.style_ref_count(id)
     }
@@ -124,7 +125,8 @@ impl<'a> RowRef<'a> {
     }
 
     /// Live entries in the intern tables of this row's page.
-    pub fn interned(&self) -> InternCounts {
+    #[cfg(test)]
+    pub fn interned(&self) -> super::page::InternCounts {
         self.page.interned()
     }
 }
@@ -144,12 +146,14 @@ impl RowMut<'_> {
         }
     }
 
+    #[cfg(test)]
     pub fn id(&self) -> RowId {
         self.page.meta(self.row).id
     }
 
     /// Writes one character, replacing the whole cell (its grapheme,
     /// hyperlink and protection are dropped).
+    #[cfg(test)]
     pub fn set_char(&mut self, x: u16, c: char, wide: Wide, style: &Style) {
         self.page.set_char(self.row, x, c, wide, style);
     }
@@ -161,11 +165,6 @@ impl RowMut<'_> {
     /// whose other half the caller must clean up cell by cell.
     pub fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) -> bool {
         self.page.write_ascii(self.row, x, text, style)
-    }
-
-    /// [`Self::write_ascii`] for any characters, one narrow cell each.
-    pub fn write_chars(&mut self, x: u16, text: &[char], style: &Style) -> bool {
-        self.page.write_chars(self.row, x, text, style)
     }
 
     /// Writes print-path cells (content and width) from column `x` on with
@@ -205,6 +204,7 @@ impl RowMut<'_> {
     /// Writes a cluster of codepoints, base character first. A single
     /// codepoint is stored as a plain character, an empty slice as an empty
     /// cell.
+    #[cfg(test)]
     pub fn set_grapheme(&mut self, x: u16, cluster: &[char], wide: Wide, style: &Style) {
         self.page.set_grapheme(self.row, x, cluster, wide, style);
     }
@@ -222,6 +222,7 @@ impl RowMut<'_> {
     }
 
     /// Sets or clears the hyperlink of one cell.
+    #[cfg(test)]
     pub fn set_hyperlink(&mut self, x: u16, link: Option<&Hyperlink>) {
         self.page.set_hyperlink(self.row, x, link);
     }

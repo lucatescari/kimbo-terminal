@@ -12,6 +12,7 @@ use gpui::{
     OperatingSystem, OwnedMenuItem, Pixels, Point, Rgba, TestAppContext, VisualTestContext,
     WindowBackgroundAppearance, WindowHandle,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use kimbo_config::JsonTheme;
@@ -41,11 +42,36 @@ fn centre(light: TrafficLight) -> Point<Pixels> {
     light_bounds(light).center()
 }
 
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Installs the recording seam and Kimbo's key bindings once per app.
 fn install(cx: &mut TestAppContext) {
+    // Why: each window's pane reader thread wakes the view from outside
+    // the test scheduler. Cost: gpui's non-determinism check is off for
+    // this test.
+    cx.executor().allow_parking();
+    // Windows run /bin/sh with an empty ENV and a temp HOME, deleted when
+    // the test ends.
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-title-bar-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
     cx.update(|cx| {
         cx.set_global(WindowControls::recording());
         kimbo_next::init(cx);
+        cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(home.clone()));
+        cx.set_global(TempHome(home));
     });
 }
 
@@ -541,7 +567,8 @@ async fn drag_region_follows_resize(cx: &mut TestAppContext) {
 
 /// ⌘M, ⌃⌘F and ⌘W, typed through gpui's keyboard input (keymap and key
 /// dispatch, no System Events), reach the window manager for the window
-/// they were typed in, and only that one.
+/// they were typed in, and only that one. (⌘W is Close Tab; on a window's
+/// only tab it closes the window.)
 #[gpui::test]
 async fn window_shortcuts_reach_the_window_controls(cx: &mut TestAppContext) {
     install(cx);
@@ -616,11 +643,14 @@ fn item(title: &str, shortcut: Option<&str>) -> ShownItem {
     }
 }
 
-/// The menu bar has an app menu with Quit (⌘Q) and a menu named exactly
-/// "Window" (gpui makes that one AppKit's Windows menu) with Minimize (⌘M),
-/// Zoom, Enter Full Screen (⌃⌘F) and Close (⌘W). The shortcuts are what
-/// gpui writes onto the `NSMenuItem`s, so each one stays a real menu
-/// accelerator instead of falling through to a macOS default.
+/// The menu bar has an app menu with Quit (⌘Q), a File menu with New Tab
+/// (⌘T) and Close Tab (⌘W), and a menu named exactly "Window" (gpui makes
+/// that one AppKit's Windows menu) with Minimize (⌘M), Zoom, Enter Full
+/// Screen (⌃⌘F), Show Next Tab (⌃Tab), Show Previous Tab (⌃⇧Tab) and Close
+/// (the whole window, no key: ⌘W is Close Tab, which closes the window with
+/// its last tab). The shortcuts are what gpui writes onto the
+/// `NSMenuItem`s, so each one stays a real menu accelerator instead of
+/// falling through to a macOS default.
 #[gpui::test]
 fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
     install(cx);
@@ -632,12 +662,21 @@ fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
                 vec![item("Quit Kimbo", Some("cmd-q"))]
             ),
             (
+                "File".to_string(),
+                vec![
+                    item("New Tab", Some("cmd-t")),
+                    item("Close Tab", Some("cmd-w")),
+                ]
+            ),
+            (
                 "Window".to_string(),
                 vec![
                     item("Minimize", Some("cmd-m")),
                     item("Zoom", None),
                     item("Enter Full Screen", Some("ctrl-cmd-f")),
-                    item("Close", Some("cmd-w")),
+                    item("Show Next Tab", Some("ctrl-tab")),
+                    item("Show Previous Tab", Some("ctrl-shift-tab")),
+                    item("Close", None),
                 ]
             ),
         ]

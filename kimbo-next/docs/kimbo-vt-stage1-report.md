@@ -263,6 +263,22 @@ The first task of plan 2 is a cell read for the renderer:
   `RowMut` internal. Stage 1 left them public because the read API that
   decides what the renderer needs does not exist yet.
 
+Done in plan 2 task 1 (`crates/kimbo-vt/src/render.rs`):
+`Terminal::read_row(y, &mut RenderRow)` reads one row of history or the
+screen into a reused buffer (text, style, width and a terminal-wide link
+id per cell), `Terminal::history_len` gives the history length and
+`Terminal::hyperlink_by_id` resolves a link id. Damage already says which
+rows changed, so the row read carries no dirty flag. The link ids come
+from a table the terminal fills as reads meet links, behind a `Mutex`,
+because a table filled when links are written would keep an uncompressed
+copy of every link in history (the `render` module docs give the
+numbers). `storage` is now internal; `RowId`, `PromptKind`, `Style`,
+`StyleFlags`, `Underline`, `Color` and `SemanticContent` are re-exported
+from the crate root. `Cell` is not: the renderer reads `RenderCell`. Only
+`ROWS_PER_PAGE`, `HyperlinkId` and `Terminal::active_hyperlink` stay
+public, hidden from the docs, for the ported Ghostty tests. The PageList
+reflow tests moved into the crate (`src/storage/reflow_pagelist_tests.rs`).
+
 App duties the engine cannot do itself:
 
 - **Drain the reply and event buffers after every feed.** Replies to the

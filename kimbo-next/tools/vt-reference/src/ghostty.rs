@@ -42,8 +42,8 @@
 //! flag, Kitty images, the pending-wrap state, and the cursor's OSC 133
 //! state. Every field `GridDump` has is read from Ghostty's public API.
 
-use kimbo_vt::storage::cell::{Color, SemanticContent, Style, StyleFlags, Underline};
-use kimbo_vt::storage::row::PromptKind;
+use kimbo_vt::{Color, SemanticContent, Style, StyleFlags, Underline};
+use kimbo_vt::PromptKind;
 use kimbo_vt::{CursorState, CursorStyle, DumpCell, DumpRow, GridDump, Rgb};
 use libghostty_vt::color::Rgb as GRgb;
 use libghostty_vt::effect::{

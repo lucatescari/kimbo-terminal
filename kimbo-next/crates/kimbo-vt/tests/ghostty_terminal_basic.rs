@@ -13,7 +13,7 @@
 //! pending wrap the next character goes to the next row, without one it
 //! overwrites the last column.
 
-use kimbo_vt::storage::cell::{Color, StyleFlags};
+use kimbo_vt::{Color, StyleFlags};
 use kimbo_vt::{Config, Damage, GraphemeWidthMethod, Terminal};
 
 /// Ghostty's library defaults: mode 2027 off (see `tests/common`).

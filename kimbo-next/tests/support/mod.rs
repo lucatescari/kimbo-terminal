@@ -58,6 +58,34 @@ pub const TOLERANCE: u8 = 2;
 /// Theme every window opens with.
 const THEME: &str = "kimbo-dark";
 
+/// The directory holding this process's temporary shell `HOME`s.
+fn test_home_root() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("kimbo-next-test-{}", std::process::id()))
+}
+
+/// A temporary `HOME` for the shells of `tag`. [`remove_test_homes`] (or
+/// [`exit`]) deletes it with the others.
+pub fn test_home(tag: &str) -> std::path::PathBuf {
+    test_home_root().join(tag)
+}
+
+/// Deletes every `HOME` [`test_home`] handed out in this process.
+pub fn remove_test_homes() {
+    let _ = std::fs::remove_dir_all(test_home_root());
+}
+
+/// `std::process::exit` that first deletes the temporary `HOME`s.
+pub fn exit(code: i32) -> ! {
+    remove_test_homes();
+    std::process::exit(code)
+}
+
+/// Makes every window this app opens run `/bin/sh` with an empty `ENV` and
+/// a temporary `HOME`, never the user's shell and its config.
+pub fn isolate_shell(cx: &mut gpui::App, tag: &str) {
+    cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(test_home(tag)));
+}
+
 /// A headless app on the real Metal renderer. Panics, with a message, when
 /// this machine has no Metal device: the pixel tests must fail loudly
 /// rather than skip.
@@ -73,7 +101,10 @@ pub fn headless() -> HeadlessAppContext {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    cx.update(kimbo_next::init);
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        isolate_shell(cx, "headless");
+    });
     cx
 }
 

@@ -12,11 +12,11 @@
 //! these keep a large scrollback. Page boundaries are kimbo-vt's
 //! ([`ROWS_PER_PAGE`] rows), where Ghostty's depend on the page capacity.
 
-use kimbo_vt::storage::cell::{Cell, CellContent, Color, Style, StyleFlags, Wide};
-use kimbo_vt::storage::page::{Hyperlink, HyperlinkId, ROWS_PER_PAGE};
-use kimbo_vt::storage::page_list::PageList;
-use kimbo_vt::storage::reflow::Pin;
-use kimbo_vt::storage::row::{PromptKind, RowId};
+use crate::storage::cell::{Cell, CellContent, Color, Style, StyleFlags, Wide};
+use crate::storage::page::{Hyperlink, HyperlinkId, ROWS_PER_PAGE};
+use crate::storage::page_list::PageList;
+use crate::storage::reflow::Pin;
+use crate::storage::row::{PromptKind, RowId};
 
 fn list(cols: u16, rows: u16) -> PageList {
     PageList::new(cols, rows, 100_000)

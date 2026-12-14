@@ -2,14 +2,15 @@ name: next
 
 # The GPUI rewrite lives in its own workspace (kimbo-next/) with its own
 # lockfile and toolchain pin. It has its own workflow so Tauri pull requests
-# do not wait for it: it only runs when kimbo-next, the config crate it
-# shares, or this file changes.
+# do not wait for it: it only runs when kimbo-next, the config and PTY
+# crates it shares, or this file changes.
 on:
   pull_request:
     branches: [main]
     paths:
       - kimbo-next/**
       - crates/kimbo-config/**
+      - crates/kimbo-terminal/**
       - Cargo.toml
       - .github/workflows/next.yml
   push:
@@ -17,6 +18,7 @@ on:
     paths:
       - kimbo-next/**
       - crates/kimbo-config/**
+      - crates/kimbo-terminal/**
       - Cargo.toml
       - .github/workflows/next.yml
 
@@ -50,6 +52,16 @@ jobs:
       - name: Rustfmt, clippy and tests (kimbo-next)
         working-directory: kimbo-next
         run: cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
+
+      # The alacritty_terminal safety-net engine is behind a feature the
+      # step above does not build: lint it and run its conformance and pane
+      # tests.
+      - name: Safety-net engine (engine-alacritty feature)
+        working-directory: kimbo-next
+        run: |
+          cargo clippy --features engine-alacritty --all-targets -- -D warnings
+          cargo test --features engine-alacritty --test engine_alacritty
+          KIMBO_NEXT_ENGINE=alacritty cargo test --features engine-alacritty --test pane
 
   # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
   # source with Zig, runs the differential tests and the benchmarks once in

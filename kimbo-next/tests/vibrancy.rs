@@ -333,11 +333,12 @@ fn main() -> ExitCode {
     std::thread::spawn(|| {
         std::thread::sleep(TIMEOUT);
         eprintln!("vibrancy tests ... FAILED (timed out after {TIMEOUT:?})");
-        std::process::exit(101);
+        support::exit(101);
     });
 
     gpui_platform::application().run(move |cx| {
         kimbo_next::init(cx);
+        support::isolate_shell(cx, "vibrancy");
         cx.activate(true);
         cx.spawn(async move |cx: &mut AsyncApp| {
             let mut failed = false;
@@ -350,7 +351,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            std::process::exit(if failed { 101 } else { 0 });
+            support::exit(if failed { 101 } else { 0 });
         })
         .detach();
     });

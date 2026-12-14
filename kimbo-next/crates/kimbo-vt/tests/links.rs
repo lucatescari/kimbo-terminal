@@ -10,8 +10,8 @@
 //! Everything is checked on what a reader of the grid sees: the text and
 //! the columns it maps back to, fed as bytes.
 
-use kimbo_vt::storage::row::{PromptKind, RowId};
 use kimbo_vt::{CellPos, Config, Hyperlink, Terminal};
+use kimbo_vt::{PromptKind, RowId};
 
 fn term(cols: u16, rows: u16) -> Terminal {
     Terminal::new(cols, rows, Config::default())

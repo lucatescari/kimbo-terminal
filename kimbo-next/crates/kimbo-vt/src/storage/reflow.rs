@@ -87,6 +87,7 @@ impl PageList {
     /// below it are preserved).
     ///
     /// Panics with more than 64 pins.
+    #[cfg(test)]
     pub fn resize(&mut self, cols: u16, rows: u16, reflow: bool, pins: &mut [Option<Pin>]) {
         self.resize_with_blank(cols, rows, reflow, pins, None);
     }

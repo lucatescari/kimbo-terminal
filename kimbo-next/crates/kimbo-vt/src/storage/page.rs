@@ -274,6 +274,7 @@ impl Page {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn style_ref_count(&self, id: StyleId) -> u32 {
         match id.0 {
             0 => 0,
@@ -292,6 +293,11 @@ impl Page {
         }
         let id = self.hyperlink_cells.get(&(i as u32))?;
         Some(self.hyperlinks.get(*id))
+    }
+
+    /// Every link in the page's hyperlink table.
+    pub(crate) fn hyperlinks(&self) -> impl Iterator<Item = &Hyperlink> {
+        self.hyperlinks.values()
     }
 
     // Cell writes. Each drops the references the old cell held.
@@ -439,6 +445,7 @@ impl Page {
     }
 
     /// [`Self::write_ascii`] for any characters, each one narrow cell.
+    #[cfg(test)]
     pub(crate) fn write_chars(&mut self, row: usize, x: u16, text: &[char], style: &Style) -> bool {
         self.write_run(row, x, text, style, |c| c)
     }
@@ -788,6 +795,7 @@ impl Page {
     /// range are untouched in both pages, and references (styles, graphemes,
     /// hyperlinks) are taken in this page's own tables. `src` keeps its
     /// cells. The range is cut at the narrower page.
+    #[cfg(test)]
     pub(crate) fn clone_partial_row_from(
         &mut self,
         dst_row: usize,
@@ -810,6 +818,7 @@ impl Page {
     /// Copies a whole row of `src` into `dst_row`: its cells (cut at the
     /// narrower page) and its soft-wrap, wrap-continuation and prompt marks. The row keeps its
     /// own identity.
+    #[cfg(test)]
     pub(crate) fn clone_row_from(&mut self, dst_row: usize, src: &Page, src_row: usize) {
         self.clone_partial_row_from(dst_row, src, src_row, 0, self.cols);
         let meta = *src.meta(src_row);

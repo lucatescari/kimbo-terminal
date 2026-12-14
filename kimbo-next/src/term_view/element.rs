@@ -1,0 +1,192 @@
+//! `TerminalElement`: the gpui element that paints a [`TerminalView`]'s
+//! grid. Prepaint asks the view for a [`Frame`] (rows shaped through the
+//! row cache); paint draws the default background, the background runs,
+//! the text runs and the cursor, clipped to the element.
+
+use gpui::{
+    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
+    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign, Window,
+};
+
+use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
+
+pub struct TerminalElement {
+    view: Entity<TerminalView>,
+}
+
+impl TerminalElement {
+    pub fn new(view: Entity<TerminalView>) -> Self {
+        TerminalElement { view }
+    }
+}
+
+impl Element for TerminalElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Frame;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // Fill whatever the parent gives (the content area under the title
+        // bar).
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        style.flex_grow = 1.0;
+        style.flex_shrink = 1.0;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.view
+            .update(cx, |view, cx| view.prepare_frame(bounds, window, cx))
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        frame: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint_frame(bounds, frame, window, cx)
+        });
+        // Mouse and wheel input (see `input`). Releases and drags are
+        // followed outside the grid too.
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+                return;
+            }
+            if view.update(cx, |view, cx| view.mouse_down(event, window, cx)) {
+                cx.stop_propagation();
+            }
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if view.update(cx, |view, _| view.mouse_up(event)) {
+                cx.stop_propagation();
+            }
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let inside = bounds.contains(&event.position);
+            view.update(cx, |view, _| view.mouse_move(event, inside));
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+                return;
+            }
+            view.update(cx, |view, cx| {
+                if view.wheel(event) {
+                    cx.notify();
+                }
+            });
+            cx.stop_propagation();
+        });
+    }
+}
+
+fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &mut App) {
+    let origin = bounds.origin;
+    let cw = frame.cell.width;
+    let ch = frame.cell.height;
+    let cell_origin =
+        |col: u16, row: usize| point(origin.x + cw * f32::from(col), origin.y + ch * row as f32);
+
+    window.paint_quad(fill(bounds, frame.background));
+
+    // Every background first, so a glyph that overhangs its cell (italics)
+    // is not covered by the next row's background.
+    for (y, row) in frame.rows.iter().enumerate() {
+        for run in &row.backgrounds {
+            let at = cell_origin(run.start, y);
+            let width = cw * f32::from(run.end - run.start);
+            window.paint_quad(fill(
+                Bounds::new(at, gpui::size(width, ch)),
+                gpui::Hsla::from(run.color),
+            ));
+        }
+    }
+
+    for (y, row) in frame.rows.iter().enumerate() {
+        for segment in &row.text {
+            let at = cell_origin(segment.col, y);
+            if segment.wide {
+                // A wide glyph stays inside its two cells.
+                let clip = Bounds::new(at, gpui::size(cw * f32::from(segment.cols), ch));
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    let _ = segment
+                        .line
+                        .paint(at, ch, TextAlign::Left, None, window, cx);
+                });
+            } else {
+                let _ = segment
+                    .line
+                    .paint(at, ch, TextAlign::Left, None, window, cx);
+            }
+        }
+    }
+
+    match &frame.cursor {
+        None => {}
+        Some(CursorPaint::Block {
+            bounds,
+            color,
+            glyph,
+        }) => {
+            window.paint_quad(fill(*bounds, *color));
+            if let Some(glyph) = glyph {
+                let bounds = *bounds;
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let _ = glyph.paint(bounds.origin, ch, TextAlign::Left, None, window, cx);
+                });
+            }
+        }
+        Some(CursorPaint::Hollow { bounds, color }) => {
+            window.paint_quad(quad(
+                *bounds,
+                px(0.),
+                gpui::transparent_black(),
+                px(HOLLOW_CURSOR_BORDER),
+                *color,
+                BorderStyle::Solid,
+            ));
+        }
+        Some(CursorPaint::Rect { bounds, color }) => {
+            window.paint_quad(fill(*bounds, *color));
+        }
+    }
+}

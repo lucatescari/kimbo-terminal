@@ -59,6 +59,14 @@ pub(crate) enum PageSlot {
     Cold(ColdPage),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Rows of cold pages decoded on this thread, for the tests that keep
+    /// background work (the link table's pruning) from decoding history
+    /// over and over.
+    pub(crate) static DECODED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A compressed page.
 pub(crate) struct ColdPage {
     cols: u16,
@@ -202,6 +210,34 @@ impl PageSlot {
         }
     }
 
+    /// What [`Self::for_each_hyperlink`] costs, in links visited plus rows
+    /// decoded (a cold page with links and no decoded copy is decoded
+    /// whole). Reads only metadata.
+    pub(crate) fn link_scan_cost(&self) -> usize {
+        let links = self.interned().hyperlinks;
+        match self {
+            PageSlot::Cold(cold) if links > 0 && cold.cache.get().is_none() => {
+                links + cold.rows.len()
+            }
+            _ => links,
+        }
+    }
+
+    /// Calls `f` with every link in the page's hyperlink table. A cold
+    /// page with links and no decoded copy is decoded for this call only:
+    /// no copy is kept, so the page's memory does not change. A cold page
+    /// without links is not decoded at all.
+    pub(crate) fn for_each_hyperlink(&self, f: &mut impl FnMut(&Hyperlink)) {
+        match self {
+            PageSlot::Hot(page) => page.hyperlinks().for_each(f),
+            PageSlot::Cold(cold) if cold.counts.hyperlinks == 0 => {}
+            PageSlot::Cold(cold) => match cold.cache.get() {
+                Some(page) => page.hyperlinks().for_each(f),
+                None => cold.decode().hyperlinks().for_each(f),
+            },
+        }
+    }
+
     /// Bytes allocated by the page. A cold page counts its metadata, the
     /// compressed bytes and the decoded copy if a read made one. The copy
     /// is boxed, so its `Page` struct is an allocation of its own:
@@ -253,6 +289,8 @@ impl ColdPage {
     }
 
     fn decode(&self) -> Page {
+        #[cfg(test)]
+        DECODED_ROWS.with(|n| n.set(n.get() + self.rows.len()));
         let bytes = lz4_flex::block::decompress_size_prepended(&self.packed)
             .expect("a cold page decompresses");
         let mut r = Reader(&bytes);

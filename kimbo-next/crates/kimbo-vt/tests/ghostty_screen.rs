@@ -25,9 +25,9 @@ mod common;
 
 use common::*;
 use kimbo_vt::osc::Redraw;
-use kimbo_vt::storage::cell::{Color, StyleFlags};
-use kimbo_vt::storage::page::ROWS_PER_PAGE;
-use kimbo_vt::storage::row::PromptKind;
+use kimbo_vt::PromptKind;
+use kimbo_vt::ROWS_PER_PAGE;
+use kimbo_vt::{Color, StyleFlags};
 use kimbo_vt::{Config, GraphemeWidthMethod, Terminal};
 
 fn term_with_scrollback(cols: u16, rows: u16, lines: usize) -> Terminal {
@@ -50,7 +50,7 @@ fn active_text(t: &Terminal) -> String {
 }
 
 /// Style of the active cell at `x`, `y`.
-fn style_at(t: &Terminal, x: usize, y: usize) -> kimbo_vt::storage::cell::Style {
+fn style_at(t: &Terminal, x: usize, y: usize) -> kimbo_vt::Style {
     t.dump().active[y].cells[x].style
 }
 
