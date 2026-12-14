@@ -288,6 +288,12 @@ pub trait TerminalEngine: Send {
     /// event. Returns whether it wrote any.
     fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool;
     /// The theme's default colours and ANSI palette.
+    ///
+    /// A theme change replaces the defaults only: a colour the program set
+    /// (OSC 4 palette entry, OSC 10 foreground, 11 background, 12 cursor)
+    /// stays in effect until the program resets it (OSC 104, 110, 111,
+    /// 112), as in xterm and Ghostty. Every engine must keep this; the
+    /// conformance check `colors_follow_theme_then_program` enforces it.
     fn set_theme_colors(&mut self, colors: &EngineColors);
     /// The colours in effect, to resolve cell colours with: the theme's
     /// unless a program changed them (OSC 4, 10, 11, 12). Re-read after

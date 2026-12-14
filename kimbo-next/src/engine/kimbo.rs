@@ -191,8 +191,6 @@ impl TerminalEngine for KimboVtEngine {
         let mut palette = *self.term.palette().defaults();
         palette[..16].copy_from_slice(&colors.ansi);
         self.term.set_default_palette(palette);
-        self.term
-            .set_cell_pixel_size(self.cell_px.0, self.cell_px.1);
         self.term.set_color_scheme(if colors.dark {
             ColorScheme::Dark
         } else {
