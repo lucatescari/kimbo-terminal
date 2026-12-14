@@ -11,8 +11,22 @@
 //! go through [`TerminalView::send_input`], which scrolls a scrolled back
 //! viewport to the bottom; input the pane refuses (see `Pane::write`)
 //! plays the system bell. Key releases are not reported (no engine models
-//! them yet). IME and dead keys are spike 1d: text comes from
-//! `Keystroke::key_char`. Keypad keys are not told apart from the main
+//! them yet). A key that only types its text (printable, no Control or
+//! ⌘, Option not acting as Meta, and the engine encodes it as that text:
+//! [`types_plain_text`]) is not sent by `key_down`: it propagates, gpui
+//! hands it to the window's input context, and the text arrives through
+//! the view's text input handler (`ime`), once. That is how a dead key
+//! (`^`, then `e`) composes `ê`. Other keys are encoded from
+//! `Keystroke::key_char` here, as are text keys while the program's kitty
+//! keyboard flags escape-code them. gpui's macOS window gives a key to the
+//! window's input context before `TerminalView::key_down` while text is
+//! marked, for keys that type no text (arrows, Escape) and, with an input
+//! method active, for printable keys; a key the input context does not
+//! use comes back to `key_down` once (`doCommandBySelector:`). While text
+//! is marked `key_down` sends nothing: Return and Escape then belong to the
+//! input method (commit, cancel), never to the program. A key with ⌘ held
+//! first ends the composition (`platform::end_composition_on_command_keys`)
+//! so ⌘ shortcuts still run. Keypad keys are not told apart from the main
 //! keys: gpui 0.3.0 reports no keypad flag, so application keypad mode
 //! (DECKPAM) has no effect.
 //!
@@ -43,10 +57,13 @@ use crate::engine::{
     OptionAsAlt,
 };
 
-/// Option as Meta until the settings plan reads it from the config: both
-/// Option keys act as Alt. gpui 0.3.0 reports no left or right Option, so
-/// [`key_input_from`] treats `Left` and `Right` as `Both` until it does.
-pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::Both;
+/// Option types characters until the settings plan reads the choice from
+/// the config, as Kimbo (xterm.js, `macOptionIsMeta` off) does today: on a
+/// Swiss German layout Option+G is `@`.
+/// Pick `Both` with [`TerminalView::set_option_as_alt`] for Option as Meta.
+/// gpui 0.3.0 reports no left or right Option, so [`key_input_from`] treats
+/// `Left` and `Right` as `Both` until it does.
+pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::None;
 
 /// The most wheel reports or arrow keys one wheel event sends.
 pub const MAX_WHEEL_STEPS: usize = 32;
@@ -176,6 +193,19 @@ pub fn key_input_from(event: &KeyDownEvent, option_as_alt: OptionAsAlt) -> Optio
     })
 }
 
+/// Whether `input` only types its text: the engine encodes it as exactly
+/// that text (no Control, no ⌘, Option not acting as Meta, no kitty
+/// keyboard flag that escape-codes text keys), and the text is printable.
+/// Such a key goes through the window's input context, so a dead key can
+/// compose with the next one.
+pub fn types_plain_text(input: &KeyInput, encoded: &[u8]) -> bool {
+    !input.text.is_empty()
+        && !input.mods.ctrl
+        && !input.mods.cmd
+        && input.text.chars().all(|c| !c.is_control())
+        && encoded == input.text.as_bytes()
+}
+
 /// What the view remembers between mouse events.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MouseState {
@@ -211,7 +241,9 @@ impl TerminalView {
     }
 
     /// A key press while the pane has focus. Stops propagation once the
-    /// key was sent; a key with ⌘ held is left to propagate untouched.
+    /// key was sent; a key with ⌘ held and a key that only types text (it
+    /// reaches the program through the input context) are left to
+    /// propagate, and a key pressed while text is marked is not sent.
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -221,11 +253,22 @@ impl TerminalView {
         if event.keystroke.modifiers.platform {
             return;
         }
+        if self.marked_text().is_some() {
+            // The composition's key, handed back by the input context: not
+            // the program's (see the module docs).
+            return;
+        }
         let Some(input) = key_input_from(event, self.option_as_alt) else {
             return;
         };
         let mut out = Vec::new();
         let wrote = self.pane.engine().encode_key(&input, &mut out);
+        if wrote && types_plain_text(&input, &out) {
+            // Left to propagate: gpui hands it to the input context, which
+            // types it (`insertText:`, sent by `ime`) or starts a dead key
+            // (`setMarkedText:`).
+            return;
+        }
         if wrote {
             if !self.send_input(&out, cx) {
                 window.play_system_bell();

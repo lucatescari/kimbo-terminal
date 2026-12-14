@@ -62,9 +62,14 @@ engine-alacritty = ["dep:alacritty_terminal"]
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
 objc2 = "0.6"
+# The key down monitor that ends a composition for ⌘ keys
+# (src/platform/command_keys.rs). Already in gpui's tree.
+block2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2",
     "NSAppearance",
+    "NSEvent",
     "NSResponder",
     "NSView",
     "NSWindow",
@@ -97,7 +102,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSArray",
     "NSEnumerator",
+    "NSGeometry",
+    "NSRange",
     "NSString",
+    "objc2-core-foundation",
 ] }
 
 # Runs on the main thread: the fullscreen test needs a real gpui
@@ -121,11 +129,25 @@ name = "vibrancy"
 path = "tests/vibrancy.rs"
 harness = false
 
+# IME and dead keys: a real window's NSView is driven through its
+# NSTextInputClient methods and `-[NSApplication sendEvent:]`, in-process,
+# so it needs a real gpui `Application` on the main thread.
+[[test]]
+name = "term_ime"
+path = "tests/term_ime.rs"
+harness = false
+
 # Each test ends the process (the app quits), so the runner starts this
 # binary once per test. A real gpui `Application` needs the main thread.
 [[test]]
 name = "lifecycle"
 path = "tests/lifecycle.rs"
+harness = false
+
+# VoiceOver labels: walks a real window's accessibility tree in-process.
+[[test]]
+name = "accessibility"
+path = "tests/accessibility.rs"
 harness = false
 
 # The engines run optimized in debug and test builds. The pane tests time

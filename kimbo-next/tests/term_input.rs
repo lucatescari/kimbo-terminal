@@ -414,16 +414,31 @@ async fn shift_enter_sends_esc_cr(cx: &mut TestAppContext) {
     expect_received(&mut vcx, &view, b"\x1b\r\r");
 }
 
-/// Option as Meta is on (`Both`) until the settings plan reads it from
-/// the config: Option+b sends ESC b, Shift+Option+1 ESC !.
+/// Option types its character by default, as Kimbo does today: on a Swiss
+/// German layout Option+G is `@`, and the program receives exactly that.
 #[gpui::test]
-async fn option_b_sends_esc_b_with_option_as_alt(cx: &mut TestAppContext) {
+async fn option_key_types_its_character_by_default(cx: &mut TestAppContext) {
     install(cx, &hex_script(""));
     let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("alt-g->@");
+    expect_received(&mut vcx, &view, b"@");
+}
+
+/// Choosing Option as Meta (`Both`) sends ESC before the key: Option+b
+/// sends ESC b, Shift+Option+1 ESC !, and Option+g ESC g.
+#[gpui::test]
+async fn option_as_alt_still_sends_escape_when_chosen(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    view.update(&mut vcx, |view, _| {
+        view.set_option_as_alt(OptionAsAlt::Both)
+    });
+    vcx.simulate_keystrokes("alt-g->@");
+    expect_received(&mut vcx, &view, b"\x1bg");
     vcx.simulate_keystrokes("alt-b->∫");
-    expect_received(&mut vcx, &view, b"\x1bb");
+    expect_received(&mut vcx, &view, b"\x1bg\x1bb");
     vcx.simulate_keystrokes("alt-!->⁄");
-    expect_received(&mut vcx, &view, b"\x1bb\x1b!");
+    expect_received(&mut vcx, &view, b"\x1bg\x1bb\x1b!");
 }
 
 /// ⌘V pastes the clipboard, bracketed when the program asked (mode 2004).

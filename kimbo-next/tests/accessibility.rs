@@ -1,0 +1,228 @@
+//! VoiceOver names for the window controls and the terminal.
+//!
+//! Each test opens real windows through a real gpui `Application` and
+//! reads the accessibility tree the way the system does: it asks the
+//! window's content view for `accessibilityChildren` and walks down,
+//! reading `accessibilityRole` and `accessibilityTitle` of every element
+//! (AccessKit maps a node's label to the title, which is the name
+//! VoiceOver reads for a button).
+//! Nothing here turns VoiceOver on or reads another process: the first
+//! query to the view is what makes AccessKit (gpui's accessibility
+//! backend) build the tree, exactly as the first query from an assistive
+//! client does. A frame is then drawn with the tree active, so the walk
+//! retries until the labels have arrived.
+//!
+//! Pressing uses `accessibilityPerformPress` on the element, the call
+//! VoiceOver makes for "activate".
+//!
+//! `harness = false`: a real gpui `Application` must run on the main
+//! thread (see `term_ime.rs`).
+
+mod support;
+
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use gpui::{AsyncApp, WindowHandle};
+use objc2::msg_send;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::NSView;
+use objc2_foundation::{NSArray, NSString};
+
+use kimbo_next::{open_main_window, KimboWindow};
+
+const TIMEOUT: Duration = Duration::from_secs(120);
+const WAIT: Duration = Duration::from_secs(10);
+
+const TESTS: [&str; 1] = ["window_controls_and_terminal_are_labelled"];
+
+type TestResult = Result<(), String>;
+
+/// One element of the accessibility tree: what a screen reader reads.
+#[derive(Debug, Clone, PartialEq)]
+struct Node {
+    role: String,
+    label: String,
+}
+
+fn string(object: &AnyObject, selector_is_role: bool) -> String {
+    // SAFETY: both selectors are NSAccessibility getters returning an
+    // optional NSString (the role is a constant NSString too).
+    let value: Option<Retained<NSString>> = unsafe {
+        if selector_is_role {
+            msg_send![object, accessibilityRole]
+        } else {
+            msg_send![object, accessibilityTitle]
+        }
+    };
+    value.map(|s| s.to_string()).unwrap_or_default()
+}
+
+fn children(object: &AnyObject) -> Vec<Retained<AnyObject>> {
+    // SAFETY: `accessibilityChildren` returns an optional NSArray of
+    // accessibility elements.
+    let array: Option<Retained<NSArray<AnyObject>>> =
+        unsafe { msg_send![object, accessibilityChildren] };
+    array.map(|a| a.to_vec()).unwrap_or_default()
+}
+
+/// Every element under `root` (not `root` itself), with the object to
+/// press it through, depth first.
+fn walk(root: &AnyObject) -> Vec<(Node, Retained<AnyObject>)> {
+    let mut found = Vec::new();
+    let mut stack: Vec<Retained<AnyObject>> = children(root);
+    stack.reverse();
+    while let Some(element) = stack.pop() {
+        found.push((
+            Node {
+                role: string(&element, true),
+                label: string(&element, false),
+            },
+            element.clone(),
+        ));
+        let mut below = children(&element);
+        below.reverse();
+        stack.extend(below);
+        if found.len() > 500 {
+            break;
+        }
+    }
+    found
+}
+
+fn press(element: &AnyObject) -> bool {
+    // SAFETY: `accessibilityPerformPress` returns BOOL.
+    unsafe { msg_send![element, accessibilityPerformPress] }
+}
+
+async fn wait(cx: &mut AsyncApp, ms: u64) {
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+}
+
+async fn open(cx: &mut AsyncApp) -> Result<(WindowHandle<KimboWindow>, Retained<NSView>), String> {
+    let window = cx
+        .update(open_main_window)
+        .await
+        .map_err(|e| format!("main window did not open: {e:#}"))?;
+    let view = window
+        .update(cx, |_, window, _| {
+            support::appkit::ns_window(window)?
+                .contentView()
+                .ok_or_else(|| "the window has no content view".to_string())
+        })
+        .map_err(|e| format!("window closed: {e}"))??;
+    Ok((window, view))
+}
+
+/// Keeps asking the view for its tree, redrawing between asks, until
+/// `done` holds for what it returns or [`WAIT`] passes.
+async fn tree_when(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+    done: impl Fn(&[(Node, Retained<AnyObject>)]) -> bool,
+) -> Vec<(Node, Retained<AnyObject>)> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let tree = walk(view);
+        if done(&tree) || Instant::now() > deadline {
+            return tree;
+        }
+        let _ = window.update(cx, |_, window, _| window.refresh());
+        wait(cx, 100).await;
+    }
+}
+
+fn has(tree: &[(Node, Retained<AnyObject>)], role: &str, label: &str) -> bool {
+    tree.iter().any(|(n, _)| n.role == role && n.label == label)
+}
+
+async fn window_controls_and_terminal_are_labelled(cx: &mut AsyncApp) -> TestResult {
+    let (_main, _main_view) = open(cx).await?;
+    // The window under test is a second one, so closing it through its
+    // Close element leaves the app running.
+    let (second, view) = open(cx).await?;
+    let wanted = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, "AXButton", "Close")
+            && has(tree, "AXButton", "Minimize")
+            && has(tree, "AXButton", "Zoom")
+            && has(tree, "AXTextArea", "Terminal")
+    };
+    let tree = tree_when(cx, second, &view, wanted).await;
+    let seen: Vec<&Node> = tree.iter().map(|(n, _)| n).collect();
+    if !wanted(&tree) {
+        return Err(format!(
+            "the accessibility tree lacks Close/Minimize/Zoom buttons or a Terminal element; it holds {seen:?}"
+        ));
+    }
+
+    let (_, close) = tree
+        .iter()
+        .find(|(n, _)| n.role == "AXButton" && n.label == "Close")
+        .expect("checked above");
+    if !press(close) {
+        return Err("accessibilityPerformPress on Close returned NO".into());
+    }
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let open = cx.update(|cx| cx.windows().len());
+        if open == 1 {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            return Err(format!(
+                "pressing Close did not close the window: {open} windows remain"
+            ));
+        }
+        wait(cx, 50).await;
+    }
+}
+
+async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
+    match name {
+        "window_controls_and_terminal_are_labelled" => {
+            window_controls_and_terminal_are_labelled(cx).await
+        }
+        other => Err(format!("unknown test {other}")),
+    }
+}
+
+fn main() -> ExitCode {
+    let selected = support::runner::Selection::from_args().select(&TESTS);
+    if selected.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(TIMEOUT);
+        eprintln!("accessibility tests ... FAILED (timed out after {TIMEOUT:?})");
+        support::exit(101);
+    });
+    gpui_platform::application().run(move |cx| {
+        kimbo_next::init(cx);
+        support::isolate_shell(cx, "accessibility");
+        cx.activate(true);
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let mut failed = false;
+            for name in selected {
+                match run(name, cx).await {
+                    Ok(()) => println!("test {name} ... ok"),
+                    Err(message) => {
+                        println!("test {name} ... FAILED\n  {message}");
+                        failed = true;
+                    }
+                }
+                let windows = cx.update(|cx| cx.windows());
+                for window in windows {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+                wait(cx, 200).await;
+            }
+            support::exit(if failed { 101 } else { 0 });
+        })
+        .detach();
+    });
+    unreachable!("gpui Application::run returned");
+}

@@ -47,6 +47,7 @@
 
 pub mod element;
 pub mod font;
+pub mod ime;
 pub mod input;
 pub mod row_cache;
 
@@ -57,8 +58,8 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     div, point, px, size, App, AsyncApp, Bounds, EventEmitter, FocusHandle, Global, Hsla,
-    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Task, TextRun, WeakEntity,
-    Window,
+    KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Subscription, Task, TextRun,
+    WeakEntity, Window,
 };
 use kimbo_config::config::FontConfig;
 use kimbo_config::JsonResolvedTheme;
@@ -182,6 +183,8 @@ pub struct Frame {
     pub(crate) cell: Size<Pixels>,
     pub(crate) background: Hsla,
     pub(crate) cursor: Option<CursorPaint>,
+    /// Text an input method is composing, drawn over the cursor.
+    pub(crate) marked: Option<ime::MarkedPaint>,
 }
 
 /// What a view tells its tab.
@@ -252,12 +255,16 @@ pub struct TerminalView {
     /// Option as Meta for this pane's keys.
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
+    /// Text an input method is composing (see `ime`).
+    marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
     /// shaped rows and no copy of the grid.
     visible: bool,
     /// [`TerminalEvent::Exited`] was raised.
     exit_reported: bool,
     _redraw: Task<()>,
+    /// Drops marked text when the view loses focus (see `ime`).
+    _focus_out: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -298,6 +305,13 @@ impl TerminalView {
         if pane.state() != PaneState::Running {
             let _ = tx.try_send(());
         }
+        let focus_handle = cx.focus_handle();
+        // gpui ends a composition only on a mouse press: a view that loses
+        // focus (another tab, another pane) drops its marked text, or keys
+        // would keep going to a composition the user cannot see.
+        let focus_out = cx.on_focus_out(&focus_handle, window, |view, _, _, cx| {
+            view.discard_marked_text(cx)
+        });
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -334,12 +348,14 @@ impl TerminalView {
             resized: false,
             hold_started: None,
             hold_timer: None,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
+            marked: None,
             visible: true,
             exit_reported: false,
             _redraw: redraw,
+            _focus_out: focus_out,
         }
     }
 
@@ -569,6 +585,7 @@ impl TerminalView {
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
+            self.discard_marked_text(cx);
         }
     }
 
@@ -761,6 +778,7 @@ impl TerminalView {
             cell: self.cell_size(),
             background: background.into(),
             cursor: self.cursor_paint(bounds.origin, window),
+            marked: self.marked_paint(bounds.origin, window),
         }
     }
 
@@ -991,6 +1009,8 @@ impl Render for TerminalView {
         // element inside draws and handles the mouse.
         div()
             .id("terminal")
+            .role(gpui::Role::Terminal)
+            .aria_label("Terminal")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {

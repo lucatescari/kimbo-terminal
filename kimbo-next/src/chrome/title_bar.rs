@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     canvas, div, px, rgba, Action, App, ClickEvent, Context, MouseButton, MouseDownEvent, Rgba,
-    Window,
+    Role, Window,
 };
 use kimbo_config::JsonResolvedTheme;
 
@@ -95,6 +95,16 @@ pub fn glyph_selector(light: TrafficLight) -> &'static str {
         TrafficLight::Close => "glyph-close",
         TrafficLight::Minimize => "glyph-minimize",
         TrafficLight::Zoom => "glyph-zoom",
+    }
+}
+
+/// The name VoiceOver reads. Kimbo's lights replace AppKit's own buttons
+/// (hidden), so they must carry the names those buttons had.
+fn light_label(light: TrafficLight) -> &'static str {
+    match light {
+        TrafficLight::Close => "Close",
+        TrafficLight::Minimize => "Minimize",
+        TrafficLight::Zoom => "Zoom",
     }
 }
 
@@ -272,6 +282,8 @@ impl Render for TitleBar {
             let focused = self.focused;
             div()
                 .id(light_id(light))
+                .role(Role::Button)
+                .aria_label(light_label(light))
                 .absolute()
                 .left(bounds.origin.x - group.origin.x)
                 .top(px(0.0))
