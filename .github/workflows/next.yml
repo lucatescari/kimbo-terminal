@@ -32,7 +32,7 @@ permissions:
 jobs:
   next:
     name: next (macos)
-    runs-on: macos-15
+    runs-on: macos-26
     # The pixel, vibrancy and lifecycle tests open real windows and go
     # fullscreen; a stuck window server must not hold a runner for hours.
     timeout-minutes: 45
@@ -70,7 +70,7 @@ jobs:
   # fuzz are workspaces of their own (own lockfiles), outside kimbo-next's.
   vt-reference:
     name: vt-reference (macos)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
