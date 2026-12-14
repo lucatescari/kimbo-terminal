@@ -149,6 +149,19 @@ fn sgr_walks_parameters_like_ghostty() {
     assert_eq!(t.dump().active[0].cells[0].style, Style::default());
 }
 
+// Cursor movement.
+
+// Found by fuzzing (docs/fuzzing.md). Ghostty's stream passes an explicit
+// 0 through to cursorColRelative and cursorRowRelative, which add it: no
+// move. Only a missing parameter is 1.
+#[test]
+fn hpr_and_vpr_with_an_explicit_zero_do_not_move() {
+    let t = fed(10, 4, b"ab\x1b[0aX\r\ncd\x1b[0eY");
+    assert_eq!(plain(&t), "abX\ncdY");
+    let t = fed(10, 4, b"ab\x1b[aX\r\ncd\x1b[eY");
+    assert_eq!(plain(&t), "ab X\ncd\n  Y");
+}
+
 // Erasing.
 
 #[test]

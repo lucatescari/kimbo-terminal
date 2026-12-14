@@ -4,6 +4,8 @@
 [workspace]
 resolver = "2"
 members = [".", "crates/kimbo-vt", "tools/vt-reference", "tools/vt-record"]
+# The cargo-fuzz targets (nightly, docs/fuzzing.md) are their own workspace.
+exclude = ["fuzz"]
 # vt-reference (Zig and libghostty-vt, from Task 5) is not a default member, so
 # plain `cargo build` and `cargo test` never need Zig.
 default-members = [".", "crates/kimbo-vt", "tools/vt-record"]

@@ -314,16 +314,18 @@ impl Core {
         self.set_cursor_pos(row, col);
     }
 
-    /// VPR: down `n` rows, stopping only at the screen (or region) edge.
+    /// VPR: down `n` rows, stopping only at the screen (or region) edge. An
+    /// explicit 0 is no move, as in Ghostty (only CUU and the like make it 1).
     pub(crate) fn cursor_row_relative(&mut self, n: u16) {
         let (row, col) = self.cursor_pos_for_set();
-        self.set_cursor_pos(row.saturating_add(n.max(1)), col);
+        self.set_cursor_pos(row.saturating_add(n), col);
     }
 
     /// HPR: right `n` columns, stopping only at the screen (or region) edge.
+    /// An explicit 0 is no move, as with VPR.
     pub(crate) fn cursor_col_relative(&mut self, n: u16) {
         let (row, col) = self.cursor_pos_for_set();
-        self.set_cursor_pos(row, col.saturating_add(n.max(1)));
+        self.set_cursor_pos(row, col.saturating_add(n));
     }
 
     /// HT: to the next tab stop, or the right margin if there is none.

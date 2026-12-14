@@ -63,10 +63,13 @@ fn cursor_movement() {
         ("HPA", "\x1b[5`"),
         ("HPR", "\x1b[3a"),
         ("HPR big", "\x1b[99a"),
+        // Found by fuzzing (docs/fuzzing.md): an explicit 0 is no move.
+        ("HPR zero", "\x1b[0a"),
         ("VPA", "\x1b[4d"),
         ("VPA big", "\x1b[99d"),
         ("VPR", "\x1b[2e"),
         ("VPR big", "\x1b[99e"),
+        ("VPR zero", "\x1b[0e"),
         ("CUP", "\x1b[3;4H"),
         ("CUP big", "\x1b[99;99H"),
         ("HVP", "\x1b[3;4f"),

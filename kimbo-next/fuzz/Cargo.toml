@@ -1,0 +1,70 @@
+# cargo-fuzz targets for kimbo-vt. Not a member of the kimbo-next workspace
+# (it needs nightly and, for `differential`, Zig): see docs/fuzzing.md.
+[package]
+name = "kimbo-vt-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kimbo-vt = { path = "../crates/kimbo-vt" }
+vt-record = { path = "../tools/vt-record" }
+# Only the differential target uses it; it builds libghostty-vt with Zig.
+vt-reference = { path = "../tools/vt-reference", optional = true }
+
+[features]
+default = []
+ghostty = ["dep:vt-reference"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "feed"
+path = "fuzz_targets/feed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "differential"
+path = "fuzz_targets/differential.rs"
+test = false
+doc = false
+bench = false
+required-features = ["ghostty"]
+
+[[bin]]
+name = "scrub"
+path = "fuzz_targets/scrub.rs"
+test = false
+doc = false
+bench = false
+
+# Prints the differences for one input (reading a differential finding).
+[[bin]]
+name = "compare"
+path = "src/bin/compare.rs"
+test = false
+doc = false
+bench = false
+required-features = ["ghostty"]
+
+# Writes the seed corpus in seeds/ from the repository's test inputs.
+[[bin]]
+name = "make-seeds"
+path = "src/bin/make_seeds.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
