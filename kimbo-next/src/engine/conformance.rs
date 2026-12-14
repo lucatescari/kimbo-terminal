@@ -39,6 +39,8 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     two_engines_share_nothing(make);
     row_ids_follow_rows_into_history(make);
     hibernate_saves_memory_and_keeps_rows(make);
+    renderer_ends_a_synchronized_hold(make);
+    alternate_screen_has_no_history(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -510,4 +512,53 @@ pub fn hibernate_saves_memory_and_keeps_rows(make: &MakeEngine) {
     assert_eq!(after, before);
     assert_eq!(row_text(&*e, -5000), before_text);
     assert!(before_text.is_some_and(|t| t.starts_with("line ")));
+}
+
+/// The renderer's timeout ends a synchronized hold (mode 2026): after
+/// [`TerminalEngine::end_synchronized`] the hold is off and what the program
+/// wrote during it is on the grid, and the program's next `CSI ? 2026 h`
+/// begins a new hold, with `RenderHold(true)`.
+pub fn renderer_ends_a_synchronized_hold(make: &MakeEngine) {
+    let mut e = make(20, 4);
+    e.feed(b"old");
+    let _ = drained(&mut *e);
+    e.feed(b"\x1b[?2026h\rnew");
+    assert!(e.synchronized(), "the hold began");
+    assert!(
+        drained(&mut *e).contains(&EngineEvent::RenderHold(true)),
+        "the hold's start is reported"
+    );
+    e.end_synchronized();
+    assert!(!e.synchronized(), "the renderer ended the hold");
+    assert_eq!(
+        row_text(&*e, 0).as_deref(),
+        Some("new"),
+        "what the program wrote during the hold is on the grid"
+    );
+    let _ = drained(&mut *e);
+    e.feed(b"\x1b[?2026h");
+    assert!(e.synchronized(), "a later begin starts a new hold");
+    assert!(
+        drained(&mut *e).contains(&EngineEvent::RenderHold(true)),
+        "the new hold's start is reported"
+    );
+    e.feed(b"\x1b[?2026l");
+    assert!(!e.synchronized(), "the program ends its new hold");
+}
+
+/// The alternate screen (`CSI ? 1049 h`) has no history, also when the
+/// primary screen has some; leaving it brings the primary's history back.
+pub fn alternate_screen_has_no_history(make: &MakeEngine) {
+    let mut e = make(10, 4);
+    for i in 0..20 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    let primary = e.history_len();
+    assert!(primary > 0, "the primary screen has history");
+    e.feed(b"\x1b[?1049h\x1b[Halt");
+    assert_eq!(e.history_len(), 0, "the alternate screen has no history");
+    assert_eq!(row_text(&*e, -1), None, "no history row to read");
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("alt"));
+    e.feed(b"\x1b[?1049l");
+    assert_eq!(e.history_len(), primary, "the primary's history is back");
 }

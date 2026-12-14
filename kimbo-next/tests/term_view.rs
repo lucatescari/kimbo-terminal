@@ -1,5 +1,6 @@
 //! Terminal view behaviour on the gpui test platform: scrolling the
-//! viewport into history.
+//! viewport into history, also with full scrollback, across a resize
+//! and into the alternate screen.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
 //! temporary `HOME`, on the engine `KIMBO_NEXT_ENGINE` picks (kimbo-vt by
@@ -9,8 +10,9 @@
 //! (`TerminalView::visible_text`), which is the grid the user sees; the
 //! pixels of the same frames are covered by `tests/term_pixels.rs`.
 //!
-//! The pane keeps its launch size here (80 x 26): the window's resize
-//! debounce runs on the test clock, which these tests never advance.
+//! Most tests keep the pane at its launch size (80 x 26,
+//! `fit_to_window` off); the resize test lets the grid follow the window
+//! and moves the test clock past the resize debounce.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -44,6 +46,12 @@ impl Drop for TempHome {
 }
 
 fn install(cx: &mut TestAppContext) {
+    install_with(cx, SEQ_SCRIPT, None, false);
+}
+
+/// Windows run `script`, keep `scrollback` lines (the default when
+/// `None`) and fit the window when `fit`.
+fn install_with(cx: &mut TestAppContext, script: &str, scrollback: Option<usize>, fit: bool) {
     // Why: the pane's reader thread wakes the view from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
     cx.executor().allow_parking();
@@ -56,7 +64,11 @@ fn install(cx: &mut TestAppContext) {
     let mut launch = TerminalLaunch::isolated_sh(home.clone());
     launch.pane.cols = 80;
     launch.pane.rows = ROWS;
-    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+    if let Some(lines) = scrollback {
+        launch.pane.scrollback_lines = lines;
+    }
+    launch.fit_to_window = fit;
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(launch);
@@ -241,4 +253,159 @@ async fn new_output_does_not_yank_a_scrolled_back_viewport(cx: &mut TestAppConte
     });
     assert_eq!(rows[usize::from(ROWS) - 2], "more 4");
     assert_eq!(offset(&mut vcx, &view), 0, "still at the bottom");
+}
+
+/// The engine's rows as text, screen and history (`y` as `read_row`).
+fn engine_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, y: isize) -> String {
+    vcx.update(|_, cx| {
+        kimbo_next::engine::conformance::row_text(&**view.read(cx).pane().engine(), y)
+            .unwrap_or_default()
+    })
+}
+
+fn row_ids(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
+    vcx.update(|_, cx| view.read(cx).pane().engine().capabilities().row_ids)
+}
+
+fn history(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> usize {
+    vcx.update(|_, cx| view.read(cx).pane().engine().history_len())
+}
+
+/// Writes `lines` lines (`<tag> 0`, `<tag> 1`, ...) through the pane and
+/// waits until the last is on the engine's screen.
+fn print_lines(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, tag: &str, lines: usize) {
+    let mut text = String::new();
+    for i in 0..lines {
+        text.push_str(&format!("{tag} {i}\\n\n"));
+    }
+    vcx.update(|_, cx| view.read(cx).pane().write(text.as_bytes()));
+    let last = format!("{tag} {}", lines - 1);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while engine_row(vcx, view, ROWS as isize - 2) != last {
+        assert!(Instant::now() < deadline, "{last} never arrived");
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+/// Ruling P10. With the scrollback full (100 lines, history no longer
+/// grows), a scrolled back viewport stays on the same rows as output
+/// arrives, on an engine with stable row ids; once its top row is evicted
+/// it shows the oldest row. Without row ids the offset stays (the rows
+/// move up with the output, the documented limit).
+#[gpui::test]
+async fn full_scrollback_keeps_a_scrolled_back_viewport_still(cx: &mut TestAppContext) {
+    install_with(
+        cx,
+        "stty -echo; seq 1 300; while IFS= read -r l; do printf \"$l\"; done",
+        Some(100),
+        false,
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "seq's last line", |rows| {
+        rows.get(usize::from(ROWS) - 2).map(String::as_str) == Some("300")
+    });
+    assert_eq!(history(&mut vcx, &view), 100, "the scrollback is full");
+    wheel(&mut vcx, &view, 20.0);
+    let back = shown(&mut vcx, &view);
+    assert_eq!(back[0], "256", "20 rows back from 276");
+
+    print_lines(&mut vcx, &view, "more", 10);
+    assert_eq!(history(&mut vcx, &view), 100, "history did not grow");
+    draw(&mut vcx);
+    if row_ids(&mut vcx, &view) {
+        assert_eq!(shown(&mut vcx, &view), back, "the viewport stayed still");
+        assert_eq!(offset(&mut vcx, &view), 30);
+
+        // 80 more lines evict the rows the viewport showed: it shows the
+        // oldest row kept.
+        print_lines(&mut vcx, &view, "evict", 80);
+        draw(&mut vcx);
+        assert_eq!(offset(&mut vcx, &view), 100, "at the oldest row");
+        let oldest = engine_row(&mut vcx, &view, -100);
+        assert_eq!(shown(&mut vcx, &view)[0], oldest);
+    } else {
+        assert_eq!(
+            offset(&mut vcx, &view),
+            20,
+            "without row ids the offset stays"
+        );
+        assert_eq!(shown(&mut vcx, &view)[0], "266", "and the rows moved up");
+    }
+}
+
+/// Review minor 5. A resize while scrolled back keeps the viewport on its
+/// rows (row ids), or its offset (no row ids).
+#[gpui::test]
+async fn resize_while_scrolled_back_keeps_the_rows(cx: &mut TestAppContext) {
+    install_with(cx, SEQ_SCRIPT, None, true);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "seq's last line", |rows| {
+        rows.iter()
+            .rev()
+            .find(|r| !r.is_empty())
+            .map(String::as_str)
+            == Some("200")
+    });
+    wheel(&mut vcx, &view, 50.0);
+    let top = shown(&mut vcx, &view)[0].clone();
+    let rows_before = shown(&mut vcx, &view).len();
+
+    vcx.simulate_resize(gpui::size(gpui::px(700.0), gpui::px(420.0)));
+    draw(&mut vcx);
+    vcx.executor()
+        .advance_clock(kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10));
+    draw(&mut vcx);
+    let after = shown(&mut vcx, &view);
+    assert!(after.len() < rows_before, "the grid lost rows");
+    if row_ids(&mut vcx, &view) {
+        assert_eq!(after[0], top, "the top row stayed: {after:#?}");
+    } else {
+        assert_eq!(offset(&mut vcx, &view), 50, "the offset stayed");
+    }
+}
+
+/// Review minor 5. A program entering the alternate screen while the view
+/// is scrolled back: the alternate screen has no history, so the view is
+/// at the bottom and shows the program's screen.
+#[gpui::test]
+async fn alt_screen_while_scrolled_back_shows_the_program(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx, view) = open(cx).await;
+    seq_screen(&mut vcx, &view);
+    wheel(&mut vcx, &view, 50.0);
+    vcx.update(|_, cx| {
+        view.read(cx)
+            .pane()
+            .write(b"\\033[?1049h\\033[Halt screen\n")
+    });
+    let rows = wait_shown(&mut vcx, &view, "the alternate screen", |rows| {
+        rows[0] == "alt screen"
+    });
+    assert!(rows[1..].iter().all(String::is_empty), "{rows:#?}");
+    assert_eq!(offset(&mut vcx, &view), 0);
+}
+
+/// Review minor 2. A program that resizes the grid itself (DECCOLM to 132
+/// columns, allowed by mode 40) is fitted back to the window after the
+/// debounce. alacritty ignores DECCOLM, so there the grid never changes.
+#[gpui::test]
+async fn grid_the_program_resized_is_fitted_back(cx: &mut TestAppContext) {
+    install_with(cx, SEQ_SCRIPT, None, true);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let size =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).pane().engine().size());
+    draw(&mut vcx);
+    let fitted = size(&mut vcx);
+    assert_ne!(fitted.0, 132, "the window does not hold 132 columns");
+    vcx.update(|_, cx| view.read(cx).pane().write(b"\\033[?40h\\033[?3hdone\n"));
+    wait_shown(&mut vcx, &view, "the marker", |rows| rows[0] == "done");
+    if size(&mut vcx).0 != 132 {
+        println!("skipped: this engine ignores DECCOLM");
+        return;
+    }
+    vcx.executor()
+        .advance_clock(kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10));
+    draw(&mut vcx);
+    assert_eq!(size(&mut vcx), fitted, "fitted back to the window");
 }

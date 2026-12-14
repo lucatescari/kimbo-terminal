@@ -334,6 +334,12 @@ pub trait TerminalEngine: Send {
     fn drain_events(&mut self, out: &mut Vec<EngineEvent>);
     /// A synchronized output hold (mode 2026) is in progress.
     fn synchronized(&self) -> bool;
+    /// End the synchronized output hold in progress: the renderer's
+    /// timeout (1 s, Ghostty's `sync_reset_ms`) ran out. What the program
+    /// wrote during the hold is on the grid afterwards, and its next
+    /// `CSI ? 2026 h` begins a new hold. Raises no `RenderHold(false)`:
+    /// the caller is the renderer, which knows.
+    fn end_synchronized(&mut self);
     /// Append the bytes for a key press. Returns whether it wrote any.
     fn encode_key(&self, key: &KeyInput, out: &mut Vec<u8>) -> bool;
     /// Append a paste, bracketed when the program asked for it.

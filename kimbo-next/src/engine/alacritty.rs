@@ -520,6 +520,18 @@ impl TerminalEngine for AlacrittyEngine {
         core.held()
     }
 
+    fn end_synchronized(&mut self) {
+        let core = self.core.get_mut();
+        if core.held() {
+            // Apply what the program wrote during the hold, as alacritty's
+            // own timeout does.
+            core.parser.stop_sync(&mut core.term);
+        }
+        // No RenderHold(false), as the trait says; a later begin is a new
+        // transition and raises RenderHold(true) again.
+        self.seen_hold = false;
+    }
+
     fn encode_key(&self, key: &KeyInput, out: &mut Vec<u8>) -> bool {
         self.core.borrow_mut().settle();
         let mode = *self.core.borrow().term.mode();

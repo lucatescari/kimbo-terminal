@@ -12,23 +12,26 @@
 //! The viewport can be scrolled back into history ([`TerminalView::scroll_lines`],
 //! the mouse wheel). Screen row `r` then shows engine row `r - offset`
 //! (negative rows are history). New output keeps a scrolled back viewport
-//! on the same rows: when history grows by `k` rows the offset grows by
-//! `k`. Once the scrollback is full, history stops growing (the oldest rows
-//! are dropped as new ones arrive), so the offset stays and the rows under
-//! the viewport move up with the output; when the offset is more than the
-//! history holds it is clamped to the top. At offset 0 the view follows
-//! the bottom.
+//! on the same rows. On an engine with stable row ids (kimbo-vt) the view
+//! finds the row it showed at the top again, so this holds also once the
+//! scrollback is full and across a resize; when that row is evicted the
+//! viewport goes to the oldest row. Without row ids (alacritty) the offset
+//! grows with history only: once the scrollback is full the offset stays
+//! and the rows under the viewport move up with the output, and a resize
+//! keeps the offset. At offset 0 the view follows the bottom.
 //!
-//! The grid follows the element's size: each frame computes the columns
-//! and rows the bounds hold, and once that size has not changed for
-//! [`RESIZE_DEBOUNCE`] the pane (engine and PTY together) is resized, once
-//! per settled size.
+//! The grid follows the element's size. A new window's pane is fitted on
+//! its first frame. Later, each frame computes the columns and rows the
+//! bounds hold, and once that size has not changed for [`RESIZE_DEBOUNCE`]
+//! the pane (engine and PTY together) is resized, once per settled size.
+//! A grid the program resized itself (DECCOLM) is fitted back the same way.
 //!
 //! While a program holds synchronized output (mode 2026) the view reads
 //! nothing and draws its last frame again, for at most
 //! [`SYNC_HOLD_TIMEOUT`] from when it first saw the hold; a timer wakes it
-//! then, so it draws even when no more output comes. After that it draws
-//! every frame until the hold ends.
+//! then, so it draws even when no more output comes, and the view ends the
+//! hold in the engine (`TerminalEngine::end_synchronized`). The program's
+//! next begin is a new hold with its own timeout.
 
 pub mod element;
 pub mod font;
@@ -75,10 +78,24 @@ pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 /// scrollback) and the font. Without this gpui global a window runs the
 /// user's login shell with the default font. Tests install one that runs
 /// `/bin/sh` with an empty `ENV` and a temporary `HOME`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct TerminalLaunch {
     pub pane: PaneOptions,
     pub font: FontConfig,
+    /// The grid follows the window's content area (the default). Off, the
+    /// pane keeps `pane.cols` x `pane.rows`: for tests that draw a fixed
+    /// grid.
+    pub fit_to_window: bool,
+}
+
+impl Default for TerminalLaunch {
+    fn default() -> Self {
+        TerminalLaunch {
+            pane: PaneOptions::default(),
+            font: FontConfig::default(),
+            fit_to_window: true,
+        }
+    }
 }
 
 impl Global for TerminalLaunch {}
@@ -101,6 +118,7 @@ impl TerminalLaunch {
                 ..PaneOptions::default()
             },
             font: FontConfig::default(),
+            fit_to_window: true,
         }
     }
 }
@@ -182,6 +200,14 @@ pub struct TerminalView {
     resize_target: Option<(u16, u16)>,
     /// Resizes the pane to `resize_target` once it has settled.
     resize_task: Option<Task<()>>,
+    /// `resize_task` has not run yet.
+    resize_pending: bool,
+    /// The pane was fitted to the content area at least once.
+    fitted_once: bool,
+    /// The grid follows the content area (off: the pane keeps its size).
+    fit_to_window: bool,
+    /// A resize happened since the last read.
+    resized: bool,
     /// When the view first saw the synchronized output hold in progress
     /// (test clock in tests).
     hold_started: Option<Instant>,
@@ -201,6 +227,9 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let fit_to_window = cx
+            .try_global::<TerminalLaunch>()
+            .is_none_or(|launch| launch.fit_to_window);
         let (colors, grid, history) = {
             let mut engine = pane.engine();
             engine.set_theme_colors(&EngineColors::from_theme(theme));
@@ -244,6 +273,10 @@ impl TerminalView {
             scroll_accum: 0.0,
             resize_target: None,
             resize_task: None,
+            resize_pending: false,
+            fitted_once: false,
+            fit_to_window,
+            resized: false,
             hold_started: None,
             hold_timer: None,
             _redraw: redraw,
@@ -466,16 +499,18 @@ impl TerminalView {
                 }
                 return;
             }
-            // The hold ran out: draw anyway, every frame, until it ends.
-        } else {
-            self.hold_started = None;
-            self.hold_timer = None;
+            // The hold ran out: end it in the engine (what the program wrote
+            // during it is on the grid then) and draw. The program's next
+            // begin is a new hold.
+            engine.end_synchronized();
         }
+        self.hold_started = None;
+        self.hold_timer = None;
 
         let history = engine.history_len();
-        if self.offset > 0 && history > self.last_history {
-            // Keep a scrolled back viewport on its rows.
-            self.offset = self.offset.saturating_add(history - self.last_history);
+        let resized = std::mem::take(&mut self.resized);
+        if self.offset > 0 {
+            self.offset = self.follow_rows(&**engine, history, resized);
         }
         self.offset = self.offset.min(history);
         self.last_history = history;
@@ -562,8 +597,9 @@ impl TerminalView {
         if window.scale_factor() != self.metrics.scale {
             self.remeasure(window);
         }
-        self.sync(cx);
+        // Sized first, so a new window's first frame reads the fitted grid.
         self.track_size(bounds.size, cx);
+        self.sync(cx);
 
         let text_system = window.text_system().clone();
         let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
@@ -588,20 +624,104 @@ impl TerminalView {
         }
     }
 
+    /// The offset that keeps a scrolled back viewport on the rows it showed,
+    /// now that history holds `history` rows.
+    ///
+    /// With stable row ids the top row's id is looked up, starting where
+    /// history growth puts it and searching outwards: this also holds when
+    /// the scrollback is full (old rows evicted, history no longer growing)
+    /// and across a resize (reflow). If the row is gone it was evicted (the
+    /// viewport goes to the oldest row), or after a resize the estimate
+    /// stays. Without row ids only growth counts: once the scrollback is
+    /// full the offset stays and the rows under the viewport move up with
+    /// the output, and a resize keeps the offset.
+    fn follow_rows(
+        &self,
+        engine: &dyn crate::engine::TerminalEngine,
+        history: usize,
+        resized: bool,
+    ) -> usize {
+        let grown = history.saturating_sub(self.last_history);
+        let shrunk = self.last_history.saturating_sub(history);
+        // The anchor is the top row of the last frame, at `drawn_offset`
+        // then; a scroll by the user since that frame moves the viewport
+        // on from wherever that row is now.
+        let estimate = (self.drawn_offset + grown).saturating_sub(shrunk);
+        let scrolled = self.offset as isize - self.drawn_offset as isize;
+        let moved = |at: usize| usize::try_from(at as isize + scrolled).unwrap_or(0);
+        let anchor = self
+            .rows
+            .first()
+            .filter(|_| self.drawn_offset > 0 && engine.capabilities().row_ids)
+            .map(|snap| snap.row.id);
+        let Some(anchor) = anchor else {
+            return if resized {
+                self.offset
+            } else {
+                self.offset + grown
+            };
+        };
+        if !resized && grown == 0 && scrolled >= 0 && self.drawn_offset >= self.last_history {
+            // Already at the oldest row of a full scrollback: it stays
+            // there (no search each frame while output evicts rows).
+            return history;
+        }
+        let mut row = RenderRow::default();
+        let mut is_anchor = |offset: usize| {
+            offset >= 1
+                && offset <= history
+                && engine.read_row(-(offset as isize), &mut row)
+                && row.id == anchor
+        };
+        // Output moves rows up (a larger offset), a reflow either way. The
+        // search reads at most `history + 1` rows, and usually one.
+        let mut d = 0;
+        while d <= history {
+            if is_anchor(estimate + d) {
+                return moved(estimate + d);
+            }
+            if d > 0 && d <= estimate && is_anchor(estimate - d) {
+                return moved(estimate - d);
+            }
+            d += 1;
+        }
+        if resized {
+            moved(estimate)
+        } else {
+            history
+        }
+    }
+
     /// Starts (or restarts) the resize debounce when the grid `content`
     /// holds differs from the last one computed.
     fn track_size(&mut self, content: Size<Pixels>, cx: &mut Context<Self>) {
+        if !self.fit_to_window {
+            return;
+        }
         let want = grid_for(content, self.cell_size());
-        if self.resize_target == Some(want) {
-            return;
-        }
-        self.resize_target = Some(want);
         if want == self.grid {
-            // Back to the size the pane has: nothing to do.
+            // The size the pane has: nothing to do, and any pending resize
+            // to another size is cancelled.
+            self.resize_target = Some(want);
             self.resize_task = None;
+            self.resize_pending = false;
             return;
         }
-        // Replacing the task drops (cancels) the one for the previous size.
+        if !self.fitted_once {
+            // A new window: fit it at once, before any output is laid out
+            // at the launch size, so nothing reflows just after opening.
+            self.resize_target = Some(want);
+            self.apply_resize(cx);
+            return;
+        }
+        if self.resize_target == Some(want) && self.resize_pending {
+            return;
+        }
+        // A new size, or the engine changed its own size (DECCOLM) with no
+        // resize pending: fit it back after the debounce. Replacing the
+        // task drops (cancels) the one for the previous size.
+        self.resize_target = Some(want);
+        self.resize_pending = true;
         self.resize_task = Some(cx.spawn(
             async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(RESIZE_DEBOUNCE).await;
@@ -613,6 +733,8 @@ impl TerminalView {
     /// Resizes the pane to the settled size. Damage is then full by the
     /// engine's contract, so the next frame reads every row.
     fn apply_resize(&mut self, cx: &mut Context<Self>) {
+        self.resize_pending = false;
+        self.fitted_once = true;
         let Some((cols, rows)) = self.resize_target else {
             return;
         };
@@ -620,10 +742,9 @@ impl TerminalView {
             return;
         }
         self.pane.resize(cols, rows, self.metrics.cell_px());
-        // A reflow changes history; that is not output to follow.
-        let history = self.pane.engine().history_len();
-        self.last_history = history;
-        self.offset = self.offset.min(history);
+        // The next read finds the viewport's rows again (a reflow changes
+        // history, and output may have come since the last read).
+        self.resized = true;
         self.grid = (cols, rows);
         cx.notify();
     }

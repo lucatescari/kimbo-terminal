@@ -81,6 +81,8 @@ fn launch(
         format.into(),
     ]);
     launch.font = font;
+    // These tests draw a fixed grid: the pane keeps `cols` x `rows`.
+    launch.fit_to_window = false;
     cx.update(|cx| cx.set_global(launch));
 }
 
@@ -782,25 +784,23 @@ fn engine_size(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -
     cx.update(|cx| view.read(cx).pane().engine().size())
 }
 
-/// Lets the window's first resize settle: the pane grows from its launch
-/// size to the window's content area.
-fn settle_size(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
+/// A new window's pane fits the content area from its first frame, with
+/// no debounce (the test clock is not moved), so nothing reflows after
+/// opening.
+fn assert_fitted_on_open(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
     draw(cx, window);
-    advance(
-        cx,
-        kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10),
-    );
     let fitted = fitted_grid(cx, window);
     assert_eq!(
         engine_size(cx, window),
         fitted,
-        "the pane fits the window once the resize settled"
+        "the pane fits the window from its first frame"
     );
 }
 
 /// The alternate screen program in the resize test: on every SIGWINCH it
-/// clears the screen and prints `stty size` and how many it got; on the
-/// first it also fills every other row, so stale rows would show.
+/// clears the screen and prints `stty size` and how many it got; until the
+/// test creates `$HOME/clean` it also fills every other row, so stale rows
+/// would show.
 const WINCH_SCRIPT: &str = r#"printf '\033[?1049h\033[?25l'
 n=0
 winch() {
@@ -808,17 +808,19 @@ winch() {
   printf '\033[2J\033[H'
   stty size
   printf 'winch %s' "$n"
-  if [ "$n" -eq 1 ]; then
+  if [ ! -e "$HOME/clean" ]; then
     set -- $(stty size)
     i=2
     while [ "$i" -lt "$1" ]; do printf '\033[%d;1Hstale row %d' $((i+1)) "$i"; i=$((i+1)); done
   fi
 }
 trap winch WINCH
+printf 'ready'
 while :; do sleep 0.1; done"#;
 
 /// Review Focus 2. A full-screen program on the alternate screen redraws on
-/// SIGWINCH. A window drag through two sizes within the debounce resizes
+/// SIGWINCH. Once its trap is in place (`ready`), a first resize makes it
+/// fill the screen. A window drag through two sizes within the debounce resizes
 /// the PTY once, to the last size: `stty size` reports exactly the grid the
 /// content area holds, and no row drawn before the resize is still on
 /// screen (every cell but the program's two lines is background, also
@@ -829,12 +831,31 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
     launch_script(&mut cx, "resize", 20, 6, WINCH_SCRIPT);
     let window = open(&mut cx);
     activate(&mut cx, window);
-    settle_size(&mut cx, window);
+    assert_fitted_on_open(&mut cx, window);
+    // The pane was fitted on the first frame, maybe before the trap: wait
+    // for it, then resize once so the program fills the screen.
+    wait_and_capture(&mut cx, window, "ready", |rows, _| rows[0] == "ready");
+    support::resize(&mut cx, window, size(px(850.0), px(560.0)));
+    draw(&mut cx, window);
+    advance(
+        &mut cx,
+        kimbo_next::term_view::RESIZE_DEBOUNCE + Duration::from_millis(10),
+    );
     let (cols0, rows0) = engine_size(&mut cx, window);
+    assert_eq!((cols0, rows0), fitted_grid(&mut cx, window));
     let before = wait_and_capture(&mut cx, window, "the first redraw", |rows, _| {
-        rows.get(1).map(String::as_str) == Some("winch 1")
+        rows[0] == format!("{rows0} {cols0}")
+            && rows.get(1).is_some_and(|r| r.starts_with("winch "))
             && rows.last().is_some_and(|r| r.starts_with("stale row"))
     });
+    // How many SIGWINCHs so far (one or two: the fit on open may have come
+    // after the trap); the drag must add exactly one.
+    let winches: u32 = screen(&mut cx, window)[1]
+        .trim_start_matches("winch ")
+        .parse()
+        .expect("a count");
+    let expected = format!("winch {}", winches + 1);
+    std::fs::write(support::test_home("resize").join("clean"), b"").expect("marker file");
     assert_eq!(screen(&mut cx, window)[0], format!("{rows0} {cols0}"));
     let scale = scale_factor(&mut cx, window);
     let background = hex(&theme().background);
@@ -862,7 +883,7 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
     assert_eq!(engine_size(&mut cx, window), (cols, rows));
 
     let after = wait_and_capture(&mut cx, window, "the redraw after the resize", |rows, _| {
-        rows.get(1).map(String::as_str) == Some("winch 2")
+        rows.get(1) == Some(&expected)
     });
     let text = screen(&mut cx, window);
     assert_eq!(
@@ -870,12 +891,12 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
         format!("{rows} {cols}"),
         "the program sees the new size"
     );
-    // One resize for the whole drag: no third SIGWINCH comes.
+    // One resize for the whole drag: no further SIGWINCH comes.
     std::thread::sleep(Duration::from_millis(400));
     draw(&mut cx, window);
     assert_eq!(
         screen(&mut cx, window)[1],
-        "winch 2",
+        expected,
         "one SIGWINCH per drag"
     );
 
@@ -906,68 +927,68 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
     assert_cell_is(&after, scale, right, background, "right of the two lines");
 }
 
-/// The program in the hold test: after the first line it reads, it begins
-/// a synchronized update and changes `old` to `new` without ever ending
-/// it. It begins the update again every 100 ms for 0.6 s, which keeps
-/// alacritty's own 150 ms limit from ending it while the frame is checked;
-/// kimbo-vt holds until the renderer gives up.
-const HOLD_SCRIPT: &str = r#"stty -echo; printf '\033[?25lold'; read l
-printf '\033[?2026h\rnew'
-i=0; while [ "$i" -lt 6 ]; do sleep 0.1; printf '\033[?2026h'; i=$((i+1)); done
+/// The program in the hold test: for each line it reads, it begins a
+/// synchronized update and changes the text on row 0 (`old`, then `new`,
+/// then `two`) without ever ending it. It begins the update again every
+/// 100 ms for 0.6 s, which keeps alacritty's own 150 ms limit from ending
+/// it while the frame is checked; kimbo-vt holds until the renderer gives
+/// up.
+const HOLD_SCRIPT: &str = r#"stty -echo; printf '\033[?25lold'
+for t in new two; do
+  read l
+  printf '\033[?2026h\r%s' "$t"
+  i=0; while [ "$i" -lt 6 ]; do sleep 0.1; printf '\033[?2026h'; i=$((i+1)); done
+done
 while :; do sleep 1; done"#;
 
-/// Bytes the program writes when the hold begins.
+/// Bytes the program writes when a hold begins.
 const HOLD_BYTES: u64 = b"\x1b[?2026h\rnew".len() as u64;
 
-/// While the program holds synchronized output, the view keeps its last
-/// frame although the engine already has new text; 1 s after the hold
-/// began it draws anyway, woken by its own timer, with no further output.
-fn synchronized_output_holds_last_frame_then_times_out() {
-    let mut cx = headless();
-    launch_script(&mut cx, "hold", 20, 4, HOLD_SCRIPT);
-    let window = open(&mut cx);
-    activate(&mut cx, window);
-    settle_size(&mut cx, window);
-    let before = wait_and_capture(&mut cx, window, "old", |rows, _| rows[0] == "old");
-    let view = view(&mut cx, window);
+/// One hold of the hold test: the program begins a hold and writes `text`
+/// over the frame `before` shows. Checks the frame stays `before` until the
+/// view's 1 s timeout, then shows `text`; returns that frame.
+fn hold_then_time_out(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    before: &RgbaImage,
+    old: &str,
+    text: &str,
+) -> RgbaImage {
+    let view = view(cx, window);
     let kimbo_vt =
         kimbo_next::engine::EngineKind::from_env() == kimbo_next::engine::EngineKind::KimboVt;
     let synchronized =
         |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().engine().synchronized());
     let fed = |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().bytes_fed());
 
-    let fed_before = fed(&mut cx);
+    let fed_before = fed(cx);
     let started = Instant::now();
     cx.update(|cx| view.read(cx).pane().write(b"go\n"));
     let deadline = started + OUTPUT_WAIT;
-    while !(synchronized(&mut cx) && fed(&mut cx) >= fed_before + HOLD_BYTES) {
-        assert!(Instant::now() < deadline, "the hold never began");
+    while !(synchronized(cx) && fed(cx) >= fed_before + HOLD_BYTES) {
+        assert!(Instant::now() < deadline, "the hold for {text} never began");
         std::thread::sleep(Duration::from_millis(5));
         cx.run_until_parked();
     }
     if kimbo_vt {
         // kimbo-vt keeps processing during a hold: drawing now would show it.
-        assert_eq!(
-            screen(&mut cx, window)[0],
-            "new",
-            "the engine has the new text"
-        );
+        assert_eq!(screen(cx, window)[0], text, "the engine has the new text");
     }
-    let held = capture(&mut cx, window);
+    let held = capture(cx, window);
     assert!(
         held.as_raw() == before.as_raw(),
-        "the frame is unchanged during the hold"
+        "the frame is unchanged during the hold for {text}"
     );
     // 0.9 s into the hold (test clock) the frame is still the old one.
-    advance(&mut cx, Duration::from_millis(900));
-    let later = capture(&mut cx, window);
+    advance(cx, Duration::from_millis(900));
+    let later = capture(cx, window);
     assert!(
-        synchronized(&mut cx),
+        synchronized(cx),
         "the hold was still on for both checks (a loaded machine can miss alacritty's window: rerun at load < 4)"
     );
     assert!(
         later.as_raw() == before.as_raw(),
-        "the frame is unchanged 0.9 s into the hold"
+        "the frame is unchanged 0.9 s into the hold for {text}"
     );
 
     // alacritty's hold ends 150 ms after the program's last begin, at the
@@ -982,37 +1003,52 @@ fn synchronized_output_holds_last_frame_then_times_out() {
     cx.run_until_parked();
     assert_eq!(
         cx.update(|cx| view.read(cx).visible_text())[0],
-        "old",
-        "no frame drew the new text before the timer (on alacritty a poll stalled past its 150 ms: rerun at load < 4)"
+        old,
+        "no frame drew {text} before the timer (on alacritty a poll stalled past its 150 ms: rerun at load < 4)"
     );
     let frames = cx.update(|cx| view.read(cx).frames_drawn());
-    advance(&mut cx, Duration::from_millis(200));
+    advance(cx, Duration::from_millis(200));
     assert!(
         cx.update(|cx| view.read(cx).frames_drawn()) > frames,
         "the view's own timer drew a frame at 1 s, with no output to wake it"
     );
     assert_eq!(
         cx.update(|cx| view.read(cx).visible_text())[0],
-        "new",
+        text,
         "the timed out frame shows the new text"
     );
-    if kimbo_vt {
-        assert!(
-            synchronized(&mut cx),
-            "kimbo-vt still holds: the view's timeout drew the frame, not the program"
-        );
-    }
-    let after = capture(&mut cx, window);
-    let scale = scale_factor(&mut cx, window);
+    assert!(
+        !synchronized(cx),
+        "the view ended the hold in the engine (the program never did)"
+    );
+    let after = capture(cx, window);
+    let scale = scale_factor(cx, window);
     for col in 0..3 {
-        let bounds = cell(&mut cx, window, col, 0);
-        let changed = inner_pixels(&before, scale, bounds)
+        let bounds = cell(cx, window, col, 0);
+        let changed = inner_pixels(before, scale, bounds)
             .iter()
             .zip(inner_pixels(&after, scale, bounds))
             .filter(|(a, b)| a.2 != b.2)
             .count();
-        assert!(changed > 0, "cell ({col}, 0) shows the new text");
+        assert!(changed > 0, "cell ({col}, 0) shows {text}");
     }
+    after
+}
+
+/// While the program holds synchronized output, the view keeps its last
+/// frame although the engine already has new text; 1 s after the hold
+/// began it draws anyway, woken by its own timer, with no further output,
+/// and ends the hold. A second hold after the timed out one is honoured
+/// the same way.
+fn synchronized_output_holds_last_frame_then_times_out() {
+    let mut cx = headless();
+    launch_script(&mut cx, "hold", 20, 4, HOLD_SCRIPT);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    assert_fitted_on_open(&mut cx, window);
+    let before = wait_and_capture(&mut cx, window, "old", |rows, _| rows[0] == "old");
+    let first = hold_then_time_out(&mut cx, window, &before, "old", "new");
+    hold_then_time_out(&mut cx, window, &first, "new", "two");
 }
 
 fn main() -> ExitCode {

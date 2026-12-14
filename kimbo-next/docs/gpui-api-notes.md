@@ -360,3 +360,9 @@ Real-window tests (fullscreen):
 - The element's `prepaint` gets `&mut App`; `Entity::update` hands the
   view a `Context<Self>`, so `prepare_frame` can spawn the debounce and
   hold tasks while drawing.
+- `VisualTestContext::simulate_resize(size)` (`G/app/test_context.rs:1045`)
+  relayouts a `TestAppContext` window at the new size; with
+  `vcx.executor().advance_clock(..)` it drives the resize debounce in
+  `tests/term_view.rs`. Kimbo fits a new window's pane on its first frame
+  (no debounce), so tests that need a fixed grid set
+  `TerminalLaunch::fit_to_window = false`.

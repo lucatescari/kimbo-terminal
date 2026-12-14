@@ -218,3 +218,13 @@ fn legacy_key_encoding_matches_kimbo_vt() {
     };
     assert_same_encoding(&engine, app);
 }
+
+#[test]
+fn renderer_ends_a_synchronized_hold() {
+    conformance::renderer_ends_a_synchronized_hold(MAKE);
+}
+
+#[test]
+fn alternate_screen_has_no_history() {
+    conformance::alternate_screen_has_no_history(MAKE);
+}

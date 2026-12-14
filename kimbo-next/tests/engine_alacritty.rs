@@ -325,3 +325,13 @@ fn engine_selection_reads_the_env_value() {
     let e = EngineKind::KimboVt.create(20, 4, SCROLLBACK);
     assert!(e.capabilities().row_ids, "a kimbo-vt engine");
 }
+
+#[test]
+fn renderer_ends_a_synchronized_hold() {
+    conformance::renderer_ends_a_synchronized_hold(MAKE);
+}
+
+#[test]
+fn alternate_screen_has_no_history() {
+    conformance::alternate_screen_has_no_history(MAKE);
+}

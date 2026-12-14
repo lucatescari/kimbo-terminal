@@ -165,6 +165,12 @@ impl TerminalEngine for KimboVtEngine {
         self.term.synchronized()
     }
 
+    fn end_synchronized(&mut self) {
+        // The renderer's side of kimbo-vt's hold contract: the mode is
+        // cleared without an event.
+        self.term.end_synchronized_output();
+    }
+
     fn encode_key(&self, key: &KeyInput, out: &mut Vec<u8>) -> bool {
         encode_key_with(key, self.term.key_options(), out)
     }
