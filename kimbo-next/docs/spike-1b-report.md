@@ -23,10 +23,17 @@ edge:
 - **The `cat` peak is not reliably under 200 MB.** The three throughput
   runs push a 200 MB file through the same path and peaked at 194.0, 204.1
   and 206.3 MB. Treat this bar as at the limit, not as a clear pass.
-- **Where the peak comes from: start-up, not the flood.** A single idle
-  tab already peaks at 157.5 MB while it starts. The 238 MB `cat` adds
-  only about 42 MB on top. The fix is the start-up GPU peak (bench doc,
-  follow-up 2), not the engine.
+- **Where the peak comes from: the GPU driver.** While a Metal app draws,
+  Apple's driver holds about 110 MB in the process, whatever the window
+  size (113 MB for a 16 x 16 target, 126 MB at this window's size). It
+  gives the memory back about a second after the last frame. A bare Metal
+  program without gpui does the same, so neither gpui nor Kimbo causes it,
+  and it is real memory that Activity Monitor shows while output streams.
+  Kimbo's own share of the `cat` peak is therefore about 90 MB.
+- **Decision (owner, 2026-12-14):** the bar stays as defined (total
+  footprint), spike 1b counts as passed with this bar at the limit, and
+  cutting Kimbo's own share is a phase 2 item, starting with the freed
+  memory the history storage does not give back (bench doc, follow-up 1).
 - **Real presenting cost what the earlier estimate said.** It adds 12 to
   24 MB over the forced-draw numbers below, inside the estimated 20 to
   35 MB. That run had idle1 at 42.1 MB, full10 at 160.0 MB and the cat
