@@ -205,7 +205,8 @@ since Task 14b, 10.5 MiB and 12.8 MiB.
   tables a full scrollback costs 8.3 to 8.6 bytes per cell, slightly below
   Ghostty uncompressed and a third of alacritty. An idle tab is tiny (40 KiB
   at 80x24).
-- **Throughput: yes, after Task 5b.** At checkpoint 1 kimbo-vt reached 150
+- **Throughput: yes, after Task 5b** (stage 1 numbers: "Stage 1
+  checkpoint (Task 17)" below). At checkpoint 1 kimbo-vt reached 150
   to 210 MiB/s, a factor of five behind Ghostty on ASCII. After the
   print-path pass it is within 1.15 times Ghostty's time on plain ASCII,
   1.1 times on SGR heavy output and 1.26 times on the `cat` mix (see
@@ -298,6 +299,140 @@ compressed page (a hover, or the renderer reaching it while scrolling
 back) costs about 45 to 90 us once, well inside a frame; scrolling back
 through the whole compressed history costs about 7 to 14 ms of decoding
 in total.
+
+## Stage 1 checkpoint (Task 17)
+
+All three engines re-benched at the end of plan 1 (ruling R16), on
+`feat/kimbo-vt-core` after the profiling pass below. Same machine and
+toolchain as above. `cargo bench -p vt-reference --bench engines` was run
+three times in a row and each number is the best of the three Criterion
+medians. The 1-minute load average was 3.97 at the start of the first run,
+3.72 and 3.36 between runs and 3.60 at the end (the bar for trusted numbers
+is below 4); the three runs agree within 1 to 3 %.
+
+New workload, `parse_status_line`: 16 MiB of the ASCII lines with a
+scrolling region over every row but the last (`CSI 1;23 r`), and every
+eighth line the last row redrawn in reverse video (save cursor, move there,
+write, erase to the end, restore), as a shell prompt or tmux status line
+does while output scrolls above it. It is in the throughput bench, the
+three-engine bench and the memory example.
+
+Times (ms) and MiB/s, with the change since checkpoint 1 (Task 5):
+
+| bench | kimbo-vt | Ghostty | kimbo-vt / Ghostty time | alacritty | kimbo-vt at Task 5 | change since Task 5 |
+|---|---|---|---|---|---|---|
+| `parse_ascii` | 18.42 ms, 869 MiB/s | 14.17 ms, 1129 MiB/s | 1.30x | 87.7 ms, 183 MiB/s | 212 MiB/s | 4.1 times faster |
+| `parse_sgr_heavy` | 55.6 ms, 288 MiB/s | 48.1 ms, 333 MiB/s | 1.16x | 83.1 ms, 193 MiB/s | 146 MiB/s | 2.0 times faster |
+| `parse_unicode` | 62.2 ms, 257 MiB/s | 34.5 ms, 464 MiB/s | 1.80x | 122.9 ms, 130 MiB/s | 169 MiB/s | 1.5 times faster |
+| `parse_status_line` | 42.7 ms, 375 MiB/s | 19.1 ms, 836 MiB/s | 2.23x | 91.6 ms, 175 MiB/s | (new) | |
+| `feed_cat_238mb_equivalent` | 416 ms, 546 MiB/s | 312 ms, 727 MiB/s | 1.33x | 1252 ms, 181 MiB/s | 189 MiB/s | 2.9 times faster |
+
+`parse_unicode` now includes width and grapheme work (Task 9), which it did
+not at Task 5. Peak memory during `feed_cat_238mb_equivalent`: kimbo-vt
+6.56 MiB (`memory_bytes`), Ghostty 6.64 MiB.
+
+Against ruling R16's bar: `parse_unicode` is under 63 ms (62.2), and
+`parse_ascii` is 1.30 times Ghostty's time, over the 1.25 bar. The previous
+measurement, at a021a57 under a load of 2.4 to 5.8, was 18.28 ms and about
+1.27 times; kimbo-vt has not moved, Ghostty measured slightly faster here.
+
+### Profiling pass
+
+Tool: Instruments Time Profiler through `xctrace record --template 'Time
+Profiler'`, same method as the Task 5b profiles (bench binary built with
+`CARGO_PROFILE_BENCH_DEBUG=true`, run with `--profile-time 10`, self time
+per function from `xctrace export`).
+
+`parse_status_line` before the fix (99.6 ms on the three-engine bench at a
+load of about 5, Ghostty 19.4 ms):
+
+| self time | function |
+|---|---|
+| 28.4 % | `Page::move_cells` |
+| 10.1 % | `Parser::advance` |
+| 10.3 % | SipHash (row index map) |
+| 5.2 % | `Page::write_ascii` |
+| 4.7 % | `Page::erase` |
+| 4.6 % | `RowIndex::rebuild` |
+| 4.5 % | `RowIndex::remove_at` |
+| 3.1 % | `PageList::row_meta` (rebuild reads) |
+
+`scroll_above`, the scroll under a pinned row, told the row index about
+each row it moved down and then about the new blank row. So every line that
+reached history went into the index's map of moved rows, which filled and
+was rebuilt from every row again and again. What changed:
+
+- `scroll_above` tells the row index one insertion: the new row continues
+  the run of history above it and only the rows below it (the status row)
+  change places. History stays one run; no rebuild runs at all. A new test,
+  `region_scroll_under_a_status_line_keeps_history_in_one_run`, failed
+  before with 279,841 rebuild row reads over 40,000 lines.
+- The row index map and the hyperlink cell map hash their keys (row ids
+  and cell indexes, made by the engine, never by program input) with one
+  multiply instead of SipHash. `RowIndex::remove_at` skips the lookup when
+  the map is empty, the usual case.
+- A whole-row move between two rows checks the destination for references
+  in one branch-free pass and only then releases; the source's hyperlink
+  check no longer stops at the first linked cell (a search loop that does
+  not vectorize).
+- The new blank row is not erased a second time when the pen has the
+  default style: its cells are already empty.
+
+`parse_status_line`, kimbo-vt only bench: 99.6 ms before, 63.9 after the
+hash change, 52.5 after the row index change, 45.5 after skipping the
+erase, 42.6 after the move pass. `parse_ascii` did not change (18.9 to
+18.3 ms on the kimbo-only bench, within noise). After, `parse_status_line`:
+
+| self time | function |
+|---|---|
+| 19.3 % | `Parser::advance` |
+| 11.0 % | `Page::move_cells` (the status row copied down one row per line) |
+| 9.4 % | `Page::write_ascii` |
+| 5.4 % | `memmove` |
+| 4.3 % | `Page::acquire_style` |
+| 4.2 % | `memset` |
+| 3.2 % | `PageList::append_row_cells` |
+| 3.1 % | `PageList::evict_oldest` |
+
+What is left there: Ghostty rotates row pointers inside a page, while
+kimbo-vt keeps a page's cells in row order and so copies the status row
+down by one row on every line.
+
+`parse_ascii` (profile after the changes):
+
+| self time | function |
+|---|---|
+| 41.1 % | `Parser::advance` (parser, dispatch, print loop inlined) |
+| 17.0 % | `Page::write_ascii` |
+| 8.4 % | `PageList::evict_oldest` |
+| 7.8 % | `PageList::append_row_cells` |
+| 4.1 % | `Perform::execute` (CR, LF) |
+| 3.6 % | `memset` (the new row's cells) |
+| 3.1 % | `PageList::append_row` |
+| 3.1 % | `PageList::scroll_up` |
+| 2.4 % | `Page::acquire_style` |
+
+No single function stands out. The per-line work (append a row, clear its
+cells, evict the oldest row, keep the row index) is about a quarter of the
+time, spread over small functions whose cost is mostly touching the oldest
+page's memory. Getting `parse_ascii` under 1.25 times Ghostty means reusing
+the evicted row in place, as Ghostty does, instead of appending and
+evicting: a change to how the page list grows, left for stage 2 rather than
+done at the checkpoint.
+
+### Memory with the status-line workload
+
+`cargo run -p vt-reference --release --example memory`, 8 MiB of the
+status-line input, 10,000 lines of scrollback:
+
+| size | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed | alacritty |
+|---|---|---|---|---|---|
+| 80x24 | 6.57 MiB (8.6 B a cell) | 0.91 MiB | 6.64 MiB | 1.67 MiB | 20.90 MiB |
+| 200x50 | 15.92 MiB (8.3 B a cell) | 1.30 MiB | 16.41 MiB | 2.18 MiB | 48.75 MiB |
+
+The same as full scrollback of the plain mix: the pinned row costs nothing
+extra once history is one run in the row index. The other memory numbers
+above are unchanged at this checkpoint.
 
 ## The Ghostty reference build
 
