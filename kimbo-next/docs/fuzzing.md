@@ -83,6 +83,8 @@ lower than the machine gives alone.
 | `differential` | `-s none`, ReleaseFast | 20 s | about 400 | finding 1 |
 | `differential` | `-s none`, ReleaseFast | about 360 s | 371_000 | finding 2 |
 | `differential` | `-s none`, ReleaseFast | 600 s | 243_866 | no finding |
+| `differential` | `-s none`, ReleaseFast, load 6 to 15 | about 60 s | about 25_000 | finding 2 again, in its DECSED form (`CSI ? 22 J`); the filter now accepts it |
+| `differential` | `-s none`, ReleaseFast, load 11.3 to 5.2 | 301 s | 99_619 | no finding |
 | `feed` | ASan | 2 runs of 1 to 2 min | a few hundred | stopped by the ASan memory growth (no finding) |
 | `feed` | `-s none` | 637 s | 16_648 | no failure; 4 slow inputs, finding 3 |
 | `feed` | `-s none` | 600 s | 22_359 | no finding |
@@ -109,9 +111,12 @@ refused by the self-check (the CLI would write nothing).
    keeps none. This is the approved `alt ED 22` entry of `differences.toml`
    (page-granular pruning of a zero budget in Ghostty). Entries match one
    input exactly, so the `differential` target accepts this class for any
-   input: an ED 22 (`CSI 22 J`) in the input, the alternate screen active
-   in kimbo-vt, and the scrollback row count, with kimbo-vt at 0, the only
-   difference. Not a new entry; the entry's note says so.
+   input: an ED 22 (`CSI 22 J`, or its DECSED form `CSI ? 22 J`) in the
+   input, the alternate screen active in kimbo-vt, and the scrollback row
+   count, with kimbo-vt at 0, the only difference. Not a new entry; the
+   entry's note says so. (A 300 s run at the stage 1 checkpoint hit the
+   DECSED form, which the filter first missed: `\x1b[?1049hX\r\nY\x1b[?22J`
+   differs the same way.)
 3. **Slow `feed` inputs** (3 to 30 s each): the harness, not the engine.
    The link probe called `LineText::cell_at_byte` (a scan of the line) for
    every byte of every row, quadratic per row over 10_000 rows. It now

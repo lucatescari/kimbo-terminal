@@ -208,11 +208,12 @@ since Task 14b, 10.5 MiB and 12.8 MiB.
 - **Throughput: yes, after Task 5b** (stage 1 numbers: "Stage 1
   checkpoint (Task 17)" below). At checkpoint 1 kimbo-vt reached 150
   to 210 MiB/s, a factor of five behind Ghostty on ASCII. After the
-  print-path pass it is within 1.15 times Ghostty's time on plain ASCII,
-  1.1 times on SGR heavy output and 1.26 times on the `cat` mix (see
-  "Print-path throughput (Task 5b)"). Unicode is 1.8 times behind, before
-  kimbo-vt does any width or grapheme work, so Task 9 must keep an eye on
-  it.
+  print-path pass it was within 1.15 times Ghostty's time on plain ASCII
+  (Task 5b). At the stage 1 checkpoint, with every stage 1 feature on the
+  print path, it is 1.30 times on plain ASCII, 1.16 times on SGR heavy
+  output, 1.33 times on the `cat` mix and 1.8 times on Unicode (now with
+  width and grapheme work), 257 to 869 MiB/s; R16's bar of 1.25 times on
+  ASCII is missed (see the checkpoint section).
 - **"10 tabs under 200 MB" with full scrollback: needs compression.** The
   pass bar counts the whole app, and an idle tab may already use up to
   120 MB. That leaves about 80 MB for nine more tabs, under 9 MB a tab for
@@ -344,7 +345,7 @@ Profiler'`, same method as the Task 5b profiles (bench binary built with
 per function from `xctrace export`).
 
 `parse_status_line` before the fix (99.6 ms on the three-engine bench at a
-load of about 5, Ghostty 19.4 ms):
+1-minute load of 5.3, Ghostty 19.4 ms in the same run):
 
 | self time | function |
 |---|---|
@@ -367,9 +368,9 @@ was rebuilt from every row again and again. What changed:
   change places. History stays one run; no rebuild runs at all. A new test,
   `region_scroll_under_a_status_line_keeps_history_in_one_run`, failed
   before with 279,841 rebuild row reads over 40,000 lines.
-- The row index map and the hyperlink cell map hash their keys (row ids
-  and cell indexes, made by the engine, never by program input) with one
-  multiply instead of SipHash. `RowIndex::remove_at` skips the lookup when
+- The row index map and the hyperlink cell map hash their keys (row ids,
+  handed out in order, and cell indexes within one page: values the engine
+  makes, not ones a program picks) with one multiply instead of SipHash. `RowIndex::remove_at` skips the lookup when
   the map is empty, the usual case.
 - A whole-row move between two rows checks the destination for references
   in one branch-free pass and only then releases; the source's hyperlink
@@ -378,10 +379,27 @@ was rebuilt from every row again and again. What changed:
 - The new blank row is not erased a second time when the pen has the
   default style: its cells are already empty.
 
-`parse_status_line`, kimbo-vt only bench: 99.6 ms before, 63.9 after the
-hash change, 52.5 after the row index change, 45.5 after skipping the
-erase, 42.6 after the move pass. `parse_ascii` did not change (18.9 to
-18.3 ms on the kimbo-only bench, within noise). After, `parse_status_line`:
+Step by step, `parse_status_line` on the kimbo-vt only bench: 99.6 ms
+before (the three-engine run above: both benches use the bench id
+`parse_status_line/kimbo-vt` in the same Criterion folder, so it was also
+the kimbo-only baseline), 63.9 ms after the multiply hash, the
+`remove_at` shortcut and the destination check (load 3.95), 52.5 after the
+row index insertion (load 5.7), 45.5 after skipping the second erase (load
+4.05), 42.6 after the hyperlink check (load 3.94). Loads are the 1-minute
+average read next to each run.
+
+Before and after in one sitting, to take the load out of the comparison:
+the bench binary built at 13f863c (before) and at 820e3b4 (after), run
+alternately three times each with `--warm-up-time 1 --measurement-time 4`,
+best median of three, 1-minute load 6.8 to 9.4 throughout (the machine was
+busy):
+
+| bench | before (13f863c) | after (820e3b4) |
+|---|---|---|
+| `parse_status_line` | 96.6 ms | 42.8 ms (2.26 times faster) |
+| `parse_ascii` | 19.09 ms | 18.52 ms (3 % faster) |
+
+After, `parse_status_line`:
 
 | self time | function |
 |---|---|
@@ -427,12 +445,20 @@ status-line input, 10,000 lines of scrollback:
 
 | size | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed | alacritty |
 |---|---|---|---|---|---|
-| 80x24 | 6.57 MiB (8.6 B a cell) | 0.91 MiB | 6.64 MiB | 1.67 MiB | 20.90 MiB |
-| 200x50 | 15.92 MiB (8.3 B a cell) | 1.30 MiB | 16.41 MiB | 2.18 MiB | 48.75 MiB |
+| 80x24 | 6.48 MiB (8.5 B a cell) | 0.91 MiB | 6.64 MiB | 1.67 MiB | 20.90 MiB |
+| 200x50 | 15.84 MiB (8.3 B a cell) | 1.30 MiB | 16.41 MiB | 2.18 MiB | 48.75 MiB |
 
 The same as full scrollback of the plain mix: the pinned row costs nothing
-extra once history is one run in the row index. The other memory numbers
-above are unchanged at this checkpoint.
+extra once history is one run in the row index.
+
+`memory_bytes` correction at this checkpoint: it counted the `Page` struct
+of every uncompressed page and of the spare page twice (once in the slot or
+list size, once in the page's own count), a deferred Task 2 minor. Fixed,
+with a test; `memory_bytes` now equals the counting allocator's heap delta.
+The full-scrollback rows of the tables above, taken before the fix, are
+0.08 MiB high: 6.48 MiB at 80x24 (8.5 bytes a cell) and 15.83 MiB at
+200x50 (8.3), and the `feed_cat_238mb_equivalent` peak is about 6.48 MiB.
+Compressed sizes and idle tabs do not change (0.04 MiB, 0.10 MiB).
 
 ## The Ghostty reference build
 

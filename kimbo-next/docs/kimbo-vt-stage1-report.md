@@ -12,7 +12,7 @@ reaches Ghostty's order of throughput; one sharper checkpoint bar for plain
 ASCII (ruling R16) is missed by a little.
 
 - **Memory per cell: met.** A cell is 8 bytes. A tab with full scrollback
-  (10,000 lines) costs 8.6 bytes per cell at 80 columns and 8.3 at 200,
+  (10,000 lines) costs 8.5 bytes per cell at 80 columns and 8.3 at 200,
   row metadata and intern tables included: slightly below Ghostty (8.8 and
   8.6) and a third of alacritty_terminal (27.3 and 25.4). An idle tab is
   40 KiB at 80x24 (Ghostty 0.39 MiB, alacritty 2.09 MiB).
@@ -27,19 +27,21 @@ ASCII (ruling R16) is missed by a little.
   1.8 times on Unicode. Ruling R16's checkpoint bar for plain ASCII is
   1.25 times Ghostty; kimbo-vt is at 1.30 (18.4 ms against 14.2). A
   profiling pass found and fixed a real problem (a scroll region under a
-  pinned status line was 5 times slower than Ghostty, now 2.2 times) but
+  pinned status line was 5 times slower than Ghostty at a load of 5.3,
+  now 2.2 times) but
   found no single cause for the ASCII gap; closing it needs a change to how
   rows are recycled, proposed for stage 2. alacritty_terminal is 1.5 to 4.8
   times slower than kimbo-vt on every workload.
-- **Parity: met for stage 1.** Every Ghostty test in the files stage 1 owns
-  is ported, skipped with a reason, or marked for a later stage or plan 2;
-  none is left open. The differential harness runs the ported byte streams,
-  random streams and fuzzing through Ghostty; two entries in
-  `differences.toml` and one pinned test (below) are the only known
-  differences, and each comes from a deliberate choice or from how Ghostty
-  prunes scrollback by whole pages. The design's 1b pass bar requires no
-  pending entries, so the owner's review of the list below is the last
-  parity step.
+- **Parity: met for ported tests, random streams and fuzzing; recordings
+  of the daily programs pending.** Every Ghostty test in the files stage 1
+  owns is ported, skipped with a reason, or marked for a later stage or
+  plan 2; none is left open. The differential harness runs the ported byte
+  streams, random streams and fuzzing through Ghostty. The known
+  differences are the entries of `differences.toml` (below), all approved
+  by the owner, each from a deliberate choice or from how Ghostty prunes
+  scrollback by whole pages. Only a synthetic shell recording is committed
+  so far; the recordings of zsh, Claude Code and the other daily programs,
+  which the design also counts for parity, are the owner's next step.
 
 ## Throughput
 
@@ -68,10 +70,18 @@ times with nearly the same kimbo-vt time (18.28 ms).
 
 The profiling pass (Instruments Time Profiler through `xctrace`, details in
 the perf doc) found that the new status-line workload, a scrolling region
-over every row but a pinned last row, was 5 times slower than Ghostty:
+over every row but a pinned last row, was 5 times slower than Ghostty
+(99.6 ms against 19.4 at a 1-minute load of 5.3):
 every line that reached history was recorded in the row index's map of
 moved rows, which was then rebuilt again and again. That is fixed
-(`parse_status_line` 99.6 ms to 42.7 ms). On `parse_ascii` the
+(`parse_status_line` 99.6 ms to 42.7 ms; run alternately in one sitting
+at a load of 6.8 to 9.4, the commit before and the fix measure 96.6 and
+42.8 ms, and `parse_ascii` 19.09 and 18.52 ms). The fix is checked
+against Ghostty by five more ported `cursorScrollAbove` tests across
+kimbo-vt's page boundary and by a status-line differential (10x5, 10 to
+200 lines, a background pen and OSC 8 links, scrollback 0, 7 and 10,000),
+and the random resize differential now includes the same region
+(`CSI 1;4 r`). On `parse_ascii` the
 profile shows no single hot spot left: the parser and the print loop are
 about 60 % of the time, and the per-line work (adding a row, evicting the
 oldest, clearing the new row) about a quarter, spread over a few small
@@ -86,18 +96,24 @@ tweak; it is listed for stage 2 below.
 | size | load | kimbo-vt | kimbo-vt compressed | Ghostty | Ghostty compressed | alacritty |
 |---|---|---|---|---|---|---|
 | 80x24 | idle shell | 0.04 MiB | 0.04 MiB | 0.39 MiB | | 2.09 MiB |
-| 80x24 | full scrollback | 6.56 MiB (8.6 B a cell) | 1.05 MiB | 6.64 MiB | 1.58 MiB | 20.90 MiB |
-| 80x24 | status line | 6.57 MiB (8.6 B a cell) | 0.91 MiB | 6.64 MiB | 1.67 MiB | 20.90 MiB |
+| 80x24 | full scrollback | 6.48 MiB (8.5 B a cell) | 1.05 MiB | 6.64 MiB | 1.58 MiB | 20.90 MiB |
+| 80x24 | status line | 6.48 MiB (8.5 B a cell) | 0.91 MiB | 6.64 MiB | 1.67 MiB | 20.90 MiB |
 | 200x50 | idle shell | 0.10 MiB | 0.10 MiB | 0.39 MiB | | 2.46 MiB |
-| 200x50 | full scrollback | 15.91 MiB (8.3 B a cell) | 1.28 MiB | 16.41 MiB | 2.01 MiB | 48.75 MiB |
-| 200x50 | status line | 15.92 MiB (8.3 B a cell) | 1.30 MiB | 16.41 MiB | 2.18 MiB | 48.75 MiB |
+| 200x50 | full scrollback | 15.83 MiB (8.3 B a cell) | 1.28 MiB | 16.41 MiB | 2.01 MiB | 48.75 MiB |
+| 200x50 | status line | 15.84 MiB (8.3 B a cell) | 1.30 MiB | 16.41 MiB | 2.18 MiB | 48.75 MiB |
+
+`memory_bytes` now counts each page's own struct once (it counted the
+struct of every uncompressed page and of the spare page twice, a deferred
+Task 2 minor fixed in this task), so it equals the counting allocator's
+heap delta; the full-scrollback numbers are 0.08 MiB lower than earlier
+tables in the perf doc.
 
 ## Compression must be part of stage 1
 
 Yes, and it is. The design's 1b pass bar is 10 tabs under 200 MB for the
 whole app, with an idle tab allowed up to 120 MB. That leaves about 80 MB
 for nine more tabs, engine and renderer together. Uncompressed full
-scrollback is 6.6 MiB a tab at 80 columns and 15.9 MiB at 200, so the
+scrollback is 6.5 MiB a tab at 80 columns and 15.8 MiB at 200, so the
 engines alone would take 59 to 143 MiB of those 80. Compressed it is 1.05
 to 1.28 MiB a tab. Task 14b built it (ruling R10) and it is measured above;
 nothing compresses on its own, the app calls `compress_cold` when a tab is
@@ -114,9 +130,9 @@ open (`[ ]`). Per file:
 | `input/key_encode.zig` | 105 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `input/mouse_encode.zig` | 24 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `input/paste.zig` | 11 | 0 | 3 | 0 | 0 | 0 | 0 |
-| `terminal/PageList.zig` | 89 | 20 | 120 | 54 | 3 | 31 | 0 |
+| `terminal/PageList.zig` | 89 | 20 | 111 | 54 | 3 | 40 | 0 |
 | `terminal/Parser.zig` | 25 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `terminal/Screen.zig` | 90 | 19 | 49 | 63 | 0 | 11 | 0 |
+| `terminal/Screen.zig` | 90 | 24 | 44 | 63 | 0 | 11 | 0 |
 | `terminal/Tabstops.zig` | 6 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `terminal/Terminal.zig` | 452 | 16 | 25 | 3 | 9 | 6 | 0 |
 | `terminal/modes.zig` | 15 | 0 | 1 | 0 | 0 | 0 | 0 |
@@ -145,7 +161,7 @@ open (`[ ]`). Per file:
 | `terminal/sgr.zig` | 23 | 7 | 1 | 0 | 0 | 0 | 0 |
 | `terminal/stream.zig` | 46 | 1 | 30 | 10 | 7 | 0 | 0 |
 | `terminal/style.zig` | 3 | 1 | 2 | 35 | 0 | 0 | 0 |
-| total | 1098 | 72 | 285 | 205 | 123 | 48 | 0 |
+| total | 1098 | 77 | 271 | 205 | 123 | 57 | 0 |
 
 What the marks mean:
 
@@ -167,40 +183,46 @@ What the marks mean:
 The two files finished in this task: 22 `stream.zig` dispatch tests and 35
 `Screen.zig` and `Terminal.zig` tests were ported through the byte stream,
 and `tools/vt-reference/tests/differential_ports.rs` runs the same streams
-through Ghostty to check the expectations.
+through Ghostty to check the expectations. In review, five
+`cursorScrollAbove` tests first skipped as layout-specific were ported as
+partial (their screen, background and dirty-row checks, with the rows
+placed at kimbo-vt's 64-row page boundary), and the nine PageList "scroll
+to pin" and "invalidates viewport offset cache" skips became
+`[later: plan 2]` (viewport state).
 
-## Differences from Ghostty for the owner's review
+## Differences from Ghostty
 
-`kimbo-next/crates/kimbo-vt/tests/differences.toml` has two entries, both
-approved. A third difference has no entry form yet and is pinned by a test.
+`kimbo-next/crates/kimbo-vt/tests/differences.toml` records every known
+difference; all are approved by the owner (2026-12-14), so none is
+pending.
 
-1. **`xtversion` (approved by the owner, 2026-12-14).** What differs: kimbo-vt answers the XTVERSION
+1. **`xtversion` (approved).** What differs: kimbo-vt answers the XTVERSION
    query (`CSI > q`) with `kimbo-vt <version>`; Ghostty's library answers
    `libghostty`, the name it uses when its embedder sets none. Why: programs
    read this name to detect the terminal, and kimbo-vt should not be taken
    for Ghostty or libghostty and get behaviour meant for them. The app can
-   change the string with `Config::xtversion`. Approved.
-   (Plan 2 may want the app to answer `Kimbo <app version>` instead; that is
-   a config value, not an engine change.)
+   change the string with `Config::xtversion`. (Plan 2 may want the app to
+   answer `Kimbo <app version>` instead; that is a config value, not an
+   engine change.)
 2. **`alt ED 22` (approved).** On the alternate screen, `CSI 22 J` moves
    the screen into history in Ghostty, which keeps a few rows there because
    it prunes a zero scrollback budget by whole pages; kimbo-vt gives the
-   alternate screen no scrollback. Already approved; listed for
-   completeness. The differential fuzz target accepts this class for any
-   input that contains an ED 22, and the entry now says so.
-3. **Zero-scrollback reflow (approved by the owner, 2026-12-14; no entry, pinned by a test).** With a
-   scrollback limit of 0 lines, a long soft-wrapped line that scrolled off
-   the top comes back in Ghostty when the screen is widened (its page could
-   not be pruned whole, so the rows were still there); kimbo-vt keeps
-   exactly 0 lines and does not bring them back. Same root cause as entry
-   2. `differences.toml` has no form for a resize or a non-default
-   scrollback limit, so the test
-   `zero_scrollback_reflow_differs_from_ghostty` in
-   `tools/vt-reference/tests/differential_ports.rs` pins it. Kimbo's
-   default scrollback is 10,000 lines, so the app only meets this if a
-   user sets the limit to 0. Approved as intended (exact limits are the
-   setting's meaning). In stage 2, add a resize form to
-   `differences.toml` so it can be listed like the others.
+   alternate screen no scrollback. The differential fuzz target accepts
+   this class for any input that contains an ED 22 or its DECSED form
+   `CSI ? 22 J` (a fuzz run at this checkpoint found the DECSED form,
+   which differs the same way), and the entry says so.
+3. **Zero-scrollback reflow (approved).** With a scrollback limit of 0
+   lines, a long soft-wrapped line that scrolled off the top comes back in
+   Ghostty when the screen is widened (its page could not be pruned whole,
+   so the rows were still there); kimbo-vt keeps exactly 0 lines and does
+   not bring them back, and the next output lands at a different column.
+   Same root cause as entry 2. Kimbo's default scrollback is 10,000 lines,
+   so the app only meets this if a user sets the limit to 0. It is
+   recorded in two entries of a new kind, `steps` (a case of feeds and
+   resizes with its own scrollback limit, one entry per compared step that
+   differs, judged line for line like every other entry); the case is
+   `zero_scrollback_reflow` in
+   `tools/vt-reference/tests/differential_ports.rs`.
 
 ## Performance work left for stage 2
 
@@ -264,7 +286,7 @@ App duties the engine cannot do itself:
 
 For the alacritty_terminal safety net adapter:
 
-- It is 3 to 4 times kimbo-vt's memory per cell (27 bytes against 8.6) and
+- It is 3 to 4 times kimbo-vt's memory per cell (27 bytes against 8.5) and
   has no compression, so with it the 10-tab bar holds only with short
   scrollback; tabs should cap scrollback lower while it runs.
 - It is 4.8 times slower than kimbo-vt on plain ASCII, 1.5 times on
@@ -287,9 +309,9 @@ approves it.
 
 Fixed in this task:
 
-- The differential fuzz target's `alt ED 22` filter now also requires a
-  `CSI 22 J` in the input, and the `differences.toml` entry notes that the
-  target accepts the class.
+- The differential fuzz target's `alt ED 22` filter now also requires an
+  ED 22 in the input (`CSI 22 J` or `CSI ? 22 J`), and the
+  `differences.toml` entry notes that the target accepts the class.
 - The scrub fuzz oracle checks cross-punctuation windows of the email
   local part and the home folder after `/Users/`, and reads the primary
   screen while the alternate screen is active.
@@ -297,10 +319,13 @@ Fixed in this task:
 - The `PUBLIC_TLDS` doc comment and `docs/recording-sessions.md` are
   re-wrapped.
 - Task 14b: the compressed twin test has a seed with 2,000 lines of
-  scrollback; the rewidth comment is softened. `memory_bytes` already
-  counted `size_of::<Page>()` for a kept decoded copy (`Page::memory_bytes`
-  starts with it), so the doc comment now says so instead of adding it
-  twice.
+  scrollback, in a test of its own so it runs beside the other seeds; the
+  rewidth comment is softened. `memory_bytes` already counted
+  `size_of::<Page>()` for a kept decoded copy (`Page::memory_bytes` starts
+  with it), so the doc comment now says so instead of adding it twice.
+- Task 2: `size_of::<Page>()` counted twice: true for every uncompressed
+  page and the spare page, which are stored inline. Fixed with a test;
+  `memory_bytes` now equals the heap delta (see Memory).
 - Task 6: `scroll_above` cost per line with a status line (fixed by the
   profiling pass above).
 
@@ -341,12 +366,15 @@ Accepted (no change), with the reason:
   fails that check.
 - Task 2: intern tables hash with a fixed-key SipHash: styles and links are
   program input, but a collision only costs a duplicate entry, never a
-  wrong cell; the row index and hyperlink cell map now use a faster
-  multiply hash because their keys are engine-made integers.
+  wrong cell. The row index and hyperlink cell map now use a faster
+  multiply hash: their keys are row ids the engine hands out in order and
+  cell indexes within one page, values a program does not pick.
 - Task 2: erase clamps out-of-range columns while `set_char` panics: the
   terminal layer clamps before either is called.
 - Task 3: a redundant `run_keep` in one test and the CAN and SUB execute
   note: test-only and documented in the parser.
+- Task 4: the interim resize copied rows: superseded by Task 10's resize
+  and reflow, which keep row ids and work page by page.
 - Task 4: `Config` literals in tests and a double `Style` compare: the
   tests now build `Config` with `..Config::default()`; the compare is not
   on a hot path.
