@@ -3,6 +3,7 @@
 
 pub mod chrome;
 mod controls;
+pub mod engine;
 mod menus;
 pub mod platform;
 mod window;

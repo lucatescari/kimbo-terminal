@@ -1,0 +1,275 @@
+//! Kimbo's terminal engine boundary.
+//!
+//! The app talks to a terminal emulator only through [`TerminalEngine`]:
+//! it feeds PTY output in, reads rows and the cursor back for drawing, takes
+//! the replies and events the program caused, and encodes the user's keys,
+//! pastes and mouse into bytes for the PTY. [`KimboVtEngine`] is Kimbo's own
+//! engine (`crates/kimbo-vt`); the alacritty_terminal adapter (behind a
+//! feature) is the safety net, and both must pass [`conformance`].
+//!
+//! The row types are kimbo-vt's ([`RenderRow`], [`RenderCell`]), re-exported
+//! here so every engine fills the same buffer. Everything else in this
+//! module is Kimbo's own and carries no engine specific meaning beyond what
+//! [`EngineCaps`] says an engine supports.
+
+#[doc(hidden)]
+pub mod conformance;
+pub mod keys;
+mod kimbo;
+
+pub use keys::{
+    encode_key_legacy, KeyCode, KeyInput, KeyMods, LegacyKeyModes, OptionAsAlt, SHIFT_ENTER_BYTES,
+};
+pub use kimbo::KimboVtEngine;
+pub use kimbo_vt::{
+    CellText, CellWidth, Color, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags, Underline,
+};
+
+/// What changed since the last [`TerminalEngine::take_damage`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineDamage {
+    /// Redraw everything (scrolling, a resize, the first frame).
+    Full,
+    /// Active rows to redraw, top to bottom.
+    Rows(Vec<u16>),
+}
+
+/// The cursor shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CursorShape {
+    #[default]
+    Block,
+    Underline,
+    Bar,
+}
+
+/// The cursor as the renderer draws it, in active-area cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EngineCursor {
+    pub x: u16,
+    pub y: u16,
+    pub visible: bool,
+    pub shape: CursorShape,
+    pub blinking: bool,
+}
+
+/// Which clipboard a program wrote (OSC 52).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClipboardKind {
+    Standard,
+    Selection,
+    Primary,
+}
+
+/// Something the program did that the app acts on. Replies to the program
+/// never show up here: engines buffer those for
+/// [`TerminalEngine::take_pty_output`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineEvent {
+    /// The window title was set (OSC 0 and 2).
+    Title(String),
+    /// The shell reported its working directory (OSC 7), usually a
+    /// `file://host/path` URL, unchecked. Only engines with
+    /// [`EngineCaps::cwd_osc7`] raise it.
+    Cwd(String),
+    /// BEL.
+    Bell,
+    /// The program wrote a clipboard (OSC 52). Empty data clears it.
+    Clipboard { kind: ClipboardKind, data: Vec<u8> },
+    /// A desktop notification (OSC 9, OSC 777).
+    Notification { title: String, body: String },
+    /// The palette or a dynamic colour changed.
+    ColorsChanged,
+    /// A synchronized output hold began or ended. Read
+    /// [`TerminalEngine::synchronized`] after every feed as the truth; the
+    /// events do not always pair up.
+    RenderHold(bool),
+}
+
+/// What an engine supports beyond the common contract. The conformance
+/// suite skips exactly the checks these turn off, and says so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EngineCaps {
+    /// [`RenderRow::id`] follows a row as it scrolls into history.
+    pub row_ids: bool,
+    /// The engine tracks OSC 133 prompt marks.
+    pub prompt_marks: bool,
+    /// OSC 7 raises [`EngineEvent::Cwd`].
+    pub cwd_osc7: bool,
+    /// [`TerminalEngine::hibernate`] compresses history.
+    pub compression: bool,
+}
+
+/// The theme colours an engine answers colour queries with (OSC 4, 10, 11,
+/// 12) and resolves `Color::Default` and palette indices against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineColors {
+    pub foreground: Rgb,
+    pub background: Rgb,
+    pub cursor: Rgb,
+    /// ANSI 0 to 15: the eight normal colours, then the eight bright ones.
+    pub ansi: [Rgb; 16],
+    /// The theme is dark (colour scheme reports, mode 2031).
+    pub dark: bool,
+}
+
+impl EngineColors {
+    /// The terminal colours of a resolved theme. A hex value that does not
+    /// parse falls back to the built-in dark theme's colour for that slot,
+    /// so a broken theme still gives a readable terminal.
+    pub fn from_theme(theme: &kimbo_config::JsonResolvedTheme) -> Self {
+        let fallback = Self::builtin_dark();
+        Self::parse(theme, &fallback)
+    }
+
+    fn builtin_dark() -> Self {
+        let theme = kimbo_config::JsonTheme::builtin("kimbo-dark")
+            .expect("kimbo-dark is a built-in theme")
+            .resolve();
+        // The built-in theme's own hex values parse; plain black and white
+        // stand in should that ever change.
+        let black = Rgb::new(0, 0, 0);
+        let white = Rgb::new(0xff, 0xff, 0xff);
+        let base = EngineColors {
+            foreground: white,
+            background: black,
+            cursor: white,
+            ansi: [white; 16],
+            dark: true,
+        };
+        Self::parse(&theme, &base)
+    }
+
+    fn parse(theme: &kimbo_config::JsonResolvedTheme, fallback: &EngineColors) -> Self {
+        let hex = |s: &str, or: Rgb| {
+            kimbo_config::theme::parse_hex(s)
+                .map(|(r, g, b)| Rgb::new(r, g, b))
+                .unwrap_or(or)
+        };
+        let names = [
+            &theme.ansi_black,
+            &theme.ansi_red,
+            &theme.ansi_green,
+            &theme.ansi_yellow,
+            &theme.ansi_blue,
+            &theme.ansi_magenta,
+            &theme.ansi_cyan,
+            &theme.ansi_white,
+            &theme.ansi_bright_black,
+            &theme.ansi_bright_red,
+            &theme.ansi_bright_green,
+            &theme.ansi_bright_yellow,
+            &theme.ansi_bright_blue,
+            &theme.ansi_bright_magenta,
+            &theme.ansi_bright_cyan,
+            &theme.ansi_bright_white,
+        ];
+        let mut ansi = fallback.ansi;
+        for (slot, name) in ansi.iter_mut().zip(names) {
+            *slot = hex(name, *slot);
+        }
+        EngineColors {
+            foreground: hex(&theme.foreground, fallback.foreground),
+            background: hex(&theme.background, fallback.background),
+            cursor: hex(&theme.cursor, fallback.cursor),
+            ansi,
+            dark: !theme.theme_type.eq_ignore_ascii_case("light"),
+        }
+    }
+}
+
+impl Default for EngineColors {
+    /// The built-in `kimbo-dark` theme.
+    fn default() -> Self {
+        Self::builtin_dark()
+    }
+}
+
+/// What the mouse did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MouseAction {
+    #[default]
+    Press,
+    Release,
+    Motion,
+}
+
+/// A mouse button or a scroll wheel direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
+}
+
+/// A mouse event for the program, as the view hands it over. The view owns
+/// the policy around it (Shift bypasses reporting, motion only on a cell
+/// change); the engine only encodes what the program's mouse mode asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MouseInput {
+    pub action: MouseAction,
+    /// The button pressed or released, or held during motion; `None` for
+    /// motion with no button held.
+    pub button: Option<MouseButton>,
+    pub mods: KeyMods,
+    /// Position in pixels from the top left of the grid (padding already
+    /// taken off). It may lie outside the grid during a drag.
+    pub x: f32,
+    pub y: f32,
+    /// A button is held, counting this event's own press.
+    pub any_button_pressed: bool,
+}
+
+/// A terminal emulator as the app uses it. Implementations share nothing
+/// between instances.
+///
+/// The app's duties: drain [`Self::take_pty_output`] into the PTY and
+/// [`Self::drain_events`] after every [`Self::feed`] (engines buffer both
+/// without a cap, because dropping a reply would break the program that
+/// asked), and call [`Self::set_theme_colors`] and [`Self::resize`] with the
+/// real cell size before the first PTY read.
+pub trait TerminalEngine: Send {
+    /// Process program output. Input may be split anywhere.
+    fn feed(&mut self, bytes: &[u8]);
+    /// Change the grid size and the cell size in pixels (size reports).
+    /// Call it on a font change too.
+    fn resize(&mut self, cols: u16, rows: u16, cell_px: (u16, u16));
+    /// `(cols, rows)`.
+    fn size(&self) -> (u16, u16);
+    /// What changed since the last call.
+    fn take_damage(&mut self) -> EngineDamage;
+    /// Read row `y` into `out`: `0` is the top of the screen, negative rows
+    /// are history (`-1` the newest). `false` leaves `out` as it was, for a
+    /// row outside history and screen.
+    fn read_row(&self, y: isize, out: &mut RenderRow) -> bool;
+    /// Rows of history above the screen.
+    fn history_len(&self) -> usize;
+    fn cursor(&self) -> EngineCursor;
+    /// Bytes to write back to the program (query replies).
+    fn take_pty_output(&mut self) -> Vec<u8>;
+    /// Append the events raised since the last call, oldest first.
+    fn drain_events(&mut self, out: &mut Vec<EngineEvent>);
+    /// A synchronized output hold (mode 2026) is in progress.
+    fn synchronized(&self) -> bool;
+    /// Append the bytes for a key press. Returns whether it wrote any.
+    fn encode_key(&self, key: &KeyInput, out: &mut Vec<u8>) -> bool;
+    /// Append a paste, bracketed when the program asked for it.
+    fn encode_paste(&self, text: &str, out: &mut Vec<u8>);
+    /// Append a mouse report, if the program's mouse mode asks for this
+    /// event. Returns whether it wrote any.
+    fn encode_mouse(&self, ev: &MouseInput, out: &mut Vec<u8>) -> bool;
+    /// The theme's default colours and ANSI palette.
+    fn set_theme_colors(&mut self, colors: &EngineColors);
+    /// The pane can be seen (not a hidden tab, not minimised).
+    fn set_visible(&mut self, visible: bool);
+    /// Shrink a hidden, idle pane. Returns the bytes saved (0 for an
+    /// engine without [`EngineCaps::compression`]).
+    fn hibernate(&mut self) -> usize;
+    /// Bytes the grid and its history hold.
+    fn memory_bytes(&self) -> usize;
+    fn capabilities(&self) -> EngineCaps;
+}

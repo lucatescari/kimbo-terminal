@@ -37,6 +37,7 @@ gpui = "=0.3.0"
 # no text at all.
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 kimbo-config = { path = "../crates/kimbo-config" }
+kimbo-vt = { path = "crates/kimbo-vt" }
 anyhow = "1"
 log = "0.4"
 raw-window-handle = "0.6"
