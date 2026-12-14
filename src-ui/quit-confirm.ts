@@ -17,6 +17,7 @@ import { collectOpenPanes, snapshotOpenTabs, type PaneRef } from "./tabs";
 import { ptyIsBusy } from "./pty";
 import { showQuitDialog, showCloseWindowDialog } from "./quit-dialog";
 import { saveSession } from "./session-state";
+import { flushBridge } from "./json-bridge";
 
 /** Flag flipped the moment the user confirms (or skips confirmation).
  *  Prevents a double prompt when the CloseRequested event fires in
@@ -122,6 +123,9 @@ async function triggerQuit(): Promise<boolean> {
   } catch (e) {
     console.warn("[kimbo.quit] session flush before quit failed:", e);
   }
+  // saveSession also fires the JSON bridge write without waiting; give it a
+  // short, capped moment to land before quit_app exits the process.
+  await flushBridge(300);
   try {
     await invoke("quit_app");
   } catch (e) {
