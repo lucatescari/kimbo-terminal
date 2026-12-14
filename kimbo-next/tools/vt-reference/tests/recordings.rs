@@ -117,6 +117,8 @@ fn a_scrubbed_recording_still_matches_ghostty() {
     let (scrubbed, report) = scrub_recording(&rec, &secrets);
     assert_ne!(scrubbed, rec);
     assert!(report.counts()[&Category::Host] > 0);
+    let hits = vt_record::scrub::screen_check(&scrubbed, &secrets);
+    assert!(hits.is_empty(), "{hits:?}");
     let steps: Vec<Step<'_>> = scrubbed
         .frames
         .iter()

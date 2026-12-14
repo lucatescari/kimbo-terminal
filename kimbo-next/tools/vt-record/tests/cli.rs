@@ -311,3 +311,30 @@ fn no_detect_reads_no_identity_from_the_environment() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(!b.exists());
 }
+
+#[test]
+fn scrub_fails_when_a_piece_shows_on_screen_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.kvtrec");
+    let out = dir.path().join("out.kvtrec");
+    // REP (CSI 3 b) repeats the `q`: the bytes never hold `qqqq`, the
+    // screen does.
+    write_rec(&input, b"q\x1b[3b\r\n");
+    let o = vt_record(
+        &hermetic(
+            &[
+                "scrub",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+                "--extra",
+                "qqqq",
+            ],
+            dir.path().to_str().unwrap(),
+        ),
+        dir.path(),
+    );
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("on screen after frame 0"), "{}", text(&o));
+    assert!(!out.exists());
+}

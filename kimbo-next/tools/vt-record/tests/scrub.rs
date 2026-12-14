@@ -78,7 +78,7 @@ fn sequence_structure_survives_secrets_around_it() {
     }
     assert_eq!(&out.bytes[4..11], b"\x1b[1;31m");
     // The home path is one replacement of the same shape.
-    assert!(s.contains("\x1b[0m:/homex/xxxx\x1b[K"), "{s:?}");
+    assert!(s.contains("\x1b[0m:/xxxxx/xxxx\x1b[K"), "{s:?}");
     assert!(s.contains("\x1b[K\x1b]0;"), "{s:?}");
 }
 
@@ -125,7 +125,7 @@ fn osc_payloads_are_scrubbed_but_not_their_numbers() {
     }
     assert!(s.starts_with("\x1b]7;file://"), "{s:?}");
     assert!(s.contains("/src\x07\x1b]0;"), "{s:?}");
-    assert!(s.contains("\x07\x1b]2;vim /homex/xxxx/notes.txt"), "{s:?}");
+    assert!(s.contains("\x07\x1b]2;vim /xxxxx/xxxx/notes.txt"), "{s:?}");
     assert!(
         s.contains("\x1b]8;;https://example.com/a?key=AIza"),
         "{s:?}"
@@ -380,11 +380,10 @@ fn a_hard_wrapped_literal_is_replaced_on_both_rows() {
 }
 
 #[test]
-fn a_prefix_that_ends_where_the_literal_has_a_word_break_is_left() {
-    // `/Users` and `/Users/` are prefixes of the home path, `Jdoes` of the
-    // host name, but at a word break of the literal: other people's paths
-    // and the word stay.
-    let input = b"ls /Users/other /Users\r\nJdoes, and Jane\r\n";
+fn public_path_parts_and_short_words_are_left() {
+    // `Users` (a public folder name), `MacBook` and `Pro` (generic host
+    // name words) and words under four letters are not personal.
+    let input = b"ls /Users/other /Users\r\na MacBook Pro, Jan\r\n";
     let out = scrub::scrub(input, &long_secrets());
     assert_eq!(lossy(&out.bytes), lossy(input));
 }
@@ -521,4 +520,180 @@ db https://acme-rtdb-11.firebaseio.com, app https://acme-gae-5.appspot.com\r\n";
         assert!(!text.contains(gone), "{gone} left in {text:?}");
     }
     assert!(text.contains(".web.app and https://"), "{text:?}");
+}
+
+// Ruling R21: the self-check judges the screen.
+
+use scrub::screen_check;
+
+fn rec(bytes: &[u8]) -> Recording {
+    Recording {
+        cols: 80,
+        rows: 24,
+        frames: vec![Frame::Output(bytes.to_vec()), Frame::Resize(70, 24)],
+    }
+}
+
+/// zsh-autosuggestions: every key prints the typed character, then the
+/// rest of the suggestion in grey, then moves the cursor back over it.
+fn autosuggest(prefix: &str, typed: &str) -> Vec<u8> {
+    let mut out = prefix.as_bytes().to_vec();
+    let chars: Vec<char> = typed.chars().collect();
+    for i in 0..chars.len() {
+        out.extend(chars[i].to_string().as_bytes());
+        let rest: String = chars[i + 1..].iter().collect();
+        if !rest.is_empty() {
+            out.extend(format!("\x1b[90m{rest}\x1b[39m\x1b[{}D", rest.chars().count()).as_bytes());
+        }
+    }
+    out.extend(b"\r\n");
+    out
+}
+
+/// The shapes the re-review found: text placed by cursor moves, typos and
+/// backspaces, per-key redraws, quote markers and wide padding.
+fn screen_shapes() -> Vec<(&'static str, Vec<u8>)> {
+    let wide_pad = format!(
+        "\u{2502} /Users/jdoeexa{}\u{2502}\r\n\u{2502} mple/src",
+        " ".repeat(30)
+    );
+    vec![
+        (
+            "cursor move after a cut column",
+            b" 4242 jdoeexamp\x1b[2C17\r\n".to_vec(),
+        ),
+        (
+            "CUP-addressed column",
+            b"\x1b[5;7Hjdoeexamp\x1b[5;17H17".to_vec(),
+        ),
+        (
+            "typo then backspace",
+            b"cd /Users/jdoeexx\x08 \x08ample/src\r\n".to_vec(),
+        ),
+        (
+            "typo then backspace and EL",
+            b"cd /Users/jdoeexx\x08\x1b[Kample/src\r\n".to_vec(),
+        ),
+        (
+            "per-key autosuggest redraw",
+            autosuggest("% cd /Users/", "jdoeexample/proj"),
+        ),
+        (
+            "quote marker wrap",
+            b"> /Users/jdoeexa\r\n> mple/src\r\n".to_vec(),
+        ),
+        ("wide padding wrap", wide_pad.into_bytes()),
+    ]
+}
+
+#[test]
+fn the_screen_check_sees_what_a_weak_scrub_leaves() {
+    let s = long_secrets();
+    // A weakened scrubber: the same strings, but treated as project ids
+    // (whole matches only, no pieces).
+    let mut weak = Secrets::new();
+    for (_, l) in s.literals() {
+        weak.add(Category::Project, l);
+    }
+    for (name, bytes) in screen_shapes() {
+        let r = rec(&bytes);
+        // Nothing scrubbed: the screen check fails.
+        let hits = screen_check(&r, &s);
+        assert!(!hits.is_empty(), "{name}: unscrubbed text not seen");
+        assert!(hits[0].frame <= 1, "{name}: {:?}", hits[0].frame);
+        let (weakened, _) = scrub::scrub_recording(&r, &weak);
+        if name != "quote marker wrap" && name != "wide padding wrap" {
+            assert!(
+                !screen_check(&weakened, &s).is_empty(),
+                "{name}: the weakened scrub was not caught"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_piece_of_four_characters_is_left_on_screen() {
+    let s = long_secrets();
+    for (name, bytes) in screen_shapes() {
+        let r = rec(&bytes);
+        let (out, _) = scrub::scrub_recording(&r, &s);
+        let hits = screen_check(&out, &s);
+        assert!(hits.is_empty(), "{name}: {:?}", hits);
+        assert!(
+            scrub::remaining(&scrub_bytes(&out), &s).is_empty(),
+            "{name}"
+        );
+    }
+}
+
+fn scrub_bytes(r: &Recording) -> Vec<u8> {
+    let mut all = Vec::new();
+    for f in &r.frames {
+        if let Frame::Output(b) = f {
+            all.extend_from_slice(b);
+        }
+    }
+    all
+}
+
+#[test]
+fn the_screen_check_reads_scrollback_titles_and_wrapped_rows() {
+    let s = long_secrets();
+    // A burst that scrolls the name far into scrollback within one frame,
+    // a soft wrap that splits it, and a window title.
+    let mut burst = b"jdoeexample\r\n".to_vec();
+    for i in 0..100 {
+        burst.extend(format!("line {i}\r\n").as_bytes());
+    }
+    // 77 + 3 columns: `jdo` ends row 0, `e` starts row 1.
+    let mut soft = vec![b'a'; 77];
+    soft.extend(b"jdoe x");
+    for bytes in [burst, soft, b"\x1b]0;~/x jdoee\x07".to_vec()] {
+        assert!(
+            !screen_check(&rec(&bytes), &s).is_empty(),
+            "{:?}",
+            lossy(&bytes)
+        );
+    }
+    // A clean recording passes.
+    assert!(screen_check(&rec(b"hello world\r\n"), &s).is_empty());
+}
+
+#[test]
+fn an_ip_address_before_a_full_stop_is_replaced() {
+    let input = b"Connection closed by 192.168.1.20.\r\nv1.2.3.4.5 stays\r\n";
+    let out = scrub::scrub(input, &secrets());
+    let text = lossy(&out.bytes);
+    assert!(!text.contains("192.168"), "{text:?}");
+    assert!(text.contains("by xxx.xxx.x.xx.\r\n"), "{text:?}");
+    assert!(text.contains("v1.2.3.4.5 stays"), "{text:?}");
+}
+
+#[test]
+fn the_gh_auth_status_account_is_replaced_everywhere() {
+    let input =
+        "github.com\r\n  \u{2713} Logged in to github.com account octo-person (keyring)\r\n\
+  Logged in to github.com as octo-person\r\nhello octo-person\r\n";
+    let out = scrub::scrub(input.as_bytes(), &secrets());
+    let text = lossy(&out.bytes);
+    assert!(!text.contains("octo"), "{text:?}");
+    assert!(
+        text.contains("Logged in to github.com account "),
+        "{text:?}"
+    );
+    assert!(
+        out.report.counts()[&Category::Account] >= 3,
+        "{:?}",
+        out.report.counts()
+    );
+}
+
+#[test]
+fn a_key_is_still_a_key_when_it_holds_a_piece_of_a_name() {
+    // `EXAMPLE` is a piece of the user name `jdoeexample`.
+    let input = b"aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\r\n";
+    let out = scrub::scrub(input, &long_secrets());
+    let text = lossy(&out.bytes);
+    assert!(!text.contains("wJalrXUtnFEMI"), "{text:?}");
+    assert!(!text.contains("bPxRfiCY"), "{text:?}");
 }

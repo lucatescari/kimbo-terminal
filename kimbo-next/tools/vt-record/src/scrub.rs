@@ -19,14 +19,17 @@
 //!
 //! Text is searched with the escape sequences taken out, so a word that a
 //! shell's syntax highlighting split into several colours is still found.
-//! Literals are also found cut off (htop's fixed-width columns, a partly
-//! typed path), hard-wrapped onto the next row (with gutters and box
-//! borders around the break) and percent-encoded in URIs (see
-//! `literal_hits`). Matching ignores ASCII case only.
+//! Literals that name a person, a machine or an account
+//! ([`Category::sensitive`]) are also replaced piece by piece: every piece
+//! of four or more letters or digits of one of their words, wherever it
+//! appears, so a name cut off by a column, typed key by key or wrapped is
+//! replaced too. [`screen_check`] then plays the result on kimbo-vt and
+//! fails on any such piece visible on screen. Matching ignores ASCII case
+//! only.
 
 use crate::format::{Frame, Recording};
 use regex::bytes::Regex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -66,19 +69,124 @@ impl Category {
     }
 
     /// The ASCII letters a replacement is spelled with: the label, then `x`.
+    /// The ASCII letters a replacement is spelled with. Always `x`: a
+    /// readable label could itself spell a piece of a literal.
     fn fill(self) -> &'static [u8] {
-        match self {
-            Category::User => b"user",
-            Category::Home => b"home",
-            Category::Host => b"host",
-            Category::Name => b"name",
-            Category::Email => b"mail",
-            Category::Project => b"proj",
-            Category::Account => b"acct",
-            Category::Address => b"ip",
-            Category::Token | Category::Extra | Category::Clipboard => b"x",
+        b"x"
+    }
+
+    /// Literals of this kind name a person, a machine or an account: any
+    /// piece of four or more letters or digits of one of their words is
+    /// replaced wherever it appears, and the screen check looks for them.
+    pub fn sensitive(self) -> bool {
+        matches!(
+            self,
+            Category::User
+                | Category::Home
+                | Category::Host
+                | Category::Name
+                | Category::Email
+                | Category::Extra
+                | Category::Account
+        )
+    }
+}
+
+/// Words of literals that are not personal: public folder names, generic
+/// host name words, mail providers, top-level domains.
+const PUBLIC_WORDS: [&str; 24] = [
+    "users",
+    "home",
+    "root",
+    "private",
+    "volumes",
+    "macbook",
+    "imac",
+    "mini",
+    "studio",
+    "local",
+    "localdomain",
+    "fritz",
+    "lan",
+    "gmail",
+    "googlemail",
+    "outlook",
+    "hotmail",
+    "icloud",
+    "yahoo",
+    "proton",
+    "protonmail",
+    "mail",
+    "local",
+    "box",
+];
+
+/// The pieces looked for: every four-character window (ASCII-lowercased
+/// bytes) of every word of four or more letters or digits of a sensitive
+/// literal, with the index of its literal.
+fn piece_map(secrets: &Secrets) -> HashMap<Vec<u8>, usize> {
+    let mut map = HashMap::new();
+    for (i, (category, lit)) in secrets.literals.iter().enumerate() {
+        if !category.sensitive() {
+            continue;
+        }
+        for word in lit.split(|c: char| !c.is_alphanumeric()) {
+            let chars: Vec<char> = word.chars().collect();
+            if chars.len() < 4 || PUBLIC_WORDS.contains(&word.to_ascii_lowercase().as_str()) {
+                continue;
+            }
+            for w in chars.windows(4) {
+                let piece: String = w.iter().collect();
+                map.entry(piece.to_ascii_lowercase().into_bytes())
+                    .or_insert(i);
+            }
         }
     }
+    map
+}
+
+/// The byte ranges of `lower` (ASCII-lowercased, any text) covered by a
+/// piece of `map`, merged, each with the literal of its first piece.
+fn piece_runs(lower: &[u8], map: &HashMap<Vec<u8>, usize>) -> Vec<(usize, usize, usize)> {
+    if map.is_empty() {
+        return Vec::new();
+    }
+    // Character starts.
+    let mut starts = Vec::with_capacity(lower.len() + 1);
+    let mut k = 0;
+    while k < lower.len() {
+        starts.push(k);
+        let len = utf8_len(lower[k]).min(lower.len() - k);
+        k += if std::str::from_utf8(&lower[k..k + len]).is_ok() {
+            len
+        } else {
+            1
+        };
+    }
+    starts.push(lower.len());
+    let n = starts.len() - 1;
+    let mut lit_at: Vec<Option<usize>> = vec![None; n];
+    for c in 0..n.saturating_sub(3) {
+        if let Some(&li) = map.get(&lower[starts[c]..starts[c + 4]]) {
+            for slot in &mut lit_at[c..c + 4] {
+                slot.get_or_insert(li);
+            }
+        }
+    }
+    let mut runs = Vec::new();
+    let mut c = 0;
+    while c < n {
+        if let Some(li) = lit_at[c] {
+            let s = c;
+            while c < n && lit_at[c].is_some() {
+                c += 1;
+            }
+            runs.push((starts[s], starts[c], li));
+        } else {
+            c += 1;
+        }
+    }
+    runs
 }
 
 impl fmt::Display for Category {
@@ -137,12 +245,21 @@ pub struct Report {
     originals: Vec<(Category, String)>,
     /// Stream position of each original's first occurrence, while scrubbing.
     first_seen: Vec<usize>,
+    /// Literals found in the stream itself (accounts in git URLs and in
+    /// `gh auth status`), which the self-checks look for too.
+    found: Vec<(Category, String)>,
 }
 
 impl Report {
     /// Replacements per category.
     pub fn counts(&self) -> BTreeMap<Category, usize> {
         self.counts.clone()
+    }
+
+    /// Literals the scrub found in the stream and added to the detected
+    /// ones (accounts).
+    pub fn found_literals(&self) -> &[(Category, String)] {
+        &self.found
     }
 
     /// Every distinct original replaced, in the order first seen.
@@ -219,9 +336,17 @@ pub fn scrub(bytes: &[u8], secrets: &Secrets) -> Scrubbed {
     let mut secrets = secrets.clone();
     for view in &views {
         let vb: Vec<u8> = view.positions.iter().map(|&p| bytes[p]).collect();
-        for (_, owner) in git_host_parts(&vb) {
+        for (owner, _) in git_host_parts(&vb) {
             if let Some((s, e)) = owner {
-                secrets.add(Category::Account, &String::from_utf8_lossy(&vb[s..e]));
+                let name = String::from_utf8_lossy(&vb[s..e]).into_owned();
+                if !secrets
+                    .literals
+                    .iter()
+                    .any(|(_, l)| l.eq_ignore_ascii_case(&name))
+                {
+                    report.found.push((Category::Account, name.clone()));
+                }
+                secrets.add(Category::Account, &name);
             }
         }
     }
@@ -292,10 +417,20 @@ pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
         let needle = lit.to_ascii_lowercase().into_bytes();
         found[i] = find(&raw, &needle, 0).is_some();
     }
+    let pieces = piece_map(secrets);
     for view in views(bytes) {
         let vb: Vec<u8> = view.positions.iter().map(|&p| bytes[p]).collect();
         for hit in literal_hits(&vb, &view.positions, view.kind, secrets) {
             found[hit.literal] = true;
+        }
+        let lower = vb.to_ascii_lowercase();
+        for (_, _, li) in piece_runs(&lower, &pieces) {
+            found[li] = true;
+        }
+        if matches!(view.kind, ViewKind::Cwd | ViewKind::Link) {
+            for (_, _, li) in piece_runs(&percent_decode(&lower).0, &pieces) {
+                found[li] = true;
+            }
         }
     }
     secrets
@@ -305,6 +440,124 @@ pub fn remaining(bytes: &[u8], secrets: &Secrets) -> Vec<(Category, String)> {
         .filter(|(_, f)| *f)
         .map(|(l, _)| l.clone())
         .collect()
+}
+
+/// A piece of a literal visible on screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenHit {
+    pub frame: usize,
+    pub category: Category,
+    pub piece: String,
+}
+
+/// The screen check: replay `rec` through kimbo-vt and, after every frame,
+/// look at what a person would see: every row of the active area, every
+/// row that entered the scrollback since the last frame (every row after a
+/// resize), each soft-wrapped row joined with the next, the window title
+/// and the working directory (percent-decoded). Any four-character piece
+/// of a word of a sensitive literal found there is a hit. At most 100 hits
+/// are returned.
+pub fn screen_check(rec: &Recording, secrets: &Secrets) -> Vec<ScreenHit> {
+    const MAX_HITS: usize = 100;
+    let pieces = piece_map(secrets);
+    let mut hits: Vec<ScreenHit> = Vec::new();
+    if pieces.is_empty() {
+        return hits;
+    }
+    let mut term = kimbo_vt::Terminal::new(rec.cols, rec.rows, kimbo_vt::Config::default());
+    let mut rows = rec.rows as usize;
+    let mut seen_max = None;
+    let check = |frame: usize, text: &[u8], hits: &mut Vec<ScreenHit>| {
+        let lower = text.to_ascii_lowercase();
+        for (s, e, li) in piece_runs(&lower, &pieces) {
+            if hits.len() < MAX_HITS {
+                hits.push(ScreenHit {
+                    frame,
+                    category: secrets.literals[li].0,
+                    piece: String::from_utf8_lossy(&text[s..e]).into_owned(),
+                });
+            }
+        }
+    };
+    for (frame, f) in rec.frames.iter().enumerate() {
+        let full = match f {
+            Frame::Output(b) => {
+                term.feed(b);
+                false
+            }
+            Frame::Resize(c, r) => {
+                term.resize(*c, *r);
+                rows = *r as usize;
+                true
+            }
+        };
+        let total = total_rows(&term);
+        let mut ys: Vec<usize> = (total.saturating_sub(rows)..total).collect();
+        if full {
+            ys = (0..total).collect();
+        } else {
+            // Rows that scrolled into the scrollback since the last frame.
+            let mut y = total.saturating_sub(rows);
+            while y > 0 {
+                let id = term.row_id_at(y - 1);
+                if seen_max.is_some() && id <= seen_max {
+                    break;
+                }
+                y -= 1;
+                ys.push(y);
+            }
+        }
+        for &y in &ys {
+            let Some(id) = term.row_id_at(y) else {
+                continue;
+            };
+            if seen_max.is_none() || Some(id) > seen_max {
+                seen_max = Some(id);
+            }
+            let Some(row) = term.row_text(id) else {
+                continue;
+            };
+            let mut text = row.text.into_bytes();
+            if row.soft_wrapped {
+                if let Some(next) = term.row_id_at(y + 1).and_then(|n| term.row_text(n)) {
+                    text.extend_from_slice(next.text.as_bytes());
+                }
+            }
+            check(frame, &text, &mut hits);
+        }
+        check(frame, term.title().as_bytes(), &mut hits);
+        if let Some(cwd) = term.cwd() {
+            let (dec, _) = percent_decode(cwd.as_bytes());
+            check(frame, &dec, &mut hits);
+        }
+        if hits.len() >= MAX_HITS {
+            break;
+        }
+    }
+    hits
+}
+
+/// The number of rows of the active screen (scrollback and active area).
+fn total_rows(term: &kimbo_vt::Terminal) -> usize {
+    let has = |y: usize| term.row_id_at(y).is_some();
+    if !has(0) {
+        return 0;
+    }
+    let mut hi = 1;
+    while has(hi) {
+        hi *= 2;
+    }
+    // has(lo) and !has(hi)
+    let mut lo = hi / 2;
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if has(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
 }
 
 /// The first occurrence of `needle` in `hay` at or after `from`.
@@ -626,14 +879,14 @@ fn is_newline(b: u8) -> bool {
 /// The byte length of a wrap decoration (space, tab, `|` or a box drawing
 /// character) that ends just before `end`, if there is one.
 fn decoration_before(bytes: &[u8], end: usize) -> Option<usize> {
-    if end >= 1 && matches!(bytes[end - 1], b' ' | b'\t' | b'|') {
+    if end >= 1 && matches!(bytes[end - 1], b' ' | b'\t' | b'|' | b'>') {
         return Some(1);
     }
     (end >= 3 && is_box(&bytes[end - 3..end])).then_some(3)
 }
 
 fn decoration_after(bytes: &[u8], start: usize) -> Option<usize> {
-    if start < bytes.len() && matches!(bytes[start], b' ' | b'\t' | b'|') {
+    if start < bytes.len() && matches!(bytes[start], b' ' | b'\t' | b'|' | b'>') {
         return Some(1);
     }
     (start + 3 <= bytes.len() && is_box(&bytes[start..start + 3])).then_some(3)
@@ -669,7 +922,7 @@ fn dewrap(bytes: &[u8], positions: &[usize]) -> Vec<usize> {
     }
     for (left, right) in breaks {
         let mut k = left;
-        for _ in 0..16 {
+        for _ in 0..256 {
             let Some(len) = decoration_before(bytes, k) else {
                 break;
             };
@@ -677,7 +930,7 @@ fn dewrap(bytes: &[u8], positions: &[usize]) -> Vec<usize> {
             drop[k..k + len].iter_mut().for_each(|d| *d = true);
         }
         let mut k = right;
-        for _ in 0..16 {
+        for _ in 0..256 {
             let Some(len) = decoration_after(bytes, k) else {
                 break;
             };
@@ -711,12 +964,15 @@ fn percent_decode(bytes: &[u8]) -> (Vec<u8>, Vec<(usize, usize)>) {
     (out, groups)
 }
 
-/// The owner and repository parts (view byte ranges) of git hosting URLs:
-/// `github.com:owner/repo`, `https://gitlab.com/owner/repo`, bitbucket.org.
-/// A trailing `.git` is not part of the repository name.
+/// The owner and repository parts (view byte ranges) of git hosting URLs
+/// (`github.com:owner/repo`, `https://gitlab.com/owner/repo`, bitbucket.org)
+/// and the account of `gh auth status` (`Logged in to github.com account
+/// owner`, or `as owner`), as `(owner, repo)`. A trailing `.git` is not
+/// part of the repository name.
 type Range = (usize, usize);
 fn git_host_parts(bytes: &[u8]) -> Vec<(Option<Range>, Option<Range>)> {
-    patterns()
+    let p = patterns();
+    let mut out: Vec<(Option<Range>, Option<Range>)> = p
         .git_host
         .captures_iter(bytes)
         .map(|c| {
@@ -729,9 +985,16 @@ fn git_host_parts(bytes: &[u8]) -> Vec<(Option<Range>, Option<Range>)> {
                 };
                 (m.start(), end)
             });
-            (repo, owner)
+            (owner, repo)
         })
-        .collect()
+        .collect();
+    out.extend(
+        p.git_account
+            .captures_iter(bytes)
+            .filter_map(|c| c.get(1))
+            .map(|m| (Some((m.start(), m.end())), None)),
+    );
+    out
 }
 
 /// Scrubbing one view.
@@ -802,16 +1065,42 @@ impl Pass<'_> {
         }
     }
 
-    /// Literals, then the shapes, over the whole view.
+    /// Tokens, literals and their pieces, then the other shapes, over the
+    /// whole view.
     fn general(&mut self, secrets: &Secrets, kind: ViewKind) {
+        let p = patterns();
+        // Tokens first, so a piece of a name inside a key does not keep the
+        // key from being recognised.
+        // Tokens with a known prefix: the prefix stays, the rest goes.
+        for m in captures(&p.prefixed, &self.bytes, 2) {
+            self.replace(m.0, m.1, Category::Token);
+        }
+        for m in captures(&p.long_run, &self.bytes, 0) {
+            // A run that overlaps a replacement already made (the prefix of
+            // a prefixed token, say) is left to that replacement.
+            let touched = self.positions[m.0..m.1].iter().any(|&p| self.done[p]);
+            if !touched && looks_like_token(&self.bytes[m.0..m.1]) {
+                self.replace(m.0, m.1, Category::Token);
+            }
+        }
         for hit in literal_hits(&self.bytes, self.positions, kind, secrets) {
             let category = secrets.literals[hit.literal].0;
             self.replace_indices(&hit.indices, category);
         }
-        let p = patterns();
-        // Tokens with a known prefix: the prefix stays, the rest goes.
-        for m in captures(&p.prefixed, &self.bytes, 2) {
-            self.replace(m.0, m.1, Category::Token);
+        // Pieces of sensitive literals, anywhere in the view: escape
+        // sequences are taken out, so a piece split by one is found, and a
+        // piece cut off by one is a piece all the same.
+        let pieces = piece_map(secrets);
+        let lower = self.bytes.to_ascii_lowercase();
+        for (s, e, li) in piece_runs(&lower, &pieces) {
+            self.replace(s, e, secrets.literals[li].0);
+        }
+        if matches!(kind, ViewKind::Cwd | ViewKind::Link) {
+            let (dec, groups) = percent_decode(&lower);
+            for (s, e, li) in piece_runs(&dec, &pieces) {
+                let (from, to) = (groups[s].0, groups[e - 1].1);
+                self.replace(from, to, secrets.literals[li].0);
+            }
         }
         for m in captures(&p.email, &self.bytes, 0) {
             // The ssh user of a git host is not anybody's address.
@@ -824,7 +1113,7 @@ impl Pass<'_> {
                 self.replace(m.0, m.1, Category::Email);
             }
         }
-        for (repo, owner) in git_host_parts(&self.bytes) {
+        for (owner, repo) in git_host_parts(&self.bytes) {
             for (s, e) in [owner, repo].into_iter().flatten() {
                 self.replace(s, e, Category::Account);
             }
@@ -845,22 +1134,21 @@ impl Pass<'_> {
                 self.replace(m.0, m.1, Category::Address);
             }
         }
-        for m in captures(&p.long_run, &self.bytes, 0) {
-            // A run that overlaps a replacement already made (the prefix of
-            // a prefixed token, say) is left to that replacement.
-            let touched = self.positions[m.0..m.1].iter().any(|&p| self.done[p]);
-            if !touched && looks_like_token(&self.bytes[m.0..m.1]) {
-                self.replace(m.0, m.1, Category::Token);
-            }
-        }
     }
 }
 
 /// A dotted quad with octets up to 255, not part of a longer dotted or
 /// numbered run, and not 127.0.0.1 or 0.0.0.0.
 fn is_ipv4(bytes: &[u8], (s, e): Range) -> bool {
-    let joined = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_digit() || *b == b'.');
-    if joined(s.checked_sub(1).map(|i| &bytes[i])) || joined(bytes.get(e)) {
+    // A neighbouring digit, or a `.` that continues with a digit (a longer
+    // dotted run such as a version), joins it to more; a full stop does not.
+    let digit = |i: Option<usize>| i.and_then(|i| bytes.get(i)).is_some_and(u8::is_ascii_digit);
+    let dot = |i: Option<usize>| i.and_then(|i| bytes.get(i)) == Some(&b'.');
+    let before = s.checked_sub(1);
+    if digit(before) || (dot(before) && digit(s.checked_sub(2))) {
+        return false;
+    }
+    if digit(Some(e)) || (dot(Some(e)) && digit(Some(e + 1))) {
         return false;
     }
     let text = &bytes[s..e];
@@ -902,6 +1190,7 @@ struct Patterns {
     email: Regex,
     project: Regex,
     git_host: Regex,
+    git_account: Regex,
     project_host: Regex,
     ipv4: Regex,
     ipv6: Regex,
@@ -927,6 +1216,10 @@ fn patterns() -> &'static Patterns {
             r"(?-u)(?:github\.com|gitlab\.com|bitbucket\.org)[:/]([A-Za-z0-9_.\-]+)(?:/([A-Za-z0-9_.\-]+))?",
         )
         .expect("git host pattern"),
+        git_account: Regex::new(
+            r"(?-u)(?:github\.com|gitlab\.com|bitbucket\.org) +(?:account|as) +([A-Za-z0-9][A-Za-z0-9_\-]*)",
+        )
+        .expect("git account pattern"),
         project_host: Regex::new(
             r"(?-u)(?:^|[^A-Za-z0-9\-.])([a-z][a-z0-9\-]{4,28}[a-z0-9])\.(?:web\.app|firebaseapp\.com|firebaseio\.com|appspot\.com|cloudfunctions\.net)",
         )

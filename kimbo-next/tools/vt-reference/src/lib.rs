@@ -322,6 +322,14 @@ fn judge_recording_with(
         .filter(|e| e.kind == Kind::Recording && e.input == file)
         .collect();
     let mut problems = Vec::new();
+    for (i, e) in mine.iter().enumerate() {
+        if mine[..i].iter().any(|o| o.step == e.step) {
+            problems.push(format!(
+                "differences.toml has more than one entry for {file} step {:?} ({:?})",
+                e.step, e.name
+            ));
+        }
+    }
     let mut compared = Vec::new();
     for (i, result) in compare_each_step(
         rec.cols,
@@ -854,6 +862,16 @@ mod tests {
         // And the whole-file check finds an entry whose recording is gone.
         let missing = rec_entry("no-such-recording.kvtrec", 1, Status::Approved, &[FOUND]);
         assert!(check_entries(&[missing]).is_err());
+    }
+
+    #[test]
+    fn two_entries_for_one_step_are_an_error() {
+        let rec = differing_recording();
+        let mut second = rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND]);
+        second.name.push_str(" again");
+        let entries = [rec_entry("r.kvtrec", 1, Status::Approved, &[FOUND]), second];
+        let err = judge_recording_with(&entries, "r.kvtrec", &rec).unwrap_err();
+        assert!(err.iter().any(|l| l.contains("more than one")), "{err:?}");
     }
 
     #[test]

@@ -151,7 +151,13 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
         .flatten()
         .copied()
         .collect();
-    let left = scrub::remaining(&all, &secrets);
+    // The accounts the scrub found in the stream are checked as well.
+    let mut checked = secrets.clone();
+    for (c, l) in report.found_literals() {
+        checked.add(*c, l);
+    }
+    let left = scrub::remaining(&all, &checked);
+    let on_screen = scrub::screen_check(&scrubbed, &checked);
 
     println!("vt-record scrub: {} -> {}", input.display(), out.display());
     println!("searched for {} literals:", secrets.literals().len());
@@ -159,10 +165,18 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
         println!("  {:<9} {}", c.to_string(), mask(l));
     }
     print!("{}", report.summary());
-    if !left.is_empty() {
-        println!("self-check FAILED: these literals are still in the output:");
+    if !left.is_empty() || !on_screen.is_empty() {
+        println!("self-check FAILED:");
         for (c, l) in &left {
-            println!("  {:<9} {}", c.to_string(), mask(l));
+            println!("  still in the output: {:<9} {}", c.to_string(), mask(l));
+        }
+        for h in on_screen.iter().take(20) {
+            println!(
+                "  on screen after frame {}: {:<9} {}",
+                h.frame,
+                h.category.to_string(),
+                mask(&h.piece)
+            );
         }
         println!("nothing was written.");
         return Ok(ExitCode::from(1));
@@ -181,7 +195,7 @@ fn scrub_cmd(args: &[String]) -> Result<ExitCode, String> {
     std::io::Write::write_all(&mut file, &format::encode(&scrubbed))
         .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     println!(
-        "self-check passed: none of the {} literals remain",
+        "self-check passed: none of the {} literals remain in the bytes, and no piece of four characters of one shows on screen",
         secrets.literals().len()
     );
     println!("wrote {}", out.display());

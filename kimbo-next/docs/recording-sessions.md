@@ -106,7 +106,9 @@ to the scrubber with `--extra` in the next step.
   screen, project and file names.
 - git: other authors' names and emails in `git log`, private repository
   and branch names, file names. The account and repository in github.com,
-  gitlab.com and bitbucket.org remote URLs are replaced on their own.
+  gitlab.com and bitbucket.org remote URLs, and the account `gh auth
+  status` prints ("Logged in to github.com account ..."), are replaced on
+  their own, and so is that account name anywhere else in the session.
 - gcloud: in `gcloud projects list` and `gcloud config list`, every project
   id and project number, configuration names, service account names, and
   the region names of private resources. Only the active project is found
@@ -144,15 +146,39 @@ The scrubber finds on its own, from your environment at scrub time:
 - window titles, link addresses and clipboard contents that a program sends
   to the terminal. A clipboard payload is always replaced in full.
 
-The literals it detects (and your `--extra` values) are also found when
-they are not whole on screen:
+### What is guaranteed
 
-- cut off, for example a long user name shortened to fit htop's USER
-  column, as long as at least four characters show;
-- partly typed, while the shell redraws what you are typing;
-- wrapped onto the next row, also inside a box drawn by Claude Code or
-  Codex, with or without a border or gutter;
-- percent-encoded in a link or working directory address (`Jane%20Doe`).
+The literals that name you, your machine or an account (your user name,
+home folder, full name, host names, git name and email, accounts found in
+git URLs, and every `--extra` value) are split into words of letters and
+digits. Every piece of four or more characters of such a word is replaced
+wherever it appears, also when it is cut off by a column, partly typed,
+redrawn key by key, wrapped onto the next row or split by escape
+sequences.
+
+Then the scrubber plays the scrubbed recording on kimbo-vt and looks at the
+screen after every frame: the visible rows, the rows that scrolled into
+history, wrapped rows joined, the window title and the working directory.
+If any piece of four characters of such a word is visible at any point,
+the scrub fails and writes nothing.
+
+So the guarantee is: no piece of four or more letters or digits of a word
+of a detected or `--extra` literal is visible on screen at any point of the
+recording.
+
+What is not guaranteed:
+
+- pieces of three characters or fewer (a name of three letters is only
+  replaced where it appears whole);
+- the words `Users`, `home` and similar folder names, generic host name
+  words (`MacBook`, `local`) and mail providers (`gmail`), which are not
+  personal and stay;
+- anything the tool cannot know: names you did not pass with `--extra`,
+  other people's names, file contents.
+
+Replacement errs on the side of replacing too much: an ordinary word that
+shares four letters with your name (for example `does` for a host named
+`Jdoes-MacBook`) is replaced too. Replaced letters and digits become `x`.
 
 Matching ignores upper and lower case for the letters A to Z only. For
 other letters (`ö`, `É`), name every spelling you use with `--extra`.
@@ -161,10 +187,12 @@ Every replacement has the same length and width as the original, so the
 recording still lines up column for column. Long hashes (git commit ids,
 for example) are replaced too; that is expected.
 
-At the end the scrubber checks its own output for every literal it looked
-for, whole, cut off, wrapped and encoded. If one is still there, it prints
-`self-check FAILED`, writes nothing and exits with an error. Send that
-output as it is; do not try to work around it.
+At the end the scrubber checks its own output twice: the bytes for every
+literal it looked for (whole, wrapped, encoded, and in pieces), and the
+screen as described above. If either finds something, it prints
+`self-check FAILED` with the frame and the masked piece, writes nothing and
+exits with an error. Send that output as it is; do not try to work around
+it.
 
 The scrubber never overwrites a file. To scrub again (with more
 `--extra` values), delete the old `.scrubbed.kvtrec` first.
