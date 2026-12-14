@@ -127,3 +127,13 @@ harness = false
 name = "lifecycle"
 path = "tests/lifecycle.rs"
 harness = false
+
+# The engines run optimized in debug and test builds. The pane tests time
+# how long the UI waits for the engine during a flood; an unoptimized
+# engine is about ten times slower and makes those bounds measure the build
+# mode instead of the pane (CI's runners are slower still).
+[profile.dev.package.kimbo-vt]
+opt-level = 3
+
+[profile.dev.package.alacritty_terminal]
+opt-level = 3
