@@ -2228,10 +2228,12 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The mascot menu would paint over the dialog's scrim.
+        // The mascot menu and the tab menu would paint over the dialog's
+        // scrim.
         self.mascot.update(cx, |m, cx| {
             m.close_menu(cx);
         });
+        self.close_tab_menu(cx);
         let view = cx.new(|cx| ConfirmDialog::new(spec, window, cx));
         let mut answer = Some(answer);
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
@@ -2504,6 +2506,51 @@ impl Render for KimboWindow {
                     cx.notify();
                 }
             }))
+            // While a close or quit question shows, the window's own
+            // shortcuts wait: nothing changes behind the dialog. Its own
+            // keys (Tab, Enter, Space, Escape) are its actions, not these.
+            .when(self.confirm.is_some(), |root| {
+                macro_rules! hold {
+                    ($root:expr, $($action:ty),* $(,)?) => {{
+                        let root = $root;
+                        $(let root = root.capture_action(
+                            cx.listener(|_, _: &$action, _, cx| cx.stop_propagation()),
+                        );)*
+                        root
+                    }};
+                }
+                hold!(
+                    root,
+                    NewTab,
+                    ReopenClosedTab,
+                    ClearBuffer,
+                    Find,
+                    CloseFind,
+                    ToggleCommandPalette,
+                    ToggleProjects,
+                    OpenSettings,
+                    OpenSettingsAppearance,
+                    OpenSettingsFont,
+                    OpenSettingsKeybinds,
+                    SplitRight,
+                    SplitDown,
+                    FocusPaneUp,
+                    FocusPaneLeft,
+                    FocusPaneDown,
+                    FocusPaneRight,
+                    NextTab,
+                    PrevTab,
+                    SelectTab1,
+                    SelectTab2,
+                    SelectTab3,
+                    SelectTab4,
+                    SelectTab5,
+                    SelectTab6,
+                    SelectTab7,
+                    SelectTab8,
+                    SelectTab9,
+                )
+            })
             .on_file_drop_exit(cx.listener(|this, _, _, cx| {
                 this.drop_paths = None;
                 if this.drop_target.take().is_some() {

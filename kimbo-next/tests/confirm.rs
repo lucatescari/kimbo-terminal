@@ -976,3 +976,69 @@ async fn quit_pending_ends_with_its_window(cx: &mut TestAppContext) {
         quits(cx)
     );
 }
+
+/// While a close question shows, the window's own shortcuts behind it do
+/// nothing: ⌘D adds no split, ⌘T no tab, ⌘K opens no palette, and the
+/// question stays. A tab menu that was open closes under it. The
+/// dialog's own keys still work (Escape cancels).
+#[gpui::test]
+async fn window_shortcuts_wait_behind_the_question(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    split(cx, b);
+    start_sleep(cx, b, &home, "b");
+    let mut vcx = visual(cx, b);
+    draw(&mut vcx);
+    let tab = vcx
+        .debug_bounds("tab-0")
+        .expect("the tab is drawn")
+        .center();
+    vcx.simulate_event(gpui::MouseDownEvent {
+        position: tab,
+        modifiers: Modifiers::none(),
+        button: gpui::MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_mouse_up(tab, gpui::MouseButton::Right, Modifiers::none());
+    vcx.run_until_parked();
+    let menu = b
+        .update(cx, |root, _, _| root.tab_menu().is_some())
+        .expect("window open");
+    assert!(menu, "the tab menu did not open");
+
+    dispatch(cx, b, ClosePane);
+    let first = dialog_id(cx, b).expect("the close asked");
+    let menu = b
+        .update(cx, |root, _, _| root.tab_menu().is_some())
+        .expect("window open");
+    assert!(!menu, "the tab menu stayed open over the question");
+    let mut vcx = visual(cx, b);
+    assert!(
+        vcx.debug_bounds("tab-menu").is_none(),
+        "the tab menu is drawn over the question"
+    );
+
+    keys(cx, b, "cmd-d");
+    keys(cx, b, "cmd-t");
+    keys(cx, b, "cmd-k");
+    assert_eq!(pane_count(cx, b), 2, "a split opened behind the question");
+    assert_eq!(tab_count(cx, b), 1, "a tab opened behind the question");
+    let palette = b
+        .update(cx, |root, _, _| root.palette().is_some())
+        .expect("window open");
+    assert!(!palette, "the palette opened behind the question");
+    assert_eq!(
+        dialog_id(cx, b),
+        Some(first),
+        "the question changed or went"
+    );
+    assert!(!dialog_up(cx, a));
+    assert_eq!(pane_count(cx, a), 1);
+
+    keys(cx, b, "escape");
+    assert!(!dialog_up(cx, b), "Escape no longer cancels");
+    assert_eq!(pane_count(cx, b), 2);
+    // The control: with the question gone, ⌘D splits.
+    keys(cx, b, "cmd-d");
+    assert_eq!(pane_count(cx, b), 3, "the harness never sends ⌘D");
+}
