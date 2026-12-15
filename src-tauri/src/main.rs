@@ -104,6 +104,7 @@ fn main() {
         .manage(commands::claude::ClaudeAccountCache::default())
         .manage(ThemeState::default())
         .manage(UpdateCache::default())
+        .manage(commands::next_preview::NextPreviewState::default())
         .setup(|app| {
             // Stage Manager / Sonoma (tauri#8255): optional dock-less activation policy.
             // Launch with `KIMBO_MACOS_ACCESSORY_ACTIVATION=1` if translucency still breaks on refocus.
@@ -380,6 +381,11 @@ fn main() {
             commands::update::check_update,
             commands::update::install_update,
             commands::update::reinstall_stable,
+            commands::next_preview::next_preview_check,
+            commands::next_preview::next_preview_download,
+            commands::next_preview::next_preview_cancel,
+            commands::next_preview::next_preview_open_installed,
+            commands::next_preview::next_preview_reveal,
             commands::window::refresh_window_translucency,
             commands::window::new_window,
             commands::claude_rate_limits::claude_rate_limits,
