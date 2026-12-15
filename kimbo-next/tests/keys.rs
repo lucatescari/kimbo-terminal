@@ -819,12 +819,14 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     for (name, action) in [
         ("Settings…", &kimbo_next::OpenSettings as &dyn gpui::Action),
         ("Reopen Closed Tab", &kimbo_next::ReopenClosedTab),
-        ("Copy", &kimbo_next::Copy),
-        ("Select All", &kimbo_next::SelectAll),
-        ("Find", &kimbo_next::Find),
     ] {
         assert!(!available(cx, action), "{name} has no handler yet");
     }
+    // Copy has a handler (plan 4), but only while text is selected.
+    assert!(
+        !available(cx, &kimbo_next::Copy),
+        "Copy without a selection"
+    );
     for (name, action) in [
         ("About", &kimbo_next::About as &dyn gpui::Action),
         ("New Window", &kimbo_next::NewWindow),
@@ -837,9 +839,15 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         ("Quit", &kimbo_next::Quit),
         ("Minimize", &kimbo_next::MinimizeWindow),
         ("Show Next Tab", &kimbo_next::NextTab),
+        ("Select All", &kimbo_next::SelectAll),
+        // The find bar (plan 4, Task 8).
+        ("Find", &kimbo_next::Find),
     ] {
         assert!(available(cx, action), "{name} is enabled");
     }
+    vcx.simulate_keystrokes("cmd-a");
+    draw(&mut vcx);
+    assert!(available(cx, &kimbo_next::Copy), "Copy with a selection");
 }
 
 /// Every Kimbo window open, newest last.

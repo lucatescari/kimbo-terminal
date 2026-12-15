@@ -60,7 +60,6 @@ const KEY_O: u16 = 31;
 const KEY_L: u16 = 37;
 const KEY_N: u16 = 45;
 const KEY_T: u16 = 17;
-const KEY_F: u16 = 3;
 const KEY_A: u16 = 0;
 const KEY_C: u16 = 8;
 const KEY_V: u16 = 9;
@@ -574,18 +573,21 @@ async fn cmd_n_opens_one_fresh_window(cx: &mut AsyncApp) -> TestResult {
     win.probe.expect_all_empty(cx, "⌘N").await
 }
 
-/// Keys whose handler a later block adds (⌘⇧T, ⌘, ⌘F, ⌘⇧↑, ⌘⇧↓) and the
-/// selection keys (⌘A, ⌘C) do nothing and send nothing to the program.
+/// Keys whose handler a later block adds (⌘⇧T, ⌘,), the prompt jumps in a
+/// pane with no prompts (⌘⇧↑, ⌘⇧↓) and the selection keys (⌘C with nothing
+/// selected, then ⌘A) open nothing, keep the keys in the pane and send
+/// nothing to the program. ⌘F opens the find bar since plan 4 (its route is
+/// `text_appkit`'s `cmd_f_and_escape_through_appkit`). ⌘C comes before ⌘A
+/// so it never runs with a selection: no test writes the real pasteboard.
 async fn hook_keys_reach_nothing_through_appkit(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "hook_keys_reach_nothing_through_appkit").await?;
     for (code, chars, modifiers, name) in [
         (KEY_T, "T", CMD | SHIFT, "⌘⇧T"),
         (KEY_COMMA, ",", CMD, "⌘,"),
-        (KEY_F, "f", CMD, "⌘F"),
         (KEY_UP, "\u{F700}", CMD | SHIFT | ARROW, "⌘⇧↑"),
         (KEY_DOWN, "\u{F701}", CMD | SHIFT | ARROW, "⌘⇧↓"),
-        (KEY_A, "a", CMD, "⌘A"),
         (KEY_C, "c", CMD, "⌘C"),
+        (KEY_A, "a", CMD, "⌘A"),
     ] {
         win.press(code, chars, modifiers);
         win.probe.expect_all_empty(cx, name).await?;

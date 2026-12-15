@@ -6,7 +6,10 @@ pub mod chrome;
 mod controls;
 pub mod data;
 pub mod engine;
+pub mod file_drop;
+pub mod find_bar;
 pub mod keys;
+pub mod links;
 pub mod look;
 mod menus;
 pub mod palette;
@@ -17,6 +20,7 @@ pub mod self_test;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod text;
 pub mod version;
 mod window;
 
@@ -101,7 +105,7 @@ actions!(
         OpenSettingsFont,
         /// Open settings on Keybinds (palette entry). No handler yet: block 3.
         OpenSettingsKeybinds,
-        /// Find in the terminal (⌘F). No handler yet: block 4.
+        /// Show or hide the find bar of the focused pane (⌘F).
         Find,
         /// Clear the terminal buffer (⌘L).
         ClearBuffer,
@@ -111,11 +115,9 @@ actions!(
         /// Scroll to the next shell prompt (⌘⇧↓). No handler yet: the shell
         /// integration block adds it.
         JumpToNextPrompt,
-        /// Copy the selection (Edit > Copy, ⌘C). No handler yet: the
-        /// selection block adds it.
+        /// Copy the focused terminal's selection (Edit > Copy, ⌘C).
         Copy,
-        /// Select all text (Edit > Select All, ⌘A). No handler yet: the
-        /// selection block adds it.
+        /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
         SelectAll,
         /// Show the About panel (Kimbo > About).
         About
@@ -215,6 +217,7 @@ pub fn run() {
             keys::keymap::install(cx, &keys::keymap::load_overrides(&paths));
         }
         init(cx);
+        cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);

@@ -21,8 +21,8 @@ pub const APP_NAME: &str = "Kimbo Next";
 /// Shortcuts come from the live keymap ([`crate::keys::keymap`]), so each
 /// key sits on its menu item and never falls through to a macOS default.
 /// gpui validates every item with `is_action_available`: an item whose
-/// action has no handler yet (Settings…, Reopen Closed Tab, Copy, Select
-/// All) shows disabled but keeps its key.
+/// action has no handler yet (Settings…, Reopen Closed Tab), or Copy
+/// without a selection, shows disabled but keeps its key.
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([

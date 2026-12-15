@@ -508,8 +508,6 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         "Change theme…",
         "Change font…",
         "Edit keybinds…",
-        "Find in terminal",
-        "Copy selection",
     ] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
@@ -520,6 +518,8 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         "Close pane",
         "Open project…",
         "Clear terminal buffer",
+        // The find bar (plan 4, Task 8).
+        "Find in terminal",
     ] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
@@ -547,6 +547,32 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     settle(&mut vcx);
     assert_eq!(count.get(), 1, "one OpenSettings");
     assert!(palette(&mut vcx, handle).is_none());
+}
+
+/// "Copy selection" follows the selection of the pane the palette was
+/// opened from: dimmed without one, available with one (plan 4's Copy).
+#[gpui::test]
+async fn copy_selection_follows_the_selection(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-k");
+    draw(&mut vcx);
+    let p = open_palette(&mut vcx, handle);
+    let row = row_of(&mut vcx, &p, "Copy selection");
+    let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
+    assert!(!available, "Copy selection without a selection");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none());
+
+    vcx.simulate_keystrokes("cmd-a");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("cmd-k");
+    draw(&mut vcx);
+    let p = open_palette(&mut vcx, handle);
+    let row = row_of(&mut vcx, &p, "Copy selection");
+    let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
+    assert!(available, "Copy selection with a selection");
 }
 
 #[gpui::test]

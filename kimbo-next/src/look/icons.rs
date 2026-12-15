@@ -24,10 +24,12 @@ pub enum Icon {
     Folder,
     Terminal,
     Copy,
+    ArrowUp,
+    ArrowDown,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 15] = [
+    pub const ALL: [Icon; 17] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
@@ -43,6 +45,8 @@ impl Icon {
         Icon::Folder,
         Icon::Terminal,
         Icon::Copy,
+        Icon::ArrowUp,
+        Icon::ArrowDown,
     ];
 
     /// The asset path [`KimboAssets`] serves it at.
@@ -63,6 +67,8 @@ impl Icon {
             Icon::Folder => "icons/folder.svg",
             Icon::Terminal => "icons/terminal.svg",
             Icon::Copy => "icons/copy.svg",
+            Icon::ArrowUp => "icons/arrow-up.svg",
+            Icon::ArrowDown => "icons/arrow-down.svg",
         }
     }
 }
@@ -77,7 +83,7 @@ macro_rules! asset {
 }
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 16] = [
+const ASSETS: [(&str, &[u8]); 18] = [
     asset!("split.svg"),
     asset!("settings.svg"),
     asset!("close.svg"),
@@ -93,6 +99,8 @@ const ASSETS: [(&str, &[u8]); 16] = [
     asset!("folder.svg"),
     asset!("terminal.svg"),
     asset!("copy.svg"),
+    asset!("arrow-up.svg"),
+    asset!("arrow-down.svg"),
     asset!("dot.svg"),
 ];
 
@@ -122,7 +130,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
-        assert_eq!(Icon::ALL.len(), 15);
+        assert_eq!(Icon::ALL.len(), 17);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -135,7 +143,7 @@ mod tests {
             assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 16);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 18);
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

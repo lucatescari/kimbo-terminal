@@ -9,7 +9,7 @@ use super::keys::{encode_key_with, encode_paste_with};
 use super::mouse::encode_mouse_with;
 use super::{
     ClipboardKind, CursorShape, EngineCaps, EngineColors, EngineCursor, EngineDamage, EngineEvent,
-    EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow, Rgb,
+    EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow, Rgb, RowId,
     TerminalEngine,
 };
 
@@ -141,6 +141,34 @@ impl TerminalEngine for KimboVtEngine {
         self.term.history_len()
     }
 
+    fn row_id_at(&self, y: isize) -> Option<RowId> {
+        let at = usize::try_from(self.term.history_len() as isize + y).ok()?;
+        // kimbo-vt counts scrollback and active area together; past the
+        // screen's last row it has no row.
+        self.term.row_id_at(at)
+    }
+
+    fn row_y(&self, id: RowId) -> Option<isize> {
+        let at = self.term.row_y(id)?;
+        Some(at as isize - self.term.history_len() as isize)
+    }
+
+    fn hyperlink_uri(&self, id: u32) -> Option<String> {
+        self.term.hyperlink_by_id(id).map(|link| link.uri)
+    }
+
+    fn prompt_starts(&self) -> Vec<isize> {
+        let history = self.term.history_len() as isize;
+        self.term
+            .prompt_starts()
+            .filter_map(|id| Some(self.term.row_y(id)? as isize - history))
+            .collect()
+    }
+
+    fn alt_screen(&self) -> bool {
+        self.term.alt_screen_active()
+    }
+
     fn cursor(&self) -> EngineCursor {
         let c = self.term.cursor();
         EngineCursor {
@@ -254,5 +282,23 @@ impl TerminalEngine for KimboVtEngine {
     fn clear_buffer(&mut self) {
         self.term.clear_buffer();
         self.drain_terminal();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row pushed out of a small scrollback stops resolving.
+    #[test]
+    fn evicted_rows_stop_resolving() {
+        let mut e = KimboVtEngine::new(80, 5, 20);
+        e.feed(b"first\r\n");
+        let id = e.row_id_at(0).expect("row 0 has an id");
+        assert_eq!(e.row_y(id), Some(0));
+        for i in 0..100 {
+            e.feed(format!("line {i}\r\n").as_bytes());
+        }
+        assert_eq!(e.row_y(id), None, "the row was evicted");
     }
 }

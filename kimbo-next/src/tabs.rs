@@ -237,21 +237,24 @@ impl Tabs {
     /// Reads the working folder of every pane of the tab in front from its
     /// shell and stores it. Hidden tabs are not read. Returns whether any
     /// changed.
-    pub(crate) fn poll_cwd(&mut self, cx: &App) -> bool {
+    pub(crate) fn poll_cwd(&mut self, cx: &mut App) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let mut changed = false;
-        for (_, slot) in tab.panes.slots_mut() {
+        let mut changed = Vec::new();
+        for (id, slot) in tab.panes.slots_mut() {
             let Some(cwd) = slot.view.read(cx).pane().cwd() else {
                 continue;
             };
             if slot.polled.as_ref() != Some(&cwd) {
                 slot.polled = Some(cwd);
-                changed = true;
+                changed.push(id);
             }
         }
-        changed
+        for id in &changed {
+            push_link_cwd(&tab.panes, *id, cx);
+        }
+        !changed.is_empty()
     }
 
     /// The window's cwd poll: every [`CWD_POLL`] on the executor's clock,
@@ -391,9 +394,17 @@ impl Tabs {
         // The launch folder at once, as today's app shows it; the poll
         // follows later changes.
         let start_cwd = pane.start_cwd();
-        let view = cx.new(|cx| TerminalView::new(pane, look, font, window, cx));
-        let events = cx.subscribe(&view, move |this, _, event, cx| {
+        let link_cwd = start_cwd.clone();
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(pane, look, font, window, cx);
+            view.set_link_cwd(link_cwd);
+            view
+        });
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+            if *event == TerminalEvent::PromptJumpUnavailable {
+                this.on_prompt_jump_unavailable(window, cx);
+            }
         });
         PaneSlot {
             view,
@@ -458,6 +469,32 @@ impl Tabs {
         self.dim_unfocused(self.active, cx);
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// Files dropped on pane `pane` of the tab in front: their quoted
+    /// paths ([`crate::file_drop::join_paths_for_paste`]) are pasted into
+    /// it (bracketed when its program asked; a refused paste rings the
+    /// bell), and it takes focus. An unknown pane does nothing.
+    pub fn drop_paths(
+        &mut self,
+        pane: PaneId,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let Some(view) = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.view(pane))
+            .cloned()
+        else {
+            return;
+        };
+        let text = crate::file_drop::join_paths_for_paste(paths);
+        if !view.update(cx, |view, cx| view.paste(&text, cx)) {
+            window.play_system_bell();
+        }
+        self.focus_pane(pane, window, cx);
     }
 
     /// Sets the ratio of split `split` of the tab in front (a divider
@@ -637,6 +674,11 @@ impl Tabs {
                 }
             }
         }
+        if was_hidden {
+            for id in tab.panes.ids() {
+                push_link_cwd(&tab.panes, id, cx);
+            }
+        }
     }
 
     fn hide(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
@@ -764,6 +806,10 @@ impl Tabs {
                 log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
             }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
+            // For the find bar (Task 8); the tab has nothing to do.
+            TerminalEvent::FindUpdated => {}
+            // The window shows the hint (`KimboWindow::prompt_hint`).
+            TerminalEvent::PromptJumpUnavailable => {}
         }
     }
 
@@ -809,12 +855,22 @@ impl Tabs {
             EngineEvent::Cwd(value) => {
                 if let Some(path) = osc7_path(value) {
                     tab.panes.set_osc7_cwd(pane, path);
+                    push_link_cwd(&tab.panes, pane, cx);
                     cx.notify();
                 }
             }
             // The view keeps these.
             EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => {}
         }
+    }
+}
+
+/// Tells pane `id`'s view the folder its relative link paths resolve
+/// against: the OSC 7 value, else the polled cwd.
+fn push_link_cwd(panes: &PaneGroup, id: PaneId, cx: &mut App) {
+    let cwd = panes.known_cwd(id).cloned();
+    if let Some(view) = panes.view(id) {
+        view.update(cx, |view, _| view.set_link_cwd(cwd));
     }
 }
 

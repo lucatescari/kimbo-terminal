@@ -36,10 +36,11 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 3] = [
+const TESTS: [&str; 4] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
+    "find_bar_is_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -367,6 +368,58 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     }
 }
 
+/// After ⌘F the tree holds the find bar: a search group "Find in pane"
+/// with the text field "Find in pane", the toggles "Match case" (off) and
+/// "Regular expression", and the buttons "Previous match", "Next match"
+/// and "Close find".
+async fn find_bar_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::Find), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let dump = |tree: &[(Node, Retained<AnyObject>)]| -> String {
+        tree.iter()
+            .map(|(n, e)| format!("{}:{:?}={:?}", n.role, n.label, value(e)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let opened = |tree: &[(Node, Retained<AnyObject>)]| {
+        find(tree, SEARCH_ROLE, "Find in pane").is_some_and(|bar| {
+            walk(bar)
+                .iter()
+                .any(|(n, _)| n.role == "AXButton" && n.label == "Close find")
+        })
+    };
+    let tree = tree_when(cx, window, &view, opened).await;
+    let bar = find(&tree, SEARCH_ROLE, "Find in pane")
+        .ok_or_else(|| format!("no Find in pane search group: {}", dump(&tree)))?;
+    let inside = walk(bar);
+    find(&inside, "AXTextField", "Find in pane")
+        .ok_or_else(|| format!("no Find in pane field in the bar: {}", dump(&inside)))?;
+    let case = find(&inside, TOGGLE_ROLE, "Match case")
+        .ok_or_else(|| format!("no Match case toggle: {}", dump(&inside)))?;
+    if value(case) != "0" {
+        return Err(format!("Match case is not off: {:?}", value(case)));
+    }
+    find(&inside, TOGGLE_ROLE, "Regular expression")
+        .ok_or_else(|| format!("no Regular expression toggle: {}", dump(&inside)))?;
+    for label in ["Previous match", "Next match", "Close find"] {
+        find(&inside, "AXButton", label)
+            .ok_or_else(|| format!("no {label} button: {}", dump(&inside)))?;
+    }
+    Ok(())
+}
+
+/// How AccessKit's macOS adapter maps the find bar's roles.
+const SEARCH_ROLE: &str = "AXGroup";
+const TOGGLE_ROLE: &str = "AXCheckBox";
+
 /// How AccessKit's macOS adapter maps the palette's roles.
 const DIALOG_ROLE: &str = "AXWindow";
 const LIST_ROLE: &str = "AXList";
@@ -379,6 +432,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             window_controls_and_terminal_are_labelled(cx).await
         }
         "split_button_press_adds_a_divider" => split_button_press_adds_a_divider(cx).await,
+        "find_bar_is_exposed_to_voiceover" => find_bar_is_exposed_to_voiceover(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }
