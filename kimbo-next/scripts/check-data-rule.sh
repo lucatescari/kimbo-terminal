@@ -8,9 +8,9 @@
 # - writing, deleting, renaming, copying or creating files and folders
 #   (`fs::write`, `fs::remove_file`, `fs::remove_dir(_all)`, `fs::rename`,
 #   `fs::copy`, `fs::create_dir(_all)`, `fs::hard_link`,
-#   `fs::set_permissions`, `File::create`, and an `OpenOptions::new()` chain
-#   with `.write(true`, `.create(true` or `.append(true`, across lines) only
-#   in src/data.rs (`DataPaths::write` and `DataPaths::remove_own`).
+#   `fs::set_permissions`, `File::create`, and an `OpenOptions::new()` or
+#   `File::options()` chain with `.write(true`, `.create(true` or
+#   `.append(true`, across lines) only in src/data.rs (`DataPaths::write` and `DataPaths::remove_own`).
 #   Exempt: src/updater/ (its own download cache,
 #   ~/Library/Caches/com.kimbo.terminal.next), src/bench.rs (the `--bench`
 #   result file the caller names) and the single lines in EXEMPT_LINES below.
@@ -32,7 +32,7 @@ fi
 FS_PATTERN='(^|[^A-Za-z0-9_])fs::(write|remove_file|remove_dir(_all)?|rename|copy|create_dir(_all)?|hard_link|set_permissions)([^A-Za-z0-9_]|$)|File::create'
 # An OpenOptions chain that can write, matched over the lines up to the
 # end of the statement.
-OO_START='OpenOptions::new[(][)]'
+OO_START='(OpenOptions::new|File::options)[(][)]'
 OO_WRITE='[.](write|create|append)[(]true'
 NET_PATTERN='ureq::'
 

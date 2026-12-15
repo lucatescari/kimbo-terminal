@@ -51,6 +51,11 @@ expect_caught a.rs 'fn f() {
         .create(true)
         .open(p);
 }'
+expect_caught a.rs 'fn f() {
+    let f = std::fs::File::options()
+        .write(true)
+        .open(p);
+}'
 # Only the report write is exempt in self_test.rs, not the whole file.
 expect_caught self_test.rs 'fn f() { std::fs::remove_file(p).ok(); }'
 
