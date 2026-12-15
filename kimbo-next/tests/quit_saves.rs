@@ -16,7 +16,7 @@ use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
 use kimbo_next::startup::Startup;
 use kimbo_next::{
-    open_main_window, CloseTab, CloseWindow, KimboWindow, NewTab, Quit, QuitRequests,
+    open_main_window, CloseTab, CloseWindow, KimboWindow, NewTab, NewWindow, Quit, QuitRequests,
     WindowControl, WindowControls,
 };
 
@@ -253,5 +253,42 @@ async fn failed_autosave_is_retried_on_the_next_tick(cx: &mut TestAppContext) {
     assert!(
         own.join("session.json").exists(),
         "the failed snapshot was written on the next tick"
+    );
+}
+
+/// A fresh window (⌘N) in front, a change in the main window whose
+/// background write has not run, then Quit within the autosave interval:
+/// the main window's change is on disk when Quit returns, though Quit went
+/// to the fresh window. Quit is dispatched directly: simulated keys run
+/// the executor until parked, which would run the queued write too.
+#[gpui::test]
+async fn quit_saves_the_main_window_with_a_fresh_window_in_front(cx: &mut TestAppContext) {
+    let root = root("quit-fresh-front");
+    let own = root.join("own");
+    install(cx, &root, &own);
+    let (main, mut vcx) = open(cx).await;
+    cx.update(|cx| cx.dispatch_action(&NewWindow));
+    vcx.run_until_parked();
+    let fresh = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter_map(|w| w.downcast::<KimboWindow>())
+        .find(|w| *w != main)
+        .expect("⌘N opened a window");
+    let mut fresh_vcx = VisualTestContext::from_window(fresh.into(), cx);
+    fresh_vcx.update(|window, _| window.activate_window());
+    fresh_vcx.run_until_parked();
+    assert!(!own.exists(), "nothing saved yet");
+
+    main.update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    assert_eq!(writes(main, &mut vcx), (0, true), "write queued, not run");
+
+    fresh_vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    assert_eq!(quits(&vcx), 1, "the app asked to quit");
+    assert_eq!(
+        saved_tabs(&own),
+        2,
+        "the main window's new tab was saved before quitting"
     );
 }

@@ -288,9 +288,15 @@ impl TerminalView {
         self.send_input(&out, cx)
     }
 
+    /// How many Paste actions reached this view, for tests.
+    pub fn paste_dispatches(&self) -> usize {
+        self.paste_dispatches
+    }
+
     /// Pastes the clipboard's text (⌘V). A refused paste plays the system
     /// bell (the pane also logs it once).
     pub(crate) fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_dispatches += 1;
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             if !self.paste(&text, cx) {
                 window.play_system_bell();

@@ -328,3 +328,50 @@ fn size_follows_resize_and_deccolm() {
     t.feed(b"\x1b[?3h");
     assert_eq!(t.size(), (132, 30));
 }
+
+/// Clear buffer over styled, linked and wide cells spread across several
+/// pages of history keeps the reference counts right; the kept row keeps
+/// its style, and the erased rows are blank in the default style even with
+/// a background colour set.
+#[test]
+fn clear_buffer_keeps_refs_consistent() {
+    let mut t = Terminal::new(
+        20,
+        6,
+        Config {
+            scrollback_lines: 10_000,
+            ..Config::default()
+        },
+    );
+    for i in 0..3000 {
+        t.feed(
+            format!(
+                "\x1b]8;;https://x/{i}\x1b\\\x1b[1;3{}mrow {i} 中\x1b]8;;\x1b\\\x1b[0m\r\n",
+                i % 8
+            )
+            .as_bytes(),
+        );
+    }
+    t.feed(b"\x1b[1mkept\x1b[44m");
+    t.clear_buffer();
+    t.assert_consistent();
+    assert_eq!(t.history_len(), 0);
+    assert_eq!(t.cursor().y, 0);
+    let pages = &t.core.screen.pages;
+    let kept = pages.row(0);
+    assert_eq!(kept.cell(0).content(), CellContent::Char('k'));
+    assert!(kept
+        .style(kept.cell(0).style_id())
+        .flags
+        .contains(crate::storage::cell::StyleFlags::BOLD));
+    for y in 1..6 {
+        let row = pages.row(y);
+        for x in 0..20 {
+            assert_eq!(row.cell(x).content(), CellContent::Empty, "({x}, {y})");
+            assert_eq!(row.cell(x).style_id(), StyleId::DEFAULT, "({x}, {y})");
+        }
+    }
+    // Output after a clear still works and stays consistent.
+    t.feed(b"\r\nmore\r\n");
+    t.assert_consistent();
+}

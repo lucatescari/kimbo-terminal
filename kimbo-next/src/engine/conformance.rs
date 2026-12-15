@@ -42,6 +42,9 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     renderer_ends_a_synchronized_hold(make);
     alternate_screen_has_no_history(make);
     alternate_scroll_follows_screen_and_mode_1007(make);
+    clear_buffer_keeps_cursor_row_on_top(make);
+    clear_buffer_at_top_is_a_noop(make);
+    clear_buffer_on_alternate_screen(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -580,4 +583,70 @@ pub fn alternate_scroll_follows_screen_and_mode_1007(make: &MakeEngine) {
     assert!(!e.alternate_scroll(), "1007 off");
     e.feed(b"\x1b[?1007h\x1b[?1049l");
     assert!(!e.alternate_scroll(), "back on the primary screen");
+}
+
+/// Clear buffer (xterm.js `Terminal.clear()`): the cursor's row becomes
+/// the top row, the other rows and all history are erased, the cursor keeps
+/// its column, the whole screen is damaged and the program gets nothing.
+pub fn clear_buffer_keeps_cursor_row_on_top(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    for i in 1..=100 {
+        e.feed(format!("{i}\r\n").as_bytes());
+    }
+    e.feed(b"prompt> ");
+    assert!(e.history_len() > 0, "the output scrolled into history");
+    let _ = e.take_damage();
+    let _ = e.take_pty_output();
+    e.clear_buffer();
+    assert_eq!(e.history_len(), 0, "history is gone");
+    assert_eq!(row_text(&*e, -1), None, "no history row to read");
+    let screen = screen_text(&*e);
+    assert_eq!(screen[0], "prompt>", "the cursor's row is on top");
+    for (y, row) in screen.iter().enumerate().skip(1) {
+        assert_eq!(row, "", "row {y} is empty");
+    }
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (8, 0), "the cursor keeps its column");
+    assert_eq!(e.take_damage(), EngineDamage::Full, "everything redraws");
+    assert!(e.take_pty_output().is_empty(), "the program gets nothing");
+    // Output goes on after the prompt.
+    e.feed(b"next");
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("prompt> next"));
+}
+
+/// With the cursor on the top row and no history, clearing changes
+/// nothing (as in xterm.js).
+pub fn clear_buffer_at_top_is_a_noop(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    e.feed(b"abc");
+    e.clear_buffer();
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("abc"));
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (3, 0));
+    assert_eq!(e.history_len(), 0);
+}
+
+/// On the alternate screen the same rule holds, and leaving it brings the
+/// primary screen back as it was.
+pub fn clear_buffer_on_alternate_screen(make: &MakeEngine) {
+    let mut e = make(20, 8);
+    e.feed(b"primary");
+    e.feed(b"\x1b[?1049h\x1b[H");
+    for i in 0..5 {
+        e.feed(format!("alt {i}\r\n").as_bytes());
+    }
+    e.feed(b"r5");
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (2, 5), "setup: cursor on row 5, column 2");
+    e.clear_buffer();
+    let screen = screen_text(&*e);
+    assert_eq!(screen[0], "r5", "the cursor's row is on top");
+    for (y, row) in screen.iter().enumerate().skip(1) {
+        assert_eq!(row, "", "row {y} is empty");
+    }
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (2, 0));
+    assert_eq!(e.history_len(), 0);
+    e.feed(b"\x1b[?1049l");
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("primary"), "primary kept");
 }

@@ -417,7 +417,7 @@ async fn hidden_tab_keeps_receiving_output(cx: &mut TestAppContext) {
     );
     assert_eq!(cache_len(&mut vcx, &first), 0);
 
-    vcx.simulate_keystrokes("ctrl-shift-tab");
+    vcx.simulate_keystrokes("cmd-[");
     assert_eq!(active(&mut vcx, handle), 0);
     let rows = wait_shown(&mut vcx, &first, "later", |rows| rows[1] == "later");
     assert_eq!(rows[0], "ready");
@@ -466,7 +466,7 @@ async fn cmd_w_closes_tab_then_window(cx: &mut TestAppContext) {
     );
 }
 
-/// ⌃Tab and ⌃⇧Tab cycle through the tabs (wrapping), ⌘1 to ⌘9 pick one,
+/// ⌘] and ⌘[ cycle through the tabs (wrapping), as today, ⌘1 to ⌘9 pick one,
 /// and keys go to the tab in front.
 #[gpui::test]
 async fn tab_shortcuts_switch_tabs(cx: &mut TestAppContext) {
@@ -476,10 +476,10 @@ async fn tab_shortcuts_switch_tabs(cx: &mut TestAppContext) {
     new_tab(&mut vcx, PRINTF_SCRIPT, "t2\\n");
     assert_eq!(tab_count(&mut vcx, handle), 3);
     assert_eq!(active(&mut vcx, handle), 2);
-    vcx.simulate_keystrokes("ctrl-tab");
-    assert_eq!(active(&mut vcx, handle), 0, "⌃Tab wraps to the first");
-    vcx.simulate_keystrokes("ctrl-shift-tab");
-    assert_eq!(active(&mut vcx, handle), 2, "⌃⇧Tab wraps to the last");
+    vcx.simulate_keystrokes("cmd-]");
+    assert_eq!(active(&mut vcx, handle), 0, "⌘] wraps to the first");
+    vcx.simulate_keystrokes("cmd-[");
+    assert_eq!(active(&mut vcx, handle), 2, "⌘[ wraps to the last");
     vcx.simulate_keystrokes("cmd-2");
     assert_eq!(active(&mut vcx, handle), 1);
     vcx.simulate_keystrokes("cmd-9");

@@ -83,7 +83,7 @@ pub struct PaneInfo {
 /// A tab's identity for the life of its window (indices move when a tab
 /// before it closes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct TabId(u64);
+pub struct TabId(u64);
 
 /// The hibernation state of a hidden tab.
 struct Hidden {
@@ -611,7 +611,13 @@ impl Tabs {
         }
     }
 
-    fn index_of(&self, id: TabId) -> Option<usize> {
+    /// Tab `ix`'s identity. Panics when there is no such tab.
+    pub fn id(&self, ix: usize) -> TabId {
+        self.tabs[ix].id
+    }
+
+    /// Where tab `id` is now (`None` once it closed).
+    pub fn index_of(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 

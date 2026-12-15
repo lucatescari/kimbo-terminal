@@ -284,6 +284,10 @@ pub struct TerminalView {
     visible: bool,
     /// [`TerminalEvent::Exited`] was raised.
     exit_reported: bool,
+    /// Paste actions this view handled (⌘V, Edit > Paste), whatever the
+    /// clipboard held. Tests read it to check the key route without
+    /// writing the user's clipboard.
+    paste_dispatches: usize,
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
@@ -387,6 +391,7 @@ impl TerminalView {
             marked: None,
             visible: true,
             exit_reported: false,
+            paste_dispatches: 0,
             _redraw: redraw,
             _focus_out: focus_out,
         }
@@ -443,6 +448,18 @@ impl TerminalView {
     pub fn scroll_to_bottom(&mut self) {
         self.offset = 0;
         self.scroll_accum = 0.0;
+    }
+
+    /// Clear buffer (⌘L), as today's `term.clear()`: the engine keeps the
+    /// cursor's row on top and drops the rest of the screen and the
+    /// history (see `TerminalEngine::clear_buffer`); the view follows
+    /// the bottom again and shapes every row anew. The program is told
+    /// nothing.
+    pub fn clear_buffer(&mut self, cx: &mut Context<Self>) {
+        self.pane.engine().clear_buffer();
+        self.scroll_to_bottom();
+        self.clear_row_cache();
+        cx.notify();
     }
 
     /// Sends the user's input (keys, pastes) to the program. Typing

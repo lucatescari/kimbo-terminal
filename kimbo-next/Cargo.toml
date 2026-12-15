@@ -40,6 +40,9 @@ kimbo-config = { path = "../crates/kimbo-config" }
 kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads, shared with the shipping app.
 kimbo-terminal = { path = "../crates/kimbo-terminal" }
+# Project detection for the palette's Projects mode, shared with the
+# shipping app (src/palette/projects.rs).
+kimbo-workspace = { path = "../crates/kimbo-workspace" }
 anyhow = "1"
 serde_json = "1"
 toml = "1.1"
@@ -49,6 +52,9 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
+# Grapheme steps in the palette's query field (src/palette/field.rs).
+# Already in the lock through gpui's tree.
+unicode-segmentation = "1"
 raw-window-handle = "0.6"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
@@ -84,6 +90,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
     "NSAppearance",
+    "NSApplication",
     "NSBezierPath",
     "NSColor",
     "NSEvent",
@@ -154,6 +161,12 @@ name = "pane_pixels"
 path = "tests/pane_pixels.rs"
 harness = false
 
+# The command palette in real Metal frames: same runner as look_pixels.
+[[test]]
+name = "palette_pixels"
+path = "tests/palette_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]
@@ -214,4 +227,13 @@ harness = false
 [[test]]
 name = "pane_appkit"
 path = "tests/pane_appkit.rs"
+harness = false
+
+# Shortcuts, menus and the palette's query field through AppKit: NSEvents
+# handed to `-[NSApplication sendEvent:]` in-process, the real NSMenu and
+# Dock menu, NSTextInputClient calls. A real gpui `Application` on the
+# main thread, as pane_appkit.
+[[test]]
+name = "keys_appkit"
+path = "tests/keys_appkit.rs"
 harness = false

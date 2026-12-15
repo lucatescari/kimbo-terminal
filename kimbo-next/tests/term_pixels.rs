@@ -750,6 +750,50 @@ fn program_background_colour_reaches_pixels() {
     assert_cell_is(&after, scale, probe, expected, "after OSC 11");
 }
 
+/// Ten rows of white blocks, then a prompt.
+const BLOCKS_SCRIPT: &str = r#"stty -echo; i=0; while [ $i -lt 10 ]; do printf '\033[37m██\033[0m\n'; i=$((i+1)); done; printf 'prompt> '; exec cat >/dev/null"#;
+
+/// Clear buffer (⌘L) repaints the rows it erased: where a white block was
+/// drawn on row 5, the ground shows, and the prompt is on row 0.
+fn cleared_rows_are_ground() {
+    let mut cx = headless();
+    launch_script(&mut cx, "clear", 20, 12, BLOCKS_SCRIPT);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let before = wait_and_capture(&mut cx, window, "blocks and a prompt", |rows, _| {
+        rows[10] == "prompt>"
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let white = hex(theme.ansi[7]);
+    let ground = hex(theme.bg);
+    let probe = cell(&mut cx, window, 0, 5);
+    assert_pixel(
+        centre_pixel(&before, scale, probe),
+        white,
+        "setup: block on row 5",
+    );
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::ClearBuffer), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let after = capture(&mut cx, window);
+    assert_eq!(
+        screen(&mut cx, window)[0],
+        "prompt>",
+        "the prompt is on top"
+    );
+    let probe = cell(&mut cx, window, 0, 5);
+    assert_pixel(
+        centre_pixel(&after, scale, probe),
+        ground,
+        "row 5 after clear",
+    );
+    assert_cell_is(&after, scale, probe, ground, "cell (0, 5) after clear");
+}
+
 /// Draws a frame without reading it back.
 fn draw(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) {
     cx.update_window(window.into(), |_, window, _| window.refresh())
@@ -1184,7 +1228,7 @@ fn hidden_tab_comes_back_pixel_identical() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 12] = [
+    let tests: [(&str, fn()); 13] = [
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -1230,6 +1274,7 @@ fn main() -> ExitCode {
             "hidden_tab_comes_back_pixel_identical",
             hidden_tab_comes_back_pixel_identical,
         ),
+        ("cleared_rows_are_ground", cleared_rows_are_ground),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

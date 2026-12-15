@@ -9,27 +9,26 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
+    div, px, AnyElement, App, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
     Window,
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
 use super::{drag_press, hairline};
+use crate::keys::keymap::{chord_for_action, with_chord};
 use crate::look::metrics::{
     ACTIVITY_DOT, ICON_SIZE, LINE, NEW_TAB_BUTTON, RUN_PILL_GAP, RUN_PILL_HEIGHT,
     RUN_PILL_PAD_LEFT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
     TAB_CLOSE_ICON, TAB_GAP, TAB_HEIGHT, TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP,
     TAB_LABEL_MAX_WIDTH, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X,
 };
-use crate::look::ui::{icon, key_cap};
+use crate::look::ui::{icon, key_cap, tooltip};
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::tabs::Tabs;
-use crate::{KimboWindow, NewTab};
+use crate::{CloseTab, KimboWindow, NewTab, ToggleCommandPalette};
 
 /// The text of the command pill.
 pub const RUN_COMMAND_TEXT: &str = "Run a command";
-/// The key cap in the command pill.
-pub const RUN_COMMAND_KEY: &str = "⌘K";
 
 /// Test lookup key of tab `ix` (`VisualTestContext::debug_bounds`).
 pub fn tab_selector(ix: usize) -> String {
@@ -158,6 +157,7 @@ fn tab(
                 )
                 .role(Role::Button)
                 .aria_label("Close tab")
+                .tooltip(|_, cx| tooltip(with_chord(cx, "Close", &CloseTab).into(), cx))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -179,6 +179,7 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
     stop_press(div().id("new-tab").debug_selector(|| "new-tab".into()))
         .role(Role::Button)
         .aria_label("New tab")
+        .tooltip(|_, cx| tooltip(with_chord(cx, "New tab", &NewTab).into(), cx))
         .flex()
         .flex_none()
         .items_center()
@@ -190,8 +191,11 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTab), cx))
 }
 
-/// The command pill. It opens nothing until the palette exists (phase 2).
-fn run_pill(look: &Look) -> Stateful<Div> {
+/// The command pill: a click opens the command palette, as ⌘K does.
+fn run_pill(look: &Look, cx: &App) -> Stateful<Div> {
+    let key = chord_for_action(cx, &ToggleCommandPalette)
+        .map(|chord| chord.display())
+        .unwrap_or_default();
     let fg2 = look.color(TokenKey::Fg2);
     stop_press(
         div()
@@ -200,6 +204,12 @@ fn run_pill(look: &Look) -> Stateful<Div> {
     )
     .role(Role::Button)
     .aria_label(RUN_COMMAND_TEXT)
+    .tooltip(|_, cx| {
+        tooltip(
+            with_chord(cx, "Command palette", &ToggleCommandPalette).into(),
+            cx,
+        )
+    })
     .relative()
     .flex()
     .flex_none()
@@ -221,8 +231,16 @@ fn run_pill(look: &Look) -> Stateful<Div> {
             .text_color(fg2)
             .child(RUN_COMMAND_TEXT),
     )
-    .child(key_cap(RUN_COMMAND_KEY))
+    .child(
+        div()
+            .debug_selector({
+                let key = key.clone();
+                move || format!("run-command-key:{key}")
+            })
+            .child(key_cap(key)),
+    )
     .child(ring(look.color(TokenKey::LineStrong)))
+    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleCommandPalette), cx))
 }
 
 /// The tab row and its bottom line, for `root`'s `tabs`.
@@ -231,6 +249,7 @@ pub fn tab_row(
     look: &Look,
     root: &Entity<KimboWindow>,
     window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let tab_list = div()
         .id("tab-list")
@@ -266,7 +285,7 @@ pub fn tab_row(
                 .child(tab_list)
                 .child(new_tab_button(look))
                 .child(div().flex_1())
-                .child(run_pill(look)),
+                .child(run_pill(look, cx)),
         )
         .child(hairline(look))
         .into_any_element()
