@@ -30,7 +30,7 @@ BG_COLOR="#EDEDEA"
 CANVAS=1024
 INSET_RATIO=0.80  # kimbo occupies 80% of the canvas's shorter edge
 
-if [[ ! -f "$SOURCE" ]]; then
+if [[ "$NEXT" == 0 && ! -f "$SOURCE" ]]; then
   echo "missing source: $SOURCE" >&2
   exit 1
 fi

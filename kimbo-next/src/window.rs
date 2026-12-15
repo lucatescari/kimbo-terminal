@@ -311,8 +311,13 @@ impl KimboWindow {
         }
     }
 
+    /// How many session writes ran so far (0 without a `Startup` global).
+    pub fn session_writes_run(&self) -> u64 {
+        self.autosave.as_ref().map_or(0, |a| a.writer.writes_run())
+    }
+
     /// A session write is still running.
-    pub(crate) fn saves_pending(&self) -> bool {
+    pub fn saves_pending(&self) -> bool {
         self.autosave.as_ref().is_some_and(|a| a.writer.pending())
     }
 

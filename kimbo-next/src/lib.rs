@@ -63,6 +63,13 @@ actions!(
     ]
 );
 
+/// Tests install this to count Quit requests: gpui's test platform ignores
+/// `App::quit`, so nothing else shows that the app asked to quit.
+#[derive(Default)]
+pub struct QuitRequests(pub usize);
+
+impl gpui::Global for QuitRequests {}
+
 /// Registers Kimbo's key bindings, the global Quit handler and the menu bar.
 /// Call once per app, before opening windows.
 ///
@@ -95,7 +102,12 @@ pub fn init(cx: &mut App) {
     ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| {
+        if cx.has_global::<QuitRequests>() {
+            cx.global_mut::<QuitRequests>().0 += 1;
+        }
+        cx.quit();
+    });
     cx.set_menus(app_menus());
     // AppKit only on the main thread; gpui's test platform runs tests on
     // worker threads, where there is no composition to end.

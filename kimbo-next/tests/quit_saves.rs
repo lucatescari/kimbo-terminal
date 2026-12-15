@@ -1,12 +1,20 @@
 //! Quit (⌘Q) saves the session synchronously, so a change made in the last
-//! autosave interval is not lost.
+//! autosave interval is not lost; and a failed autosave write is retried.
+//!
+//! gpui dispatch order (gpui 0.3.0): `Window::dispatch_action_on_node_inner`
+//! (window.rs:7524) runs window listeners in the bubble phase (7586-7608)
+//! and only then the app-level `cx.on_action` ones (7611-7634); those are
+//! registered for the bubble phase only (app.rs:3021-3025). A window
+//! handler that calls `cx.propagate()` lets the app handler run.
+//! `cx.quit()` is a no-op on the test platform, so Kimbo counts its quit
+//! requests in the [`QuitRequests`] global.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
 use kimbo_next::startup::Startup;
-use kimbo_next::{open_main_window, NewTab, Quit, WindowControls};
+use kimbo_next::{open_main_window, KimboWindow, NewTab, Quit, QuitRequests, WindowControls};
 
 struct TempRoot(PathBuf);
 impl gpui::Global for TempRoot {}
@@ -16,40 +24,153 @@ impl Drop for TempRoot {
     }
 }
 
-/// With a `Startup` global, one change (a new tab opens), then Quit before
-/// the background write could have run: `session.json` already holds both
-/// tabs when the Quit action returns.
-#[gpui::test]
-async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    let root = std::env::temp_dir().join(format!("kimbo-next-test-quit-{}", std::process::id()));
+fn root(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("kimbo-next-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let (legacy, own) = (root.join("legacy"), root.join("own"));
+    root
+}
+
+/// Installs Kimbo with a `Startup` whose data lives under `root`
+/// (`own` as given, today's folder `root/legacy`).
+fn install(cx: &mut TestAppContext, root: &Path, own: &Path) {
+    cx.executor().allow_parking();
     cx.update(|cx| {
         cx.set_global(WindowControls::recording());
+        cx.set_global(QuitRequests::default());
         kimbo_next::init(cx);
         cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(root.join("home")));
-        cx.set_global(Startup::load(DataPaths::new(legacy.clone(), own.clone())));
-        cx.set_global(TempRoot(root.clone()));
+        cx.set_global(Startup::load(DataPaths::new(
+            root.join("legacy"),
+            own.to_path_buf(),
+        )));
+        cx.set_global(TempRoot(root.to_path_buf()));
     });
+}
+
+async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
     let handle = cx.update(open_main_window).await.expect("window opens");
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
     vcx.update(|window, _| window.activate_window());
     vcx.run_until_parked();
+    (handle, vcx)
+}
+
+fn quits(cx: &TestAppContext) -> usize {
+    cx.read(|cx| cx.global::<QuitRequests>().0)
+}
+
+fn writes(handle: WindowHandle<KimboWindow>, vcx: &mut VisualTestContext) -> (u64, bool) {
+    handle
+        .update(vcx, |root, _, _| {
+            (root.session_writes_run(), root.saves_pending())
+        })
+        .expect("window")
+}
+
+/// One change (a new tab opens), then Quit before the queued background
+/// write ran: `session.json` holds both tabs when the Quit action returns,
+/// the app asked to quit once, and the write ran exactly once (Quit's; the
+/// queued one is skipped as older).
+#[gpui::test]
+async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
+    let root = root("quit");
+    let own = root.join("own");
+    install(cx, &root, &own);
+    let (handle, mut vcx) = open(cx).await;
     assert!(!own.exists(), "opening writes nothing");
 
     vcx.update(|window, cx| window.dispatch_action(Box::new(NewTab), cx));
-    // The new tab is open (its own autosave write is still queued).
-    let tabs = handle
-        .update(&mut vcx, |root, _, _| root.tabs().len())
-        .expect("window");
-    assert_eq!(tabs, 2);
+    assert_eq!(
+        handle.update(&mut vcx, |r, _, _| r.tabs().len()).unwrap(),
+        2
+    );
+    // The precondition this test depends on, asserted instead of assumed:
+    // the new tab's own write is queued and has not run.
+    assert_eq!(writes(handle, &mut vcx), (0, true), "write queued, not run");
 
     vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    assert_eq!(quits(&vcx), 1, "the app handler ran after the window's");
     let saved = std::fs::read_to_string(own.join("session.json"))
         .expect("Quit wrote session.json before returning");
     let session: kimbo_config::bridge::BridgeSession =
         serde_json::from_str(&saved).expect("valid session");
     assert_eq!(session.windows["main"].tabs.len(), 2);
-    assert!(!legacy.exists(), "today's folder is never created");
+    assert!(
+        !root.join("legacy").exists(),
+        "today's folder is never created"
+    );
+    assert_eq!(
+        writes(handle, &mut vcx),
+        (1, false),
+        "Quit's write ran once"
+    );
+
+    // The queued write runs now and is skipped: still one write.
+    vcx.run_until_parked();
+    assert_eq!(writes(handle, &mut vcx), (1, false), "queued write skipped");
+}
+
+/// No `KimboWindow` in the dispatch path (no window at all): Quit still
+/// quits, through the app-level handler, and does not panic.
+#[gpui::test]
+fn quit_without_a_window_still_quits(cx: &mut TestAppContext) {
+    let root = root("quit-nowin");
+    install(cx, &root, &root.join("own"));
+    cx.update(|cx| cx.dispatch_action(&Quit));
+    assert_eq!(quits(cx), 1);
+    assert!(!root.join("own").exists());
+}
+
+/// A write that fails on Quit (the data folder is unwritable) does not stop
+/// the app from quitting.
+#[gpui::test]
+async fn quit_with_a_failing_write_still_quits(cx: &mut TestAppContext) {
+    let root = root("quit-fail");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("blocker"), "x").unwrap();
+    let own = root.join("blocker/own"); // under a regular file: writes fail
+    install(cx, &root, &own);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, cx| window.dispatch_action(Box::new(NewTab), cx));
+    vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    assert_eq!(quits(&vcx), 1, "quit requested despite the failed write");
+    assert_eq!(writes(handle, &mut vcx).0, 1, "the write was attempted");
+    assert!(!own.exists());
+}
+
+/// A write fails (own folder unwritable), the folder becomes writable, and
+/// the next autosave with no change since writes the session: a failed
+/// write is not treated as saved.
+#[gpui::test]
+async fn failed_autosave_is_retried_on_the_next_tick(cx: &mut TestAppContext) {
+    let root = root("retry");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("blocker"), "x").unwrap();
+    let own = root.join("blocker/own");
+    install(cx, &root, &own);
+    let (handle, mut vcx) = open(cx).await;
+
+    // A change: the new tab's autosave runs in the background and fails.
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(writes(handle, &mut vcx), (1, false), "one failed write ran");
+    assert!(!own.exists());
+
+    // The folder becomes writable; nothing changes in the window. Bringing
+    // the front tab to the front again is the autosave tick (it saves
+    // whenever the snapshot differs from the last saved one).
+    std::fs::remove_file(root.join("blocker")).unwrap();
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            let ix = root.tabs().active();
+            root.activate_tab(ix, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(
+        own.join("session.json").exists(),
+        "the failed snapshot was written on the next tick"
+    );
 }

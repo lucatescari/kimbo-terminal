@@ -68,6 +68,8 @@ pub struct SessionWriter {
     issued: Arc<AtomicU64>,
     /// The last write that ran failed, and nobody has asked for a retry yet.
     failed: Arc<AtomicBool>,
+    /// Writes that ran (not the ones skipped for a newer write).
+    ran: Arc<AtomicU64>,
 }
 
 impl SessionWriter {
@@ -78,6 +80,7 @@ impl SessionWriter {
             written: Arc::default(),
             issued: Arc::default(),
             failed: Arc::default(),
+            ran: Arc::default(),
         }
     }
 
@@ -92,6 +95,7 @@ impl SessionWriter {
         if self.written.load(Ordering::SeqCst) >= seq {
             return;
         }
+        self.ran.fetch_add(1, Ordering::SeqCst);
         match self.data.save_session(session) {
             Ok(()) => self.failed.store(false, Ordering::SeqCst),
             Err(error) => {
@@ -99,7 +103,17 @@ impl SessionWriter {
                 self.failed.store(true, Ordering::SeqCst);
             }
         }
+        // `written = seq` is set even after a failure on purpose: it only
+        // orders writes (a slow older one must not land after a newer one)
+        // and keeps `pending()` from reporting a write that already ran as
+        // outstanding. Retrying a failed write is the `failed` flag's job:
+        // the caller saves the same snapshot again under a new, higher seq.
         self.written.store(seq, Ordering::SeqCst);
+    }
+
+    /// How many writes ran so far, failed ones included.
+    pub fn writes_run(&self) -> u64 {
+        self.ran.load(Ordering::SeqCst)
     }
 
     /// True once after a write failed: the caller saves again on its next
