@@ -15,14 +15,15 @@
 
 pub mod field;
 pub mod model;
+pub mod projects;
 
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, Action, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Role,
-    ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription, Window,
+    actions, div, px, relative, Action, AnyElement, App, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription, Task, Window,
 };
 
 use crate::keys::keymap::chord_for_action;
@@ -39,12 +40,16 @@ use crate::look::metrics::{
 };
 use crate::look::ui::{floating_layer, icon, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
-use crate::ToggleProjects;
+use crate::{
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, ToggleProjects,
+};
 use field::{QueryField, QueryFieldEvent};
 use model::{
-    clamp_selection, commands, count_text, rank, score_command, CommandRun, PaletteCommand,
-    PaletteMode,
+    clamp_selection, commands, count_text, filter_projects, rank, score_command, tilde, CommandRun,
+    PaletteCommand, PaletteMode, Project,
 };
+use projects::ProjectSource;
 
 /// The key context the palette's bindings use
 /// ([`crate::keys::keymap`]'s `fixed_bindings`).
@@ -80,15 +85,28 @@ pub enum PaletteEvent {
     ActivateTab(usize),
 }
 
-/// The empty text of a mode with nothing to list.
-fn empty_text_of(mode: PaletteMode) -> &'static str {
-    match mode {
-        PaletteMode::Commands => "No matching commands.",
-        PaletteMode::Projects => {
-            "No projects found. Add scan directories in Settings → Workspaces."
-        }
-        PaletteMode::Tabs => "No matching tabs.",
-    }
+/// Projects mode while the scan runs.
+const SCANNING_TEXT: &str = "Scanning workspaces…";
+/// Projects mode when the scan found nothing (or there is no source).
+const NO_PROJECTS_TEXT: &str = "No projects found. Add scan directories in Settings → Workspaces.";
+/// Projects mode when projects exist but none matches the query.
+const NO_MATCHING_PROJECTS_TEXT: &str = "No matching projects.";
+
+/// The action that brings tab `ix` to the front with a key (⌘1 to ⌘9), for
+/// the first nine tabs.
+fn select_tab_action(ix: usize) -> Option<Box<dyn Action>> {
+    Some(match ix {
+        0 => Box::new(SelectTab1),
+        1 => Box::new(SelectTab2),
+        2 => Box::new(SelectTab3),
+        3 => Box::new(SelectTab4),
+        4 => Box::new(SelectTab5),
+        5 => Box::new(SelectTab6),
+        6 => Box::new(SelectTab7),
+        7 => Box::new(SelectTab8),
+        8 => Box::new(SelectTab9),
+        _ => return None,
+    })
 }
 
 /// Test lookup key of row `ix`.
@@ -106,7 +124,18 @@ pub struct CommandPalette {
     tabs: Vec<String>,
     field: Entity<QueryField>,
     commands: Vec<PaletteCommand>,
-    /// The rows shown: indices into `commands`, in order.
+    /// The projects the scan found (`None` until it has run). Kept for the
+    /// palette's life: entering Projects again shows them at once.
+    projects: Option<Vec<Project>>,
+    /// The home `~` stands for in the projects' paths.
+    project_home: Option<PathBuf>,
+    /// The project scan is running.
+    loading: bool,
+    /// The project scan; dropped with the palette, so a result arriving
+    /// after the palette closed goes nowhere.
+    _scan: Option<Task<()>>,
+    /// The rows shown, in order: indices into `commands`, `projects` or
+    /// `tabs`, by mode.
     rows: Vec<usize>,
     /// The rows are the whole list under group labels (empty query).
     grouped: bool,
@@ -156,6 +185,10 @@ impl CommandPalette {
             tabs,
             field,
             commands: commands(),
+            projects: None,
+            project_home: None,
+            loading: false,
+            _scan: None,
             rows: Vec::new(),
             grouped: false,
             selected: 0,
@@ -163,8 +196,54 @@ impl CommandPalette {
             last_pointer: None,
             _subscriptions: vec![changed, focus_out],
         };
+        if mode == PaletteMode::Projects {
+            this.load_projects(cx);
+        }
         this.refilter(cx);
         this
+    }
+
+    /// Starts the project scan the first time Projects mode is entered in
+    /// this palette's life. The config is loaded and the folders scanned on
+    /// the background executor; the result is kept, and shown if the
+    /// palette is still in Projects mode when it arrives. Without a
+    /// [`ProjectSource`] nothing is scanned.
+    fn load_projects(&mut self, cx: &mut Context<Self>) {
+        if self.projects.is_some() || self.loading {
+            return;
+        }
+        let Some(source) = cx.try_global::<ProjectSource>().cloned() else {
+            return;
+        };
+        self.project_home = Some(source.home.clone());
+        self.loading = true;
+        let scan = cx.background_spawn(async move { source.scan() });
+        self._scan = Some(cx.spawn(async move |this, cx| {
+            let found = scan.await;
+            // The palette is gone (closed): the result is dropped.
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                this.projects = Some(found);
+                if this.mode == PaletteMode::Projects {
+                    this.refilter(cx);
+                }
+            });
+        }));
+    }
+
+    /// The project scan is running.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// Row `row`'s path hint in Projects mode (`~` for the home), else
+    /// `None`.
+    pub fn detail(&self, row: usize) -> Option<String> {
+        if self.mode != PaletteMode::Projects {
+            return None;
+        }
+        let project = self.projects.as_ref()?.get(*self.rows.get(row)?)?;
+        Some(tilde(&project.path, self.project_home.as_deref()))
     }
 
     pub fn mode(&self) -> PaletteMode {
@@ -175,6 +254,9 @@ impl CommandPalette {
     /// the field shows the mode's placeholder.
     pub fn set_mode(&mut self, mode: PaletteMode, _window: &mut Window, cx: &mut Context<Self>) {
         self.mode = mode;
+        if mode == PaletteMode::Projects {
+            self.load_projects(cx);
+        }
         self.field.update(cx, |field, cx| {
             field.set_placeholder(mode.placeholder().into(), cx);
             field.set_text("", cx);
@@ -198,10 +280,21 @@ impl CommandPalette {
 
     /// The rows shown, in order.
     pub fn labels(&self) -> Vec<SharedString> {
-        self.rows
-            .iter()
-            .map(|&ix| self.commands[ix].label.clone())
-            .collect()
+        (0..self.rows.len()).map(|row| self.label_of(row)).collect()
+    }
+
+    /// The label of row `row` (which must exist).
+    fn label_of(&self, row: usize) -> SharedString {
+        let ix = self.rows[row];
+        match self.mode {
+            PaletteMode::Commands => self.commands[ix].label.clone(),
+            PaletteMode::Projects => self.project(ix).name.clone().into(),
+            PaletteMode::Tabs => self.tabs[ix].clone().into(),
+        }
+    }
+
+    fn project(&self, ix: usize) -> &Project {
+        &self.projects.as_ref().expect("rows come from the scan")[ix]
     }
 
     pub fn selected(&self) -> usize {
@@ -215,7 +308,18 @@ impl CommandPalette {
 
     /// The text shown instead of rows when there are none.
     pub fn empty_text(&self) -> Option<&'static str> {
-        self.rows.is_empty().then(|| empty_text_of(self.mode))
+        if !self.rows.is_empty() {
+            return None;
+        }
+        Some(match self.mode {
+            PaletteMode::Commands => "No matching commands.",
+            PaletteMode::Projects if self.loading => SCANNING_TEXT,
+            PaletteMode::Projects => match &self.projects {
+                Some(p) if !p.is_empty() => NO_MATCHING_PROJECTS_TEXT,
+                _ => NO_PROJECTS_TEXT,
+            },
+            PaletteMode::Tabs => "No matching tabs.",
+        })
     }
 
     /// The live chord of command `command`'s action (Open project… shows
@@ -242,10 +346,21 @@ impl CommandPalette {
 
     /// The key caps row `row` shows, or its text hint as one part.
     pub fn hint_parts(&self, row: usize, cx: &App) -> Vec<String> {
-        self.rows
-            .get(row)
-            .map(|&ix| Self::hint_of(&self.commands[ix], cx))
-            .unwrap_or_default()
+        let Some(&ix) = self.rows.get(row) else {
+            return Vec::new();
+        };
+        match self.mode {
+            PaletteMode::Commands => Self::hint_of(&self.commands[ix], cx),
+            PaletteMode::Projects => self.detail(row).into_iter().collect(),
+            PaletteMode::Tabs => Self::tab_chord(ix, cx)
+                .map(|c| c.display_parts())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The live chord that brings tab `ix` to the front (⌘1 to ⌘9).
+    fn tab_chord(ix: usize, cx: &App) -> Option<Chord> {
+        select_tab_action(ix).and_then(|a| chord_for_action(cx, a.as_ref()))
     }
 
     /// Row `row` can run: its action has a handler on the way from the
@@ -254,6 +369,9 @@ impl CommandPalette {
         let Some(&ix) = self.rows.get(row) else {
             return false;
         };
+        if self.mode != PaletteMode::Commands {
+            return true;
+        }
         match &self.commands[ix].run {
             CommandRun::EnterMode(_) => true,
             CommandRun::Action(make) => {
@@ -291,9 +409,20 @@ impl CommandPalette {
                 self.rows = rank(&scores);
                 self.grouped = false;
             }
-            // Projects and Tabs fill their rows in Task 8.
-            PaletteMode::Projects | PaletteMode::Tabs => {
-                self.rows = Vec::new();
+            PaletteMode::Projects => {
+                self.rows = match (&self.projects, self.loading) {
+                    (Some(projects), false) => filter_projects(projects, &q),
+                    _ => Vec::new(),
+                };
+                self.grouped = false;
+            }
+            PaletteMode::Tabs => {
+                let scores: Vec<u32> = self
+                    .tabs
+                    .iter()
+                    .map(|label| score_command(label, &[], "", &q))
+                    .collect();
+                self.rows = rank(&scores);
                 self.grouped = false;
             }
         }
@@ -351,6 +480,18 @@ impl CommandPalette {
         let Some(&ix) = self.rows.get(row) else {
             return;
         };
+        match self.mode {
+            PaletteMode::Projects => {
+                let path = self.project(ix).path.clone();
+                cx.emit(PaletteEvent::OpenProject(path));
+                return;
+            }
+            PaletteMode::Tabs => {
+                cx.emit(PaletteEvent::ActivateTab(ix));
+                return;
+            }
+            PaletteMode::Commands => {}
+        }
         match &self.commands[ix].run {
             CommandRun::EnterMode(mode) => {
                 let mode = *mode;
@@ -517,9 +658,38 @@ impl CommandPalette {
             .into_any_element()
     }
 
-    fn row(&self, row: usize, look: &Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The key caps of `chord` for row `row`.
+    fn chord_caps(row: usize, chord: Chord) -> AnyElement {
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(PALETTE_ROW_KEY_GAP))
+            .children(
+                chord
+                    .display_parts()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, part)| {
+                        div()
+                            .debug_selector(move || format!("palette-row-{row}-key-{k}"))
+                            .child(key_cap(part))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// A command row: its icon (dimmed without a handler), label and
+    /// chord or text hint.
+    fn command_row_parts(
+        &self,
+        row: usize,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Hsla, AnyElement) {
         let command = &self.commands[self.rows[row]];
-        let selected = row == self.selected;
         let available = self.is_available(row, window, cx);
         let (icon_colour, label_colour) = if available {
             (look.color(TokenKey::Fg2), look.color(TokenKey::Fg))
@@ -527,35 +697,70 @@ impl CommandPalette {
             (look.color(TokenKey::Fg3), look.color(TokenKey::Fg3))
         };
         let hint: AnyElement = match Self::chord_of(command, cx) {
-            Some(chord) => div()
-                .flex()
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(PALETTE_ROW_KEY_GAP))
-                .children(
-                    chord
-                        .display_parts()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(k, part)| {
-                            div()
-                                .debug_selector(move || format!("palette-row-{row}-key-{k}"))
-                                .child(key_cap(part))
-                        }),
-                )
-                .into_any_element(),
+            Some(chord) => Self::chord_caps(row, chord),
             None => text::label(div())
                 .flex_none()
                 .text_color(look.color(TokenKey::Fg3))
                 .children(command.text_hint)
                 .into_any_element(),
         };
+        (
+            icon(command.icon, px(ICON_SIZE), icon_colour).into_any_element(),
+            label_colour,
+            hint,
+        )
+    }
+
+    /// A project row: the folder icon, the name and the path (`~` for
+    /// home) as a truncated hint.
+    fn project_row_parts(&self, row: usize, look: &Look) -> (AnyElement, Hsla, AnyElement) {
+        let path = self.detail(row).unwrap_or_default();
+        let hint = text::label(div())
+            .debug_selector(move || format!("palette-row-{row}-detail"))
+            .flex_initial()
+            .min_w_0()
+            .max_w(relative(0.6))
+            .truncate()
+            .text_color(look.color(TokenKey::Fg3))
+            .child(path)
+            .into_any_element();
+        (
+            icon(Icon::Folder, px(ICON_SIZE), look.color(TokenKey::Fg2)).into_any_element(),
+            look.color(TokenKey::Fg),
+            hint,
+        )
+    }
+
+    /// A tab row: the tab's number, its label and the key that brings it
+    /// to the front (⌘1 to ⌘9).
+    fn tab_row_parts(&self, row: usize, look: &Look, cx: &App) -> (AnyElement, Hsla, AnyElement) {
+        let ix = self.rows[row];
+        let number = text::mono_meta(div())
+            .flex_none()
+            .min_w(px(ICON_SIZE))
+            .text_color(look.color(TokenKey::Fg3))
+            .child((ix + 1).to_string())
+            .into_any_element();
+        let hint = match Self::tab_chord(ix, cx) {
+            Some(chord) => Self::chord_caps(row, chord),
+            None => div().flex_none().into_any_element(),
+        };
+        (number, look.color(TokenKey::Fg), hint)
+    }
+
+    fn row(&self, row: usize, look: &Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let selected = row == self.selected;
+        let label = self.label_of(row);
+        let (leading, label_colour, hint) = match self.mode {
+            PaletteMode::Commands => self.command_row_parts(row, look, window, cx),
+            PaletteMode::Projects => self.project_row_parts(row, look),
+            PaletteMode::Tabs => self.tab_row_parts(row, look, cx),
+        };
         div()
             .id(("palette-row", row))
             .debug_selector(move || row_selector(row))
             .role(Role::ListBoxOption)
-            .aria_label(command.label.clone())
+            .aria_label(label.clone())
             .aria_selected(selected)
             .aria_position_in_set(row + 1)
             .aria_size_of_set(self.rows.len())
@@ -568,14 +773,14 @@ impl CommandPalette {
             .gap(px(LIST_ROW_GAP))
             .rounded(px(RADIUS_ROW))
             .when(selected, |el| el.bg(look.color(TokenKey::Hover)))
-            .child(icon(command.icon, px(ICON_SIZE), icon_colour))
+            .child(leading)
             .child(
                 text::body(div())
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(label_colour)
-                    .child(command.label.clone()),
+                    .child(label),
             )
             .child(hint)
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {

@@ -17,11 +17,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, px, Bounds, Entity, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext,
-    WindowHandle,
+    point, px, Bounds, Entity, Focusable, Keystroke, Modifiers, Pixels, TestAppContext,
+    VisualTestContext, WindowHandle,
 };
+use kimbo_next::data::DataPaths;
 use kimbo_next::keys::{keymap, Chord};
 use kimbo_next::palette::model::{commands, PaletteMode};
+use kimbo_next::palette::projects::ProjectSource;
 use kimbo_next::palette::CommandPalette;
 use kimbo_next::panes::PaneId;
 use kimbo_next::{open_main_window, KimboWindow, QuitRequests, TerminalLaunch, TerminalView};
@@ -871,4 +873,292 @@ async fn a_press_on_the_scrim_closes_and_reaches_nothing(cx: &mut TestAppContext
     assert!(palette(&mut vcx, handle).is_none(), "the press closed it");
     assert!(focused(&mut vcx, &view), "the pane has the keys again");
     expect_no_bytes(&mut vcx, &view, "a press on the scrim");
+}
+
+// ---------------------------------------------------------------------------
+// Projects and Tabs modes
+// ---------------------------------------------------------------------------
+
+/// Runs every line typed as a shell command (echo off), so `pwd` shows the
+/// pane's folder and `printf` sets a title.
+const EVAL_SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do eval \"$l\"; done";
+
+/// Today's config (legacy folder) with `scan_dirs` and auto detect off.
+fn write_legacy_config(home: &std::path::Path, scan_dirs: &str) {
+    let legacy = home.join("Library/Application Support/kimbo");
+    std::fs::create_dir_all(&legacy).expect("legacy folder");
+    std::fs::write(
+        legacy.join("config.toml"),
+        format!("[workspace]\nscan_dirs = [{scan_dirs}]\nauto_detect = false\n"),
+    )
+    .expect("legacy config");
+}
+
+/// Panes run [`EVAL_SCRIPT`]; the projects come from a temporary home
+/// with today's config `scan_dirs = ["~/code-a"]` and the projects
+/// `~/code-a/alpha` and `~/code-a/beta`. Returns that home.
+fn install_projects(cx: &mut TestAppContext) -> std::path::PathBuf {
+    let home = install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            EVAL_SCRIPT.into(),
+            "ready\\n".into(),
+        ],
+    );
+    std::fs::create_dir_all(home.join("code-a/alpha/.git")).expect("alpha");
+    std::fs::create_dir_all(home.join("code-a/beta")).expect("beta");
+    std::fs::write(home.join("code-a/beta/Cargo.toml"), "[package]\n").expect("beta marker");
+    write_legacy_config(&home, "\"~/code-a\"");
+    cx.update(|cx| {
+        cx.set_global(ProjectSource {
+            home: home.clone(),
+            paths: DataPaths::from_home(&home),
+        })
+    });
+    home
+}
+
+/// Dispatches `keys` (space separated) without running the executors
+/// afterwards, so the test sees the state before background work ends.
+fn press(vcx: &mut VisualTestContext, keys: &'static str) {
+    for key in keys.split(' ') {
+        let keystroke = Keystroke::parse(key).unwrap_or_else(|_| panic!("bad keystroke {key}"));
+        vcx.update(|window, cx| {
+            window.dispatch_keystroke(keystroke, cx);
+        });
+    }
+}
+
+fn mode(vcx: &mut VisualTestContext, p: &Entity<CommandPalette>) -> PaletteMode {
+    p.read_with(vcx, |p, _| p.mode())
+}
+
+fn loading(vcx: &mut VisualTestContext, p: &Entity<CommandPalette>) -> bool {
+    p.read_with(vcx, |p, _| p.is_loading())
+}
+
+fn empty_text(vcx: &mut VisualTestContext, p: &Entity<CommandPalette>) -> Option<&'static str> {
+    p.read_with(vcx, |p, _| p.empty_text())
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+#[gpui::test]
+async fn cmd_o_scans_and_opens_a_project_in_a_new_tab(cx: &mut TestAppContext) {
+    let home = install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    press(&mut vcx, "cmd-o");
+    let p = open_palette(&mut vcx, handle);
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Projects);
+    assert!(loading(&mut vcx, &p), "the scan runs in the background");
+    assert_eq!(empty_text(&mut vcx, &p), Some("Scanning workspaces…"));
+    assert_eq!(count(&mut vcx, &p), "0 projects");
+
+    vcx.run_until_parked();
+    assert!(!loading(&mut vcx, &p));
+    assert_eq!(sorted(labels(&mut vcx, &p)), ["alpha", "beta"]);
+    assert_eq!(count(&mut vcx, &p), "2 projects");
+    let beta = row_of(&mut vcx, &p, "beta");
+    assert_eq!(
+        p.read_with(&vcx, |p, _| p.detail(beta)).as_deref(),
+        Some("~/code-a/beta")
+    );
+    draw(&mut vcx);
+    bounds(&mut vcx, format!("palette-row-{beta}-detail"));
+
+    vcx.simulate_input("bet");
+    assert_eq!(labels(&mut vcx, &p), ["beta"]);
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none(), "opening closes");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(front_tab(&mut vcx, handle), 1, "the new tab is in front");
+    let view = front_view(&mut vcx, handle);
+    assert!(focused(&mut vcx, &view));
+    wait_shown(&mut vcx, &view, "ready", |r| has(r, "ready"));
+    vcx.simulate_input("pwd");
+    vcx.simulate_keystrokes("enter");
+    let want = home.join("code-a/beta").display().to_string();
+    wait_shown(&mut vcx, &view, &want, |r| {
+        r.iter().any(|l| l.trim() == want)
+    });
+}
+
+#[gpui::test]
+async fn cmd_o_toggles_and_switches_modes(cx: &mut TestAppContext) {
+    install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-k cmd-o");
+    let p = open_palette(&mut vcx, handle);
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Projects);
+    vcx.simulate_keystrokes("cmd-o");
+    assert!(palette(&mut vcx, handle).is_none(), "⌘O in Projects closes");
+    vcx.simulate_keystrokes("cmd-o");
+    let p = open_palette(&mut vcx, handle);
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Projects);
+    vcx.simulate_keystrokes("cmd-k");
+    assert!(
+        palette(&mut vcx, handle).is_none(),
+        "⌘K closes from any mode"
+    );
+    let view = front_view(&mut vcx, handle);
+    settle(&mut vcx);
+    assert!(focused(&mut vcx, &view));
+}
+
+#[gpui::test]
+async fn escape_steps_back_then_closes(cx: &mut TestAppContext) {
+    install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-o");
+    let p = open_palette(&mut vcx, handle);
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("command-palette").is_some());
+    vcx.simulate_keystrokes("escape");
+    let p2 = palette(&mut vcx, handle).expect("escape in Projects keeps it open");
+    assert_eq!(p2.entity_id(), p.entity_id(), "the same palette");
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Commands);
+    assert_eq!(labels(&mut vcx, &p), all_labels());
+    vcx.simulate_keystrokes("escape");
+    assert!(palette(&mut vcx, handle).is_none());
+}
+
+#[gpui::test]
+async fn chips_and_tab_switch_modes(cx: &mut TestAppContext) {
+    install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    vcx.simulate_input("x");
+    let chip = bounds(&mut vcx, "palette-chip-tabs".into());
+    vcx.simulate_click(chip.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert!(
+        palette(&mut vcx, handle).is_some(),
+        "a chip click keeps it open"
+    );
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Tabs);
+    assert_eq!(query(&mut vcx, &p), "");
+    for (key, want) in [
+        ("tab", PaletteMode::Commands),
+        ("shift-tab", PaletteMode::Tabs),
+        ("shift-tab", PaletteMode::Projects),
+    ] {
+        vcx.simulate_input("x");
+        assert_eq!(query(&mut vcx, &p), "x");
+        vcx.simulate_keystrokes(key);
+        assert_eq!(mode(&mut vcx, &p), want, "after {key}");
+        assert_eq!(query(&mut vcx, &p), "", "{key} empties the query");
+    }
+}
+
+/// Review Focus 4: a scan that ends after the palette left Projects mode
+/// is kept but not shown; one that ends after the palette closed goes
+/// nowhere.
+#[gpui::test]
+async fn late_project_scan_is_dropped(cx: &mut TestAppContext) {
+    let home = install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    press(&mut vcx, "cmd-o escape");
+    let p = open_palette(&mut vcx, handle);
+    vcx.run_until_parked();
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Commands);
+    assert_eq!(
+        labels(&mut vcx, &p),
+        all_labels(),
+        "Commands keeps its rows"
+    );
+    assert_eq!(count(&mut vcx, &p), "16 results");
+
+    press(&mut vcx, "cmd-o");
+    assert!(!loading(&mut vcx, &p), "no second scan in the same palette");
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Projects);
+    assert_eq!(sorted(labels(&mut vcx, &p)), ["alpha", "beta"], "at once");
+
+    vcx.simulate_keystrokes("cmd-k");
+    assert!(palette(&mut vcx, handle).is_none());
+    press(&mut vcx, "cmd-o escape escape");
+    vcx.run_until_parked();
+    assert!(
+        palette(&mut vcx, handle).is_none(),
+        "the result went nowhere"
+    );
+    settle(&mut vcx);
+
+    // A new palette scans again: no project anywhere.
+    write_legacy_config(&home, "\"~/none\"");
+    vcx.simulate_keystrokes("cmd-o");
+    let p = open_palette(&mut vcx, handle);
+    assert!(!loading(&mut vcx, &p));
+    assert!(labels(&mut vcx, &p).is_empty());
+    assert_eq!(
+        empty_text(&mut vcx, &p),
+        Some("No projects found. Add scan directories in Settings → Workspaces.")
+    );
+    assert_eq!(count(&mut vcx, &p), "0 projects");
+}
+
+/// Sets tab `ix`'s title with OSC 2 and waits for its label.
+fn title_tab(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    ix: usize,
+    title: &str,
+) {
+    let view = handle
+        .update(vcx, |root, _, _| root.tabs().view(ix).clone())
+        .expect("window open");
+    // A hidden tab draws nothing, so its `ready` cannot be awaited; the
+    // tty keeps the line until the shell reads it.
+    let line = format!("printf '\\033]2;{title}\\007'\n");
+    let ok = vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+    assert!(ok, "the pane took the input");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        settle(vcx);
+        let label = handle
+            .update(vcx, |root, _, _| root.tabs().label(ix))
+            .expect("window open");
+        if label == title {
+            return;
+        }
+        assert!(Instant::now() < deadline, "tab {ix} label: {label}");
+    }
+}
+
+#[gpui::test]
+async fn tabs_mode_lists_and_activates_tabs(cx: &mut TestAppContext) {
+    install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t cmd-t");
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 3);
+    for (ix, title) in ["one", "two", "three"].iter().enumerate() {
+        title_tab(&mut vcx, handle, ix, title);
+    }
+    assert_eq!(front_tab(&mut vcx, handle), 2);
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    let chip = bounds(&mut vcx, "palette-chip-tabs".into());
+    vcx.simulate_click(chip.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Tabs);
+    assert_eq!(labels(&mut vcx, &p), ["one", "two", "three"]);
+    assert_eq!(count(&mut vcx, &p), "3 tabs");
+    assert_eq!(p.read_with(&vcx, |p, cx| p.hint_parts(1, cx)), ["⌘", "2"]);
+    bounds(&mut vcx, "palette-row-1-key-1".into());
+
+    vcx.simulate_input("two");
+    assert_eq!(labels(&mut vcx, &p), ["two"]);
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none());
+    assert_eq!(front_tab(&mut vcx, handle), 1);
+    let view = front_view(&mut vcx, handle);
+    assert!(focused(&mut vcx, &view), "the chosen tab has the keys");
 }

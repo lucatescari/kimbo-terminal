@@ -216,6 +216,9 @@ pub fn run() {
         }
         init(cx);
         install_startup(cx);
+        if let Some(source) = palette::projects::ProjectSource::from_env() {
+            cx.set_global(source);
+        }
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);
     });

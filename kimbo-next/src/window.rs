@@ -27,7 +27,8 @@ use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ZoomWindow,
+    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
+    ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -338,6 +339,18 @@ impl KimboWindow {
             let front = self.tabs.live_cwd(self.tabs.active(), cx);
             s.launch_dir(front)
         });
+        self.new_tab_in(cwd, window, cx);
+    }
+
+    /// Opens a tab in front in `cwd` (`None`: the launch's default
+    /// folder). A shell that cannot start is logged, the bell rings and no
+    /// tab opens.
+    pub fn new_tab_in(
+        &mut self,
+        cwd: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let look = look::current(cx).clone();
         if let Err(error) = self.tabs.new_tab_at(cwd, &look, window, cx) {
             log::error!("could not open a tab: {error:#}");
@@ -719,7 +732,12 @@ impl KimboWindow {
                 this.close_palette(window, cx);
                 window.dispatch_action(action, cx);
             }
-            PaletteEvent::OpenProject(_) => this.close_palette(window, cx),
+            PaletteEvent::OpenProject(path) => {
+                let path = path.clone();
+                this.close_palette(window, cx);
+                // Mascot hook: the mascot block plays "excited" here.
+                this.new_tab_in(Some(path), window, cx);
+            }
             PaletteEvent::ActivateTab(ix) => {
                 let ix = *ix;
                 this.close_palette(window, cx);
@@ -833,6 +851,16 @@ impl Render for KimboWindow {
                     this.close_palette(window, cx);
                 } else {
                     this.open_palette(PaletteMode::Commands, window, cx);
+                }
+            }))
+            // ⌘O: closed, open on Projects; open on Projects, close; open in
+            // another mode, switch to Projects (today's toggleProjectsPalette).
+            .on_action(cx.listener(|this, _: &ToggleProjects, window, cx| {
+                let mode = this.palette.as_ref().map(|p| p.read(cx).mode());
+                if mode == Some(PaletteMode::Projects) {
+                    this.close_palette(window, cx);
+                } else {
+                    this.open_palette(PaletteMode::Projects, window, cx);
                 }
             }))
             .on_action(

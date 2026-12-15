@@ -40,6 +40,9 @@ kimbo-config = { path = "../crates/kimbo-config" }
 kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads, shared with the shipping app.
 kimbo-terminal = { path = "../crates/kimbo-terminal" }
+# Project detection for the palette's Projects mode, shared with the
+# shipping app (src/palette/projects.rs).
+kimbo-workspace = { path = "../crates/kimbo-workspace" }
 anyhow = "1"
 serde_json = "1"
 toml = "1.1"
