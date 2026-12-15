@@ -1376,3 +1376,232 @@ async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
     assert_eq!(current_settings(&mut vcx_a).prefs.background_opacity, 100);
     assert_eq!(saves_run(&mut vcx_a), saves, "nothing saved");
 }
+
+// ---------------------------------------------------------------------------
+// The Appearance page
+// ---------------------------------------------------------------------------
+
+/// Settings open at Appearance in the board's window size.
+fn open_appearance(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::Appearance), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+/// A legacy theme file `ocean.json` in today's themes folder.
+fn write_ocean(home: &std::path::Path) {
+    let dir = home.join("Library/Application Support/kimbo/themes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut t = kimbo_config::JsonTheme::builtin("kimbo-dark").expect("builtin theme");
+    t.name = "Ocean".into();
+    t.theme_type = "dark".into();
+    t.colors
+        .insert("titleBar.background".into(), "#103050".into());
+    std::fs::write(
+        dir.join("ocean.json"),
+        serde_json::to_vec_pretty(&t).unwrap(),
+    )
+    .unwrap();
+}
+
+/// The card of `slug` is drawn with the `Active` pill inside it.
+fn active_pill_in_card(vcx: &mut VisualTestContext, slug: &str) -> bool {
+    draw(vcx);
+    let Some(pill) = vcx.debug_bounds(selector(format!("theme-active:{slug}"))) else {
+        return false;
+    };
+    let card = bounds(vcx, &format!("theme-card-{slug}"));
+    assert!(card.contains(&pill.center()), "the pill sits in its card");
+    true
+}
+
+#[gpui::test]
+async fn appearance_shows_the_built_in_themes_and_the_active_one(cx: &mut TestAppContext) {
+    install_with(cx, write_ocean);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_appearance(&mut vcx, handle);
+    let titles: Vec<String> = rows_shown(&mut vcx, &view)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(titles, ["Density", "Notification position"]);
+    assert_eq!(
+        description_of(&mut vcx, &view, "Density"),
+        "Affects padding and row heights in Settings."
+    );
+    assert_eq!(
+        description_of(&mut vcx, &view, "Notification position"),
+        "Where notifications appear in the window."
+    );
+    let dark = bounds(&mut vcx, "theme-card-kimbo-dark");
+    let light = bounds(&mut vcx, "theme-card-kimbo-light");
+    assert_eq!(dark.top(), light.top(), "one row of cards");
+    assert!(dark.right() < light.left(), "Kimbo Dark first");
+    assert!(
+        vcx.debug_bounds("theme-card-ocean").is_none(),
+        "an installed theme that is not active waits for block 5"
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Theme").as_deref(),
+        Some("kimbo-dark"),
+        "Kimbo Dark is the selected card"
+    );
+    assert!(active_pill_in_card(&mut vcx, "kimbo-dark"));
+    assert!(!active_pill_in_card(&mut vcx, "kimbo-light"));
+
+    // A theme that is neither built-in one gets a third card while active.
+    vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.config.theme.name = "ocean".into()));
+    settle(&mut vcx);
+    let ocean = bounds(&mut vcx, "theme-card-ocean");
+    let light = bounds(&mut vcx, "theme-card-kimbo-light");
+    assert_eq!(ocean.top(), light.top());
+    assert!(light.right() < ocean.left(), "third in the row");
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Theme").as_deref(),
+        Some("ocean")
+    );
+    assert!(active_pill_in_card(&mut vcx, "ocean"));
+    assert!(!active_pill_in_card(&mut vcx, "kimbo-dark"));
+}
+
+#[gpui::test]
+async fn clicking_a_card_switches_every_window(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view = open_appearance(&mut vcx_a, a);
+    click_on(&mut vcx_a, "theme-card-kimbo-light");
+    let slug = vcx_a.update(|_, cx| kimbo_next::look::current(cx).theme.slug.clone());
+    assert_eq!(slug, "kimbo-light");
+    draw(&mut vcx_b);
+    let light = kimbo_next::look::Look {
+        theme: kimbo_config::look::builtin("kimbo-light").unwrap(),
+        ..kimbo_next::look::Look::builtin_default()
+    };
+    let bar = b
+        .update(&mut vcx_b, |root, _, cx| {
+            root.title_bar().read(cx).background()
+        })
+        .unwrap();
+    assert_eq!(
+        bar,
+        light.rgba(kimbo_next::look::TokenKey::Chrome),
+        "B's title bar is light"
+    );
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_config(&home).theme.name, "kimbo-light");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Theme").as_deref(),
+        Some("kimbo-light")
+    );
+    assert!(active_pill_in_card(&mut vcx_a, "kimbo-light"));
+
+    // Keys: Tab to the Kimbo Dark card (around the dialog's stops), Space
+    // picks it.
+    for _ in 0..30 {
+        if focused_control(&mut vcx_a, &view).as_deref() == Some("Kimbo Dark") {
+            break;
+        }
+        vcx_a.simulate_keystrokes("tab");
+        draw(&mut vcx_a);
+    }
+    assert_eq!(
+        focused_control(&mut vcx_a, &view).as_deref(),
+        Some("Kimbo Dark")
+    );
+    vcx_a.simulate_keystrokes("space");
+    settle(&mut vcx_a);
+    let slug = vcx_a.update(|_, cx| kimbo_next::look::current(cx).theme.slug.clone());
+    assert_eq!(slug, "kimbo-dark", "Space picks the focused card");
+    vcx_a.simulate_keystrokes("tab enter");
+    settle(&mut vcx_a);
+    let slug = vcx_a.update(|_, cx| kimbo_next::look::current(cx).theme.slug.clone());
+    assert_eq!(slug, "kimbo-light", "Enter picks the focused card");
+    assert!(settings(&mut vcx_a, a).is_some(), "Settings stays open");
+}
+
+#[gpui::test]
+async fn density_changes_rows_live(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, handle);
+    let comfortable = bounds(&mut vcx, "settings-row-0").size.height;
+    assert_eq!(
+        bounds(&mut vcx, "settings-nav-general").size.height,
+        px(36.0)
+    );
+    click_on(&mut vcx, "chip:Roomy");
+    assert_eq!(current_settings(&mut vcx).prefs.density, Density::Roomy);
+    assert_eq!(
+        bounds(&mut vcx, "settings-row-0").size.height,
+        comfortable + px(8.0)
+    );
+    assert_eq!(
+        bounds(&mut vcx, "settings-nav-general").size.height,
+        px(40.0)
+    );
+    click_on(&mut vcx, "chip:Compact");
+    assert_eq!(
+        bounds(&mut vcx, "settings-row-0").size.height,
+        comfortable - px(8.0)
+    );
+    assert_eq!(
+        bounds(&mut vcx, "settings-nav-general").size.height,
+        px(32.0)
+    );
+    wait_saved(&mut vcx);
+    assert_eq!(own_prefs(&home)["density"], "compact");
+}
+
+#[gpui::test]
+async fn notification_position_moves_visible_toasts(cx: &mut TestAppContext) {
+    use kimbo_next::look::metrics::{LINE, TAB_ROW_LINE_Y};
+    let home = install(cx);
+    // The toasts' slide runs on the test clock: without motion they sit
+    // where they rest.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    let id = b
+        .update(&mut vcx_b, |root, _, cx| {
+            root.show_toast(kimbo_next::toast::Toast::info("Hello").sticky(), cx)
+        })
+        .unwrap();
+    draw(&mut vcx_b);
+    let toast = format!("toast-{}", id.0);
+    let before = bounds(&mut vcx_b, &toast);
+    assert!(
+        before.top() > px(TAB_ROW_LINE_Y + LINE + 8.0),
+        "at the bottom"
+    );
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view = open_appearance(&mut vcx_a, a);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Notification position").as_deref(),
+        Some("Bottom")
+    );
+    click_on(&mut vcx_a, "select:Notification position");
+    vcx_a.simulate_keystrokes("down enter");
+    settle(&mut vcx_a);
+    draw(&mut vcx_b);
+    let top = px(TAB_ROW_LINE_Y + LINE + 8.0);
+    let after = bounds(&mut vcx_b, &toast);
+    assert_eq!(after.top(), top, "B's toast moved up");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Notification position").as_deref(),
+        Some("Top")
+    );
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_config(&home).toast.position, "top");
+}

@@ -540,6 +540,9 @@ impl SettingsView {
             if let Some(label) = section.label {
                 el = el.child(section_label(label));
             }
+            if let Some(body) = section.body {
+                el = el.child(body);
+            }
             for (r, row) in section.rows.into_iter().enumerate() {
                 let ix = row_ix;
                 row_ix += 1;

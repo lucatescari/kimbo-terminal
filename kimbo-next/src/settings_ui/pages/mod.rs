@@ -2,6 +2,7 @@
 //! dialog draws the heading, the description and the row layout around
 //! them. Pages not filled yet draw their header only (Tasks 10 to 16).
 
+mod appearance;
 mod general;
 
 use gpui::{AnyElement, App, Context, FocusHandle, SharedString, Window};
@@ -17,9 +18,11 @@ pub struct Row {
     pub control: AnyElement,
 }
 
-/// A run of rows under an optional section label.
+/// A run of rows under an optional section label, with optional content
+/// of its own (the theme cards) between the label and the rows.
 pub struct Section {
     pub label: Option<SharedString>,
+    pub body: Option<AnyElement>,
     pub rows: Vec<Row>,
 }
 
@@ -66,6 +69,7 @@ pub fn build(
 ) -> Box<dyn PageBody> {
     match page {
         SettingsPage::General => Box::new(general::General::new(window, cx)),
+        SettingsPage::Appearance => Box::new(appearance::Appearance::new(window, cx)),
         _ => Box::new(Header),
     }
 }
