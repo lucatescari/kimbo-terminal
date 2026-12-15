@@ -449,6 +449,9 @@ impl EntityInputHandler for QueryField {
     }
 
     /// Where the IME's candidate window goes: the range's box on the line.
+    /// Before the line is laid out again (the first marked text in an
+    /// empty field: the cached layout is the placeholder's), the line's
+    /// start, so the window still appears at the field.
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
@@ -456,12 +459,18 @@ impl EntityInputHandler for QueryField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text.as_str() != self.content {
-            return None;
-        }
-        let range = self.range_from_utf16(&range_utf16);
         let left = bounds.left() - self.scroll_x;
+        let Some(last_layout) = self
+            .last_layout
+            .as_ref()
+            .filter(|l| l.text.as_str() == self.content)
+        else {
+            return Some(Bounds::new(
+                point(left.max(bounds.left()), bounds.top()),
+                size(px(0.), bounds.size.height),
+            ));
+        };
+        let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(left + last_layout.x_for_index(range.start), bounds.top()),
             point(left + last_layout.x_for_index(range.end), bounds.bottom()),
@@ -475,10 +484,15 @@ impl EntityInputHandler for QueryField {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
-        let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text.as_str() != self.content {
-            return None;
-        }
+        // A stale layout (not yet drawn since the text changed): the
+        // line's start.
+        let Some(last_layout) = self
+            .last_layout
+            .as_ref()
+            .filter(|l| l.text.as_str() == self.content)
+        else {
+            return Some(0);
+        };
         let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
         Some(self.offset_to_utf16(utf8_index))
     }
@@ -595,6 +609,9 @@ impl Element for LineElement {
         if caret_x < scroll_x {
             scroll_x = caret_x;
         }
+        // Never past the line's end (plus the caret): deleting from a
+        // scrolled line must not leave blank space on the right.
+        scroll_x = scroll_x.min((line.width + caret_w - bounds.size.width).max(px(0.)));
         if line.width <= bounds.size.width {
             scroll_x = px(0.);
         }
@@ -870,6 +887,53 @@ mod tests {
         vcx.simulate_keystrokes("left right cmd-left");
         assert_eq!(caret(&host, vcx), 0);
         assert_eq!(changes(&host, vcx), typed, "no Changed after the typing");
+    }
+
+    #[gpui::test]
+    fn ime_bounds_exist_before_the_first_layout_of_marked_text(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let f = field(&host, vcx);
+        // The cached layout is the placeholder's: stale for the marked text.
+        let bounds = f.update_in(vcx, |f, window, cx| {
+            f.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            let element = f.last_bounds.expect("the field was drawn");
+            let candidate = f.bounds_for_range(0..1, element, window, cx);
+            (element, candidate)
+        });
+        let (element, candidate) = bounds;
+        let candidate = candidate.expect("the candidate window has a place");
+        assert_eq!(candidate.left(), element.left());
+        assert_eq!(candidate.top(), element.top());
+        let index = f.update_in(vcx, |f, window, cx| {
+            f.character_index_for_point(element.origin, window, cx)
+        });
+        assert_eq!(index, Some(0));
+    }
+
+    #[gpui::test]
+    fn deleting_from_a_scrolled_line_leaves_no_blank_space(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        vcx.simulate_input(&"abcdefghij".repeat(40));
+        vcx.run_until_parked();
+        let f = field(&host, vcx);
+        let scrolled = f.read_with(vcx, |f, _| f.scroll_x);
+        assert!(scrolled > px(0.), "a long line scrolls");
+        for _ in 0..20 {
+            vcx.simulate_keystrokes("backspace");
+        }
+        vcx.run_until_parked();
+        let (scroll_x, line_w, bounds_w) = f.read_with(vcx, |f, _| {
+            (
+                f.scroll_x,
+                f.last_layout.as_ref().unwrap().width,
+                f.last_bounds.unwrap().size.width,
+            )
+        });
+        let most = (line_w + px(1.) - bounds_w).max(px(0.));
+        assert!(
+            scroll_x <= most,
+            "scroll {scroll_x:?} leaves blank space (most {most:?})"
+        );
     }
 
     #[gpui::test]
