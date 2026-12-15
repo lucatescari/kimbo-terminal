@@ -1678,6 +1678,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuzzy-matcher"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
+dependencies = [
+ "thread_local",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2802,6 +2811,7 @@ dependencies = [
  "kimbo-config",
  "kimbo-terminal",
  "kimbo-vt",
+ "kimbo-workspace",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -2812,6 +2822,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml 1.2.3+spec-1.1.0",
+ "unicode-segmentation",
  "url",
  "window-vibrancy",
 ]
@@ -2835,6 +2846,18 @@ dependencies = [
  "criterion",
  "lz4_flex",
  "serde",
+]
+
+[[package]]
+name = "kimbo-workspace"
+version = "1.2.8"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "fuzzy-matcher",
+ "log",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -5285,6 +5308,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]

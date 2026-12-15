@@ -278,6 +278,11 @@ impl TerminalEngine for KimboVtEngine {
             compression: true,
         }
     }
+
+    fn clear_buffer(&mut self) {
+        self.term.clear_buffer();
+        self.drain_terminal();
+    }
 }
 
 #[cfg(test)]

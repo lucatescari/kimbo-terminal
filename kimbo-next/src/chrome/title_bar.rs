@@ -19,13 +19,14 @@ use super::geometry::{
 };
 use super::glyphs::{glyph_color, glyph_path};
 use super::{drag_press, hairline};
+use crate::keys::keymap::with_chord;
 use crate::look::metrics::{
     LINE, RADIUS_SM, TITLE_BAR_PAD_LEFT, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
     TITLE_TEXT_GAP,
 };
-use crate::look::ui::icon_button;
+use crate::look::ui::{icon_button, tooltip};
 use crate::look::{text, Icon, Look, TokenKey};
-use crate::{CloseWindow, MinimizeWindow, SplitRight, ZoomWindow};
+use crate::{CloseWindow, MinimizeWindow, OpenSettings, SplitRight, ZoomWindow};
 use kimbo_config::look::GEIST;
 
 /// The title's right inset: the width the buttons and the bar's right
@@ -422,9 +423,12 @@ impl Render for TitleBar {
         };
         // Split pane splits the focused pane right (View > Split Right).
         let split = button("split-pane", Icon::Split, "Split pane")
+            .tooltip(|_, cx| tooltip(with_chord(cx, "Split pane", &SplitRight).into(), cx))
             .on_click(|_, window, cx| window.dispatch_action(SplitRight.boxed_clone(), cx));
-        // Drawn and labelled; it does nothing until phase 2 (spec 9).
-        let settings = button("settings", Icon::Settings, "Settings").on_click(|_, _, _| {});
+        // Settings (Kimbo > Settings…); it opens nothing until block 3.
+        let settings = button("settings", Icon::Settings, "Settings")
+            .tooltip(|_, cx| tooltip(with_chord(cx, "Settings", &OpenSettings).into(), cx))
+            .on_click(|_, window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx));
 
         div()
             .id("title-bar-rows")

@@ -21,7 +21,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{px, size, AsyncApp, KeyDownEvent, Keystroke, PlatformInput, Size, WindowHandle};
+use gpui::{px, size, AsyncApp, Size, WindowHandle};
 use kimbo_config::look::builtin;
 use kimbo_next::chrome::glyphs::{glyph_color, glyph_shape, GlyphShape, GLYPH_STROKE_WIDTH};
 use kimbo_next::chrome::{
@@ -215,28 +215,6 @@ fn two_windows_keep_independent_focus_state() {
 // Glyphs and theme recolour, in pixels.
 // ---------------------------------------------------------------------------
 
-/// Sends a key press to `window` through gpui's real keyboard path, so the
-/// keymap and key dispatch run as for a typed key.
-fn press_keys(
-    cx: &mut gpui::HeadlessAppContext,
-    window: WindowHandle<KimboWindow>,
-    keys: &'static str,
-) {
-    let keystroke = Keystroke::parse(keys).expect("valid keystroke");
-    cx.update_window(window.into(), |_, window, cx| {
-        window.dispatch_event(
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            cx,
-        );
-    })
-    .expect("window open");
-    cx.run_until_parked();
-}
-
 /// Whether a light-local logical point is inside a glyph's ink.
 type Coverage = Box<dyn Fn((f32, f32)) -> bool>;
 
@@ -357,8 +335,8 @@ fn glyphs_paint_over_lights_on_hover() {
     }
 }
 
-/// ⌘⇧T (typed through gpui's keyboard path) switches kimbo-dark to
-/// kimbo-light, and the next frame draws the bar at x = 300, y = 22 in the
+/// The CycleTheme action (no key: ⌘⇧T is Reopen Closed Tab now, see
+/// tests/keys.rs) switches kimbo-dark to kimbo-light, and the next frame draws the bar at x = 300, y = 22 in the
 /// light theme's bar colour, without reopening the window.
 fn theme_cycle_recolours_bar_pixels() {
     let mut cx = headless();
@@ -370,7 +348,11 @@ fn theme_cycle_recolours_bar_pixels() {
     let dark = capture(&mut cx, window);
     assert_pixel(pixel(&dark, scale, at), bar_colour(), "kimbo-dark bar");
 
-    press_keys(&mut cx, window, "cmd-shift-t");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::CycleTheme), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
     let name = cx.update(|cx| look::current(cx).theme.name.clone());
     let light = Look {
         theme: builtin("kimbo-light").expect("builtin theme"),
@@ -378,7 +360,7 @@ fn theme_cycle_recolours_bar_pixels() {
     };
     assert_eq!(
         name, light.theme.name,
-        "cmd-shift-t moves kimbo-dark to kimbo-light"
+        "CycleTheme moves kimbo-dark to kimbo-light"
     );
 
     let expected = support::over(bar_background(&light), support::clear_colour());
@@ -390,7 +372,7 @@ fn theme_cycle_recolours_bar_pixels() {
     assert_pixel(
         pixel(&recoloured, scale, at),
         expected,
-        "bar at (300, 22) after cmd-shift-t",
+        "bar at (300, 22) after CycleTheme",
     );
 }
 

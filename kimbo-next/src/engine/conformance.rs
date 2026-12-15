@@ -49,6 +49,10 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     prompt_starts_follow_osc133(make);
     prompt_starts_follow_rows_into_history(make);
     primary_row_ids_resolve_after_alt_screen(make);
+    clear_buffer_keeps_cursor_row_on_top(make);
+    clear_buffer_at_top_is_a_noop(make);
+    clear_buffer_on_alternate_screen(make);
+    clear_buffer_ends_cleared_row_ids(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -710,4 +714,89 @@ pub fn primary_row_ids_resolve_after_alt_screen(make: &MakeEngine) {
     }
     assert_eq!(e.row_y(id), Some(1), "the primary row is back");
     assert_eq!(row_text(&*e, 1).as_deref(), Some("primary"));
+}
+
+/// Clear buffer (xterm.js `Terminal.clear()`): the cursor's row becomes
+/// the top row, the other rows and all history are erased, the cursor keeps
+/// its column, the whole screen is damaged and the program gets nothing.
+pub fn clear_buffer_keeps_cursor_row_on_top(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    for i in 1..=100 {
+        e.feed(format!("{i}\r\n").as_bytes());
+    }
+    e.feed(b"prompt> ");
+    assert!(e.history_len() > 0, "the output scrolled into history");
+    let _ = e.take_damage();
+    let _ = e.take_pty_output();
+    e.clear_buffer();
+    assert_eq!(e.history_len(), 0, "history is gone");
+    assert_eq!(row_text(&*e, -1), None, "no history row to read");
+    let screen = screen_text(&*e);
+    assert_eq!(screen[0], "prompt>", "the cursor's row is on top");
+    for (y, row) in screen.iter().enumerate().skip(1) {
+        assert_eq!(row, "", "row {y} is empty");
+    }
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (8, 0), "the cursor keeps its column");
+    assert_eq!(e.take_damage(), EngineDamage::Full, "everything redraws");
+    assert!(e.take_pty_output().is_empty(), "the program gets nothing");
+    // Output goes on after the prompt.
+    e.feed(b"next");
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("prompt> next"));
+}
+
+/// With the cursor on the top row and no history, clearing changes
+/// nothing (as in xterm.js).
+pub fn clear_buffer_at_top_is_a_noop(make: &MakeEngine) {
+    let mut e = make(80, 24);
+    e.feed(b"abc");
+    e.clear_buffer();
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("abc"));
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (3, 0));
+    assert_eq!(e.history_len(), 0);
+}
+
+/// On the alternate screen the same rule holds, and leaving it brings the
+/// primary screen back as it was.
+pub fn clear_buffer_on_alternate_screen(make: &MakeEngine) {
+    let mut e = make(20, 8);
+    e.feed(b"primary");
+    e.feed(b"\x1b[?1049h\x1b[H");
+    for i in 0..5 {
+        e.feed(format!("alt {i}\r\n").as_bytes());
+    }
+    e.feed(b"r5");
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (2, 5), "setup: cursor on row 5, column 2");
+    e.clear_buffer();
+    let screen = screen_text(&*e);
+    assert_eq!(screen[0], "r5", "the cursor's row is on top");
+    for (y, row) in screen.iter().enumerate().skip(1) {
+        assert_eq!(row, "", "row {y} is empty");
+    }
+    let c = e.cursor();
+    assert_eq!((c.x, c.y), (2, 0));
+    assert_eq!(e.history_len(), 0);
+    e.feed(b"\x1b[?1049l");
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("primary"), "primary kept");
+}
+
+/// Clearing the buffer ends the ids of the rows it erased: a history row
+/// and a screen row above the cursor resolve to nothing afterwards, never
+/// to the rows that took their place.
+pub fn clear_buffer_ends_cleared_row_ids(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    for i in 0..8 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    e.feed(b"prompt> ");
+    let history = e.history_len() as isize;
+    assert!(history > 0, "the lines scrolled into history");
+    let oldest = e.row_id_at(-history).expect("the oldest row has an id");
+    let above = e.row_id_at(0).expect("the top screen row has an id");
+    assert!(e.cursor().y > 0, "setup: the cursor is below the top row");
+    e.clear_buffer();
+    assert_eq!(e.row_y(oldest), None, "a cleared history row");
+    assert_eq!(e.row_y(above), None, "a cleared row above the cursor");
 }

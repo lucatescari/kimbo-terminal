@@ -691,6 +691,31 @@ async fn mouse_tracking_on_clears(cx: &mut TestAppContext) {
     assert!(overlay_rows(&mut vcx, &view).is_empty());
 }
 
+/// ⌘L (Clear Buffer, through the keymap) clears the selection with the
+/// text under it.
+#[gpui::test]
+async fn cmd_l_clears_the_selection(cx: &mut TestAppContext) {
+    install(cx, "hello world");
+    let (_handle, mut vcx, view) = open(cx).await;
+    hello(&mut vcx, &view);
+    let (a, b) = (
+        at(&mut vcx, &view, 0, 0, LEFT),
+        at(&mut vcx, &view, 4, 0, RIGHT),
+    );
+    drag(&mut vcx, a, b, MouseButton::Left, Modifiers::none());
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"));
+    vcx.simulate_keystrokes("cmd-l");
+    draw(&mut vcx);
+    assert!(
+        !has_selection(&mut vcx, &view),
+        "the clear ends the selection"
+    );
+    assert!(
+        overlay_rows(&mut vcx, &view).is_empty(),
+        "nothing highlighted"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Copy and select all
 
@@ -750,6 +775,38 @@ async fn copy_is_unavailable_without_a_selection(cx: &mut TestAppContext) {
     assert_eq!(clipboard(&mut vcx).as_deref(), Some("hello"));
     // The selection stays after a copy.
     assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"));
+}
+
+/// The palette's "Copy selection" row runs the same Copy as ⌘C on the
+/// pane the palette was opened from.
+#[gpui::test]
+async fn palette_copy_row_copies(cx: &mut TestAppContext) {
+    install(cx, "hello world");
+    let (handle, mut vcx, view) = open(cx).await;
+    hello(&mut vcx, &view);
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    let (a, b) = (
+        at(&mut vcx, &view, 0, 0, LEFT),
+        at(&mut vcx, &view, 4, 0, RIGHT),
+    );
+    drag(&mut vcx, a, b, MouseButton::Left, Modifiers::none());
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"));
+    vcx.simulate_keystrokes("cmd-k");
+    vcx.simulate_input("copy");
+    draw(&mut vcx);
+    let palette = handle
+        .update(&mut vcx, |root, _, _| root.palette().cloned())
+        .expect("window open")
+        .expect("the palette is open");
+    let first = palette.read_with(&vcx, |p, _| {
+        let labels = p.labels();
+        labels.get(p.selected()).map(|l| l.to_string())
+    });
+    assert_eq!(first.as_deref(), Some("Copy selection"));
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("hello"));
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"), "kept");
 }
 
 /// A double click on blanks selects only spaces: copying leaves the

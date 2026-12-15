@@ -4,13 +4,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, point, px, svg, App, BoxShadow, Div, ElementId, Hsla, Pixels, Role, SharedString,
-    Stateful, Window,
+    div, point, px, svg, AnyView, App, BoxShadow, Context, Div, ElementId, Hsla, Pixels, Render,
+    Role, SharedString, Stateful, Window,
 };
 
 use super::metrics::{
-    ICON_SIZE, KEY_CAP_HEIGHT, KEY_CAP_MIN_WIDTH, KEY_CAP_PAD_X, LINE, RADIUS_KBD, SHADOW_BLUR,
-    SHADOW_OFFSET_Y, SHADOW_RING_ALPHA,
+    ICON_SIZE, KEY_CAP_HEIGHT, KEY_CAP_MIN_WIDTH, KEY_CAP_PAD_X, LINE, RADIUS_KBD, RADIUS_SM,
+    SHADOW_BLUR, SHADOW_OFFSET_Y, SHADOW_RING_ALPHA,
 };
 use super::{current, text, Icon, Look, TokenKey};
 
@@ -19,11 +19,22 @@ use super::{current, text, Icon, Look, TokenKey};
 #[derive(IntoElement)]
 pub struct KeyCap {
     label: SharedString,
+    height: f32,
 }
 
 pub fn key_cap(label: impl Into<SharedString>) -> KeyCap {
     KeyCap {
         label: label.into(),
+        height: KEY_CAP_HEIGHT,
+    }
+}
+
+impl KeyCap {
+    /// A cap `height` high instead of [`KEY_CAP_HEIGHT`] (the 18 px caps
+    /// inside a chip).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
     }
 }
 
@@ -36,7 +47,7 @@ impl RenderOnce for KeyCap {
             .items_center()
             .justify_center()
             .min_w(px(KEY_CAP_MIN_WIDTH))
-            .h(px(KEY_CAP_HEIGHT))
+            .h(px(self.height))
             .px(px(KEY_CAP_PAD_X))
             .rounded(px(RADIUS_KBD))
             .bg(look.color(TokenKey::Raised))
@@ -107,4 +118,33 @@ pub fn floating_layer<E: Styled>(look: &Look, el: E) -> E {
                 inset: false,
             },
         ])
+}
+
+/// The view of a tooltip: a small floating layer, `surface`, radius `sm`,
+/// padding 4 8, `desc` in `fg-2`. Debug selector `tooltip:<text>`.
+pub struct Tooltip {
+    text: SharedString,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = current(cx).clone();
+        let text = self.text.clone();
+        floating_layer(
+            &look,
+            text::desc(div())
+                .debug_selector(move || format!("tooltip:{text}"))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(RADIUS_SM))
+                .bg(look.color(TokenKey::Surface))
+                .text_color(look.color(TokenKey::Fg2)),
+        )
+        .child(self.text.clone())
+    }
+}
+
+/// A tooltip showing `text`, for gpui's `.tooltip(...)` builder.
+pub fn tooltip(text: SharedString, cx: &mut App) -> AnyView {
+    cx.new(|_| Tooltip { text }).into()
 }

@@ -168,6 +168,49 @@ pub const CARD_SELECTED_RING: f32 = 1.5;
 
 pub const PALETTE_WIDTH: f32 = 640.0;
 pub const PALETTE_TOP: f32 = 112.0;
+/// The least room kept between the palette and the window's edges (left,
+/// right and bottom) in a small window.
+pub const PALETTE_MARGIN: f32 = 16.0;
+/// Input row: padding 18 18 14 22, gap 12, an 18 px search icon and one
+/// line of `text::input` (16/24).
+pub const PALETTE_INPUT_PAD_TOP: f32 = 18.0;
+pub const PALETTE_INPUT_PAD_RIGHT: f32 = 18.0;
+pub const PALETTE_INPUT_PAD_BOTTOM: f32 = 14.0;
+pub const PALETTE_INPUT_PAD_LEFT: f32 = 22.0;
+pub const PALETTE_INPUT_GAP: f32 = 12.0;
+pub const PALETTE_SEARCH_ICON: f32 = 18.0;
+pub const PALETTE_INPUT_LINE_HEIGHT: f32 = 24.0;
+/// The input row's height: 18 + 24 + 14 = 56.
+pub const PALETTE_INPUT_HEIGHT: f32 =
+    PALETTE_INPUT_PAD_TOP + PALETTE_INPUT_LINE_HEIGHT + PALETTE_INPUT_PAD_BOTTOM;
+/// Chip row: padding 0 18 14, gap 6; chips are [`CHIP_HEIGHT`] pills with
+/// [`CHIP_PAD_X`]. The Projects chip has padding 0 8 0 14 and gap 8 before
+/// its [`KEY_CAP_HEIGHT_IN_CHIP`] caps.
+pub const PALETTE_CHIP_GAP: f32 = 6.0;
+pub const PALETTE_CHIP_ROW_PAD_X: f32 = 18.0;
+pub const PALETTE_CHIP_ROW_PAD_BOTTOM: f32 = 14.0;
+pub const PALETTE_CHIP_KEYS_PAD_RIGHT: f32 = 8.0;
+pub const PALETTE_CHIP_KEYS_GAP: f32 = 8.0;
+/// The chip row's height: 30 + 14 = 44.
+pub const PALETTE_CHIP_ROW_HEIGHT: f32 = CHIP_HEIGHT + PALETTE_CHIP_ROW_PAD_BOTTOM;
+/// List: the board's fixed height (it shrinks only in small windows) and
+/// its padding. Rows are [`LIST_ROW_HEIGHT`] with [`LIST_ROW_PAD_X`],
+/// [`LIST_ROW_GAP`], radius [`RADIUS_ROW`] and a [`ICON_SIZE`] icon.
+pub const PALETTE_LIST_HEIGHT: f32 = 404.0;
+pub const PALETTE_LIST_PAD: f32 = 8.0;
+/// Group label padding: 8 12 6 for the first group, 12 12 6 after.
+pub const PALETTE_GROUP_PAD_TOP_FIRST: f32 = 8.0;
+pub const PALETTE_GROUP_PAD_TOP: f32 = 12.0;
+pub const PALETTE_GROUP_PAD_X: f32 = 12.0;
+pub const PALETTE_GROUP_PAD_BOTTOM: f32 = 6.0;
+/// Between the key caps of one row's chord.
+pub const PALETTE_ROW_KEY_GAP: f32 = 3.0;
+/// Footer: height 40 under a 1 px `line`, padding 0 20, gap 16 between
+/// items and 6 inside one.
+pub const PALETTE_FOOTER_HEIGHT: f32 = 40.0;
+pub const PALETTE_FOOTER_PAD_X: f32 = 20.0;
+pub const PALETTE_FOOTER_GAP: f32 = 16.0;
+pub const PALETTE_FOOTER_ITEM_GAP: f32 = 6.0;
 pub const SETTINGS_WIDTH: f32 = 920.0;
 pub const SETTINGS_HEIGHT: f32 = 640.0;
 pub const SETTINGS_NAV_WIDTH: f32 = 220.0;
@@ -225,6 +268,27 @@ pub fn status_line_y(window_height: f32) -> f32 {
     window_height - STATUS_LINE_FROM_BOTTOM
 }
 
+/// Where the palette goes in a window `window_w` x `window_h`: its left
+/// edge, its width and its list's height. The width leaves
+/// [`PALETTE_MARGIN`] on both sides and the left edge centres it; the list
+/// shrinks so the panel's bottom edge, its two 1 px edges included, stays
+/// [`PALETTE_MARGIN`] above the window's bottom, never below 0 nor above
+/// [`PALETTE_LIST_HEIGHT`].
+pub fn palette_frame(window_w: f32, window_h: f32) -> (f32, f32, f32) {
+    let width = PALETTE_WIDTH.min(window_w - 2.0 * PALETTE_MARGIN);
+    let left = (window_w - width) / 2.0;
+    let list = (window_h
+        - PALETTE_TOP
+        - PALETTE_INPUT_HEIGHT
+        - PALETTE_CHIP_ROW_HEIGHT
+        - LINE
+        - PALETTE_FOOTER_HEIGHT
+        - 2.0 * LINE
+        - PALETTE_MARGIN)
+        .clamp(0.0, PALETTE_LIST_HEIGHT);
+    (left, width, list)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +300,15 @@ mod tests {
         assert_eq!(TAB_ROW_LINE_Y, 89.0);
         assert_eq!(PANE_TOP, 90.0);
         assert_eq!(status_line_y(BOARD_HEIGHT), 771.0);
+    }
+
+    #[test]
+    fn palette_frame_fits_window() {
+        assert_eq!(palette_frame(1280.0, 800.0), (320.0, 640.0, 404.0));
+        assert_eq!(palette_frame(600.0, 400.0), (16.0, 568.0, 129.0));
+        // Too short for any list: zero, never negative.
+        assert_eq!(palette_frame(600.0, 200.0).2, 0.0);
+        assert_eq!(PALETTE_INPUT_HEIGHT, 56.0);
+        assert_eq!(PALETTE_CHIP_ROW_HEIGHT, 44.0);
     }
 }

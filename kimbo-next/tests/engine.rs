@@ -228,3 +228,18 @@ fn renderer_ends_a_synchronized_hold() {
 fn alternate_screen_has_no_history() {
     conformance::alternate_screen_has_no_history(MAKE);
 }
+
+#[test]
+fn clear_buffer_keeps_cursor_row_on_top() {
+    conformance::clear_buffer_keeps_cursor_row_on_top(MAKE);
+}
+
+#[test]
+fn clear_buffer_at_top_is_a_noop() {
+    conformance::clear_buffer_at_top_is_a_noop(MAKE);
+}
+
+#[test]
+fn clear_buffer_on_alternate_screen() {
+    conformance::clear_buffer_on_alternate_screen(MAKE);
+}

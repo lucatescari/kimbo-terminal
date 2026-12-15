@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, Entity, FocusHandle, MouseUpEvent,
-    Pixels, Point, Result, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
+    MouseUpEvent, Pixels, Point, Result, SharedString, Subscription, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -19,16 +19,19 @@ use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::look::{self, Base, Look, TokenKey};
+use crate::palette::model::PaletteMode;
+use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
-    FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, SplitDown,
-    SplitRight, ToggleFullscreen, ZoomWindow,
+    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
+    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
+    ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -72,6 +75,10 @@ pub struct KimboWindow {
     status_shown: Option<(String, String)>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
+    /// The command palette, while it is open; drawn over everything.
+    palette: Option<Entity<CommandPalette>>,
+    /// The window's subscription to the open palette's events.
+    palette_events: Option<Subscription>,
     _activation: Subscription,
     _look: Subscription,
     _cwd_poll: Task<()>,
@@ -157,17 +164,33 @@ fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWin
     let _ = (look, window, cx);
 }
 
+/// What a new window opens with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// The main window: the saved session's tabs and the session autosave
+    /// (with a `Startup` global).
+    Session,
+    /// File > New Window: one tab in the launch's default folder, no
+    /// autosave. Two windows writing one `session.json` would overwrite
+    /// each other; per-window sessions are the session block's.
+    Fresh,
+}
+
 impl KimboWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
         let look = look::current(cx).clone();
         // With a `Startup` global (the app), today's tabs (its look is the
         // `Look` global, see `startup::install`); without one (tests, the
-        // bench), one tab.
-        let startup = cx.try_global::<Startup>().map(|s| {
-            let dirs: Vec<Option<PathBuf>> =
-                s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-            (dirs, s.active)
+        // bench), one tab. A fresh window opens one tab in the default
+        // folder either way.
+        let startup = cx.try_global::<Startup>().map(|s| match opening {
+            Opening::Session => {
+                let dirs: Vec<Option<PathBuf>> =
+                    s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
+                (dirs, s.active)
+            }
+            Opening::Fresh => (vec![s.launch_dir(None)], 0),
         });
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
@@ -221,6 +244,7 @@ impl KimboWindow {
         }
         let autosave = cx
             .try_global::<Startup>()
+            .filter(|_| opening == Opening::Session)
             .map(|s| s.data.clone())
             .map(|data| {
                 let timer = cx.spawn(
@@ -253,6 +277,8 @@ impl KimboWindow {
             drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
+            palette: None,
+            palette_events: None,
             _activation: activation,
             _look: look_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
@@ -330,6 +356,18 @@ impl KimboWindow {
             let front = self.tabs.live_cwd(self.tabs.active(), cx);
             s.launch_dir(front)
         });
+        self.new_tab_in(cwd, window, cx);
+    }
+
+    /// Opens a tab in front in `cwd` (`None`: the launch's default
+    /// folder). A shell that cannot start is logged, the bell rings and no
+    /// tab opens.
+    pub fn new_tab_in(
+        &mut self,
+        cwd: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let look = look::current(cx).clone();
         if let Err(error) = self.tabs.new_tab_at(cwd, &look, window, cx) {
             log::error!("could not open a tab: {error:#}");
@@ -667,13 +705,13 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
-    /// The next tab, wrapping (⌃Tab).
+    /// The next tab, wrapping (⌘]).
     fn activate_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_next(window, cx);
         self.autosave_now(cx);
     }
 
-    /// The previous tab, wrapping (⌃⇧Tab).
+    /// The previous tab, wrapping (⌘[).
     fn activate_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_prev(window, cx);
         self.autosave_now(cx);
@@ -749,6 +787,79 @@ impl KimboWindow {
         self.status_shown.as_ref()
     }
 
+    /// The command palette, while it is open.
+    pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
+        self.palette.as_ref()
+    }
+
+    /// Opens the command palette in `mode` (an open one switches to it).
+    /// Commands run in the focused pane of the tab in front, or on the
+    /// window when it has no terminal.
+    pub fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
+            return;
+        }
+        // Mascot hook: the mascot block plays "curious" here.
+        let target = self
+            .tabs
+            .active_view()
+            .map(|view| view.read(cx).focus_handle().clone())
+            .unwrap_or_else(|| self.focus_handle.clone());
+        let tabs = (0..self.tabs.len())
+            .map(|ix| (self.tabs.id(ix), self.tabs.label(ix)))
+            .collect();
+        let palette = cx.new(|cx| CommandPalette::new(mode, Some(target), tabs, window, cx));
+        let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
+            PaletteEvent::Dismiss => this.close_palette(window, cx),
+            PaletteEvent::Run(action) => {
+                // Close first, so the action runs on the pane with the
+                // focus back on it. gpui defers the dispatch until after
+                // this handler, so it never re-enters this view.
+                let action = action.boxed_clone();
+                this.close_palette(window, cx);
+                window.dispatch_action(action, cx);
+            }
+            PaletteEvent::OpenProject(path) => {
+                let path = path.clone();
+                this.close_palette(window, cx);
+                // Mascot hook: the mascot block plays "excited" here.
+                this.new_tab_in(Some(path), window, cx);
+            }
+            PaletteEvent::ActivateTab(id) => {
+                // By identity: a tab may have closed since the palette
+                // opened, moving the ones after it. A closed tab's row only
+                // closes the palette.
+                let ix = this.tabs.index_of(*id);
+                this.close_palette(window, cx);
+                if let Some(ix) = ix {
+                    this.activate_tab(ix, window, cx);
+                }
+            }
+        });
+        self.palette = Some(palette);
+        self.palette_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes the command palette and gives the keys back to the focused
+    /// pane of the tab in front (its cursor is solid again), or to the
+    /// window when it has no terminal.
+    pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.take().is_none() {
+            return;
+        }
+        self.palette_events = None;
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
     /// Sets the window opacity of every window (the look is shared):
     /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
@@ -790,7 +901,7 @@ impl Render for KimboWindow {
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let root = cx.entity();
-        let row = tab_row(&self.tabs, look, &root, window);
+        let row = tab_row(&self.tabs, look, &root, window, cx);
         let panes = pane_area(
             &self.tabs,
             look,
@@ -833,10 +944,38 @@ impl Render for KimboWindow {
                 this.save_session_blocking(cx);
                 cx.propagate();
             }))
+            // ⌘N with this window in front: the new one cascades from it.
+            .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
+                let display = window.display(cx).map(|d| (d.id(), d.visible_bounds()));
+                open_fresh_window_from(window.bounds(), display, cx).detach_and_log_err(cx);
+            }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
                 this.cycle_theme(cx);
             }))
+            .on_action(cx.listener(|this, _: &ClearBuffer, _, cx| {
+                if let Some(view) = this.tabs.active_view() {
+                    view.update(cx, |view, cx| view.clear_buffer(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            // ⌘K: closed, open on Commands; open in any mode, close.
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                if this.palette.is_some() {
+                    this.close_palette(window, cx);
+                } else {
+                    this.open_palette(PaletteMode::Commands, window, cx);
+                }
+            }))
+            // ⌘O: closed, open on Projects; open on Projects, close; open in
+            // another mode, switch to Projects (today's toggleProjectsPalette).
+            .on_action(cx.listener(|this, _: &ToggleProjects, window, cx| {
+                let mode = this.palette.as_ref().map(|p| p.read(cx).mode());
+                if mode == Some(PaletteMode::Projects) {
+                    this.close_palette(window, cx);
+                } else {
+                    this.open_palette(PaletteMode::Projects, window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
             )
@@ -877,6 +1016,9 @@ impl Render for KimboWindow {
             .child(panes)
             .child(status)
             .children(mascot)
+            // Last, over everything; a child of the root so the window's
+            // actions stay reachable while its field has the focus.
+            .children(self.palette.clone())
     }
 }
 
@@ -931,17 +1073,165 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
     open_window_with(options, cx)
 }
 
+/// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
+/// the launch's default folder, whatever the saved session holds, and no
+/// session autosave. Centred: used when no window is in front.
+pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    open_window_as(Opening::Fresh, options, cx)
+}
+
+/// How far a new window sits right of and below the window in front.
+const CASCADE: Pixels = px(22.0);
+
+/// [`open_fresh_window`] cascaded from `front` (the bounds of the window in
+/// front) on its display, whose usable area (less the menu bar and the
+/// Dock) is `visible`: see [`cascade_bounds`].
+pub(crate) fn open_fresh_window_from(
+    front: Bounds<Pixels>,
+    display: Option<(DisplayId, Bounds<Pixels>)>,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let mut options = main_window_options(cx);
+    let bounds = match display {
+        Some((id, visible)) => {
+            options.display_id = Some(id);
+            cascade_bounds(front, visible)
+        }
+        None => Bounds::new(front.origin + gpui::point(CASCADE, CASCADE), front.size),
+    };
+    options.window_bounds = Some(WindowBounds::Windowed(bounds));
+    open_window_as(Opening::Fresh, options, cx)
+}
+
+/// Where a window cascaded from `front` goes: [`CASCADE`] right and down,
+/// the same size, so the user sees the new window appear. It stays inside
+/// `visible` (the display's usable area): its size is cut to fit, and once
+/// the cascaded window would leave the area it starts again at the area's
+/// top left.
+pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let size = size(
+        front.size.width.min(visible.size.width),
+        front.size.height.min(visible.size.height),
+    );
+    let mut origin = front.origin + gpui::point(CASCADE, CASCADE);
+    origin.x = origin.x.max(visible.origin.x);
+    origin.y = origin.y.max(visible.origin.y);
+    if origin.x + size.width > visible.right() || origin.y + size.height > visible.bottom() {
+        origin = visible.origin;
+    }
+    Bounds::new(origin, size)
+}
+
+/// Saves the session of every window that owns one, now (Quit). A window
+/// gpui has out for a dispatch is skipped: it saved itself first.
+pub(crate) fn save_all_sessions(cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(window) = window.downcast::<KimboWindow>() {
+            let _ = window.update(cx, |root, _, cx| root.save_session_blocking(cx));
+        }
+    }
+}
+
 /// Opens a main window with `options` (the bench opens one that does not
 /// take focus).
 pub(crate) fn open_window_with(
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
-    cx.open_window(options, |window, cx| {
+    open_window_as(Opening::Session, options, cx)
+}
+
+fn open_window_as(
+    opening: Opening,
+    options: WindowOptions,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
+    cx.open_window(options, move |window, cx| {
         // The platform window exists by now; hide AppKit's own traffic
         // lights so only Kimbo's are visible.
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
-        cx.new(|cx| KimboWindow::new(window, cx))
+        cx.new(|cx| KimboWindow::new(opening, window, cx))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    /// A 1440 x 900 display less a 25 px menu bar and a 70 px Dock.
+    const VISIBLE: (f32, f32, f32, f32) = (0.0, 25.0, 1440.0, 805.0);
+
+    fn visible() -> Bounds<Pixels> {
+        let (x, y, w, h) = VISIBLE;
+        rect(x, y, w, h)
+    }
+
+    #[test]
+    fn cascade_moves_right_and_down_inside_the_display() {
+        let front = rect(100.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(122.0, 122.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_wraps_to_the_top_left_before_leaving_the_display() {
+        // Right edge: 530 + 22 + 900 = 1452 > 1440.
+        let front = rect(530.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+        // Bottom edge: 220 + 22 + 600 = 842 > 830.
+        let front = rect(100.0, 220.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+        // Exactly touching the bottom right still fits.
+        let front = rect(518.0, 208.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(540.0, 230.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_cuts_a_window_larger_than_the_display() {
+        // A window as large as the whole display (menu bar included).
+        let front = rect(0.0, 0.0, 1440.0, 900.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 1440.0, 805.0)
+        );
+    }
+
+    #[test]
+    fn cascade_from_a_window_partly_off_the_display() {
+        // Dragged above and left of the usable area: the new one starts
+        // inside it.
+        let front = rect(-200.0, 0.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_on_a_display_left_of_the_main_one() {
+        let visible = rect(-1920.0, 0.0, 1920.0, 1080.0);
+        let front = rect(-1800.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible),
+            rect(-1778.0, 122.0, 900.0, 600.0)
+        );
+    }
 }

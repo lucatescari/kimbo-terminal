@@ -185,12 +185,8 @@ impl TerminalView {
 
     /// The buffer was cleared (⌘L): runs the query again over what is
     /// left and raises [`TerminalEvent::FindUpdated`]. Nothing without a
-    /// query.
-    ///
-    /// MERGE: plan 2's `TerminalView::clear_buffer` is not on this lane.
-    /// When the lanes merge, `clear_buffer` calls this after the engine's
-    /// clear (and `tests/find.rs::clear_buffer_reruns_the_query` presses
-    /// cmd-l instead of calling it).
+    /// query. [`TerminalView::clear_buffer`] calls it after the engine's
+    /// clear.
     pub fn find_after_clear(&mut self, cx: &mut Context<Self>) {
         if self.find.is_none() {
             return;

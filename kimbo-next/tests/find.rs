@@ -335,12 +335,8 @@ async fn new_output_keeps_the_current_match(cx: &mut TestAppContext) {
     assert_eq!(seen.get(), 1, "FindUpdated once");
 }
 
-/// Clearing the buffer re-runs the query: nothing is left to find.
-///
-/// MERGE: plan 2's `TerminalView::clear_buffer` (⌘L) is not on this lane.
-/// Until it is, the test clears the engine (cursor home, erase screen and
-/// scrollback) and calls the hook the clear path will call. Once plan 2
-/// is in, replace both with `vcx.simulate_keystrokes("cmd-l")`.
+/// Clearing the buffer (⌘L, through the real keymap) re-runs the query:
+/// only the cursor's row ("d") is left, so nothing is found.
 #[gpui::test]
 async fn clear_buffer_reruns_the_query(cx: &mut TestAppContext) {
     install(cx, NEEDLES);
@@ -350,12 +346,7 @@ async fn clear_buffer_reruns_the_query(cx: &mut TestAppContext) {
     assert_eq!(s.total, 3);
     let (seen, _subscription) = count_find_updates(&mut vcx, &view);
 
-    vcx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.pane().engine().feed(b"\x1b[H\x1b[2J\x1b[3J");
-            view.find_after_clear(cx);
-        })
-    });
+    vcx.simulate_keystrokes("cmd-l");
     draw(&mut vcx);
     let s = status(&mut vcx, &view);
     assert_eq!(s.total, 0);

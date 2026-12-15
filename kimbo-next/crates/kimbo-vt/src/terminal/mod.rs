@@ -277,6 +277,16 @@ impl Terminal {
         self.core.modes.get(Mode::SynchronizedOutput)
     }
 
+    /// Clear buffer (an app action such as Kimbo's Cmd+L, not an escape
+    /// sequence), as xterm.js `Terminal.clear()`: the cursor's row becomes
+    /// the top row of the active screen, its other rows and all its history
+    /// are erased, and the cursor keeps its column. A no-op with the cursor
+    /// on row 0 and no history. Damages the whole screen.
+    pub fn clear_buffer(&mut self) {
+        self.core.clear_buffer();
+        self.core.prune_links();
+    }
+
     /// End a synchronized output hold that ran out of time (Ghostty's
     /// `Termio.resetSynchronizedOutput`). The mode is reset without an event:
     /// the caller is the renderer, which knows.

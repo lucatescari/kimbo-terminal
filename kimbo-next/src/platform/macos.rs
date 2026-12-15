@@ -103,3 +103,14 @@ pub fn apply_vibrancy(window: &Window, material: Material, dark: bool) -> anyhow
     )
     .context("installing the effect view")
 }
+
+/// `-[NSApplication orderFrontStandardAboutPanel:]`, on the main thread
+/// only.
+pub(super) fn show_about_panel() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        log::debug!("About panel: not on the main thread");
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    app.orderFrontStandardAboutPanel(None);
+}

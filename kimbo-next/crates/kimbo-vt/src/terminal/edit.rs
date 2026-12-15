@@ -194,6 +194,25 @@ impl Core {
         }
     }
 
+    /// Clear buffer, what xterm.js `Terminal.clear()` does (an app action,
+    /// not an escape sequence): the cursor's row becomes the top row, the
+    /// other rows of the screen and all history are erased with the default
+    /// style, and the cursor keeps its column. Nothing happens with the
+    /// cursor on the top row and no history.
+    pub(crate) fn clear_buffer(&mut self) {
+        let y = self.screen.cursor.y;
+        if y == 0 && self.screen.pages.scrollback_rows() == 0 {
+            return;
+        }
+        self.screen.pages.scroll_up(y);
+        self.screen.pages.erase_history();
+        for row in 1..self.rows() {
+            self.screen.pages.blank_row(row, &Style::default());
+        }
+        self.screen.cursor.y = 0;
+        self.full_damage = true;
+    }
+
     /// Ghostty's `Screen.scrollClear`: the screen's rows down to the last
     /// one with text go into history. The cursor stays on the row it was
     /// on, which moved up with the content; a cursor whose row went into

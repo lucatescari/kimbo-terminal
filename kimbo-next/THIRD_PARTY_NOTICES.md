@@ -1,7 +1,8 @@
 # Third-party notices
 
 Kimbo Next bundles the fonts below (`assets/fonts/`, compiled into the
-binary). Each licence text sits next to its font.
+binary). Each licence text sits next to its font. It also contains code
+ported from the projects listed under Code.
 
 ## Geist and Geist Mono
 
@@ -23,3 +24,11 @@ binary). Each licence text sits next to its font.
 - File: JetBrainsMonoNerdFontMono-Regular.ttf, SHA-256 `f01031f40e48dc29e1112e6b0b0450a2c6cd097f3f35cfff05c55cb311f8034c`
 - Also the fallback for Private Use Area glyphs (Nerd Font icons).
 - Licence: SIL Open Font License 1.1, full text in `assets/fonts/JetBrainsMonoNerdFont-OFL.txt` (SHA-256 `30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad`).
+
+## Code
+
+### gpui text input example
+
+- Upstream: gpui 0.3.0 (https://github.com/zed-industries/zed, `crates/gpui/examples/input.rs`), Copyright the Zed Industries authors.
+- Used in: `src/palette/field.rs`, the command palette's query field, ported and cut to one line (the changes are listed in the file's header).
+- Licence: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).

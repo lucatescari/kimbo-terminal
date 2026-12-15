@@ -13,3 +13,12 @@ pub use command_keys::end_composition_on_command_keys;
 
 #[cfg(target_os = "macos")]
 pub use macos::{apply_vibrancy, Material};
+
+/// Shows AppKit's standard About panel (name, version and icon from the
+/// bundle), as today's Kimbo > About does. Does nothing off the main
+/// thread (gpui's test platform runs tests on worker threads) and on other
+/// platforms.
+pub fn show_about_panel() {
+    #[cfg(target_os = "macos")]
+    macos::show_about_panel();
+}
