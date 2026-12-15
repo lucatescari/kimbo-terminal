@@ -19,7 +19,7 @@ use super::{
     event_bytes, flush_input, lock, queue_engine_replies, PaneState, Shared, FRAME_INTERVAL,
     MAX_QUEUED_EVENTS, MAX_QUEUED_EVENT_BYTES, READ_CHUNK, READ_SETTLE,
 };
-use crate::engine::EngineEvent;
+use crate::engine::{ClipboardKind, EngineEvent};
 
 /// How long the reader sleeps in `poll` with nothing to read. `Drop` wakes
 /// it through the wake pipe, so this is only a backstop.
@@ -225,17 +225,43 @@ fn queue_events(shared: &Shared, events: &mut Vec<EngineEvent>) {
         return;
     }
     let mut queue = lock(&shared.events);
-    for ev in events.drain(..) {
-        if let EngineEvent::Clipboard { kind, .. } = &ev {
-            // The newest clipboard write of a kind replaces the older
-            // ones.
-            queue.retain(|old| !matches!(old, EngineEvent::Clipboard { kind: k, .. } if k == kind));
-        }
-        queue.push_back(ev);
-    }
-    let excess = queue.len().saturating_sub(MAX_QUEUED_EVENTS);
-    queue.drain(..excess);
+    merge_events(&mut queue, events, MAX_QUEUED_EVENTS);
     cap_event_bytes(&mut queue, MAX_QUEUED_EVENT_BYTES);
+}
+
+/// Append `events` to `queue`: the newest clipboard write of a kind
+/// replaces the older ones, and past `max` the oldest events are dropped.
+///
+/// Linear in the batch: one release-all can produce over 100k events, and
+/// this runs with the queue's lock held.
+fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>, max: usize) {
+    // Walk the batch newest first, keeping at most `max` events and only
+    // the newest clipboard write of each kind.
+    let mut seen: Vec<ClipboardKind> = Vec::new();
+    let mut kept: Vec<EngineEvent> = Vec::with_capacity(events.len().min(max));
+    for ev in events.drain(..).rev() {
+        if kept.len() == max {
+            break;
+        }
+        if let EngineEvent::Clipboard { kind, .. } = &ev {
+            if seen.contains(kind) {
+                continue;
+            }
+            seen.push(*kind);
+        }
+        kept.push(ev);
+    }
+    if kept.len() == max {
+        // The batch alone fills the queue.
+        queue.clear();
+    } else if !seen.is_empty() {
+        queue.retain(
+            |old| !matches!(old, EngineEvent::Clipboard { kind, .. } if seen.contains(kind)),
+        );
+    }
+    queue.extend(kept.into_iter().rev());
+    let excess = queue.len().saturating_sub(max);
+    queue.drain(..excess);
 }
 
 /// Past `max` payload bytes, the oldest inline images lose their data and
@@ -285,6 +311,99 @@ mod tests {
             anchor: RowId(0),
             col: 0,
         })
+    }
+
+    fn clip(kind: ClipboardKind, tag: u32) -> EngineEvent {
+        EngineEvent::Clipboard {
+            kind,
+            data: tag.to_string().into_bytes(),
+        }
+    }
+
+    fn tagged_image(tag: u32) -> EngineEvent {
+        EngineEvent::InlineImage(InlineImage {
+            args: tag.to_string(),
+            data: Vec::new(),
+            too_large: false,
+            anchor: RowId(0),
+            col: 0,
+        })
+    }
+
+    /// A release-all can queue a huge batch at once. Merging it is linear
+    /// (it used to rescan the queue for every clipboard event, with the
+    /// lock held), keeps the newest events, and leaves one clipboard write
+    /// per kind, the newest.
+    #[test]
+    fn huge_mixed_batch_merges_fast_and_keeps_the_newest() {
+        const N: u32 = 150_000;
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(EngineEvent::Bell);
+        queue.push_back(clip(ClipboardKind::Selection, 999_999));
+        let mut batch: Vec<EngineEvent> = (0..N)
+            .map(|i| {
+                if i % 2 == 0 {
+                    tagged_image(i)
+                } else {
+                    clip(ClipboardKind::Standard, i)
+                }
+            })
+            .collect();
+        let started = Instant::now();
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        let took = started.elapsed();
+        assert!(batch.is_empty());
+        assert!(took < Duration::from_secs(2), "merge took {took:?}");
+        // Only the newest Standard clipboard survives, at the very end.
+        let clips: Vec<_> = queue
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::Clipboard { kind, data } => {
+                    Some((*kind, String::from_utf8_lossy(data).into_owned()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clips, [(ClipboardKind::Standard, (N - 1).to_string())]);
+        assert_eq!(queue.len(), MAX_QUEUED_EVENTS);
+        // The rest are the newest images, in order.
+        let tags: Vec<u32> = queue
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::InlineImage(i) => Some(i.args.parse().unwrap()),
+                _ => None,
+            })
+            .collect();
+        let want: Vec<u32> = (0..N)
+            .step_by(2)
+            .skip((N / 2) as usize - (MAX_QUEUED_EVENTS - 1))
+            .collect();
+        assert_eq!(tags, want);
+    }
+
+    /// A small batch keeps today's rule: the queue's older events stay,
+    /// a newer clipboard write replaces an older one of the same kind only.
+    #[test]
+    fn small_batch_replaces_clipboard_of_the_same_kind_only() {
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(clip(ClipboardKind::Standard, 1));
+        queue.push_back(EngineEvent::Bell);
+        queue.push_back(clip(ClipboardKind::Selection, 2));
+        let mut batch = vec![
+            clip(ClipboardKind::Standard, 3),
+            EngineEvent::Title("t".into()),
+            clip(ClipboardKind::Standard, 4),
+        ];
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        assert_eq!(
+            Vec::from(queue),
+            [
+                EngineEvent::Bell,
+                clip(ClipboardKind::Selection, 2),
+                EngineEvent::Title("t".into()),
+                clip(ClipboardKind::Standard, 4),
+            ]
+        );
     }
 
     /// Images past the byte cap lose their data, oldest first, and keep
