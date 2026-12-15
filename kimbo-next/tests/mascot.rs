@@ -205,8 +205,17 @@ async fn command_end_happy_or_sad(cx: &mut TestAppContext) {
         "OK_ONE",
     );
     assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^"));
-    // A stray end with no start: a failure is sad all the same.
-    print_and_wait(&mut vcx, &view, "\\033]133;D;1\\007OK_TWO\n", "OK_TWO");
+    // A stray end with no start since the last end is no command (the
+    // precmd mark before a prompt): nothing changes.
+    print_and_wait(&mut vcx, &view, "\\033]133;D;1\\007STRAY\n", "STRAY");
+    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^"));
+    // A failure is sad.
+    print_and_wait(
+        &mut vcx,
+        &view,
+        "\\033]133;C\\007\\033]133;D;1\\007OK_TWO\n",
+        "OK_TWO",
+    );
     assert_eq!(face(&mut vcx, handle).as_deref(), Some(";_;"));
     // A start alone holds focused until an end comes, however late.
     advance(&mut vcx, Duration::from_millis(2000));
@@ -214,6 +223,50 @@ async fn command_end_happy_or_sad(cx: &mut TestAppContext) {
     assert_eq!(face(&mut vcx, handle).as_deref(), Some("\u{2022}_\u{2022}"));
     advance(&mut vcx, Duration::from_secs(30));
     assert_eq!(face(&mut vcx, handle).as_deref(), Some("\u{2022}_\u{2022}"));
+}
+
+/// Each shell marks a successful end before its first prompt (precmd's
+/// `133;D;0` with no command before it). Opening ten tabs is no run of
+/// commands: no "let's go!", no "you're on fire!".
+#[gpui::test]
+async fn opening_tabs_is_no_command_streak(cx: &mut TestAppContext) {
+    let script = format!("printf '\\033]133;D;0\\007READY\\n'; {SCRIPT}");
+    install_with(cx, vec!["/bin/sh".into(), "-c".into(), script]);
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.kimbo.shell_integration = true));
+    let (handle, mut vcx) = open(cx).await;
+    let command_bubbles = ["let's go!", "you're on fire!"];
+    for n in 0..=10 {
+        if n > 0 {
+            handle
+                .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+                .unwrap();
+        }
+        let view = front_view(&mut vcx, handle);
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        while !vcx.update(|_, cx| {
+            view.read(cx)
+                .visible_text()
+                .iter()
+                .any(|r| r.contains("READY"))
+        }) {
+            assert!(Instant::now() < deadline, "tab {n} never printed READY");
+            std::thread::sleep(Duration::from_millis(20));
+            draw(&mut vcx);
+        }
+        let shown = bubble(&mut vcx, handle);
+        assert!(
+            shown
+                .as_deref()
+                .is_none_or(|b| !command_bubbles.contains(&b)),
+            "tab {n}: {shown:?}"
+        );
+    }
+    assert_eq!(
+        handle
+            .update(&mut vcx, |root, _, _| root.tabs().len())
+            .unwrap(),
+        11
+    );
 }
 
 #[gpui::test]

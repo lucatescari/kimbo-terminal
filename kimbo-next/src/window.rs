@@ -167,6 +167,9 @@ pub struct KimboWindow {
     /// everything but the toasts. Its answer goes to `confirm_answer`.
     confirm: Option<Entity<ConfirmView>>,
     _confirm_events: Option<Subscription>,
+    /// Panes with a command start seen since their last end: an end in
+    /// any other pane (the precmd mark before each prompt) is no command.
+    commands_running: std::collections::HashSet<PaneId>,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -554,6 +557,7 @@ impl KimboWindow {
             welcome_events: None,
             confirm: None,
             _confirm_events: None,
+            commands_running: Default::default(),
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = settings::apply::toast_position_of(settings::current(cx));
@@ -691,11 +695,27 @@ impl KimboWindow {
         &self.mascot
     }
 
-    /// A command started or ended in one of this window's panes.
-    pub(crate) fn on_command(&self, command: crate::engine::CommandEvent, cx: &mut Context<Self>) {
+    /// A command started or ended in pane `pane` of this window. An end
+    /// counts only after a start in that pane since its last end: shells
+    /// mark an end (`133;D;0`) before every prompt, the first one too,
+    /// with no command run.
+    pub(crate) fn on_command(
+        &mut self,
+        pane: PaneId,
+        command: crate::engine::CommandEvent,
+        cx: &mut Context<Self>,
+    ) {
         let event = match command {
-            crate::engine::CommandEvent::Started => KimboEvent::CommandStart,
-            crate::engine::CommandEvent::Ended { exit } => KimboEvent::CommandEnd { exit },
+            crate::engine::CommandEvent::Started => {
+                self.commands_running.insert(pane);
+                KimboEvent::CommandStart
+            }
+            crate::engine::CommandEvent::Ended { exit } => {
+                if !self.commands_running.remove(&pane) {
+                    return;
+                }
+                KimboEvent::CommandEnd { exit }
+            }
         };
         self.mascot_event(event, cx);
     }

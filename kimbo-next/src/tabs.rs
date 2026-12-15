@@ -764,7 +764,7 @@ impl Tabs {
             // The view forwards these only with shell integration on;
             // starts and ends need not pair up.
             if let TerminalEvent::Engine(EngineEvent::Command(command)) = event {
-                this.on_command(*command, cx);
+                this.on_command(pane_id, *command, cx);
             }
             if *event == TerminalEvent::PromptJumpUnavailable {
                 this.on_prompt_jump_unavailable(window, cx);
