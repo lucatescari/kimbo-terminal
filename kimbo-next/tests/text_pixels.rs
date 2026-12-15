@@ -1,0 +1,280 @@
+//! The terminal's text overlays on the real Metal renderer (plan 4): the
+//! selection is painted in the `selection` token over the selected cells,
+//! and an unfocused pane dims it like the rest of its colours. Every check
+//! reads back pixels; nothing is stubbed. Both built-in themes.
+//!
+//! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
+//! temporary `HOME`, printing a fixed text.
+//!
+//! `harness = false`, runner and helpers copied from `tests/term_pixels.rs`
+//! and `tests/pane_pixels.rs`. Pass a substring to run only matching
+//! tests: `cargo test --test text_pixels -- dimmed`.
+
+mod support;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
+use kimbo_config::look::{builtin, Color, LookTheme};
+use kimbo_next::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH, UNFOCUSED_PANE_OPACITY};
+use kimbo_next::look::{self, Look};
+use kimbo_next::text::select::SelectionMode;
+use kimbo_next::text::GridPoint;
+use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
+
+use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
+
+/// How long a pane gets to show its output.
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
+/// Prints `$0` and waits.
+const SCRIPT: &str = "printf \"$0\"; exec cat >/dev/null";
+
+const CLEAR: [u8; 4] = [0, 0, 0, 255];
+const BOARD: gpui::Size<Pixels> = gpui::Size {
+    width: px(BOARD_WIDTH),
+    height: px(BOARD_HEIGHT),
+};
+
+fn themes() -> [LookTheme; 2] {
+    [
+        builtin("kimbo-dark").expect("built in"),
+        builtin("kimbo-light").expect("built in"),
+    ]
+}
+
+/// `c` with its alpha multiplied by the unfocused pane opacity.
+fn dimmed(c: Color) -> Color {
+    Color {
+        a: (f32::from(c.a) * UNFOCUSED_PANE_OPACITY).round() as u8,
+        ..c
+    }
+}
+
+fn gp(y: isize, col: u16) -> GridPoint {
+    GridPoint { y, col }
+}
+
+/// A headless app in `theme` whose panes print `text` (a `printf`
+/// format).
+fn app_in(theme: &LookTheme, tag: &str, text: &str) -> HeadlessAppContext {
+    let mut cx = headless();
+    cx.update(|cx| {
+        look::install(
+            cx,
+            Look {
+                theme: theme.clone(),
+                ..Look::builtin_default()
+            },
+        )
+    });
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        SCRIPT.into(),
+        text.into(),
+    ]);
+    cx.update(|cx| cx.set_global(launch));
+    cx
+}
+
+fn dispatch(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    action: impl gpui::Action,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(action), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+fn pane_views(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+) -> Vec<Entity<TerminalView>> {
+    cx.update(|cx| {
+        let panes = window.read(cx).expect("window open").tabs().panes(0);
+        panes
+            .ids()
+            .into_iter()
+            .map(|id| panes.view(id).expect("pane exists").clone())
+            .collect()
+    })
+}
+
+/// Draws frames until every view shows `first` on its first row.
+fn wait_for(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    views: &[Entity<TerminalView>],
+    first: &str,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        cx.run_until_parked();
+        let _ = capture(cx, window);
+        let ready = views.iter().all(|view| {
+            cx.update(|cx| {
+                view.read(cx)
+                    .visible_text()
+                    .first()
+                    .is_some_and(|row| row == first)
+            })
+        });
+        if ready {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the panes never showed {first:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn cell(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, col: u16) -> Bounds<Pixels> {
+    cx.update(|cx| view.read(cx).cell_bounds(col, 0))
+        .expect("a frame was drawn")
+}
+
+fn select(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    from: GridPoint,
+    to: GridPoint,
+) {
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.select(from, to, SelectionMode::Cell, cx)
+        })
+    });
+}
+
+// ---------------------------------------------------------------------------
+
+/// "a    b" with cells 0 to 5 selected: a selected blank is `selection`
+/// over `bg`; a cell past the selection is `bg`.
+fn selection_is_drawn_over_cells() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("sel-{slug}"), "\\033[?25la    b");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = pane_views(&mut cx, window)[0].clone();
+        wait_for(&mut cx, window, std::slice::from_ref(&view), "a    b");
+        let scale = scale_factor(&mut cx, window);
+
+        let before = capture(&mut cx, window);
+        let probe = cell(&mut cx, &view, 2).center();
+        assert_within(
+            pixel(&before, scale, probe),
+            bg,
+            0,
+            &format!("{slug}: col 2 before selecting"),
+        );
+
+        select(&mut cx, &view, gp(0, 0), gp(0, 5));
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, probe),
+            composite(t.selection, bg),
+            1,
+            &format!("{slug}: a selected blank"),
+        );
+        let past = cell(&mut cx, &view, 8).center();
+        assert_within(
+            pixel(&image, scale, past),
+            bg,
+            0,
+            &format!("{slug}: col 8, not selected"),
+        );
+    }
+}
+
+/// A split: the selection in the unfocused (left) pane is drawn at the
+/// unfocused opacity; the focused pane, not touched, shows no selection.
+fn dimmed_pane_dims_its_selection() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("dim-sel-{slug}"), "\\033[?25lx");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::SplitRight);
+        let views = pane_views(&mut cx, window);
+        assert_eq!(views.len(), 2, "the split made two panes");
+        wait_for(&mut cx, window, &views, "x");
+        let (left, right) = (views[0].clone(), views[1].clone());
+        assert!(cx.update(|cx| left.read(cx).is_dimmed()), "left is dimmed");
+        let scale = scale_factor(&mut cx, window);
+
+        select(&mut cx, &left, gp(0, 4), gp(0, 10));
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, cell(&mut cx, &left, 6).center()),
+            composite(dimmed(t.selection), bg),
+            1,
+            &format!("{slug}: the unfocused pane's selected blank"),
+        );
+        assert_within(
+            pixel(&image, scale, cell(&mut cx, &right, 6).center()),
+            bg,
+            0,
+            &format!("{slug}: the focused pane, no selection"),
+        );
+
+        // The same selection in the focused pane is at full colour.
+        select(&mut cx, &right, gp(0, 4), gp(0, 10));
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, cell(&mut cx, &right, 6).center()),
+            composite(t.selection, bg),
+            1,
+            &format!("{slug}: the focused pane's selected blank"),
+        );
+    }
+}
+
+fn main() -> ExitCode {
+    let selection = support::runner::Selection::from_args();
+    let tests: [(&str, fn()); 2] = [
+        (
+            "selection_is_drawn_over_cells",
+            selection_is_drawn_over_cells,
+        ),
+        (
+            "dimmed_pane_dims_its_selection",
+            dimmed_pane_dims_its_selection,
+        ),
+    ];
+    let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    let selected = selection.select(&names);
+    let mut failed = false;
+    for (name, test) in tests {
+        if !selected.contains(&name) {
+            continue;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(test)) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed = true;
+            }
+        }
+    }
+    support::remove_test_homes();
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

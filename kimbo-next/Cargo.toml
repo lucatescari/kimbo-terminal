@@ -157,6 +157,12 @@ name = "pane_pixels"
 path = "tests/pane_pixels.rs"
 harness = false
 
+# The selection overlay in real Metal frames: same runner as term_pixels.
+[[test]]
+name = "text_pixels"
+path = "tests/text_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]

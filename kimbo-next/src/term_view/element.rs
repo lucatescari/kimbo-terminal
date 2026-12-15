@@ -4,13 +4,15 @@
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
-//! the element, and registers the view as the window's text input handler
+//! the element, with the selection over the text and under the cursor,
+//! and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
 use gpui::{
-    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign, Window,
+    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, CursorStyle,
+    DispatchPhase, Element, ElementId, Entity, GlobalElementId, HitboxBehavior, InspectorElementId,
+    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign,
+    Window,
 };
 
 use super::ime::TerminalInputHandler;
@@ -79,9 +81,12 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.view.update(cx, |view, cx| {
-            view.prepare_frame(grid_bounds(bounds), window, cx)
-        })
+        let grid = grid_bounds(bounds);
+        let mut frame = self
+            .view
+            .update(cx, |view, cx| view.prepare_frame(grid, window, cx));
+        frame.hitbox = Some(window.insert_hitbox(grid, HitboxBehavior::Normal));
+        frame
     }
 
     fn paint(
@@ -102,6 +107,20 @@ impl Element for TerminalElement {
         // The grid's own box: input outside it (the padding) is not the
         // program's.
         let bounds = grid_bounds(bounds);
+        // An I-beam over the grid; an arrow while the program tracks the
+        // mouse and Shift is up (a press is then the program's).
+        if let Some(hitbox) = &frame.hitbox {
+            let style = if frame.program_mouse && !window.modifiers().shift {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            };
+            window.set_cursor_style(style, hitbox);
+        }
+        if frame.program_mouse {
+            // Shift changes the pointer: draw again when it does.
+            window.on_modifiers_changed(|_, window, _| window.refresh());
+        }
         // IME and dead keys reach the view through this, while it has focus.
         let focus = self.view.read(cx).focus_handle().clone();
         window.handle_input(
@@ -125,7 +144,7 @@ impl Element for TerminalElement {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            if view.update(cx, |view, _| view.mouse_up(event)) {
+            if view.update(cx, |view, cx| view.mouse_up(event, cx)) {
                 cx.stop_propagation();
             }
         });
@@ -135,7 +154,7 @@ impl Element for TerminalElement {
                 return;
             }
             let inside = bounds.contains(&event.position);
-            view.update(cx, |view, _| view.mouse_move(event, inside));
+            view.update(cx, |view, cx| view.mouse_move(event, inside, cx));
         });
         let view = self.view.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
@@ -189,6 +208,11 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
                     .paint(at, ch, TextAlign::Left, None, window, cx);
             }
         }
+    }
+
+    // The selection, over the text and under the cursor (spike 1c).
+    for bounds in &frame.overlay.selection {
+        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
     }
 
     match &frame.cursor {

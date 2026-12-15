@@ -45,12 +45,19 @@
 //! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
 //! keeps no shaped rows and no copy of the grid, and draws from scratch
 //! when it is shown again.
+//!
+//! The mouse selects text (see `selecting`). The selection is held on row
+//! ids, so it stays on its text as output scrolls it, and is drawn as an
+//! overlay over the shaped rows (see `overlay`): the row cache never
+//! changes for it, and a view with no selection does no work for it.
 
 pub mod element;
 pub mod font;
 pub mod ime;
 pub mod input;
+pub mod overlay;
 pub mod row_cache;
+pub mod selecting;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -75,6 +82,7 @@ use crate::pane::{Pane, PaneOptions, PaneState};
 
 pub use element::TerminalElement;
 pub use font::{CellMetrics, FALLBACK_FAMILY};
+pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
 
 use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha};
@@ -190,6 +198,13 @@ pub struct Frame {
     pub(crate) cursor: Option<CursorPaint>,
     /// Text an input method is composing, drawn over the cursor.
     pub(crate) marked: Option<ime::MarkedPaint>,
+    /// The selection, painted over the text and under the cursor.
+    pub(crate) overlay: OverlayPaint,
+    /// The program tracks the mouse: the pointer is an arrow over the grid
+    /// unless Shift is held.
+    pub(crate) program_mouse: bool,
+    /// The grid's hitbox, for the pointer style (set by the element).
+    pub(crate) hitbox: Option<gpui::Hitbox>,
 }
 
 /// What a view writes into its engine once its shell has exited (today's
@@ -277,6 +292,13 @@ pub struct TerminalView {
     /// Option as Meta for this pane's keys.
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
+    /// The selection (see `selecting`), held on row ids.
+    selection: Option<crate::text::select::Selection>,
+    select_state: selecting::SelectState,
+    /// The screen rows the selection was drawn on in the last frame.
+    overlay_rows: Vec<u16>,
+    /// The `selection` token.
+    selection_color: Hsla,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -358,6 +380,7 @@ impl TerminalView {
             colors_dirty: false,
             opacity: look.opacity.clamp(0.0, 1.0),
             outline: look.color(TokenKey::Fg3),
+            selection_color: look.color(TokenKey::Selection),
             dimmed: false,
             rows: Vec::new(),
             cursor: EngineCursor::default(),
@@ -384,6 +407,9 @@ impl TerminalView {
             focus_handle,
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
+            selection: None,
+            select_state: selecting::SelectState::default(),
+            overlay_rows: Vec::new(),
             marked: None,
             visible: true,
             exit_reported: false,
@@ -446,7 +472,7 @@ impl TerminalView {
     }
 
     /// Sends the user's input (keys, pastes) to the program. Typing
-    /// scrolls to the bottom. Returns `false` when the pane refused it
+    /// scrolls to the bottom and clears the selection. Returns `false` when the pane refused it
     /// (its pending input is full; the pane logs that).
     pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
         if bytes.is_empty() {
@@ -456,6 +482,8 @@ impl TerminalView {
             self.scroll_to_bottom();
             cx.notify();
         }
+        // Typing or pasting ends the selection (xterm, today's app).
+        self.clear_selection(cx);
         self.pane.write(bytes)
     }
 
@@ -607,6 +635,7 @@ impl TerminalView {
         }
         self.opacity = look.opacity.clamp(0.0, 1.0);
         self.outline = look.color(TokenKey::Fg3);
+        self.selection_color = look.color(TokenKey::Selection);
         cx.notify();
     }
 
@@ -762,6 +791,7 @@ impl TerminalView {
         let (cols, rows) = engine.size();
         self.grid = (cols, rows);
         let cursor = engine.cursor();
+        let mouse_mode = engine.mouse_mode().0;
         // Damage names screen rows. A scrolled viewport shows other rows,
         // so it reads every visible row; unchanged ones keep their shaped
         // copy (see below).
@@ -784,6 +814,7 @@ impl TerminalView {
         }
         drop(engine);
         self.drawn_offset = offset;
+        self.follow_tracking(mouse_mode);
 
         if let Some(colors) = colors {
             self.colors_dirty = false;
@@ -859,12 +890,58 @@ impl TerminalView {
 
         let mut background = rgb_to_rgba(self.colors.background);
         background.a = self.opacity;
+        let overlay = self.overlay_paint(bounds.origin);
         Frame {
             rows,
             cell: self.cell_size(),
             background: background.into(),
             cursor: self.cursor_paint(bounds.origin, window),
             marked: self.marked_paint(bounds.origin, window),
+            overlay,
+            program_mouse: self.program_tracks_mouse(),
+            hitbox: None,
+        }
+    }
+
+    /// The selection's rectangles for this frame, from its span computed
+    /// once (engine row `y` is drawn at screen row `y + drawn_offset`).
+    /// Nothing is done without a selection. A selection whose span is gone
+    /// is dropped: its rows left the buffer (evicted, or the other screen
+    /// is shown), or a finished one covers nothing; during a drag an empty
+    /// one stays while its rows are there.
+    fn overlay_paint(&mut self, origin: Point<Pixels>) -> OverlayPaint {
+        let Some(selection) = self.selection.as_ref() else {
+            self.overlay_rows.clear();
+            return OverlayPaint::default();
+        };
+        let engine = self.pane.engine();
+        let span = selection.span(&**engine);
+        let rows_gone = span.is_none()
+            && (crate::text::locate(&**engine, selection.anchor.at).is_none()
+                || crate::text::locate(&**engine, selection.head.at).is_none());
+        drop(engine);
+        let Some(span) = span else {
+            if rows_gone || !self.is_selecting() {
+                self.drop_selection();
+            }
+            self.overlay_rows.clear();
+            return OverlayPaint::default();
+        };
+        let (cols, rows) = self.grid;
+        let (rects, screen_rows) = overlay::selection_rects(
+            &span,
+            cols,
+            rows,
+            self.drawn_offset,
+            origin,
+            self.cell_size(),
+        );
+        let mut color = self.selection_color;
+        color.a *= self.paint_alpha();
+        self.overlay_rows = screen_rows;
+        OverlayPaint {
+            selection: rects,
+            selection_color: color,
         }
     }
 
@@ -985,6 +1062,11 @@ impl TerminalView {
         };
         if self.grid == (cols, rows) && self.pane.engine().size() == (cols, rows) {
             return;
+        }
+        if rows != self.grid.1 {
+            // A change of the row count ends the selection (today's app);
+            // a width change keeps it.
+            self.drop_selection();
         }
         self.pane.resize(cols, rows, self.metrics.cell_px());
         // The next read finds the viewport's rows again (a reflow changes

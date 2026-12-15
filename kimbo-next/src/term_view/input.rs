@@ -37,9 +37,10 @@
 //! sent, as one outside the grid is). Motion is reported only when it
 //! enters another cell; the last reported cell is kept per view and
 //! forgotten when the pointer leaves the grid or the program changes its
-//! mouse mode. Shift held bypasses reporting (it is for the terminal's
-//! own selection, a later task); a release is reported only for a press
-//! that was. Reports do not scroll the viewport.
+//! mouse mode. Shift held bypasses reporting (it forces the terminal's
+//! own selection, see `selecting`); a release is reported only for a
+//! press that was. Reports do not scroll the viewport. Without a mouse
+//! mode, left and right presses are the selection's.
 //!
 //! Wheel: with a mouse mode the program gets wheel button presses, one per
 //! line; on the alternate screen without one, arrow keys (alternate scroll,
@@ -299,13 +300,15 @@ impl TerminalView {
     }
 
     /// Forgets the motion dedup cell when the program changed its mouse
-    /// mode since the last event.
-    fn follow_mouse_mode(&mut self) {
+    /// mode since the last event, and clears the selection when it turned
+    /// mouse tracking on. Returns whether the program tracks the mouse.
+    fn follow_mouse_mode(&mut self) -> bool {
         let mode = self.pane.engine().mouse_mode();
         if self.mouse.mode != Some(mode) {
             self.mouse.mode = Some(mode);
             self.mouse.last_cell = None;
         }
+        self.follow_tracking(mode.0)
     }
 
     /// The report for a mouse event at window position `at`, and the
@@ -362,7 +365,8 @@ impl TerminalView {
         true
     }
 
-    /// A button pressed over the grid. Returns whether it was reported.
+    /// A button pressed over the grid. Returns whether it was taken:
+    /// reported to the program, or a selection press (see `selecting`).
     pub(crate) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -373,10 +377,12 @@ impl TerminalView {
         let Some((i, button)) = button_index(event.button) else {
             return false;
         };
-        if event.modifiers.shift {
-            return false;
+        let tracks = self.follow_mouse_mode();
+        if !tracks || event.modifiers.shift {
+            // The terminal's own press: Shift forces a selection in a
+            // program that tracks the mouse, and is never reported.
+            return self.selection_press(event, tracks, cx);
         }
-        self.follow_mouse_mode();
         self.mouse.held[i] = true;
         let Some((input, cell)) = self.mouse_input(
             MouseAction::Press,
@@ -392,8 +398,10 @@ impl TerminalView {
         reported
     }
 
-    /// A button released anywhere: reported only if its press was.
-    pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent) -> bool {
+    /// A button released anywhere: ends a selection drag; reported only if
+    /// its press was.
+    pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) -> bool {
+        self.selection_release(event, cx);
         let Some((i, button)) = button_index(event.button) else {
             return false;
         };
@@ -412,9 +420,18 @@ impl TerminalView {
         self.report(&input, cell)
     }
 
-    /// The mouse moved; `inside` tells whether it is over the grid.
-    /// Reported once per cell, and outside the grid only in a drag.
-    pub(crate) fn mouse_move(&mut self, event: &MouseMoveEvent, inside: bool) -> bool {
+    /// The mouse moved; `inside` tells whether it is over the grid. A
+    /// selection drag takes it; otherwise reported once per cell, and
+    /// outside the grid only in a drag.
+    pub(crate) fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        inside: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.selection_motion(event, cx) {
+            return false;
+        }
         if event.modifiers.shift {
             return false;
         }
