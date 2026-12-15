@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 
 use kimbo_vt::{
     clipboard_reply, ClipboardTarget, ColorScheme, Config, CursorStyle, Damage, Event, Mode,
+    PromptEvent,
 };
 
 use super::keys::{encode_key_with, encode_paste_with};
 use super::mouse::encode_mouse_with;
 use super::{
-    ClipboardKind, CursorShape, EngineCaps, EngineColors, EngineCursor, EngineDamage, EngineEvent,
-    EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow, Rgb, RowId,
-    TerminalEngine,
+    ClipboardKind, CommandEvent, CursorShape, EngineCaps, EngineColors, EngineCursor, EngineDamage,
+    EngineEvent, EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow,
+    Rgb, RowId, TerminalEngine,
 };
 
 /// The cell size in pixels until the app passes the real one with
@@ -170,7 +171,13 @@ impl KimboVtEngine {
                 Event::RenderHold(on) => EngineEvent::RenderHold(on),
                 Event::InlineImage(img) => EngineEvent::InlineImage(img),
                 Event::ImagesCleared(tokens) => EngineEvent::ImagesCleared(tokens),
-                // Prompt marks are read from the terminal, progress and
+                Event::Prompt(PromptEvent::OutputStart { .. }) => {
+                    EngineEvent::Command(CommandEvent::Started)
+                }
+                Event::Prompt(PromptEvent::CommandEnd { exit_code, .. }) => {
+                    EngineEvent::Command(CommandEvent::Ended { exit: exit_code })
+                }
+                // Prompt rows are read from the terminal; progress and
                 // pointer shapes have no consumer yet.
                 Event::Prompt(_) | Event::Progress(_) | Event::MouseShape(_) => continue,
             };

@@ -150,6 +150,18 @@ pub enum EngineEvent {
     /// The rows under these inline images (their tokens) were cleared in
     /// full, in place (ED, EL, RIS): the images go (kimbo-vt only).
     ImagesCleared(Vec<u64>),
+    /// A command started or ended, from the shell's OSC 133 `C` and `D`
+    /// (engines with [`EngineCaps::prompt_marks`]).
+    Command(CommandEvent),
+}
+
+/// A shell command's start and end (OSC 133 `C`, `D`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandEvent {
+    /// The command's output began (`C`).
+    Started,
+    /// The command ended (`D`), with its exit code when the shell sent one.
+    Ended { exit: Option<i32> },
 }
 
 /// What an engine supports beyond the common contract. The conformance

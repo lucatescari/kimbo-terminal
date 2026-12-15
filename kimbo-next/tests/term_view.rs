@@ -1093,3 +1093,119 @@ async fn no_scrollbar_on_the_alternate_screen(cx: &mut TestAppContext) {
         "the alternate screen has no scrollbar"
     );
 }
+
+/// Draws frames until the view shows `needle` on a row of its own output
+/// (the echoed input has `$((6*7))` where the output has `42`).
+fn wait_for_text(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, needle: &str) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        let text = vcx.update(|_, cx| view.read(cx).visible_text().join("\n"));
+        if text.contains(needle) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no {needle} in: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs interactive zsh with `kimbo-init.zsh` (written by the settings'
+/// own script writer into a temp own folder) and runs `false` in it after loading;
+/// returns the command events the view raised for its tab.
+async fn command_events_of_zsh(
+    cx: &mut TestAppContext,
+    tag: &str,
+    shell_integration: bool,
+) -> Vec<kimbo_next::engine::EngineEvent> {
+    use kimbo_next::engine::EngineEvent;
+    cx.executor().allow_parking();
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-term-view-cmd-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let data = kimbo_next::data::DataPaths::from_home(&home);
+    let dir = kimbo_next::settings::shell::write_scripts(&data).expect("scripts written");
+    let init = dir.join("kimbo-init.zsh");
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.cols = 80;
+    launch.pane.rows = ROWS;
+    launch
+        .pane
+        .env
+        .push(("ZDOTDIR".into(), home.display().to_string()));
+    launch.pane.command = Some(vec!["/bin/zsh".into(), "-f".into(), "-i".into()]);
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        cx.set_global(TempHome(home));
+    });
+    let (_handle, mut vcx, view) = open(cx).await;
+    vcx.update(|_, cx| view.update(cx, |v, _| v.set_shell_integration(shell_integration)));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &kimbo_next::TerminalEvent, _| {
+            if let kimbo_next::TerminalEvent::Engine(e @ EngineEvent::Command(_)) = event {
+                sink.borrow_mut().push(e.clone());
+            }
+        })
+    });
+    // Load the hooks, wait for their own command to end, then run `false`.
+    let load = format!("source '{}'; echo LOADED_$((6*7))\r", init.display());
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.send_input(load.as_bytes(), cx)));
+    wait_for_text(&mut vcx, &view, "LOADED_42");
+    seen.borrow_mut().clear();
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.send_input(b"false\r", cx)));
+    if shell_integration {
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        while !seen.borrow().iter().any(|e| {
+            matches!(
+                e,
+                EngineEvent::Command(kimbo_next::engine::CommandEvent::Ended { .. })
+            )
+        }) {
+            assert!(
+                Instant::now() < deadline,
+                "no command end: {:?}",
+                seen.borrow()
+            );
+            draw(&mut vcx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    } else {
+        // Nothing to wait for: a later command's output means the shell
+        // went through the prompt that ends `false`.
+        vcx.update(|_, cx| view.update(cx, |v, cx| v.send_input(b"echo DONE_$((6*7))\r", cx)));
+        wait_for_text(&mut vcx, &view, "DONE_42");
+    }
+    // The prompt (and its precmd) follows the output.
+    for _ in 0..20 {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let events = seen.borrow().clone();
+    events
+}
+
+#[gpui::test]
+async fn real_shell_with_kimbo_init_reports_exit(cx: &mut TestAppContext) {
+    use kimbo_next::engine::{CommandEvent, EngineEvent};
+    let events = command_events_of_zsh(cx, "on", true).await;
+    assert_eq!(
+        events.first(),
+        Some(&EngineEvent::Command(CommandEvent::Started)),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&EngineEvent::Command(CommandEvent::Ended { exit: Some(1) })),
+        "`false` ended with exit 1: {events:?}"
+    );
+}
+
+#[gpui::test]
+async fn command_events_need_shell_integration(cx: &mut TestAppContext) {
+    let events = command_events_of_zsh(cx, "off", false).await;
+    assert!(events.is_empty(), "shell integration off: {events:?}");
+}

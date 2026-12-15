@@ -302,8 +302,8 @@ pub enum TerminalEvent {
     /// The pane had new output (at most once per wake of the pane, so at
     /// most every `FRAME_INTERVAL` during a flood).
     Output,
-    /// An engine event for the tab: `Title`, `Cwd`, `Bell`, `Clipboard` or
-    /// `Notification`. The view keeps colour changes and render holds.
+    /// An engine event for the tab: `Title`, `Cwd`, `Bell`, `Clipboard`,
+    /// `Notification` or `Command` (only with shell integration on). The view keeps colour changes and render holds.
     Engine(EngineEvent),
     /// The shell exited and all its output was fed (raised once).
     Exited(Option<i32>),
@@ -1059,7 +1059,11 @@ impl TerminalView {
                         }
                         cx.notify();
                     }
+                    // Only with shell integration: today registers the
+                    // handlers only then.
+                    EngineEvent::Command(_) if !self.options.shell_integration => {}
                     event @ (EngineEvent::Title(_)
+                    | EngineEvent::Command(_)
                     | EngineEvent::Cwd(_)
                     | EngineEvent::Bell
                     | EngineEvent::Clipboard { .. }

@@ -874,6 +874,8 @@ impl Tabs {
                     cx.notify();
                 }
             }
+            // The mascot reacts to these (Task 16).
+            EngineEvent::Command(_) => {}
             // The view keeps these.
             EngineEvent::ColorsChanged
             | EngineEvent::RenderHold(_)

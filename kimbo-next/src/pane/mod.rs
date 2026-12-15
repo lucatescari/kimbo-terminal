@@ -517,7 +517,10 @@ pub(super) fn event_bytes(ev: &EngineEvent) -> usize {
         EngineEvent::Notification { title, body } => title.len() + body.len(),
         EngineEvent::InlineImage(img) => img.args.len() + img.data.len(),
         EngineEvent::ImagesCleared(tokens) => tokens.len() * std::mem::size_of::<u64>(),
-        EngineEvent::Bell | EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => 0,
+        EngineEvent::Bell
+        | EngineEvent::ColorsChanged
+        | EngineEvent::RenderHold(_)
+        | EngineEvent::Command(_) => 0,
     }
 }
 

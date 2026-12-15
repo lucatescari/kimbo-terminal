@@ -45,6 +45,11 @@ fn osc_title_and_cwd_become_events() {
 }
 
 #[test]
+fn osc133_c_and_d_raise_command_events() {
+    conformance::osc133_c_and_d_raise_command_events(MAKE);
+}
+
+#[test]
 fn device_attributes_reply_is_buffered_until_taken() {
     conformance::device_attributes_reply_is_buffered_until_taken(MAKE);
 }
