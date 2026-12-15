@@ -1,5 +1,6 @@
-//! Quit (⌘Q) saves the session synchronously, so a change made in the last
-//! autosave interval is not lost; and a failed autosave write is retried.
+//! Quit (⌘Q), the red light and closing the last tab save the session
+//! synchronously, so a change made in the last autosave interval is not
+//! lost; and a failed autosave write is retried.
 //!
 //! gpui dispatch order (gpui 0.3.0): `Window::dispatch_action_on_node_inner`
 //! (window.rs:7524) runs window listeners in the bubble phase (7586-7608)
@@ -14,7 +15,10 @@ use std::path::{Path, PathBuf};
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
 use kimbo_next::startup::Startup;
-use kimbo_next::{open_main_window, KimboWindow, NewTab, Quit, QuitRequests, WindowControls};
+use kimbo_next::{
+    open_main_window, CloseTab, CloseWindow, KimboWindow, NewTab, Quit, QuitRequests,
+    WindowControl, WindowControls,
+};
 
 struct TempRoot(PathBuf);
 impl gpui::Global for TempRoot {}
@@ -108,6 +112,83 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
     // The queued write runs now and is skipped: still one write.
     vcx.run_until_parked();
     assert_eq!(writes(handle, &mut vcx), (1, false), "queued write skipped");
+}
+
+fn saved_tabs(own: &Path) -> usize {
+    let saved = std::fs::read_to_string(own.join("session.json")).expect("session.json written");
+    let session: kimbo_config::bridge::BridgeSession =
+        serde_json::from_str(&saved).expect("valid session");
+    session.windows["main"].tabs.len()
+}
+
+fn closes(handle: WindowHandle<KimboWindow>, vcx: &VisualTestContext) -> usize {
+    vcx.read(|cx| {
+        cx.global::<WindowControls>()
+            .calls_for(handle.into())
+            .into_iter()
+            .filter(|c| *c == WindowControl::Close)
+            .count()
+    })
+}
+
+/// The red light (and Window > Close): a change whose background write has
+/// not run yet is on disk when the close returns, and the window was asked
+/// to close. The light dispatches `CloseWindow` (`title_bar.rs` covers the
+/// click); a simulated click runs the executor until parked, which would
+/// run the queued write too, so the action is dispatched directly here.
+#[gpui::test]
+async fn red_light_saves_the_session_before_closing(cx: &mut TestAppContext) {
+    let root = root("redlight");
+    let own = root.join("own");
+    install(cx, &root, &own);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, cx| window.dispatch_action(Box::new(NewTab), cx));
+    assert_eq!(writes(handle, &mut vcx), (0, true), "write queued, not run");
+
+    vcx.update(|window, cx| window.dispatch_action(Box::new(CloseWindow), cx));
+    assert_eq!(closes(handle, &vcx), 1, "the window was asked to close");
+    assert_eq!(saved_tabs(&own), 2, "both tabs saved before the close");
+    assert_eq!(
+        writes(handle, &mut vcx),
+        (1, false),
+        "one write, the close's"
+    );
+    vcx.run_until_parked();
+    assert_eq!(writes(handle, &mut vcx), (1, false), "queued write skipped");
+    assert!(!root.join("legacy").exists());
+}
+
+/// Closing the last tab closes the window and saves a session without that
+/// tab, at once; no later autosave writes it back. The next start then
+/// opens one fresh tab instead of the closed one.
+#[gpui::test]
+async fn closing_the_last_tab_saves_a_session_without_it(cx: &mut TestAppContext) {
+    let root = root("lasttab");
+    let own = root.join("own");
+    install(cx, &root, &own);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, cx| window.dispatch_action(Box::new(NewTab), cx));
+    vcx.run_until_parked();
+    assert_eq!(saved_tabs(&own), 2);
+
+    vcx.update(|window, cx| window.dispatch_action(Box::new(CloseTab), cx));
+    vcx.run_until_parked();
+    assert_eq!(saved_tabs(&own), 1);
+    assert_eq!(closes(handle, &vcx), 0);
+
+    vcx.update(|window, cx| window.dispatch_action(Box::new(CloseTab), cx));
+    assert_eq!(closes(handle, &vcx), 1, "the last tab closes the window");
+    assert_eq!(saved_tabs(&own), 0, "saved at once, without the closed tab");
+
+    // The recording seam keeps the window alive: let the autosave tick and
+    // any queued write run, and the closed tab must still not come back.
+    vcx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 3);
+    vcx.run_until_parked();
+    assert_eq!(saved_tabs(&own), 0, "no autosave wrote the tab back");
+
+    let next = Startup::load(DataPaths::new(root.join("legacy"), own.clone()));
+    assert_eq!(next.tabs, vec![None], "the next start opens one fresh tab");
+    assert!(!root.join("legacy").exists());
 }
 
 /// No `KimboWindow` in the dispatch path (no window at all): Quit still

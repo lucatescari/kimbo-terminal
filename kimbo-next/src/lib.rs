@@ -22,7 +22,7 @@ pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
 pub use tabs::Tabs;
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
-pub use window::{main_window_options, open_main_window, KimboWindow};
+pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
 
 actions!(
     kimbo,

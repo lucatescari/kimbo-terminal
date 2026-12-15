@@ -124,6 +124,53 @@ fn canon(p: &Path) -> PathBuf {
     fs::canonicalize(p).expect("canonical path")
 }
 
+/// Without `KIMBO_NEXT_SELF_TEST=1`, `--self-test` is refused: the binary
+/// exits with a message, opens no window, writes no result and creates no
+/// data folder.
+#[test]
+fn self_test_flag_is_refused_without_the_env_var() {
+    let home = Home(PathBuf::from(format!(
+        "/private/tmp/kn-st-{}",
+        std::process::id()
+    )));
+    let _ = fs::remove_dir_all(&home.0);
+    let h = &home.0;
+    fs::create_dir_all(h).expect("home");
+    let out = h.join("out.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kimbo-next"))
+        .arg("--self-test")
+        .arg(&out)
+        .env_remove("KIMBO_NEXT_SELF_TEST")
+        .env("HOME", h)
+        .env("CFFIXED_USER_HOME", h)
+        .env("SHELL", "/bin/sh")
+        .env("ENV", "")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("kimbo-next starts");
+    let start = Instant::now();
+    while child.try_wait().expect("child status").is_none() {
+        if start.elapsed() > RUN_TIMEOUT {
+            let _ = child.kill();
+            panic!("kimbo-next was still running after {RUN_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().expect("child output");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "refused\nstderr: {stderr}");
+    assert!(
+        stderr.contains("KIMBO_NEXT_SELF_TEST=1"),
+        "the message names the env var\nstderr: {stderr}"
+    );
+    assert!(!out.exists(), "no self-test result was written");
+    assert!(
+        !h.join("Library/Application Support/kimbo-next").exists(),
+        "no data folder was created"
+    );
+}
+
 #[test]
 fn preview_session_leaves_todays_files_untouched() {
     let home = Home(PathBuf::from(format!(
@@ -198,6 +245,7 @@ fn preview_session_leaves_todays_files_untouched() {
         .arg(&out)
         .arg("--self-test-theme")
         .arg(&import)
+        .env("KIMBO_NEXT_SELF_TEST", "1")
         .env("HOME", h)
         .env("CFFIXED_USER_HOME", h)
         .env("SHELL", "/bin/sh")

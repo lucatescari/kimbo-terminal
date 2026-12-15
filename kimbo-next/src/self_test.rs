@@ -1,4 +1,4 @@
-//! `kimbo-next --self-test <out.json> [--self-test-theme <file.json>]`: the
+//! `KIMBO_NEXT_SELF_TEST=1 kimbo-next --self-test <out.json> [--self-test-theme <file.json>]`: the
 //! app as `run()` starts it (today's settings, theme and tabs from `$HOME`),
 //! driven through the user's paths, then a JSON report and a quit.
 //!
@@ -46,10 +46,25 @@ pub struct SelfTestArgs {
     pub theme: Option<PathBuf>,
 }
 
-/// `None` when `--self-test` is absent (the app or the bench).
-pub fn parse_args(args: &[String]) -> Option<Result<SelfTestArgs, String>> {
+/// The env var that must be `1` for `--self-test` to run.
+pub const ENABLE_VAR: &str = "KIMBO_NEXT_SELF_TEST";
+
+/// Whether [`ENABLE_VAR`] is set to `1` in this process.
+pub fn enabled_by_env() -> bool {
+    std::env::var(ENABLE_VAR).is_ok_and(|v| v == "1")
+}
+
+/// `None` when `--self-test` is absent (the app or the bench). The self-test
+/// drives the app by itself and writes files, so a shipped binary refuses it
+/// unless `enabled` ([`enabled_by_env`]).
+pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs, String>> {
     if !args.iter().any(|a| a == "--self-test") {
         return None;
+    }
+    if !enabled {
+        return Some(Err(format!(
+            "--self-test is for the test suite and needs {ENABLE_VAR}=1"
+        )));
     }
     let mut out = None;
     let mut theme = None;
@@ -318,34 +333,43 @@ mod tests {
 
     #[test]
     fn parse_args_only_with_self_test() {
-        assert_eq!(parse_args(&strings(&[])), None);
-        assert_eq!(parse_args(&strings(&["--bench", "idle1"])), None);
+        assert_eq!(parse_args(true, &strings(&[])), None);
+        assert_eq!(parse_args(true, &strings(&["--bench", "idle1"])), None);
         assert_eq!(
-            parse_args(&strings(&["--self-test", "/o.json"])),
+            parse_args(true, &strings(&["--self-test", "/o.json"])),
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
                 theme: None
             }))
         );
         assert_eq!(
-            parse_args(&strings(&[
-                "--self-test",
-                "/o.json",
-                "--self-test-theme",
-                "/t.json"
-            ])),
+            parse_args(
+                true,
+                &strings(&["--self-test", "/o.json", "--self-test-theme", "/t.json"])
+            ),
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
                 theme: Some("/t.json".into())
             }))
         );
         assert!(matches!(
-            parse_args(&strings(&["--self-test"])),
+            parse_args(true, &strings(&["--self-test"])),
             Some(Err(_))
         ));
         assert!(matches!(
-            parse_args(&strings(&["--self-test", "/o", "--bench", "x"])),
+            parse_args(true, &strings(&["--self-test", "/o", "--bench", "x"])),
             Some(Err(_))
         ));
+    }
+
+    #[test]
+    fn self_test_is_refused_unless_enabled() {
+        assert_eq!(parse_args(false, &strings(&[])), None);
+        assert_eq!(parse_args(false, &strings(&["--bench", "idle1"])), None);
+        let refused = parse_args(false, &strings(&["--self-test", "/o.json"]));
+        match refused {
+            Some(Err(message)) => assert!(message.contains("KIMBO_NEXT_SELF_TEST=1"), "{message}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 }

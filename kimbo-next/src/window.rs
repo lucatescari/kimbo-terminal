@@ -65,6 +65,9 @@ type SessionShape = (Vec<kimbo_config::bridge::TabSession>, usize);
 struct Autosave {
     writer: SessionWriter,
     last: Option<SessionShape>,
+    /// The window is closing and its final session is written: no later
+    /// autosave may overwrite it (a closed last tab must stay closed).
+    closed: bool,
     _timer: Task<()>,
 }
 
@@ -116,6 +119,16 @@ impl KimboWindow {
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
             cx.notify();
         });
+        // A close the OS starts (not through Kimbo's own lights or menus)
+        // saves the session too.
+        let this_window = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = this_window.update(cx, |this, cx| {
+                let shape = this.session_shape(cx);
+                this.save_final_session(shape);
+            });
+            true
+        });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
         let (cwds, active) = startup.map_or((vec![None], 0), |s| (s.1, s.2));
@@ -150,6 +163,7 @@ impl KimboWindow {
                 Autosave {
                     writer: SessionWriter::new(data),
                     last: None,
+                    closed: false,
                     _timer: timer,
                 }
             });
@@ -210,13 +224,28 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
-    /// Closes tab `ix`; the last tab closes the window.
+    /// Closes tab `ix`; the last tab closes the window, and the session is
+    /// saved first without that tab (the next start opens a fresh one).
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let closes_window = self.tabs.len() <= 1;
+        if ix >= self.tabs.len() {
+            return;
+        }
+        let closes_window = self.tabs.len() == 1;
+        if closes_window {
+            self.save_final_session(Some((Vec::new(), 0)));
+        }
         self.tabs.close_tab(ix, window, cx);
         if !closes_window {
             self.autosave_now(cx);
         }
+    }
+
+    /// Closes the window (red light, Window > Close) after saving the
+    /// session, as Quit does.
+    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shape = self.session_shape(cx);
+        self.save_final_session(shape);
+        perform(WindowControl::Close, window, cx);
     }
 
     /// The tabs as the session saves them: each tab's folder (see
@@ -262,7 +291,20 @@ impl KimboWindow {
         cx: &App,
     ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
         let shape = self.session_shape(cx)?;
+        self.next_save_of(shape, force)
+    }
+
+    /// [`KimboWindow::next_save`] for a given snapshot. Nothing once the
+    /// window's final session is written.
+    fn next_save_of(
+        &mut self,
+        shape: SessionShape,
+        force: bool,
+    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
         let autosave = self.autosave.as_mut()?;
+        if autosave.closed {
+            return None;
+        }
         if autosave.writer.take_failed() {
             autosave.last = None;
         }
@@ -301,6 +343,21 @@ impl KimboWindow {
         let queued = self.saves_pending();
         if let Some((writer, seq, session)) = self.next_save(queued, cx) {
             writer.write(seq, &session);
+        }
+    }
+
+    /// The window is closing: writes `shape` now, on this thread (`None`
+    /// writes nothing, a window with no terminal), and stops the autosave
+    /// so nothing written later replaces it.
+    fn save_final_session(&mut self, shape: Option<SessionShape>) {
+        if let Some(shape) = shape {
+            let queued = self.saves_pending();
+            if let Some((writer, seq, session)) = self.next_save_of(shape, queued) {
+                writer.write(seq, &session);
+            }
+        }
+        if let Some(autosave) = self.autosave.as_mut() {
+            autosave.closed = true;
         }
     }
 
@@ -343,7 +400,7 @@ impl KimboWindow {
     /// does a window with no terminal.
     fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
-            perform(WindowControl::Close, window, cx);
+            self.close_window(window, cx);
         } else {
             let ix = self.tabs.active();
             self.close_tab(ix, window, cx);
@@ -428,9 +485,9 @@ impl Render for KimboWindow {
             .id("kimbo-window")
             .key_context("KimboWindow")
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
-                perform(WindowControl::Close, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
+            )
             .on_action(cx.listener(|_, _: &MinimizeWindow, window, cx| {
                 perform(WindowControl::Minimize, window, cx)
             }))

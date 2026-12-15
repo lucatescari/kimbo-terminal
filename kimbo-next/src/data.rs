@@ -115,7 +115,8 @@ impl DataPaths {
         if !valid_rel(rel) {
             bail!("bad relative path {rel:?}");
         }
-        if canonical_or_ancestor(&self.own).starts_with(canonical_or_ancestor(&self.legacy)) {
+        let legacy = canonical_or_ancestor(&self.legacy);
+        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
             bail!("own data dir resolves into the legacy data dir");
         }
         let dest = self.own.join(rel);
@@ -125,7 +126,16 @@ impl DataPaths {
             .context("no file name")?
             .to_string_lossy()
             .into_owned();
+        // A subfolder of `own` may be a symlink into `legacy` (for example
+        // own/themes pointing at legacy/themes). Check where the parent
+        // really is before creating anything, and again once it exists.
+        if canonical_or_ancestor(dir).starts_with(&legacy) {
+            bail!("{rel:?} resolves into the legacy data dir");
+        }
         fs::create_dir_all(dir).context("could not create the data dir")?;
+        if canonical_or_ancestor(dir).starts_with(&legacy) {
+            bail!("{rel:?} resolves into the legacy data dir");
+        }
         let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         let result = (|| -> Result<()> {
             let mut f = fs::File::create(&tmp).context("could not create the temp file")?;
@@ -399,6 +409,27 @@ mod tests {
         let p = DataPaths::new(legacy.clone(), link);
         assert!(p.write("config.toml", b"x").is_err());
         assert!(!legacy.join("config.toml").exists());
+    }
+
+    #[test]
+    fn write_refuses_a_subfolder_symlinked_into_legacy() {
+        let (_t, p, legacy, own) = setup("subsymlink");
+        fs::create_dir_all(legacy.join("themes")).unwrap();
+        fs::write(legacy.join("themes/a.json"), "legacy").unwrap();
+        fs::create_dir_all(&own).unwrap();
+        std::os::unix::fs::symlink(legacy.join("themes"), own.join("themes")).unwrap();
+        assert!(p.write("themes/a.json", b"own").is_err());
+        assert!(p.write("themes/new.json", b"own").is_err());
+        assert!(p.write("themes/deeper/b.json", b"own").is_err());
+        assert_eq!(fs::read(legacy.join("themes/a.json")).unwrap(), b"legacy");
+        let left: Vec<_> = fs::read_dir(legacy.join("themes"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("a.json")]);
+        // Ordinary writes beside the link still work.
+        p.write("config.toml", b"x").unwrap();
+        assert_eq!(fs::read(own.join("config.toml")).unwrap(), b"x");
     }
 
     #[test]
