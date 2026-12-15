@@ -122,6 +122,12 @@ name = "term_pixels"
 path = "tests/term_pixels.rs"
 harness = false
 
+# Bundled fonts and the terminal font: same runner pattern as term_pixels.
+[[test]]
+name = "look_pixels"
+path = "tests/look_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]

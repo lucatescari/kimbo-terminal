@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, Rgba, WindowHandle};
 use image::RgbaImage;
-use kimbo_config::config::FontConfig;
+use kimbo_config::look::TerminalFont;
 use kimbo_config::{JsonResolvedTheme, JsonTheme};
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::engine::EngineCursor;
@@ -49,12 +49,11 @@ fn hex(value: &str) -> Rgba {
     }
 }
 
-fn font(size: f64) -> FontConfig {
-    FontConfig {
+fn font(size: f64) -> TerminalFont {
+    TerminalFont {
         family: "Menlo".into(),
-        size,
+        size: size as f32,
         line_height: 1.2,
-        ligatures: false,
     }
 }
 
@@ -69,7 +68,7 @@ fn launch(
     cols: u16,
     rows: u16,
     format: &str,
-    font: FontConfig,
+    font: TerminalFont,
 ) {
     let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
     launch.pane.cols = cols;
@@ -80,7 +79,7 @@ fn launch(
         SCRIPT.into(),
         format.into(),
     ]);
-    launch.font = font;
+    launch.font = Some(font);
     // These tests draw a fixed grid: the pane keeps `cols` x `rows`.
     launch.fit_to_window = false;
     cx.update(|cx| cx.set_global(launch));
@@ -92,7 +91,7 @@ fn launch_script(cx: &mut HeadlessAppContext, tag: &str, cols: u16, rows: u16, s
     launch.pane.cols = cols;
     launch.pane.rows = rows;
     launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
-    launch.font = font(14.0);
+    launch.font = Some(font(14.0));
     cx.update(|cx| cx.set_global(launch));
 }
 
@@ -103,7 +102,7 @@ fn open_term(
     cols: u16,
     rows: u16,
     format: &str,
-    font: FontConfig,
+    font: TerminalFont,
 ) -> WindowHandle<KimboWindow> {
     launch(cx, tag, cols, rows, format, font);
     let window = open(cx);
@@ -1068,7 +1067,7 @@ fn hidden_tab_comes_back_pixel_identical() {
         "-c".into(),
         COLOUR_FILL_SCRIPT.into(),
     ]);
-    launch.font = font(14.0);
+    launch.font = Some(font(14.0));
     launch.fit_to_window = false;
     cx.update(|cx| cx.set_global(launch));
     let window = open(&mut cx);

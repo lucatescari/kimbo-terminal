@@ -61,13 +61,14 @@ use gpui::{
     KeyDownEvent, Pixels, Point, Rgba, ScrollDelta, ShapedLine, Size, Subscription, Task, TextRun,
     WeakEntity, Window,
 };
-use kimbo_config::config::FontConfig;
+use kimbo_config::look::TerminalFont;
 use kimbo_config::JsonResolvedTheme;
 
 use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
+use crate::look::fonts::installed_families;
 use crate::pane::{Pane, PaneOptions, PaneState};
 
 pub use element::TerminalElement;
@@ -98,7 +99,8 @@ pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug)]
 pub struct TerminalLaunch {
     pub pane: PaneOptions,
-    pub font: FontConfig,
+    /// `None`: [`TerminalFont::default`].
+    pub font: Option<TerminalFont>,
     /// The grid follows the window's content area (the default). Off, the
     /// pane keeps `pane.cols` x `pane.rows`: for tests that draw a fixed
     /// grid.
@@ -109,7 +111,7 @@ impl Default for TerminalLaunch {
     fn default() -> Self {
         TerminalLaunch {
             pane: PaneOptions::default(),
-            font: FontConfig::default(),
+            font: None,
             fit_to_window: true,
         }
     }
@@ -134,7 +136,7 @@ impl TerminalLaunch {
                 ],
                 ..PaneOptions::default()
             },
-            font: FontConfig::default(),
+            font: None,
             fit_to_window: true,
         }
     }
@@ -203,7 +205,7 @@ pub enum TerminalEvent {
 /// A pane's grid as a gpui view.
 pub struct TerminalView {
     pane: Pane,
-    font: FontConfig,
+    font: TerminalFont,
     metrics: CellMetrics,
     colors: EngineResolvedColors,
     /// A `ColorsChanged` arrived and the colours were not read yet (a
@@ -276,7 +278,7 @@ impl TerminalView {
     pub fn new(
         pane: Pane,
         theme: &JsonResolvedTheme,
-        font: &FontConfig,
+        font: &TerminalFont,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -288,7 +290,12 @@ impl TerminalView {
             engine.set_theme_colors(&EngineColors::from_theme(theme));
             (engine.colors(), engine.size(), engine.history_len())
         };
-        let metrics = CellMetrics::measure(window.text_system(), font, window.scale_factor());
+        let metrics = CellMetrics::measure(
+            window.text_system(),
+            &installed_families(cx),
+            font,
+            window.scale_factor(),
+        );
 
         // The reader thread calls the waker at most every 8 ms; it only
         // pokes this channel (a full channel already means "woken"), and
@@ -377,7 +384,7 @@ impl TerminalView {
         &self.metrics
     }
 
-    pub fn font(&self) -> &FontConfig {
+    pub fn font(&self) -> &TerminalFont {
         &self.font
     }
 
@@ -531,9 +538,9 @@ impl TerminalView {
 
     /// Draws in `font` from the next frame on. The pane keeps its grid size
     /// and learns the new cell size.
-    pub fn set_font(&mut self, font: &FontConfig, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_font(&mut self, font: &TerminalFont, window: &mut Window, cx: &mut Context<Self>) {
         self.font = font.clone();
-        self.remeasure(window);
+        self.remeasure(window, cx);
         cx.notify();
     }
 
@@ -543,8 +550,13 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn remeasure(&mut self, window: &mut Window) {
-        let metrics = CellMetrics::measure(window.text_system(), &self.font, window.scale_factor());
+    fn remeasure(&mut self, window: &mut Window, cx: &App) {
+        let metrics = CellMetrics::measure(
+            window.text_system(),
+            &installed_families(cx),
+            &self.font,
+            window.scale_factor(),
+        );
         if metrics.cell_px() != self.metrics.cell_px() {
             let (cols, rows) = self.pane.engine().size();
             self.pane.resize(cols, rows, metrics.cell_px());
@@ -752,7 +764,7 @@ impl TerminalView {
         self.frames += 1;
         self.grid_origin = Some(bounds.origin);
         if window.scale_factor() != self.metrics.scale {
-            self.remeasure(window);
+            self.remeasure(window, cx);
         }
         // Sized first, so a new window's first frame reads the fitted grid.
         self.track_size(bounds.size, cx);
@@ -1053,17 +1065,23 @@ pub(crate) fn spawn_pane(
     window: &Window,
     theme: &JsonResolvedTheme,
     cx: &App,
-) -> anyhow::Result<(Pane, FontConfig, Option<String>)> {
+) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
         .cloned()
         .unwrap_or_default();
-    let metrics = CellMetrics::measure(window.text_system(), &launch.font, window.scale_factor());
+    let font = launch.font.unwrap_or_default();
+    let metrics = CellMetrics::measure(
+        window.text_system(),
+        &installed_families(cx),
+        &font,
+        window.scale_factor(),
+    );
     let mut options = launch.pane;
     options.cell_px = metrics.cell_px();
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
     engine.set_theme_colors(&EngineColors::from_theme(theme));
     let pane = Pane::spawn(engine, options)?;
-    Ok((pane, launch.font, shell))
+    Ok((pane, font, shell))
 }

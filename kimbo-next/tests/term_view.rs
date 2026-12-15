@@ -496,7 +496,7 @@ async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppCont
     let theme = kimbo_config::JsonTheme::builtin("kimbo-dark")
         .expect("builtin theme")
         .resolve();
-    let font = launch.font.clone();
+    let font = launch.font.clone().unwrap_or_default();
     // Subscribed as the view is made, as a tab subscribes, so no event
     // the view raises on its first wake is missed.
     let exits = Rc::new(RefCell::new(Vec::new()));

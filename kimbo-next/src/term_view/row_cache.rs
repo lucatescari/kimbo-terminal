@@ -26,6 +26,7 @@ use crate::engine::{
     CellText, CellWidth, Color, EngineResolvedColors, RenderCell, RenderRow, Rgb, RowId, Style,
     StyleFlags, Underline,
 };
+use crate::look::fonts::{JETBRAINS_NERD_FAMILY, SYMBOLS_FAMILY};
 
 /// Foreground alpha of faint (SGR 2) text.
 pub const FAINT_ALPHA: f32 = 0.5;
@@ -139,9 +140,34 @@ struct TextAttrs {
     strikethrough: bool,
     bold: bool,
     italic: bool,
+    /// The cell holds a Private Use Area glyph (Nerd Font icons): drawn
+    /// with the symbols family, so it is a run of its own.
+    symbol: bool,
 }
 
-fn text_attrs(cell: &RenderCell, colors: &EngineResolvedColors) -> TextAttrs {
+/// Private Use Area: the BMP block and the two supplementary planes.
+fn is_private_use(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{10FFFF}')
+}
+
+fn is_symbol_cell(cell: &RenderCell, metrics: &CellMetrics) -> bool {
+    if metrics.family.as_ref() == JETBRAINS_NERD_FAMILY
+        || cell.style.flags.contains(StyleFlags::INVISIBLE)
+    {
+        return false;
+    }
+    match &cell.text {
+        CellText::Empty => false,
+        CellText::Char(c) => is_private_use(*c),
+        CellText::Cluster(s) => s.chars().next().is_some_and(is_private_use),
+    }
+}
+
+fn text_attrs(
+    cell: &RenderCell,
+    colors: &EngineResolvedColors,
+    metrics: &CellMetrics,
+) -> TextAttrs {
     let c = cell_colors(&cell.style, colors);
     let flags = cell.style.flags;
     // Concealed (SGR 8) hides the whole cell but its background, lines
@@ -158,6 +184,7 @@ fn text_attrs(cell: &RenderCell, colors: &EngineResolvedColors) -> TextAttrs {
         strikethrough: !concealed && flags.contains(StyleFlags::STRIKETHROUGH),
         bold: flags.contains(StyleFlags::BOLD),
         italic: flags.contains(StyleFlags::ITALIC),
+        symbol: is_symbol_cell(cell, metrics),
     }
 }
 
@@ -218,7 +245,7 @@ pub fn shape_row(
                 flush(current.take(), &mut shaped.text, false);
                 let mut text = String::new();
                 push_cell_text(&mut text, cell);
-                let attrs = text_attrs(cell, colors);
+                let attrs = text_attrs(cell, colors, metrics);
                 let run = Run {
                     col,
                     cols: 2,
@@ -229,7 +256,7 @@ pub fn shape_row(
                 flush(Some(run), &mut shaped.text, true);
             }
             CellWidth::Narrow => {
-                let attrs = text_attrs(cell, colors);
+                let attrs = text_attrs(cell, colors, metrics);
                 let blank = matches!(cell.text, CellText::Empty)
                     || cell.style.flags.contains(StyleFlags::INVISIBLE)
                     || matches!(cell.text, CellText::Char(' '));
@@ -268,6 +295,36 @@ fn hsla(c: Rgba) -> Hsla {
     c.into()
 }
 
+/// The font for a Private Use Area glyph and its advance at `size`: the
+/// first of the symbols families that really has the glyph. gpui's macOS
+/// text system refuses a font without an `m` glyph, which is what the
+/// symbols-only Nerd Font is, so it resolves to a stand-in and has none of
+/// the glyphs; the bundled JetBrainsMono Nerd Font carries them and takes
+/// over. With neither, the symbols family is returned and the system
+/// draws its own fallback.
+fn symbol_font(
+    text_system: &WindowTextSystem,
+    run: &Run,
+    glyph: char,
+    size: Pixels,
+) -> (gpui::Font, Option<Pixels>) {
+    let mut first = None;
+    for family in [SYMBOLS_FAMILY, JETBRAINS_NERD_FAMILY] {
+        let font = cell_font(
+            &SharedString::from(family),
+            run.attrs.bold,
+            run.attrs.italic,
+        );
+        let id = text_system.resolve_font(&font);
+        let advance = text_system.advance(id, size, glyph).ok().map(|s| s.width);
+        if advance.is_some() {
+            return (font, advance);
+        }
+        first.get_or_insert(font);
+    }
+    (first.expect("two candidates"), None)
+}
+
 fn shape_run(
     run: &Run,
     metrics: &CellMetrics,
@@ -282,9 +339,27 @@ fn shape_run(
     };
     let text = SharedString::from(text.to_string());
     let thickness: Pixels = px(LINE_THICKNESS);
+    let mut font_size = metrics.font_size;
+    let font = if run.attrs.symbol {
+        let first = text.chars().next().unwrap_or(' ');
+        let (font, advance) = symbol_font(text_system, run, first, font_size);
+        // A symbols family can be wider than a terminal cell: scale it so
+        // one glyph advances one cell and stays in it.
+        let cell = if wide {
+            metrics.cell_width * 2.0
+        } else {
+            metrics.cell_width
+        };
+        if let Some(advance) = advance.filter(|a| *a > px(0.0)) {
+            font_size *= (cell / advance).min(1.0);
+        }
+        font
+    } else {
+        cell_font(&metrics.family, run.attrs.bold, run.attrs.italic)
+    };
     let text_run = TextRun {
         len: text.len(),
-        font: cell_font(&metrics.family, run.attrs.bold, run.attrs.italic),
+        font,
         color: hsla(run.attrs.fg),
         background_color: None,
         underline: run.attrs.underline.map(|(color, wavy)| UnderlineStyle {
@@ -300,7 +375,7 @@ fn shape_run(
     // Narrow runs snap every glyph to the cell grid; a wide character is
     // alone in its run, so it needs no snapping.
     let force_width = (!wide).then_some(metrics.cell_width);
-    text_system.shape_line(text, metrics.font_size, &[text_run], force_width)
+    text_system.shape_line(text, font_size, &[text_run], force_width)
 }
 
 /// Shaped rows by `(RowId, generation)`.

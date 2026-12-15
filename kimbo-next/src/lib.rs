@@ -5,6 +5,7 @@ pub mod bench;
 pub mod chrome;
 mod controls;
 pub mod engine;
+pub mod look;
 mod menus;
 pub mod pane;
 pub mod platform;
@@ -69,6 +70,7 @@ actions!(
 /// closes the window with its last tab; Window > Close (CloseWindow) has no
 /// key of its own.
 pub fn init(cx: &mut App) {
+    look::fonts::register(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-t", NewTab, None),

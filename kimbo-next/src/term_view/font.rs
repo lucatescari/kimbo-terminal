@@ -1,22 +1,28 @@
 //! The terminal font and its cell metrics.
 //!
-//! The family is `FontConfig::family` when the text system has it, else
+//! The family is `TerminalFont::family` when the text system has it, else
 //! [`FALLBACK_FAMILY`]. A cell is as wide as the advance of `"M"` and as
 //! tall as `size * line_height`, rounded to whole device pixels so rows sit
 //! on the pixel grid at any scale factor.
 
 use gpui::{px, Font, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, Size, TextSystem};
-use kimbo_config::config::FontConfig;
+use kimbo_config::look::{TerminalFont, GEIST_MONO};
 
-/// The family used when the configured one is not installed. Every macOS
-/// has it.
-pub const FALLBACK_FAMILY: &str = "Menlo";
+use crate::look::fonts::JETBRAINS_NERD_FAMILY;
 
-/// The family to draw with: `wanted` when `available` lists it, else
-/// [`FALLBACK_FAMILY`].
+/// The family used when the configured one is not installed. Kimbo bundles
+/// it.
+pub const FALLBACK_FAMILY: &str = GEIST_MONO;
+
+/// The family to draw with: `wanted` when `available` lists it; the bundled
+/// JetBrainsMono Nerd Font when `wanted` is `JetBrains Mono` and that is not
+/// installed; else [`FALLBACK_FAMILY`].
 pub fn choose_family(available: &[String], wanted: &str) -> SharedString {
-    if !wanted.is_empty() && available.iter().any(|name| name == wanted) {
+    let has = |family: &str| available.iter().any(|name| name == family);
+    if !wanted.is_empty() && has(wanted) {
         SharedString::from(wanted.to_string())
+    } else if wanted == "JetBrains Mono" && has(JETBRAINS_NERD_FAMILY) {
+        SharedString::from(JETBRAINS_NERD_FAMILY)
     } else {
         SharedString::from(FALLBACK_FAMILY)
     }
@@ -37,7 +43,12 @@ pub fn cell_font(family: &SharedString, bold: bool, italic: bool) -> Font {
         features: FontFeatures::disable_ligatures(),
         fallbacks: None,
         weight: if bold {
-            FontWeight::BOLD
+            // Geist Mono ships SemiBold, not Bold.
+            if family.as_ref() == GEIST_MONO {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::BOLD
+            }
         } else {
             FontWeight::NORMAL
         },
@@ -62,15 +73,23 @@ pub struct CellMetrics {
 
 impl CellMetrics {
     /// Measures `font` with the text system at `scale`.
-    pub fn measure(text_system: &TextSystem, font: &FontConfig, scale: f32) -> Self {
-        let family = choose_family(&text_system.all_font_names(), &font.family);
+    ///
+    /// `families` is the installed list ([`crate::look::fonts::installed_families`]),
+    /// read once instead of on every measure.
+    pub fn measure(
+        text_system: &TextSystem,
+        families: &[String],
+        font: &TerminalFont,
+        scale: f32,
+    ) -> Self {
+        let family = choose_family(families, &font.family);
         let size = if font.size.is_finite() && font.size > 0.0 {
-            font.size as f32
+            font.size
         } else {
-            FontConfig::default().size as f32
+            TerminalFont::default().size
         };
         let line_height = if font.line_height.is_finite() && font.line_height > 0.0 {
-            font.line_height as f32
+            font.line_height
         } else {
             1.0
         };
@@ -116,12 +135,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn family_falls_back_to_menlo() {
-        let installed = vec!["Menlo".to_string(), "SF Mono".to_string()];
+    fn family_falls_back_to_geist_mono() {
+        let installed = vec!["Geist Mono".to_string(), "SF Mono".to_string()];
         assert_eq!(choose_family(&installed, "SF Mono").as_ref(), "SF Mono");
-        assert_eq!(choose_family(&installed, "Not A Font").as_ref(), "Menlo");
-        assert_eq!(choose_family(&installed, "").as_ref(), "Menlo");
-        assert_eq!(choose_family(&[], "SF Mono").as_ref(), "Menlo");
+        assert_eq!(
+            choose_family(&installed, "Not A Font").as_ref(),
+            "Geist Mono"
+        );
+        assert_eq!(choose_family(&installed, "").as_ref(), "Geist Mono");
+        assert_eq!(choose_family(&[], "SF Mono").as_ref(), "Geist Mono");
+    }
+
+    #[test]
+    fn jetbrains_mono_maps_to_bundled_nerd_font() {
+        let without = vec!["Geist Mono".to_string(), JETBRAINS_NERD_FAMILY.to_string()];
+        assert_eq!(
+            choose_family(&without, "JetBrains Mono").as_ref(),
+            JETBRAINS_NERD_FAMILY
+        );
+        let with = vec![
+            "Geist Mono".to_string(),
+            "JetBrains Mono".to_string(),
+            JETBRAINS_NERD_FAMILY.to_string(),
+        ];
+        assert_eq!(
+            choose_family(&with, "JetBrains Mono").as_ref(),
+            "JetBrains Mono"
+        );
+    }
+
+    #[test]
+    fn bold_is_semibold_for_geist_mono_only() {
+        let geist = SharedString::from("Geist Mono");
+        let menlo = SharedString::from("Menlo");
+        assert_eq!(cell_font(&geist, true, false).weight, FontWeight::SEMIBOLD);
+        assert_eq!(cell_font(&menlo, true, false).weight, FontWeight::BOLD);
+        assert_eq!(cell_font(&geist, false, false).weight, FontWeight::NORMAL);
+    }
+
+    #[test]
+    fn cell_height_for_geist_default() {
+        assert_eq!(cell_height(12.5, 1.6, 2.0), 20.0);
     }
 
     #[test]
