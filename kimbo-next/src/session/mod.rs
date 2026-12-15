@@ -3,6 +3,7 @@
 
 pub mod ansi;
 pub mod model;
+pub mod scrollback_file;
 
 pub use model::{
     parse, to_bytes, SavedBounds, SessionFile, ShapeNode, TabEntry, WindowEntry, MAX_SESSION_JSON,

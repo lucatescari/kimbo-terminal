@@ -26,6 +26,13 @@ pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: the next [`DataPaths::write`] on this thread fails after
+    /// the temp file is written and before the rename.
+    pub static FAIL_BEFORE_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone, Debug)]
 pub struct DataPaths {
     legacy: PathBuf,
@@ -168,12 +175,59 @@ impl DataPaths {
             f.write_all(bytes)?;
             f.sync_all()?;
             drop(f);
+            #[cfg(test)]
+            if FAIL_BEFORE_RENAME.with(|c| c.replace(false)) {
+                bail!("test hook: failed before the rename");
+            }
             fs::rename(&tmp, &dest).with_context(|| format!("rename to {name}"))
         })();
         if result.is_err() {
             let _ = fs::remove_file(&tmp);
         }
         result
+    }
+
+    // MERGE(plan 3): plan 3 also adds own_path; keep one
+    /// `own/rel` as a path. Only inside Kimbo Next's own folder: a name
+    /// with `..`, a leading `/` or an empty part is refused. Never legacy.
+    pub fn own_path(&self, rel: &str) -> io::Result<PathBuf> {
+        if !valid_rel(rel) {
+            return Err(invalid(rel));
+        }
+        Ok(self.own.join(rel))
+    }
+
+    /// The file names (not folders) directly inside `own/dir`; empty when
+    /// the folder is not there. Own folder only.
+    pub fn list_own(&self, dir: &str) -> io::Result<Vec<String>> {
+        let path = self.own_path(dir)?;
+        let entries = match fs::read_dir(path) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut names = Vec::new();
+        for e in entries {
+            let e = e?;
+            if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                if let Ok(n) = e.file_name().into_string() {
+                    names.push(n);
+                }
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Deletes the file `own/rel` (already gone is fine). Own folder only;
+    /// today's folder is never touched.
+    pub fn remove_own(&self, rel: &str) -> io::Result<()> {
+        let path = self.own_path(rel)?;
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Validates `src` as a theme and copies its bytes to `own/themes`.
@@ -278,6 +332,26 @@ mod tests {
         let mut t = JsonTheme::builtin("kimbo-dark").unwrap();
         t.name = name.into();
         serde_json::to_string(&t).unwrap()
+    }
+
+    #[test]
+    fn own_path_list_and_remove_stay_in_own() {
+        let (_t, p, legacy, own) = setup("ownapi");
+        fs::write(legacy.join("keep.txt"), "L").unwrap();
+        for bad in ["", "../x", "/etc/x", "a/../b"] {
+            assert!(p.own_path(bad).is_err(), "{bad:?}");
+            assert!(p.remove_own(bad).is_err(), "{bad:?}");
+            assert!(p.list_own(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(p.list_own("d").unwrap(), Vec::<String>::new());
+        p.write("d/b.txt", b"1").unwrap();
+        p.write("d/a.txt", b"2").unwrap();
+        assert_eq!(p.list_own("d").unwrap(), vec!["a.txt", "b.txt"]);
+        p.remove_own("d/a.txt").unwrap();
+        p.remove_own("d/a.txt").unwrap();
+        assert_eq!(p.list_own("d").unwrap(), vec!["b.txt"]);
+        assert!(own.join("d/b.txt").exists());
+        assert_eq!(fs::read(legacy.join("keep.txt")).unwrap(), b"L");
     }
 
     #[test]

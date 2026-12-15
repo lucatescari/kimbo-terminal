@@ -56,6 +56,9 @@ log = "0.4"
 # Find (plan 4 task 6) and link detection (task 9).
 regex = "1"
 url = "2"
+# Scrollback files (src/session/scrollback_file.rs): checksum and LZ4 block.
+crc32fast = "1"
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 # Grapheme steps in the palette's query field (src/palette/field.rs).
 # Already in the lock through gpui's tree.
 unicode-segmentation = "1"
