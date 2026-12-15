@@ -631,6 +631,31 @@ async fn hovering_an_image_path_shows_its_thumbnail(cx: &mut TestAppContext) {
     assert_eq!(preview(&mut vcx_b, &b), None, "the other window shows none");
 }
 
+/// A thumbnail shown when its tab goes behind another is dropped from the
+/// atlas at once: a hidden view draws no frame that could drop it later.
+#[gpui::test]
+async fn hidden_tab_drops_its_thumbnail_at_once(cx: &mut TestAppContext) {
+    let (handle, mut vcx, view, real) = image_pane(cx, "shot.png", &RED_PNG).await;
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(preview(&mut vcx, &view), Some(real));
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).preview_images_dropped()),
+        0
+    );
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let tabs = handle
+        .update(&mut vcx, |root, _, _| root.tabs().len())
+        .expect("window open");
+    assert_eq!(tabs, 2, "a second tab is in front");
+    assert_eq!(preview(&mut vcx, &view), None);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).preview_images_dropped()),
+        1,
+        "the image left the atlas without another frame of its view"
+    );
+}
+
 /// The thumbnail hides 150 ms after the pointer leaves the link, at once on
 /// a key press (and stays away while the pointer is still), back after a
 /// 3 px move, and at once on a wheel scroll.

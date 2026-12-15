@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, div, img, point, px, AnyElement, AsyncApp, Bounds, Context, FontWeight,
-    ImageSource, Pixels, Point, RenderImage, Task, WeakEntity, Window,
+    anchored, deferred, div, img, point, px, AnyElement, App, AsyncApp, Bounds, Context,
+    FontWeight, ImageSource, Pixels, Point, RenderImage, Task, WeakEntity, Window,
 };
 use kimbo_config::look::GEIST_MONO;
 
@@ -79,9 +79,9 @@ pub(crate) struct PreviewState {
     loads: u64,
     /// The drawn image's bounds in the last render (test seam).
     image_bounds: Option<Bounds<Pixels>>,
-    /// Images no longer shown, dropped from the window's atlas at the next
-    /// render.
-    retired: Vec<Arc<RenderImage>>,
+    /// Images taken down so far: each was dropped from the atlas (test
+    /// seam).
+    dropped: u64,
 }
 
 impl PreviewState {
@@ -99,6 +99,12 @@ impl TerminalView {
     /// Image reads started by this view (test seam).
     pub fn preview_loads(&self) -> u64 {
         self.preview.loads
+    }
+
+    /// Thumbnails taken down and dropped from every window's atlas (test
+    /// seam).
+    pub fn preview_images_dropped(&self) -> u64 {
+        self.preview.dropped
     }
 
     /// Where the thumbnail's image was drawn in the last render (window
@@ -195,7 +201,7 @@ impl TerminalView {
                         let want = view.preview_target(cx);
                         let shown = view.preview.shown.as_ref().map(|s| s.path.clone());
                         if want.is_none() || want != shown {
-                            view.preview_take_down();
+                            view.preview_take_down(cx);
                             cx.notify();
                         }
                     });
@@ -252,7 +258,7 @@ impl TerminalView {
         if self.preview_target(cx).as_ref() != Some(&path) {
             return;
         }
-        self.preview_take_down();
+        self.preview_take_down(cx);
         self.preview.shown = Some(Shown {
             path,
             image,
@@ -278,22 +284,25 @@ impl TerminalView {
             self.preview.dismissed = Some((path, at));
         }
         let had = self.preview.shown.is_some();
-        self.preview_reset();
+        self.preview_reset(cx);
         if had {
             cx.notify();
         }
     }
 
     /// Drops the thumbnail, its read and its hide timer (the view hidden).
-    pub(crate) fn preview_reset(&mut self) {
+    pub(crate) fn preview_reset(&mut self, cx: &mut App) {
         self.preview.loading = None;
         self.preview.hide = None;
-        self.preview_take_down();
+        self.preview_take_down(cx);
     }
 
-    fn preview_take_down(&mut self) {
+    /// Hides the thumbnail and drops its image from every window's atlas
+    /// at once (a render may never come: the pane closing, its tab hidden).
+    pub(crate) fn preview_take_down(&mut self, cx: &mut App) {
         if let Some(shown) = self.preview.shown.take() {
-            self.preview.retired.push(shown.image);
+            cx.drop_image(shown.image, None);
+            self.preview.dropped += 1;
         }
         self.preview.image_bounds = None;
     }
@@ -304,9 +313,6 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        for image in self.preview.retired.drain(..) {
-            let _ = window.drop_image(image);
-        }
         if self.preview.busy() {
             self.preview_follow(cx);
         }

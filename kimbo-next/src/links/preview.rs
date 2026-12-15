@@ -10,6 +10,7 @@
 //! background executor, never on the UI thread.
 
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,6 +26,12 @@ pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_DECODED_PIXELS: u64 = 24 * 1024 * 1024;
 /// The longest image edge a preview decodes (gpui's largest atlas texture).
 pub const MAX_SOURCE_EDGE: u32 = 16_384;
+
+/// `O_NONBLOCK` from `<fcntl.h>` (no `libc` dependency for one flag).
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_vendor = "apple"))]
+const O_NONBLOCK: i32 = 0o4000;
 
 /// File name extensions worth reading (any case).
 const PREVIEWABLE: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -78,7 +85,19 @@ pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
 /// Reads `path` for a preview: a regular file of at most [`MAX_BYTES`],
 /// sniffed, its header within the pixel caps. Blocks: background only.
 pub fn load(path: &Path) -> Result<Arc<Image>, PreviewError> {
-    let file = std::fs::File::open(path).map_err(|_| PreviewError::NotAFile)?;
+    // A FIFO (a tar archive can carry one named `x.png`) would block the
+    // open until a writer comes: refuse anything that is not a regular
+    // file first, and open without blocking in case the path was swapped
+    // for one in between. The check on the opened file below stays.
+    let before = std::fs::metadata(path).map_err(|_| PreviewError::NotAFile)?;
+    if !before.is_file() {
+        return Err(PreviewError::NotAFile);
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+        .map_err(|_| PreviewError::NotAFile)?;
     let meta = file.metadata().map_err(|_| PreviewError::NotAFile)?;
     if !meta.is_file() {
         return Err(PreviewError::NotAFile);
@@ -296,6 +315,37 @@ mod tests {
 
     fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    /// A FIFO named like an image (no writer) is refused at once, not
+    /// waited on.
+    #[test]
+    fn fifo_is_refused_without_blocking() {
+        let dir =
+            std::env::temp_dir().join(format!("kimbo-next-preview-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let fifo = dir.join("shot.png");
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success(), "mkfifo made the FIFO");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(load(&path).map(|_| ()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(1));
+        if got.is_err() {
+            // Unblock the stuck open so the thread can end.
+            let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            got.expect("load returned within 1 s"),
+            Err(PreviewError::NotAFile)
+        );
     }
 
     #[test]

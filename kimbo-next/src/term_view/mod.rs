@@ -342,6 +342,8 @@ pub struct TerminalView {
     _focus_out: Subscription,
     /// Dismisses the image preview when the window goes inactive.
     _activation: Subscription,
+    /// Drops a thumbnail still shown from the atlas when the view goes.
+    _release: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -401,6 +403,7 @@ impl TerminalView {
                 view.preview_dismiss(cx);
             }
         });
+        let release = cx.on_release(|view, cx| view.preview_take_down(cx));
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -461,6 +464,7 @@ impl TerminalView {
             _redraw: redraw,
             _focus_out: focus_out,
             _activation: activation,
+            _release: release,
         }
     }
 
@@ -752,7 +756,7 @@ impl TerminalView {
             self.resize_pending = false;
             self.hold_timer = None;
             self.clear_link_hover();
-            self.preview_reset();
+            self.preview_reset(cx);
             self.discard_marked_text(cx);
         }
     }
