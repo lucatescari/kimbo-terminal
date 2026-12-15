@@ -836,6 +836,13 @@ impl TerminalView {
         self.cache.clear();
     }
 
+    /// The default background the view paints, with the window opacity.
+    pub fn background(&self) -> Rgba {
+        let mut background = rgb_to_rgba(self.colors.background);
+        background.a = self.opacity;
+        background
+    }
+
     /// The colours cells were last resolved with.
     pub fn colors(&self) -> &EngineResolvedColors {
         &self.colors

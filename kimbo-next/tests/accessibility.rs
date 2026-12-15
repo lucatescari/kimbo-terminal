@@ -528,7 +528,9 @@ fn show_page(
 /// with their on or off state), the opacity slider with its value and
 /// range, and the two selects as combo boxes. Appearance exposes the
 /// theme cards as the radio group "Theme" with the current theme
-/// selected, and the density chips as the radio group "Density". After
+/// selected (each card labelled with its name, base and author), the
+/// theme search field and the filter combo box, and the density chips as
+/// the radio group "Density". After
 /// ⌘, closes the dialog, no settings node is left.
 async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     use kimbo_next::settings_ui::SettingsPage;
@@ -615,9 +617,35 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
             .map(|(n, _)| n.label.clone())
             .collect())
     };
+    // Each card reads `<name>, <Dark|Light> theme, by <author>`; only the
+    // active one is selected.
+    let dark = kimbo_config::look::builtin("kimbo-dark").expect("built in");
+    let want = if dark.author.is_empty() {
+        "Kimbo Dark, Dark theme".to_string()
+    } else {
+        format!("Kimbo Dark, Dark theme, by {}", dark.author)
+    };
     let theme = picked("Theme")?;
-    if theme != ["Kimbo Dark"] {
-        return Err(format!("selected theme cards {theme:?}, not [Kimbo Dark]"));
+    if theme != [want.clone()] {
+        return Err(format!("selected theme cards {theme:?}, not [{want}]"));
+    }
+    let light = kimbo_config::look::builtin("kimbo-light").expect("built in");
+    let light_label = if light.author.is_empty() {
+        "Kimbo Light, Light theme".to_string()
+    } else {
+        format!("Kimbo Light, Light theme, by {}", light.author)
+    };
+    find(&tree, LINK_ROLE, &light_label)
+        .ok_or_else(|| format!("no {light_label} card: {}", dump(&tree)))?;
+    find(&tree, "AXTextField", "Search themes")
+        .ok_or_else(|| format!("no Search themes field: {}", dump(&tree)))?;
+    let filter = find(&tree, COMBO_ROLE, "Filter themes")
+        .ok_or_else(|| format!("no Filter themes combo box: {}", dump(&tree)))?;
+    if value(filter) != "All themes" {
+        return Err(format!(
+            "Filter themes reads {:?}, not \"All themes\"",
+            value(filter)
+        ));
     }
     let density = picked("Density")?;
     if density != ["Comfortable"] {

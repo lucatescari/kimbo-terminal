@@ -21,13 +21,21 @@ use gpui::{
 use super::{context, swallow_mouse, FocusNext, FocusPrev, Probe};
 use crate::look::metrics::{
     ICON_SIZE, LINE, LISTBOX_OFFSET, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD, LISTBOX_WINDOW_MARGIN,
-    RADIUS_POPOVER, RADIUS_ROW_TIGHT, SELECT_GAP, SELECT_HEIGHT, SELECT_PAD_LEFT, SELECT_PAD_RIGHT,
-    SELECT_WIDTH,
+    RADIUS_PILL, RADIUS_POPOVER, RADIUS_ROW_TIGHT, SELECT_GAP, SELECT_HEIGHT, SELECT_PAD_LEFT,
+    SELECT_PAD_RIGHT, SELECT_WIDTH,
 };
 use crate::look::ui::{floating_layer, icon};
 use crate::look::{current, text, Icon, TokenKey};
 
 pub const SELECT_CONTEXT: &str = "Select";
+
+/// The compact select of a toolbar (the theme filter): a 140 x 36 pill
+/// with a 1 px `line` ring, padding 0 10 0 14, gap 8, 13 px text.
+const COMPACT_WIDTH: f32 = 140.0;
+const COMPACT_HEIGHT: f32 = 36.0;
+const COMPACT_PAD_LEFT: f32 = 14.0;
+const COMPACT_PAD_RIGHT: f32 = 10.0;
+const COMPACT_GAP: f32 = 8.0;
 pub const LISTBOX_CONTEXT: &str = "Listbox";
 
 actions!(
@@ -72,6 +80,8 @@ pub struct Select {
     options: Vec<(SharedString, SharedString)>,
     value: SharedString,
     open: bool,
+    /// Drawn as [`Select::compact`].
+    compact: bool,
     highlight: usize,
     /// Where the closed box was last drawn, in window coordinates.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -114,10 +124,24 @@ impl Select {
             options,
             value,
             open: false,
+            compact: false,
             highlight: 0,
             bounds: Rc::new(Cell::new(None)),
             _blur: None,
         }
+    }
+
+    /// The toolbar look: a 140 x 36 pill with a `line` ring.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    /// The label of the chosen option (the value when none matches).
+    pub fn label(&self) -> SharedString {
+        self.selected_index()
+            .map(|i| self.options[i].1.clone())
+            .unwrap_or_else(|| self.value.clone())
     }
 
     pub fn value(&self) -> SharedString {
@@ -294,10 +318,8 @@ impl Render for Select {
             self._blur = Some(cx.on_blur(&self.focus, window, |this, _, cx| this.close(cx)));
         }
         let look = current(cx).clone();
-        let label = self
-            .selected_index()
-            .map(|i| self.options[i].1.clone())
-            .unwrap_or_else(|| self.value.clone());
+        let label = self.label();
+        let compact = self.compact;
         let aria = self.aria_label.clone();
         let cell = self.bounds.clone();
         let open = self.open;
@@ -316,15 +338,26 @@ impl Render for Select {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(SELECT_GAP))
-            .w(px(SELECT_WIDTH))
-            .h(px(SELECT_HEIGHT))
-            .pl(px(SELECT_PAD_LEFT))
-            .pr(px(SELECT_PAD_RIGHT))
-            .rounded(px(RADIUS_ROW_TIGHT))
+            .when(!compact, |el| {
+                el.gap(px(SELECT_GAP))
+                    .w(px(SELECT_WIDTH))
+                    .h(px(SELECT_HEIGHT))
+                    .pl(px(SELECT_PAD_LEFT))
+                    .pr(px(SELECT_PAD_RIGHT))
+                    .rounded(px(RADIUS_ROW_TIGHT))
+                    .border_color(look.color(TokenKey::LineStrong))
+            })
+            .when(compact, |el| {
+                el.gap(px(COMPACT_GAP))
+                    .w(px(COMPACT_WIDTH))
+                    .h(px(COMPACT_HEIGHT))
+                    .pl(px(COMPACT_PAD_LEFT))
+                    .pr(px(COMPACT_PAD_RIGHT))
+                    .rounded(px(RADIUS_PILL))
+                    .border_color(look.color(TokenKey::Line))
+            })
             .bg(look.color(TokenKey::Raised))
             .border(px(LINE))
-            .border_color(look.color(TokenKey::LineStrong))
             .text_color(look.color(TokenKey::Fg))
             .child(
                 div()
