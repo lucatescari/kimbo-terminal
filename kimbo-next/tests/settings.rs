@@ -3177,7 +3177,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
             ),
             (
                 CRASH.to_string(),
-                "Opt-in. Sends crashes and JS errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart.".to_string()
+                "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart.".to_string()
             ),
         ]
     );

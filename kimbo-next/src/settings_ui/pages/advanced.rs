@@ -291,7 +291,7 @@ impl PageBody for Advanced {
                 footer: None,
                 rows: vec![row(
                     CRASH,
-                    Some("Opt-in. Sends crashes and JS errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart."),
+                    Some("Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart."),
                     crash,
                 )],
             },

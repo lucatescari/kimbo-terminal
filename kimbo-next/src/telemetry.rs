@@ -2,9 +2,12 @@
 //!
 //! Off by default. The setting is read once at launch, before gpui starts;
 //! a change takes effect after a restart. While it is off no Sentry client
-//! is set up at all: nothing is captured, no crash reporter process starts
-//! and no network call is made. `sentry::init` is never called then,
-//! because it would read a `SENTRY_DSN` from the environment.
+//! is set up at all: nothing is captured and no network call is made.
+//! `sentry::init` is never called then, because it would read a
+//! `SENTRY_DSN` from the environment.
+//!
+//! While it is on, only Rust panics are reported. Native crashes are not:
+//! there is no minidump reporter (ruling P6C-3).
 //!
 //! While it is on, every event passes [`scrub`] before it leaves the
 //! process: no machine name, no user, the home folder shown as `~`, any
@@ -13,7 +16,6 @@
 //! command lines to an event.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -49,12 +51,6 @@ pub fn enabled_at_launch(data: Option<&DataPaths>) -> bool {
     .unwrap_or(false)
 }
 
-/// `<home>/Library/Caches/com.kimbo.terminal.next/crashes`: where the crash
-/// reporter keeps a minidump until it is sent.
-pub fn crashes_dir_in(home: &Path) -> PathBuf {
-    home.join("Library/Caches/com.kimbo.terminal.next/crashes")
-}
-
 /// The client options: never default PII, `kimbo-next@<version>`, the
 /// environment, [`scrub`] before every send. The DSN only when `enabled`;
 /// without it the client is disabled and drops every event.
@@ -74,26 +70,17 @@ pub fn options(enabled: bool) -> ClientOptions {
 }
 
 /// Sets up crash reports for the process when `enabled`; keep the guard
-/// for the life of the process. `None` when off: no client, no crash
-/// reporter, nothing sent.
+/// for the life of the process. `None` when off: no client, nothing sent.
 ///
-/// With a DSN this also starts the native crash reporter: it re-runs this
-/// binary as a child that never returns from here, so call it first thing
-/// in `main`. Code before it runs in both processes.
+/// Panic reports only (ruling P6C-3). There is no native crash reporter:
+/// a minidump carries the main thread's stack, which holds the
+/// environment, and the module list with home paths, and [`scrub`] cannot
+/// clean a binary attachment.
 pub fn init(enabled: bool) -> Option<sentry::ClientInitGuard> {
     if !enabled {
         return None;
     }
-    let mut options = options(true);
-    let crashes = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(|home| crashes_dir_in(Path::new(&home)));
-    let mut minidump = sentry::integrations::minidump::MinidumpIntegration::new();
-    if let Some(dir) = crashes {
-        minidump = minidump.crashes_dir(dir);
-    }
-    options = options.add_integration(minidump);
-    Some(sentry::init(options))
+    Some(sentry::init(options(true)))
 }
 
 /// Removes what could identify the user from an event: the machine name,
@@ -333,11 +320,43 @@ mod tests {
         );
     }
 
+    /// Ruling P6C-3: no native crash capture. `sentry::init` adds the
+    /// integrations from `options` plus the defaults; none of them may be a
+    /// minidump or crash handler, and the crates that write minidumps must
+    /// not be in the build at all.
     #[test]
-    fn crashes_stay_in_the_own_caches_folder() {
-        assert_eq!(
-            crashes_dir_in(Path::new("/Users/x")),
-            PathBuf::from("/Users/x/Library/Caches/com.kimbo.terminal.next/crashes")
+    fn enabled_reports_install_no_minidump_handler() {
+        let options = sentry::apply_defaults(options(true));
+        let names: Vec<&str> = options.integrations.iter().map(|i| i.name()).collect();
+        assert!(!names.is_empty(), "the defaults are there: {names:?}");
+        for name in &names {
+            let name = name.to_ascii_lowercase();
+            assert!(
+                !name.contains("minidump") && !name.contains("crash"),
+                "a native crash integration is installed: {names:?}"
+            );
+        }
+        let lock = include_str!("../Cargo.lock");
+        for krate in [
+            "sentry-minidump",
+            "minidumper-child",
+            "minidumper",
+            "minidump-writer",
+            "crash-handler",
+        ] {
+            assert!(
+                !lock.contains(&format!("name = \"{krate}\"\n")),
+                "{krate} is still in Cargo.lock"
+            );
+        }
+        let manifest = include_str!("../Cargo.toml");
+        let sentry_line = manifest
+            .lines()
+            .find(|l| l.starts_with("sentry = ") && l.contains("\"panic\""))
+            .expect("the sentry dependency");
+        assert!(
+            !sentry_line.contains("minidump"),
+            "the minidump feature is on: {sentry_line}"
         );
     }
 }

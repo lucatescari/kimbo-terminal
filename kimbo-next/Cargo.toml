@@ -74,9 +74,10 @@ sha2 = "0.11"
 minisign-verify = "0.3"
 # Opt-in crash reports (src/telemetry.rs): the shipping app's SDK and
 # major. ureq (already here) is the transport, rustls the TLS, so no
-# reqwest, tokio or native-tls; `minidump` is the native crash capture the
-# shipping app uses (sentry-minidump, started only with a DSN).
-sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls", "minidump"] }
+# reqwest, tokio or native-tls. Panic reports only, no `minidump` feature:
+# a native crash dump holds the main thread's stack (the environment) and
+# the module list (home paths), which `scrub` cannot clean (ruling P6C-3).
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls"] }
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
 # 1b can measure both engines. Build with `--features engine-alacritty` and
