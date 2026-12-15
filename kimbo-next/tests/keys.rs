@@ -811,7 +811,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     };
     assert!(
         !available(cx, &kimbo_next::ReopenClosedTab),
-        "Reopen Closed Tab has no handler yet"
+        "Reopen Closed Tab with no closed tab"
     );
     // Copy has a handler (plan 4), but only while text is selected.
     assert!(

@@ -27,6 +27,9 @@ use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
+use crate::session::closed::{
+    capture_leaves, probe_claude, ClosedTab, ClosedTabs, CLAUDE_PROBE_BUDGET,
+};
 use crate::session::restore::{fit_bounds, saved_bounds};
 use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
@@ -40,9 +43,10 @@ use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
-    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomWindow,
+    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, ReopenClosedTab,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
+    ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -143,6 +147,11 @@ pub struct KimboWindow {
     /// The window going away, by any route, ends Settings' previews.
     _released: Subscription,
     _cwd_poll: Task<()>,
+    /// The tabs closed in this window that ⌘⇧T can reopen (in memory
+    /// only), and the captures of tabs still closing.
+    closed: ClosedTabs,
+    /// A reopen is building: another ⌘⇧T meanwhile does nothing.
+    reopening: bool,
 }
 
 /// Set once the prompt-jump hint was shown in this app run.
@@ -495,6 +504,8 @@ impl KimboWindow {
             _options: options_changed,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
+            closed: ClosedTabs::default(),
+            reopening: false,
         };
         // A config.toml or ui-prefs.json that did not parse at launch:
         // the first window says so, once.
@@ -610,6 +621,29 @@ impl KimboWindow {
         &mut self.tabs
     }
 
+    /// How many closed tabs ⌘⇧T can reopen in this window.
+    pub fn closed_tab_count(&self) -> usize {
+        self.closed.len()
+    }
+
+    /// A closed tab of this window is still being captured.
+    pub fn closed_captures_pending(&self) -> bool {
+        self.closed.pending() > 0
+    }
+
+    /// Test seam: sets tab `ix`'s user name and title override.
+    #[doc(hidden)]
+    pub fn set_tab_names(
+        &mut self,
+        ix: usize,
+        user_name: Option<String>,
+        title_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.set_names(ix, user_name, title_override);
+        cx.notify();
+    }
+
     /// Opens a tab in front (⌘T, the + button, the palette) in the focused
     /// pane's folder: its OSC 7 value, else its shell's folder, else the
     /// last one read ([`crate::panes::PaneGroup::cwd`]). With none, HOME with `Startup`
@@ -666,11 +700,82 @@ impl KimboWindow {
             };
             self.save_final_session(Some(empty), cx);
         }
-        self.tabs.close_tab(ix, window, cx);
-        if !closes_window {
-            self.after_focus_change(window, cx);
-            self.autosave_now(cx);
+        if closes_window {
+            self.tabs.close_tab(ix, window, cx);
+            return;
         }
+        if let Some(taken) = self.tabs.take_tab(ix, window, cx) {
+            self.capture_closed(taken, cx);
+        }
+        self.after_focus_change(window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// A user closed a tab (not the window's last): its panes are captured
+    /// off the UI thread ([`capture_leaves`]: scrollback and the Claude
+    /// probe, within [`CLAUDE_PROBE_BUDGET`]), then dropped, which ends
+    /// their shells; the entry goes on the window's closed stack.
+    fn capture_closed(&mut self, mut taken: crate::tabs::TakenTab, cx: &mut Context<Self>) {
+        let seq = self.closed.begin();
+        let sources = std::mem::take(&mut taken.sources);
+        let capture = cx
+            .background_executor()
+            .spawn(async move { capture_leaves(sources, CLAUDE_PROBE_BUDGET, probe_claude) });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let leaves = capture.await;
+            let entry = ClosedTab {
+                shape: taken.shape.clone(),
+                leaves,
+                name: taken.name.clone(),
+                user_name: taken.user_name.clone(),
+                title_override: taken.title_override.clone(),
+                original_index: taken.index,
+                focused_leaf: taken.focused_leaf,
+            };
+            // The panes end here (their views drop on the UI thread).
+            drop(taken);
+            let _ = this.update(cx, |this, cx| {
+                this.closed.finish(seq, entry);
+                // The menu item and the key follow the stack.
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// ⌘⇧T: reopens the tab closed last in this window ([`Tabs::insert_tab_at`])
+    /// where it was, in front. Nothing when the stack is empty or a reopen
+    /// is still building. A tab that cannot be rebuilt goes back on the
+    /// stack and the bell rings.
+    pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reopening {
+            return;
+        }
+        let Some(entry) = self.closed.pop() else {
+            return;
+        };
+        self.reopening = true;
+        let look = look::current(cx).clone();
+        let home = cx.try_global::<Startup>().and_then(|s| s.home.clone());
+        let result = self.tabs.insert_tab_at(
+            &entry,
+            entry.original_index,
+            home.as_deref(),
+            &look,
+            window,
+            cx,
+        );
+        self.reopening = false;
+        if let Err(error) = result {
+            log::error!("could not reopen the tab: {error:#}");
+            self.closed.push_back(entry);
+            window.play_system_bell();
+            cx.notify();
+            return;
+        }
+        self.after_focus_change(window, cx);
+        self.autosave_now(cx);
+        cx.notify();
     }
 
     /// Closes pane `pane` of tab `tab` ([`Tabs::close_pane`]). A tab's
@@ -1785,6 +1890,14 @@ impl Render for KimboWindow {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            // Only while this window has a closed tab: File > Reopen Closed
+            // Tab shows disabled otherwise (gpui validates menu items with
+            // `is_action_available`).
+            .when(!self.closed.is_empty(), |root| {
+                root.on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+                    this.reopen_closed_tab(window, cx)
+                }))
+            })
             .on_action(cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)))
             // Only while the bar is open: otherwise Escape in the terminal
             // finds no handler and reaches the program.

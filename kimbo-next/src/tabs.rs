@@ -125,6 +125,40 @@ struct Tab {
     hibernate_took: Option<Duration>,
 }
 
+/// A tab built by [`Tabs::build_tab`], not yet in the row, and its panes
+/// in leaf order.
+struct BuiltTab {
+    tab: Tab,
+    ids: Vec<PaneId>,
+}
+
+/// A tab a user close took off the row ([`Tabs::take_tab`]): what reopening
+/// it needs, and the tab itself, whose panes (and shells) live until it is
+/// dropped.
+pub struct TakenTab {
+    tab: Tab,
+    /// Its split tree, each leaf's folder filled in, scrollback `None`.
+    pub shape: crate::session::ShapeNode,
+    pub name: Option<String>,
+    pub user_name: Option<String>,
+    pub title_override: Option<String>,
+    pub index: usize,
+    pub focused_leaf: usize,
+    /// Each pane in leaf order, to capture.
+    pub sources: Vec<crate::session::closed::CaptureSource>,
+}
+
+impl TakenTab {
+    /// The tab's pane count.
+    pub fn len(&self) -> usize {
+        self.tab.panes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tab.panes.is_empty()
+    }
+}
+
 /// The tabs of one window. Always at least one while the window is open,
 /// unless the first shell could not start.
 pub struct Tabs {
@@ -490,21 +524,14 @@ impl Tabs {
         if shape.leaves().len() < saved_leaves {
             note_pane_cap();
         }
-        let id = TabId(self.next_id);
-        let mut spawned = Vec::new();
-        let mut adopted = Vec::new();
-        let mut first_dir = None;
-        let mut shell_label = None;
-        for (i, leaf) in shape.leaves().into_iter().enumerate() {
+        // The header's raw length is checked against the budget before
+        // each file is read and decoded.
+        let mut leaves = Vec::new();
+        let mut files = Vec::new();
+        for leaf in shape.leaves() {
             let ShapeNode::Leaf { cwd, scrollback } = leaf else {
                 continue;
             };
-            let dir = leaf_dir(cwd.as_deref(), home);
-            if i == 0 {
-                first_dir = dir.clone();
-            }
-            // The header's raw length is checked against the budget
-            // before the file is read and decoded.
             let raw = scrollback
                 .as_deref()
                 .filter(|_| *budget > 0)
@@ -513,21 +540,120 @@ impl Tabs {
             if let Some(raw) = &raw {
                 *budget -= raw.len();
             }
-            let raw_len = raw.as_ref().map(Vec::len);
-            let preload = replay_bytes(raw, RESTORED_SEPARATOR, None);
+            files.push(scrollback.clone().zip(raw.as_ref().map(Vec::len)));
+            leaves.push((
+                leaf_dir(cwd.as_deref(), home),
+                replay_bytes(raw, RESTORED_SEPARATOR, None),
+            ));
+        }
+        let built = self.build_tab(
+            &shape,
+            leaves,
+            entry.focused_leaf,
+            entry.name.clone(),
+            entry.user_name.clone(),
+            entry.title_override.clone(),
+            look,
+            window,
+            cx,
+        )?;
+        let adopted = built
+            .ids
+            .iter()
+            .zip(files)
+            .filter_map(|(id, file)| file.map(|(name, len)| (*id, name, len)))
+            .collect();
+        let at = self.tabs.len();
+        self.place(built.tab, at, window, cx);
+        Ok(adopted)
+    }
+
+    /// Reopens `closed` at `min(index, len)`, in front: its split tree
+    /// with the saved ratios, each leaf's shell in its folder ([`leaf_dir`]:
+    /// gone gives `home`), fed its scrollback through the same safe path a
+    /// restore takes ([`replay_bytes`] with the reopened separator and the
+    /// Claude resume hint). The focused leaf is focused and the names come
+    /// back. On error (a shell that does not start) nothing is added.
+    pub fn insert_tab_at(
+        &mut self,
+        closed: &crate::session::closed::ClosedTab,
+        index: usize,
+        home: Option<&std::path::Path>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<()> {
+        use crate::session::closed::REOPENED_SEPARATOR;
+        use crate::session::restore::{leaf_dir, replay_bytes};
+        let leaves = closed
+            .leaves
+            .iter()
+            .map(|leaf| {
+                let cwd = leaf.cwd.as_ref().map(|c| c.display().to_string());
+                (
+                    leaf_dir(cwd.as_deref(), home),
+                    replay_bytes(
+                        Some(leaf.scrollback.clone()),
+                        REOPENED_SEPARATOR,
+                        leaf.claude_resume.as_deref(),
+                    ),
+                )
+            })
+            .collect();
+        let built = self.build_tab(
+            &closed.shape,
+            leaves,
+            closed.focused_leaf,
+            closed.name.clone(),
+            closed.user_name.clone(),
+            closed.title_override.clone(),
+            look,
+            window,
+            cx,
+        )?;
+        let at = index.min(self.tabs.len());
+        self.place(built.tab, at, window, cx);
+        Ok(())
+    }
+
+    /// A tab built from `shape`, one pane per leaf (`leaves`: its folder
+    /// and what its engine is fed first, in leaf order). Not yet in the
+    /// row ([`Self::place`]). On error the panes started so far end.
+    #[allow(clippy::too_many_arguments)]
+    fn build_tab(
+        &mut self,
+        shape: &crate::session::ShapeNode,
+        leaves: Vec<(Option<PathBuf>, Option<Vec<u8>>)>,
+        focused_leaf: usize,
+        name: Option<String>,
+        user_name: Option<String>,
+        title_override: Option<String>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<BuiltTab> {
+        anyhow::ensure!(
+            leaves.len() == shape.leaves().len(),
+            "one pane per leaf of the tree"
+        );
+        let id = TabId(self.next_id);
+        let mut spawned = Vec::new();
+        let mut first_dir = None;
+        let mut shell_label = None;
+        for (i, (dir, preload)) in leaves.into_iter().enumerate() {
+            if i == 0 {
+                first_dir = dir.clone();
+            }
             let (pane, font, shell) =
                 spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload)?;
             let pane_id = PaneId::next();
-            if let (Some(name), Some(len)) = (scrollback.clone(), raw_len) {
-                adopted.push((pane_id, name, len));
-            }
             let label = shell_name(shell.as_deref());
             shell_label.get_or_insert(label.clone());
             spawned.push((pane_id, pane, font, label, dir));
         }
-        anyhow::ensure!(!spawned.is_empty(), "the saved tab has no pane");
+        anyhow::ensure!(!spawned.is_empty(), "the tab has no pane");
         let ids: Vec<PaneId> = spawned.iter().map(|(id, ..)| *id).collect();
-        let focused = ids[entry.focused_leaf.min(ids.len() - 1)];
+        let focused = ids[focused_leaf.min(ids.len() - 1)];
         let focused_dir = spawned
             .iter()
             .find(|(pid, ..)| *pid == focused)
@@ -539,7 +665,7 @@ impl Tabs {
         }
         let mut next = ids.iter().copied();
         let tree =
-            crate::panes::PaneTree::from_shape(&shape, |_| next.next().expect("one pane per leaf"));
+            crate::panes::PaneTree::from_shape(shape, |_| next.next().expect("one pane per leaf"));
         if let Some(label) = shell_label {
             self.shell_name = label;
         }
@@ -551,31 +677,41 @@ impl Tabs {
             .as_ref()
             .and_then(|d| d.file_name())
             .map(|n| n.to_string_lossy().into_owned());
-        let title = entry
-            .name
-            .clone()
-            .filter(|n| !n.is_empty() && Some(n) != folder.as_ref() && *n != self.shell_name);
-        self.tabs.push(Tab {
-            id,
-            panes: PaneGroup::restored(tree, slots, focused),
-            title,
-            opened_in: first_dir,
-            user_name: entry.user_name.clone(),
-            title_override: entry.title_override.clone(),
-            bell: false,
-            hidden: None,
-            hibernate_took: None,
-        });
-        let ix = self.tabs.len() - 1;
-        self.dim_unfocused(ix, cx);
-        if ix == 0 {
+        let title =
+            name.filter(|n| !n.is_empty() && Some(n) != folder.as_ref() && *n != self.shell_name);
+        Ok(BuiltTab {
+            tab: Tab {
+                id,
+                panes: PaneGroup::restored(tree, slots, focused),
+                title,
+                opened_in: first_dir,
+                user_name,
+                title_override,
+                bell: false,
+                hidden: None,
+                hibernate_took: None,
+            },
+            ids,
+        })
+    }
+
+    /// Puts a built tab at `at` (at most the end) and brings it to front.
+    fn place(&mut self, tab: Tab, at: usize, window: &mut Window, cx: &mut Context<KimboWindow>) {
+        let at = at.min(self.tabs.len());
+        let first = self.tabs.is_empty();
+        self.tabs.insert(at, tab);
+        self.dim_unfocused(at, cx);
+        if first {
             self.active = 0;
             self.focus_active(window, cx);
             cx.notify();
-        } else {
-            self.activate(ix, window, cx);
+            return;
         }
-        Ok(adopted)
+        // The tab in front moved one place right.
+        if at <= self.active {
+            self.active += 1;
+        }
+        self.activate(at, window, cx);
     }
 
     /// The view and head data for a pane just spawned as `pane_id` in tab
@@ -792,7 +928,27 @@ impl Tabs {
         }
         // Dropping the tab drops its views and so its panes, which ends
         // their shells' process trees.
-        self.tabs.remove(ix);
+        drop(self.take_tab(ix, window, cx));
+    }
+
+    /// Takes tab `ix` off the row (not the last one: `None`), with what
+    /// reopening it needs. The tab after it (or before, at the end) comes
+    /// to front when it was in front. Its panes live until the
+    /// [`TakenTab`] is dropped.
+    pub fn take_tab(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> Option<TakenTab> {
+        if ix >= self.tabs.len() || self.tabs.len() == 1 {
+            return None;
+        }
+        let (entry, _) = self.session_tab(ix, cx);
+        let tab = self.tabs.remove(ix);
+        if self.hovered == Some(tab.id) {
+            self.hovered = None;
+        }
         if ix < self.active {
             self.active -= 1;
         } else if ix == self.active {
@@ -801,6 +957,42 @@ impl Tabs {
         }
         self.focus_active(window, cx);
         cx.notify();
+        // The folders the tree saved (the tab's own folder where a pane's
+        // is not known), in leaf order as the panes are.
+        let cwds: Vec<Option<PathBuf>> = entry
+            .tree
+            .leaves()
+            .into_iter()
+            .map(|leaf| match leaf {
+                crate::session::ShapeNode::Leaf { cwd, .. } => cwd.as_ref().map(PathBuf::from),
+                _ => None,
+            })
+            .collect();
+        let sources = tab
+            .panes
+            .tree()
+            .leaves()
+            .into_iter()
+            .zip(cwds)
+            .filter_map(|(id, cwd)| {
+                let pane = tab.panes.slot(id)?.view.read(cx).pane();
+                Some(crate::session::closed::CaptureSource {
+                    handle: pane.handle(),
+                    pid: pane.pid(),
+                    cwd,
+                })
+            })
+            .collect();
+        Some(TakenTab {
+            tab,
+            shape: entry.tree,
+            name: entry.name,
+            user_name: entry.user_name,
+            title_override: entry.title_override,
+            index: ix,
+            focused_leaf: entry.focused_leaf,
+            sources,
+        })
     }
 
     /// Brings tab `ix` to the front and hides the one that was there.
