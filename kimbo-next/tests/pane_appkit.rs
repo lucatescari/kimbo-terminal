@@ -160,6 +160,13 @@ impl Probe {
     }
 }
 
+impl Drop for Probe {
+    /// The folder goes when its test ends, failed or not.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// One real window whose panes run `probe`'s recorder.
 struct Win {
     window: WindowHandle<KimboWindow>,
@@ -232,6 +239,17 @@ impl Win {
             .update(cx, |root, _, _| {
                 let tabs = root.tabs();
                 tabs.panes(tabs.active()).ids()
+            })
+            .map_err(closed)
+    }
+
+    /// The tab in front and the pane ids of every tab, in tab order.
+    fn tab_panes(&self, cx: &mut AsyncApp) -> Result<(usize, Vec<Vec<PaneId>>), String> {
+        self.window
+            .update(cx, |root, _, _| {
+                let tabs = root.tabs();
+                let ids = (0..tabs.len()).map(|ix| tabs.panes(ix).ids()).collect();
+                (tabs.active(), ids)
             })
             .map_err(closed)
     }
@@ -392,57 +410,85 @@ async fn cmd_w_through_appkit_closes_one_pane(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
-/// [A | B], B focused: ⌘← A, ⌘→ B, ⌘↑ A, ⌘↓ B, with the keys following
-/// each time, and no program reads a byte. Then X reaches B alone, so the
-/// recorders work.
+/// [A | B | C], C focused: ⌘← B, ⌘↑ A, ⌘↑ C (wraps back), ⌘→ A (wraps
+/// forward), ⌘↓ B, ⌘→ C, with the keys following each time, and no
+/// program reads a byte. Three panes make the previous and the next pane
+/// differ, so each step proves its direction. Then X reaches C alone, so
+/// the recorders work.
 async fn cmd_arrows_through_appkit_move_focus(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "cmd_arrows_through_appkit_move_focus").await?;
     win.split(cx, SplitDirection::Right).await?;
+    win.split(cx, SplitDirection::Right).await?;
     let panes = win.panes(cx)?;
-    let (a, b) = (panes[0], panes[1]);
-    expect_eq(win.focused(cx)?, (b, true), "focus after the split")?;
+    expect_eq(panes.len(), 3, "panes after two splits")?;
+    let (a, b, c) = (panes[0], panes[1], panes[2]);
+    expect_eq(win.focused(cx)?, (c, true), "focus after the splits")?;
+    const LEFT: (u16, &str, &str) = (KEY_LEFT, "\u{F702}", "⌘←");
+    const RIGHT: (u16, &str, &str) = (KEY_RIGHT, "\u{F703}", "⌘→");
+    const UP: (u16, &str, &str) = (KEY_UP, "\u{F700}", "⌘↑");
+    const DOWN: (u16, &str, &str) = (KEY_DOWN, "\u{F701}", "⌘↓");
     let steps = [
-        (KEY_LEFT, "\u{F702}", "⌘←", a),
-        (KEY_RIGHT, "\u{F703}", "⌘→", b),
-        (KEY_UP, "\u{F700}", "⌘↑", a),
-        (KEY_DOWN, "\u{F701}", "⌘↓", b),
+        (LEFT, b),
+        (UP, a),
+        (UP, c),
+        (RIGHT, a),
+        (DOWN, b),
+        (RIGHT, c),
     ];
-    for (code, chars, name, want) in steps {
+    for (i, ((code, chars, name), want)) in steps.into_iter().enumerate() {
         win.press(code, chars, CMD | ARROW);
         wait(cx, SETTLE_MS).await;
         expect_eq(
             win.focused(cx)?,
             (want, true),
-            &format!("focused pane and its keys after {name}"),
+            &format!("focused pane and its keys after step {} ({name})", i + 1),
         )?;
     }
     win.probe.expect_all_empty(cx, "the ⌘ arrows").await?;
 
     win.press(KEY_X, "x", 0);
-    let (pa, pb) = (win.pid_of(cx, a)?, win.pid_of(cx, b)?);
+    let pids = [win.pid_of(cx, a)?, win.pid_of(cx, b)?, win.pid_of(cx, c)?];
     let probe = &win.probe;
-    wait_for(cx, "X to reach pane B", |_| !probe.received(pb).is_empty()).await?;
+    wait_for(cx, "X to reach pane C", |_| {
+        !probe.received(pids[2]).is_empty()
+    })
+    .await?;
     wait(cx, SETTLE_MS).await;
-    expect_eq(probe.received(pb), b"x".to_vec(), "pane B after X")?;
-    expect_eq(probe.received(pa), Vec::new(), "pane A after X")?;
+    expect_eq(probe.received(pids[2]), b"x".to_vec(), "pane C after X")?;
+    expect_eq(probe.received(pids[0]), Vec::new(), "pane A after X")?;
+    expect_eq(probe.received(pids[1]), Vec::new(), "pane B after X")?;
     win.close(cx);
     Ok(())
 }
 
-/// Two tabs, one ⌘⇧W: one tab left and the window stays open.
+/// Two tabs, the front one split in two: one ⌘⇧W closes that whole tab
+/// (Close Pane would close one of its panes and keep both tabs), the
+/// other tab is the one left and the window stays open.
 async fn cmd_shift_w_through_appkit_closes_tab(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "cmd_shift_w_through_appkit_closes_tab").await?;
     win.window
         .update(cx, |root, window, cx| root.new_tab(window, cx))
         .map_err(closed)?;
     win.wait_all_ready(cx).await?;
-    expect_eq(win.tab_count(cx)?, 2, "tabs before ⌘⇧W")?;
+    win.split(cx, SplitDirection::Right).await?;
+    let (front, before) = win.tab_panes(cx)?;
+    expect_eq(before.len(), 2, "tabs before ⌘⇧W")?;
+    expect_eq(front, 1, "the new tab is in front")?;
+    expect_eq(before[1].len(), 2, "panes of the front tab before ⌘⇧W")?;
+    let other = before[0].clone();
     win.press(KEY_W, "W", CMD | SHIFT);
     wait(cx, SETTLE_MS).await;
     if !win.is_open(cx) {
         return Err("one ⌘⇧W closed the whole window".into());
     }
-    expect_eq(win.tab_count(cx)?, 1, "tabs after one ⌘⇧W")?;
+    let (front, after) = win.tab_panes(cx)?;
+    expect_eq(after.len(), 1, "tabs after one ⌘⇧W")?;
+    expect_eq(front, 0, "the tab in front after ⌘⇧W")?;
+    expect_eq(
+        &after[0],
+        &other,
+        "the panes of the tab left (the other tab's)",
+    )?;
     win.probe.expect_all_empty(cx, "⌘⇧W").await?;
     win.close(cx);
     Ok(())
