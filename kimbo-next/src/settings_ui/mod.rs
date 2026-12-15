@@ -185,6 +185,15 @@ impl SettingsPage {
         })
     }
 
+    /// The parts of the description drawn in Geist Mono (Claude Code's
+    /// `claude`, `~/.claude/` and `claude auth status`).
+    pub fn description_code(self) -> &'static [&'static str] {
+        match self {
+            SettingsPage::ClaudeCode => &["claude auth status", "~/.claude/", "claude"],
+            _ => &[],
+        }
+    }
+
     /// Test lookup key of the page's nav item.
     pub fn nav_selector(self) -> String {
         format!(
@@ -545,11 +554,25 @@ impl SettingsView {
                 .into_any_element(),
         );
         if let Some(description) = self.page.description() {
+            // Word by word, so the code spans wrap with the text.
+            let words = description_words(description, self.page.description_code());
             children.push(
                 text::body(div())
                     .mt(px(DESCRIPTION_MARGIN_TOP))
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
                     .text_color(look.color(TokenKey::Fg2))
-                    .child(description)
+                    .children(words.into_iter().map(|(word, code)| {
+                        if code {
+                            text::mono(div())
+                                .text_color(look.color(TokenKey::Fg))
+                                .child(word)
+                                .into_any_element()
+                        } else {
+                            div().child(word).into_any_element()
+                        }
+                    }))
                     .into_any_element(),
             );
         }
@@ -581,6 +604,9 @@ impl SettingsView {
                     .debug_selector(move || row_selector(ix)),
                 );
             }
+            if let Some(footer) = section.footer {
+                el = el.child(footer);
+            }
             children.push(el.into_any_element());
         }
         div()
@@ -599,6 +625,38 @@ impl SettingsView {
             .px(px(CONTENT_PAD_X))
             .children(children)
     }
+}
+
+/// `description` cut into the pieces it wraps at, each with whether it is
+/// one of `code` (a code span stays whole). A piece keeps its trailing
+/// space, so the pieces drawn side by side read as the sentence.
+pub fn description_words(description: &str, code: &[&str]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut rest = description;
+    while !rest.is_empty() {
+        // The next code span: the earliest match, the longest at a tie.
+        let next = code
+            .iter()
+            .filter_map(|c| rest.find(c).map(|at| (at, *c)))
+            .min_by_key(|(at, c)| (*at, std::cmp::Reverse(c.len())));
+        let (plain, span) = match next {
+            Some((at, c)) => (&rest[..at], Some(c)),
+            None => (rest, None),
+        };
+        for word in plain.split_inclusive(' ') {
+            out.push((word.to_string(), false));
+        }
+        let Some(c) = span else { break };
+        rest = &rest[plain.len() + c.len()..];
+        // The text right after the span (a "." or a space) stays with it.
+        let tail = rest.find(' ').map_or(rest.len(), |i| i + 1);
+        out.push((c.to_string(), true));
+        if tail > 0 {
+            out.push((rest[..tail].to_string(), false));
+        }
+        rest = &rest[tail..];
+    }
+    out
 }
 
 fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
@@ -734,5 +792,23 @@ mod tests {
         );
         assert_eq!(SettingsPage::Kimbo.title(), "Kimbo widget");
         assert_eq!(SettingsPage::About.description(), None);
+    }
+
+    #[test]
+    fn description_words_keep_code_spans_whole() {
+        let page = SettingsPage::ClaudeCode;
+        let words = description_words(page.description().unwrap(), page.description_code());
+        let code: Vec<&str> = words
+            .iter()
+            .filter(|(_, c)| *c)
+            .map(|(w, _)| w.as_str())
+            .collect();
+        assert_eq!(code, ["claude", "~/.claude/", "claude auth status"]);
+        let joined: String = words.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(joined, page.description().unwrap());
+        assert_eq!(
+            description_words("a b", &[]),
+            [("a ".to_string(), false), ("b".to_string(), false)]
+        );
     }
 }

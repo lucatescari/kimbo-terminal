@@ -2624,3 +2624,260 @@ async fn a_vanishing_focused_row_keeps_settings_open(cx: &mut TestAppContext) {
     assert!(settings(&mut vcx, a).is_none(), "⌘T closes Settings");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- Kimbo, Claude Code and About pages ----------------------------------
+
+fn open_page(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    page: SettingsPage,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(page), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+fn badge_origin(vcx: &mut VisualTestContext) -> Option<gpui::Point<Pixels>> {
+    draw(vcx);
+    vcx.debug_bounds("mascot-badge").map(|b| b.origin)
+}
+
+#[gpui::test]
+async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
+    use kimbo_config::look::Corner;
+    use kimbo_next::chrome::mascot;
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    board_size(&mut vcx_b);
+    let view = open_page(&mut vcx_a, a, SettingsPage::Kimbo);
+    assert_eq!(
+        vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        ["Widget", "Shell integration"]
+    );
+    assert_eq!(
+        rows_shown(&mut vcx_a, &view),
+        [
+            (
+                "Show Kimbo".to_string(),
+                "Hides the mascot without disabling the Kimbo system (shell integration, events)."
+                    .to_string()
+            ),
+            (
+                "Corner".to_string(),
+                "Where Kimbo docks inside the focused pane.".to_string()
+            ),
+            ("Enable shell integration".to_string(), String::new()),
+        ]
+    );
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Corner").as_deref(),
+        Some("bottom_right")
+    );
+    let size_b = vcx_b.update(|window, _| window.viewport_size());
+    assert_eq!(
+        badge_origin(&mut vcx_b),
+        Some(mascot::badge_origin(Corner::BottomRight, size_b))
+    );
+
+    // Corner: Top left (the fourth option), live in the other window.
+    click_on(&mut vcx_a, "select:Corner");
+    vcx_a.simulate_keystrokes("down down down enter");
+    settle(&mut vcx_a);
+    assert_eq!(current_settings(&mut vcx_a).config.kimbo.corner, "top_left");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Corner").as_deref(),
+        Some("top_left")
+    );
+    assert_eq!(
+        badge_origin(&mut vcx_b),
+        Some(mascot::badge_origin(Corner::TopLeft, size_b)),
+        "window B's badge moved to the top left"
+    );
+
+    // Show Kimbo: off. B loses its badge at once, A once Settings closes.
+    assert!(!switch_off(&mut vcx_a, "Show Kimbo"));
+    click_on(&mut vcx_a, "switch:Show Kimbo");
+    assert!(switch_off(&mut vcx_a, "Show Kimbo"));
+    assert_eq!(badge_origin(&mut vcx_b), None, "window B's badge is gone");
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert!(settings(&mut vcx_a, a).is_none());
+    assert_eq!(
+        badge_origin(&mut vcx_a),
+        None,
+        "no badge after Settings closes"
+    );
+
+    wait_saved(&mut vcx_a);
+    let saved = own_config(&home);
+    assert!(!saved.kimbo.enabled);
+    assert_eq!(saved.kimbo.corner, "top_left");
+    let _ = b;
+}
+
+#[gpui::test]
+async fn shell_integration_writes_scripts_and_copies_the_line(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.general.default_shell = "/bin/zsh".into())
+    });
+    let view = open_page(&mut vcx, a, SettingsPage::Kimbo);
+    assert_eq!(value_shown(&mut vcx, &view, "shell-source"), None);
+    let own = home.join("Library/Application Support/kimbo-next");
+    let legacy = home.join("Library/Application Support/kimbo");
+    let script = own.join("shell/kimbo-init.zsh");
+    assert!(!script.exists());
+
+    click_on(&mut vcx, "switch:Enable shell integration");
+    let line = format!("source \"{}\"", script.display());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !(script.exists()
+        && value_shown(&mut vcx, &view, "shell-source").as_deref() == Some(line.as_str()))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no code block: {:?}",
+            value_shown(&mut vcx, &view, "shell-source")
+        );
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        value_shown(&mut vcx, &view, "shell-hint").as_deref(),
+        Some("Add this line to your shell rc (detected: kimbo-init.zsh)")
+    );
+    reveal(&mut vcx, "shell-code");
+
+    click_on(&mut vcx, "button:Copy");
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some(line.as_str())
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "shell-copy").as_deref(),
+        Some("Copied")
+    );
+    bounds(&mut vcx, "button:Copied");
+    vcx.executor().advance_clock(Duration::from_millis(1600));
+    settle(&mut vcx);
+    assert_eq!(
+        value_shown(&mut vcx, &view, "shell-copy").as_deref(),
+        Some("Copy")
+    );
+
+    wait_saved(&mut vcx);
+    assert!(own_config(&home).kimbo.shell_integration);
+    assert!(!legacy.exists(), "today's folder untouched");
+}
+
+#[gpui::test]
+async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, a, SettingsPage::About);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).heading_shown().to_string()),
+        "About"
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "about-name").as_deref(),
+        Some("Kimbo Next")
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "about-version").as_deref(),
+        Some("Version 0.0.0-dev")
+    );
+    bounds(&mut vcx, "about-logo");
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        ["Updates", "Links"]
+    );
+
+    click_on(&mut vcx, "button:Changelog");
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal/blob/main/CHANGELOG.md")
+    );
+    click_on(&mut vcx, "button:Font licenses (OFL)");
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal/blob/main/kimbo-next/THIRD_PARTY_NOTICES.md")
+    );
+    click_on(&mut vcx, "button:GitHub repository");
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal")
+    );
+
+    // Check for updates waits for the updates block.
+    bounds(&mut vcx, "coming-soon:Updates");
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, "button:Check for updates");
+    click_on(&mut vcx, "chip:Unstable");
+    assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
+    assert_eq!(saves_run(&mut vcx), saves, "no save");
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
+
+    // Channel "unstable" in the config: the note shows.
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
+    });
+    draw(&mut vcx);
+    assert_eq!(
+        description_of(&mut vcx, &view, "Update channel"),
+        "Unstable builds are preview releases and may be rough."
+    );
+}
+
+#[gpui::test]
+async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, a, SettingsPage::ClaudeCode);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).heading_shown().to_string()),
+        "Claude Code"
+    );
+    assert_eq!(
+        rows_shown(&mut vcx, &view),
+        [(
+            "Claude Code integration".to_string(),
+            "HUD, notifications and branch handling.".to_string()
+        )]
+    );
+    bounds(&mut vcx, "coming-soon:Claude Code integration");
+    // Nothing on the page takes the keys: Tab reaches Close in as many
+    // steps as on a page with no controls at all (Advanced, header only).
+    let tabs_to_close = |vcx: &mut VisualTestContext, view: &Entity<SettingsView>| {
+        vcx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+        draw(vcx);
+        for n in 1..=40 {
+            vcx.simulate_keystrokes("tab");
+            draw(vcx);
+            assert_eq!(focused_control(vcx, view), None);
+            if vcx.update(|window, cx| view.read(cx).close_focused(window)) {
+                return n;
+            }
+        }
+        panic!("Tab never reached Close");
+    };
+    let claude = tabs_to_close(&mut vcx, &view);
+    let advanced = open_page(&mut vcx, a, SettingsPage::Advanced);
+    assert_eq!(
+        vcx.update(|_, cx| advanced.read(cx).heading_shown().to_string()),
+        "Advanced"
+    );
+    assert_eq!(
+        claude,
+        tabs_to_close(&mut vcx, &advanced),
+        "no tab stop on the page"
+    );
+}

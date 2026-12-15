@@ -3,6 +3,7 @@
 
 pub mod apply;
 pub mod model;
+pub mod shell;
 pub mod store;
 pub mod watch;
 

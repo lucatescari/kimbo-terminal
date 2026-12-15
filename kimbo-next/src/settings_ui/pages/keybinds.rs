@@ -199,6 +199,7 @@ impl PageBody for Keybinds {
             sections.push(Section {
                 label: Some(category.label().into()),
                 body: Some(div().flex().flex_col().children(rows).into_any_element()),
+                footer: None,
                 rows: Vec::new(),
             });
         }
@@ -211,6 +212,7 @@ impl PageBody for Keybinds {
         sections.push(Section {
             label: None,
             body: Some(div().flex().child(reset).into_any_element()),
+            footer: None,
             rows: Vec::new(),
         });
         sections

@@ -402,6 +402,7 @@ pub struct Chips<T: Copy + PartialEq + 'static> {
     options: Vec<(T, &'static str)>,
     selected: T,
     on_select: Option<SelectHandler<T>>,
+    disabled: bool,
 }
 
 pub fn chips<T: Copy + PartialEq + 'static>(
@@ -415,6 +416,7 @@ pub fn chips<T: Copy + PartialEq + 'static>(
         options: options.to_vec(),
         selected,
         on_select: None,
+        disabled: false,
     }
 }
 
@@ -427,6 +429,13 @@ impl<T: Copy + PartialEq + 'static> Chips<T> {
 
     pub fn on_select(mut self, f: impl Fn(T, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
+        self
+    }
+
+    /// Shows the selection only: no tab stop, keys and clicks do nothing
+    /// (pair it with [`coming_soon`] for the dimming and the tag).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -448,11 +457,12 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(CHIP_GAP))
-            .tab_index(0)
-            .key_context(context(CHIPS_CONTEXT));
-        row = tab_moves(row);
-        if let Some(f) = self.on_select.clone() {
+            .gap(px(CHIP_GAP));
+        let on_select = self.on_select.clone().filter(|_| !self.disabled);
+        if !self.disabled {
+            row = tab_moves(row.tab_index(0).key_context(context(CHIPS_CONTEXT)));
+        }
+        if let Some(f) = on_select.clone() {
             let opts = self.options.clone();
             let step = move |delta: isize, window: &mut Window, cx: &mut App| {
                 let Some(at) = at else { return };
@@ -496,7 +506,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
                         .hover(move |s| s.bg(hover))
                 })
                 .child(label);
-            if let Some(f) = self.on_select.clone() {
+            if let Some(f) = on_select.clone() {
                 chip = chip.on_click(move |event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() && !selected {
                         f(value, window, cx)

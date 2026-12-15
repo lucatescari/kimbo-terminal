@@ -390,6 +390,7 @@ impl PageBody for Workspaces {
             Section {
                 label: Some("Auto-detection".into()),
                 body: None,
+                footer: None,
                 rows: vec![Row {
                     title: AUTO_DETECT.into(),
                     description: Some(
@@ -419,6 +420,7 @@ impl PageBody for Workspaces {
                         )
                         .into_any_element(),
                 ),
+                footer: None,
                 rows: Vec::new(),
             },
         ]

@@ -2,10 +2,13 @@
 //! dialog draws the heading, the description and the row layout around
 //! them. Pages not filled yet draw their header only (Tasks 10 to 16).
 
+mod about;
 mod appearance;
+mod claude;
 mod font;
 mod general;
 mod keybinds;
+mod kimbo;
 mod workspaces;
 
 pub use font::font_choices;
@@ -29,6 +32,8 @@ pub struct Section {
     pub label: Option<SharedString>,
     pub body: Option<AnyElement>,
     pub rows: Vec<Row>,
+    /// Content after the rows (the shell integration's code block).
+    pub footer: Option<AnyElement>,
 }
 
 /// What a page holds: its controls (views that keep state, such as a
@@ -78,6 +83,9 @@ pub fn build(
         SettingsPage::Font => Box::new(font::Font::new(window, cx)),
         SettingsPage::Workspaces => Box::new(workspaces::Workspaces::new(window, cx)),
         SettingsPage::Keybinds => Box::new(keybinds::Keybinds::new(window, cx)),
+        SettingsPage::Kimbo => Box::new(kimbo::Kimbo::new(window, cx)),
+        SettingsPage::ClaudeCode => Box::new(claude::Claude),
+        SettingsPage::About => Box::new(about::About::new(window, cx)),
         _ => Box::new(Header),
     }
 }

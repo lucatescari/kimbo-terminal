@@ -180,6 +180,7 @@ impl PageBody for Font {
             Section {
                 label: Some("Family".into()),
                 body: None,
+                footer: None,
                 rows: vec![
                     row(FAMILY, None, self.family.clone().into_any_element()),
                     row(
@@ -197,6 +198,7 @@ impl PageBody for Font {
             Section {
                 label: Some("Rendering".into()),
                 body: None,
+                footer: None,
                 rows: vec![row(
                     LIGATURES,
                     Some("Renders →, =>, ≠, etc. as glyphs."),
@@ -206,6 +208,7 @@ impl PageBody for Font {
             Section {
                 label: Some("Preview".into()),
                 body: Some(preview(&current, cx)),
+                footer: None,
                 rows: Vec::new(),
             },
         ]

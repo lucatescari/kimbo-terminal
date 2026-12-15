@@ -353,11 +353,13 @@ impl PageBody for Appearance {
             Section {
                 label: Some(THEME.into()),
                 body: Some(grid),
+                footer: None,
                 rows: Vec::new(),
             },
             Section {
                 label: Some("Window chrome".into()),
                 body: None,
+                footer: None,
                 rows: vec![row(
                     DENSITY,
                     "Affects padding and row heights in Settings.",
@@ -367,6 +369,7 @@ impl PageBody for Appearance {
             Section {
                 label: Some("Notifications".into()),
                 body: None,
+                footer: None,
                 rows: vec![row(
                     POSITION,
                     "Where notifications appear in the window.",

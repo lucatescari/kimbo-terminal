@@ -184,6 +184,7 @@ impl PageBody for General {
             Section {
                 label: Some("Startup".into()),
                 body: None,
+                footer: None,
                 rows: vec![
                     row(
                         OPEN_ON_LAUNCH,
@@ -218,6 +219,7 @@ impl PageBody for General {
             Section {
                 label: Some("Window".into()),
                 body: None,
+                footer: None,
                 rows: vec![
                     row(
                         OPACITY,
@@ -240,6 +242,7 @@ impl PageBody for General {
             Section {
                 label: Some("Bell".into()),
                 body: None,
+                footer: None,
                 rows: vec![
                     row(
                         BELL_VISUAL,
