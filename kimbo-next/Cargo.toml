@@ -201,6 +201,13 @@ name = "settings_pixels"
 path = "tests/settings_pixels.rs"
 harness = false
 
+# Live theme switches across two windows in real Metal frames: same
+# runner as settings_pixels.
+[[test]]
+name = "theme_pixels"
+path = "tests/theme_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]
