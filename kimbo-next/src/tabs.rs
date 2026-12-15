@@ -30,6 +30,7 @@
 //!
 //! The timers run on gpui's executor clock, which tests advance.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -84,6 +85,8 @@ impl Hidden {
 struct Tab {
     id: TabId,
     view: Entity<TerminalView>,
+    /// The folder the tab was opened in (`None`: the launch's default).
+    cwd: Option<PathBuf>,
     /// Set by the program (OSC 0, 2); `None` until then or when cleared.
     title: Option<String>,
     /// A bell rang while the tab was hidden.
@@ -168,6 +171,11 @@ impl Tabs {
         self.tabs[ix].hibernate_took
     }
 
+    /// The folder each tab was opened in, in tab order.
+    pub fn cwds(&self) -> Vec<Option<PathBuf>> {
+        self.tabs.iter().map(|tab| tab.cwd.clone()).collect()
+    }
+
     /// Opens a tab after the others, in front, running the window's
     /// [`crate::TerminalLaunch`]. On error (the shell could not start)
     /// nothing changes.
@@ -178,7 +186,19 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<()> {
-        let (pane, font, shell) = spawn_pane(window, theme, cx)?;
+        self.new_tab_at(None, theme, opacity, window, cx)
+    }
+
+    /// [`Tabs::new_tab`] in `cwd` (`None`: the launch's default folder).
+    pub fn new_tab_at(
+        &mut self,
+        cwd: Option<PathBuf>,
+        theme: &JsonResolvedTheme,
+        opacity: f32,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<()> {
+        let (pane, font, shell) = spawn_pane(window, theme, cwd.clone(), cx)?;
         self.shell_name = shell_name(shell.as_deref());
         let view = cx.new(|cx| {
             let mut view = TerminalView::new(pane, theme, &font, window, cx);
@@ -193,6 +213,7 @@ impl Tabs {
         self.tabs.push(Tab {
             id,
             view,
+            cwd,
             title: None,
             bell: false,
             hidden: None,

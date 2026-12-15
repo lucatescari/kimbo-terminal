@@ -9,6 +9,8 @@ pub mod engine;
 mod menus;
 pub mod pane;
 pub mod platform;
+pub mod self_test;
+pub mod startup;
 pub mod tabs;
 pub mod term_view;
 mod window;
@@ -108,10 +110,29 @@ pub fn application() -> Application {
     gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed)
 }
 
+/// Installs the [`startup::Startup`] global from `$HOME` (today's settings,
+/// theme and tabs, read only) and a [`TerminalLaunch`] with its font, unless
+/// one is already set. Does nothing without `$HOME`. Call before opening
+/// the main window.
+pub fn install_startup(cx: &mut App) {
+    let Some(data) = data::DataPaths::from_env() else {
+        return;
+    };
+    let startup = startup::Startup::load(data);
+    if !cx.has_global::<TerminalLaunch>() {
+        cx.set_global(TerminalLaunch {
+            font: startup.config.font.clone(),
+            ..Default::default()
+        });
+    }
+    cx.set_global(startup);
+}
+
 /// Starts the app and opens the main window. Blocks until the app quits.
 pub fn run() {
     application().run(|cx| {
         init(cx);
+        install_startup(cx);
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);
     });

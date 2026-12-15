@@ -153,7 +153,10 @@ impl DataPaths {
                     continue;
                 }
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if !BUILTIN_THEMES.contains(&stem) && !stem.starts_with('.') {
+                    if !BUILTIN_THEMES.contains(&stem)
+                        && !stem.starts_with('.')
+                        && valid_theme_name(stem)
+                    {
                         found.insert(stem.to_string());
                     }
                 }
@@ -205,6 +208,11 @@ impl DataPaths {
                 }
             })
             .collect();
+        // Collapse dot runs so the stem never holds "..", which
+        // `load_theme` rejects.
+        while stem.contains("..") {
+            stem = stem.replace("..", ".");
+        }
         stem = stem.trim_start_matches('.').to_string();
         if stem.is_empty() {
             stem = "theme".into();
@@ -391,6 +399,38 @@ mod tests {
         let p = DataPaths::new(legacy.clone(), link);
         assert!(p.write("config.toml", b"x").is_err());
         assert!(!legacy.join("config.toml").exists());
+    }
+
+    #[test]
+    fn theme_names_skip_names_load_theme_rejects() {
+        let (_t, p, legacy, _o) = setup("badnames");
+        fs::create_dir_all(legacy.join("themes")).unwrap();
+        for f in ["ok.json", "a..b.json", "back\\slash.json"] {
+            fs::write(legacy.join("themes").join(f), theme_json("X")).unwrap();
+        }
+        let names = p.theme_names();
+        assert!(names.contains(&"ok".into()));
+        for n in &names {
+            assert!(
+                p.load_theme(n).is_some(),
+                "{n:?} is listed but does not load"
+            );
+        }
+        assert!(!names.iter().any(|n| n.contains("..") || n.contains('\\')));
+    }
+
+    #[test]
+    fn import_theme_never_makes_a_dot_dot_stem() {
+        let (t, p, _l, own) = setup("dotdot");
+        let dir = t.0.join("in");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("my...theme..x.json");
+        fs::write(&src, theme_json("Dots")).unwrap();
+        let stem = p.import_theme(&src).unwrap();
+        assert_eq!(stem, "my.theme.x");
+        assert!(own.join("themes/my.theme.x.json").exists());
+        assert!(p.theme_names().contains(&stem));
+        assert!(p.load_theme(&stem).is_some());
     }
 
     #[test]

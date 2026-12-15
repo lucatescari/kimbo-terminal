@@ -367,6 +367,97 @@ fn theme_cycle_recolours_bar_pixels() {
     );
 }
 
+/// A window that starts from today's Kimbo data (a `legacy` folder with a
+/// config naming a custom theme and a session with three tabs) draws its
+/// bar in that theme's colour, opens the three tabs, and writes nothing:
+/// the `own` folder does not exist after opening.
+fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
+    use kimbo_config::bridge::{BridgeSession, TabSession, WindowSession};
+    use kimbo_next::data::DataPaths;
+    use kimbo_next::startup::Startup;
+
+    let root = support::test_home("startup-legacy");
+    let legacy = root.join("legacy");
+    let own = root.join("own");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(legacy.join("themes")).expect("legacy dir");
+    std::fs::write(
+        legacy.join("config.toml"),
+        "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n",
+    )
+    .expect("config");
+    let mut fixture = JsonTheme::builtin("kimbo-dark").expect("builtin theme");
+    fixture.name = "Fixture Red".into();
+    fixture.theme_type = "dark".into();
+    fixture
+        .colors
+        .insert("titleBar.background".into(), "#aa2233".into());
+    std::fs::write(
+        legacy.join("themes/fixture-red.json"),
+        serde_json::to_vec(&fixture).expect("theme json"),
+    )
+    .expect("theme");
+    let mut tabs = Vec::new();
+    for name in ["a", "b", "c"] {
+        let dir = root.join("work").join(name);
+        std::fs::create_dir_all(&dir).expect("tab dir");
+        tabs.push(TabSession {
+            cwd: dir.display().to_string(),
+            name: name.into(),
+            user_name: None,
+        });
+    }
+    let session = BridgeSession {
+        version: 1,
+        windows: [(
+            "main".to_string(),
+            WindowSession {
+                tabs,
+                active_index: 0,
+                saved_at: 0,
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+    std::fs::write(
+        legacy.join("session.json"),
+        serde_json::to_vec(&session).expect("session json"),
+    )
+    .expect("session");
+
+    let mut cx = headless();
+    let startup = Startup::load(DataPaths::new(legacy.clone(), own.clone()));
+    cx.update(|cx| cx.set_global(startup));
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let window_tabs_len = cx
+        .update(|cx| window.read(cx).map(|root| root.tabs().len()))
+        .expect("window open");
+    assert_eq!(window_tabs_len, 3, "one tab per saved tab");
+
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let expected = support::over(
+        bar_background(&fixture.resolve(), 1.0),
+        support::clear_colour(),
+    );
+    assert!(
+        !support::matches(support::to_u8(expected), bar_colour()),
+        "fixture bar must differ from kimbo-dark"
+    );
+    assert_pixel(
+        pixel(
+            &image,
+            scale,
+            gpui::point(px(300.0), px(TITLE_BAR_HEIGHT / 2.0)),
+        ),
+        expected,
+        "bar uses today's theme",
+    );
+    assert!(!own.exists(), "reading today's data wrote nothing");
+}
+
 fn device_size(size: Size<gpui::Pixels>, scale: f32) -> (u32, u32) {
     (
         (f32::from(size.width) * scale).round() as u32,
@@ -553,7 +644,7 @@ async fn settle(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> Result<
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
 
-    let headless_tests: [(&str, fn()); 6] = [
+    let headless_tests: [(&str, fn()); 7] = [
         (
             "light_centres_have_exact_colours",
             light_centres_have_exact_colours,
@@ -571,6 +662,10 @@ fn main() -> ExitCode {
         (
             "theme_cycle_recolours_bar_pixels",
             theme_cycle_recolours_bar_pixels,
+        ),
+        (
+            "startup_from_legacy_data_colours_bar_and_opens_tabs",
+            startup_from_legacy_data_colours_bar_and_opens_tabs,
         ),
     ];
 

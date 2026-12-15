@@ -10,6 +10,7 @@ use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
 use crate::chrome::TitleBar;
 use crate::controls::{perform, WindowControl};
+use crate::startup::{Startup, MAIN_WINDOW};
 use crate::tabs::Tabs;
 use crate::term_view::TerminalView;
 use crate::{
@@ -68,7 +69,14 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
 
 impl KimboWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let theme = builtin_theme(DEFAULT_THEME);
+        // With a `Startup` global (the app), today's theme and tabs; without
+        // one (tests, the bench), one tab in kimbo-dark.
+        let startup = cx
+            .try_global::<Startup>()
+            .map(|s| (s.theme.clone(), s.tabs.clone(), s.active));
+        let theme = startup
+            .as_ref()
+            .map_or_else(|| builtin_theme(DEFAULT_THEME), |s| s.0.clone());
         let opacity = 1.0;
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(theme.clone(), opacity, focused));
@@ -87,11 +95,18 @@ impl KimboWindow {
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
-        // Keys go to the terminal in front (`new_tab` focuses it); the
+        let (cwds, active) = startup.map_or((vec![None], 0), |s| (s.1, s.2));
+        // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.
-        if let Err(error) = tabs.new_tab(&theme, opacity, window, cx) {
-            log::error!("could not start the terminal: {error:#}");
+        for cwd in cwds {
+            if let Err(error) = tabs.new_tab_at(cwd, &theme, opacity, window, cx) {
+                log::error!("could not start the terminal: {error:#}");
+            }
+        }
+        if tabs.is_empty() {
             window.focus(&focus_handle, cx);
+        } else if active.min(tabs.len() - 1) != tabs.active() {
+            tabs.activate(active.min(tabs.len() - 1), window, cx);
         }
         Self {
             title_bar,
@@ -128,12 +143,60 @@ impl KimboWindow {
         if let Err(error) = self.tabs.new_tab(&self.theme, self.opacity, window, cx) {
             log::error!("could not open a tab: {error:#}");
             window.play_system_bell();
+            return;
         }
+        self.save_session(cx);
     }
 
     /// Closes tab `ix`; the last tab closes the window.
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let closes_window = self.tabs.len() <= 1;
         self.tabs.close_tab(ix, window, cx);
+        if !closes_window {
+            self.save_session(cx);
+        }
+    }
+
+    /// Saves the open tabs to Kimbo Next's own `session.json` (through
+    /// `DataPaths`, never today's file). Only with a `Startup` global and at
+    /// least one tab. Synchronous: the file is small.
+    pub(crate) fn save_session(&self, cx: &mut Context<Self>) {
+        let Some(startup) = cx.try_global::<Startup>() else {
+            return;
+        };
+        if self.tabs.is_empty() {
+            return;
+        }
+        let tabs = self
+            .tabs
+            .cwds()
+            .into_iter()
+            .enumerate()
+            .map(|(ix, cwd)| kimbo_config::bridge::TabSession {
+                cwd: cwd.map(|p| p.display().to_string()).unwrap_or_default(),
+                name: self.tabs.label(ix),
+                user_name: None,
+            })
+            .collect();
+        let saved_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let session = kimbo_config::bridge::BridgeSession {
+            version: 1,
+            windows: [(
+                MAIN_WINDOW.to_string(),
+                kimbo_config::bridge::WindowSession {
+                    tabs,
+                    active_index: self.tabs.active(),
+                    saved_at,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        if let Err(error) = startup.data.save_session(&session) {
+            log::warn!("could not save the session: {error:#}");
+        }
     }
 
     /// Brings tab `ix` to the front.
@@ -148,7 +211,7 @@ impl KimboWindow {
             perform(WindowControl::Close, window, cx);
         } else {
             let ix = self.tabs.active();
-            self.tabs.close_tab(ix, window, cx);
+            self.close_tab(ix, window, cx);
         }
     }
 
@@ -185,14 +248,25 @@ impl KimboWindow {
     }
 
     /// Debug key (⌘⇧T): next built-in theme. Only `BUILTIN_JSON_NAMES` with
-    /// `JsonTheme::builtin`, so nothing reads the live Kimbo's data dir.
-    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+    /// `JsonTheme::builtin`. With a `Startup` global the new theme's key
+    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`.
+    /// Returns that key.
+    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> &'static str {
         let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
         let current = names
             .iter()
             .position(|n| builtin_theme(n).name == self.theme.name);
         let next = current.map_or(0, |i| (i + 1) % names.len());
-        self.set_theme(builtin_theme(names[next]), cx);
+        let key = names[next];
+        self.set_theme(builtin_theme(key), cx);
+        if cx.has_global::<Startup>() {
+            let startup = cx.global_mut::<Startup>();
+            startup.config.theme.name = key.to_string();
+            if let Err(error) = startup.data.save_config(&startup.config) {
+                log::warn!("could not save the theme: {error:#}");
+            }
+        }
+        key
     }
 
     fn content_background(&self) -> Hsla {
@@ -233,7 +307,9 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
                 perform(WindowControl::ToggleFullscreen, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
+            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
+                this.cycle_theme(cx);
+            }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),

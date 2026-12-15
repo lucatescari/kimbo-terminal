@@ -3,6 +3,10 @@
 # Kimbo data (see src/data.rs). Usage: check-data-rule.sh [dir]
 set -euo pipefail
 DIR=${1:-"$(cd "$(dirname "$0")" && pwd)/../src"}
+if [ ! -d "$DIR" ]; then
+  echo "check-data-rule: no such directory: $DIR" >&2
+  exit 2
+fi
 PATTERN='AppConfig::save|AppConfig::load\(|AppConfig::config_dir|AppConfig::config_path|install_from_repo|JsonTheme::load_by_name|JsonTheme::list_available|Theme::load_by_name|Theme::all_available|dirs::config_dir|bridge::write_|notify\.sock|\.claude/settings'
 if grep -rnE --include='*.rs' "$PATTERN" "$DIR"; then
   echo "check-data-rule: forbidden call above; kimbo-next must write only through DataPaths" >&2
