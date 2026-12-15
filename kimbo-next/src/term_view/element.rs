@@ -166,6 +166,8 @@ impl Element for TerminalElement {
                 return;
             }
             view.update(cx, |view, cx| {
+                // A scroll takes the image preview away.
+                view.preview_dismiss(cx);
                 if view.wheel(event) {
                     cx.notify();
                 }

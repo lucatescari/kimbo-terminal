@@ -557,3 +557,142 @@ async fn lost_release_drops_the_pending_press(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(cx.opened_url(), None, "a stale press opened a link");
 }
+
+// ---------------------------------------------------------------------------
+// Image hover preview.
+
+/// A 4 x 4 red PNG.
+const RED_PNG: [u8; 73] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26, 0x93, 0x09,
+    0x29, 0x00, 0x00, 0x00, 0x10, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x47, 0x0c, 0xc4, 0x71, 0x00, 0xae, 0x93, 0x0f, 0xf1, 0xd0, 0x5f, 0x23, 0x9e, 0x00, 0x00, 0x00,
+    0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// A pane whose cwd is `<home>/work` holding `name` with `bytes`, printing
+/// `name` then " here" on row 0. Returns the file's canonical path.
+async fn image_pane(
+    cx: &mut TestAppContext,
+    name: &str,
+    bytes: &[u8],
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    Entity<TerminalView>,
+    PathBuf,
+) {
+    let probe = install(cx, "");
+    let cwd = probe.home.join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join(name), bytes).unwrap();
+    let real = canonical(&cwd.join(name));
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.command.as_mut().unwrap()[3] = format!("{}{name} here", osc7(&cwd));
+        cx.set_global(launch);
+    });
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, 0, &format!("{name} here"));
+    wait_cwd(&mut vcx, &view, &cwd);
+    (handle, vcx, view, real)
+}
+
+fn preview(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Option<PathBuf> {
+    vcx.update(|_, cx| view.read(cx).preview().map(Path::to_path_buf))
+}
+
+fn loads(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> u64 {
+    vcx.update(|_, cx| view.read(cx).preview_loads())
+}
+
+fn advance(vcx: &mut VisualTestContext, by: Duration) {
+    vcx.executor().advance_clock(by);
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
+/// Hovering a path to a PNG shows its thumbnail; a text file's path does
+/// not; a second window shows none.
+#[gpui::test]
+async fn hovering_an_image_path_shows_its_thumbnail(cx: &mut TestAppContext) {
+    let (_handle, mut vcx, view, real) = image_pane(cx, "shot.png", &RED_PNG).await;
+    assert_eq!(preview(&mut vcx, &view), None);
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(
+        hovered(&mut vcx, &view),
+        Some(LinkTarget::Path(real.clone()))
+    );
+    assert_eq!(preview(&mut vcx, &view), Some(real));
+    assert_eq!(loads(&mut vcx, &view), 1);
+
+    let (_handle_b, mut vcx_b, b) = open(cx).await;
+    draw(&mut vcx_b);
+    assert_eq!(preview(&mut vcx_b, &b), None, "the other window shows none");
+}
+
+/// The thumbnail hides 150 ms after the pointer leaves the link, at once on
+/// a key press (and stays away while the pointer is still), back after a
+/// 3 px move, and at once on a wheel scroll.
+#[gpui::test]
+async fn thumbnail_hides_on_leave_key_and_scroll(cx: &mut TestAppContext) {
+    let (_handle, mut vcx, view, real) = image_pane(cx, "shot.png", &RED_PNG).await;
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(preview(&mut vcx, &view), Some(real.clone()));
+
+    // Leave: kept for the grace, gone after it.
+    hover(&mut vcx, &view, 12, 0);
+    assert_eq!(hovered(&mut vcx, &view), None);
+    advance(&mut vcx, Duration::from_millis(100));
+    assert_eq!(preview(&mut vcx, &view), Some(real.clone()), "+100 ms");
+    advance(&mut vcx, Duration::from_millis(100));
+    assert_eq!(preview(&mut vcx, &view), None, "+200 ms");
+
+    // A key: gone at once, and stays gone while the pointer is still.
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(preview(&mut vcx, &view), Some(real.clone()));
+    vcx.simulate_keystrokes("x");
+    vcx.run_until_parked();
+    assert_eq!(preview(&mut vcx, &view), None, "a key hides it at once");
+    advance(&mut vcx, Duration::from_secs(1));
+    assert_eq!(preview(&mut vcx, &view), None, "the still pointer");
+    let p = at(&mut vcx, &view, 2, 0);
+    vcx.simulate_mouse_move(p, None, Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(preview(&mut vcx, &view), None, "a move of 0 px");
+    vcx.simulate_mouse_move(point(p.x + gpui::px(3.0), p.y), None, Modifiers::none());
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    assert_eq!(preview(&mut vcx, &view), Some(real), "a 3 px move");
+
+    // A wheel: gone at once.
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: p,
+        delta: gpui::ScrollDelta::Lines(point(0.0, 1.0)),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(preview(&mut vcx, &view), None, "a wheel hides it");
+}
+
+/// A file named .png holding text shows nothing and is not read again
+/// within 5 s; after that a hover reads it again.
+#[gpui::test]
+async fn broken_image_is_not_read_again_soon(cx: &mut TestAppContext) {
+    let (_handle, mut vcx, view, real) = image_pane(cx, "fake.png", b"this is not an image").await;
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(hovered(&mut vcx, &view), Some(LinkTarget::Path(real)));
+    assert_eq!(preview(&mut vcx, &view), None);
+    assert_eq!(loads(&mut vcx, &view), 1);
+
+    hover(&mut vcx, &view, 12, 0);
+    advance(&mut vcx, Duration::from_secs(4));
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(loads(&mut vcx, &view), 1, "re-read within 5 s");
+
+    hover(&mut vcx, &view, 12, 0);
+    advance(&mut vcx, Duration::from_millis(1100));
+    hover(&mut vcx, &view, 2, 0);
+    assert_eq!(loads(&mut vcx, &view), 2, "read again after 5 s");
+    assert_eq!(preview(&mut vcx, &view), None);
+}

@@ -66,6 +66,7 @@ pub mod ime;
 pub mod input;
 pub mod link_hover;
 pub mod overlay;
+mod preview;
 pub mod row_cache;
 pub mod selecting;
 
@@ -327,6 +328,8 @@ pub struct TerminalView {
     /// The hovered link, its lookups and a ⌘ press on it (see
     /// `link_hover`).
     links: link_hover::LinkState,
+    /// The image hover preview (see `preview`).
+    preview: preview::PreviewState,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -337,6 +340,8 @@ pub struct TerminalView {
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
+    /// Dismisses the image preview when the window goes inactive.
+    _activation: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -391,6 +396,11 @@ impl TerminalView {
         let focus_out = cx.on_focus_out(&focus_handle, window, |view, _, _, cx| {
             view.discard_marked_text(cx)
         });
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.preview_dismiss(cx);
+            }
+        });
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -444,11 +454,13 @@ impl TerminalView {
             select_state: selecting::SelectState::default(),
             overlay_rows: Vec::new(),
             links: link_hover::LinkState::default(),
+            preview: preview::PreviewState::default(),
             marked: None,
             visible: true,
             exit_reported: false,
             _redraw: redraw,
             _focus_out: focus_out,
+            _activation: activation,
         }
     }
 
@@ -740,6 +752,7 @@ impl TerminalView {
             self.resize_pending = false;
             self.hold_timer = None;
             self.clear_link_hover();
+            self.preview_reset();
             self.discard_marked_text(cx);
         }
     }
@@ -1244,7 +1257,8 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = self.preview_overlay(window, cx);
         // Copy is handled only while something is selected, so gpui's
         // `is_action_available` (menu item, shortcut) follows the selection.
         let copyable = self.has_selection();
@@ -1270,6 +1284,7 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .child(TerminalElement::new(cx.entity()))
+            .children(preview)
     }
 }
 

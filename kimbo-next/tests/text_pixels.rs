@@ -403,9 +403,85 @@ fn link_underline_on_hover() {
     }
 }
 
+/// A 48 x 32 PNG filled with (0xe0, 0x10, 0x20).
+const RED_PNG: [u8; 107] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0xdb, 0xb6, 0x6c,
+    0x4b, 0x00, 0x00, 0x00, 0x32, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0xed, 0xce, 0x41, 0x0d, 0x00,
+    0x00, 0x08, 0x04, 0xa0, 0x8b, 0x60, 0x04, 0xfb, 0xa7, 0x32, 0x8a, 0x2d, 0x9c, 0x0f, 0x36, 0x02,
+    0x90, 0xa9, 0x7e, 0x25, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+    0x42, 0x42, 0x42, 0x42, 0x42, 0x97, 0x16, 0xf5, 0x23, 0x60, 0x5b, 0x04, 0xb3, 0x45, 0x39, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+const PNG_RED: [u8; 4] = [0xe0, 0x10, 0x20, 255];
+
+/// Hovering the path of a PNG on row 5 draws its thumbnail above the
+/// link: the image's centre is the PNG's colour, a point in the 6 px
+/// padding is `surface`, and the image's bottom is above the link's cells.
+fn thumbnail_drawn_above_the_link() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let file = std::path::PathBuf::from(format!(
+            "/tmp/kimbo-next-thumb-{}-{slug}.png",
+            std::process::id()
+        ));
+        std::fs::write(&file, RED_PNG).expect("write the PNG");
+        let path = file.display().to_string();
+        let mut cx = app_in(
+            &theme,
+            &format!("thumb-{slug}"),
+            &format!("\\033[?25ltop\\r\\n\\r\\n\\r\\n\\r\\n\\r\\n{path}"),
+        );
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = pane_views(&mut cx, window)[0].clone();
+        wait_for(&mut cx, window, std::slice::from_ref(&view), "top");
+        let scale = scale_factor(&mut cx, window);
+        let link = cell_at(&mut cx, &view, 6, 5);
+
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        let image = loop {
+            support::move_pointer(&mut cx, window, link.center());
+            let _ = capture(&mut cx, window);
+            let shown = cx.update(|cx| view.read(cx).preview_image_bounds());
+            if let Some(bounds) = shown {
+                break bounds;
+            }
+            assert!(Instant::now() < deadline, "{slug}: no thumbnail");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let shot = capture(&mut cx, window);
+        assert_eq!(image.size, gpui::size(px(48.0), px(32.0)), "{slug}");
+        assert_within(
+            pixel(&shot, scale, image.center()),
+            PNG_RED,
+            2,
+            &format!("{slug}: the thumbnail's centre"),
+        );
+        let surface = composite(t.surface, CLEAR);
+        assert_within(
+            pixel(
+                &shot,
+                scale,
+                gpui::point(image.origin.x - px(3.0), image.center().y),
+            ),
+            surface,
+            1,
+            &format!("{slug}: the padding"),
+        );
+        let first_row_top = cell_at(&mut cx, &view, 0, 5).origin.y;
+        assert!(
+            image.origin.y + image.size.height < first_row_top,
+            "{slug}: the thumbnail {image:?} is not above row 5 at {first_row_top:?}"
+        );
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -423,6 +499,10 @@ fn main() -> ExitCode {
             current_match_text_is_inverted,
         ),
         ("link_underline_on_hover", link_underline_on_hover),
+        (
+            "thumbnail_drawn_above_the_link",
+            thumbnail_drawn_above_the_link,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

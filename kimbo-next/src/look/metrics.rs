@@ -199,6 +199,18 @@ pub const MATCH_RADIUS: f32 = 3.0;
 pub const LINK_UNDERLINE: f32 = 1.0;
 /// How far above the cell's bottom the link underline's top sits.
 pub const LINK_UNDERLINE_FROM_BOTTOM: f32 = 2.0;
+/// The image preview's longest image edge.
+pub const PREVIEW_MAX_EDGE: f32 = 360.0;
+/// Space between the hovered link and its image preview.
+pub const PREVIEW_GAP: f32 = 12.0;
+/// The least space kept between an image preview and the window's edge.
+pub const PREVIEW_MARGIN: f32 = 8.0;
+/// The image preview's padding, and the gap between image and caption.
+pub const PREVIEW_PAD: f32 = 6.0;
+/// The image preview caption's line height (`mono_meta` gives none).
+pub const PREVIEW_CAPTION_LINE: f32 = 16.0;
+/// The gap between the caption's file name and its hint (today's CSS).
+pub const PREVIEW_CAPTION_GAP: f32 = 12.0;
 
 /// The y of the status bar's top line in a window `window_height` tall.
 pub fn status_line_y(window_height: f32) -> f32 {

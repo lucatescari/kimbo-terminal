@@ -4,6 +4,7 @@
 pub mod chain;
 pub mod open;
 pub mod paths;
+pub mod preview;
 pub mod resolve;
 pub mod scheme;
 pub mod url;

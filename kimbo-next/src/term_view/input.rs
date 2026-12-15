@@ -251,6 +251,10 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Any key but a modifier on its own takes the image preview away.
+        if !event.keystroke.is_modifier_key() {
+            self.preview_dismiss(cx);
+        }
         if event.keystroke.modifiers.platform {
             return;
         }
@@ -437,7 +441,10 @@ impl TerminalView {
         inside: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.link_motion(event, inside, cx) {
+        self.preview_pointer(event.position);
+        let held = self.link_motion(event, inside, cx);
+        self.preview_follow(cx);
+        if held {
             return false;
         }
         if self.selection_motion(event, cx) {

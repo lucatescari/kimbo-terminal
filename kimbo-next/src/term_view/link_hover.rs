@@ -442,6 +442,7 @@ impl TerminalView {
                     if view.links.hovered.is_some() {
                         cx.notify();
                     }
+                    view.preview_follow(cx);
                 });
             },
         ));
@@ -474,6 +475,38 @@ impl TerminalView {
         self.links.keys = keys;
         self.links.offset = self.drawn_offset;
         self.links.hovered = Some(HoveredLink { runs, target });
+    }
+
+    /// The hovered link's box in window coordinates: the union of its
+    /// drawn cells.
+    pub(crate) fn hovered_link_bounds(&self) -> Option<Bounds<Pixels>> {
+        let link = self.links.hovered.as_ref()?;
+        let origin = self.grid_origin?;
+        let cell = self.cell_size();
+        let engine = self.pane.engine();
+        let offset = self.drawn_offset as isize;
+        let mut out: Option<Bounds<Pixels>> = None;
+        for (a, b) in &link.runs {
+            let (Some(a), Some(b)) = (locate(&**engine, *a), locate(&**engine, *b)) else {
+                continue;
+            };
+            let screen = (a.y + offset) as f32;
+            let run = Bounds::new(
+                point(
+                    origin.x + cell.width * f32::from(a.col),
+                    origin.y + cell.height * screen,
+                ),
+                size(
+                    cell.width * (f32::from(b.col) - f32::from(a.col) + 1.0),
+                    cell.height,
+                ),
+            );
+            out = Some(match out {
+                Some(o) => o.union(&run),
+                None => run,
+            });
+        }
+        out
     }
 
     /// The OSC 8 link at `at`: the runs of drawn cells with its id, and
