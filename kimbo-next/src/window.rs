@@ -124,6 +124,8 @@ pub struct KimboWindow {
     find_open: bool,
     /// The window's mascot (A9).
     mascot: Entity<Mascot>,
+    /// This window asked whether it greets (once, at its first frame).
+    asked_app_start: bool,
     /// A tab's name being edited, and the open tab menu
     /// ([`crate::chrome::tab_rename`]).
     pub(crate) tab_rename: Option<crate::chrome::tab_rename::TabRename>,
@@ -388,6 +390,7 @@ impl KimboWindow {
             find_bar: None,
             find_open: false,
             mascot,
+            asked_app_start: false,
             tab_rename: None,
             tab_menu: None,
             _find_events: None,
@@ -1671,7 +1674,9 @@ impl Render for KimboWindow {
             None
         };
         // The app's first window greets, after its first frame.
-        if crate::mascot::view::take_app_start(cx) {
+        if !std::mem::replace(&mut self.asked_app_start, true)
+            && crate::mascot::view::take_app_start(cx)
+        {
             let greeter = self.mascot.downgrade();
             cx.defer(move |cx| {
                 let _ = greeter.update(cx, |m, cx| m.event(KimboEvent::AppStart, cx));

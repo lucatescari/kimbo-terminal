@@ -53,6 +53,8 @@ const SLOW_LOOP_FPS: f32 = 15.0;
 #[derive(Default)]
 struct MascotBus {
     app_started: bool,
+    /// How often a window asked for the greeting (test seam).
+    app_start_asks: usize,
     mascots: Vec<(WindowId, WeakEntity<Mascot>)>,
 }
 
@@ -87,7 +89,15 @@ pub fn emit(cx: &mut App, event: KimboEvent) {
 #[doc(hidden)]
 pub fn take_app_start(cx: &mut App) -> bool {
     let bus = cx.default_global::<MascotBus>();
+    bus.app_start_asks += 1;
     !std::mem::replace(&mut bus.app_started, true)
+}
+
+/// How often windows asked for the greeting so far (test seam).
+#[doc(hidden)]
+pub fn app_start_asks(cx: &App) -> usize {
+    cx.try_global::<MascotBus>()
+        .map_or(0, |bus| bus.app_start_asks)
 }
 
 /// The local hour of day (0 to 23).
@@ -163,6 +173,8 @@ pub struct Mascot {
     /// Redraws when the window shows or hides (gpui redraws on focus
     /// changes by itself), so the motion stops and starts with it.
     _visibility: Option<gpui::Subscription>,
+    /// The local hour and the wall clock minute it was read in.
+    hour_cache: std::cell::Cell<Option<(u64, u8)>>,
 }
 
 impl Mascot {
@@ -192,6 +204,7 @@ impl Mascot {
             shown_face: None,
             shown_bubble: None,
             motion_frames: Default::default(),
+            hour_cache: Default::default(),
             _visibility: Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())),
         };
         this.schedule(cx);
@@ -206,7 +219,24 @@ impl Mascot {
             .as_millis() as u64;
         Now {
             ms,
-            hour: local_hour(),
+            hour: self.hour(),
+        }
+    }
+
+    /// The local hour, read again at most once a minute (a keystroke reads
+    /// the clock; `localtime_r` is not worth a call per key).
+    fn hour(&self) -> u8 {
+        let minute = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() / 60)
+            .unwrap_or(0);
+        match self.hour_cache.get() {
+            Some((m, hour)) if m == minute => hour,
+            _ => {
+                let hour = local_hour();
+                self.hour_cache.set(Some((minute, hour)));
+                hour
+            }
         }
     }
 
@@ -257,7 +287,7 @@ impl Mascot {
     /// Reacts to `event`: the mood, a bubble or the overlay glyph.
     pub fn event(&mut self, event: KimboEvent, cx: &mut Context<Self>) {
         let now = self.now(cx);
-        self.machine.tick(now);
+        let ticked = self.machine.tick(now).is_some();
         // `react` draws at most twice (bubble or not, which bubble).
         let draws = [self.random(), self.random()];
         let mut i = 0;
@@ -273,6 +303,16 @@ impl Mascot {
             &mut next,
             now,
         );
+        // A keystroke that changed nothing shown (the usual one) only moved
+        // the sleepy deadline: the waiting timer finds it moved and waits
+        // again, so neither a new timer nor a redraw.
+        let quiet = event == KimboEvent::Typed
+            && !ticked
+            && r == super::Reaction::default()
+            && self.timer.is_some();
+        if quiet {
+            return;
+        }
         if let Some(text) = r.bubble {
             self.bubble = Some((text, now.ms + BUBBLE_FOR.as_millis() as u64));
             self.overlay = None;
@@ -383,6 +423,14 @@ impl Mascot {
         }
         if press.dragging {
             self.drag_origin = Some(press.origin + delta);
+            cx.notify();
+        }
+    }
+
+    fn press_lost(&mut self, cx: &mut Context<Self>) {
+        let had_press = self.press.take().is_some();
+        let had_drag = self.drag_origin.take().is_some();
+        if had_press || had_drag {
             cx.notify();
         }
     }
@@ -583,6 +631,7 @@ impl Render for Mascot {
                     .bg(look.color(TokenKey::Surface)),
             ))
             .text_color(look.color(TokenKey::Fg))
+            .on_mouse_move(hover_stops_here)
             .child(text);
             // Above the badge; under it in the top corners (above would
             // cover the tab row). On the badge's outer edge side.
@@ -605,10 +654,12 @@ impl Render for Mascot {
                 .right(px(-OVERLAY_SIZE / 2.0))
                 .text_size(px(OVERLAY_SIZE))
                 .line_height(px(OVERLAY_SIZE))
+                .on_mouse_move(hover_stops_here)
                 .child(glyph)
         });
 
         let downs = this.clone();
+        let ups = this.clone();
         let rights = this.clone();
         let mut root = div()
             .id("mascot-badge")
@@ -619,9 +670,21 @@ impl Render for Mascot {
             .w(px(BADGE_WIDTH))
             .h(px(BADGE_HEIGHT))
             .occlude()
+            .on_mouse_move(hover_stops_here)
             .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 downs.update(cx, |m, cx| m.press_left(e.position, window, cx));
+            })
+            // The release of a press that came before the drag catcher was
+            // drawn (no frame between the two).
+            .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
+                cx.stop_propagation();
+                ups.update(cx, |m, cx| {
+                    if m.press.is_some() {
+                        m.pointer_moved(e.position, cx);
+                        m.released(window, cx);
+                    }
+                });
             })
             .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -651,6 +714,15 @@ impl Render for Mascot {
     }
 }
 
+/// A pointer moving over the mascot (no button held) is the mascot's: the
+/// terminal under it reports no motion and shows no link or preview. A
+/// drag that started in the terminal still passes over it.
+fn hover_stops_here(e: &MouseMoveEvent, _: &mut Window, cx: &mut App) {
+    if e.pressed_button.is_none() {
+        cx.stop_propagation();
+    }
+}
+
 /// While a press on the badge is held: every move and the release, from
 /// anywhere in the window.
 fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
@@ -663,6 +735,9 @@ fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
                     return;
                 }
                 if e.pressed_button != Some(MouseButton::Left) {
+                    // The release happened where the window did not see it
+                    // (outside it): the press is over, with no click.
+                    moves.update(cx, |m, cx| m.press_lost(cx));
                     return;
                 }
                 moves.update(cx, |m, cx| m.pointer_moved(e.position, cx));

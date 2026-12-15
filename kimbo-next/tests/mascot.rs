@@ -40,6 +40,10 @@ impl Drop for TempHome {
 }
 
 fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
+    install_with(cx, vec!["/bin/sh".into(), "-c".into(), SCRIPT.into()])
+}
+
+fn install_with(cx: &mut TestAppContext, command: Vec<String>) -> std::path::PathBuf {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
     cx.executor().allow_parking();
@@ -58,7 +62,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;
-        launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SCRIPT.into()]);
+        launch.pane.command = Some(command);
         cx.set_global(launch);
     });
     home
@@ -419,5 +423,232 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
     assert!(
         frames_over_half_a_second(&mut vcx, handle) >= 3,
         "breathing comes back when the window shows again"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// T17 review fixes
+// ---------------------------------------------------------------------------
+
+/// A program that turns on `setup` modes, prints `ready`, then shows every
+/// byte it receives as hex.
+fn hex_command(setup: &str) -> Vec<String> {
+    let script = format!(
+        "stty raw -echo; printf '{setup}'; printf 'ready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; done"
+    );
+    vec!["/bin/sh".into(), "-c".into(), script]
+}
+
+fn rows(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    vcx.update(|_, cx| view.read(cx).visible_text())
+}
+
+/// Every byte the hex dump program received, as hex.
+fn received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    rows(vcx, view)[1..].concat().trim().to_string()
+}
+
+/// T17 review 1: with any-motion tracking on (1003, SGR 1006), the
+/// pointer moving over the badge and its bubble sends the program
+/// nothing. A move over the terminal itself is reported, so the mode was on.
+#[gpui::test]
+async fn pointer_over_the_mascot_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    install_with(cx, hex_command("\\033[?1003h\\033[?1006h"));
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while rows(&mut vcx, &view).first().map(String::as_str) != Some("ready") {
+        assert!(Instant::now() < deadline, "the program never got ready");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let bubble = vcx
+        .debug_bounds("mascot-bubble")
+        .expect("the greeting bubble is up");
+    let b = badge(&mut vcx);
+    vcx.simulate_mouse_move(bubble.center(), None, Modifiers::none());
+    vcx.simulate_mouse_move(b.center(), None, Modifiers::none());
+    vcx.simulate_mouse_move(
+        b.center() + point(px(3.0), px(2.0)),
+        None,
+        Modifiers::none(),
+    );
+    let stop = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < stop {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        received(&mut vcx, &view),
+        "",
+        "moves over the mascot reached the terminal"
+    );
+
+    vcx.simulate_mouse_move(point(px(200.0), px(200.0)), None, Modifiers::none());
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !received(&mut vcx, &view).starts_with("1b5b3c3335") {
+        assert!(
+            Instant::now() < deadline,
+            "no motion report over the terminal: {}",
+            received(&mut vcx, &view)
+        );
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn selection(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Option<String> {
+    vcx.update(|_, cx| view.read(cx).selection_text())
+}
+
+/// A left drag across `word`'s cells in the terminal; returns what it
+/// selected.
+fn select_word(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    word: &str,
+) -> Option<String> {
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.clear_selection(cx)));
+    draw(vcx);
+    let row = rows(vcx, view)
+        .iter()
+        .position(|r| r.trim_end() == word)
+        .expect("the word is on screen") as u16;
+    let cell = |vcx: &mut VisualTestContext, col: u16| {
+        vcx.update(|_, cx| view.read(cx).cell_bounds(col, row))
+            .expect("a frame was drawn")
+    };
+    let first = cell(vcx, 0);
+    let last = cell(vcx, word.len() as u16 - 1);
+    let from = point(first.origin.x + first.size.width * 0.25, first.center().y);
+    let to = point(last.origin.x + last.size.width * 0.75, last.center().y);
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    draw(vcx);
+    selection(vcx, view)
+}
+
+/// T17 review 2: a press and release on the badge with no frame between,
+/// or a press whose release happens outside the window, leaves no press
+/// behind: a selection drag in the terminal afterwards still selects, and
+/// the badge does not move or snap.
+#[gpui::test]
+async fn presses_on_the_mascot_leave_no_stale_press(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    let view = front_view(&mut vcx, handle);
+    print_and_wait(&mut vcx, &view, "\\nSELECT_ME\\n\n", "SELECT_ME");
+    let b = badge(&mut vcx);
+
+    // Press and release in one go: no frame in between.
+    let at = b.center();
+    vcx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    draw(&mut vcx);
+    assert_eq!(
+        select_word(&mut vcx, &view, "SELECT_ME").as_deref(),
+        Some("SELECT_ME"),
+        "a terminal selection after a quick press"
+    );
+    assert_eq!(badge(&mut vcx).origin, b.origin, "the badge stayed");
+
+    // A press, and the release happens outside the window: the next move
+    // comes with no button held.
+    vcx.simulate_mouse_down(b.center(), MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    vcx.simulate_mouse_move(point(px(300.0), px(300.0)), None, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        select_word(&mut vcx, &view, "SELECT_ME").as_deref(),
+        Some("SELECT_ME"),
+        "a terminal selection after a release outside the window"
+    );
+    assert_eq!(badge(&mut vcx).origin, b.origin, "the badge stayed");
+    vcx.update(|_, cx| kimbo_next::settings::store::flush_blocking(cx));
+    let config = home.join("Library/Application Support/kimbo-next/config.toml");
+    let corner = std::fs::read_to_string(&config)
+        .ok()
+        .and_then(|t| toml::from_str::<kimbo_config::AppConfig>(&t).ok())
+        .map(|c| c.kimbo.corner);
+    assert!(
+        corner.is_none() || corner.as_deref() == Some("bottom_right"),
+        "no snap saved: {corner:?}"
+    );
+}
+
+/// T17 review 3: keystrokes that change nothing the mascot shows do not
+/// redraw it; it still gets sleepy two minutes after the last one.
+#[gpui::test]
+async fn typing_does_not_redraw_the_mascot(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
+    let mascot = handle
+        .update(&mut vcx, |root, _, _| root.mascot().clone())
+        .expect("window open");
+    // The motion's own frames notify the mascot too; without motion only
+    // the mascot's state does.
+    vcx.update(|_, cx| cx.set_reduce_motion(true));
+    advance(&mut vcx, Duration::from_secs(60));
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = notified.clone();
+    let _watch =
+        vcx.update(|_, cx| cx.observe(&mascot, move |_, _| counter.set(counter.get() + 1)));
+    for _ in 0..30 {
+        vcx.simulate_keystrokes("a");
+    }
+    vcx.run_until_parked();
+    assert_eq!(notified.get(), 0, "typing redrew the mascot");
+    advance(&mut vcx, Duration::from_secs(110));
+    assert_eq!(
+        face(&mut vcx, handle).as_deref(),
+        Some(">_<"),
+        "the keys restarted the sleepy timer"
+    );
+    advance(&mut vcx, Duration::from_secs(11));
+    assert_eq!(face(&mut vcx, handle).as_deref(), Some("-_-"));
+}
+
+/// T17 review 4: a window asks for the app's greeting once, not on every
+/// frame.
+#[gpui::test]
+async fn a_window_asks_for_the_greeting_once(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx).await;
+    for _ in 0..10 {
+        draw(&mut vcx);
+    }
+    let (_b, mut vcx_b) = open(cx).await;
+    for _ in 0..10 {
+        draw(&mut vcx_b);
+    }
+    assert_eq!(
+        vcx.update(|_, cx| kimbo_next::mascot::view::app_start_asks(cx)),
+        2,
+        "one ask per window"
     );
 }
