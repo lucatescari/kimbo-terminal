@@ -2,7 +2,8 @@
 //! selection is painted in the `selection` token over the selected cells,
 //! and an unfocused pane dims it like the rest of its colours; find
 //! matches are painted in `match` under the text, the current match in
-//! `match-current` with its text redrawn in `on-match-current`. Every check
+//! `match-current` with its text redrawn in `on-match-current`; a hovered
+//! link is underlined in its foreground. Every check
 //! reads back pixels; nothing is stubbed. Both built-in themes.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
@@ -20,7 +21,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
 use kimbo_config::look::{builtin, Color, LookTheme};
-use kimbo_next::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH, UNFOCUSED_PANE_OPACITY};
+use kimbo_next::look::metrics::{
+    BOARD_HEIGHT, BOARD_WIDTH, LINK_UNDERLINE_FROM_BOTTOM, UNFOCUSED_PANE_OPACITY,
+};
 use kimbo_next::look::{self, Look};
 use kimbo_next::term_view::FindStep;
 use kimbo_next::text::search::FindQuery;
@@ -342,9 +345,67 @@ fn current_match_text_is_inverted() {
     }
 }
 
+/// "https://example.com": before the hover the pixel row 2 px above the
+/// bottom of col 3 is `bg`; with the pointer on col 3 it is the link's
+/// underline in `fg`; col 25, past the link, stays `bg`.
+fn link_underline_on_hover() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(
+            &theme,
+            &format!("link-{slug}"),
+            "\\033[?25lhttps://example.com",
+        );
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = pane_views(&mut cx, window)[0].clone();
+        wait_for(
+            &mut cx,
+            window,
+            std::slice::from_ref(&view),
+            "https://example.com",
+        );
+        let scale = scale_factor(&mut cx, window);
+        // In the 1 px underline, 2 px above the cell's bottom, near the
+        // cell's right edge (clear of the 'p' descender's stem).
+        let probe = |b: Bounds<Pixels>| {
+            gpui::point(
+                b.origin.x + b.size.width * 0.85,
+                b.origin.y + b.size.height - px(LINK_UNDERLINE_FROM_BOTTOM) + px(0.5),
+            )
+        };
+        let (on, off) = (cell(&mut cx, &view, 3), cell(&mut cx, &view, 25));
+
+        let before = capture(&mut cx, window);
+        assert_within(
+            pixel(&before, scale, probe(on)),
+            bg,
+            0,
+            &format!("{slug}: col 3 before the hover"),
+        );
+
+        support::move_pointer(&mut cx, window, on.center());
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, probe(on)),
+            composite(t.fg, bg),
+            1,
+            &format!("{slug}: col 3 underlined"),
+        );
+        assert_within(
+            pixel(&image, scale, probe(off)),
+            bg,
+            0,
+            &format!("{slug}: col 25, past the link"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -361,6 +422,7 @@ fn main() -> ExitCode {
             "current_match_text_is_inverted",
             current_match_text_is_inverted,
         ),
+        ("link_underline_on_hover", link_underline_on_hover),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

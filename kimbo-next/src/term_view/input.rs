@@ -374,6 +374,11 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) -> bool {
         window.focus(&self.focus_handle, cx);
+        if self.link_press(event) {
+            // ⌘ on a hovered link: the link's, never a selection or a
+            // report.
+            return true;
+        }
         let Some((i, button)) = button_index(event.button) else {
             return false;
         };
@@ -401,6 +406,9 @@ impl TerminalView {
     /// A button released anywhere: ends a selection drag; reported only if
     /// its press was.
     pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) -> bool {
+        if self.link_release(event, cx) {
+            return true;
+        }
         self.selection_release(event, cx);
         let Some((i, button)) = button_index(event.button) else {
             return false;
@@ -429,6 +437,9 @@ impl TerminalView {
         inside: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.link_motion(event, inside, cx) {
+            return false;
+        }
         if self.selection_motion(event, cx) {
             return false;
         }

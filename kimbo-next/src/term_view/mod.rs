@@ -51,6 +51,10 @@
 //! overlay over the shaped rows (see `overlay`): the row cache never
 //! changes for it, and a view with no selection does no work for it.
 //!
+//! A link under the pointer (see `link_hover`) is underlined in the same
+//! overlay and opens on ⌘-click; it is looked up only when the pointer
+//! moves into another cell.
+//!
 //! Find (see `finding`) keeps a query, its matches on row ids and the
 //! current match; they are drawn in the same overlay, and new output
 //! re-runs the search after `FIND_REFRESH`.
@@ -60,6 +64,7 @@ mod finding;
 pub mod font;
 pub mod ime;
 pub mod input;
+pub mod link_hover;
 pub mod overlay;
 pub mod row_cache;
 pub mod selecting;
@@ -88,6 +93,7 @@ use crate::pane::{Pane, PaneOptions, PaneState};
 pub use element::TerminalElement;
 pub use finding::{FindStatus, FindStep, FIND_REFRESH};
 pub use font::{CellMetrics, FALLBACK_FAMILY};
+pub use link_hover::HoveredLink;
 pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
 
@@ -209,6 +215,8 @@ pub struct Frame {
     /// The program tracks the mouse: the pointer is an arrow over the grid
     /// unless Shift is held.
     pub(crate) program_mouse: bool,
+    /// A link is hovered: the pointer is a pointing hand over the grid.
+    pub(crate) pointing: bool,
     /// The grid's hitbox, for the pointer style (set by the element).
     pub(crate) hitbox: Option<gpui::Hitbox>,
 }
@@ -316,6 +324,9 @@ pub struct TerminalView {
     match_color: Hsla,
     match_current_color: Hsla,
     on_match_current: crate::engine::Rgb,
+    /// The hovered link, its lookups and a ⌘ press on it (see
+    /// `link_hover`).
+    links: link_hover::LinkState,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -432,6 +443,7 @@ impl TerminalView {
             selection: None,
             select_state: selecting::SelectState::default(),
             overlay_rows: Vec::new(),
+            links: link_hover::LinkState::default(),
             marked: None,
             visible: true,
             exit_reported: false,
@@ -475,7 +487,12 @@ impl TerminalView {
         let target = offset
             .saturating_add(delta)
             .clamp(0, isize::try_from(history).unwrap_or(isize::MAX));
+        let before = self.offset;
         self.offset = usize::try_from(target).unwrap_or(0);
+        if self.offset != before {
+            // The rows move under the pointer: no link until it moves.
+            self.clear_link_hover();
+        }
         if self.offset == 0 || self.offset == history {
             // At an end, leftover wheel movement must not carry over.
             self.scroll_accum = 0.0;
@@ -489,6 +506,9 @@ impl TerminalView {
 
     /// Back to the bottom, following new output again. The caller redraws.
     pub fn scroll_to_bottom(&mut self) {
+        if self.offset != 0 {
+            self.clear_link_hover();
+        }
         self.offset = 0;
         self.scroll_accum = 0.0;
     }
@@ -719,6 +739,7 @@ impl TerminalView {
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
+            self.clear_link_hover();
             self.discard_marked_text(cx);
         }
     }
@@ -899,6 +920,7 @@ impl TerminalView {
         // Sized first, so a new window's first frame reads the fitted grid.
         self.track_size(bounds.size, cx);
         self.sync(cx);
+        self.check_link_rows();
 
         let text_system = window.text_system().clone();
         let alpha = self.paint_alpha();
@@ -918,6 +940,7 @@ impl TerminalView {
         background.a = self.opacity;
         let mut overlay = self.overlay_paint(bounds.origin);
         self.find_overlay(bounds.origin, &mut overlay, window);
+        overlay.link_underlines = self.link_underlines(bounds.origin);
         Frame {
             rows,
             cell: self.cell_size(),
@@ -926,6 +949,7 @@ impl TerminalView {
             marked: self.marked_paint(bounds.origin, window),
             overlay,
             program_mouse: self.program_tracks_mouse(),
+            pointing: self.hovered_link().is_some(),
             hitbox: None,
         }
     }

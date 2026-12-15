@@ -168,13 +168,21 @@ fn file_url_path(uri: &str) -> FileUrl {
     }
 }
 
+/// Installed by tests on gpui's test platform, whose `reveal_path` is
+/// unimplemented (it panics): a reveal is then only recorded. The app
+/// never installs it.
+pub struct RecordRevealsOnly;
+
+impl Global for RecordRevealsOnly {}
+
 /// Reveals in Finder. gpui's test platform leaves `reveal_path`
-/// unimplemented (it panics), so unit tests only record the outcome.
+/// unimplemented (it panics), so unit tests, and tests that install
+/// [`RecordRevealsOnly`], only record the outcome.
 fn reveal_path(path: &std::path::Path, cx: &App) {
-    #[cfg(not(test))]
+    if cfg!(test) || cx.has_global::<RecordRevealsOnly>() {
+        return;
+    }
     cx.reveal_path(path);
-    #[cfg(test)]
-    let _ = (path, cx);
 }
 
 #[cfg(test)]

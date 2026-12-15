@@ -108,10 +108,13 @@ impl Element for TerminalElement {
         // The grid's own box: input outside it (the padding) is not the
         // program's.
         let bounds = grid_bounds(bounds);
-        // An I-beam over the grid; an arrow while the program tracks the
+        // A pointing hand over a hovered link; else an I-beam over the
+        // grid; an arrow while the program tracks the
         // mouse and Shift is up (a press is then the program's).
         if let Some(hitbox) = &frame.hitbox {
-            let style = if frame.program_mouse && !window.modifiers().shift {
+            let style = if frame.pointing {
+                CursorStyle::PointingHand
+            } else if frame.program_mouse && !window.modifiers().shift {
                 CursorStyle::Arrow
             } else {
                 CursorStyle::IBeam
@@ -235,6 +238,11 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
             let _ = line.paint(*at, ch, TextAlign::Left, None, window, cx);
         });
+    }
+
+    // The hovered link's underline, over the text.
+    for (bounds, color) in &frame.overlay.link_underlines {
+        window.paint_quad(fill(*bounds, *color));
     }
 
     // The selection, over the text and under the cursor (spike 1c).

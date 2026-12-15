@@ -237,21 +237,24 @@ impl Tabs {
     /// Reads the working folder of every pane of the tab in front from its
     /// shell and stores it. Hidden tabs are not read. Returns whether any
     /// changed.
-    pub(crate) fn poll_cwd(&mut self, cx: &App) -> bool {
+    pub(crate) fn poll_cwd(&mut self, cx: &mut App) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let mut changed = false;
-        for (_, slot) in tab.panes.slots_mut() {
+        let mut changed = Vec::new();
+        for (id, slot) in tab.panes.slots_mut() {
             let Some(cwd) = slot.view.read(cx).pane().cwd() else {
                 continue;
             };
             if slot.polled.as_ref() != Some(&cwd) {
                 slot.polled = Some(cwd);
-                changed = true;
+                changed.push(id);
             }
         }
-        changed
+        for id in &changed {
+            push_link_cwd(&tab.panes, *id, cx);
+        }
+        !changed.is_empty()
     }
 
     /// The window's cwd poll: every [`CWD_POLL`] on the executor's clock,
@@ -391,7 +394,12 @@ impl Tabs {
         // The launch folder at once, as today's app shows it; the poll
         // follows later changes.
         let start_cwd = pane.start_cwd();
-        let view = cx.new(|cx| TerminalView::new(pane, look, font, window, cx));
+        let link_cwd = start_cwd.clone();
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(pane, look, font, window, cx);
+            view.set_link_cwd(link_cwd);
+            view
+        });
         let events = cx.subscribe(&view, move |this, _, event, cx| {
             this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
         });
@@ -631,6 +639,11 @@ impl Tabs {
                 }
             }
         }
+        if was_hidden {
+            for id in tab.panes.ids() {
+                push_link_cwd(&tab.panes, id, cx);
+            }
+        }
     }
 
     fn hide(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
@@ -805,12 +818,22 @@ impl Tabs {
             EngineEvent::Cwd(value) => {
                 if let Some(path) = osc7_path(value) {
                     tab.panes.set_osc7_cwd(pane, path);
+                    push_link_cwd(&tab.panes, pane, cx);
                     cx.notify();
                 }
             }
             // The view keeps these.
             EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => {}
         }
+    }
+}
+
+/// Tells pane `id`'s view the folder its relative link paths resolve
+/// against: the OSC 7 value, else the polled cwd.
+fn push_link_cwd(panes: &PaneGroup, id: PaneId, cx: &mut App) {
+    let cwd = panes.known_cwd(id).cloned();
+    if let Some(view) = panes.view(id) {
+        view.update(cx, |view, _| view.set_link_cwd(cwd));
     }
 }
 

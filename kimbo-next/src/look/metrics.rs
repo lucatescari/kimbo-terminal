@@ -195,6 +195,10 @@ pub const FIND_TOGGLE_HEIGHT: f32 = 24.0;
 pub const FIND_SEPARATOR_HEIGHT: f32 = 16.0;
 /// Corner radius of a find match's highlight in the terminal.
 pub const MATCH_RADIUS: f32 = 3.0;
+/// Thickness of a hovered link's underline.
+pub const LINK_UNDERLINE: f32 = 1.0;
+/// How far above the cell's bottom the link underline's top sits.
+pub const LINK_UNDERLINE_FROM_BOTTOM: f32 = 2.0;
 
 /// The y of the status bar's top line in a window `window_height` tall.
 pub fn status_line_y(window_height: f32) -> f32 {

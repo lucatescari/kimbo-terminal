@@ -1,5 +1,5 @@
 //! What a view paints with its shaped rows: the selection and the find
-//! matches (later the hovered link). Built in `prepare_frame` only when
+//! matches and the hovered link's underline. Built in `prepare_frame` only when
 //! there is something to draw, so a view with no selection and no find
 //! does no work for it; the row cache and the PTY pump never see it.
 
@@ -29,11 +29,17 @@ pub struct OverlayPaint {
     pub match_color: Hsla,
     /// The `match-current` token, with a dimmed pane's alpha applied.
     pub current_color: Hsla,
+    /// The hovered link's underline: 1 px rectangles in each cell's
+    /// resolved foreground, painted over the text.
+    pub link_underlines: Vec<(Bounds<Pixels>, Hsla)>,
 }
 
 impl OverlayPaint {
     pub fn is_empty(&self) -> bool {
-        self.selection.is_empty() && self.matches.is_empty() && self.current.is_empty()
+        self.selection.is_empty()
+            && self.matches.is_empty()
+            && self.current.is_empty()
+            && self.link_underlines.is_empty()
     }
 }
 
