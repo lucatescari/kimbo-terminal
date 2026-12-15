@@ -1,6 +1,6 @@
-//! The icons of the design (16 px, stroke 1.5, round caps and joins) and
-//! the asset source that serves them to gpui's `svg()` element. The SVG
-//! files are compiled into the binary.
+//! The icons of the design (24 x 24 viewBox drawn at 16 px, stroke 1.5,
+//! round caps and joins) and the asset source that serves them to gpui's
+//! `svg()` element. The SVG files are compiled into the binary.
 
 use std::borrow::Cow;
 
@@ -14,15 +14,35 @@ pub enum Icon {
     Close,
     Plus,
     Search,
+    SplitDown,
+    ChevronRight,
+    ChevronLeft,
+    Sliders,
+    Theme,
+    Type,
+    Keyboard,
+    Folder,
+    Terminal,
+    Copy,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 5] = [
+    pub const ALL: [Icon; 15] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
         Icon::Plus,
         Icon::Search,
+        Icon::SplitDown,
+        Icon::ChevronRight,
+        Icon::ChevronLeft,
+        Icon::Sliders,
+        Icon::Theme,
+        Icon::Type,
+        Icon::Keyboard,
+        Icon::Folder,
+        Icon::Terminal,
+        Icon::Copy,
     ];
 
     /// The asset path [`KimboAssets`] serves it at.
@@ -33,6 +53,16 @@ impl Icon {
             Icon::Close => "icons/close.svg",
             Icon::Plus => "icons/plus.svg",
             Icon::Search => "icons/search.svg",
+            Icon::SplitDown => "icons/split-down.svg",
+            Icon::ChevronRight => "icons/chevron-right.svg",
+            Icon::ChevronLeft => "icons/chevron-left.svg",
+            Icon::Sliders => "icons/sliders.svg",
+            Icon::Theme => "icons/theme.svg",
+            Icon::Type => "icons/type.svg",
+            Icon::Keyboard => "icons/keyboard.svg",
+            Icon::Folder => "icons/folder.svg",
+            Icon::Terminal => "icons/terminal.svg",
+            Icon::Copy => "icons/copy.svg",
         }
     }
 }
@@ -47,12 +77,22 @@ macro_rules! asset {
 }
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 6] = [
+const ASSETS: [(&str, &[u8]); 16] = [
     asset!("split.svg"),
     asset!("settings.svg"),
     asset!("close.svg"),
     asset!("plus.svg"),
     asset!("search.svg"),
+    asset!("split-down.svg"),
+    asset!("chevron-right.svg"),
+    asset!("chevron-left.svg"),
+    asset!("sliders.svg"),
+    asset!("theme.svg"),
+    asset!("type.svg"),
+    asset!("keyboard.svg"),
+    asset!("folder.svg"),
+    asset!("terminal.svg"),
+    asset!("copy.svg"),
     asset!("dot.svg"),
 ];
 
@@ -82,6 +122,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
+        assert_eq!(Icon::ALL.len(), 15);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -90,8 +131,14 @@ mod tests {
             let text = std::str::from_utf8(&bytes).unwrap();
             assert!(text.contains(r#"viewBox="0 0 24 24""#), "{icon:?}");
             assert!(text.contains(r#"stroke-width="1.5""#), "{icon:?}");
+            assert!(text.contains(r#"stroke-linecap="round""#), "{icon:?}");
+            assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 6);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 16);
+        let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), Icon::ALL.len(), "every icon has its own file");
     }
 }

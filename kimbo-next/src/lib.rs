@@ -9,6 +9,7 @@ pub mod engine;
 pub mod keys;
 pub mod look;
 mod menus;
+pub mod palette;
 pub mod pane;
 pub mod panes;
 pub mod platform;
