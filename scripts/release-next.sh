@@ -175,6 +175,9 @@ else
     exit 1
   }
 fi
+# Whether the release exists, learned here so the publish step does not ask
+# gh again: 1 or 0 in a real run, empty in a dry run (which never calls gh).
+RELEASE_EXISTS=""
 VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 case "$HTTP_CODE" in
   404)
@@ -195,6 +198,7 @@ case "$HTTP_CODE" in
         echo "gh said: ${GH_OUT}" >&2
         exit 1
       fi
+      RELEASE_EXISTS=0
     fi
     VERSION="0.1.1"
     ;;
@@ -205,6 +209,8 @@ case "$HTTP_CODE" in
       exit 1
     fi
     VERSION="${PREV%.*}.$(( ${PREV##*.} + 1 ))"
+    # The manifest is a release asset, so the release exists.
+    [[ "$DRY_RUN" -eq 0 ]] && RELEASE_EXISTS=1
     ;;
   *)
     echo -e "${RED}Unexpected HTTP ${HTTP_CODE} from ${MANIFEST_URL}.${NC}" >&2
@@ -377,7 +383,11 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 TITLE="Kimbo Next (preview) v${VERSION} (${BUILD_ID})"
-if ! gh release view next >/dev/null 2>&1; then
+if [[ "$RELEASE_EXISTS" != "0" && "$RELEASE_EXISTS" != "1" ]]; then
+  echo -e "${RED}Internal error: release state unknown, refusing to publish.${NC}" >&2
+  exit 1
+fi
+if [[ "$RELEASE_EXISTS" -eq 0 ]]; then
   gh release create next --prerelease --title "$TITLE" \
     --target "$(git rev-parse HEAD)" \
     --notes "Rolling preview of Kimbo Next. Not for everyday use."
