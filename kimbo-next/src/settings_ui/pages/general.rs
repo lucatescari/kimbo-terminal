@@ -33,6 +33,8 @@ pub(super) struct General {
     shell: Entity<Select>,
     opacity: Entity<Slider>,
     preview_focus: FocusHandle,
+    show_welcome_focus: FocusHandle,
+    transparent_black_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -126,6 +128,8 @@ impl General {
             shell,
             opacity,
             preview_focus: cx.focus_handle(),
+            show_welcome_focus: cx.focus_handle(),
+            transparent_black_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -136,9 +140,11 @@ fn setting_switch(
     id: &'static str,
     label: &'static str,
     on: bool,
+    focus: &FocusHandle,
     set: fn(&mut Settings, bool),
 ) -> gpui::AnyElement {
     switch(id, on, false, label)
+        .track_focus(focus)
         .on_toggle(move |on, _, cx| settings::update(cx, |s| set(s, on)))
         .into_any_element()
 }
@@ -202,6 +208,7 @@ impl PageBody for General {
                             "general-show-welcome-on-startup",
                             SHOW_WELCOME,
                             current.config.welcome.show_on_startup,
+                            &self.show_welcome_focus,
                             |s, on| s.config.welcome.show_on_startup = on,
                         ),
                     ),
@@ -224,6 +231,7 @@ impl PageBody for General {
                             "general-transparent-black",
                             TRANSPARENT_BLACK,
                             current.prefs.transparent_black_bg,
+                            &self.transparent_black_focus,
                             |s, on| s.prefs.transparent_black_bg = on,
                         ),
                     ),
@@ -268,8 +276,13 @@ impl PageBody for General {
         vec![
             (OPEN_ON_LAUNCH.into(), self.open_on_launch.focus_handle(cx)),
             (DEFAULT_SHELL.into(), self.shell.focus_handle(cx)),
+            (SHOW_WELCOME.into(), self.show_welcome_focus.clone()),
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
             (OPACITY.into(), self.opacity.focus_handle(cx)),
+            (
+                TRANSPARENT_BLACK.into(),
+                self.transparent_black_focus.clone(),
+            ),
         ]
     }
 

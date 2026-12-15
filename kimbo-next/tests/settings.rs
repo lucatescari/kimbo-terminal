@@ -1829,3 +1829,34 @@ async fn bad_number_input_changes_nothing(cx: &mut TestAppContext) {
     );
     assert_eq!(current_settings(&mut vcx_a).config.font.size, 40.0);
 }
+
+/// T12 follow-up: a switch is a tab stop the page knows. Tab after the
+/// last number field lands on the ligatures switch, and Space flips it.
+#[gpui::test]
+async fn tab_reaches_a_switch_and_space_toggles_it(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_font(&mut vcx, a);
+    for _ in 0..3 {
+        vcx.simulate_keystrokes("tab");
+        draw(&mut vcx);
+    }
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Line height")
+    );
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("space");
+    settle(&mut vcx);
+    assert!(
+        !current_settings(&mut vcx).config.font.ligatures,
+        "Space on the switch turned ligatures off"
+    );
+    assert!(switch_off(&mut vcx, "Enable ligatures"));
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Enable ligatures"),
+        "the page knows its switch has the keys"
+    );
+}

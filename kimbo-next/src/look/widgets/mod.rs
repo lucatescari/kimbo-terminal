@@ -128,6 +128,7 @@ pub struct Switch {
     disabled: bool,
     aria_label: SharedString,
     on_toggle: Option<BoolHandler>,
+    focus: Option<FocusHandle>,
 }
 
 pub fn switch(
@@ -142,10 +143,18 @@ pub fn switch(
         disabled,
         aria_label: aria_label.into(),
         on_toggle: None,
+        focus: None,
     }
 }
 
 impl Switch {
+    /// Tracks `handle` (made a tab stop), so its owner can focus the
+    /// switch and tell whether it has the keys.
+    pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
+
     /// Called with the new state.
     pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(f));
@@ -195,6 +204,10 @@ impl RenderOnce for Switch {
             );
         if !self.disabled {
             let on = self.on;
+            if let Some(handle) = &self.focus {
+                // gpui gives a tracked handle no tab stop of its own.
+                el = el.track_focus(&handle.clone().tab_stop(true));
+            }
             el = tab_moves(el.tab_index(0).key_context(context(SWITCH_CONTEXT)));
             if let Some(f) = self.on_toggle {
                 let g = f.clone();

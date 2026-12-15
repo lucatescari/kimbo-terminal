@@ -75,6 +75,7 @@ pub(super) struct Font {
     family: Entity<Select>,
     size: Entity<NumberField>,
     line_height: Entity<NumberField>,
+    ligatures_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +108,7 @@ impl Font {
             family,
             size,
             line_height,
+            ligatures_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -171,6 +173,7 @@ impl PageBody for Font {
             false,
             LIGATURES,
         )
+        .track_focus(&self.ligatures_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.font.ligatures = on))
         .into_any_element();
         vec![
@@ -225,6 +228,7 @@ impl PageBody for Font {
             (FAMILY.into(), self.family.focus_handle(cx)),
             (SIZE.into(), self.size.focus_handle(cx)),
             (LINE_HEIGHT_LABEL.into(), self.line_height.focus_handle(cx)),
+            (LIGATURES.into(), self.ligatures_focus.clone()),
         ]
     }
 
