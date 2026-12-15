@@ -17,8 +17,10 @@
 //!
 //! The radius: AppKit picks the material's blur. Kimbo's spec wants 6 px,
 //! which only Core Animation's private filter on the view's backdrop layer
-//! (`filters.gaussianBlur.inputRadius`) sets. [`attach`] tries it when such
-//! a layer and filter exist and [`blur_radius`] reads it back.
+//! (`filters.gaussianBlur.inputRadius`) sets. [`set_blur_radius`] sets it
+//! when such a layer and filter exist (AppKit builds the layer a display
+//! pass after [`attach`]) and [`blur_radius`] reads it back; an Objective-C
+//! exception from either is caught and logged.
 
 use anyhow::{anyhow, Context as _};
 use block2::RcBlock;
@@ -198,24 +200,23 @@ fn backdrop_layers(layer: &AnyObject) -> Vec<Retained<AnyObject>> {
 }
 
 /// Whether `layer`'s `filters` hold one named `gaussianBlur`, so the key
-/// path cannot raise (an Objective-C exception would abort).
+/// path names a filter that exists.
 fn has_gaussian_blur(layer: &AnyObject) -> bool {
     // SAFETY: CALayer's `filters` is nil or an NSArray; each CAFilter's
-    // `name` is checked with respondsToSelector first. Main thread.
+    // `name` is read only when it responds to `name`, and converted only
+    // when it is an NSString. Main thread.
     unsafe {
         let filters: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
             msg_send![layer, filters];
         filters.is_some_and(|filters| {
             filters.to_vec().iter().any(|f| {
-                let responds: bool = msg_send![&**f, respondsToSelector: objc2::sel!(name)];
-                if !responds {
+                let responds: Bool = msg_send![&**f, respondsToSelector: objc2::sel!(name)];
+                if !responds.as_bool() {
                     return false;
                 }
                 let name: Option<Retained<AnyObject>> = msg_send![&**f, name];
-                name.is_some_and(|n| {
-                    let n: &NSString = &*(Retained::as_ptr(&n) as *const NSString);
-                    n.to_string() == "gaussianBlur"
-                })
+                name.and_then(|n| n.downcast::<NSString>().ok())
+                    .is_some_and(|n| n.to_string() == "gaussianBlur")
             })
         })
     }
@@ -228,6 +229,19 @@ fn probe_layer(window: &Window) -> Option<Retained<AnyObject>> {
     unsafe { msg_send![&*probe, layer] }
 }
 
+/// Runs a KVC call on the private key path, catching an Objective-C
+/// exception (logged, then `None`) so AppKit changing its layers cannot
+/// abort the app.
+fn kvc<R>(what: &str, call: impl FnOnce() -> R + std::panic::UnwindSafe) -> Option<R> {
+    match objc2::exception::catch(call) {
+        Ok(value) => Some(value),
+        Err(exception) => {
+            log::warn!("blur probe: {what} {RADIUS_KEY_PATH} raised {exception:?}");
+            None
+        }
+    }
+}
+
 /// Sets the private blur radius on the probe's backdrop layers that have a
 /// `gaussianBlur` filter. Returns how many took it.
 pub fn set_blur_radius(window: &Window, radius: f64) -> usize {
@@ -238,10 +252,15 @@ pub fn set_blur_radius(window: &Window, radius: f64) -> usize {
     let value = NSNumber::new_f64(radius);
     let mut set = 0;
     for backdrop in backdrop_layers(&layer) {
-        if has_gaussian_blur(&backdrop) {
+        if !has_gaussian_blur(&backdrop) {
+            continue;
+        }
+        let call = std::panic::AssertUnwindSafe(|| {
             // SAFETY: CALayer KVC on a filter the layer holds (checked
-            // above); main thread.
+            // above), inside an exception catch; main thread.
             let _: () = unsafe { msg_send![&*backdrop, setValue: &*value, forKeyPath: &*key] };
+        });
+        if kvc("setting", call).is_some() {
             set += 1;
         }
     }
@@ -249,20 +268,24 @@ pub fn set_blur_radius(window: &Window, radius: f64) -> usize {
 }
 
 /// The private blur radius on the probe's first backdrop layer with a
-/// `gaussianBlur` filter; `None` when there is no probe, no such layer or
-/// no such filter.
+/// `gaussianBlur` filter; `None` when there is no probe, no such layer, no
+/// such filter, or the read raised.
 pub fn blur_radius(window: &Window) -> Option<f64> {
     let layer = probe_layer(window)?;
     let key = NSString::from_str(RADIUS_KEY_PATH);
-    backdrop_layers(&layer)
+    let backdrop = backdrop_layers(&layer)
         .into_iter()
-        .find(|l| has_gaussian_blur(l))
-        .and_then(|backdrop| {
-            // SAFETY: as in `set_blur_radius`.
-            let value: Option<Retained<NSNumber>> =
-                unsafe { msg_send![&*backdrop, valueForKeyPath: &*key] };
-            value.map(|v| v.as_f64())
-        })
+        .find(|l| has_gaussian_blur(l))?;
+    let call = std::panic::AssertUnwindSafe(|| {
+        // SAFETY: as in `set_blur_radius`.
+        let value: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*backdrop, valueForKeyPath: &*key] };
+        value
+    });
+    kvc("reading", call)
+        .flatten()
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .map(|v| v.as_f64())
 }
 
 /// Adds the probe above gpui's view, filling the content view: blur within

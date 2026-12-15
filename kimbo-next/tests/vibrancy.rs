@@ -73,6 +73,9 @@ async fn wait(cx: &mut AsyncApp, ms: u64) {
 /// Makes `window` the key window and waits until gpui reports it active,
 /// then gives the activation observers a moment to run.
 async fn activate(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> TestResult {
+    // Closing a previous test's window can leave the app inactive, and a
+    // window of an inactive app never becomes key.
+    cx.update(|cx| cx.activate(true));
     window
         .update(cx, |_, window, _| window.activate_window())
         .map_err(closed)?;

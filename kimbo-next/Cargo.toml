@@ -63,7 +63,9 @@ engine-alacritty = ["dep:alacritty_terminal"]
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
-objc2 = "0.6"
+# `exception`: the blur probe (src/platform/scrim_probe.rs) catches an
+# Objective-C exception from a private key path instead of aborting.
+objc2 = { version = "0.6", features = ["exception"] }
 # The app's own version, from its bundle (src/version.rs). Already in the
 # lock (gpui's tree).
 objc2-foundation = { version = "0.3.2", default-features = false, features = [

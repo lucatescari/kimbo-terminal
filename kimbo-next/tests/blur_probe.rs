@@ -23,7 +23,9 @@ use gpui::{point, px, size, AsyncApp, Bounds, Pixels, Rgba, Window, WindowHandle
 use kimbo_next::look::TokenKey;
 use kimbo_next::platform::scrim_probe;
 use kimbo_next::{open_main_window, KimboWindow};
+use objc2::msg_send;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSView, NSVisualEffectBlendingMode, NSVisualEffectView};
 use objc2_foundation::NSPoint;
 
@@ -35,7 +37,9 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// Limit for one condition to come true.
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 3] = [
+const TESTS: [&str; 5] = [
+    "no_probe_without_the_env_switch",
+    "env_switch_attaches_a_probe_tinted_with_the_scrim",
     "probe_sits_above_gpui_and_passes_hits_through",
     "keys_still_reach_the_terminal_with_probe_on",
     "detach_restores_the_view_tree",
@@ -347,6 +351,142 @@ async fn detach_restores_the_view_tree(cx: &mut AsyncApp) -> TestResult {
     result
 }
 
+/// The environment switch the window reads when it opens.
+const PROBE_ENV: &str = "KIMBO_NEXT_BLUR_PROBE";
+
+/// A `CGColorRef`, typed so objc2 checks it against Core Animation's
+/// `fillColor`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CgColor(*mut std::ffi::c_void);
+
+// SAFETY: a pointer to the opaque `CGColor` struct, as Core Animation
+// declares it.
+unsafe impl objc2::encode::Encode for CgColor {
+    const ENCODING: objc2::encode::Encoding =
+        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGColorGetNumberOfComponents(color: *mut std::ffi::c_void) -> usize;
+    fn CGColorGetComponents(color: *mut std::ffi::c_void) -> *const f64;
+}
+
+/// The colour the probe's tint layer fills with: the `fillColor` of the
+/// `CAShapeLayer` of a subview of the probe, as straight sRGB components.
+fn tint_of(probe: &NSVisualEffectView) -> Result<Rgba, String> {
+    for sub in probe.subviews().to_vec() {
+        // SAFETY: NSView's `layer` and CAShapeLayer's `fillColor` (a
+        // CGColorRef the layer owns, used before the layer can change);
+        // Core Graphics getters with their documented signatures. Main
+        // thread.
+        unsafe {
+            let layer: Option<Retained<AnyObject>> = msg_send![&*sub, layer];
+            let Some(layer) = layer else { continue };
+            let shape = objc2::runtime::AnyClass::get(c"CAShapeLayer").ok_or("no CAShapeLayer")?;
+            let is_shape: bool = msg_send![&*layer, isKindOfClass: shape];
+            if !is_shape {
+                continue;
+            }
+            let color: CgColor = msg_send![&*layer, fillColor];
+            if color.0.is_null() {
+                return Err("the tint layer has no fill colour".into());
+            }
+            let n = CGColorGetNumberOfComponents(color.0);
+            if n != 4 {
+                return Err(format!("the tint colour has {n} components, expected RGBA"));
+            }
+            let c = std::slice::from_raw_parts(CGColorGetComponents(color.0), 4);
+            return Ok(Rgba {
+                r: c[0] as f32,
+                g: c[1] as f32,
+                b: c[2] as f32,
+                a: c[3] as f32,
+            });
+        }
+    }
+    Err("the probe has no subview backed by a CAShapeLayer (the tint)".into())
+}
+
+/// Opened the normal way with the switch unset: nothing above gpui's view
+/// and exactly one effect view (the behind-window vibrancy).
+async fn no_probe_without_the_env_switch(cx: &mut AsyncApp) -> TestResult {
+    std::env::remove_var(PROBE_ENV);
+    let window = open(cx).await?;
+    let result = window
+        .update(cx, |_, window, _| {
+            let t = tree(window)?;
+            let above = effects_above(&t);
+            if !above.is_empty() {
+                return Err(format!(
+                    "{} effect views above gpui's view without {PROBE_ENV}",
+                    above.len()
+                ));
+            }
+            let all = effect_views(&t.content).len();
+            if all != 1 {
+                return Err(format!(
+                    "{all} effect views under the content view, expected exactly 1"
+                ));
+            }
+            Ok(())
+        })
+        .map_err(closed)?;
+    close(window, cx);
+    result
+}
+
+/// With `KIMBO_NEXT_BLUR_PROBE=1` when the window opens (Kimbo Light, so
+/// a dark default would show), the window itself attaches a probe above
+/// gpui's view whose tint is the theme's `scrim`, within rounding.
+async fn env_switch_attaches_a_probe_tinted_with_the_scrim(cx: &mut AsyncApp) -> TestResult {
+    let light = kimbo_config::look::builtin("kimbo-light").ok_or("no kimbo-light")?;
+    let dark = cx.update(|cx| kimbo_next::look::current(cx).theme.clone());
+    cx.update(|cx| kimbo_next::look::set_theme(cx, light));
+    std::env::set_var(PROBE_ENV, "1");
+    let opened = open(cx).await;
+    std::env::remove_var(PROBE_ENV);
+    let expected = scrim(cx);
+    let result = match opened {
+        Err(e) => Err(e),
+        Ok(window) => {
+            let r = window
+                .update(cx, |_, window, _| {
+                    let t = tree(window)?;
+                    let above = effects_above(&t);
+                    let [probe] = above.as_slice() else {
+                        return Err(format!(
+                            "{} effect views above gpui's view, expected the probe only",
+                            above.len()
+                        ));
+                    };
+                    let got = tint_of(probe)?;
+                    let close_enough = [
+                        (got.r, expected.r),
+                        (got.g, expected.g),
+                        (got.b, expected.b),
+                        (got.a, expected.a),
+                    ]
+                    .iter()
+                    .all(|(g, e)| (g - e).abs() <= 0.5 / 255.0);
+                    if close_enough {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "tint is {got:?}, expected the theme's scrim {expected:?}"
+                        ))
+                    }
+                })
+                .map_err(closed)?;
+            close(window, cx);
+            r
+        }
+    };
+    cx.update(|cx| kimbo_next::look::set_theme(cx, dark));
+    result
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "probe_sits_above_gpui_and_passes_hits_through" => {
@@ -356,6 +496,10 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             keys_still_reach_the_terminal_with_probe_on(cx).await
         }
         "detach_restores_the_view_tree" => detach_restores_the_view_tree(cx).await,
+        "no_probe_without_the_env_switch" => no_probe_without_the_env_switch(cx).await,
+        "env_switch_attaches_a_probe_tinted_with_the_scrim" => {
+            env_switch_attaches_a_probe_tinted_with_the_scrim(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }

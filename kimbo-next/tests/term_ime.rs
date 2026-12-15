@@ -212,6 +212,9 @@ impl Pane {
             .update(open_main_window)
             .await
             .map_err(|e| format!("main window did not open: {e:#}"))?;
+        // Closing the previous test's window can leave the app inactive, and
+        // a window of an inactive app never becomes key.
+        cx.update(|cx| cx.activate(true));
         window
             .update(cx, |_, window, _| window.activate_window())
             .map_err(closed)?;
