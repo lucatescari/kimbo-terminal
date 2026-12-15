@@ -163,6 +163,9 @@ pub fn init(cx: &mut App) {
     look::fonts::register(cx);
     look::init(cx);
     themes::library::ThemeLibrary::init_builtin(cx);
+    // Offline until `run` installs the real catalog: tests and `--bench`
+    // never reach the network.
+    themes::catalog::init_offline(cx);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
     cx.on_action(|_: &Quit, cx| {
@@ -238,6 +241,7 @@ pub fn run() {
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
+        themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {

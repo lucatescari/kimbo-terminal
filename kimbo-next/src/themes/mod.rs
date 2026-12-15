@@ -3,6 +3,7 @@
 //! order (own themes, today's themes, built-ins, Kimbo Dark).
 
 pub mod builtin;
+pub mod catalog;
 pub mod library;
 pub mod preview;
 
