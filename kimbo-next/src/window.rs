@@ -203,7 +203,9 @@ pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 struct Autosave {
     /// The saver's `session.json` writer (shared), for the write counters.
     writer: SessionWriter,
-    last: Option<WindowEntry>,
+    /// The entry recorded last and its panes' ids per tab: two tabs with
+    /// the same entry that swap places change only the ids.
+    last: Option<(WindowEntry, Vec<Vec<PaneId>>)>,
     /// The window is closing and its final session is written: no later
     /// autosave may overwrite it (a closed last tab must stay closed).
     closed: bool,
@@ -1080,10 +1082,20 @@ impl KimboWindow {
         if autosave.writer.take_failed() {
             autosave.last = None;
         }
-        if !force && autosave.last.as_ref() == Some(&window.entry) {
+        let ids: Vec<Vec<PaneId>> = window
+            .panes
+            .iter()
+            .map(|tab| tab.iter().map(|(id, _)| *id).collect())
+            .collect();
+        if !force
+            && autosave
+                .last
+                .as_ref()
+                .is_some_and(|(entry, last_ids)| *entry == window.entry && *last_ids == ids)
+        {
             return false;
         }
-        autosave.last = Some(window.entry.clone());
+        autosave.last = Some((window.entry.clone(), ids));
         SessionBook::set_window(cx, window);
         true
     }

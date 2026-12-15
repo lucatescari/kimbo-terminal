@@ -1145,3 +1145,45 @@ async fn restore_spawns_at_most_the_pane_cap(cx: &mut TestAppContext) {
 fn launch_pane_cap_is_256() {
     assert_eq!(kimbo_next::session::restore::MAX_RESTORED_PANES, 256);
 }
+
+/// Two tabs that save the same entry (same folder, no names) swap places
+/// by a drag: the session follows, so each one's scrollback stays with
+/// its own tab after a crash.
+#[gpui::test]
+async fn moving_identical_tabs_saves_the_new_order(cx: &mut TestAppContext) {
+    let root = root("move-identical");
+    install(cx, &root);
+    let (handle, mut vcx) = open(cx).await;
+    for (k, marker) in ["tab-a", "tab-b"].into_iter().enumerate() {
+        if k > 0 {
+            vcx.simulate_keystrokes("cmd-t");
+            vcx.run_until_parked();
+        }
+        let pane = views(&mut vcx, handle).remove(0);
+        type_line(&mut vcx, &pane, &format!("printf '%s\\n' {marker}"));
+        wait_row(&mut vcx, &pane, marker);
+    }
+    // A third tab stays in front, so the move changes no active index.
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(200));
+    periodic_save(&mut vcx);
+    let first = &saved(&root).windows[0].tabs;
+    assert_eq!(first.len(), 3);
+    let name = |tab: &kimbo_next::session::TabEntry| {
+        leaf_names(&tab.tree)[0].clone().expect("scrollback named")
+    };
+    assert!(decoded(&root, &name(&first[0])).contains("tab-a"));
+
+    handle
+        .update(&mut vcx, |root, _, cx| root.move_tab(1, 0, cx))
+        .expect("window open");
+    vcx.run_until_parked();
+    periodic_save(&mut vcx);
+    let tabs = &saved(&root).windows[0].tabs;
+    let front = decoded(&root, &name(&tabs[0]));
+    assert!(
+        front.contains("tab-b") && !front.contains("tab-a"),
+        "the first saved tab is the one now first: {front:?}"
+    );
+}
