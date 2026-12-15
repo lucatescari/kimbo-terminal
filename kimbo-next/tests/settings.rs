@@ -2824,7 +2824,7 @@ async fn shell_integration_writes_scripts_and_copies_the_line(cx: &mut TestAppCo
     assert!(!script.exists());
 
     click_on(&mut vcx, "switch:Enable shell integration");
-    let line = format!("source \"{}\"", script.display());
+    let line = format!("source '{}'", script.display());
     let deadline = Instant::now() + Duration::from_secs(2);
     while !(script.exists()
         && value_shown(&mut vcx, &view, "shell-source").as_deref() == Some(line.as_str()))
