@@ -439,6 +439,10 @@ pub(crate) fn leftover_tmp_of(name: &str) -> Option<&str> {
 }
 
 /// The generation in a scrollback file name `<key>-<gen>-<leaf>.ksb`.
+/// Generations at or above this in a file name are not ours: one save
+/// a second would take millions of years to reach it.
+const MAX_SANE_GENERATION: u64 = 1 << 48;
+
 fn generation_of(name: &str) -> Option<u64> {
     let stem = name.strip_suffix(".ksb")?;
     let mut parts = stem.rsplit('-');
@@ -476,18 +480,21 @@ pub(crate) struct SaverCore {
 
 impl SaverCore {
     pub(crate) fn new(data: DataPaths) -> Self {
+        // A generation no save could reach (a planted name) is skipped,
+        // so the counter never comes near wrapping.
         let highest = data
             .list_own(SESSIONS_DIR)
             .unwrap_or_default()
             .iter()
             .filter_map(|n| generation_of(n))
+            .filter(|g| *g < MAX_SANE_GENERATION)
             .max()
             .unwrap_or(0);
         SaverCore {
             json: SessionWriter::new(data.clone()),
             data,
             state: parking_lot::Mutex::default(),
-            generation: AtomicU64::new(highest + 1),
+            generation: AtomicU64::new(highest.saturating_add(1)),
         }
     }
 
@@ -1140,6 +1147,19 @@ mod tests {
             b_files, 1,
             "Quit did not serialise win-2 again: {on_disk:?}"
         );
+    }
+
+    /// A planted file name with an absurd generation neither panics a
+    /// debug build nor pushes the counter to where it would wrap.
+    #[test]
+    fn absurd_generations_on_disk_are_skipped() {
+        let (t, data) = setup("gen-max");
+        let sessions = t.0.join("Library/Application Support/kimbo-next/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join(format!("main-{}-0.ksb", u64::MAX)), "x").unwrap();
+        std::fs::write(sessions.join("main-7-0.ksb"), "x").unwrap();
+        let core = SaverCore::new(data);
+        assert_eq!(core.generation(), 8);
     }
 
     #[test]

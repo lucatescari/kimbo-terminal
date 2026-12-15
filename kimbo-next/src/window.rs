@@ -2365,9 +2365,11 @@ pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> 
     Bounds::new(origin, size)
 }
 
-/// `win-<n>` with `n` from 2 (what a later window is keyed).
+/// `win-<n>` with `n` from 2 (what a later window is keyed), written as
+/// [`free_window_key`] writes it: ASCII digits, no sign, no leading zero.
 fn is_later_window_key(key: &str) -> bool {
     key.strip_prefix("win-")
+        .filter(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0'))
         .and_then(|n| n.parse::<u32>().ok())
         .is_some_and(|n| n >= 2)
 }
@@ -2439,6 +2441,27 @@ fn open_window_as(
 mod tests {
     use super::*;
     use gpui::point;
+
+    #[test]
+    fn later_window_keys_are_plain_decimal_from_two() {
+        for ok in ["win-2", "win-9", "win-10", "win-4294967295"] {
+            assert!(is_later_window_key(ok), "{ok}");
+        }
+        for bad in [
+            "win-+2",
+            "win-02",
+            "win-0",
+            "win-1",
+            "win-",
+            "win-2a",
+            "win- 2",
+            "win-٢",
+            "main",
+            "win-4294967296",
+        ] {
+            assert!(!is_later_window_key(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn window_title_is_the_clean_capped_label_then_the_app() {
