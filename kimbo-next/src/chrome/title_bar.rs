@@ -25,7 +25,7 @@ use crate::look::metrics::{
 };
 use crate::look::ui::icon_button;
 use crate::look::{text, Icon, Look, TokenKey};
-use crate::{CloseWindow, MinimizeWindow, ZoomWindow};
+use crate::{CloseWindow, MinimizeWindow, SplitRight, ZoomWindow};
 use kimbo_config::look::GEIST;
 
 /// The title's right inset: the width the buttons and the bar's right
@@ -415,13 +415,16 @@ impl Render for TitleBar {
                 ),
             );
 
-        // Drawn and labelled; they do nothing until phase 2 (spec 9).
         let button = |id: &'static str, glyph: Icon, label: &'static str| {
             icon_button(look, id, glyph, TITLE_BUTTON, RADIUS_SM, label)
                 .debug_selector(move || id.into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, _| {})
         };
+        // Split pane splits the focused pane right (View > Split Right).
+        let split = button("split-pane", Icon::Split, "Split pane")
+            .on_click(|_, window, cx| window.dispatch_action(SplitRight.boxed_clone(), cx));
+        // Drawn and labelled; it does nothing until phase 2 (spec 9).
+        let settings = button("settings", Icon::Settings, "Settings").on_click(|_, _, _| {});
 
         div()
             .id("title-bar-rows")
@@ -477,8 +480,8 @@ impl Render for TitleBar {
                             .flex_row()
                             .items_center()
                             .gap(px(TITLE_BUTTON_GAP))
-                            .child(button("split-pane", Icon::Split, "Split pane"))
-                            .child(button("settings", Icon::Settings, "Settings")),
+                            .child(split)
+                            .child(settings),
                     ),
             )
             .child(hairline(look))

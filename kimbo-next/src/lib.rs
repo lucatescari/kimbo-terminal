@@ -58,6 +58,12 @@ actions!(
         ToggleFullscreen,
         /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
         Quit,
+        /// Split the focused pane: a new pane to its right
+        /// (View > Split Right, ⌘D).
+        SplitRight,
+        /// Split the focused pane: a new pane below it
+        /// (View > Split Down, ⌘⇧D).
+        SplitDown,
         /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
@@ -77,7 +83,7 @@ impl gpui::Global for QuitRequests {}
 ///
 /// The menu items take their shortcuts from these bindings (gpui looks the
 /// action up in the keymap when it builds each `NSMenuItem`), so ⌘Q, ⌘T,
-/// ⌘W, ⌘M and ⌃⌘F stay on the menu items. Without them those keys would
+/// ⌘W, ⌘D, ⌘⇧D, ⌘M and ⌃⌘F stay on the menu items. Without them those keys would
 /// fall through to macOS defaults. ⌘W is Close Tab (File menu), which
 /// closes the window with its last tab; Window > Close (CloseWindow) has no
 /// key of its own.
@@ -106,6 +112,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-m", MinimizeWindow, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
+        KeyBinding::new("cmd-d", SplitRight, None),
+        KeyBinding::new("cmd-shift-d", SplitDown, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,

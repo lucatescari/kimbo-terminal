@@ -12,18 +12,19 @@ use gpui::{
 };
 
 use crate::chrome::mascot::badge;
-use crate::chrome::pane_head::pane_head;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
+use crate::panes::render::pane_area;
+use crate::panes::SplitDirection;
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
     CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    ToggleFullscreen, ZoomWindow,
+    SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -496,6 +497,21 @@ impl KimboWindow {
         }
     }
 
+    /// Splits the focused pane of the tab in front (⌘D right, ⌘⇧D down).
+    /// A shell that cannot start is logged, the bell rings, and nothing
+    /// changes.
+    pub fn split(
+        &mut self,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.tabs.split_active(direction, window, cx) {
+            log::error!("could not split the pane: {error:#}");
+            window.play_system_bell();
+        }
+    }
+
     pub fn is_focused(&self) -> bool {
         self.focused
     }
@@ -515,8 +531,9 @@ impl KimboWindow {
         slug
     }
 
-    /// What the pane head and status bar show: the override when one is
-    /// set, else the tab in front's; `None` with no terminal.
+    /// What the status bar (and the focused pane's head) show: the
+    /// override when one is set, else the focused pane's of the tab in
+    /// front; `None` with no terminal.
     pub fn pane_info(&self) -> Option<PaneInfo> {
         if let Some(info) = &self.pane_info_override {
             return Some(info.clone());
@@ -562,12 +579,16 @@ impl Render for KimboWindow {
             .as_ref()
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
-        let row = tab_row(&self.tabs, look, &cx.entity(), window);
-        let content_background = look.color(TokenKey::Bg);
-        // With one pane per tab, the pane is focused when its window is.
-        let head = info
-            .as_ref()
-            .map(|info| pane_head(info, self.focused, look));
+        let root = cx.entity();
+        let row = tab_row(&self.tabs, look, &root, window);
+        let panes = pane_area(
+            &self.tabs,
+            look,
+            self.focused,
+            self.pane_info_override.as_ref(),
+            &root,
+            cx,
+        );
         let status = status_bar_with(self.status_shown.as_ref(), look);
         let mascot = badge(&look.mascot, look);
         div()
@@ -601,6 +622,12 @@ impl Render for KimboWindow {
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split(SplitDirection::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                this.split(SplitDirection::Down, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.activate_next(window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.activate_prev(window, cx)))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))
@@ -616,23 +643,12 @@ impl Render for KimboWindow {
             .size_full()
             .flex()
             .flex_col()
-            // Title bar, tab row, the pane (its head, then the terminal in
-            // front), the status bar; the badge floats over them.
+            // Title bar, tab row, the panes of the tab in front (each its
+            // head over its terminal), the status bar; the badge floats
+            // over them.
             .child(self.title_bar.clone())
             .child(row)
-            .child(match self.tabs.active_view() {
-                // The terminal paints its own background (the engine's,
-                // which a program may change), at the window opacity, over
-                // its padding too.
-                Some(terminal) => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(head)
-                    .child(terminal.clone()),
-                None => div().flex_1().bg(content_background),
-            })
+            .child(panes)
             .child(status)
             .children(mascot)
     }

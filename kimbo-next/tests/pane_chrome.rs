@@ -199,8 +199,11 @@ async fn pane_head_shows_dot_when_focused_and_cwd_when_known(cx: &mut TestAppCon
     assert!(bounds(&mut vcx, "pane-head-cwd").is_some());
 }
 
-/// `number` is the tab's creation order: closing a tab does not renumber
-/// the others. Each info carries its own shell's pid.
+/// `number` is the pane's process-wide id (plan decision 8): each new pane
+/// gets a higher one, it is the id of the tab's focused pane, and closing
+/// a tab does not renumber the others. Each info carries its own shell's
+/// pid. (Other tests in this process open panes at the same time, so the
+/// ids need not be consecutive.)
 #[gpui::test]
 async fn pane_numbers_follow_creation_order(cx: &mut TestAppContext) {
     install(cx, Some("exec cat >/dev/null"));
@@ -209,7 +212,16 @@ async fn pane_numbers_follow_creation_order(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-t");
     vcx.run_until_parked();
     let numbers: Vec<u32> = (0..3).map(|ix| info(&mut vcx, handle, ix).number).collect();
-    assert_eq!(numbers, [1, 2, 3]);
+    assert!(
+        numbers[0] >= 1 && numbers[0] < numbers[1] && numbers[1] < numbers[2],
+        "each new pane gets a higher number: {numbers:?}"
+    );
+    for (ix, number) in numbers.iter().enumerate() {
+        let id = handle
+            .update(&mut vcx, |root, _, _| root.tabs().panes(ix).active())
+            .unwrap();
+        assert_eq!(*number, id.0, "tab {ix}: the focused pane's id");
+    }
     for ix in 0..3 {
         let pid = handle
             .update(&mut vcx, |root, _, cx| {
@@ -224,8 +236,12 @@ async fn pane_numbers_follow_creation_order(cx: &mut TestAppContext) {
         .update(&mut vcx, |root, window, cx| root.close_tab(1, window, cx))
         .unwrap();
     vcx.run_until_parked();
-    let numbers: Vec<u32> = (0..2).map(|ix| info(&mut vcx, handle, ix).number).collect();
-    assert_eq!(numbers, [1, 3], "the third tab keeps pty3");
+    let after: Vec<u32> = (0..2).map(|ix| info(&mut vcx, handle, ix).number).collect();
+    assert_eq!(
+        after,
+        [numbers[0], numbers[2]],
+        "the third tab keeps its number"
+    );
 }
 
 /// Right after a tab opens, with the clock not moved (no poll yet), the

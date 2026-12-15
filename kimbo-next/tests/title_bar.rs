@@ -708,7 +708,8 @@ fn item(title: &str, shortcut: Option<&str>) -> ShownItem {
 }
 
 /// The menu bar has an app menu with Quit (⌘Q), a File menu with New Tab
-/// (⌘T) and Close Tab (⌘W), and a menu named exactly "Window" (gpui makes
+/// (⌘T) and Close Tab (⌘W), a View menu with Split Right (⌘D) and Split
+/// Down (⌘⇧D), and a menu named exactly "Window" (gpui makes
 /// that one AppKit's Windows menu) with Minimize (⌘M), Zoom, Enter Full
 /// Screen (⌃⌘F), Show Next Tab (⌃Tab), Show Previous Tab (⌃⇧Tab) and Close
 /// (the whole window, no key: ⌘W is Close Tab, which closes the window with
@@ -730,6 +731,13 @@ fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
                 vec![
                     item("New Tab", Some("cmd-t")),
                     item("Close Tab", Some("cmd-w")),
+                ]
+            ),
+            (
+                "View".to_string(),
+                vec![
+                    item("Split Right", Some("cmd-d")),
+                    item("Split Down", Some("cmd-shift-d")),
                 ]
             ),
             (

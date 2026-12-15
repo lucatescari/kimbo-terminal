@@ -1,8 +1,8 @@
 //! The pane head (spec 9): a 30 px strip over the terminal, padding 0 14,
 //! gap 8, Geist Mono 11, on `bg`. A focused pane shows a 6 px `fg` dot,
 //! then `pty<N>` and the cwd with `~` in `fg-2`, separated by a `fg-3` `·`.
-//! An unfocused pane has no dot and is all `fg-3`. With one pane per tab
-//! in 1c, the pane is focused when its window is.
+//! An unfocused pane has no dot and is all `fg-3`. A pane is focused when
+//! it is its tab's focused pane and its window is key.
 
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement};

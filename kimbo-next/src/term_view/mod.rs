@@ -242,6 +242,9 @@ pub struct TerminalView {
     last_history: usize,
     /// Wheel movement not yet a whole row, in rows.
     scroll_accum: f32,
+    /// The size of the grid area (the element less its padding) in the
+    /// last frame.
+    grid_area: Option<Size<Pixels>>,
     /// The grid size the content bounds hold, last computed.
     resize_target: Option<(u16, u16)>,
     /// Resizes the pane to `resize_target` once it has settled.
@@ -358,6 +361,7 @@ impl TerminalView {
             hidden_anchor: None,
             last_history: history,
             scroll_accum: 0.0,
+            grid_area: None,
             resize_target: None,
             resize_task: None,
             resize_pending: false,
@@ -511,6 +515,18 @@ impl TerminalView {
     /// The colours cells were last resolved with.
     pub fn colors(&self) -> &EngineResolvedColors {
         &self.colors
+    }
+
+    /// The size of the area the grid was laid out in in the last frame
+    /// (`None` before the first).
+    pub fn grid_area(&self) -> Option<Size<Pixels>> {
+        self.grid_area
+    }
+
+    /// The grid follows the view's bounds (off: the pane keeps the launch
+    /// size, see [`TerminalLaunch::fit_to_window`]).
+    pub fn fits_bounds(&self) -> bool {
+        self.fit_to_window
     }
 
     /// Frames drawn so far.
@@ -775,6 +791,7 @@ impl TerminalView {
     ) -> Frame {
         self.frames += 1;
         self.grid_origin = Some(bounds.origin);
+        self.grid_area = Some(bounds.size);
         if window.scale_factor() != self.metrics.scale {
             self.remeasure(window, cx);
         }
@@ -1069,7 +1086,7 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
     )
 }
 
-/// Opens a pane for a new tab from the [`TerminalLaunch`] global (or the
+/// Opens a pane for a new tab or split from the [`TerminalLaunch`] global (or the
 /// defaults), with its cell size measured for `window`, in `cwd` when given
 /// (else the launch's folder). Returns the pane, its font (the launch's,
 /// else `look`'s) and the shell the launch names (`None`: `$SHELL`).
@@ -1077,11 +1094,16 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
 /// The engine gets `look`'s terminal colours before the pane starts reading
 /// the PTY, so a program that asks for them at once (OSC 10, 11) is
 /// answered with the theme's, not the engine's defaults.
-pub(crate) fn spawn_pane(
+///
+/// `grid` is the size the pane starts at (`None`: the launch's). A split
+/// passes the grid its half will hold, so the shell starts at that size
+/// rather than being resized on the first frame.
+pub(crate) fn spawn_pane_with(
     window: &Window,
     look: &Look,
-    cwd: Option<std::path::PathBuf>,
     cx: &App,
+    cwd: Option<std::path::PathBuf>,
+    grid: Option<(u16, u16)>,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
@@ -1098,6 +1120,10 @@ pub(crate) fn spawn_pane(
     options.cell_px = metrics.cell_px();
     if cwd.is_some() {
         options.cwd = cwd;
+    }
+    if let Some((cols, rows)) = grid {
+        options.cols = cols.max(1);
+        options.rows = rows.max(1);
     }
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
