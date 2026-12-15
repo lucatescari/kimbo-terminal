@@ -246,3 +246,12 @@ harness = false
 name = "keys_appkit"
 path = "tests/keys_appkit.rs"
 harness = false
+
+# Selection, copy and find through AppKit: ⌘A, ⌘C, ⌘F and Escape as
+# NSEvents handed to `-[NSApplication sendEvent:]` in-process, the real
+# Edit menu's validation. A real gpui `Application` on the main thread, as
+# keys_appkit.
+[[test]]
+name = "text_appkit"
+path = "tests/text_appkit.rs"
+harness = false

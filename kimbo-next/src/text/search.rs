@@ -271,4 +271,50 @@ mod tests {
         assert_eq!(count_text(Some(4), 1000, true, false), "5/1000+");
         assert_eq!(count_text(None, 0, false, true), "0/0");
     }
+
+    /// Review Focus 2: a full 10,000 row scrollback at 80 x 24, filled with
+    /// lines of 20 to 159 chars where every seventh is a wide char (the
+    /// bench's line lengths and a CJK share). A query capped at the limit
+    /// and one that matches nothing (so every line is read) each finish
+    /// in under 30 ms, every one of 3 runs. Release build only:
+    /// `cargo test --release --lib text::search::tests::find_all_full_scrollback_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn find_all_full_scrollback_timing() {
+        const LINES: usize = 10_000;
+        let letters: Vec<char> = "abcdefghijklmnopqrstuvwxy".chars().collect();
+        let mut text = String::new();
+        let mut k = 0usize;
+        for i in 0..LINES {
+            let len = 20 + (i * 37) % 140;
+            for j in 0..len {
+                if j % 7 == 6 {
+                    text.push('語');
+                } else {
+                    text.push(letters[k % letters.len()]);
+                    k += 1;
+                }
+            }
+            text.push_str("\r\n");
+        }
+        let mut engine = KimboVtEngine::new(80, 24, LINES);
+        engine.feed(text.as_bytes());
+        let e: &dyn TerminalEngine = &engine;
+        assert_eq!(e.history_len(), LINES, "the scrollback is full");
+
+        for (query, want) in [("e", (MATCH_LIMIT, true)), ("zzzz", (0, false))] {
+            let mut worst = std::time::Duration::ZERO;
+            for _ in 0..3 {
+                let started = std::time::Instant::now();
+                let r = find_all(e, &q(query, false, false), MATCH_LIMIT).unwrap();
+                worst = worst.max(started.elapsed());
+                assert_eq!((r.matches.len(), r.capped), want, "{query:?}");
+            }
+            println!("find_all({query:?}) over {LINES} rows: worst of 3 {worst:?}");
+            assert!(
+                worst < std::time::Duration::from_millis(30),
+                "find_all({query:?}) took {worst:?}, bar 30 ms"
+            );
+        }
+    }
 }
