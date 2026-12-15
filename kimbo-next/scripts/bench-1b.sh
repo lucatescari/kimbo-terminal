@@ -39,8 +39,11 @@
 # run.
 #
 # Safety: it only runs the kimbo-next it builds, with a temporary
-# --data-dir, SHELL=/bin/sh, an empty ENV and a temporary HOME. It never
+# --data-dir, SHELL=/bin/sh, an empty ENV and a temporary HOME (also as
+# CFFIXED_USER_HOME, so AppKit's own home lookups stay in it). It never
 # starts or touches the installed Kimbo, and kills only what it started.
+# It builds into CARGO_TARGET_DIR when set (default target/), so a
+# release binary someone is running from target/ is left alone.
 set -euo pipefail
 
 FORCE=0
@@ -119,7 +122,7 @@ for engine in $ENGINES; do
       cargo build --release --bin kimbo-next >&2
     fi
   fi
-  cp target/release/kimbo-next "$WORK/kimbo-next-$engine"
+  cp "${CARGO_TARGET_DIR:-target}/release/kimbo-next" "$WORK/kimbo-next-$engine"
 done
 
 # Checked after the build, which itself loads the machine.
@@ -163,7 +166,7 @@ run_one() {
   mkdir -p "$data/home"
   local load
   load=$(load1)
-  SHELL=/bin/sh ENV= HOME="$data/home" KIMBO_NEXT_ENGINE="$engine" \
+  SHELL=/bin/sh ENV= HOME="$data/home" CFFIXED_USER_HOME="$data/home" KIMBO_NEXT_ENGINE="$engine" \
     "$WORK/kimbo-next-$engine" --bench "$scenario" --bench-out "$out" \
     --data-dir "$data" ${file_args[@]+"${file_args[@]}"} \
     ${DRAW_ARGS[@]+"${DRAW_ARGS[@]}"} >"$log" 2>&1 &
