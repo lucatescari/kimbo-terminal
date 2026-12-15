@@ -2260,3 +2260,298 @@ async fn reset_restores_every_shortcut(cx: &mut TestAppContext) {
     press(&mut vcx, "cmd-t");
     assert_eq!(tab_count(&mut vcx, a), 2, "⌘T opens a tab again");
 }
+
+// ---- Workspaces page ---------------------------------------------------
+
+fn open_workspaces(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::Workspaces), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+fn set_scan_dirs(vcx: &mut VisualTestContext, dirs: &[&str]) {
+    let dirs: Vec<String> = dirs.iter().map(|d| d.to_string()).collect();
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, move |s| s.config.workspace.scan_dirs = dirs)
+    });
+    draw(vcx);
+}
+
+fn scan_dirs(vcx: &mut VisualTestContext) -> Vec<String> {
+    current_settings(vcx).config.workspace.scan_dirs
+}
+
+/// What the page drew for each scan directory row: (tile, title, path).
+fn scan_rows(
+    vcx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+) -> Vec<(String, String, String)> {
+    draw(vcx);
+    let mut out = Vec::new();
+    for n in 0.. {
+        let Some(title) = value_shown(vcx, view, &format!("scan-dir-{n}")) else {
+            break;
+        };
+        // Each row is really drawn (scrolled into view to be measured).
+        reveal(vcx, &format!("scan-dir-{n}"));
+        let tile = value_shown(vcx, view, &format!("scan-dir-{n}-tile")).unwrap();
+        let path = value_shown(vcx, view, &format!("scan-dir-{n}-path")).unwrap();
+        out.push((tile, title, path));
+    }
+    out
+}
+
+fn enabled(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, name: &str) -> bool {
+    match value_shown(vcx, view, name).as_deref() {
+        Some("enabled") => true,
+        Some("disabled") => false,
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+fn row3(tile: &str, title: &str, path: &str) -> (String, String, String) {
+    (tile.into(), title.into(), path.into())
+}
+
+#[gpui::test]
+async fn scan_dirs_list_move_change_remove(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    set_scan_dirs(&mut vcx, &["~/Projects", "/tmp/a", "/tmp/b"]);
+    let view = open_workspaces(&mut vcx, a);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        ["Auto-detection", "Scan directories"]
+    );
+    assert_eq!(
+        rows_shown(&mut vcx, &view),
+        [(
+            "Auto-detect projects".to_string(),
+            "Kimbo scans listed folders for Git repos and shows them under ⌘K → Open project…"
+                .to_string()
+        )]
+    );
+    assert_eq!(
+        scan_rows(&mut vcx, &view),
+        [
+            row3("P", "Projects", "~/Projects"),
+            row3("T", "a", "/tmp/a"),
+            row3("T", "b", "/tmp/b"),
+        ]
+    );
+    assert!(!enabled(&mut vcx, &view, "scan-dir-0-up"));
+    assert!(enabled(&mut vcx, &view, "scan-dir-0-down"));
+    assert!(enabled(&mut vcx, &view, "scan-dir-1-up"));
+    assert!(enabled(&mut vcx, &view, "scan-dir-1-down"));
+    assert!(enabled(&mut vcx, &view, "scan-dir-2-up"));
+    assert!(!enabled(&mut vcx, &view, "scan-dir-2-down"));
+    bounds(&mut vcx, "scan-dir-add");
+
+    // Disabled ends refuse the click.
+    click_on(&mut vcx, "scan-dir-0-up");
+    click_on(&mut vcx, "scan-dir-2-down");
+    assert_eq!(scan_dirs(&mut vcx), ["~/Projects", "/tmp/a", "/tmp/b"]);
+
+    click_on(&mut vcx, "scan-dir-1-up");
+    assert_eq!(scan_dirs(&mut vcx), ["/tmp/a", "~/Projects", "/tmp/b"]);
+    assert_eq!(
+        scan_rows(&mut vcx, &view),
+        [
+            row3("T", "a", "/tmp/a"),
+            row3("P", "Projects", "~/Projects"),
+            row3("T", "b", "/tmp/b"),
+        ]
+    );
+    wait_saved(&mut vcx);
+    assert_eq!(
+        own_config(&home).workspace.scan_dirs,
+        ["/tmp/a", "~/Projects", "/tmp/b"]
+    );
+
+    click_on(&mut vcx, "scan-dir-0-down");
+    assert_eq!(scan_dirs(&mut vcx), ["~/Projects", "/tmp/a", "/tmp/b"]);
+    click_on(&mut vcx, "scan-dir-0-down");
+    assert_eq!(scan_dirs(&mut vcx), ["/tmp/a", "~/Projects", "/tmp/b"]);
+
+    click_on(&mut vcx, "scan-dir-2-remove");
+    assert_eq!(scan_dirs(&mut vcx), ["/tmp/a", "~/Projects"]);
+    // The removed button had the keys: they stay in the dialog, on the
+    // Remove button of the row now last.
+    assert!(settings(&mut vcx, a).is_some(), "Settings stays open");
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("scan-dir-1-remove")
+    );
+    assert_eq!(scan_rows(&mut vcx, &view).len(), 2);
+    assert!(!enabled(&mut vcx, &view, "scan-dir-1-down"), "new last row");
+    wait_saved(&mut vcx);
+    assert_eq!(
+        own_config(&home).workspace.scan_dirs,
+        ["/tmp/a", "~/Projects"]
+    );
+
+    click_on(&mut vcx, "scan-dir-0-remove");
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("scan-dir-0-remove"),
+        "the next row's Remove takes the keys"
+    );
+    click_on(&mut vcx, "scan-dir-0-remove");
+    assert!(settings(&mut vcx, a).is_some(), "Settings stays open");
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Add directory"),
+        "with no row left, Add directory takes the keys"
+    );
+    assert!(scan_dirs(&mut vcx).is_empty());
+    assert!(scan_rows(&mut vcx, &view).is_empty());
+    assert_eq!(
+        value_shown(&mut vcx, &view, "scan-dir-empty").as_deref(),
+        Some("No scan directories.")
+    );
+    reveal(&mut vcx, "scan-dir-empty");
+    wait_saved(&mut vcx);
+    assert!(own_config(&home).workspace.scan_dirs.is_empty());
+}
+
+/// Answers the pending folder picker, checking its prompt.
+fn answer_picker(vcx: &mut VisualTestContext, prompt: &str, answer: Option<std::path::PathBuf>) {
+    assert!(vcx.did_prompt_for_paths(), "the folder picker opened");
+    let prompt = prompt.to_string();
+    vcx.simulate_path_prompt_response(move |options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        assert_eq!(options.prompt.as_deref(), Some(prompt.as_str()));
+        answer.map(|p| vec![p])
+    });
+    settle(vcx);
+}
+
+#[gpui::test]
+async fn add_and_change_use_the_folder_picker(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_workspaces(&mut vcx, a);
+    assert_eq!(scan_dirs(&mut vcx), ["~/Projects"], "the default");
+    let new = home.join("new");
+    let other = home.join("other");
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let new_s = new.display().to_string();
+    let other_s = other.display().to_string();
+
+    click_on(&mut vcx, "scan-dir-add");
+    answer_picker(&mut vcx, "Add", Some(new.clone()));
+    assert_eq!(scan_dirs(&mut vcx), ["~/Projects", new_s.as_str()]);
+    assert_eq!(
+        scan_rows(&mut vcx, &view)[1],
+        row3("P", "new", &new_s),
+        "the tile shows the first folder of the path"
+    );
+    wait_saved(&mut vcx);
+    assert_eq!(
+        own_config(&home).workspace.scan_dirs,
+        ["~/Projects", new_s.as_str()]
+    );
+
+    click_on(&mut vcx, "scan-dir-add");
+    answer_picker(&mut vcx, "Add", Some(new.clone()));
+    assert_eq!(
+        scan_dirs(&mut vcx),
+        ["~/Projects", new_s.as_str()],
+        "not added twice"
+    );
+
+    click_on(&mut vcx, "scan-dir-0-change");
+    answer_picker(&mut vcx, "Choose", Some(other.clone()));
+    assert_eq!(scan_dirs(&mut vcx), [other_s.as_str(), new_s.as_str()]);
+    assert_eq!(scan_rows(&mut vcx, &view)[0].1, "other");
+    wait_saved(&mut vcx);
+    assert_eq!(
+        own_config(&home).workspace.scan_dirs,
+        [other_s.as_str(), new_s.as_str()]
+    );
+
+    let runs = saves_run(&mut vcx);
+    click_on(&mut vcx, "scan-dir-1-change");
+    answer_picker(&mut vcx, "Choose", None);
+    click_on(&mut vcx, "scan-dir-add");
+    answer_picker(&mut vcx, "Add", None);
+    assert_eq!(
+        scan_dirs(&mut vcx),
+        [other_s.as_str(), new_s.as_str()],
+        "a cancelled picker changes nothing"
+    );
+    wait_saved(&mut vcx);
+    assert_eq!(saves_run(&mut vcx), runs, "nothing was saved");
+    assert!(!vcx.did_prompt_for_paths(), "no picker left open");
+}
+
+#[gpui::test]
+async fn palette_scans_the_new_list_at_once(cx: &mut TestAppContext) {
+    let home = install(cx);
+    std::fs::create_dir_all(home.join("code-b/gamma/.git")).unwrap();
+    // The source's data folders are an empty decoy: had the palette read
+    // the config from disk, it would scan the default ~/Projects only.
+    let decoy = home.join("decoy");
+    std::fs::create_dir_all(&decoy).unwrap();
+    cx.update(|cx| {
+        cx.set_global(kimbo_next::palette::projects::ProjectSource {
+            home: home.clone(),
+            paths: DataPaths::from_home(&decoy),
+        })
+    });
+    let (a, mut vcx) = open(cx).await;
+    set_scan_dirs(&mut vcx, &[]);
+    open_workspaces(&mut vcx, a);
+    click_on(&mut vcx, "scan-dir-add");
+    answer_picker(&mut vcx, "Add", Some(home.join("code-b")));
+
+    vcx.simulate_keystrokes("cmd-o");
+    settle(&mut vcx);
+    let palette = a
+        .update(&mut vcx, |root, _, _| root.palette().cloned())
+        .unwrap()
+        .expect("⌘O opened the palette");
+    let labels: Vec<String> = palette.read_with(&vcx, |p, _| {
+        p.labels().iter().map(|l| l.to_string()).collect()
+    });
+    assert_eq!(labels, ["gamma"]);
+}
+
+#[gpui::test]
+async fn auto_detect_toggle_saves(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    open_workspaces(&mut vcx, a);
+    open_workspaces(&mut vcx_b, b);
+    assert!(current_settings(&mut vcx).config.workspace.auto_detect);
+    assert!(!switch_off(&mut vcx, "Auto-detect projects"));
+
+    click_on(&mut vcx, "switch:Auto-detect projects");
+    assert!(!current_settings(&mut vcx).config.workspace.auto_detect);
+    assert!(switch_off(&mut vcx, "Auto-detect projects"));
+    draw(&mut vcx_b);
+    assert!(
+        switch_off(&mut vcx_b, "Auto-detect projects"),
+        "window B's page follows"
+    );
+    wait_saved(&mut vcx);
+    let text =
+        std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/config.toml"))
+            .unwrap();
+    let table: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(
+        table["workspace"]["auto_detect"].as_bool(),
+        Some(false),
+        "{text}"
+    );
+}
