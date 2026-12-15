@@ -1,14 +1,17 @@
 //! The main window: options, the `KimboWindow` root view, its tabs and its
 //! handlers for the window-control and tab actions.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, DisplayId, Entity, FocusHandle, Focusable, Pixels, Point,
-    Result, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
+    Focusable, MouseUpEvent, Pixels, Point, Result, SharedString, Subscription, Task,
+    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 use kimbo_config::look::TerminalFont;
 
@@ -16,10 +19,12 @@ use crate::chrome::mascot::badge;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
+use crate::file_drop::drop_hint;
+use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
 use crate::look::{self, Base, Look, TokenKey};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
-use crate::panes::render::{pane_area, DraggedDivider};
+use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
@@ -29,7 +34,7 @@ use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
-    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
+    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, Find, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
     OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
@@ -61,6 +66,16 @@ pub struct KimboWindow {
     divider_press: Option<DraggedDivider>,
     /// The divider being dragged (only while gpui has a drag active).
     divider_drag: Option<DraggedDivider>,
+    /// The pane of the tab in front under a file drag from the Finder, and
+    /// how many paths it carries.
+    drop_target: Option<(PaneId, usize)>,
+    /// The paths of the file drag in progress over this window, once a
+    /// leaf saw it move (gpui keeps the drag's value to itself).
+    drop_paths: Option<Vec<PathBuf>>,
+    /// The drop hint as last drawn, and where its pill was laid out (test
+    /// seams: the headless renderer has no text or debug bounds).
+    drop_hint_shown: Option<String>,
+    drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
@@ -87,6 +102,16 @@ pub struct KimboWindow {
     /// The look's font last pushed to the panes: a look change that keeps
     /// it (theme, opacity) leaves the panes' fonts alone.
     look_font: TerminalFont,
+    /// The find bar, made at the first ⌘F and kept while closed, so its
+    /// query and toggles survive.
+    find_bar: Option<Entity<FindBar>>,
+    find_open: bool,
+    _find_events: Option<Subscription>,
+    /// Test seam: where the leaf holding the find bar was laid out.
+    find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How many times [`Self::prompt_hint`] ran (test seam until the toast
+    /// lands with plan 3).
+    prompt_hints: usize,
     _activation: Subscription,
     _look: Subscription,
     /// Redraws on a settings change (density, toast position, Settings).
@@ -97,6 +122,11 @@ pub struct KimboWindow {
     _released: Subscription,
     _cwd_poll: Task<()>,
 }
+
+/// Set once the prompt-jump hint was shown in this app run.
+struct PromptHintShown;
+
+impl gpui::Global for PromptHintShown {}
 
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
 /// opens, closes, switches and pane closes also save at once.
@@ -306,6 +336,10 @@ impl KimboWindow {
             pane_info_override: None,
             divider_press: None,
             divider_drag: None,
+            drop_target: None,
+            drop_paths: None,
+            drop_hint_shown: None,
+            drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
             palette: None,
@@ -322,6 +356,11 @@ impl KimboWindow {
                 toasts
             },
             look_font: look.font.clone(),
+            find_bar: None,
+            find_open: false,
+            _find_events: None,
+            find_leaf_box: Rc::default(),
+            prompt_hints: 0,
             _activation: activation,
             _look: look_changed,
             _settings: settings_changed,
@@ -431,6 +470,7 @@ impl KimboWindow {
             window.play_system_bell();
             return;
         }
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
@@ -446,6 +486,7 @@ impl KimboWindow {
         }
         self.tabs.close_tab(ix, window, cx);
         if !closes_window {
+            self.after_focus_change(window, cx);
             self.autosave_now(cx);
         }
     }
@@ -464,6 +505,7 @@ impl KimboWindow {
             self.close_tab(tab, window, cx);
             return;
         }
+        self.after_focus_change(window, cx);
         // The tab's saved folder follows its focused pane, which may have
         // changed.
         self.autosave_now(cx);
@@ -487,6 +529,7 @@ impl KimboWindow {
             }
         }
         self.tabs.focus_pane(pane, window, cx);
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
@@ -529,10 +572,81 @@ impl KimboWindow {
         self.tabs.set_split_ratio(split, ratio, cx);
     }
 
+    /// The pane under a file drag and the drag's path count, if any.
+    pub fn drop_target(&self) -> Option<(PaneId, usize)> {
+        self.drop_target
+    }
+
+    /// The drop hint's text as last drawn, if shown.
+    pub fn drop_hint_shown(&self) -> Option<&str> {
+        self.drop_hint_shown.as_deref()
+    }
+
+    /// Where the drop hint's pill was laid out in the last frame, if shown.
+    pub fn drop_hint_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.drop_hint_shown.as_ref()?;
+        self.drop_hint_box.get()
+    }
+
+    /// A file drag of `paths` moved: the pointer is (`inside`) or is not
+    /// over pane `pane`. Re-renders only when the target changes.
+    pub(crate) fn drag_files_over(
+        &mut self,
+        pane: PaneId,
+        inside: bool,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        if self.drop_paths.is_none() {
+            self.drop_paths = Some(paths.to_vec());
+        }
+        let next = if inside {
+            Some((pane, paths.len()))
+        } else if self.drop_target.is_some_and(|(p, _)| p == pane) {
+            None
+        } else {
+            return;
+        };
+        if next != self.drop_target {
+            self.drop_target = next;
+            cx.notify();
+        }
+    }
+
+    /// The button went up during a file drag: the files are dropped on the
+    /// pane under the pointer, or the focused pane when the pointer is
+    /// under none (tab row, status bar). Returns whether a file drag ended
+    /// here.
+    ///
+    /// Not through gpui's `on_drop`: it hit-tests with hover, and gpui
+    /// keeps a window in keyboard mode, where nothing is hovered, until a
+    /// real mouse move; a file drag sends none, so after any key press the
+    /// drop would be lost.
+    pub(crate) fn finish_file_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(paths) = self.drop_paths.take() else {
+            return false;
+        };
+        let pane = self.drop_target.take().map(|(pane, _)| pane);
+        cx.notify();
+        if self.tabs.is_empty() || paths.is_empty() {
+            return true;
+        }
+        // A tab switched mid-drag: the target is no longer in front, so
+        // the drop goes to the focused pane, as render shows it.
+        let front = self.tabs.panes(self.tabs.active());
+        let pane = pane.filter(|pane| front.view(*pane).is_some());
+        let pane = pane.unwrap_or_else(|| self.tabs.panes(self.tabs.active()).active());
+        self.tabs.drop_paths(pane, &paths, window, cx);
+        self.after_focus_change(window, cx);
+        self.autosave_now(cx);
+        true
+    }
+
     /// The next (`forward`) or previous pane of the tab in front
     /// ([`Tabs::focus_cycle`]): ⌘↓ and ⌘→, ⌘↑ and ⌘←.
     fn focus_cycle(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.focus_cycle(forward, window, cx);
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
@@ -690,18 +804,21 @@ impl KimboWindow {
     /// Brings tab `ix` to the front.
     pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate(ix, window, cx);
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
     /// The next tab, wrapping (⌘]).
     fn activate_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_next(window, cx);
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
     /// The previous tab, wrapping (⌘[).
     fn activate_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_prev(window, cx);
+        self.after_focus_change(window, cx);
         self.autosave_now(cx);
     }
 
@@ -728,7 +845,9 @@ impl KimboWindow {
         if let Err(error) = self.tabs.split_active(direction, window, cx) {
             log::error!("could not split the pane: {error:#}");
             window.play_system_bell();
+            return;
         }
+        self.after_focus_change(window, cx);
     }
 
     pub fn is_focused(&self) -> bool {
@@ -969,6 +1088,123 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The find bar, if it was ever opened (it is kept while closed).
+    pub fn find_bar(&self) -> Option<&Entity<FindBar>> {
+        self.find_bar.as_ref()
+    }
+
+    /// A pane could not jump to a prompt: the first time in the app run
+    /// shows the hint, later ones do nothing.
+    pub(crate) fn on_prompt_jump_unavailable(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.has_global::<PromptHintShown>() {
+            return;
+        }
+        cx.set_global(PromptHintShown);
+        self.prompt_hint(window, cx);
+    }
+
+    /// The hint for a prompt jump without shell integration.
+    // MERGE(plan 3): replace the body with `Toast::info("Jump-to-prompt
+    // needs shell integration").detail("Enable Kimbo shell integration in
+    // Settings to use prompt jumps.")`, 4 s, `on_click` calling
+    // `open_settings(Some(SettingsPage::Kimbo))`, shown with `show_toast`.
+    fn prompt_hint(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.prompt_hints += 1;
+    }
+
+    /// How many times the prompt hint was raised (test seam).
+    pub fn prompt_hint_count(&self) -> usize {
+        self.prompt_hints
+    }
+
+    /// The find bar is open.
+    pub fn find_open(&self) -> bool {
+        self.find_open
+    }
+
+    /// Where the find bar's leaf was laid out in the last frame, while the
+    /// bar is open (test seam: the headless renderer has no debug bounds).
+    pub fn find_leaf_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.find_open.then(|| self.find_leaf_box.get()).flatten()
+    }
+
+    /// ⌘F: opens the find bar on the focused pane of the tab in front,
+    /// with the keys in its field and its text selected (a kept query
+    /// searches again at once), or closes it. From an open Settings it
+    /// closes Settings and puts the keys in the field (one overlay holds
+    /// the keys at a time, as the palette does with ruling S8-2).
+    pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.close_settings(window, cx);
+            if self.find_open {
+                if let Some(bar) = self.find_bar.clone() {
+                    bar.update(cx, |bar, cx| {
+                        bar.field()
+                            .update(cx, |field, cx| field.select_all_text(cx));
+                    });
+                    let focus = gpui::Focusable::focus_handle(bar.read(cx), cx);
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }
+                return;
+            }
+        }
+        if self.find_open {
+            self.close_find(window, cx);
+            return;
+        }
+        let Some(view) = self.tabs.active_view().cloned() else {
+            return;
+        };
+        let bar = match &self.find_bar {
+            Some(bar) => bar.clone(),
+            None => {
+                let bar = cx.new(|cx| FindBar::new(window, cx));
+                self._find_events =
+                    Some(
+                        cx.subscribe_in(&bar, window, |this, _, event, window, cx| match event {
+                            FindBarEvent::Close => this.close_find(window, cx),
+                        }),
+                    );
+                self.find_bar = Some(bar.clone());
+                bar
+            }
+        };
+        self.find_open = true;
+        bar.update(cx, |bar, cx| {
+            bar.set_target(Some(view.downgrade()), window, cx);
+            bar.field()
+                .update(cx, |field, cx| field.select_all_text(cx));
+        });
+        let focus = gpui::Focusable::focus_handle(bar.read(cx), cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Closes the find bar: its target's highlights go, and the focused
+    /// pane of the tab in front gets the keys.
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
+        self.find_open = false;
+        if let Some(bar) = &self.find_bar {
+            bar.update(cx, |bar, cx| bar.set_target(None, window, cx));
+        }
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
     /// The welcome popup, while it is up.
     pub fn welcome(&self) -> Option<&Entity<WelcomeView>> {
         self.welcome.as_ref()
@@ -1039,6 +1275,33 @@ impl KimboWindow {
         }
     }
 
+    /// The focused pane or the tab in front may have changed: an open find
+    /// bar moves to the focused pane (ruling A3), clearing the old one's
+    /// highlights. A window whose last terminal went closes the bar.
+    pub fn after_focus_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
+        let Some(bar) = self.find_bar.clone() else {
+            return;
+        };
+        let Some(view) = self.tabs.active_view().cloned() else {
+            self.close_find(window, cx);
+            return;
+        };
+        let same = bar
+            .read(cx)
+            .target()
+            .and_then(|t| t.upgrade())
+            .is_some_and(|t| t == view);
+        if !same {
+            bar.update(cx, |bar, cx| {
+                bar.set_target(Some(view.downgrade()), window, cx)
+            });
+            cx.notify();
+        }
+    }
+
     /// Sets the window opacity of every window (the look is shared):
     /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
@@ -1052,7 +1315,26 @@ impl Render for KimboWindow {
         // divider's live state.
         if !cx.has_active_drag() {
             self.divider_drag = None;
+            self.drop_target = None;
+            self.drop_paths = None;
         }
+        // Only a pane of the tab in front shows the drop target.
+        let drop = self.drop_target.filter(|(pane, _)| {
+            !self.tabs.is_empty() && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
+        });
+        self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
+        self.drop_hint_box.set(None);
+        self.find_leaf_box.set(None);
+        let overlays = PaneOverlays {
+            drop,
+            drop_hint_box: self.drop_hint_box.clone(),
+            find_bar: self
+                .find_bar
+                .clone()
+                .filter(|_| self.find_open)
+                .map(|bar| bar.into_any_element()),
+            find_leaf_box: self.find_leaf_box.clone(),
+        };
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
         let name: SharedString = if self.tabs.is_empty() {
@@ -1075,16 +1357,27 @@ impl Render for KimboWindow {
             self.focused,
             self.pane_info_override.as_ref(),
             self.divider_drag(cx).map(|d| d.split),
+            overlays,
             &root,
             cx,
         );
         let status = status_bar_with(self.status_shown.as_ref(), look);
-        // The badge hides while Settings is open (Part 1 section 18).
-        let mascot = badge(&look.mascot, look).filter(|_| self.settings.is_none());
+        // The badge hides while Settings is open (Part 1 section 18). It
+        // also sits over the find bar's next and close buttons, so it steps
+        // aside while the bar is open in this window.
+        let mascot = (!self.find_open && self.settings.is_none())
+            .then(|| badge(&look.mascot, look))
+            .flatten();
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
             .track_focus(&self.focus_handle)
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                this.drop_paths = None;
+                if this.drop_target.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
             )
@@ -1120,6 +1413,14 @@ impl Render for KimboWindow {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)))
+            // Only while the bar is open: otherwise Escape in the terminal
+            // finds no handler and reaches the program.
+            .when(self.find_open, |root| {
+                root.on_action(
+                    cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)),
+                )
+            })
             // ⌘K: closed, open on Commands; open in any mode, close.
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
                 if this.palette.is_some() {
@@ -1152,12 +1453,18 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|this, _: &OpenSettingsKeybinds, window, cx| {
                 this.open_settings(Some(SettingsPage::Keybinds), window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
-            )
+            // A held ⌘W or ⌘⇧W closes once: each repeat of the key would
+            // close the next pane or tab, then the window.
+            .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
+                if !crate::platform::key_is_held() {
+                    this.request_close_pane(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if !crate::platform::key_is_held() {
+                    this.close_active_tab(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split(SplitDirection::Right, window, cx)
             }))
@@ -1186,6 +1493,7 @@ impl Render for KimboWindow {
             // Title bar, tab row, the panes of the tab in front (each its
             // head over its terminal), the status bar; the badge floats
             // over them.
+            .child(file_drop_catcher(root.clone()))
             .child(self.title_bar.clone())
             .child(row)
             .child(panes)
@@ -1208,6 +1516,28 @@ impl Render for KimboWindow {
             // Last of all: above the palette, Settings and the welcome.
             .children(toast_layer(&self.toasts, cx))
     }
+}
+
+/// Ends a file drag on the button's release, wherever it is, before any
+/// other handler sees it ([`KimboWindow::finish_file_drop`]): an empty
+/// element whose paint registers a capture-phase mouse-up listener.
+fn file_drop_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !cx.has_active_drag() {
+                    return;
+                }
+                if root.update(cx, |root, cx| root.finish_file_drop(window, cx)) {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Options for the main window: titled, with a transparent title bar so the

@@ -45,12 +45,30 @@
 //! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
 //! keeps no shaped rows and no copy of the grid, and draws from scratch
 //! when it is shown again.
+//!
+//! The mouse selects text (see `selecting`). The selection is held on row
+//! ids, so it stays on its text as output scrolls it, and is drawn as an
+//! overlay over the shaped rows (see `overlay`): the row cache never
+//! changes for it, and a view with no selection does no work for it.
+//!
+//! A link under the pointer (see `link_hover`) is underlined in the same
+//! overlay and opens on ⌘-click; it is looked up only when the pointer
+//! moves into another cell.
+//!
+//! Find (see `finding`) keeps a query, its matches on row ids and the
+//! current match; they are drawn in the same overlay, and new output
+//! re-runs the search after `FIND_REFRESH`.
 
 pub mod element;
+mod finding;
 pub mod font;
 pub mod ime;
 pub mod input;
+pub mod link_hover;
+pub mod overlay;
+mod preview;
 pub mod row_cache;
+pub mod selecting;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -72,9 +90,13 @@ use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
+use crate::text::prompts::pick_prompt;
 
 pub use element::TerminalElement;
+pub use finding::{FindStatus, FindStep, FIND_REFRESH};
 pub use font::{CellMetrics, FALLBACK_FAMILY};
+pub use link_hover::HoveredLink;
+pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
 
 use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha, RowLook};
@@ -214,6 +236,15 @@ pub struct Frame {
     pub(crate) cursor: Option<CursorPaint>,
     /// Text an input method is composing, drawn over the cursor.
     pub(crate) marked: Option<ime::MarkedPaint>,
+    /// The selection, painted over the text and under the cursor.
+    pub(crate) overlay: OverlayPaint,
+    /// The program tracks the mouse: the pointer is an arrow over the grid
+    /// unless Shift is held.
+    pub(crate) program_mouse: bool,
+    /// A link is hovered: the pointer is a pointing hand over the grid.
+    pub(crate) pointing: bool,
+    /// The grid's hitbox, for the pointer style (set by the element).
+    pub(crate) hitbox: Option<gpui::Hitbox>,
 }
 
 /// What a view writes into its engine once its shell has exited (today's
@@ -231,6 +262,12 @@ pub enum TerminalEvent {
     Engine(EngineEvent),
     /// The shell exited and all its output was fed (raised once).
     Exited(Option<i32>),
+    /// The find results changed without a `find` call: the search ran
+    /// again after output, or after the buffer was cleared.
+    FindUpdated,
+    /// A prompt jump (⌘⇧↑ or ⌘⇧↓) was asked while shell integration is
+    /// off, so there are no prompt marks to jump to.
+    PromptJumpUnavailable,
 }
 
 /// A pane's grid as a gpui view.
@@ -264,6 +301,8 @@ pub struct TerminalView {
     grid: (u16, u16),
     /// Rows the viewport is scrolled back into history (0: at the bottom).
     offset: usize,
+    /// Kimbo's shell integration is on, so prompt jumps have marks.
+    shell_integration: bool,
     /// The offset of the rows in `rows` (kept while hidden: the offset
     /// `hidden_anchor` was drawn at).
     drawn_offset: usize,
@@ -301,6 +340,26 @@ pub struct TerminalView {
     /// Option as Meta for this pane's keys.
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
+    /// The selection (see `selecting`), held on row ids.
+    selection: Option<crate::text::select::Selection>,
+    select_state: selecting::SelectState,
+    /// The screen rows the selection was drawn on in the last frame.
+    overlay_rows: Vec<u16>,
+    /// The `selection` token.
+    selection_color: Hsla,
+    /// The find (see `finding`): `None` without a query.
+    find: Option<finding::FindState>,
+    /// The screen rows a find match was drawn on in the last frame.
+    overlay_match_rows: Vec<u16>,
+    /// The `match`, `match-current` and `on-match-current` tokens.
+    match_color: Hsla,
+    match_current_color: Hsla,
+    on_match_current: crate::engine::Rgb,
+    /// The hovered link, its lookups and a ⌘ press on it (see
+    /// `link_hover`).
+    links: link_hover::LinkState,
+    /// The image hover preview (see `preview`).
+    preview: preview::PreviewState,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -325,6 +384,10 @@ pub struct TerminalView {
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
+    /// Dismisses the image preview when the window goes inactive.
+    _activation: Subscription,
+    /// Drops a thumbnail still shown from the atlas when the view goes.
+    _release: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -387,6 +450,12 @@ impl TerminalView {
         let focus_out = cx.on_focus_out(&focus_handle, window, |view, _, _, cx| {
             view.discard_marked_text(cx)
         });
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.preview_dismiss(cx);
+            }
+        });
+        let release = cx.on_release(|view, cx| view.preview_take_down(cx));
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -404,6 +473,12 @@ impl TerminalView {
             colors_dirty: false,
             opacity: look.opacity.clamp(0.0, 1.0),
             outline: look.color(TokenKey::Fg3),
+            selection_color: look.color(TokenKey::Selection),
+            find: None,
+            overlay_match_rows: Vec::new(),
+            match_color: look.color(TokenKey::Match),
+            match_current_color: look.color(TokenKey::MatchCurrent),
+            on_match_current: on_match_current(look),
             dimmed: false,
             rows: Vec::new(),
             cursor: EngineCursor::default(),
@@ -414,6 +489,9 @@ impl TerminalView {
             frames: 0,
             grid,
             offset: 0,
+            // MERGE(plan 3): read `settings::current(cx).config.kimbo.shell_integration`
+            // here and on every settings change; until then it is off.
+            shell_integration: false,
             drawn_offset: 0,
             hidden_anchor: None,
             last_history: history,
@@ -430,6 +508,11 @@ impl TerminalView {
             focus_handle,
             option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
+            selection: None,
+            select_state: selecting::SelectState::default(),
+            overlay_rows: Vec::new(),
+            links: link_hover::LinkState::default(),
+            preview: preview::PreviewState::default(),
             marked: None,
             visible: true,
             exit_reported: false,
@@ -440,6 +523,8 @@ impl TerminalView {
             blink_timer: None,
             _redraw: redraw,
             _focus_out: focus_out,
+            _activation: activation,
+            _release: release,
         }
     }
 
@@ -478,7 +563,12 @@ impl TerminalView {
         let target = offset
             .saturating_add(delta)
             .clamp(0, isize::try_from(history).unwrap_or(isize::MAX));
+        let before = self.offset;
         self.offset = usize::try_from(target).unwrap_or(0);
+        if self.offset != before {
+            // The rows move under the pointer: no link until it moves.
+            self.clear_link_hover();
+        }
         if self.offset == 0 || self.offset == history {
             // At an end, leftover wheel movement must not carry over.
             self.scroll_accum = 0.0;
@@ -490,8 +580,33 @@ impl TerminalView {
         self.offset
     }
 
+    /// Turns the prompt jumps on or off (shell integration).
+    pub fn set_shell_integration(&mut self, on: bool) {
+        self.shell_integration = on;
+    }
+
+    /// ⌘⇧↑ and ⌘⇧↓: scrolls so the prompt [`pick_prompt`] names is the top
+    /// row, clamped to the history. Without shell integration it only
+    /// raises [`TerminalEvent::PromptJumpUnavailable`].
+    pub fn jump_prompt(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if !self.shell_integration {
+            cx.emit(TerminalEvent::PromptJumpUnavailable);
+            return;
+        }
+        let rows = self.pane.engine().prompt_starts();
+        let top = -isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let Some(target) = pick_prompt(&rows, top, forward) else {
+            return;
+        };
+        self.scroll_lines(top.saturating_sub(target));
+        cx.notify();
+    }
+
     /// Back to the bottom, following new output again. The caller redraws.
     pub fn scroll_to_bottom(&mut self) {
+        if self.offset != 0 {
+            self.clear_link_hover();
+        }
         self.offset = 0;
         self.scroll_accum = 0.0;
     }
@@ -499,17 +614,20 @@ impl TerminalView {
     /// Clear buffer (⌘L), as today's `term.clear()`: the engine keeps the
     /// cursor's row on top and drops the rest of the screen and the
     /// history (see `TerminalEngine::clear_buffer`); the view follows
-    /// the bottom again and shapes every row anew. The program is told
+    /// the bottom again and shapes every row anew. The selection ends
+    /// and an open find runs again over what is left. The program is told
     /// nothing.
     pub fn clear_buffer(&mut self, cx: &mut Context<Self>) {
         self.pane.engine().clear_buffer();
+        self.clear_selection(cx);
         self.scroll_to_bottom();
         self.clear_row_cache();
+        self.find_after_clear(cx);
         cx.notify();
     }
 
     /// Sends the user's input (keys, pastes) to the program. Typing
-    /// scrolls to the bottom. Returns `false` when the pane refused it
+    /// scrolls to the bottom and clears the selection. Returns `false` when the pane refused it
     /// (its pending input is full; the pane logs that).
     pub fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
         if bytes.is_empty() {
@@ -524,6 +642,8 @@ impl TerminalView {
         if self.cursor.blinking {
             cx.notify();
         }
+        // Typing or pasting ends the selection (xterm, today's app).
+        self.clear_selection(cx);
         self.pane.write(bytes)
     }
 
@@ -675,6 +795,10 @@ impl TerminalView {
         }
         self.opacity = look.opacity.clamp(0.0, 1.0);
         self.outline = look.color(TokenKey::Fg3);
+        self.selection_color = look.color(TokenKey::Selection);
+        self.match_color = look.color(TokenKey::Match);
+        self.match_current_color = look.color(TokenKey::MatchCurrent);
+        self.on_match_current = on_match_current(look);
         cx.notify();
     }
 
@@ -781,6 +905,8 @@ impl TerminalView {
             self.resize_pending = false;
             self.hold_timer = None;
             self.blink_timer = None;
+            self.clear_link_hover();
+            self.preview_reset(cx);
             self.discard_marked_text(cx);
         }
     }
@@ -791,6 +917,7 @@ impl TerminalView {
         self.blink_epoch = cx.background_executor().now();
         self.drain_events(cx);
         cx.emit(TerminalEvent::Output);
+        self.schedule_find_refresh(cx);
         if !self.exit_reported {
             if let PaneState::Exited(code) = self.pane.state() {
                 self.exit_reported = true;
@@ -880,6 +1007,7 @@ impl TerminalView {
         let (cols, rows) = engine.size();
         self.grid = (cols, rows);
         let cursor = engine.cursor();
+        let mouse_mode = engine.mouse_mode().0;
         // Damage names screen rows. A scrolled viewport shows other rows,
         // so it reads every visible row; unchanged ones keep their shaped
         // copy (see below).
@@ -902,6 +1030,7 @@ impl TerminalView {
         }
         drop(engine);
         self.drawn_offset = offset;
+        self.follow_tracking(mouse_mode);
 
         if let Some(colors) = colors {
             self.colors_dirty = false;
@@ -960,6 +1089,7 @@ impl TerminalView {
         // Sized first, so a new window's first frame reads the fitted grid.
         self.track_size(bounds.size, cx);
         self.sync(cx);
+        self.check_link_rows();
 
         let text_system = window.text_system().clone();
         let alpha = self.paint_alpha();
@@ -989,12 +1119,76 @@ impl TerminalView {
             cursor.is_some(),
             matches!(cursor, Some(CursorPaint::Hollow { .. })),
         );
+        let mut overlay = self.overlay_paint(bounds.origin);
+        self.find_overlay(bounds.origin, &mut overlay, window);
+        overlay.link_underlines = self.link_underlines(bounds.origin);
         Frame {
             rows,
             cell: self.cell_size(),
             background: background.into(),
             cursor,
             marked: self.marked_paint(bounds.origin, window),
+            overlay,
+            program_mouse: self.program_tracks_mouse(),
+            pointing: self.hovered_link().is_some(),
+            hitbox: None,
+        }
+    }
+
+    /// The selection's rectangles for this frame, from its span computed
+    /// once (engine row `y` is drawn at screen row `y + drawn_offset`).
+    /// Nothing is done without a selection. A selection whose span is gone
+    /// is dropped: its rows left the buffer (evicted, or the other screen
+    /// is shown), or a finished one covers nothing; during a drag an empty
+    /// one stays while its rows are there.
+    fn overlay_paint(&mut self, origin: Point<Pixels>) -> OverlayPaint {
+        let Some(selection) = self.selection.as_ref() else {
+            self.overlay_rows.clear();
+            return OverlayPaint::default();
+        };
+        let engine = self.pane.engine();
+        let span = selection.span(&**engine);
+        let rows_gone = span.is_none()
+            && (crate::text::locate(&**engine, selection.anchor.at).is_none()
+                || crate::text::locate(&**engine, selection.head.at).is_none());
+        drop(engine);
+        let Some(span) = span else {
+            if rows_gone || !self.is_selecting() {
+                self.drop_selection();
+            }
+            self.overlay_rows.clear();
+            return OverlayPaint::default();
+        };
+        if self
+            .find
+            .as_ref()
+            .and_then(|f| f.current_match())
+            .is_some_and(|m| self.selection_is_match(m))
+        {
+            // Ruling P4-9 selects the current match; it shows in
+            // `match-current`, not under the selection colour.
+            self.overlay_rows.clear();
+            return OverlayPaint {
+                selection_color: self.selection_color,
+                ..OverlayPaint::default()
+            };
+        }
+        let (cols, rows) = self.grid;
+        let (rects, screen_rows) = overlay::selection_rects(
+            &span,
+            cols,
+            rows,
+            self.drawn_offset,
+            origin,
+            self.cell_size(),
+        );
+        let mut color = self.selection_color;
+        color.a *= self.paint_alpha();
+        self.overlay_rows = screen_rows;
+        OverlayPaint {
+            selection: rects,
+            selection_color: color,
+            ..OverlayPaint::default()
         }
     }
 
@@ -1115,6 +1309,11 @@ impl TerminalView {
         };
         if self.grid == (cols, rows) && self.pane.engine().size() == (cols, rows) {
             return;
+        }
+        if rows != self.grid.1 {
+            // A change of the row count ends the selection (today's app);
+            // a width change keeps it.
+            self.drop_selection();
         }
         self.pane.resize(cols, rows, self.metrics.cell_px());
         // The next read finds the viewport's rows again (a reflow changes
@@ -1264,9 +1463,13 @@ impl TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The focusable node that takes keys and the paste action; the
-        // element inside draws and handles the mouse.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = self.preview_overlay(window, cx);
+        // Copy is handled only while something is selected, so gpui's
+        // `is_action_available` (menu item, shortcut) follows the selection.
+        let copyable = self.has_selection();
+        // The focusable node that takes keys and the paste, copy and select
+        // all actions; the element inside draws and handles the mouse.
         div()
             .id("terminal")
             .role(gpui::Role::Terminal)
@@ -1279,11 +1482,29 @@ impl Render for TerminalView {
             .on_action(
                 cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
             )
+            .on_action(cx.listener(|view, _: &crate::SelectAll, _, cx| view.select_all(cx)))
+            .on_action(
+                cx.listener(|view, _: &crate::JumpToPrevPrompt, _, cx| view.jump_prompt(false, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &crate::JumpToNextPrompt, _, cx| view.jump_prompt(true, cx)),
+            )
+            .when(copyable, |node| {
+                node.on_action(cx.listener(|view, _: &crate::Copy, _, cx| view.copy_selection(cx)))
+            })
             .size_full()
             .flex()
             .flex_col()
             .child(TerminalElement::new(cx.entity()))
+            .children(preview)
     }
+}
+
+/// The `on-match-current` token as an engine colour (the current match's
+/// text is shaped through the row cache with it as the foreground).
+fn on_match_current(look: &Look) -> crate::engine::Rgb {
+    let c = look.tokens().on_find_match_current;
+    crate::engine::Rgb::new(c.r, c.g, c.b)
 }
 
 /// The grid `content` holds: whole cells, at least one of each.

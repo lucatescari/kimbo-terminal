@@ -287,6 +287,24 @@ pub trait TerminalEngine: Send {
     fn read_row(&self, y: isize, out: &mut RenderRow) -> bool;
     /// Rows of history above the screen.
     fn history_len(&self) -> usize;
+    /// A name for row `y` (numbered as in [`Self::read_row`]) that keeps
+    /// naming that row as output scrolls it into history, until it is
+    /// evicted. `None` for a row outside history and screen. How long an id
+    /// keeps resolving is engine specific: with [`EngineCaps::row_ids`] it
+    /// follows the row until the row is gone; without, it may stop at the
+    /// next change that can move rows (see the alacritty adapter).
+    fn row_id_at(&self, y: isize) -> Option<RowId>;
+    /// Where row `id` is now, numbered as in [`Self::read_row`]. `None`
+    /// once the row is gone, or for a row of the other screen.
+    fn row_y(&self, id: RowId) -> Option<isize>;
+    /// The URI of the OSC 8 link a [`RenderCell::hyperlink`] id names, or
+    /// `None` for an id this engine does not know (any more).
+    fn hyperlink_uri(&self, id: u32) -> Option<String>;
+    /// The rows prompts start on (OSC 133), oldest first, numbered as in
+    /// [`Self::read_row`]. Empty without [`EngineCaps::prompt_marks`].
+    fn prompt_starts(&self) -> Vec<isize>;
+    /// The alternate screen is shown.
+    fn alt_screen(&self) -> bool;
     fn cursor(&self) -> EngineCursor;
     /// Bytes to write back to the program (query replies).
     fn take_pty_output(&mut self) -> Vec<u8>;

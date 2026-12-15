@@ -22,3 +22,14 @@ pub fn show_about_panel() {
     #[cfg(target_os = "macos")]
     macos::show_about_panel();
 }
+
+/// Whether the key being handled is a repeat of a key held down. A close
+/// action ignores repeats, so holding ⌘W a moment closes one pane, not
+/// one per repeat and then the tab. False off the main thread (gpui's
+/// test platform) and on other platforms.
+pub fn key_is_held() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::key_is_held();
+    #[cfg(not(target_os = "macos"))]
+    false
+}

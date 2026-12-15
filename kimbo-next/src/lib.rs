@@ -6,7 +6,10 @@ pub mod chrome;
 mod controls;
 pub mod data;
 pub mod engine;
+pub mod file_drop;
+pub mod find_bar;
 pub mod keys;
+pub mod links;
 pub mod look;
 mod menus;
 pub mod palette;
@@ -19,6 +22,7 @@ pub mod settings_ui;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod text;
 pub mod toast;
 pub mod version;
 pub mod welcome;
@@ -107,7 +111,7 @@ actions!(
         OpenSettingsFont,
         /// Open Settings on Keybinds, or switch to it (palette entry).
         OpenSettingsKeybinds,
-        /// Find in the terminal (⌘F). No handler yet: block 4.
+        /// Show or hide the find bar of the focused pane (⌘F).
         Find,
         /// Clear the terminal buffer (⌘L).
         ClearBuffer,
@@ -117,11 +121,9 @@ actions!(
         /// Scroll to the next shell prompt (⌘⇧↓). No handler yet: the shell
         /// integration block adds it.
         JumpToNextPrompt,
-        /// Copy the selection (Edit > Copy, ⌘C). No handler yet: the
-        /// selection block adds it.
+        /// Copy the focused terminal's selection (Edit > Copy, ⌘C).
         Copy,
-        /// Select all text (Edit > Select All, ⌘A). No handler yet: the
-        /// selection block adds it.
+        /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
         SelectAll,
         /// Show the About panel (Kimbo > About).
         About
@@ -224,6 +226,7 @@ pub fn run() {
     );
     application().run(|cx| {
         init(cx);
+        cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);

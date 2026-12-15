@@ -16,18 +16,33 @@
 //! each leaf, `pane-head-<id>` on each leaf's head, `pane-divider-<split
 //! id>` on each divider's line and `pane-divider-grab-<split id>` on its
 //! grab area. The unnumbered `pane-head*` keys are on the focused pane's
-//! head only.
+//! head only. `drop-hint` is on the file drop hint pill.
+//!
+//! Files dragged from the Finder (gpui's `ExternalPaths`): each leaf tells
+//! the window whether the pointer is over it
+//! ([`KimboWindow::drag_files_over`]); the pane under the drag is outlined,
+//! tinted and shows the hint ([`PaneOverlays::drop`]).
+//!
+//! The find bar ([`PaneOverlays::find_bar`]) sits over the focused leaf
+//! of the tab in front.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    deferred, div, px, relative, AnyElement, App, CursorStyle, Div, Entity, MouseButton, Pixels,
-    Point, Window,
+    canvas, deferred, div, px, relative, AnyElement, App, Bounds, CursorStyle, Div, Entity,
+    ExternalPaths, FontWeight, MouseButton, Pixels, Point, Window,
 };
 
 use super::{Node, Split, SplitDirection, SplitId};
 use crate::chrome::pane_head::pane_head;
-use crate::look::metrics::{MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT};
-use crate::look::{Look, TokenKey};
+use crate::file_drop::drop_hint;
+use crate::look::metrics::{
+    DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
+    FIND_BAR_RIGHT, FIND_BAR_WIDTH, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT, RADIUS_PILL,
+};
+use crate::look::{text, ui, Look, TokenKey};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::KimboWindow;
 
@@ -44,6 +59,22 @@ pub(crate) struct DraggedDivider {
     pub start: Point<Pixels>,
 }
 
+/// What the pane area draws over its panes.
+#[derive(Default)]
+pub(crate) struct PaneOverlays {
+    /// The pane under a file drag and how many paths it carries: outlined,
+    /// tinted, with the hint.
+    pub drop: Option<(super::PaneId, usize)>,
+    /// Test seam: where the drop hint pill was laid out in the last frame.
+    pub drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The find bar, drawn over the bottom right of the focused pane of
+    /// the tab in front.
+    pub find_bar: Option<AnyElement>,
+    /// Test seam: where the leaf holding the find bar was laid out in the
+    /// last frame.
+    pub find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
 /// The view gpui draws under the pointer during a divider drag: nothing.
 struct DividerDragView;
 
@@ -57,16 +88,22 @@ impl Render for DividerDragView {
 /// the focused pane's head shows its dot only while its window is key.
 /// `info_override` (a test seam, [`KimboWindow::override_pane_info`]) is
 /// shown by the focused pane's head instead of its live info.
-/// `dragging`: the split whose divider is being dragged.
+/// `dragging`: the split whose divider is being dragged. `overlays`: what
+/// is drawn over the panes.
+// The window's state, passed field by field so the borrow of `tabs` stays
+// apart from the rest.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pane_area(
     tabs: &Tabs,
     look: &Look,
     window_active: bool,
     info_override: Option<&PaneInfo>,
     dragging: Option<SplitId>,
+    mut overlays: PaneOverlays,
     root: &Entity<KimboWindow>,
     _cx: &App,
 ) -> AnyElement {
+    let find_bar = std::cell::RefCell::new(overlays.find_bar.take());
     let ix = tabs.active();
     if tabs.is_empty() {
         return div()
@@ -81,6 +118,8 @@ pub(crate) fn pane_area(
         window_active,
         info_override,
         dragging,
+        overlays: &overlays,
+        find_bar,
         root,
     };
     div()
@@ -101,6 +140,9 @@ struct Ctx<'a> {
     window_active: bool,
     info_override: Option<&'a PaneInfo>,
     dragging: Option<SplitId>,
+    overlays: &'a PaneOverlays,
+    /// Taken by the focused leaf.
+    find_bar: std::cell::RefCell<Option<AnyElement>>,
     root: &'a Entity<KimboWindow>,
 }
 
@@ -134,8 +176,32 @@ impl Ctx<'_> {
         });
         let name = format!("pane-{}", id.0);
         let root = self.root.clone();
+        let drag_root = self.root.clone();
+        let drop = self
+            .overlays
+            .drop
+            .filter(|(pane, _)| *pane == id)
+            .map(|(_, n)| self.drop_overlay(n));
+        let find_bar = if focused_pane {
+            self.find_bar.borrow_mut().take()
+        } else {
+            None
+        }
+        .map(|bar| self.find_overlay(bar));
         div()
             .debug_selector(move || name)
+            .relative()
+            // gpui sends every move of a drag to every listener, hovered
+            // or not: each leaf checks whether the pointer is inside it.
+            // The drop itself is the window's (`KimboWindow::finish_file_drop`).
+            .on_drag_move::<ExternalPaths>(move |event, _, cx| {
+                let Some(paths) = event.dragged_item().downcast_ref::<ExternalPaths>() else {
+                    return;
+                };
+                let paths = paths.paths();
+                let inside = event.bounds.contains(&event.event.position);
+                drag_root.update(cx, |root, cx| root.drag_files_over(id, inside, paths, cx));
+            })
             // A press anywhere in the pane focuses it first; the press then
             // reaches the terminal as before (selection, mouse reporting).
             .capture_any_mouse_down(move |_, window, cx| {
@@ -152,6 +218,101 @@ impl Ctx<'_> {
             // a program may change), at the window opacity, over its
             // padding (2 top, 14 left and right) too.
             .children(panes.view(id).cloned())
+            .children(drop)
+            .children(find_bar)
+            .into_any_element()
+    }
+
+    /// The find bar over the bottom right of its leaf: [`FIND_BAR_RIGHT`]
+    /// from the right, [`FIND_BAR_BOTTOM`] from the bottom,
+    /// [`FIND_BAR_WIDTH`] wide or the leaf's width less twice
+    /// [`FIND_BAR_RIGHT`] when that is narrower.
+    fn find_overlay(&self, bar: AnyElement) -> AnyElement {
+        let leaf_box = self.overlays.find_leaf_box.clone();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(move |b, _, _| leaf_box.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(FIND_BAR_RIGHT))
+                    .right(px(FIND_BAR_RIGHT))
+                    .bottom(px(FIND_BAR_BOTTOM))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(div().flex().min_w_0().w(px(FIND_BAR_WIDTH)).child(bar)),
+            )
+            .into_any_element()
+    }
+
+    /// The pane under a file drag of `n` paths: tinted `accent`, a dashed
+    /// `accent` outline inset by its width, and the hint pill centred.
+    /// Takes no mouse: the drop reaches the leaf under it.
+    fn drop_overlay(&self, n: usize) -> AnyElement {
+        let accent = self.look.color(TokenKey::Accent);
+        let mut tint = accent;
+        tint.a *= DROP_TINT_ALPHA;
+        let hint_box = self.overlays.drop_hint_box.clone();
+        let pill = ui::floating_layer(self.look, text::desc(div()))
+            .debug_selector(|| "drop-hint".into())
+            .relative()
+            .flex_none()
+            .px(px(DROP_HINT_PAD_X))
+            .py(px(DROP_HINT_PAD_Y))
+            .rounded(px(RADIUS_PILL))
+            .bg(accent)
+            .text_color(self.look.color(TokenKey::OnAccent))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .child(drop_hint(n))
+            .child(
+                canvas(
+                    move |bounds, _, _| hint_box.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(tint)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(DROP_OUTLINE))
+                    .left(px(DROP_OUTLINE))
+                    .right(px(DROP_OUTLINE))
+                    .bottom(px(DROP_OUTLINE))
+                    .border(px(DROP_OUTLINE))
+                    .border_dashed()
+                    .border_color(accent),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(pill),
+            )
             .into_any_element()
     }
 

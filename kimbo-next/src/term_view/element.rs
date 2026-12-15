@@ -4,18 +4,21 @@
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
-//! the element, and registers the view as the window's text input handler
+//! the element, with find matches under the text, the current match's
+//! text redrawn over it, the selection over the text and under the cursor,
+//! and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
 use gpui::{
-    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign, Window,
+    fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, CursorStyle,
+    DispatchPhase, Element, ElementId, Entity, GlobalElementId, HitboxBehavior, InspectorElementId,
+    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign,
+    Window,
 };
 
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
-use crate::look::metrics::{TERMINAL_PAD_TOP, TERMINAL_PAD_X};
+use crate::look::metrics::{MATCH_RADIUS, TERMINAL_PAD_TOP, TERMINAL_PAD_X};
 
 /// Where the grid goes in an element at `bounds`: inside the terminal
 /// padding (none at the bottom), never negative.
@@ -60,8 +63,8 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        // Fill whatever the parent gives (the content area under the title
-        // bar).
+        // Fill whatever the parent gives (the pane area between the tab row
+        // and the status bar).
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = relative(1.).into();
@@ -79,9 +82,12 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.view.update(cx, |view, cx| {
-            view.prepare_frame(grid_bounds(bounds), window, cx)
-        })
+        let grid = grid_bounds(bounds);
+        let mut frame = self
+            .view
+            .update(cx, |view, cx| view.prepare_frame(grid, window, cx));
+        frame.hitbox = Some(window.insert_hitbox(grid, HitboxBehavior::Normal));
+        frame
     }
 
     fn paint(
@@ -102,6 +108,23 @@ impl Element for TerminalElement {
         // The grid's own box: input outside it (the padding) is not the
         // program's.
         let bounds = grid_bounds(bounds);
+        // A pointing hand over a hovered link; else an I-beam over the
+        // grid; an arrow while the program tracks the
+        // mouse and Shift is up (a press is then the program's).
+        if let Some(hitbox) = &frame.hitbox {
+            let style = if frame.pointing {
+                CursorStyle::PointingHand
+            } else if frame.program_mouse && !window.modifiers().shift {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            };
+            window.set_cursor_style(style, hitbox);
+        }
+        if frame.program_mouse {
+            // Shift changes the pointer: draw again when it does.
+            window.on_modifiers_changed(|_, window, _| window.refresh());
+        }
         // IME and dead keys reach the view through this, while it has focus.
         let focus = self.view.read(cx).focus_handle().clone();
         window.handle_input(
@@ -125,7 +148,7 @@ impl Element for TerminalElement {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            if view.update(cx, |view, _| view.mouse_up(event)) {
+            if view.update(cx, |view, cx| view.mouse_up(event, cx)) {
                 cx.stop_propagation();
             }
         });
@@ -135,7 +158,7 @@ impl Element for TerminalElement {
                 return;
             }
             let inside = bounds.contains(&event.position);
-            view.update(cx, |view, _| view.mouse_move(event, inside));
+            view.update(cx, |view, cx| view.mouse_move(event, inside, cx));
         });
         let view = self.view.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, _window, cx| {
@@ -143,6 +166,8 @@ impl Element for TerminalElement {
                 return;
             }
             view.update(cx, |view, cx| {
+                // A scroll takes the image preview away.
+                view.preview_dismiss(cx);
                 if view.wheel(event) {
                     cx.notify();
                 }
@@ -172,6 +197,16 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         }
     }
 
+    // Find matches under the text (spike 1c: `match`, then the current
+    // match in `match-current`), radius `MATCH_RADIUS`.
+    let radius = px(MATCH_RADIUS);
+    for bounds in &frame.overlay.matches {
+        window.paint_quad(fill(*bounds, frame.overlay.match_color).corner_radii(radius));
+    }
+    for bounds in &frame.overlay.current {
+        window.paint_quad(fill(*bounds, frame.overlay.current_color).corner_radii(radius));
+    }
+
     for (y, row) in frame.rows.iter().enumerate() {
         for segment in &row.text {
             let at = cell_origin(segment.col, y);
@@ -189,6 +224,32 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
                     .paint(at, ch, TextAlign::Left, None, window, cx);
             }
         }
+    }
+
+    // The current match's text again, in `on-match-current`, inside its
+    // rectangles.
+    for (at, line) in &frame.overlay.current_glyphs {
+        let Some(clip) = frame
+            .overlay
+            .current
+            .iter()
+            .find(|b| b.origin.y <= at.y && at.y < b.origin.y + b.size.height)
+        else {
+            continue;
+        };
+        window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
+            let _ = line.paint(*at, ch, TextAlign::Left, None, window, cx);
+        });
+    }
+
+    // The hovered link's underline, over the text.
+    for (bounds, color) in &frame.overlay.link_underlines {
+        window.paint_quad(fill(*bounds, *color));
+    }
+
+    // The selection, over the text and under the cursor (spike 1c).
+    for bounds in &frame.overlay.selection {
+        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
     }
 
     match &frame.cursor {

@@ -262,6 +262,38 @@ pub const FIND_BAR_PAD_RIGHT: f32 = 5.0;
 pub const FIND_BAR_GAP: f32 = 6.0;
 pub const FIND_TOGGLE_HEIGHT: f32 = 24.0;
 pub const FIND_SEPARATOR_HEIGHT: f32 = 16.0;
+/// A find toggle's (`Aa`, `.*`) horizontal padding.
+pub const FIND_TOGGLE_PAD_X: f32 = 7.0;
+/// The find count's horizontal padding.
+pub const FIND_COUNT_PAD_X: f32 = 4.0;
+/// The find bar separator's horizontal margin.
+pub const FIND_SEPARATOR_MARGIN: f32 = 2.0;
+/// Corner radius of a find match's highlight in the terminal.
+pub const MATCH_RADIUS: f32 = 3.0;
+/// Thickness of a hovered link's underline.
+pub const LINK_UNDERLINE: f32 = 1.0;
+/// How far above the cell's bottom the link underline's top sits.
+pub const LINK_UNDERLINE_FROM_BOTTOM: f32 = 2.0;
+/// The image preview's longest image edge.
+pub const PREVIEW_MAX_EDGE: f32 = 360.0;
+/// Space between the hovered link and its image preview.
+pub const PREVIEW_GAP: f32 = 12.0;
+/// The least space kept between an image preview and the window's edge.
+pub const PREVIEW_MARGIN: f32 = 8.0;
+/// The image preview's padding, and the gap between image and caption.
+pub const PREVIEW_PAD: f32 = 6.0;
+/// The image preview caption's line height (`mono_meta` gives none).
+pub const PREVIEW_CAPTION_LINE: f32 = 16.0;
+/// The gap between the caption's file name and its hint (today's CSS).
+pub const PREVIEW_CAPTION_GAP: f32 = 12.0;
+/// The dashed `accent` outline of the pane under a file drag: its width,
+/// and how far it is inset from the pane's edge.
+pub const DROP_OUTLINE: f32 = 2.0;
+/// The `accent` tint over the pane under a file drag.
+pub const DROP_TINT_ALPHA: f32 = 0.08;
+/// The file drop hint pill's horizontal and vertical padding.
+pub const DROP_HINT_PAD_X: f32 = 14.0;
+pub const DROP_HINT_PAD_Y: f32 = 8.0;
 
 /// The y of the status bar's top line in a window `window_height` tall.
 pub fn status_line_y(window_height: f32) -> f32 {

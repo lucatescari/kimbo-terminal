@@ -42,11 +42,19 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     renderer_ends_a_synchronized_hold(make);
     alternate_screen_has_no_history(make);
     alternate_scroll_follows_screen_and_mode_1007(make);
+    row_ids_resolve_both_ways(make);
+    row_ids_follow_output(make);
+    row_ids_stop_on_screen_switch(make);
+    hyperlink_uri_names_osc8_cells(make);
+    prompt_starts_follow_osc133(make);
+    prompt_starts_follow_rows_into_history(make);
+    primary_row_ids_resolve_after_alt_screen(make);
     clear_buffer_keeps_cursor_row_on_top(make);
     clear_buffer_at_top_is_a_noop(make);
     clear_buffer_on_alternate_screen(make);
     cursor_default_applies_until_decscusr(make);
     scrollback_limit_shrinks_history(make);
+    clear_buffer_ends_cleared_row_ids(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -587,6 +595,129 @@ pub fn alternate_scroll_follows_screen_and_mode_1007(make: &MakeEngine) {
     assert!(!e.alternate_scroll(), "back on the primary screen");
 }
 
+/// Every row of history and screen has an id that resolves back to the
+/// same row; rows outside them have none.
+pub fn row_ids_resolve_both_ways(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    for i in 0..8 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    let history = e.history_len() as isize;
+    assert!(history > 0, "the lines scrolled into history");
+    for y in -history..5 {
+        let id = e
+            .row_id_at(y)
+            .unwrap_or_else(|| panic!("row {y} has an id"));
+        assert_eq!(e.row_y(id), Some(y), "row {y} resolves back");
+    }
+    assert_eq!(e.row_id_at(5), None, "below the screen");
+    assert_eq!(e.row_id_at(-history - 1), None, "above the oldest row");
+}
+
+/// A row id follows its row as output scrolls it into history (engines
+/// with `row_ids`).
+pub fn row_ids_follow_output(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    if !e.capabilities().row_ids {
+        skipped("row_ids_follow_output", "row_ids");
+        return;
+    }
+    e.feed(b"first\r\n");
+    let id = e.row_id_at(0).expect("row 0 has an id");
+    for _ in 0..10 {
+        e.feed(b"x\r\n");
+    }
+    // Lines 0 ("first") to 11 (the cursor's, empty): the 5-row screen
+    // shows lines 7 to 11, so "first" is 7 rows above its top.
+    assert_eq!(e.history_len(), 7);
+    assert_eq!(e.row_y(id), Some(-7), "the id follows the row");
+    assert_eq!(row_text(&*e, -7).as_deref(), Some("first"));
+}
+
+/// A switch to the alternate screen leaves primary row ids unresolved, and
+/// [`TerminalEngine::alt_screen`] says which screen is shown.
+pub fn row_ids_stop_on_screen_switch(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"primary");
+    assert!(!e.alt_screen(), "the primary screen at start");
+    let id = e.row_id_at(0).expect("row 0 has an id");
+    e.feed(b"\x1b[?1049h");
+    assert!(e.alt_screen(), "the alternate screen is shown");
+    assert_eq!(e.row_y(id), None, "a primary row is not on this screen");
+    e.feed(b"\x1b[?1049l");
+    assert!(!e.alt_screen(), "back on the primary screen");
+}
+
+/// The cells of an OSC 8 link share a link id that names its URI; plain
+/// cells have none, and an unknown id names nothing.
+pub fn hyperlink_uri_names_osc8_cells(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"\x1b]8;;https://a.example/x\x1b\\link\x1b]8;;\x1b\\ plain");
+    let mut row = RenderRow::default();
+    assert!(e.read_row(0, &mut row));
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("link plain"));
+    let id = row.cells[0]
+        .hyperlink
+        .expect("the link's first cell has an id");
+    for (x, cell) in row.cells[..4].iter().enumerate() {
+        assert_eq!(cell.hyperlink, Some(id), "cell {x} is in the link");
+    }
+    assert_eq!(row.cells[5].hyperlink, None, "plain text has no link");
+    assert_eq!(e.hyperlink_uri(id).as_deref(), Some("https://a.example/x"));
+    assert_eq!(e.hyperlink_uri(u32::MAX), None, "no such link");
+}
+
+/// OSC 133 `A` marks the rows prompts start on, oldest first (engines with
+/// `prompt_marks`; the others report none).
+pub fn prompt_starts_follow_osc133(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"\x1b]133;A\x07$ a\r\nout\r\n\x1b]133;A\x07$ b");
+    if e.capabilities().prompt_marks {
+        assert_eq!(e.prompt_starts(), vec![0, 2]);
+    } else {
+        assert!(e.prompt_starts().is_empty(), "no prompt marks, no starts");
+        skipped("prompt_starts_follow_osc133", "prompt_marks");
+    }
+}
+
+/// Prompt starts that scrolled into history come back as negative rows,
+/// through the same row identity as `row_y` (engines with `prompt_marks`).
+pub fn prompt_starts_follow_rows_into_history(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"\x1b]133;A\x07$ a\r\n");
+    for _ in 0..10 {
+        e.feed(b"x\r\n");
+    }
+    e.feed(b"\x1b]133;A\x07$ b");
+    if !e.capabilities().prompt_marks {
+        assert!(e.prompt_starts().is_empty(), "no prompt marks, no starts");
+        skipped("prompt_starts_follow_rows_into_history", "prompt_marks");
+        return;
+    }
+    assert_eq!(e.history_len(), 7, "lines 0 to 11 on a 5-row screen");
+    assert_eq!(e.prompt_starts(), vec![-7, 4]);
+    assert_eq!(row_text(&*e, -7).as_deref(), Some("$ a"));
+    assert_eq!(row_text(&*e, 4).as_deref(), Some("$ b"));
+}
+
+/// A primary row's id stops resolving on the alternate screen and resolves
+/// to the same row again after leaving it (engines with `row_ids`; the
+/// others may end their ids at the switch).
+pub fn primary_row_ids_resolve_after_alt_screen(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"one\r\nprimary");
+    let id = e.row_id_at(1).expect("row 1 has an id");
+    e.feed(b"\x1b[?1049halt screen text");
+    assert_eq!(e.row_y(id), None, "a primary row is not on this screen");
+    e.feed(b"\x1b[?1049l");
+    if !e.capabilities().row_ids {
+        skipped("primary_row_ids_resolve_after_alt_screen", "row_ids");
+        return;
+    }
+    assert_eq!(e.row_y(id), Some(1), "the primary row is back");
+    assert_eq!(row_text(&*e, 1).as_deref(), Some("primary"));
+}
+
 /// Clear buffer (xterm.js `Terminal.clear()`): the cursor's row becomes
 /// the top row, the other rows and all history are erased, the cursor keeps
 /// its column, the whole screen is damaged and the program gets nothing.
@@ -714,4 +845,23 @@ pub fn scrollback_limit_shrinks_history(make: &MakeEngine) {
     }
     assert_eq!(e.history_len(), kept + 50, "history grows again");
     assert_eq!(row_text(&*e, -1).as_deref(), Some("line 346"));
+}
+
+/// Clearing the buffer ends the ids of the rows it erased: a history row
+/// and a screen row above the cursor resolve to nothing afterwards, never
+/// to the rows that took their place.
+pub fn clear_buffer_ends_cleared_row_ids(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    for i in 0..8 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    e.feed(b"prompt> ");
+    let history = e.history_len() as isize;
+    assert!(history > 0, "the lines scrolled into history");
+    let oldest = e.row_id_at(-history).expect("the oldest row has an id");
+    let above = e.row_id_at(0).expect("the top screen row has an id");
+    assert!(e.cursor().y > 0, "setup: the cursor is below the top row");
+    e.clear_buffer();
+    assert_eq!(e.row_y(oldest), None, "a cleared history row");
+    assert_eq!(e.row_y(above), None, "a cleared row above the cursor");
 }

@@ -58,6 +58,26 @@ pub enum QueryFieldEvent {
     Changed,
 }
 
+/// The type size of the field's text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldTextSize {
+    /// `input`, 16 / 24: the palette.
+    #[default]
+    Input,
+    /// `desc`, 13 / 18: the find bar.
+    Desc,
+}
+
+impl FieldTextSize {
+    /// The type style that draws this size.
+    pub fn style(self) -> fn(gpui::Div) -> gpui::Div {
+        match self {
+            FieldTextSize::Input => text::input,
+            FieldTextSize::Desc => text::desc,
+        }
+    }
+}
+
 /// A one-line text field.
 pub struct QueryField {
     focus_handle: FocusHandle,
@@ -117,6 +137,24 @@ impl QueryField {
     /// is).
     pub fn set_tab_stop(&mut self, tab_stop: bool) {
         self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
+    }
+
+    /// The field with its text in `size` instead of `input`.
+    pub fn with_text_size(mut self, size: FieldTextSize) -> Self {
+        self.text_style = size.style();
+        self
+    }
+
+    /// Selects the whole text (what reopening the find bar does).
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    /// The selected byte range (empty at the caret).
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
     }
 
     /// How many Paste actions reached this field, for tests.
@@ -962,6 +1000,30 @@ mod tests {
             scroll_x <= most,
             "scroll {scroll_x:?} leaves blank space (most {most:?})"
         );
+    }
+
+    #[gpui::test]
+    fn select_all_text_then_typing_replaces(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let f = field(&host, vcx);
+        f.update(vcx, |f, cx| f.set_text("needle", cx));
+        f.update(vcx, |f, cx| f.select_all_text(cx));
+        assert_eq!(f.read_with(vcx, |f, _| f.selection()), 0..6);
+        vcx.simulate_input("x");
+        assert_eq!(text(&host, vcx), "x");
+    }
+
+    #[gpui::test]
+    fn desc_size_lays_out_a_shorter_line(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let f = field(&host, vcx);
+        let input = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);
+        f.update(vcx, |f, cx| {
+            f.set_text_style(FieldTextSize::Desc.style(), cx);
+        });
+        vcx.run_until_parked();
+        let desc = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);
+        assert_eq!((input, desc), (px(24.), px(18.)), "16 / 24, then 13 / 18");
     }
 
     #[gpui::test]

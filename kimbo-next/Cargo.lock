@@ -2819,10 +2819,12 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "raw-window-handle",
+ "regex",
  "serde_json",
  "sha2",
  "toml 1.2.3+spec-1.1.0",
  "unicode-segmentation",
+ "url",
  "window-vibrancy",
 ]
 

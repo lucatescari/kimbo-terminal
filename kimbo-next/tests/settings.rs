@@ -466,6 +466,91 @@ async fn mascot_hides_while_open(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("mascot-badge").is_some(), "back after");
 }
 
+/// The find bar's field, while the bar is open.
+fn find_field(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Option<Entity<kimbo_next::palette::field::QueryField>> {
+    handle
+        .update(vcx, |root, _, cx| {
+            root.find_open()
+                .then(|| root.find_bar().map(|bar| bar.read(cx).field().clone()))
+                .flatten()
+        })
+        .expect("window open")
+}
+
+fn find_field_state(
+    vcx: &mut VisualTestContext,
+    field: &Entity<kimbo_next::palette::field::QueryField>,
+) -> (String, bool) {
+    vcx.update(|window, cx| {
+        let f = field.read(cx);
+        (f.text().to_string(), f.focus_handle(cx).is_focused(window))
+    })
+}
+
+/// Settings sits over an open find bar and takes the keys from its field;
+/// closing Settings leaves the bar open. ⌘F from Settings closes it and
+/// puts the keys in the find field. The mascot stays hidden while either
+/// is open.
+#[gpui::test]
+async fn settings_sits_over_the_find_bar(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let field = find_field(&mut vcx, handle).expect("the find bar is open");
+    vcx.simulate_input("abc");
+    assert_eq!(find_field_state(&mut vcx, &field), ("abc".into(), true));
+
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some(), "Settings opened");
+    assert!(find_field(&mut vcx, handle).is_some(), "the bar stays open");
+    vcx.simulate_input("x");
+    draw(&mut vcx);
+    assert_eq!(
+        find_field_state(&mut vcx, &field),
+        ("abc".into(), false),
+        "the find field has neither the keys nor the typing"
+    );
+    let dialog = bounds(&mut vcx, "settings-dialog");
+    let bar = bounds(&mut vcx, "find-bar");
+    assert!(dialog.intersects(&bar), "setup: the dialog covers the bar");
+    assert!(vcx.debug_bounds("mascot-badge").is_none(), "no badge");
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "Settings closed");
+    assert!(
+        find_field(&mut vcx, handle).is_some(),
+        "the bar is still open"
+    );
+    assert!(
+        vcx.debug_bounds("mascot-badge").is_none(),
+        "no badge while the bar is open"
+    );
+
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some());
+    vcx.simulate_keystrokes("cmd-f");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "⌘F closes Settings");
+    let field = find_field(&mut vcx, handle).expect("the bar is open");
+    assert!(
+        find_field_state(&mut vcx, &field).1,
+        "the find field has the keys"
+    );
+    vcx.simulate_input("d");
+    assert_eq!(
+        find_field_state(&mut vcx, &field).0,
+        "d",
+        "typing reaches it"
+    );
+}
+
 #[gpui::test]
 async fn settings_belong_to_one_window(cx: &mut TestAppContext) {
     install(cx);
