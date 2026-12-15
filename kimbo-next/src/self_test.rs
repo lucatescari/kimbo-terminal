@@ -13,6 +13,10 @@
 //! 2. Switch the theme through `cycle_theme` (saves `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file.
+//! 5. Live folder: `cd ..` in the first tab and wait for its new title.
+//! 6. End the third tab's shell (`exit`), wait for the tab to close, then
+//!    bring the first tab to the front. Both are saved by the session
+//!    autosave; the self-test waits for those writes before it reports.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -31,6 +35,8 @@ const FRAME_NUDGE: Duration = Duration::from_millis(500);
 
 /// Prints the tab's physical folder as its title.
 const TITLE_COMMAND: &[u8] = b"printf '\\033]2;%s\\007' \"$(pwd -P)\"\n";
+/// Moves to the parent folder, then prints it as the title.
+const CD_UP_COMMAND: &[u8] = b"cd .. && printf '\\033]2;%s\\007' \"$(pwd -P)\"\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelfTestArgs {
@@ -69,6 +75,8 @@ struct Report {
     theme_after: String,
     imported_theme: Option<String>,
     tabs_after: usize,
+    moved_title: String,
+    tabs_final: usize,
 }
 
 impl Report {
@@ -81,6 +89,8 @@ impl Report {
             "theme_after": self.theme_after,
             "imported_theme": self.imported_theme,
             "tabs_after": self.tabs_after,
+            "moved_title": self.moved_title,
+            "tabs_final": self.tabs_final,
         })
     }
 }
@@ -143,13 +153,8 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     for ix in 0..count {
         window.update(cx, |root, window, cx| root.activate_tab(ix, window, cx))?;
         wait_for_frame(&window, ix, cx).await?;
-        let taken = window.update(cx, |root, _, cx| {
-            root.tabs()
-                .view(ix)
-                .update(cx, |view, cx| view.send_input(TITLE_COMMAND, cx))
-        })?;
-        anyhow::ensure!(taken, "tab {ix} refused the title command");
-        tab_titles.push(wait_for_title(&window, ix, cx).await?);
+        send(&window, ix, TITLE_COMMAND, cx)?;
+        tab_titles.push(wait_for_label(&window, ix, cx, |l| l.starts_with('/')).await?);
     }
 
     let (startup_theme, startup_titlebar_bg, font_size) =
@@ -179,7 +184,30 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         None => None,
     };
 
+    anyhow::ensure!(tabs_after >= 3, "steps 5 and 6 need three tabs");
+    send(&window, 0, CD_UP_COMMAND, cx)?;
+    let before = tab_titles[0].clone();
+    let moved_title =
+        wait_for_label(&window, 0, cx, |l| l.starts_with('/') && *l != before).await?;
+
+    send(&window, 2, b"exit\n", cx)?;
+    loop {
+        if window.read_with(cx, |root, _| root.tabs().len())? == tabs_after - 1 {
+            break;
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+    window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
+    let tabs_final = window.read_with(cx, |root, _| root.tabs().len())?;
+    // The exit and the switch saved through the autosave; wait for those
+    // writes (off the UI thread) to land before reporting and quitting.
+    while window.read_with(cx, |root, _| root.saves_pending())? {
+        cx.background_executor().timer(POLL).await;
+    }
+
     Ok(Report {
+        moved_title,
+        tabs_final,
         tab_titles,
         startup_theme,
         startup_titlebar_bg,
@@ -221,15 +249,32 @@ async fn wait_for_frame(
     }
 }
 
-/// Waits until tab `ix`'s label is a path (the title command ran).
-async fn wait_for_title(
+/// Types `bytes` into tab `ix`'s shell, as the user's input.
+fn send(
+    window: &WindowHandle<KimboWindow>,
+    ix: usize,
+    bytes: &[u8],
+    cx: &mut AsyncApp,
+) -> anyhow::Result<()> {
+    let taken = window.update(cx, |root, _, cx| {
+        root.tabs()
+            .view(ix)
+            .update(cx, |view, cx| view.send_input(bytes, cx))
+    })?;
+    anyhow::ensure!(taken, "tab {ix} refused the input");
+    Ok(())
+}
+
+/// Waits until tab `ix`'s label passes `done` (a title command ran).
+async fn wait_for_label(
     window: &WindowHandle<KimboWindow>,
     ix: usize,
     cx: &mut AsyncApp,
+    done: impl Fn(&String) -> bool,
 ) -> anyhow::Result<String> {
     loop {
         let label = window.read_with(cx, |root, _| root.tabs().label(ix))?;
-        if label.starts_with('/') {
+        if done(&label) {
             return Ok(label);
         }
         cx.background_executor().timer(POLL).await;

@@ -176,6 +176,21 @@ impl Tabs {
         self.tabs.iter().map(|tab| tab.cwd.clone()).collect()
     }
 
+    /// The folder each tab's session entry saves, in tab order: the
+    /// shell's live folder, else the folder the tab was opened in.
+    pub fn session_cwds(&self, cx: &gpui::App) -> Vec<Option<PathBuf>> {
+        self.tabs
+            .iter()
+            .map(|tab| {
+                tab.view
+                    .read(cx)
+                    .pane()
+                    .shell_cwd()
+                    .or_else(|| tab.cwd.clone())
+            })
+            .collect()
+    }
+
     /// Opens a tab after the others, in front, running the window's
     /// [`crate::TerminalLaunch`]. On error (the shell could not start)
     /// nothing changes.
@@ -208,7 +223,13 @@ impl Tabs {
         let id = TabId(self.next_id);
         self.next_id += 1;
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            this.tabs_mut().on_terminal_event(id, event, window, cx)
+            let before = this.tabs().len();
+            this.tabs_mut().on_terminal_event(id, event, window, cx);
+            // A shell that exited closed its tab: save at once (not when it
+            // was the last tab, which closes the window instead).
+            if this.tabs().len() < before {
+                this.autosave_now(cx);
+            }
         });
         self.tabs.push(Tab {
             id,

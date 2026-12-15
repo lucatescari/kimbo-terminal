@@ -7,6 +7,8 @@
 //! kimbo-dark, and nothing is saved.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use kimbo_config::bridge::BridgeSession;
 use kimbo_config::{AppConfig, JsonResolvedTheme};
@@ -23,6 +25,8 @@ pub struct Startup {
     /// One entry per tab: the folder it opens in (`None`: the default).
     pub tabs: Vec<Option<PathBuf>>,
     pub active: usize,
+    /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
+    pub home: Option<PathBuf>,
 }
 
 impl gpui::Global for Startup {}
@@ -32,14 +36,82 @@ impl Startup {
         let config = data.load_config();
         let theme = data.theme_for(&config);
         let (tabs, active) = session_tabs(data.load_session().as_ref());
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .filter(|h| h.is_dir());
         Startup {
             data,
             config,
             theme,
             tabs,
             active,
+            home,
         }
     }
+
+    /// The folder a tab opens in: `cwd`, else [`Startup::home`].
+    pub fn launch_dir(&self, cwd: Option<PathBuf>) -> Option<PathBuf> {
+        cwd.or_else(|| self.home.clone())
+    }
+}
+
+/// Writes session snapshots off the UI thread, one at a time, newest wins:
+/// each write takes a number; a write that finds a newer one already on
+/// disk is skipped, so a slow older write never lands after a newer one,
+/// and two writes never share `DataPaths::write`'s temp file.
+#[derive(Clone)]
+pub struct SessionWriter {
+    data: DataPaths,
+    lock: Arc<parking_lot::Mutex<()>>,
+    written: Arc<AtomicU64>,
+    issued: Arc<AtomicU64>,
+}
+
+impl SessionWriter {
+    pub fn new(data: DataPaths) -> Self {
+        SessionWriter {
+            data,
+            lock: Arc::default(),
+            written: Arc::default(),
+            issued: Arc::default(),
+        }
+    }
+
+    /// Takes a number for the next write (on the UI thread, in order).
+    pub fn issue(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Writes `session` as write number `seq` unless a newer one is on disk.
+    pub fn write(&self, seq: u64, session: &BridgeSession) {
+        let _one_at_a_time = self.lock.lock();
+        if self.written.load(Ordering::SeqCst) >= seq {
+            return;
+        }
+        if let Err(error) = self.data.save_session(session) {
+            log::warn!("could not save the session: {error:#}");
+        }
+        self.written.store(seq, Ordering::SeqCst);
+    }
+
+    /// Some issued write has not finished (or was skipped for a newer one
+    /// still running).
+    pub fn pending(&self) -> bool {
+        self.written.load(Ordering::SeqCst) < self.issued.load(Ordering::SeqCst)
+    }
+}
+
+/// The index of the saved active tab among the tabs that opened (`opened`
+/// says, per saved tab, whether its shell started). When the active one
+/// failed, the nearest opened tab before it, else the first.
+pub fn remap_active(opened: &[bool], active: usize) -> usize {
+    let before = opened
+        .iter()
+        .take(active.saturating_add(1))
+        .filter(|o| **o)
+        .count();
+    before.saturating_sub(1)
 }
 
 /// The tabs to open from a saved session: window `"main"` if present, else
@@ -131,6 +203,33 @@ mod tests {
             session_tabs(Some(&s)),
             (vec![Some(a), None, None, Some(b)], 3)
         );
+    }
+
+    #[test]
+    fn session_writer_newest_wins() {
+        let t = temp("writer");
+        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        let w = SessionWriter::new(data.clone());
+        let old = session(vec![("main", window(&["/old"], 0))]);
+        let new = session(vec![("main", window(&["/new"], 0))]);
+        let (a, b) = (w.issue(), w.issue());
+        assert!(w.pending());
+        w.write(b, &new);
+        w.write(a, &old); // older, finishes last: skipped
+        assert!(!w.pending());
+        assert_eq!(data.load_session(), Some(new));
+        assert!(!t.0.join("legacy").exists());
+    }
+
+    #[test]
+    fn remap_active_skips_tabs_that_failed() {
+        // Saved active 2; tab 1 failed: the active tab is now index 1.
+        assert_eq!(remap_active(&[true, false, true, true], 2), 1);
+        // The active one failed: the nearest opened before it.
+        assert_eq!(remap_active(&[true, true, false, true], 2), 1);
+        // Nothing before it opened: the first.
+        assert_eq!(remap_active(&[false, false, true], 1), 0);
+        assert_eq!(remap_active(&[true, true, true], 2), 2);
     }
 
     #[test]

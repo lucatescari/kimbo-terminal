@@ -156,10 +156,13 @@ fn preview_session_leaves_todays_files_untouched() {
         windows: [(
             "main".to_string(),
             WindowSession {
+                // The fourth tab has no folder: it opens in HOME.
                 tabs: work
                     .iter()
-                    .map(|d| TabSession {
-                        cwd: d.display().to_string(),
+                    .map(|d| d.display().to_string())
+                    .chain([String::new()])
+                    .map(|cwd| TabSession {
+                        cwd,
                         name: "sh".into(),
                         user_name: None,
                     })
@@ -247,6 +250,26 @@ fn preview_session_leaves_todays_files_untouched() {
     let result: serde_json::Value =
         serde_json::from_slice(&fs::read(&out).expect("self-test result")).expect("result json");
 
+    let canon_work: Vec<PathBuf> = work.iter().map(|d| canon(d)).collect();
+    let canon_home = canon(h);
+
+    // It starts the same way today's Kimbo would: one tab per saved tab,
+    // in its folder, and the tab with no folder in HOME.
+    let titles: Vec<PathBuf> = result["tab_titles"]
+        .as_array()
+        .expect("tab_titles")
+        .iter()
+        .map(|t| PathBuf::from(t.as_str().expect("title")))
+        .collect();
+    let mut expected_titles = canon_work.clone();
+    expected_titles.push(canon_home.clone());
+    assert_eq!(
+        titles, expected_titles,
+        "one tab per saved tab, in its folder"
+    );
+    assert_eq!(result["startup_titlebar_bg"], "#aa2233");
+    assert_eq!(result["font_size"], 17.0);
+
     // The writes happened, under kimbo-next/.
     let own = h.join("Library/Application Support/kimbo-next");
     let theme_after = result["theme_after"].as_str().expect("theme_after");
@@ -258,34 +281,34 @@ fn preview_session_leaves_todays_files_untouched() {
         config.font.size, 17.0,
         "the rest of today's settings came along"
     );
-    let saved: BridgeSession =
-        serde_json::from_slice(&fs::read(own.join("session.json")).expect("own session.json"))
-            .expect("own session parses");
-    let cwds: Vec<PathBuf> = saved.windows["main"]
-        .tabs
-        .iter()
-        .map(|t| PathBuf::from(&t.cwd))
-        .collect();
-    let canon_work: Vec<PathBuf> = work.iter().map(|d| canon(d)).collect();
-    assert_eq!(
-        cwds, canon_work,
-        "the session was saved with the three tabs"
-    );
     assert!(
         own.join("themes/imported.json").exists(),
         "the theme was imported"
     );
     assert_eq!(result["imported_theme"], "imported");
-    assert_eq!(result["tabs_after"], 3);
+    assert_eq!(result["tabs_after"], 4);
+    assert_eq!(result["tabs_final"], 3);
+    let moved = canon(&h.join("work"));
+    assert_eq!(result["moved_title"], moved.display().to_string());
 
-    // It starts the same way today's Kimbo would.
-    let titles: Vec<PathBuf> = result["tab_titles"]
-        .as_array()
-        .expect("tab_titles")
-        .iter()
-        .map(|t| PathBuf::from(t.as_str().expect("title")))
-        .collect();
-    assert_eq!(titles, canon_work, "one tab per saved tab, in its folder");
-    assert_eq!(result["startup_titlebar_bg"], "#aa2233");
-    assert_eq!(result["font_size"], 17.0);
+    // The saved session: the third tab's shell exited (gone), the first
+    // tab was brought to the front (active 0, not the saved 1), the first
+    // tab's live folder is where it moved to, and the HOME tab kept HOME.
+    let saved: BridgeSession =
+        serde_json::from_slice(&fs::read(own.join("session.json")).expect("own session.json"))
+            .expect("own session parses");
+    let main = &saved.windows["main"];
+    let cwds: Vec<PathBuf> = main.tabs.iter().map(|t| PathBuf::from(&t.cwd)).collect();
+    assert_eq!(
+        cwds.len(),
+        3,
+        "the exited tab is gone from the saved session: {cwds:?}"
+    );
+    assert_eq!(main.active_index, 0, "the tab switch was saved");
+    assert_eq!(cwds[0], moved, "the first tab's live folder was saved");
+    assert_eq!(
+        cwds[1..],
+        [canon_work[1].clone(), canon_home],
+        "the other tabs' folders were saved"
+    );
 }
