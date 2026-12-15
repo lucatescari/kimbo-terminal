@@ -67,6 +67,16 @@ actions!(
         /// Split the focused pane: a new pane below it
         /// (View > Split Down, ⌘⇧D).
         SplitDown,
+        /// Focus the previous pane of the tab in front, in tree order,
+        /// wrapping (⌘↑). Today's app ignores the direction: ⌘↑ and ⌘← go
+        /// back, ⌘↓ and ⌘→ forward.
+        FocusPaneUp,
+        /// The next pane, wrapping (⌘↓).
+        FocusPaneDown,
+        /// The previous pane, wrapping (⌘←).
+        FocusPaneLeft,
+        /// The next pane, wrapping (⌘→).
+        FocusPaneRight,
         /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
@@ -118,6 +128,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
         KeyBinding::new("cmd-d", SplitRight, None),
         KeyBinding::new("cmd-shift-d", SplitDown, None),
+        KeyBinding::new("cmd-up", FocusPaneUp, None),
+        KeyBinding::new("cmd-down", FocusPaneDown, None),
+        KeyBinding::new("cmd-left", FocusPaneLeft, None),
+        KeyBinding::new("cmd-right", FocusPaneRight, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,

@@ -22,9 +22,10 @@ use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    ClosePane, CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
+    ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
+    FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, SplitDown,
+    SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -340,20 +341,26 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if tab >= self.tabs.len() {
-            return;
-        }
-        let panes = self.tabs.panes(tab);
-        if panes.slot(pane).is_none() {
-            return;
-        }
-        if panes.len() == 1 {
+        if self.tabs.close_pane(tab, pane, window, cx) {
             self.close_tab(tab, window, cx);
             return;
         }
-        self.tabs.close_pane(tab, pane, window, cx);
         // The tab's saved folder follows its focused pane, which may have
         // changed.
+        self.autosave_now(cx);
+    }
+
+    /// Focuses pane `pane` of the tab in front ([`Tabs::focus_pane`]): a
+    /// click in the pane. The saved folder follows the focused pane.
+    pub fn focus_pane(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.focus_pane(pane, window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// The next (`forward`) or previous pane of the tab in front
+    /// ([`Tabs::focus_cycle`]): ⌘↓ and ⌘→, ⌘↑ and ⌘←.
+    fn focus_cycle(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.focus_cycle(forward, window, cx);
         self.autosave_now(cx);
     }
 
@@ -671,6 +678,10 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
                 this.split(SplitDirection::Down, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &FocusPaneUp, w, cx| this.focus_cycle(false, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneLeft, w, cx| this.focus_cycle(false, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneDown, w, cx| this.focus_cycle(true, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneRight, w, cx| this.focus_cycle(true, w, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.activate_next(window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.activate_prev(window, cx)))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))

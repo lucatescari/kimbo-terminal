@@ -25,8 +25,9 @@
 //!
 //! Events: the view is the only consumer of its pane's events (see
 //! `term_view`); the tab handles what it re-emits, knowing which pane sent
-//! it. The focused pane's title labels the tab (else the basename of its
-//! cwd, else the shell's name), an OSC 7 folder is kept for its pane, a bell in a
+//! it. The latest title from any of its panes labels the tab, as today's
+//! `setTabTitle` does (else the basename of the focused pane's cwd, else
+//! the shell's name), an OSC 7 folder is kept for its pane, a bell in a
 //! hidden tab gives it activity (a dot in the tab row) until it is shown, an OSC 52 clipboard write goes to the
 //! system clipboard (reads are answered empty by the engine, ruling P6), a
 //! notification is logged. A shell that exited leaves its pane open with
@@ -104,6 +105,9 @@ impl Hidden {
 struct Tab {
     id: TabId,
     panes: PaneGroup,
+    /// The latest title any of its panes' programs set (OSC 0, 2), as
+    /// today's `setTabTitle`; `None` until then or once cleared.
+    title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
     /// A bell rang while the tab was hidden.
@@ -176,14 +180,16 @@ impl Tabs {
         &self.tabs[ix].panes
     }
 
-    /// The name tab `ix` shows: the program's title, else the basename of
-    /// its cwd, else the shell's name. (User names come in phase 2.)
+    /// The name tab `ix` shows: the latest title a program in any of its
+    /// panes set, else the basename of its focused pane's cwd, else the
+    /// shell's name. (User names come in phase 2.)
     pub fn label(&self, ix: usize) -> String {
-        let panes = &self.tabs[ix].panes;
-        let focused = panes.active();
-        if let Some(title) = panes.slot(focused).and_then(|slot| slot.title.as_ref()) {
+        let tab = &self.tabs[ix];
+        if let Some(title) = &tab.title {
             return title.clone();
         }
+        let panes = &tab.panes;
+        let focused = panes.active();
         if let Some(cwd) = panes.known_cwd(focused) {
             return match cwd.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
@@ -351,6 +357,7 @@ impl Tabs {
         self.tabs.push(Tab {
             id,
             panes: PaneGroup::new(pane_id, slot),
+            title: None,
             opened_in: cwd,
             bell: false,
             hidden: None,
@@ -392,7 +399,6 @@ impl Tabs {
             view,
             shell,
             pid,
-            title: None,
             osc7: None,
             polled: start_cwd,
             _events: events,
@@ -438,47 +444,76 @@ impl Tabs {
         Ok(new)
     }
 
-    /// Closes pane `pane` of tab `tab`. In a split, the tree and the focus
-    /// change first: its sibling takes its place and, when it was focused,
+    /// Focuses pane `pane` of the tab in front: it takes the keys, its
+    /// head the dot, and the title and status bar follow it. Writes
+    /// nothing to any pane. An unknown pane does nothing.
+    pub fn focus_pane(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<KimboWindow>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if !tab.panes.focus(pane) {
+            return;
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Focuses the next (`forward`) or previous pane of the tab in front
+    /// in tree order, wrapping, as today's `focusDirection` does for every
+    /// ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑ and ⌘← back. One pane: nothing.
+    pub fn focus_cycle(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let next = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.cycle(forward));
+        if let Some(next) = next {
+            self.focus_pane(next, window, cx);
+        }
+    }
+
+    /// Closes pane `pane` of tab `tab` in a split: the tree and the focus
+    /// change first, its sibling takes its place and, when it was focused,
     /// the first leaf of that sibling takes the focus (and the keys, when
     /// the tab is in front). Its view is dropped last, which ends its
     /// shell's process tree, so a slow teardown cannot leave a half closed
-    /// pane. A tab's last pane closes the tab ([`Tabs::close_tab`]).
-    /// Nothing happens for an unknown tab or pane.
+    /// pane.
+    ///
+    /// Returns true, with nothing changed, when `pane` is its tab's last
+    /// pane: closing it closes the tab, which the caller does through
+    /// [`KimboWindow::close_tab`] (that route saves the session before the
+    /// last tab closes the window). Nothing happens for an unknown tab or
+    /// pane. [`KimboWindow::request_close_pane`] is the route for ⌘W.
     pub fn close_pane(
         &mut self,
         tab: usize,
         pane: PaneId,
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
-    ) {
+    ) -> bool {
         let Some(group) = self.tabs.get_mut(tab).map(|t| &mut t.panes) else {
-            return;
+            return false;
         };
         if group.slot(pane).is_none() {
-            return;
+            return false;
         }
         if group.len() == 1 {
-            self.close_tab(tab, window, cx);
-            return;
+            return true;
         }
         let was_focused = group.active() == pane;
         let Some(slot) = group.remove(pane) else {
-            return;
+            return false;
         };
         if was_focused && tab == self.active {
             self.focus_active(window, cx);
         }
         cx.notify();
         drop(slot);
-    }
-
-    /// [`Tabs::close_pane`] of the focused pane of the tab in front.
-    pub fn close_active_pane(&mut self, window: &mut Window, cx: &mut Context<KimboWindow>) {
-        if let Some(tab) = self.tabs.get(self.active) {
-            let pane = tab.panes.active();
-            self.close_pane(self.active, pane, window, cx);
-        }
+        false
     }
 
     /// Closes tab `ix` (its shells end). The last tab closes the window
@@ -694,9 +729,11 @@ impl Tabs {
     ) {
         let tab = &mut self.tabs[ix];
         match event {
+            // Any pane's title labels the tab, the latest one winning.
             EngineEvent::Title(title) => {
-                if let Some(slot) = tab.panes.slot_mut(pane) {
-                    slot.title = (!title.is_empty()).then(|| title.clone());
+                let title = (!title.is_empty()).then(|| title.clone());
+                if tab.title != title {
+                    tab.title = title;
                     cx.notify();
                 }
             }
@@ -810,18 +847,14 @@ mod tests {
 
         handle
             .update(&mut vcx, |root, _, _| {
-                let panes = &mut root.tabs_mut().tabs[0].panes;
-                let focused = panes.active();
-                panes.slot_mut(focused).unwrap().title = Some("vim".into());
+                root.tabs_mut().tabs[0].title = Some("vim".into());
             })
             .unwrap();
         assert_eq!(label(&mut vcx), "vim", "a title wins over the cwd");
 
         handle
             .update(&mut vcx, |root, _, _| {
-                let panes = &mut root.tabs_mut().tabs[0].panes;
-                let focused = panes.active();
-                panes.slot_mut(focused).unwrap().title = None;
+                root.tabs_mut().tabs[0].title = None;
                 root.tabs_mut().set_cwd(0, PathBuf::from("/tmp/project"));
             })
             .unwrap();

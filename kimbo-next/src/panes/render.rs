@@ -28,7 +28,7 @@ pub(crate) fn pane_area(
     look: &Look,
     window_active: bool,
     info_override: Option<&PaneInfo>,
-    _root: &Entity<KimboWindow>,
+    root: &Entity<KimboWindow>,
     _cx: &App,
 ) -> AnyElement {
     let ix = tabs.active();
@@ -44,6 +44,7 @@ pub(crate) fn pane_area(
         look,
         window_active,
         info_override,
+        root,
     };
     div()
         .id("pane-area")
@@ -62,6 +63,7 @@ struct Ctx<'a> {
     look: &'a Look,
     window_active: bool,
     info_override: Option<&'a PaneInfo>,
+    root: &'a Entity<KimboWindow>,
 }
 
 impl Ctx<'_> {
@@ -93,8 +95,14 @@ impl Ctx<'_> {
                 ))
         });
         let name = format!("pane-{}", id.0);
+        let root = self.root.clone();
         div()
             .debug_selector(move || name)
+            // A press anywhere in the pane focuses it first; the press then
+            // reaches the terminal as before (selection, mouse reporting).
+            .capture_any_mouse_down(move |_, window, cx| {
+                root.update(cx, |root, cx| root.focus_pane(id, window, cx));
+            })
             .size_full()
             .min_w_0()
             .min_h_0()

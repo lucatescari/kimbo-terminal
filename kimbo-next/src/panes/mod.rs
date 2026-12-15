@@ -26,8 +26,6 @@ pub(crate) struct PaneSlot {
     pub(crate) shell: String,
     /// The shell's OS process id.
     pub(crate) pid: u32,
-    /// Set by the program (OSC 0, 2); `None` until then or when cleared.
-    pub(crate) title: Option<String>,
     /// The folder the shell last reported with OSC 7.
     pub(crate) osc7: Option<PathBuf>,
     /// The shell process's folder as last read (when the pane opened, by
@@ -116,6 +114,7 @@ impl PaneGroup {
         self.panes.get(&id)
     }
 
+    #[cfg(test)]
     pub(crate) fn slot_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot> {
         self.panes.get_mut(&id)
     }
@@ -126,6 +125,22 @@ impl PaneGroup {
 
     pub(crate) fn slots_mut(&mut self) -> impl Iterator<Item = (PaneId, &mut PaneSlot)> {
         self.panes.iter_mut().map(|(id, slot)| (*id, slot))
+    }
+
+    /// Makes `id` the focused pane. False (nothing changed) when `id` is
+    /// not in the group.
+    pub(crate) fn focus(&mut self, id: PaneId) -> bool {
+        if !self.panes.contains_key(&id) {
+            return false;
+        }
+        self.active = id;
+        true
+    }
+
+    /// The pane after (or before) the focused one in tree order, wrapping;
+    /// `None` with one pane.
+    pub fn cycle(&self, forward: bool) -> Option<PaneId> {
+        self.tree.cycle(self.active, forward)
     }
 
     /// Puts `slot` as `new` in the second half of `target`, split in

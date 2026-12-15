@@ -91,6 +91,10 @@ async fn open_with(
         .await
         .expect("main window opens");
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    let tabs = handle
+        .update(&mut vcx, |root, _, _| root.tabs().len())
+        .expect("window open");
+    assert_eq!(tabs, 1, "the first pane failed to spawn (see log)");
     vcx.update(|window, _| window.activate_window());
     vcx.run_until_parked();
     draw(&mut vcx);
@@ -950,5 +954,350 @@ async fn each_pane_head_has_its_own_selector(cx: &mut TestAppContext) {
             close(head.size.width, pane.size.width),
             "head {id:?} spans its pane"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Task 4: focus
+// ---------------------------------------------------------------------------
+
+/// `id` is the tab's focused pane and its view holds the window's focus.
+fn assert_focused(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    id: PaneId,
+    step: &str,
+) {
+    assert_eq!(active(vcx, handle), id, "{step}: focused pane");
+    let v = view(vcx, handle, id);
+    let holds = vcx.update(|window, cx| v.read(cx).focus_handle().is_focused(window));
+    assert!(holds, "{step}: pane {id:?}'s view holds the window focus");
+}
+
+fn press(vcx: &mut VisualTestContext, keys: &str) {
+    vcx.simulate_keystrokes(keys);
+    vcx.run_until_parked();
+}
+
+fn click_pane(vcx: &mut VisualTestContext, id: PaneId) {
+    let bounds = pane_bounds(vcx, id);
+    vcx.simulate_click(bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// Owner ruling: ⌘↑ and ⌘← go to the previous pane, ⌘↓ and ⌘→ to the
+/// next, in tree order, wrapping, whatever the split axis (today's
+/// `focusDirection`, `src-ui/panes.ts`, mapped in `src-ui/keys.ts`).
+#[gpui::test]
+async fn focus_keys_cycle_in_tree_order_exactly_as_today(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    assert_focused(&mut vcx, handle, c, "start");
+    for (key, want) in [
+        ("cmd-up", b),
+        ("cmd-up", a),
+        ("cmd-up", c),
+        ("cmd-left", b),
+        ("cmd-down", c),
+        ("cmd-right", a),
+        ("cmd-left", c),
+    ] {
+        press(&mut vcx, key);
+        assert_focused(&mut vcx, handle, want, key);
+    }
+    press(&mut vcx, "k enter");
+    let cv = view(&mut vcx, handle, c);
+    wait_shown(&mut vcx, &cv, "k in C", |r| {
+        r.iter().any(|row| row.trim() == "k")
+    });
+    settle(&mut vcx);
+    for id in [a, b] {
+        let v = view(&mut vcx, handle, id);
+        let rows = shown(&mut vcx, &v);
+        assert!(!has(&rows, "k"), "pane {id:?} got no keys: {rows:#?}");
+    }
+}
+
+#[gpui::test]
+async fn closing_pane_with_split_sibling_focuses_its_first_leaf(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    click_pane(&mut vcx, a);
+    assert_focused(&mut vcx, handle, a, "click A");
+    press(&mut vcx, "cmd-w");
+    assert_eq!(ids(&mut vcx, handle), vec![b, c]);
+    assert_focused(&mut vcx, handle, b, "after closing A");
+}
+
+/// Panes run `cat` into a file of their own with the tty raw: every byte
+/// the program gets lands in the file at once.
+fn recording_launch(cx: &mut gpui::App, file: &std::path::Path) {
+    let mut launch = TerminalLaunch::isolated_sh(home(cx));
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty raw -echo; cat > \"$0\"".into(),
+        file.display().to_string(),
+    ]);
+    cx.set_global(launch);
+}
+
+fn wait_file(path: &std::path::Path) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} was never created",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // `stty raw` ran before the redirect created the file; give `cat` a
+    // moment to start reading.
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+fn recorded(path: &std::path::Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_default()
+}
+
+/// Sleeps 300 ms in steps, letting the app run.
+fn settle_300(vcx: &mut VisualTestContext) {
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+/// Typing `x` reaches the file: the recording works, so an empty file
+/// means the program got nothing.
+fn assert_recording_works(vcx: &mut VisualTestContext, path: &std::path::Path) {
+    press(vcx, "x");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while recorded(path) != b"x" {
+        assert!(
+            Instant::now() < deadline,
+            "typed x never reached {}: {:?}",
+            path.display(),
+            recorded(path)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+async fn focus_keys_send_nothing_to_the_program(cx: &mut TestAppContext) {
+    install(cx);
+    let dir = cx.update(|cx| home(cx));
+    let (fa, fb) = (dir.join("rec-a"), dir.join("rec-b"));
+    let fa2 = fa.clone();
+    cx.update(move |cx| recording_launch(cx, &fa2));
+    let (handle, mut vcx) = open_with(cx, |_| {}).await;
+    wait_file(&fa);
+    vcx.update(|_, cx| recording_launch(cx, &fb));
+    press(&mut vcx, "cmd-d");
+    assert_eq!(ids(&mut vcx, handle).len(), 2, "split happened");
+    wait_file(&fb);
+    for key in ["cmd-left", "cmd-right", "cmd-up", "cmd-down"] {
+        press(&mut vcx, key);
+    }
+    settle_300(&mut vcx);
+    assert_eq!(recorded(&fa), b"", "pane A got nothing");
+    assert_eq!(recorded(&fb), b"", "pane B got nothing");
+    // Four moves from B (second of two) end on B again.
+    assert_recording_works(&mut vcx, &fb);
+    assert_eq!(recorded(&fa), b"", "pane A still got nothing");
+}
+
+#[gpui::test]
+async fn focus_keys_with_one_pane_do_nothing(cx: &mut TestAppContext) {
+    install(cx);
+    let dir = cx.update(|cx| home(cx));
+    let file = dir.join("rec-one");
+    let f2 = file.clone();
+    cx.update(move |cx| recording_launch(cx, &f2));
+    let (handle, mut vcx) = open_with(cx, |_| {}).await;
+    wait_file(&file);
+    let only = active(&mut vcx, handle);
+    for key in ["cmd-left", "cmd-right", "cmd-up", "cmd-down"] {
+        press(&mut vcx, key);
+        assert_focused(&mut vcx, handle, only, key);
+    }
+    settle_300(&mut vcx);
+    assert_eq!(recorded(&file), b"", "the program got nothing");
+    assert_recording_works(&mut vcx, &file);
+}
+
+#[gpui::test]
+async fn click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b) = split_and_check_shells(&mut vcx, handle, "cmd-d");
+    assert_focused(&mut vcx, handle, b, "after split");
+    click_pane(&mut vcx, a);
+    assert_focused(&mut vcx, handle, a, "click A");
+    press(&mut vcx, "z enter");
+    let av = view(&mut vcx, handle, a);
+    wait_shown(&mut vcx, &av, "z in A", |r| {
+        r.iter().any(|row| row.trim() == "z")
+    });
+    settle(&mut vcx);
+    let bv = view(&mut vcx, handle, b);
+    let rows = shown(&mut vcx, &bv);
+    assert!(
+        !rows.iter().any(|row| row.trim() == "z"),
+        "B got no keys: {rows:#?}"
+    );
+}
+
+/// Review Focus 4: after a nested close the cycle visits the survivors
+/// only.
+#[gpui::test]
+async fn cycle_after_nested_close_visits_survivors(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    for key in ["cmd-d", "cmd-shift-d", "cmd-d"] {
+        press(&mut vcx, key);
+    }
+    let all = ids(&mut vcx, handle);
+    assert_eq!(all.len(), 4, "four panes: {all:?}");
+    let (a, b, c, d) = (all[0], all[1], all[2], all[3]);
+    assert_focused(&mut vcx, handle, d, "start");
+    press(&mut vcx, "cmd-up");
+    assert_focused(&mut vcx, handle, c, "cmd-up");
+    press(&mut vcx, "cmd-w");
+    assert_eq!(ids(&mut vcx, handle), vec![a, b, d]);
+    assert_focused(&mut vcx, handle, d, "after closing C");
+    for want in [a, b, d] {
+        press(&mut vcx, "cmd-down");
+        assert_focused(&mut vcx, handle, want, "cmd-down");
+    }
+}
+
+/// Ruling P1-5: each tab remembers its focused pane (today's app sends
+/// keys to the first pane after a tab switch).
+#[gpui::test]
+async fn tab_switch_keeps_each_tabs_focused_pane(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b) = split_and_check_shells(&mut vcx, handle, "cmd-d");
+    let _ = b;
+    // Focus A with the click, then come back to B and to A with the keys,
+    // so the remembered pane is the one the user chose last.
+    click_pane(&mut vcx, a);
+    assert_focused(&mut vcx, handle, a, "click A");
+    press(&mut vcx, "cmd-t");
+    assert_eq!(front(&mut vcx, handle), 1, "the new tab is in front");
+    press(&mut vcx, "cmd-1");
+    assert_eq!(front(&mut vcx, handle), 0, "tab 1 is in front");
+    assert_focused(&mut vcx, handle, a, "back on tab 1");
+    press(&mut vcx, "y enter");
+    let av = view(&mut vcx, handle, a);
+    wait_shown(&mut vcx, &av, "y in A", |r| {
+        r.iter().any(|row| row.trim() == "y")
+    });
+}
+
+#[gpui::test]
+async fn title_bar_and_status_follow_the_focused_pane(cx: &mut TestAppContext) {
+    use kimbo_next::tabs::CWD_POLL;
+    install(cx);
+    let (handle, mut vcx) = open_with(cx, shell_launch).await;
+    let tmp = vcx.update(|_, cx| home(cx));
+    for name in ["left", "right"] {
+        std::fs::create_dir_all(tmp.join(name)).unwrap();
+    }
+    let a = active(&mut vcx, handle);
+    press(&mut vcx, "cmd-d");
+    let b = active(&mut vcx, handle);
+    assert_ne!(a, b, "split happened");
+    let (av, bv) = (view(&mut vcx, handle, a), view(&mut vcx, handle, b));
+    write(&mut vcx, &av, &format!("cd {}", tmp.join("left").display()));
+    write(
+        &mut vcx,
+        &bv,
+        &format!("cd {}", tmp.join("right").display()),
+    );
+    let title = |vcx: &mut VisualTestContext| {
+        draw(vcx);
+        handle
+            .update(vcx, |root, _, cx| {
+                root.title_bar().read(cx).title().to_string()
+            })
+            .unwrap()
+    };
+    let wait_title = |vcx: &mut VisualTestContext, want: &str| {
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        loop {
+            vcx.executor().advance_clock(CWD_POLL);
+            vcx.run_until_parked();
+            let now = title(vcx);
+            if now == want {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the title stayed {now:?}, want {want:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_title(&mut vcx, "right");
+    // Both shells have moved by now (A's cd went first).
+    let a_moved = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| av.read(cx).pane().cwd())
+            .is_some_and(|p| p.ends_with("left"))
+    };
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !a_moved(&mut vcx) {
+        assert!(Instant::now() < deadline, "A's shell never moved");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    press(&mut vcx, "cmd-left");
+    vcx.executor().advance_clock(CWD_POLL);
+    vcx.run_until_parked();
+    assert_eq!(
+        title(&mut vcx),
+        "left",
+        "the title follows the focused pane"
+    );
+    let a_pid = pid(&mut vcx, &av);
+    let info = handle
+        .update(&mut vcx, |root, _, _| root.tabs().pane_info(0))
+        .unwrap();
+    assert_eq!(info.pid, a_pid, "status info is A's");
+    let status = handle
+        .update(&mut vcx, |root, _, _| root.status_text().cloned())
+        .unwrap()
+        .expect("status bar text");
+    assert!(
+        status.1.contains(&format!("pid {a_pid}")) && status.1.ends_with("left"),
+        "the status bar shows A: {status:?}"
+    );
+}
+
+/// Today's `setTabTitle` labels the tab with the latest title from any of
+/// its panes.
+#[gpui::test]
+async fn title_from_any_pane_labels_the_tab(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b) = split_and_check_shells(&mut vcx, handle, "cmd-d");
+    assert_focused(&mut vcx, handle, b, "after split");
+    let av = view(&mut vcx, handle, a);
+    write(&mut vcx, &av, "\\033]2;from-a\\007");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        settle(&mut vcx);
+        let label = handle
+            .update(&mut vcx, |root, _, _| root.tabs().label(0))
+            .unwrap();
+        if label == "from-a" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the label stayed {label:?}");
     }
 }
