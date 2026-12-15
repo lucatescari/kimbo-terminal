@@ -388,3 +388,337 @@ fn planted_part_symlink_is_not_followed() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+// ---------------------------------------------------------------------------
+// Task 28: the shared state, the About page, the launch toast, installing
+// ---------------------------------------------------------------------------
+
+#[path = "support/update_server.rs"]
+mod update_server;
+
+/// The preview's flows (the crossover build follows today's channels;
+/// tests/crossover.rs covers it).
+#[cfg(not(feature = "crossover"))]
+mod preview {
+    use super::*;
+
+    use super::update_server as us;
+    use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+    use kimbo_next::settings_ui::SettingsPage;
+    use kimbo_next::updater::UpdateUi;
+    use kimbo_next::KimboWindow;
+
+    /// `next.json` as scripts/release-next.sh writes it, for `version`'s DMG
+    /// with `dmg`'s size and sha256 and the signature in `sig`.
+    fn next_json_for(version: &str, dmg: &[u8], sig: &str) -> Vec<u8> {
+        serde_json::json!({
+        "version": version,
+        "build_id": "abc1234",
+        "pub_date": "2026-12-15T10:00:00Z",
+        "url": format!(
+            "https://github.com/lucatescari/kimbo-terminal/releases/download/next/Kimbo-Next_{version}_aarch64.dmg"
+        ),
+        "size": dmg.len(),
+        "sha256": us::sha_hex(dmg),
+        "signature": us::sig_b64(sig),
+        "min_macos": "13.0",
+    })
+    .to_string()
+    .into_bytes()
+    }
+
+    fn open_about(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) {
+        handle
+            .update(vcx, |root, window, cx| {
+                root.open_settings(Some(SettingsPage::About), window, cx)
+            })
+            .unwrap();
+        us::draw(vcx);
+    }
+
+    /// The Updates row's status line as the page last drew it.
+    fn updates_line(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> String {
+        us::draw(vcx);
+        handle
+            .update(vcx, |root, _, cx| {
+                let view = root.settings_view().expect("Settings is open").read(cx);
+                view.rows_shown()
+                    .iter()
+                    .find(|(t, _)| t == "Updates")
+                    .and_then(|(_, d)| d.as_ref().map(|d| d.to_string()))
+                    .expect("the Updates row has a status line")
+            })
+            .unwrap()
+    }
+
+    fn toasts(
+        vcx: &mut VisualTestContext,
+        handle: WindowHandle<KimboWindow>,
+    ) -> Vec<kimbo_next::toast::ToastInfo> {
+        handle.update(vcx, |root, _, _| root.toasts()).unwrap()
+    }
+
+    /// A newer next.json: one sticky toast "Update available: v0.1.5" in one
+    /// of two windows, still there later; a click opens Settings at About.
+    #[gpui::test]
+    async fn launch_check_toasts_once(cx: &mut TestAppContext) {
+        let dmg = payload();
+        let server = us::UpServer::start(vec![(
+            "next.json",
+            us::Route::Body(next_json_for("0.1.5", &dmg, "payload.sig")),
+        )]);
+        let base = server.base();
+        us::install_app(cx, |home| us::env_for(&base, home, "0.1.4"));
+        let (a, mut vcx_a) = us::open(cx).await;
+        let (b, mut vcx_b) = us::open(cx).await;
+        assert_eq!(server.hits("next.json"), 0, "no check before the delay");
+        vcx_a
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        let all = |vcx_a: &mut VisualTestContext, vcx_b: &mut VisualTestContext| {
+            let mut v = toasts(vcx_a, a);
+            v.extend(toasts(vcx_b, b));
+            v
+        };
+        us::wait_until(&mut vcx_a, "the check", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        us::draw(&mut vcx_b);
+        let shown = all(&mut vcx_a, &mut vcx_b);
+        assert_eq!(shown.len(), 1, "one toast for the app: {shown:?}");
+        assert_eq!(shown[0].message, "Update available: v0.1.5");
+        assert_eq!(shown[0].detail.as_deref(), Some("Click to install"));
+        assert_eq!(server.hits("next.json"), 1, "one check");
+        // Sticky; a later check (cached) does not toast again.
+        vcx_a
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(60));
+        vcx_a.update(|_, cx| kimbo_next::updater::state::check(cx, false));
+        us::draw(&mut vcx_a);
+        assert_eq!(all(&mut vcx_a, &mut vcx_b).len(), 1);
+        assert_eq!(server.hits("next.json"), 1, "the result is kept");
+
+        // The toast is in the window in front (B, opened last).
+        assert_eq!(toasts(&mut vcx_b, b).len(), 1, "in the active window");
+        let id = shown[0].id;
+        us::click_on(&mut vcx_b, &format!("toast-{}", id.0));
+        let page = b
+            .update(&mut vcx_b, |root, _, cx| {
+                root.settings_view().map(|v| v.read(cx).page())
+            })
+            .unwrap();
+        assert_eq!(page, Some(SettingsPage::About), "the click opens About");
+        assert_eq!(
+            updates_line(&mut vcx_b, b),
+            "Kimbo Next 0.1.5 is available. You have 0.1.4."
+        );
+    }
+
+    /// Two windows, one download: started from A's About, B's About shows the
+    /// same "Downloading N%" and then the same final state; the DMG is
+    /// fetched once.
+    #[gpui::test]
+    async fn two_windows_share_one_download(cx: &mut TestAppContext) {
+        let dmg = payload();
+        let gate = std::sync::Arc::new(AtomicBool::new(false));
+        let server = us::UpServer::start(vec![
+            (
+                "next.json",
+                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
+            ),
+            (
+                "next/Kimbo-Next_0.1.4_aarch64.dmg",
+                us::Route::Gated(dmg.clone(), gate.clone()),
+            ),
+        ]);
+        let base = server.base();
+        us::install_app(cx, |home| us::env_for(&base, home, "0.1.3"));
+        let (a, mut vcx_a) = us::open(cx).await;
+        let (b, mut vcx_b) = us::open(cx).await;
+        open_about(&mut vcx_b, b);
+        vcx_a.update(|window, _| window.activate_window());
+        open_about(&mut vcx_a, a);
+        assert_eq!(
+            updates_line(&mut vcx_a, a),
+            "Click 'Check for updates' to check."
+        );
+        us::click_on(&mut vcx_a, "button:Check for updates");
+        us::wait_until(&mut vcx_a, "the release", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        assert_eq!(
+            updates_line(&mut vcx_b, b),
+            "Kimbo Next 0.1.4 is available. You have 0.1.3."
+        );
+        us::click_on(&mut vcx_a, "button:Download update");
+        us::wait_until(&mut vcx_b, "B showing the download", |vcx| {
+            let line = updates_line(vcx, b);
+            line.starts_with("Downloading ") && line.contains('%')
+        });
+        let line_b = updates_line(&mut vcx_b, b);
+        assert_eq!(updates_line(&mut vcx_a, a), line_b, "both show the same");
+        assert!(
+            line_b.ends_with(" of 0.2 MB") || line_b.ends_with(" of 0.3 MB"),
+            "{line_b}"
+        );
+        assert!(
+            us::drawn(&mut vcx_b, "about-update-progress"),
+            "B draws the bar"
+        );
+        assert!(us::drawn(&mut vcx_b, "button:Cancel"));
+        assert!(!us::drawn(&mut vcx_b, "button:Download update"));
+        // Starting again from B while it runs starts nothing.
+        vcx_b.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+
+        gate.store(true, Ordering::SeqCst);
+        us::wait_until(&mut vcx_b, "the installer opened", |vcx| {
+            us::status(vcx) == UpdateUi::Opened
+        });
+        let done = "The installer is open. Drag Kimbo Next to Applications.";
+        assert_eq!(updates_line(&mut vcx_b, b), done);
+        assert_eq!(updates_line(&mut vcx_a, a), done);
+        assert!(us::drawn(&mut vcx_b, "button:Show in Finder"));
+        assert_eq!(
+            server.hits("next/Kimbo-Next_0.1.4_aarch64.dmg"),
+            1,
+            "one download"
+        );
+    }
+
+    /// Ready, then opened: the verified DMG in the temp caches folder, marked
+    /// quarantined, handed to the opener; nothing else left there; the app
+    /// bundle is untouched.
+    #[gpui::test]
+    async fn preview_opens_the_verified_dmg(cx: &mut TestAppContext) {
+        let dmg = payload();
+        let server = us::UpServer::start(vec![
+            (
+                "next.json",
+                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
+            ),
+            (
+                "next/Kimbo-Next_0.1.4_aarch64.dmg",
+                us::Route::Body(dmg.clone()),
+            ),
+        ]);
+        let base = server.base();
+        let bundle = us::temp_dir("bundle").join("Kimbo Next.app");
+        std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+        std::fs::write(bundle.join("Contents/Info.plist"), "v0.1.3").unwrap();
+        let bundle_for_env = bundle.clone();
+        let home = us::install_app(cx, move |home| {
+            let mut env = us::env_for(&base, home, "0.1.3");
+            env.bundle = Some(bundle_for_env);
+            env
+        });
+        let (_a, mut vcx) = us::open(cx).await;
+        vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+        us::wait_until(&mut vcx, "the release", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+        us::wait_until(&mut vcx, "opened", |vcx| {
+            us::status(vcx) == UpdateUi::Opened
+        });
+
+        let cache = home.join("Library/Caches/com.kimbo.terminal.next/updates");
+        let want = cache.join(DMG);
+        let opened = vcx.update(|_, cx| kimbo_next::updater::state::opened_path(cx));
+        assert_eq!(opened.as_deref(), Some(want.as_path()));
+        assert_eq!(us::opened_under(&home), vec![want.clone()], "opened once");
+        assert_eq!(std::fs::read(&want).unwrap(), dmg, "the verified bytes");
+        let xattr = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&want)
+            .output()
+            .unwrap();
+        assert!(xattr.status.success(), "quarantined");
+        assert!(
+            String::from_utf8_lossy(&xattr.stdout).starts_with("0081;"),
+            "{}",
+            String::from_utf8_lossy(&xattr.stdout)
+        );
+        assert_eq!(
+            files_in(&cache),
+            vec![DMG.to_string()],
+            "no part or unverified file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap(),
+            "v0.1.3",
+            "the app bundle is untouched"
+        );
+    }
+
+    /// A download whose signature does not match (its sha256 does: the
+    /// manifest was made for the tampered bytes): a toast, the unverified
+    /// file deleted, nothing opened, Try again offered.
+    #[gpui::test]
+    async fn failed_check_toasts_and_deletes_the_download(cx: &mut TestAppContext) {
+        let mut dmg = payload();
+        dmg[1000] ^= 0x01;
+        let server = us::UpServer::start(vec![
+            (
+                "next.json",
+                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
+            ),
+            (
+                "next/Kimbo-Next_0.1.4_aarch64.dmg",
+                us::Route::Body(dmg.clone()),
+            ),
+        ]);
+        let base = server.base();
+        let home = us::install_app(cx, |home| us::env_for(&base, home, "0.1.3"));
+        let (a, mut vcx) = us::open(cx).await;
+        open_about(&mut vcx, a);
+        us::click_on(&mut vcx, "button:Check for updates");
+        us::wait_until(&mut vcx, "the release", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        us::click_on(&mut vcx, "button:Download update");
+        us::wait_until(&mut vcx, "the failure", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Failed(_))
+        });
+        let safety =
+            "The download didn't pass its safety check, so Kimbo deleted it. Try again later.";
+        let shown = toasts(&mut vcx, a);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].message, safety);
+        assert_eq!(updates_line(&mut vcx, a), safety);
+        assert!(us::drawn(&mut vcx, "button:Try again"));
+        let cache = home.join("Library/Caches/com.kimbo.terminal.next/updates");
+        assert_eq!(
+            files_in(&cache),
+            Vec::<String>::new(),
+            "the download is gone"
+        );
+        assert!(us::opened_under(&home).is_empty(), "nothing opened");
+    }
+
+    /// The server is down: "Couldn't check for the preview (offline?)" and
+    /// Try again, which checks again.
+    #[gpui::test]
+    async fn offline_shows_try_again(cx: &mut TestAppContext) {
+        let base = us::dead_base();
+        us::install_app(cx, |home| us::env_for(&base, home, "0.1.4"));
+        let (a, mut vcx) = us::open(cx).await;
+        open_about(&mut vcx, a);
+        us::click_on(&mut vcx, "button:Check for updates");
+        us::wait_until(&mut vcx, "the failure", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Failed(_))
+        });
+        assert_eq!(
+            updates_line(&mut vcx, a),
+            "Couldn't check for the preview (offline?)"
+        );
+        assert!(
+            toasts(&mut vcx, a).is_empty(),
+            "a failed check is not a toast"
+        );
+        us::click_on(&mut vcx, "button:Try again");
+        us::wait_until(&mut vcx, "the second failure", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Failed(_))
+        });
+        assert!(us::drawn(&mut vcx, "button:Try again"));
+    }
+}

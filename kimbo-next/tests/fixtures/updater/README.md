@@ -24,3 +24,12 @@ sign a real Kimbo release.
 To regenerate, run the commands above with a clean environment
 (`env -i PATH="$PATH" HOME=<temp dir>`) so no signing variable from the
 shell can be picked up, then update the sha256 here and in the tests.
+
+- `app-1.3.0.tar.gz`: a stand-in for a Tauri updater tarball, holding a
+  `Kimbo.app` with an `Info.plist` (`CFBundleShortVersionString` 1.3.0) and
+  `Contents/MacOS/kimbo`, a two-line shell script (`exit 0`). Not a real
+  app and not Apple signed. Made with
+  `COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname root --gname wheel -czf app-1.3.0.tar.gz Kimbo.app`.
+  sha256 `0a708886412c77453e18643841ac89a32d0e4cd79fb4f5bf63f583fa3f6d8fbf`.
+- `app-1.3.0.tar.gz.sig`: its signature by the test key, from
+  `tauri signer sign -f test.key -p kimbo-test app-1.3.0.tar.gz`.

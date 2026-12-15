@@ -4,6 +4,8 @@
 pub mod bench;
 pub mod chrome;
 mod controls;
+#[cfg(feature = "crossover")]
+pub mod crossover;
 pub mod data;
 pub mod engine;
 pub mod file_drop;
@@ -236,6 +238,11 @@ pub fn run() {
         settings::watch::start(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);
+        }
+        // The updater reads GitHub and the user's caches folder only here:
+        // tests install their own environment or none.
+        if let Some(env) = updater::UpdaterEnv::production() {
+            updater::state::install(cx, env);
         }
         // The first window shows the welcome while it is on.
         open_launch_window(cx).detach_and_log_err(cx);

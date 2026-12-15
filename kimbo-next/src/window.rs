@@ -316,6 +316,8 @@ impl KimboWindow {
         let root = cx.entity().downgrade();
         let mascot = cx.new(|cx| Mascot::new(root, window, cx));
         crate::mascot::view::register(cx, window.window_handle().window_id(), &mascot);
+        // The first window schedules the updater's launch check.
+        crate::updater::state::window_opened(cx);
         let mut tabs = Tabs::new();
         let (cwds, active) = startup.unwrap_or((vec![None], 0));
         // Keys go to the terminal in front (`new_tab_at` focuses it); the

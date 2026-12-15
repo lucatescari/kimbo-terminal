@@ -1,11 +1,15 @@
 //! The updater core: which manifest to read, parsing and validating it,
 //! downloading the artifact into Kimbo Next's own caches folder and
 //! verifying it (sha256, minisign signature, Apple code signature) before
-//! anything is installed. Installing is not here.
+//! anything is installed; the shared state the About page and the launch
+//! toast show, and installing ([`state`]).
 
 pub mod download;
 pub mod manifest;
+pub mod state;
 pub mod verify;
+
+pub use state::{UpdateUi, UpdaterEnv, UpdaterState};
 
 #[cfg(test)]
 mod tests;
@@ -78,10 +82,14 @@ impl Channel {
 }
 
 /// The channel this build updates from. The preview build always follows
-/// `next.json`. The crossover build (not on this branch yet) maps
-/// `config.updates.channel` through [`Channel::from_config`].
+/// `next.json`; the crossover build maps `config.updates.channel` through
+/// [`Channel::from_config`].
 pub fn channel(_cx: &gpui::App) -> Channel {
-    Channel::Next
+    if cfg!(feature = "crossover") {
+        Channel::from_config(&crate::settings::current(_cx).config.updates.channel)
+    } else {
+        Channel::Next
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +104,8 @@ pub enum UpdateError {
     Verify(String),
     /// Writing to the caches folder failed.
     Disk(String),
+    /// Opening or putting the verified update in place failed.
+    Install(String),
     Cancelled,
 }
 
@@ -114,6 +124,7 @@ impl UpdateError {
                     .to_string()
             }
             UpdateError::Disk(reason) => format!("Couldn't save the download: {reason}."),
+            UpdateError::Install(reason) => format!("Couldn't install the update: {reason}."),
             UpdateError::Cancelled => "The download was cancelled.".to_string(),
         }
     }
@@ -127,6 +138,7 @@ impl std::fmt::Display for UpdateError {
             UpdateError::Network(d) => write!(f, "network: {d}"),
             UpdateError::Verify(d) => write!(f, "verify: {d}"),
             UpdateError::Disk(d) => write!(f, "disk: {d}"),
+            UpdateError::Install(d) => write!(f, "install: {d}"),
             UpdateError::Cancelled => write!(f, "cancelled"),
         }
     }

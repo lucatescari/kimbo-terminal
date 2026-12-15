@@ -2949,23 +2949,39 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         Some("https://github.com/lucatescari/kimbo-terminal")
     );
 
-    // Check for updates waits for the updates block.
-    bounds(&mut vcx, "coming-soon:Updates");
+    // Task 28: the updates rows are live (no "Coming soon" tag). The
+    // preview follows only the next channel: its chips stay disabled,
+    // with the note, whatever the config says. With no updater
+    // environment (tests) Check for updates reaches nothing.
+    assert!(
+        vcx.debug_bounds("coming-soon:Updates").is_none(),
+        "no Coming soon tag"
+    );
+    assert_eq!(
+        description_of(&mut vcx, &view, "Updates"),
+        "Click 'Check for updates' to check."
+    );
     let saves = saves_run(&mut vcx);
     click_on(&mut vcx, "button:Check for updates");
     click_on(&mut vcx, "chip:Unstable");
     assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
     assert_eq!(saves_run(&mut vcx), saves, "no save");
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
-
-    // Channel "unstable" in the config: the note shows.
+    let note = "Kimbo Next previews update from the next channel.";
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
     vcx.update(|_, cx| {
         kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
     });
     draw(&mut vcx);
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+
+    // Auto-update saves.
+    click_on(&mut vcx, "switch:Auto-update");
+    wait_saved(&mut vcx);
+    assert!(!current_settings(&mut vcx).config.updates.auto_check);
+    click_on(&mut vcx, "button:Release page");
     assert_eq!(
-        description_of(&mut vcx, &view, "Update channel"),
-        "Unstable builds are preview releases and may be rough."
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal/releases/tag/next")
     );
 }
 

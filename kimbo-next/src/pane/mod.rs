@@ -340,6 +340,12 @@ impl Pane {
         ReaderProbe(self.shared.reader_done.clone())
     }
 
+    /// Ends the shell's whole process tree now (SIGHUP, then SIGKILL),
+    /// as dropping the pane does.
+    pub fn kill_tree(&self) {
+        self.killer.kill_tree();
+    }
+
     /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid

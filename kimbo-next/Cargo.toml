@@ -80,6 +80,10 @@ alacritty_terminal = { version = "=0.26.0", default-features = false, optional =
 
 [features]
 engine-alacritty = ["dep:alacritty_terminal"]
+# The crossover build (Decisions for the owner, 1): code that replaces the
+# running app bundle lives in src/crossover/ and is compiled only with this
+# feature. The preview release never enables it.
+crossover = []
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
