@@ -16,7 +16,8 @@
 //! redacted. The app never attaches terminal contents, scrollback or
 //! command lines to an event. Std panics quote the data they failed on, so
 //! a panic's value is its location and its message with every quoted span
-//! redacted, at most 200 characters; breadcrumb messages too.
+//! redacted and an `unwrap()` error payload cut off, at most 200
+//! characters; breadcrumb messages too.
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -180,11 +181,15 @@ static BACKTICKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").exp
 
 /// A panic or breadcrumb message as it may leave the process: std quotes
 /// the data it failed on (a str slice quotes the string, terminal text
-/// included), so the message is cut at " of `", every backtick span and
+/// included), so the message is cut at " of `" and at "value: " (an
+/// `unwrap()` on an `Err` prints the error after it, ruling P6C-8), every backtick span and
 /// char literal becomes `<redacted>` (a lone backtick redacts the rest),
 /// and at most [`MAX_MESSAGE_CHARS`] characters stay.
 fn redact_message(text: &str) -> String {
     let text = text.find(" of `").map_or(text, |at| &text[..at]);
+    let text = text
+        .find("value: ")
+        .map_or(text, |at| &text[..at + "value".len()]);
     let out = BACKTICKED.replace_all(text, "<redacted>");
     let mut out = CHAR_LITERAL.replace_all(&out, "<redacted>").into_owned();
     if let Some(at) = out.find('`') {
@@ -457,6 +462,41 @@ mod tests {
         );
     }
 
+    /// Ruling P6C-8: `unwrap()` on an `Err` prints the error's `Debug`
+    /// after "value: " (no backticks around it), so the message is cut
+    /// there and the error payload never leaves the process.
+    #[test]
+    fn unwrap_on_err_sends_no_error_payload() {
+        let transport = TestTransport::new();
+        let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        install_location_hook();
+        Hub::run(hub.clone(), || {
+            let result = std::panic::catch_unwind(|| {
+                let failed: Result<(), String> =
+                    std::hint::black_box(Err("SECRET-TOKEN".to_string()));
+                failed.unwrap();
+            });
+            assert!(result.is_err());
+        });
+        hub.client().unwrap().flush(None);
+        let events: Vec<_> = transport
+            .fetch_and_clear_events()
+            .into_iter()
+            .filter(|e| e.level == Level::Fatal)
+            .collect();
+        assert_eq!(events.len(), 1, "one panic event");
+        let all = serde_json::to_string(&events[0]).unwrap();
+        assert!(
+            !all.contains("SECRET-TOKEN"),
+            "the error payload sent: {all}"
+        );
+        let value = events[0].exception.values[0].value.as_deref().unwrap();
+        assert!(
+            value.ends_with(": called <redacted> on an <redacted> value"),
+            "{value}"
+        );
+    }
+
     #[test]
     fn redaction_rules() {
         assert_eq!(
@@ -472,6 +512,10 @@ mod tests {
             "byte index 9 is out of bounds"
         );
         assert_eq!(redact_message("open `abc"), "open <redacted>");
+        assert_eq!(
+            redact_message("called `Option::unwrap()` value: Some(\"x\")"),
+            "called <redacted> value"
+        );
         assert_eq!(
             redact_message("don't panic, it's fine"),
             "don't panic, it's fine"
