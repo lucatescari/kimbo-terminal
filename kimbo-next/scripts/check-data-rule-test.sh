@@ -56,6 +56,21 @@ expect_caught a.rs 'fn f() {
         .write(true)
         .open(p);
 }'
+# Links and the helper programs that write, deletes or unpack.
+expect_caught a.rs 'fn f() { std::os::unix::fs::symlink(a, b).ok(); }'
+expect_caught a.rs 'use std::os; fn f() { os::unix::fs::symlink(a, b).ok(); }'
+expect_caught a.rs 'use std::os::unix; fn f() { unix::fs::symlink(a, b).ok(); }'
+expect_caught a.rs 'fn f() { Command::new("/usr/bin/osascript").arg("-e").output().ok(); }'
+expect_caught a.rs 'fn f() { std::process::Command::new("/bin/ln").arg("-s").status().ok(); }'
+expect_caught a.rs 'fn f() { std::process::Command::new("/bin/rm").arg(p).status().ok(); }'
+expect_caught a.rs 'fn f() { std::process::Command::new("/usr/bin/tar").arg("-xzf").status().ok(); }'
+expect_caught a.rs 'fn f() { std::process::Command::new("rm").arg(p).status().ok(); }'
+# Also in folders the file-write rule leaves alone.
+expect_caught updater/x.rs 'fn f() { std::os::unix::fs::symlink(a, b).ok(); }'
+expect_caught data.rs 'fn f() { Command::new("/bin/rm").arg(p).status().ok(); }'
+expect_caught crossover/bundle_swap.rs 'fn f() { Command::new("/bin/ln").status().ok(); }'
+# The named exemption covers its own line, not the rest of the file.
+expect_caught cli.rs 'fn f() { std::os::unix::fs::symlink(other, &here).ok(); }'
 # Only the report write is exempt in self_test.rs, not the whole file.
 expect_caught self_test.rs 'fn f() { std::fs::remove_file(p).ok(); }'
 
@@ -73,6 +88,15 @@ mod tests {
     fn g() { std::fs::write(p, "x").unwrap(); }
 }'
 expect_allowed self_test.rs '        .and_then(|bytes| Ok(std::fs::write(&args.out, bytes)?));'
+expect_allowed a.rs 'fn f() { let m = std::fs::symlink_metadata(p); }'
+expect_allowed a.rs 'fn f() {}
+#[cfg(test)]
+mod tests {
+    fn g() { std::os::unix::fs::symlink(a, b).unwrap(); }
+}'
+expect_allowed cli.rs '        .and_then(|()| std::os::unix::fs::symlink(launcher, &link));'
+expect_allowed cli.rs '    let output = std::process::Command::new("/usr/bin/osascript")'
+expect_allowed crossover/bundle_swap.rs '    let out = std::process::Command::new("/usr/bin/tar")'
 
 if [ "$fail" -ne 0 ]; then
   echo "check-data-rule-test: FAILED" >&2
