@@ -94,6 +94,9 @@ pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
 /// The longest the view keeps its last frame for a synchronized output
 /// hold (Ghostty's `sync_reset_ms`).
 pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+/// A blinking cursor is drawn this long, then hidden this long
+/// (xterm.js's blink interval).
+pub const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(600);
 
 /// How a new window starts its terminal: the pane options (shell, size,
 /// scrollback) and the font. Without this gpui global a window runs the
@@ -311,6 +314,14 @@ pub struct TerminalView {
     paste_dispatches: usize,
     /// The [`TerminalOptions`] in effect for this view.
     options: TerminalOptions,
+    /// The last frame drew the cursor, and as the hollow outline.
+    cursor_drawn: (bool, bool),
+    /// When the blinking cursor's visible phase last began: input sent
+    /// and output fed restart it (test clock in tests).
+    blink_epoch: Instant,
+    /// Draws the next blink phase, and when. Only while a blinking cursor
+    /// is drawn (focused view, active window); none otherwise.
+    blink_timer: Option<(Instant, Task<()>)>,
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
@@ -334,9 +345,17 @@ impl TerminalView {
             .try_global::<TerminalLaunch>()
             .is_none_or(|launch| launch.fit_to_window);
         let theme_colors = EngineColors::from_tokens(look.tokens(), look.base());
+        let options = cx
+            .try_global::<TerminalOptions>()
+            .cloned()
+            .unwrap_or_default();
         let (colors, grid, history) = {
             let mut engine = pane.engine();
             engine.set_theme_colors(&theme_colors);
+            // The pane was spawned with the launch's history limit (which
+            // the settings keep equal to `options.scrollback_lines`); the
+            // cursor default comes from the options.
+            engine.set_cursor_default(options.cursor_shape, options.cursor_blink);
             (engine.colors(), engine.size(), engine.history_len())
         };
         let metrics = CellMetrics::measure(
@@ -415,10 +434,10 @@ impl TerminalView {
             visible: true,
             exit_reported: false,
             paste_dispatches: 0,
-            options: cx
-                .try_global::<TerminalOptions>()
-                .cloned()
-                .unwrap_or_default(),
+            options,
+            cursor_drawn: (false, false),
+            blink_epoch: cx.background_executor().now(),
+            blink_timer: None,
             _redraw: redraw,
             _focus_out: focus_out,
         }
@@ -498,6 +517,11 @@ impl TerminalView {
         }
         if self.offset != 0 {
             self.scroll_to_bottom();
+            cx.notify();
+        }
+        // Typing shows a blinking cursor at once and starts its phase over.
+        self.blink_epoch = cx.background_executor().now();
+        if self.cursor.blinking {
             cx.notify();
         }
         self.pane.write(bytes)
@@ -678,11 +702,39 @@ impl TerminalView {
     }
 
     /// Takes `options` (cursor, history, ligatures, transparent black).
+    /// The engine gets a new cursor default or history limit, under one
+    /// lock, only when they changed.
     pub fn set_options(&mut self, options: &TerminalOptions, cx: &mut Context<Self>) {
-        if &self.options != options {
-            self.options = options.clone();
-            cx.notify();
+        if &self.options == options {
+            return;
         }
+        let old = &self.options;
+        let cursor = (options.cursor_shape, options.cursor_blink);
+        let cursor_changed = (old.cursor_shape, old.cursor_blink) != cursor;
+        let lines_changed = old.scrollback_lines != options.scrollback_lines;
+        if cursor_changed || lines_changed {
+            let mut engine = self.pane.engine();
+            if cursor_changed {
+                engine.set_cursor_default(cursor.0, cursor.1);
+            }
+            if lines_changed {
+                engine.set_scrollback_lines(options.scrollback_lines);
+            }
+        }
+        self.options = options.clone();
+        cx.notify();
+    }
+
+    /// The last frame drew the cursor (a blinking cursor in its hidden
+    /// phase is not drawn).
+    pub fn cursor_visible(&self) -> bool {
+        self.cursor_drawn.0
+    }
+
+    /// The last frame drew the cursor as the hollow outline (an unfocused
+    /// view or an inactive window).
+    pub fn cursor_hollow(&self) -> bool {
+        self.cursor_drawn.1
     }
 
     /// The [`TerminalOptions`] this view holds.
@@ -722,12 +774,15 @@ impl TerminalView {
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
+            self.blink_timer = None;
             self.discard_marked_text(cx);
         }
     }
 
     /// The pane woke the view: new output, or its shell ended.
     fn pane_woke(&mut self, cx: &mut Context<Self>) {
+        // Output starts a blinking cursor's visible phase over.
+        self.blink_epoch = cx.background_executor().now();
         self.drain_events(cx);
         cx.emit(TerminalEvent::Output);
         if !self.exit_reported {
@@ -916,11 +971,17 @@ impl TerminalView {
 
         let mut background = rgb_to_rgba(self.colors.background);
         background.a = self.opacity;
+        let cursor = self.cursor_paint(bounds.origin, window);
+        let cursor = self.blink(cursor, cx);
+        self.cursor_drawn = (
+            cursor.is_some(),
+            matches!(cursor, Some(CursorPaint::Hollow { .. })),
+        );
         Frame {
             rows,
             cell: self.cell_size(),
             background: background.into(),
-            cursor: self.cursor_paint(bounds.origin, window),
+            cursor,
             marked: self.marked_paint(bounds.origin, window),
         }
     }
@@ -1049,6 +1110,42 @@ impl TerminalView {
         self.resized = true;
         self.grid = (cols, rows);
         cx.notify();
+    }
+
+    /// Hides a blinking cursor in its hidden phase and keeps one timer
+    /// for the next phase. Only a filled cursor (focused view, active
+    /// window) blinks; the hollow one stays steady. Without a blinking
+    /// cursor drawn there is no timer.
+    fn blink(&mut self, paint: Option<CursorPaint>, cx: &mut Context<Self>) -> Option<CursorPaint> {
+        let filled = matches!(
+            paint,
+            Some(CursorPaint::Block { .. } | CursorPaint::Rect { .. })
+        );
+        if !filled || !self.cursor.blinking {
+            self.blink_timer = None;
+            return paint;
+        }
+        let now = cx.background_executor().now();
+        let elapsed = now.saturating_duration_since(self.blink_epoch);
+        let phase = elapsed.as_nanos() / CURSOR_BLINK_INTERVAL.as_nanos();
+        // A timer still to fire is kept even when the phase moved (input
+        // or output restarted it): it draws early once and the next frame
+        // sets the timer again, so a flood spawns no task per frame.
+        if self.blink_timer.as_ref().is_none_or(|(at, _)| *at <= now) {
+            let next = self.blink_epoch
+                + CURSOR_BLINK_INTERVAL * u32::try_from(phase + 1).unwrap_or(u32::MAX);
+            let wait = next.saturating_duration_since(now);
+            let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
+            self.blink_timer = Some((next, timer));
+        }
+        if phase.is_multiple_of(2) {
+            paint
+        } else {
+            None
+        }
     }
 
     fn cursor_paint(&self, origin: Point<Pixels>, window: &mut Window) -> Option<CursorPaint> {

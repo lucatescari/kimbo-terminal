@@ -136,6 +136,22 @@ struct LinkIds {
     prune_at: usize,
 }
 
+/// The alacritty config for a history limit and a default cursor (what
+/// a program gets until it sets one, and what `CSI 0 SP q` returns to).
+fn term_config(scrollback_lines: usize, cursor_default: ansi::CursorStyle) -> Config {
+    Config {
+        scrolling_history: scrollback_lines,
+        default_cursor_style: cursor_default,
+        // Clipboard reads reach the engine, which answers them empty
+        // (ruling P6), instead of alacritty ignoring them and the
+        // program waiting for a reply.
+        osc52: Osc52::CopyPaste,
+        // Keys use Kimbo's legacy table: no kitty keyboard protocol.
+        kitty_keyboard: false,
+        ..Config::default()
+    }
+}
+
 /// alacritty_terminal as a [`TerminalEngine`].
 pub struct AlacrittyEngine {
     core: RefCell<Core>,
@@ -154,22 +170,18 @@ pub struct AlacrittyEngine {
     /// The next [`TerminalEngine::take_damage`] is full: set by changes
     /// made through the grid, which alacritty's damage tracking misses.
     full_damage: bool,
+    /// The history limit and default cursor last set: alacritty takes
+    /// them together, as its `Config`.
+    scrollback_lines: usize,
+    cursor_default: ansi::CursorStyle,
 }
 
 impl AlacrittyEngine {
     /// A blank `cols` x `rows` terminal keeping `scrollback_lines` of
     /// history, with the built-in dark theme's colours.
     pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
-        let config = Config {
-            scrolling_history: scrollback_lines,
-            // Clipboard reads reach the engine, which answers them empty
-            // (ruling P6), instead of alacritty ignoring them and the
-            // program waiting for a reply.
-            osc52: Osc52::CopyPaste,
-            // Keys use Kimbo's legacy table: no kitty keyboard protocol.
-            kitty_keyboard: false,
-            ..Config::default()
-        };
+        let cursor_default = ansi::CursorStyle::default();
+        let config = term_config(scrollback_lines, cursor_default);
         let listener = Listener::default();
         let size = Size {
             cols: usize::from(cols.max(2)),
@@ -194,7 +206,20 @@ impl AlacrittyEngine {
             seen_colors: [None; 259],
             seen_hold: false,
             full_damage: false,
+            scrollback_lines,
+            cursor_default,
         }
+    }
+
+    /// Hands the history limit and default cursor to alacritty. It sends a
+    /// title event for every new config, which is not a title change: the
+    /// engine drops it.
+    fn apply_options(&mut self) {
+        self.drain();
+        let config = term_config(self.scrollback_lines, self.cursor_default);
+        self.core.get_mut().term.set_options(config);
+        let _ = self.listener.take();
+        self.full_damage = true;
     }
 
     /// Links in the id table (see the module docs), for tests.
@@ -665,5 +690,22 @@ impl TerminalEngine for AlacrittyEngine {
         // from the next take_damage.
         self.full_damage = true;
         self.drain();
+    }
+
+    fn set_cursor_default(&mut self, shape: CursorShape, blinking: bool) {
+        self.cursor_default = ansi::CursorStyle {
+            shape: match shape {
+                CursorShape::Block => AnsiCursorShape::Block,
+                CursorShape::Underline => AnsiCursorShape::Underline,
+                CursorShape::Bar => AnsiCursorShape::Beam,
+            },
+            blinking,
+        };
+        self.apply_options();
+    }
+
+    fn set_scrollback_lines(&mut self, lines: usize) {
+        self.scrollback_lines = lines;
+        self.apply_options();
     }
 }

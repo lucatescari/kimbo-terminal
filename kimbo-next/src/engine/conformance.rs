@@ -13,8 +13,8 @@
 
 use super::{CellText, CellWidth, RenderRow};
 use super::{
-    Color, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput, KeyMods, MouseAction,
-    MouseButton, MouseInput, OptionAsAlt, Rgb, TerminalEngine,
+    Color, CursorShape, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput, KeyMods,
+    MouseAction, MouseButton, MouseInput, OptionAsAlt, Rgb, TerminalEngine,
 };
 
 /// Builds a fresh engine of `cols` x `rows`. The engine keeps at least
@@ -45,6 +45,8 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     clear_buffer_keeps_cursor_row_on_top(make);
     clear_buffer_at_top_is_a_noop(make);
     clear_buffer_on_alternate_screen(make);
+    cursor_default_applies_until_decscusr(make);
+    scrollback_limit_shrinks_history(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -649,4 +651,67 @@ pub fn clear_buffer_on_alternate_screen(make: &MakeEngine) {
     assert_eq!(e.history_len(), 0);
     e.feed(b"\x1b[?1049l");
     assert_eq!(row_text(&*e, 0).as_deref(), Some("primary"), "primary kept");
+}
+
+/// The cursor the settings pick is the one a program gets until it sends
+/// DECSCUSR, and the one `CSI 0 SP q` returns to. A shape the program set
+/// stays when the settings change.
+pub fn cursor_default_applies_until_decscusr(make: &MakeEngine) {
+    let mut e = make(20, 5);
+    let shape = |e: &dyn TerminalEngine| (e.cursor().shape, e.cursor().blinking);
+    e.set_cursor_default(CursorShape::Bar, false);
+    assert_eq!(shape(&*e), (CursorShape::Bar, false), "the default applies");
+    e.set_cursor_default(CursorShape::Underline, true);
+    assert_eq!(shape(&*e), (CursorShape::Underline, true), "and follows");
+    e.set_cursor_default(CursorShape::Bar, false);
+    e.feed(b"\x1b[2 q");
+    assert_eq!(shape(&*e), (CursorShape::Block, false), "the program's");
+    e.set_cursor_default(CursorShape::Underline, true);
+    assert_eq!(
+        shape(&*e),
+        (CursorShape::Block, false),
+        "a shape the program set stays"
+    );
+    e.set_cursor_default(CursorShape::Bar, false);
+    e.feed(b"\x1b[0 q");
+    assert_eq!(
+        shape(&*e),
+        (CursorShape::Bar, false),
+        "CSI 0 SP q: the default"
+    );
+    e.set_cursor_default(CursorShape::Underline, false);
+    assert_eq!(
+        shape(&*e),
+        (CursorShape::Underline, false),
+        "after CSI 0 SP q the default follows again"
+    );
+}
+
+/// A smaller history limit drops the oldest history at once; a larger one
+/// keeps what is there and lets history grow again.
+pub fn scrollback_limit_shrinks_history(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.set_scrollback_lines(1000);
+    for i in 1..=300 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    assert_eq!(e.history_len(), 296);
+    assert_eq!(row_text(&*e, -1).as_deref(), Some("line 296"));
+    e.set_scrollback_lines(100);
+    assert!(e.history_len() <= 100, "history {}", e.history_len());
+    assert!(e.history_len() > 0, "history kept up to the limit");
+    assert_eq!(
+        row_text(&*e, -1).as_deref(),
+        Some("line 296"),
+        "the newest history row stays"
+    );
+    assert_eq!(row_text(&*e, 0).as_deref(), Some("line 297"), "screen kept");
+    let kept = e.history_len();
+    e.set_scrollback_lines(1000);
+    assert_eq!(e.history_len(), kept, "a larger limit keeps history");
+    for i in 301..=350 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    assert_eq!(e.history_len(), kept + 50, "history grows again");
+    assert_eq!(row_text(&*e, -1).as_deref(), Some("line 346"));
 }

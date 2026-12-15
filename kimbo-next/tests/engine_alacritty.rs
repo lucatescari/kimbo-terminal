@@ -350,3 +350,13 @@ fn clear_buffer_at_top_is_a_noop() {
 fn clear_buffer_on_alternate_screen() {
     conformance::clear_buffer_on_alternate_screen(MAKE);
 }
+
+#[test]
+fn cursor_default_applies_until_decscusr() {
+    conformance::cursor_default_applies_until_decscusr(MAKE);
+}
+
+#[test]
+fn scrollback_limit_shrinks_history() {
+    conformance::scrollback_limit_shrinks_history(MAKE);
+}

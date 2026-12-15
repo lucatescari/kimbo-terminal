@@ -344,7 +344,10 @@ impl Perform for Core {
             // DECSCUSR.
             (b'q', [b' ']) => {
                 let (shape, blinking) = match p {
-                    [] | [0] => (CursorStyle::Block, false),
+                    [] | [0] => {
+                        self.reset_cursor_style();
+                        return;
+                    }
                     [1] => (CursorStyle::Block, true),
                     [2] => (CursorStyle::Block, false),
                     [3] => (CursorStyle::Underline, true),
@@ -353,6 +356,7 @@ impl Perform for Core {
                     [6] => (CursorStyle::Bar, false),
                     _ => return,
                 };
+                self.cursor_by_program = true;
                 self.set_cursor_style(shape, blinking);
             }
             // DA1, DA2 and DA3; the parameters are ignored.

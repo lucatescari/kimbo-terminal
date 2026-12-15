@@ -717,6 +717,41 @@ fn bar_and_underline_cursor_shapes() {
     );
 }
 
+/// The cursor style from the settings (`cursor.style = "bar"`, through
+/// the settings store) draws a bar at the cell's left edge; the cell's
+/// centre stays background. No program sent DECSCUSR.
+fn bar_cursor_from_settings() {
+    let mut cx = headless();
+    let window = open_term(&mut cx, "bar-settings", 20, 4, "", font(14.0));
+    // Through a window update: the headless context's plain `update`
+    // does not run the global observers that carry the change.
+    cx.update_window(window.into(), |_, _, cx| {
+        kimbo_next::settings::update(cx, |s| {
+            s.config.cursor.style = "bar".into();
+            // Real clock: a steady cursor, so the frame always shows it.
+            s.config.cursor.blink = false;
+        })
+    })
+    .expect("window open");
+    let image = wait_and_capture(&mut cx, window, "a bar cursor", |_, cursor| {
+        cursor.shape == kimbo_next::engine::CursorShape::Bar && (cursor.x, cursor.y) == (0, 0)
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let at = cell(&mut cx, window, 0, 0);
+    let mid = at.origin.y + at.size.height / 2.0;
+    assert_pixel(
+        support::pixel(&image, scale, gpui::point(at.origin.x + px(1.0), mid)),
+        hex(theme.cursor),
+        "1 px right of the cell's left edge",
+    );
+    assert_pixel(
+        centre_pixel(&image, scale, at),
+        hex(theme.bg),
+        "the cell's centre",
+    );
+}
+
 /// A program that sets the background (OSC 11) raises ColorsChanged; the
 /// view reads the colours again and the default background repaints.
 fn program_background_colour_reaches_pixels() {
@@ -1228,7 +1263,7 @@ fn hidden_tab_comes_back_pixel_identical() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 14] = [
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -1258,6 +1293,7 @@ fn main() -> ExitCode {
             "bar_and_underline_cursor_shapes",
             bar_and_underline_cursor_shapes,
         ),
+        ("bar_cursor_from_settings", bar_cursor_from_settings),
         (
             "program_background_colour_reaches_pixels",
             program_background_colour_reaches_pixels,

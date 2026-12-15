@@ -105,6 +105,13 @@ pub fn headless() -> HeadlessAppContext {
     cx.update(|cx| {
         kimbo_next::init(cx);
         isolate_shell(cx, "headless");
+        // Frames here are drawn on the real clock: a blinking cursor would
+        // be hidden in half of them. The blink itself is tested on the
+        // test clock (`tests/term_view.rs`).
+        cx.set_global(kimbo_next::term_view::TerminalOptions {
+            cursor_blink: false,
+            ..Default::default()
+        });
         assert_eq!(
             *kimbo_next::look::current(cx),
             Look::builtin_default(),

@@ -255,4 +255,17 @@ impl TerminalEngine for KimboVtEngine {
         self.term.clear_buffer();
         self.drain_terminal();
     }
+
+    fn set_cursor_default(&mut self, shape: CursorShape, blinking: bool) {
+        let style = match shape {
+            CursorShape::Block => CursorStyle::Block,
+            CursorShape::Underline => CursorStyle::Underline,
+            CursorShape::Bar => CursorStyle::Bar,
+        };
+        self.term.set_cursor_default(style, blinking);
+    }
+
+    fn set_scrollback_lines(&mut self, lines: usize) {
+        self.term.set_scrollback_lines(lines);
+    }
 }
