@@ -1,0 +1,510 @@
+//! The keymap: today's default shortcuts, overrides read from today's
+//! config, live rebinding and the menu bar following it, on the gpui test
+//! platform.
+//!
+//! Keys go in through `simulate_keystrokes` (the keymap and gpui's
+//! dispatch, no System Events). The assertions read what the user sees:
+//! the tab and pane counts, the theme, the shortcut each menu item shows
+//! (what gpui writes onto the `NSMenuItem`), and the bytes a pane's
+//! program read. Config files are written under a temporary home and read
+//! with `DataPaths::from_home`, never from the real home.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use gpui::{
+    Keystroke, OperatingSystem, OwnedMenuItem, TestAppContext, VisualTestContext, WindowHandle,
+};
+use kimbo_next::data::DataPaths;
+use kimbo_next::keys::keymap::{self, RebindError};
+use kimbo_next::keys::Chord;
+use kimbo_next::look;
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
+
+/// Waits at a prompt-less shell; nothing on the screen matters here.
+const IDLE_SCRIPT: &str = "stty -echo; exec cat >/dev/null";
+
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn new_home() -> PathBuf {
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-keys-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("temp home");
+    home
+}
+
+/// `kimbo_next::init` with a fresh temporary home; returns the home.
+fn install(cx: &mut TestAppContext) -> PathBuf {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    let home = new_home();
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(TempHome(home.clone()));
+    });
+    home
+}
+
+/// Installs the overrides `home`'s config files hold, as `run` does.
+fn install_from(cx: &mut TestAppContext, home: &Path) {
+    cx.update(|cx| keymap::install(cx, &keymap::load_overrides(&DataPaths::from_home(home))));
+}
+
+/// Writes `text` to `rel` under `home`, creating its folders.
+fn write_file(home: &Path, rel: &str, text: &str) {
+    let path = home.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+const LEGACY_CONFIG: &str = "Library/Application Support/kimbo/config.toml";
+const OWN_CONFIG: &str = "Library/Application Support/kimbo-next/config.toml";
+
+fn set_launch(cx: &mut gpui::App, script: &str) {
+    let home = cx.global::<TempHome>().0.clone();
+    let mut launch = TerminalLaunch::isolated_sh(home);
+    launch.pane.cols = 80;
+    launch.pane.rows = 24;
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+    launch.fit_to_window = false;
+    cx.set_global(launch);
+}
+
+async fn open(
+    cx: &mut TestAppContext,
+    script: &str,
+) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    cx.update(|cx| set_launch(cx, script));
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    (handle, vcx)
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+fn active(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .expect("window open")
+}
+
+fn pane_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| {
+            let tabs = root.tabs();
+            tabs.panes(tabs.active()).len()
+        })
+        .expect("window open")
+}
+
+fn chord(s: &str) -> Chord {
+    Chord::parse(s).expect("valid chord")
+}
+
+/// One menu item as the menu bar shows it: its title and the shortcut gpui
+/// puts on the `NSMenuItem` (the first key binding of its action).
+#[derive(Debug, PartialEq)]
+struct ShownItem {
+    title: String,
+    shortcut: Option<String>,
+}
+
+fn shown_menus(cx: &mut TestAppContext) -> Vec<(String, Vec<ShownItem>)> {
+    cx.update(|cx| {
+        let menus = cx
+            .get_menus()
+            .expect("the test platform keeps the menus it was given");
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        menus
+            .into_iter()
+            .map(|menu| {
+                let items = menu
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        OwnedMenuItem::Action { name, action, .. } => Some(ShownItem {
+                            title: name.clone(),
+                            shortcut: keymap.bindings_for_action(action.as_ref()).next().map(
+                                |binding| {
+                                    binding
+                                        .keystrokes()
+                                        .iter()
+                                        .map(|k| k.unparse(OperatingSystem::Mac))
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                },
+                            ),
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                (menu.name.to_string(), items)
+            })
+            .collect()
+    })
+}
+
+fn item(title: &str, shortcut: Option<&'static str>) -> ShownItem {
+    ShownItem {
+        title: title.into(),
+        shortcut: shortcut.map(|c| Keystroke::parse(c).unwrap().unparse(OperatingSystem::Mac)),
+    }
+}
+
+/// The shortcut the menu `menu` shows on its item `title`.
+fn menu_shortcut(cx: &mut TestAppContext, menu: &str, title: &str) -> Option<String> {
+    let menus = shown_menus(cx);
+    let (_, items) = menus
+        .into_iter()
+        .find(|(name, _)| name == menu)
+        .unwrap_or_else(|| panic!("no {menu} menu"));
+    items
+        .into_iter()
+        .find(|i| i.title == title)
+        .unwrap_or_else(|| panic!("no {menu} > {title}"))
+        .shortcut
+}
+
+fn assert_menu(cx: &mut TestAppContext, menu: &str, title: &str, shortcut: Option<&'static str>) {
+    assert_eq!(
+        menu_shortcut(cx, menu, title),
+        item(title, shortcut).shortcut,
+        "{menu} > {title}"
+    );
+}
+
+fn overrides(cx: &mut TestAppContext) -> BTreeMap<String, String> {
+    cx.update(|cx| keymap::overrides(cx))
+}
+
+fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+/// ⌘[ and ⌘] switch tabs (wrapping) as today, ⌃Tab no longer does, ⌘D
+/// splits, and the resolved chords display as today's settings show them.
+#[gpui::test]
+async fn default_chords_dispatch_todays_actions(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(active(&mut vcx, handle), 1);
+    vcx.simulate_keystrokes("cmd-[");
+    assert_eq!(active(&mut vcx, handle), 0, "⌘[ goes back");
+    vcx.simulate_keystrokes("cmd-[");
+    assert_eq!(active(&mut vcx, handle), 1, "⌘[ wraps to the last");
+    vcx.simulate_keystrokes("cmd-]");
+    assert_eq!(active(&mut vcx, handle), 0, "⌘] wraps to the first");
+    vcx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(
+        active(&mut vcx, handle),
+        0,
+        "⌃Tab switches nothing: today's app has no such key"
+    );
+    vcx.simulate_keystrokes("cmd-d");
+    assert_eq!(pane_count(&mut vcx, handle), 2, "⌘D splits");
+    cx.update(|cx| {
+        assert_eq!(
+            keymap::active_chord(cx, "next_tab").unwrap().display(),
+            "⌘]"
+        );
+        assert_eq!(keymap::active_chord(cx, "clear").unwrap().display(), "⌘L");
+    });
+    assert_menu(cx, "Window", "Show Next Tab", Some("cmd-]"));
+    assert_menu(cx, "Window", "Show Previous Tab", Some("cmd-["));
+}
+
+/// ⌘⇧T is Reopen Closed Tab now: it leaves the theme alone.
+#[gpui::test]
+async fn cmd_shift_t_no_longer_cycles_theme(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-shift-t");
+    settle(&mut vcx);
+    cx.update(|cx| {
+        assert_eq!(look::current(cx).theme.slug, "kimbo-dark");
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let first = keymap
+            .bindings_for_action(&kimbo_next::ReopenClosedTab)
+            .next()
+            .expect("Reopen Closed Tab has a key");
+        assert_eq!(
+            first.keystrokes()[0].unparse(OperatingSystem::Mac),
+            Keystroke::parse("cmd-shift-t")
+                .unwrap()
+                .unparse(OperatingSystem::Mac)
+        );
+        assert!(
+            keymap
+                .bindings_for_action(&kimbo_next::CycleTheme)
+                .next()
+                .is_none(),
+            "CycleTheme has no key"
+        );
+        assert_eq!(
+            keymap::chord_for_action(cx, &kimbo_next::ReopenClosedTab),
+            Some(chord("cmd-shift-t"))
+        );
+        assert_eq!(
+            keymap::chord_for_action(cx, &kimbo_next::SelectTab3),
+            Some(chord("cmd-3"))
+        );
+        assert_eq!(keymap::chord_for_action(cx, &kimbo_next::CycleTheme), None);
+    });
+}
+
+/// An override in today's config.toml moves New Tab: the new chord opens
+/// a tab, the old one does nothing, and File > New Tab shows the new one.
+#[gpui::test]
+async fn overrides_from_todays_config_apply(cx: &mut TestAppContext) {
+    let home = install(cx);
+    write_file(
+        &home,
+        LEGACY_CONFIG,
+        "[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
+    );
+    install_from(cx, &home);
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-alt-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘⌥T opens a tab");
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T no longer does");
+    assert_menu(cx, "File", "New Tab", Some("cmd-alt-t"));
+    assert_eq!(overrides(cx), map(&[("new_tab", "cmd-alt-t")]));
+}
+
+/// Kimbo Next's own config.toml is read whole in place of today's.
+#[gpui::test]
+async fn own_config_file_wins_over_todays(cx: &mut TestAppContext) {
+    let home = install(cx);
+    write_file(
+        &home,
+        LEGACY_CONFIG,
+        "[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
+    );
+    write_file(
+        &home,
+        OWN_CONFIG,
+        "[keybindings.bindings]\nquit = \"cmd-alt-q\"\n",
+    );
+    install_from(cx, &home);
+    assert_eq!(overrides(cx), map(&[("quit", "cmd-alt-q")]));
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T opens a tab");
+}
+
+/// Unknown ids, chords without ⌘, reserved keys, garbage and chords an
+/// earlier action holds are all dropped; the first owner in registry order
+/// wins. A broken config.toml leaves the defaults.
+#[gpui::test]
+async fn bad_overrides_are_ignored_first_owner_wins(cx: &mut TestAppContext) {
+    let home = install(cx);
+    write_file(
+        &home,
+        LEGACY_CONFIG,
+        "[keybindings.bindings]\n\
+         new_tab = \"cmd-x\"\n\
+         close_tab = \"cmd-x\"\n\
+         bogus = \"cmd-j\"\n\
+         split_vertical = \"ctrl-d\"\n\
+         find = \"cmd-1\"\n\
+         quit = \"garbage\"\n\
+         projects = \"cmd-d\"\n",
+    );
+    install_from(cx, &home);
+    assert_eq!(overrides(cx), map(&[("new_tab", "cmd-x")]));
+    cx.update(|cx| {
+        let at = |id: &str| keymap::active_chord(cx, id);
+        assert_eq!(at("close_tab"), Some(chord("cmd-shift-w")));
+        assert_eq!(at("split_vertical"), Some(chord("cmd-d")));
+        assert_eq!(at("projects"), Some(chord("cmd-o")));
+        assert_eq!(at("find"), Some(chord("cmd-f")));
+        assert_eq!(at("quit"), Some(chord("cmd-q")));
+    });
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-x");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘X opens a tab");
+    vcx.simulate_keystrokes("cmd-d");
+    assert_eq!(pane_count(&mut vcx, handle), 2, "⌘D still splits");
+
+    // An override that takes a later action's default leaves that action
+    // with no key, and its menu item with no shortcut.
+    write_file(
+        &home,
+        LEGACY_CONFIG,
+        "[keybindings.bindings]\nnew_tab = \"cmd-d\"\n",
+    );
+    install_from(cx, &home);
+    vcx.simulate_keystrokes("cmd-d");
+    assert_eq!(tab_count(&mut vcx, handle), 3, "⌘D opens a tab");
+    assert_eq!(pane_count(&mut vcx, handle), 1, "and splits nothing");
+    assert_eq!(
+        cx.update(|cx| keymap::active_chord(cx, "split_vertical")),
+        None
+    );
+    assert_menu(cx, "View", "Split Right", None);
+
+    // A config.toml that is not TOML: defaults.
+    write_file(&home, LEGACY_CONFIG, "not toml [[");
+    install_from(cx, &home);
+    assert_eq!(overrides(cx), BTreeMap::new());
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 4, "⌘T opens a tab");
+}
+
+/// A rebind made once reaches every window: the new chord splits in B,
+/// the old one no longer splits in A, which nobody touched.
+#[gpui::test]
+async fn rebind_applies_live_in_every_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx, IDLE_SCRIPT).await;
+    let (b, mut vcx_b) = open(cx, IDLE_SCRIPT).await;
+    cx.update(|cx| keymap::rebind(cx, "split_vertical", &chord("cmd-alt-d")))
+        .expect("rebind");
+    vcx_b.simulate_keystrokes("cmd-alt-d");
+    assert_eq!(pane_count(&mut vcx_b, b), 2, "⌘⌥D splits in B");
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    vcx_a.simulate_keystrokes("cmd-d");
+    assert_eq!(pane_count(&mut vcx_a, a), 1, "⌘D no longer splits in A");
+    vcx_a.simulate_keystrokes("cmd-alt-d");
+    assert_eq!(pane_count(&mut vcx_a, a), 2, "⌘⌥D splits in A");
+    assert_menu(cx, "View", "Split Right", Some("cmd-alt-d"));
+    assert_eq!(overrides(cx), map(&[("split_vertical", "cmd-alt-d")]));
+}
+
+/// Rebinding refuses a chord another action or a fixed key holds, a chord
+/// without ⌘ and an unknown action, with today's messages; none of the
+/// refusals changes anything.
+#[gpui::test]
+async fn rebind_refuses_conflicts_and_chords_without_cmd(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    cx.update(|cx| {
+        let err = keymap::rebind(cx, "new_tab", &chord("cmd-d")).unwrap_err();
+        assert_eq!(
+            err,
+            RebindError::AlreadyBound {
+                chord: chord("cmd-d"),
+                owner: "Split right"
+            }
+        );
+        assert_eq!(err.to_string(), "⌘D is already bound to Split right");
+        let err = keymap::rebind(cx, "new_tab", &chord("cmd-m")).unwrap_err();
+        assert_eq!(err.to_string(), "⌘M is already bound to Minimize");
+        let err = keymap::rebind(cx, "new_tab", &chord("ctrl-t")).unwrap_err();
+        assert_eq!(err, RebindError::MustIncludeCmd);
+        assert_eq!(err.to_string(), "Shortcuts must include ⌘");
+        assert_eq!(
+            keymap::rebind(cx, "nope", &chord("cmd-j")),
+            Err(RebindError::UnknownAction)
+        );
+        assert_eq!(keymap::rebind(cx, "new_tab", &chord("cmd-t")), Ok(()));
+        assert_eq!(
+            keymap::owner_label(cx, &chord("cmd-d")),
+            Some("Split right")
+        );
+        assert_eq!(
+            keymap::owner_label(cx, &chord("cmd-1")),
+            Some("Switch to tab 1")
+        );
+        assert_eq!(keymap::owner_label(cx, &chord("cmd-j")), None);
+    });
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T still opens a tab");
+    assert_eq!(overrides(cx), BTreeMap::new());
+}
+
+/// Reset drops every override: the defaults work again and the menus show
+/// them.
+#[gpui::test]
+async fn reset_restores_defaults_and_menus(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    cx.update(|cx| {
+        keymap::rebind(cx, "new_tab", &chord("cmd-alt-t")).unwrap();
+        keymap::rebind(cx, "close_pane", &chord("cmd-alt-w")).unwrap();
+    });
+    assert_menu(cx, "File", "New Tab", Some("cmd-alt-t"));
+    assert_menu(cx, "File", "Close Pane", Some("cmd-alt-w"));
+    cx.update(keymap::reset);
+    assert_eq!(overrides(cx), BTreeMap::new());
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T opens a tab again");
+    assert_menu(cx, "File", "New Tab", Some("cmd-t"));
+    assert_menu(cx, "File", "Close Pane", Some("cmd-w"));
+}
+
+/// The keys whose handlers later blocks add (and ⌘C, ⌘A) reach no program
+/// and change no tab or pane.
+#[gpui::test]
+async fn hook_keys_send_nothing_and_change_nothing(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let input = home.join("in");
+    let ready = home.join("ready");
+    let script = format!(
+        "stty raw -echo; : > '{}'; exec cat > '{}'",
+        ready.display(),
+        input.display()
+    );
+    let (handle, mut vcx) = open(cx, &script).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the pane never started"
+        );
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("cmd-shift-t cmd-, cmd-f cmd-shift-up cmd-shift-down cmd-c cmd-a");
+    for _ in 0..15 {
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        std::fs::read(&input).unwrap_or_default(),
+        Vec::<u8>::new(),
+        "a ⌘ key reached the program"
+    );
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    assert_eq!(pane_count(&mut vcx, handle), 1);
+}

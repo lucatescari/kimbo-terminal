@@ -19,7 +19,7 @@ pub mod term_view;
 pub mod version;
 mod window;
 
-use gpui::{actions, App, Application, KeyBinding, QuitMode, TaskExt as _};
+use gpui::{actions, App, Application, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
@@ -40,9 +40,9 @@ actions!(
         /// Close the tab in front with all its panes, and the window with
         /// its last tab (File > Close Tab, ⌘⇧W).
         CloseTab,
-        /// The next tab, wrapping (⌃Tab).
+        /// The next tab, wrapping (Window > Show Next Tab, ⌘]).
         NextTab,
-        /// The previous tab, wrapping (⌃⇧Tab).
+        /// The previous tab, wrapping (Window > Show Previous Tab, ⌘[).
         PrevTab,
         /// Tabs one to nine (⌘1 to ⌘9).
         SelectTab1,
@@ -78,7 +78,8 @@ actions!(
         FocusPaneLeft,
         /// The next pane, wrapping (⌘→).
         FocusPaneRight,
-        /// Debug: switch to the next theme of the look's list (⌘⇧T).
+        /// Debug: switch to the next theme of the look's list. No key: ⌘⇧T
+        /// is Reopen Closed Tab, as today.
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
         Paste,
@@ -130,12 +131,14 @@ impl gpui::Global for QuitRequests {}
 /// Registers Kimbo's key bindings, the global Quit handler and the menu bar.
 /// Call once per app, before opening windows.
 ///
-/// The menu items take their shortcuts from these bindings (gpui looks the
-/// action up in the keymap when it builds each `NSMenuItem`), so ⌘Q, ⌘T,
-/// ⌘W, ⌘⇧W, ⌘D, ⌘⇧D, ⌘M and ⌃⌘F stay on the menu items. Without them those
-/// keys would fall through to macOS defaults. ⌘W is Close Pane and ⌘⇧W
-/// Close Tab (File menu); a tab's last pane closes the tab, and the last
-/// tab the window. Window > Close (CloseWindow) has no key of its own.
+/// The bindings come from [`keys::keymap`] (today's defaults, plus the
+/// user's overrides when [`run`] installed them first). The menu items take
+/// their shortcuts from the keymap (gpui looks the action up when it builds
+/// each `NSMenuItem`), so ⌘Q, ⌘T, ⌘W, ⌘⇧W, ⌘D, ⌘⇧D, ⌘M and ⌃⌘F stay on the
+/// menu items. Without them those keys would fall through to macOS
+/// defaults. ⌘W is Close Pane and ⌘⇧W Close Tab (File menu); a tab's last
+/// pane closes the tab, and the last tab the window. Window > Close
+/// (CloseWindow) has no key of its own.
 ///
 /// Installs the built-in [`look::Look`] unless one is set already, so tests
 /// and `--bench` never read the user's files; [`run`] then installs the
@@ -143,33 +146,6 @@ impl gpui::Global for QuitRequests {}
 pub fn init(cx: &mut App) {
     look::fonts::register(cx);
     look::init(cx);
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-t", NewTab, None),
-        KeyBinding::new("cmd-w", ClosePane, None),
-        KeyBinding::new("cmd-shift-w", CloseTab, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        KeyBinding::new("cmd-1", SelectTab1, None),
-        KeyBinding::new("cmd-2", SelectTab2, None),
-        KeyBinding::new("cmd-3", SelectTab3, None),
-        KeyBinding::new("cmd-4", SelectTab4, None),
-        KeyBinding::new("cmd-5", SelectTab5, None),
-        KeyBinding::new("cmd-6", SelectTab6, None),
-        KeyBinding::new("cmd-7", SelectTab7, None),
-        KeyBinding::new("cmd-8", SelectTab8, None),
-        KeyBinding::new("cmd-9", SelectTab9, None),
-        KeyBinding::new("cmd-m", MinimizeWindow, None),
-        KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
-        KeyBinding::new("cmd-shift-t", CycleTheme, None),
-        KeyBinding::new("cmd-d", SplitRight, None),
-        KeyBinding::new("cmd-shift-d", SplitDown, None),
-        KeyBinding::new("cmd-up", FocusPaneUp, None),
-        KeyBinding::new("cmd-down", FocusPaneDown, None),
-        KeyBinding::new("cmd-left", FocusPaneLeft, None),
-        KeyBinding::new("cmd-right", FocusPaneRight, None),
-        KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
-    ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
     cx.on_action(|_: &Quit, cx| {
@@ -178,7 +154,9 @@ pub fn init(cx: &mut App) {
         }
         cx.quit();
     });
-    cx.set_menus(app_menus());
+    // The keymap: today's defaults with the user's overrides, then the
+    // menu bar built from it.
+    keys::keymap::init(cx);
     // AppKit only on the main thread; gpui's test platform runs tests on
     // worker threads, where there is no composition to end.
     #[cfg(target_os = "macos")]
@@ -219,6 +197,9 @@ pub fn run() {
         build.build_id.as_deref().unwrap_or("no build id")
     );
     application().run(|cx| {
+        if let Some(paths) = data::DataPaths::from_env() {
+            keys::keymap::install(cx, &keys::keymap::load_overrides(&paths));
+        }
         init(cx);
         install_startup(cx);
         open_main_window(cx).detach_and_log_err(cx);

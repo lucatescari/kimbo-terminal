@@ -346,7 +346,7 @@ async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
+async fn cycle_theme_cycles_builtin_themes(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     let names = BUILTIN_SLUGS;
@@ -367,7 +367,8 @@ async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
         .expect("starts on a builtin theme");
     assert_eq!(names[start], "kimbo-dark");
     for step in 1..=names.len() {
-        vcx.simulate_keystrokes("cmd-shift-t");
+        // No key: ⌘⇧T is Reopen Closed Tab now (tests/keys.rs).
+        vcx.dispatch_action(kimbo_next::CycleTheme);
         let expected = theme(names[(start + step) % names.len()], 1.0);
         let (name, bg) = current(&mut vcx);
         assert_eq!(name, expected.theme.name);
@@ -711,7 +712,7 @@ fn item(title: &str, shortcut: Option<&str>) -> ShownItem {
 /// (⌘T), Close Pane (⌘W) and Close Tab (⌘⇧W), a View menu with Split Right (⌘D) and Split
 /// Down (⌘⇧D), and a menu named exactly "Window" (gpui makes
 /// that one AppKit's Windows menu) with Minimize (⌘M), Zoom, Enter Full
-/// Screen (⌃⌘F), Show Next Tab (⌃Tab), Show Previous Tab (⌃⇧Tab) and Close
+/// Screen (⌃⌘F), Show Next Tab (⌘]), Show Previous Tab (⌘[) and Close
 /// (the whole window, no key: ⌘W is Close Pane, which closes the tab with
 /// its last pane and the window with its last tab). The shortcuts are what gpui writes onto the
 /// `NSMenuItem`s, so each one stays a real menu accelerator instead of
@@ -747,8 +748,8 @@ fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
                     item("Minimize", Some("cmd-m")),
                     item("Zoom", None),
                     item("Enter Full Screen", Some("ctrl-cmd-f")),
-                    item("Show Next Tab", Some("ctrl-tab")),
-                    item("Show Previous Tab", Some("ctrl-shift-tab")),
+                    item("Show Next Tab", Some("cmd-]")),
+                    item("Show Previous Tab", Some("cmd-[")),
                     item("Close", None),
                 ]
             ),

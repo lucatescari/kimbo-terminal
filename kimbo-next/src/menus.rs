@@ -14,7 +14,7 @@ pub const APP_NAME: &str = "Kimbo Next";
 /// The app menu (Quit), the File menu (New Tab, Close Pane, Close Tab), the View menu
 /// (Split Right, Split Down) and the Window
 /// menu (Minimize, Zoom, Enter Full Screen, Show Next Tab, Show Previous
-/// Tab, Close). Shortcuts come from the key bindings in [`crate::init`];
+/// Tab, Close). Shortcuts come from the live keymap ([`crate::keys::keymap`]);
 /// ⌘W sits on File > Close Pane and ⌘⇧W on File > Close Tab, so neither
 /// falls through to macOS.
 pub fn app_menus() -> Vec<Menu> {

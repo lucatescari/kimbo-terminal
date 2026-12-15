@@ -581,13 +581,13 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
-    /// The next tab, wrapping (⌃Tab).
+    /// The next tab, wrapping (⌘]).
     fn activate_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_next(window, cx);
         self.autosave_now(cx);
     }
 
-    /// The previous tab, wrapping (⌃⇧Tab).
+    /// The previous tab, wrapping (⌘[).
     fn activate_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate_prev(window, cx);
         self.autosave_now(cx);

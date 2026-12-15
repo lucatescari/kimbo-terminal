@@ -1,6 +1,7 @@
 //! Shortcut chords and the registry of rebindable actions.
 
 pub mod chord;
+pub mod keymap;
 pub mod registry;
 
 pub use chord::Chord;
