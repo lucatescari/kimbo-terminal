@@ -335,4 +335,11 @@ pub trait TerminalEngine: Send {
     /// Bytes the grid and its history hold.
     fn memory_bytes(&self) -> usize;
     fn capabilities(&self) -> EngineCaps;
+    /// Clear buffer (Kimbo's ⌘L), what xterm.js `Terminal.clear()` does:
+    /// the cursor's row becomes the top row, every other row of the screen
+    /// and all history are erased, and the cursor keeps its column. Nothing
+    /// happens with the cursor on row 0 and no history. The alternate
+    /// screen follows the same rule. Damages the whole screen and writes
+    /// nothing to the PTY.
+    fn clear_buffer(&mut self);
 }

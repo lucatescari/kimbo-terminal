@@ -445,6 +445,18 @@ impl TerminalView {
         self.scroll_accum = 0.0;
     }
 
+    /// Clear buffer (⌘L), as today's `term.clear()`: the engine keeps the
+    /// cursor's row on top and drops the rest of the screen and the
+    /// history (see `TerminalEngine::clear_buffer`); the view follows
+    /// the bottom again and shapes every row anew. The program is told
+    /// nothing.
+    pub fn clear_buffer(&mut self, cx: &mut Context<Self>) {
+        self.pane.engine().clear_buffer();
+        self.scroll_to_bottom();
+        self.clear_row_cache();
+        cx.notify();
+    }
+
     /// Sends the user's input (keys, pastes) to the program. Typing
     /// scrolls to the bottom. Returns `false` when the pane refused it
     /// (its pending input is full; the pane logs that).

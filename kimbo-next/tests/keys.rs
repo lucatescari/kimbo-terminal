@@ -508,3 +508,143 @@ async fn hook_keys_send_nothing_and_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, handle), 1);
     assert_eq!(pane_count(&mut vcx, handle), 1);
 }
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+/// The terminal in front of `handle`'s window.
+fn front_view(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> gpui::Entity<kimbo_next::TerminalView> {
+    handle
+        .update(vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("a terminal")
+}
+
+/// What `view` drew in its last frame and the history its engine holds.
+fn seen(
+    vcx: &mut VisualTestContext,
+    view: &gpui::Entity<kimbo_next::TerminalView>,
+) -> (Vec<String>, usize) {
+    draw(vcx);
+    vcx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.visible_text(), view.pane().engine().history_len())
+    })
+}
+
+/// Draws until `view` shows a row satisfying `pred`.
+fn wait_seen(
+    vcx: &mut VisualTestContext,
+    view: &gpui::Entity<kimbo_next::TerminalView>,
+    what: &str,
+    pred: impl Fn(&[String]) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let (rows, _) = seen(vcx, view);
+        if pred(&rows) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the view never showed {what}; it shows: {rows:#?}"
+        );
+        settle(vcx);
+    }
+}
+
+/// ⌘L clears the focused pane as xterm.js `clear()` does today: the
+/// prompt row moves to the top, the other rows and the scrollback go, the
+/// view follows the bottom again, and the program gets no byte. Its next
+/// output lands after the prompt.
+#[gpui::test]
+async fn cmd_l_clears_scrollback_and_keeps_the_prompt(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let input = home.join("in");
+    let go = home.join("go");
+    let script = format!(
+        "stty raw -echo opost onlcr; seq 1 200; printf 'prompt> '; \
+         while [ ! -e '{go}' ]; do sleep 0.05; done; printf next; exec cat > '{input}'",
+        go = go.display(),
+        input = input.display()
+    );
+    let (handle, mut vcx) = open(cx, &script).await;
+    let view = front_view(&mut vcx, handle);
+    wait_seen(&mut vcx, &view, "the prompt", |rows| {
+        rows.iter().any(|r| r == "prompt>")
+    });
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    let (before, history) = seen(&mut vcx, &view);
+    assert!(history > 0, "setup: the output scrolled into history");
+    assert!(
+        !before.iter().any(|r| r == "prompt>"),
+        "setup: scrolled back"
+    );
+
+    vcx.simulate_keystrokes("cmd-l");
+    let (rows, history) = seen(&mut vcx, &view);
+    assert_eq!(rows[0], "prompt>", "the prompt row is on top");
+    for (y, row) in rows.iter().enumerate().skip(1) {
+        assert_eq!(row, "", "row {y} is empty");
+    }
+    assert_eq!(history, 0, "the scrollback is gone");
+    assert_eq!(vcx.update(|_, cx| view.read(cx).viewport_offset()), 0);
+
+    std::fs::write(&go, b"").unwrap();
+    wait_seen(&mut vcx, &view, "the next output", |rows| {
+        rows.first().is_some_and(|r| r == "prompt> next")
+    });
+    for _ in 0..10 {
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        std::fs::read(&input).unwrap_or_default(),
+        Vec::<u8>::new(),
+        "⌘L reached the program"
+    );
+}
+
+/// ⌘L clears only the focused pane of the window in front: the other pane
+/// of its tab and another window's pane keep their rows and history.
+#[gpui::test]
+async fn clear_leaves_other_panes_and_windows_alone(cx: &mut TestAppContext) {
+    install(cx);
+    let script = "stty -echo; seq 1 100; exec cat >/dev/null";
+    let (a, mut vcx_a) = open(cx, script).await;
+    let p = front_view(&mut vcx_a, a);
+    vcx_a.simulate_keystrokes("cmd-d");
+    assert_eq!(pane_count(&mut vcx_a, a), 2);
+    let q = front_view(&mut vcx_a, a);
+    assert_ne!(p.entity_id(), q.entity_id(), "the new pane has focus");
+    let (b, mut vcx_b) = open(cx, script).await;
+    let r = front_view(&mut vcx_b, b);
+    let full = |rows: &[String]| rows.iter().any(|r| r == "100");
+    wait_seen(&mut vcx_a, &p, "P's output", full);
+    wait_seen(&mut vcx_a, &q, "Q's output", full);
+    wait_seen(&mut vcx_b, &r, "B's output", full);
+    let p_before = seen(&mut vcx_a, &p);
+    let r_before = seen(&mut vcx_b, &r);
+    assert!(p_before.1 > 0 && r_before.1 > 0, "setup: history");
+
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    vcx_a.simulate_keystrokes("cmd-l");
+    let (q_rows, q_history) = seen(&mut vcx_a, &q);
+    assert!(
+        q_rows.iter().all(|r| r.is_empty()),
+        "Q is cleared: {q_rows:#?}"
+    );
+    assert_eq!(q_history, 0, "Q's history is gone");
+    assert_eq!(seen(&mut vcx_a, &p), p_before, "P is untouched");
+    assert_eq!(seen(&mut vcx_b, &r), r_before, "window B is untouched");
+}

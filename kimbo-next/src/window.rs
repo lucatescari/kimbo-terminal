@@ -22,10 +22,10 @@ use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
-    FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1, SelectTab2,
-    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, SplitDown,
-    SplitRight, ToggleFullscreen, ZoomWindow,
+    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
+    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
+    SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -730,6 +730,11 @@ impl Render for KimboWindow {
             }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
                 this.cycle_theme(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearBuffer, _, cx| {
+                if let Some(view) = this.tabs.active_view() {
+                    view.update(cx, |view, cx| view.clear_buffer(cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(

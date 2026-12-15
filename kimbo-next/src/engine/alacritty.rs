@@ -151,6 +151,9 @@ pub struct AlacrittyEngine {
     seen_colors: [Option<ansi::Rgb>; 259],
     /// The hold as last reported with [`EngineEvent::RenderHold`].
     seen_hold: bool,
+    /// The next [`TerminalEngine::take_damage`] is full: set by changes
+    /// made through the grid, which alacritty's damage tracking misses.
+    full_damage: bool,
 }
 
 impl AlacrittyEngine {
@@ -190,6 +193,7 @@ impl AlacrittyEngine {
             events: Vec::new(),
             seen_colors: [None; 259],
             seen_hold: false,
+            full_damage: false,
         }
     }
 
@@ -458,6 +462,9 @@ impl TerminalEngine for AlacrittyEngine {
             }
         };
         core.term.reset_damage();
+        if std::mem::take(&mut self.full_damage) {
+            return EngineDamage::Full;
+        }
         damage
     }
 
@@ -634,5 +641,29 @@ impl TerminalEngine for AlacrittyEngine {
             cwd_osc7: false,
             compression: false,
         }
+    }
+
+    fn clear_buffer(&mut self) {
+        let core = self.core.get_mut();
+        core.settle();
+        let grid = core.term.grid_mut();
+        let y = grid.cursor.point.line.0.max(0) as usize;
+        if y == 0 && grid.history_size() == 0 {
+            return;
+        }
+        let lines = grid.screen_lines();
+        // The cursor's row to the top: the rows above go into history
+        // (none on the alternate screen), which is then dropped.
+        grid.scroll_up(&(Line(0)..Line(lines as i32)), y);
+        grid.clear_history();
+        let blank = Cell::default();
+        for line in 1..lines {
+            grid[Line(line as i32)].reset(&blank);
+        }
+        grid.cursor.point.line = Line(0);
+        // alacritty keeps its damage tracking private: report the redraw
+        // from the next take_damage.
+        self.full_damage = true;
+        self.drain();
     }
 }
