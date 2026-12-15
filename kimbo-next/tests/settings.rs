@@ -1641,3 +1641,191 @@ async fn notification_position_moves_visible_toasts(cx: &mut TestAppContext) {
     wait_saved(&mut vcx_a);
     assert_eq!(own_config(&home).toast.position, "top");
 }
+
+// ---------------------------------------------------------------------------
+// The Font page
+// ---------------------------------------------------------------------------
+
+/// Settings open at Font in the board's window size.
+fn open_font(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::Font), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+/// Every pane's font in the window, hidden tabs included.
+fn pane_fonts(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Vec<kimbo_config::look::TerminalFont> {
+    handle
+        .update(vcx, |root, _, cx| {
+            let mut out = Vec::new();
+            root.tabs()
+                .for_each_view(cx, |view, _| out.push(view.font().clone()));
+            out
+        })
+        .expect("window open")
+}
+
+/// Clicks the number field `label`, replaces its text with `text` and
+/// presses Enter.
+fn type_number(vcx: &mut VisualTestContext, label: &str, text: &str) {
+    click_on(vcx, &format!("number:{label}"));
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_input(text);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+}
+
+#[gpui::test]
+async fn font_controls_apply_to_every_pane(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    // A second tab in A: a hidden pane takes the font too.
+    a.update(&mut vcx_a, |root, window, cx| {
+        root.new_tab_in(None, window, cx)
+    })
+    .unwrap();
+    settle(&mut vcx_a);
+    let view = open_font(&mut vcx_a, a);
+    assert_eq!(
+        rows_shown(&mut vcx_a, &view),
+        [
+            ("Terminal font".to_string(), String::new()),
+            (
+                "Size".to_string(),
+                "12–20px works well on retina displays.".to_string()
+            ),
+            ("Line height".to_string(), String::new()),
+            (
+                "Enable ligatures".to_string(),
+                "Renders →, =>, ≠, etc. as glyphs.".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Size").as_deref(),
+        Some("12.5")
+    );
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Line height").as_deref(),
+        Some("1.6")
+    );
+
+    type_number(&mut vcx_a, "Size", "16");
+    type_number(&mut vcx_a, "Line height", "1.25");
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        draw(vcx);
+        let fonts = pane_fonts(vcx, h);
+        assert!(!fonts.is_empty());
+        for font in &fonts {
+            assert_eq!(font.size, 16.0, "every pane takes the size");
+            assert_eq!(font.line_height, 1.25, "every pane takes the line height");
+        }
+    }
+    assert_eq!(pane_fonts(&mut vcx_a, a).len(), 2, "both tabs of A");
+    wait_saved(&mut vcx_a);
+    let saved = own_config(&home).font;
+    assert_eq!(saved.size, 16.0);
+    assert_eq!(saved.line_height, 1.25);
+
+    // Family: JetBrains Mono, picked with the keys. (The gpui test
+    // platform's text system lists only the bundled fonts, so Menlo is
+    // not offered here; JetBrains Mono is bundled and always listed.)
+    let choices = vcx_a.update(|_, cx| {
+        let installed = kimbo_next::look::fonts::installed_families(cx);
+        kimbo_next::settings_ui::pages::font_choices(&installed, "Geist Mono")
+    });
+    let jetbrains = choices
+        .iter()
+        .position(|f| f == "JetBrains Mono")
+        .unwrap_or_else(|| panic!("JetBrains Mono listed: {choices:?}"));
+    click_on(&mut vcx_a, "select:Terminal font");
+    vcx_a.simulate_keystrokes(&vec!["down"; jetbrains].join(" "));
+    vcx_a.simulate_keystrokes("enter");
+    settle(&mut vcx_a);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Terminal font").as_deref(),
+        Some("JetBrains Mono")
+    );
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        draw(vcx);
+        // The family each pane takes. (The drawn family is the
+        // fallback here: the test platform measures with no system or
+        // bundled faces; term_pixels checks real redraws.)
+        for font in pane_fonts(vcx, h) {
+            assert_eq!(font.family, "JetBrains Mono");
+        }
+    }
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_config(&home).font.family, "JetBrains Mono");
+}
+
+#[gpui::test]
+async fn preview_follows_the_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    open_font(&mut vcx_a, a);
+    let before = bounds(&mut vcx_a, "font-preview");
+    type_number(&mut vcx_a, "Size", "20");
+    let after = bounds(&mut vcx_a, "font-preview");
+    assert!(
+        after.size.height > before.size.height,
+        "the preview grows: {:?} -> {:?}",
+        before.size.height,
+        after.size.height
+    );
+
+    assert!(vcx_a.update(|_, cx| cx
+        .global::<kimbo_next::term_view::TerminalOptions>()
+        .ligatures));
+    click_on(&mut vcx_a, "switch:Enable ligatures");
+    assert!(switch_off(&mut vcx_a, "Enable ligatures"));
+    assert!(!vcx_a.update(|_, cx| cx
+        .global::<kimbo_next::term_view::TerminalOptions>()
+        .ligatures));
+    draw(&mut vcx_b);
+    let term = front_view(&mut vcx_b, b);
+    assert!(
+        !vcx_b.update(|_, cx| term.read(cx).options().ligatures),
+        "B's pane takes it"
+    );
+}
+
+#[gpui::test]
+async fn bad_number_input_changes_nothing(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let view = open_font(&mut vcx_a, a);
+    let saves = saves_run(&mut vcx_a);
+    type_number(&mut vcx_a, "Size", "abc");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Size").as_deref(),
+        Some("12.5")
+    );
+    assert_eq!(current_settings(&mut vcx_a).config.font.size, 12.5);
+    wait_saved(&mut vcx_a);
+    assert_eq!(saves_run(&mut vcx_a), saves, "nothing saved");
+
+    type_number(&mut vcx_a, "Size", "100");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Size").as_deref(),
+        Some("40")
+    );
+    assert_eq!(current_settings(&mut vcx_a).config.font.size, 40.0);
+}

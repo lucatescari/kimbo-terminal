@@ -3,7 +3,10 @@
 //! them. Pages not filled yet draw their header only (Tasks 10 to 16).
 
 mod appearance;
+mod font;
 mod general;
+
+pub use font::font_choices;
 
 use gpui::{AnyElement, App, Context, FocusHandle, SharedString, Window};
 
@@ -70,6 +73,7 @@ pub fn build(
     match page {
         SettingsPage::General => Box::new(general::General::new(window, cx)),
         SettingsPage::Appearance => Box::new(appearance::Appearance::new(window, cx)),
+        SettingsPage::Font => Box::new(font::Font::new(window, cx)),
         _ => Box::new(Header),
     }
 }
