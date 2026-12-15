@@ -1,0 +1,12 @@
+{
+  "name": "Catppuccin Mocha",
+  "base": "dark",
+  "author": "lucatescari",
+  "version": "1.0.0",
+  "tokens": {
+    "bg":     "#1E1E2E",
+    "fg":     "#CDD6F4",
+    "accent": "#CBA6F7",
+    "red":    "#F38BA8"
+  }
+}
