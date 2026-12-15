@@ -158,6 +158,12 @@ name = "term_pixels"
 path = "tests/term_pixels.rs"
 harness = false
 
+# Plan 6 pixels (inline images): same runner pattern as term_pixels.
+[[test]]
+name = "parity6_pixels"
+path = "tests/parity6_pixels.rs"
+harness = false
+
 # Bundled fonts and the terminal font: same runner pattern as term_pixels.
 [[test]]
 name = "look_pixels"

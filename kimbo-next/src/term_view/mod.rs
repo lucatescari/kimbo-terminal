@@ -58,6 +58,14 @@
 //! Find (see `finding`) keeps a query, its matches on row ids and the
 //! current match; they are drawn in the same overlay, and new output
 //! re-runs the search after `FIND_REFRESH`.
+//!
+//! Inline images (OSC 1337) are measured from their header when they
+//! arrive, so the engine's hold is answered at once, and decoded on the
+//! background executor. They are held on their anchor row's id (see
+//! `images::paint`), drawn in the same overlay over their cells, hidden
+//! on the alternate screen, and dropped (with their atlas texture) when
+//! their row leaves the scrollback, past the pane's caps, or when the view
+//! goes. An image Kimbo cannot draw prints its fallback line instead.
 
 pub mod element;
 mod finding;
@@ -86,6 +94,8 @@ use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
+use crate::images::paint::{PaneImages, PlacedImage};
+use crate::images::{self, Refusal};
 use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
@@ -116,6 +126,17 @@ pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
 /// The longest the view keeps its last frame for a synchronized output
 /// hold (Ghostty's `sync_reset_ms`).
 pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// A fallback line as the engine is fed it: plain text, then CR LF.
+fn fallback_bytes(line: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = line
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .into_bytes();
+    out.extend_from_slice(b"\r\n");
+    out
+}
 
 /// How a new window starts its terminal: the pane options (shell, size,
 /// scrollback) and the font. Without this gpui global a window runs the
@@ -336,6 +357,10 @@ pub struct TerminalView {
     links: link_hover::LinkState,
     /// The image hover preview (see `preview`).
     preview: preview::PreviewState,
+    /// Inline images (OSC 1337) on their rows.
+    images: PaneImages,
+    /// Where inline images were drawn in the last frame.
+    drawn_images: Vec<Bounds<Pixels>>,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -352,7 +377,8 @@ pub struct TerminalView {
     _focus_out: Subscription,
     /// Dismisses the image preview when the window goes inactive.
     _activation: Subscription,
-    /// Drops a thumbnail still shown from the atlas when the view goes.
+    /// Drops a thumbnail still shown and the inline images from the atlas
+    /// when the view goes.
     _release: Subscription,
 }
 
@@ -413,7 +439,12 @@ impl TerminalView {
                 view.preview_dismiss(cx);
             }
         });
-        let release = cx.on_release(|view, cx| view.preview_take_down(cx));
+        let release = cx.on_release(|view, cx| {
+            view.preview_take_down(cx);
+            for image in view.images.clear() {
+                cx.drop_image(image, None);
+            }
+        });
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -471,6 +502,8 @@ impl TerminalView {
             overlay_rows: Vec::new(),
             links: link_hover::LinkState::default(),
             preview: preview::PreviewState::default(),
+            images: PaneImages::default(),
+            drawn_images: Vec::new(),
             marked: None,
             visible: true,
             exit_reported: false,
@@ -480,6 +513,31 @@ impl TerminalView {
             _activation: activation,
             _release: release,
         }
+    }
+
+    /// The inline images this pane keeps (anchor row, column, cells),
+    /// oldest first; an image whose row left the buffer is not listed.
+    pub fn images(&self) -> Vec<(RowId, u16, (u16, u16))> {
+        if self.images.is_empty() {
+            return Vec::new();
+        }
+        let engine = self.pane.engine();
+        let alt = engine.alt_screen();
+        let mut list = self.images.list();
+        // The other screen's rows do not resolve; they are not gone.
+        list.retain(|(id, _, _)| alt || engine.row_y(*id).is_some());
+        list
+    }
+
+    /// Where inline images were drawn in the last frame.
+    pub fn drawn_images(&self) -> Vec<Bounds<Pixels>> {
+        self.drawn_images.clone()
+    }
+
+    /// Decoded image bytes the pane keeps (and reserves for decodes in
+    /// flight).
+    pub fn image_bytes(&self) -> usize {
+        self.images.bytes()
     }
 
     pub fn pane(&self) -> &Pane {
@@ -848,16 +906,7 @@ impl TerminalView {
                         self.hold_started.get_or_insert(now);
                     }
                     EngineEvent::RenderHold(false) => self.hold_started = None,
-                    // Drawn by the image layer (plan 6, Task 24). Until
-                    // then nothing measures images: release a hold at once
-                    // so output never waits on an answer that never comes.
-                    EngineEvent::InlineImage(img) => {
-                        let mut engine = self.pane.engine();
-                        if engine.image_hold() == Some(img.token) {
-                            engine.advance_for_image(img.token, 0, None);
-                            engine.drain_events(&mut released);
-                        }
-                    }
+                    EngineEvent::InlineImage(img) => self.inline_image(img, &mut released, cx),
                     event @ (EngineEvent::Title(_)
                     | EngineEvent::Cwd(_)
                     | EngineEvent::Bell
@@ -945,7 +994,17 @@ impl TerminalView {
                 fresh.push((y, row));
             }
         }
+        // Images whose row left the scrollback go (the other screen's rows
+        // do not resolve while it is shown; they are not gone).
+        let dropped = if self.images.is_empty() || engine.alt_screen() {
+            Vec::new()
+        } else {
+            self.images.retain(|id| engine.row_y(id).is_some())
+        };
         drop(engine);
+        for image in dropped {
+            cx.drop_image(image, None);
+        }
         self.drawn_offset = offset;
         self.follow_tracking(mouse_mode);
 
@@ -1027,6 +1086,7 @@ impl TerminalView {
         let mut overlay = self.overlay_paint(bounds.origin);
         self.find_overlay(bounds.origin, &mut overlay, window);
         overlay.link_underlines = self.link_underlines(bounds.origin);
+        self.image_overlay(bounds.origin, &mut overlay);
         Frame {
             rows,
             cell: self.cell_size(),
@@ -1038,6 +1098,143 @@ impl TerminalView {
             pointing: self.hovered_link().is_some(),
             hitbox: None,
         }
+    }
+
+    /// An inline image arrived. Its size comes from the header alone, so
+    /// an engine hold is answered at once, within the frame; the full
+    /// decode runs on the background executor. An image Kimbo cannot draw
+    /// prints its fallback line where it was (or, with no hold to answer,
+    /// at the cursor, as today's renderer writes it).
+    fn inline_image(
+        &mut self,
+        img: crate::engine::InlineImage,
+        released: &mut Vec<EngineEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        let args = images::parse_args(&img.args);
+        let measured = if img.too_large {
+            Err(Refusal::TooLarge)
+        } else {
+            images::measure(&img.data, &args)
+        };
+        let mut engine = self.pane.engine();
+        let held = engine.image_hold() == Some(img.token);
+        let px = match measured {
+            Ok(px) => px,
+            Err(refusal) => {
+                let line = images::fallback_line(&args, refusal, None);
+                if held {
+                    engine.advance_for_image(img.token, 0, Some(&line));
+                } else {
+                    engine.feed(fallback_bytes(&line).as_slice());
+                }
+                engine.drain_events(released);
+                return;
+            }
+        };
+        let (cols, rows) = engine.size();
+        let cell = self.cell_size();
+        let cells = images::cells_for(
+            &args,
+            px,
+            (f32::from(cell.width), f32::from(cell.height)),
+            cols,
+            rows,
+        );
+        if held {
+            engine.advance_for_image(img.token, cells.1, None);
+            engine.drain_events(released);
+        }
+        // Rows that left meanwhile free their images before this one counts.
+        let mut dropped = if engine.alt_screen() {
+            Vec::new()
+        } else {
+            self.images.retain(|id| engine.row_y(id).is_some())
+        };
+        drop(engine);
+
+        let token = img.token;
+        let preserve_aspect = args.preserve_aspect;
+        let data = img.data;
+        let decode_args = args.clone();
+        let decoding = cx
+            .background_executor()
+            .spawn(async move { images::decode(&data, &decode_args) });
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = decoding.await;
+            let _ = this.update(cx, |view, cx| view.image_decoded(token, &args, result, cx));
+        });
+        dropped.extend(self.images.place(PlacedImage {
+            token,
+            anchor: img.anchor,
+            col: img.col,
+            cells,
+            px,
+            preserve_aspect,
+            image: None,
+            decoding: Some(task),
+        }));
+        for image in dropped {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// The decode of image `token` finished.
+    fn image_decoded(
+        &mut self,
+        token: u64,
+        args: &images::ImageArgs,
+        result: Result<images::DecodedImage, Refusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(decoded) => {
+                if let Err(image) = self.images.decoded(token, decoded.rgba, decoded.px) {
+                    // Dropped while it decoded.
+                    cx.drop_image(image, None);
+                    return;
+                }
+            }
+            Err(refusal) => {
+                // Measured, then refused (corrupt past its header): the
+                // fallback line goes at the cursor, as today's renderer.
+                if !self.images.remove(token) {
+                    return;
+                }
+                let mut engine = self.pane.engine();
+                engine.feed(fallback_bytes(&images::fallback_line(args, refusal, None)).as_slice());
+                engine.drain_events(&mut self.events);
+            }
+        }
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    /// The decoded images on screen for this frame, at their anchor rows'
+    /// current place; none on the other screen.
+    fn image_overlay(&mut self, origin: Point<Pixels>, overlay: &mut OverlayPaint) {
+        if self.images.is_empty() {
+            self.drawn_images.clear();
+            return;
+        }
+        let engine = self.pane.engine();
+        let paints = self.images.paints(
+            |id| engine.row_y(id),
+            self.drawn_offset,
+            self.grid.1,
+            origin,
+            self.cell_size(),
+        );
+        drop(engine);
+        self.drawn_images = paints.iter().map(|p| p.bounds).collect();
+        let alpha = self.paint_alpha();
+        if alpha < 1.0 {
+            let mut veil = rgb_to_rgba(self.colors.background);
+            veil.a = 1.0 - alpha;
+            overlay.image_veil = Some(veil.into());
+        }
+        overlay.images = paints;
     }
 
     /// The selection's rectangles for this frame, from its span computed
