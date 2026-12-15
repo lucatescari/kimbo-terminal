@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Pixels, Point, Result, SharedString,
-    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowOptions,
+    div, px, size, App, AsyncApp, Bounds, DisplayId, Entity, FocusHandle, Pixels, Point, Result,
+    SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -841,7 +841,8 @@ impl Render for KimboWindow {
             }))
             // ⌘N with this window in front: the new one cascades from it.
             .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
-                open_fresh_window_from(window.bounds(), cx).detach_and_log_err(cx);
+                let display = window.display(cx).map(|d| (d.id(), d.visible_bounds()));
+                open_fresh_window_from(window.bounds(), display, cx).detach_and_log_err(cx);
             }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
                 this.cycle_theme(cx);
@@ -956,16 +957,42 @@ pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboW
 const CASCADE: Pixels = px(22.0);
 
 /// [`open_fresh_window`] cascaded from `front` (the bounds of the window in
-/// front): [`CASCADE`] right and down, the same size, so the user sees the
-/// new window appear.
+/// front) on its display, whose usable area (less the menu bar and the
+/// Dock) is `visible`: see [`cascade_bounds`].
 pub(crate) fn open_fresh_window_from(
     front: Bounds<Pixels>,
+    display: Option<(DisplayId, Bounds<Pixels>)>,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
     let mut options = main_window_options(cx);
-    let origin = front.origin + gpui::point(CASCADE, CASCADE);
-    options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(origin, front.size)));
+    let bounds = match display {
+        Some((id, visible)) => {
+            options.display_id = Some(id);
+            cascade_bounds(front, visible)
+        }
+        None => Bounds::new(front.origin + gpui::point(CASCADE, CASCADE), front.size),
+    };
+    options.window_bounds = Some(WindowBounds::Windowed(bounds));
     open_window_as(Opening::Fresh, options, cx)
+}
+
+/// Where a window cascaded from `front` goes: [`CASCADE`] right and down,
+/// the same size, so the user sees the new window appear. It stays inside
+/// `visible` (the display's usable area): its size is cut to fit, and once
+/// the cascaded window would leave the area it starts again at the area's
+/// top left.
+pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let size = size(
+        front.size.width.min(visible.size.width),
+        front.size.height.min(visible.size.height),
+    );
+    let mut origin = front.origin + gpui::point(CASCADE, CASCADE);
+    origin.x = origin.x.max(visible.origin.x);
+    origin.y = origin.y.max(visible.origin.y);
+    if origin.x + size.width > visible.right() || origin.y + size.height > visible.bottom() {
+        origin = visible.origin;
+    }
+    Bounds::new(origin, size)
 }
 
 /// Saves the session of every window that owns one, now (Quit). A window
@@ -999,4 +1026,84 @@ fn open_window_as(
         window.set_native_titlebar_visibility(false);
         cx.new(|cx| KimboWindow::new(opening, window, cx))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    /// A 1440 x 900 display less a 25 px menu bar and a 70 px Dock.
+    const VISIBLE: (f32, f32, f32, f32) = (0.0, 25.0, 1440.0, 805.0);
+
+    fn visible() -> Bounds<Pixels> {
+        let (x, y, w, h) = VISIBLE;
+        rect(x, y, w, h)
+    }
+
+    #[test]
+    fn cascade_moves_right_and_down_inside_the_display() {
+        let front = rect(100.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(122.0, 122.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_wraps_to_the_top_left_before_leaving_the_display() {
+        // Right edge: 530 + 22 + 900 = 1452 > 1440.
+        let front = rect(530.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+        // Bottom edge: 220 + 22 + 600 = 842 > 830.
+        let front = rect(100.0, 220.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+        // Exactly touching the bottom right still fits.
+        let front = rect(518.0, 208.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(540.0, 230.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_cuts_a_window_larger_than_the_display() {
+        // A window as large as the whole display (menu bar included).
+        let front = rect(0.0, 0.0, 1440.0, 900.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 1440.0, 805.0)
+        );
+    }
+
+    #[test]
+    fn cascade_from_a_window_partly_off_the_display() {
+        // Dragged above and left of the usable area: the new one starts
+        // inside it.
+        let front = rect(-200.0, 0.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible()),
+            rect(0.0, 25.0, 900.0, 600.0)
+        );
+    }
+
+    #[test]
+    fn cascade_on_a_display_left_of_the_main_one() {
+        let visible = rect(-1920.0, 0.0, 1920.0, 1080.0);
+        let front = rect(-1800.0, 100.0, 900.0, 600.0);
+        assert_eq!(
+            cascade_bounds(front, visible),
+            rect(-1778.0, 122.0, 900.0, 600.0)
+        );
+    }
 }
