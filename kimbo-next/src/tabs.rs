@@ -108,6 +108,8 @@ struct Tab {
     /// The latest title any of its panes' programs set (OSC 0, 2), as
     /// today's `setTabTitle`; `None` until then or once cleared.
     title: Option<String>,
+    /// The name the user gave the tab (rename); wins over everything.
+    user_name: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
     /// A bell rang while the tab was hidden.
@@ -180,11 +182,14 @@ impl Tabs {
         &self.tabs[ix].panes
     }
 
-    /// The name tab `ix` shows: the latest title a program in any of its
-    /// panes set, else the basename of its focused pane's cwd, else the
-    /// shell's name. (User names come in phase 2.)
+    /// The name tab `ix` shows: the name the user gave it, else the latest
+    /// title a program in any of its panes set, else the basename of its
+    /// focused pane's cwd, else the shell's name.
     pub fn label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
+        if let Some(name) = &tab.user_name {
+            return name.clone();
+        }
         if let Some(title) = &tab.title {
             return title.clone();
         }
@@ -197,6 +202,25 @@ impl Tabs {
             };
         }
         self.shell_name.clone()
+    }
+
+    /// The name the user gave tab `ix`, if any.
+    pub fn user_name(&self, ix: usize) -> Option<&str> {
+        self.tabs.get(ix)?.user_name.as_deref()
+    }
+
+    /// Gives tab `ix` the name `name` (cleaned by
+    /// [`crate::chrome::tab_rename::clean_title`]; `None` or an empty
+    /// result clears it). Returns whether the label may have changed.
+    pub fn set_user_name(&mut self, ix: usize, name: Option<&str>) -> bool {
+        let name = name.and_then(crate::chrome::tab_rename::clean_title);
+        match self.tabs.get_mut(ix) {
+            Some(tab) if tab.user_name != name => {
+                tab.user_name = name;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Tab `ix` rang the bell while hidden and has not been shown since.
@@ -361,6 +385,7 @@ impl Tabs {
             id,
             panes: PaneGroup::new(pane_id, slot),
             title: None,
+            user_name: None,
             opened_in: cwd,
             bell: false,
             hidden: None,

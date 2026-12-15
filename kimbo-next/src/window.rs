@@ -122,6 +122,10 @@ pub struct KimboWindow {
     /// query and toggles survive.
     find_bar: Option<Entity<FindBar>>,
     find_open: bool,
+    /// A tab's name being edited, and the open tab menu
+    /// ([`crate::chrome::tab_rename`]).
+    pub(crate) tab_rename: Option<crate::chrome::tab_rename::TabRename>,
+    pub(crate) tab_menu: Option<crate::chrome::tab_rename::TabMenu>,
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -378,6 +382,8 @@ impl KimboWindow {
             look_font: look.font.clone(),
             find_bar: None,
             find_open: false,
+            tab_rename: None,
+            tab_menu: None,
             _find_events: None,
             find_leaf_box: Rc::default(),
             _activation: activation,
@@ -776,7 +782,7 @@ impl KimboWindow {
             .map(|(ix, cwd)| kimbo_config::bridge::TabSession {
                 cwd: cwd.map(|p| p.display().to_string()).unwrap_or_default(),
                 name: self.tabs.label(ix),
-                user_name: None,
+                user_name: self.tabs.user_name(ix).map(str::to_string),
             })
             .collect();
         Some((tabs, self.tabs.active()))
@@ -1594,7 +1600,19 @@ impl Render for KimboWindow {
         let look = look::current(cx);
         let root = cx.entity();
         self.tab_strip.follow_active(&self.tabs);
-        let row = tab_row(&self.tabs, &self.tab_strip, look, &root, window, cx);
+        let row = tab_row(
+            &self.tabs,
+            &self.tab_strip,
+            self.tab_rename.as_ref(),
+            look,
+            &root,
+            window,
+            cx,
+        );
+        let tab_menu =
+            crate::chrome::tab_rename::menu_overlay(self.tab_menu.as_ref(), look, &root, |id| {
+                self.tabs.index_of(id)
+            });
         let panes = pane_area(
             &self.tabs,
             look,
@@ -1618,7 +1636,9 @@ impl Render for KimboWindow {
             .track_focus(&self.focus_handle)
             // Escape ends a tab drag before the terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.tab_strip.cancel() {
+                if event.keystroke.key == "escape"
+                    && (this.tab_strip.cancel() || this.close_tab_menu(cx))
+                {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -1752,6 +1772,7 @@ impl Render for KimboWindow {
             .child(panes)
             .child(status)
             .children(mascot)
+            .children(tab_menu)
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
