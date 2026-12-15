@@ -207,3 +207,11 @@ opt-level = 3
 name = "look_boards"
 path = "tests/look_boards.rs"
 harness = false
+
+# Pane keys (⌘D, ⌘⇧D, ⌘W, ⌘⇧W, ⌘ arrows) as NSEvents handed to
+# `-[NSApplication sendEvent:]` in-process, past the menu key equivalents
+# and the keymap: a real gpui `Application` on the main thread, as term_ime.
+[[test]]
+name = "pane_appkit"
+path = "tests/pane_appkit.rs"
+harness = false

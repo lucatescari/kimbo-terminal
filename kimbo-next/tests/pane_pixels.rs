@@ -561,9 +561,37 @@ fn focus_change_moves_the_dim() {
     }
 }
 
+/// Closing the focused pane hands the focus to the pane that was dimmed:
+/// the survivor draws its text at full colour again.
+fn closed_pane_survivor_is_not_dimmed() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let mut cx = app_in(&theme, &format!("survivor-{slug}"));
+        let (window, [left, _]) = split_window(&mut cx, kimbo_next::SplitRight);
+        let left_id = ids(&mut cx, window)[0];
+        dispatch(&mut cx, window, kimbo_next::ClosePane);
+        assert_eq!(
+            ids(&mut cx, window),
+            vec![left_id],
+            "the left pane survives"
+        );
+        assert_eq!(focused(&mut cx, window), left_id, "the survivor is focused");
+        wait_for_blocks(&mut cx, window, std::slice::from_ref(&left));
+        let scale = scale_factor(&mut cx, window);
+        let image = capture(&mut cx, window);
+        assert_within(
+            block(&mut cx, &left, &image, scale),
+            composite(t.ansi[WHITE], CLEAR),
+            1,
+            &format!("{slug}: the surviving pane's block after the close"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         ("divider_is_one_line_px", divider_is_one_line_px),
         (
             "focused_head_has_dot_unfocused_has_none",
@@ -586,6 +614,10 @@ fn main() -> ExitCode {
             theme_switch_reaches_unfocused_panes_in_both_windows,
         ),
         ("focus_change_moves_the_dim", focus_change_moves_the_dim),
+        (
+            "closed_pane_survivor_is_not_dimmed",
+            closed_pane_survivor_is_not_dimmed,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);
