@@ -1,4 +1,5 @@
-//! The command palette. This task adds only the pure model; the view, its
-//! query field and the project source come in later tasks.
+//! The command palette: the pure model and the query field so far; the
+//! view and the project source come in later tasks.
 
+pub mod field;
 pub mod model;

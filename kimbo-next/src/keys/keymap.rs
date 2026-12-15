@@ -13,6 +13,7 @@ use gpui::{Action, App, Global, KeyBinding};
 
 use crate::data::DataPaths;
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
+use crate::palette::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
@@ -153,6 +154,22 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-c", Copy, None),
         KeyBinding::new("cmd-a", SelectAll, None),
+        // The palette's query field. With a context these beat the
+        // context-free pane focus on cmd-left and cmd-right while the
+        // field has focus.
+        KeyBinding::new("backspace", query_field::Backspace, Some(QUERY_FIELD)),
+        KeyBinding::new("delete", query_field::Delete, Some(QUERY_FIELD)),
+        KeyBinding::new("left", query_field::Left, Some(QUERY_FIELD)),
+        KeyBinding::new("right", query_field::Right, Some(QUERY_FIELD)),
+        KeyBinding::new("home", query_field::Home, Some(QUERY_FIELD)),
+        KeyBinding::new("cmd-left", query_field::Home, Some(QUERY_FIELD)),
+        KeyBinding::new("end", query_field::End, Some(QUERY_FIELD)),
+        KeyBinding::new("cmd-right", query_field::End, Some(QUERY_FIELD)),
+        KeyBinding::new(
+            "cmd-backspace",
+            query_field::DeleteToStart,
+            Some(QUERY_FIELD),
+        ),
     ]
 }
 
