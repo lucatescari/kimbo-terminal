@@ -2,9 +2,9 @@
 //! folder and on today's folder (read only, watched only when it exists),
 //! both non-recursive. An edit of `config.toml` or `ui-prefs.json` there
 //! reaches every window as if made in Settings ([`super::store::replace_from_disk`],
-//! so [`super::apply::apply`]): every setting applies live except
-//! `general.default_shell` and `[scrollback]` for panes already open,
-//! `[telemetry]` and the launch-only `startup` and
+//! so [`super::apply::apply`]): every setting applies live, open panes'
+//! `[scrollback]` included, except `general.default_shell` for panes
+//! already open, `[telemetry]` and the launch-only `startup` and
 //! `welcome.show_on_startup`.
 //!
 //! Threads: notify's own thread only filters paths and pokes a debounce
