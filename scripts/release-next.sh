@@ -68,6 +68,20 @@ if [[ -n "$(git status --porcelain)" ]]; then
   fi
 fi
 
+# A real release is created with --target <HEAD>, which GitHub rejects when
+# the commit is not on the remote. Check now, before any build or
+# notarization. A dry run publishes nothing and skips this.
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  git fetch --quiet origin || {
+    echo -e "${RED}git fetch failed. Cannot check that HEAD is pushed.${NC}" >&2
+    exit 1
+  }
+  if [[ -z "$(git branch -r --contains HEAD)" ]]; then
+    echo -e "${RED}HEAD (${BUILD_ID}) is not on origin. Push it first, then release.${NC}" >&2
+    exit 1
+  fi
+fi
+
 MISSING=()
 HAVE_IDENTITY=1
 if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
@@ -161,17 +175,30 @@ else
     exit 1
   }
 fi
+# Whether the release exists, learned here so the publish step does not ask
+# gh again: 1 or 0 in a real run, empty in a dry run (which never calls gh).
+RELEASE_EXISTS=""
 VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 case "$HTTP_CODE" in
   404)
     # No next.json yet means the first preview, unless the release exists:
     # then the manifest went missing (a failed upload, or one deleted by
     # hand) and starting over at 0.1.1 would go back in versions. A dry
-    # run never calls gh, so it keeps the first-preview rule.
-    if [[ "$DRY_RUN" -eq 0 ]] && gh release view next >/dev/null 2>&1; then
-      echo -e "${RED}The next release exists but has no next.json (HTTP 404).${NC}" >&2
-      echo "Refusing to restart at 0.1.1. Upload the last next.json to the release again, or delete the release for a fresh start." >&2
-      exit 1
+    # run never calls gh, so it keeps the first-preview rule. Only a clear
+    # "release not found" from gh counts as absent: any other failure (no
+    # login, network) says nothing about the release, so it must not fall
+    # back to 0.1.1.
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      if GH_OUT=$(gh release view next 2>&1); then
+        echo -e "${RED}The next release exists but has no next.json (HTTP 404).${NC}" >&2
+        echo "Refusing to restart at 0.1.1. Upload the last next.json to the release again, or delete the release for a fresh start." >&2
+        exit 1
+      elif ! grep -qi 'release not found' <<<"$GH_OUT"; then
+        echo -e "${RED}Could not tell whether the next release exists. Refusing to guess a version.${NC}" >&2
+        echo "gh said: ${GH_OUT}" >&2
+        exit 1
+      fi
+      RELEASE_EXISTS=0
     fi
     VERSION="0.1.1"
     ;;
@@ -182,6 +209,8 @@ case "$HTTP_CODE" in
       exit 1
     fi
     VERSION="${PREV%.*}.$(( ${PREV##*.} + 1 ))"
+    # The manifest is a release asset, so the release exists.
+    [[ "$DRY_RUN" -eq 0 ]] && RELEASE_EXISTS=1
     ;;
   *)
     echo -e "${RED}Unexpected HTTP ${HTTP_CODE} from ${MANIFEST_URL}.${NC}" >&2
@@ -354,7 +383,11 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 TITLE="Kimbo Next (preview) v${VERSION} (${BUILD_ID})"
-if ! gh release view next >/dev/null 2>&1; then
+if [[ "$RELEASE_EXISTS" != "0" && "$RELEASE_EXISTS" != "1" ]]; then
+  echo -e "${RED}Internal error: release state unknown, refusing to publish.${NC}" >&2
+  exit 1
+fi
+if [[ "$RELEASE_EXISTS" -eq 0 ]]; then
   gh release create next --prerelease --title "$TITLE" \
     --target "$(git rev-parse HEAD)" \
     --notes "Rolling preview of Kimbo Next. Not for everyday use."
