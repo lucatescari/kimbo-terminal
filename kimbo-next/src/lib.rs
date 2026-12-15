@@ -23,6 +23,7 @@ pub mod startup;
 pub mod tabs;
 pub mod term_view;
 pub mod text;
+pub mod updater;
 pub mod version;
 mod window;
 
