@@ -284,6 +284,10 @@ pub struct TerminalView {
     visible: bool,
     /// [`TerminalEvent::Exited`] was raised.
     exit_reported: bool,
+    /// Paste actions this view handled (⌘V, Edit > Paste), whatever the
+    /// clipboard held. Tests read it to check the key route without
+    /// writing the user's clipboard.
+    paste_dispatches: usize,
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
@@ -387,6 +391,7 @@ impl TerminalView {
             marked: None,
             visible: true,
             exit_reported: false,
+            paste_dispatches: 0,
             _redraw: redraw,
             _focus_out: focus_out,
         }

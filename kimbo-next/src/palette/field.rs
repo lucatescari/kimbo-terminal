@@ -72,6 +72,10 @@ pub struct QueryField {
     /// How far the line is scrolled left to keep the caret in view.
     scroll_x: Pixels,
     is_selecting: bool,
+    /// Paste actions this field handled (⌘V), whatever the clipboard
+    /// held. Tests read it to check the key route without writing the
+    /// user's clipboard.
+    paste_dispatches: usize,
 }
 
 impl EventEmitter<QueryFieldEvent> for QueryField {}
@@ -95,7 +99,13 @@ impl QueryField {
             last_bounds: None,
             scroll_x: px(0.),
             is_selecting: false,
+            paste_dispatches: 0,
         }
+    }
+
+    /// How many Paste actions reached this field, for tests.
+    pub fn paste_dispatches(&self) -> usize {
+        self.paste_dispatches
     }
 
     /// The text, marked text included (as a browser input reports it).
@@ -202,6 +212,7 @@ impl QueryField {
     /// Clipboard text with every `\r`, `\n` and `\t` made a space, at the
     /// caret (replacing the selection).
     fn paste(&mut self, _: &crate::Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_dispatches += 1;
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let flat = text.replace(['\r', '\n', '\t'], " ");
             self.replace_text_in_range(None, &flat, window, cx);

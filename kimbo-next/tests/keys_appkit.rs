@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, ClipboardItem, Entity, WindowHandle};
+use gpui::{AsyncApp, Entity, WindowHandle};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
@@ -86,7 +86,7 @@ const TESTS: [&str; 11] = [
     "dock_menu_offers_new_window",
     "about_opens_the_standard_panel",
     "ime_composition_fills_the_query",
-    "cmd_v_in_the_query_pastes_once",
+    "cmd_v_dispatches_paste_once",
 ];
 
 type TestResult = Result<(), String>;
@@ -814,28 +814,67 @@ async fn ime_composition_fills_the_query(cx: &mut AsyncApp) -> TestResult {
     win.probe.expect_all_empty(cx, "Escape").await
 }
 
-/// ⌘V in the open palette pastes the clipboard into the query once (the
-/// menu's Paste and the keymap must not both run), and nothing reaches the
-/// terminal. The user's clipboard is put back afterwards.
-async fn cmd_v_in_the_query_pastes_once(cx: &mut AsyncApp) -> TestResult {
-    let saved = cx.update(|cx| cx.read_from_clipboard());
-    let result = cmd_v_in_the_query(cx).await;
-    if let Some(item) = saved {
-        cx.update(|cx| cx.write_to_clipboard(item));
-    }
-    result
-}
+/// ⌘V through `-[NSApplication sendEvent:]` dispatches Paste exactly once
+/// (the menu's Paste and the keymap must not both run): to the palette's
+/// query field while it has focus, and nothing to the terminal behind;
+/// then, with the palette closed, once to the terminal.
+///
+/// This proves only the key route. No test writes the real general
+/// pasteboard (it is the owner's clipboard), so the handlers' dispatch
+/// counters are read instead of what was pasted. What a paste puts in the
+/// query (line breaks and tabs flattened) is covered by `field.rs`'s
+/// `paste_flattens_newlines`, on the test platform's fake clipboard, and
+/// the terminal's paste by `term_input.rs` the same way.
+async fn cmd_v_dispatches_paste_once(cx: &mut AsyncApp) -> TestResult {
+    let win = Win::open(cx, "cmd_v_dispatches_paste_once").await?;
+    let terminal = win
+        .window
+        .update(cx, |root, _, _| root.terminal().cloned())
+        .map_err(closed)?
+        .ok_or("the window has no terminal")?;
+    let terminal_pastes = |cx: &mut AsyncApp| terminal.read_with(cx, |v, _| v.paste_dispatches());
 
-async fn cmd_v_in_the_query(cx: &mut AsyncApp) -> TestResult {
-    let win = Win::open(cx, "cmd_v_in_the_query_pastes_once").await?;
-    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("split".into())));
     win.press(KEY_K, "k", CMD);
     win.wait_palette(cx, PaletteMode::Commands, "⌘K").await?;
+    let field = win
+        .palette(cx)?
+        .ok_or("the palette is not open")?
+        .read_with(cx, |p, _| p.field().clone());
     win.press(KEY_V, "v", CMD);
     wait(cx, SETTLE_MS).await;
-    expect_eq(win.query(cx)?, "split".to_string(), "query after one ⌘V")?;
+    expect_eq(
+        field.read_with(cx, |f, _| f.paste_dispatches()),
+        1,
+        "Paste dispatches to the query field after one ⌘V",
+    )?;
+    expect_eq(
+        terminal_pastes(cx),
+        0,
+        "Paste dispatches to the terminal while the palette is open",
+    )?;
+    expect_eq(
+        win.palette_mode(cx)?,
+        Some(PaletteMode::Commands),
+        "palette after ⌘V",
+    )?;
     expect_eq(win.pane_count(cx)?, 1, "panes after ⌘V")?;
-    win.probe.expect_all_empty(cx, "⌘V in the query").await
+    win.probe.expect_all_empty(cx, "⌘V in the query").await?;
+
+    win.press(KEY_K, "k", CMD);
+    win.wait_palette_closed(cx, "⌘K again").await?;
+    expect_eq(win.pane_has_keys(cx)?, true, "the pane has the keys")?;
+    win.press(KEY_V, "v", CMD);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(
+        terminal_pastes(cx),
+        1,
+        "Paste dispatches to the terminal after one ⌘V",
+    )?;
+    expect_eq(
+        field.read_with(cx, |f, _| f.paste_dispatches()),
+        1,
+        "Paste dispatches to the closed palette's field",
+    )
 }
 
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
@@ -852,7 +891,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "dock_menu_offers_new_window" => dock_menu_offers_new_window(cx).await,
         "about_opens_the_standard_panel" => about_opens_the_standard_panel(cx).await,
         "ime_composition_fills_the_query" => ime_composition_fills_the_query(cx).await,
-        "cmd_v_in_the_query_pastes_once" => cmd_v_in_the_query_pastes_once(cx).await,
+        "cmd_v_dispatches_paste_once" => cmd_v_dispatches_paste_once(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }
