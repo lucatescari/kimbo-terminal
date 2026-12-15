@@ -1,0 +1,542 @@
+//! The URL scheme and folders from Finder (plan 6 Task 25, decision D).
+//!
+//! `parse_open_url` is the one gate between an untrusted URL (any web page
+//! can trigger `kimbo-next://`) and a new tab: hostile shapes must each be
+//! refused with their own error and open nothing. The gpui tests open real
+//! windows on the test platform; every pane runs a real `/bin/sh` with an
+//! empty `ENV` and a temporary `HOME`, and the folder a tab opened in is the
+//! shell process's own working folder, read from the OS.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowHandle};
+use kimbo_next::os::{
+    self, handle_open_urls, open_requests, parse_open_url, OpenError, OpenRequest,
+    MAX_OPENS_PER_EVENT, URL_SCHEME,
+};
+use kimbo_next::palette::model::PaletteMode;
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A fresh temporary folder, deleted when dropped.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(tag: &str) -> Temp {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kimbo-next-test-os-open-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Temp(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl gpui::Global for Temp {}
+
+/// Percent-encodes every byte but unreserved ASCII.
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+fn canonical(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).expect("canonical path")
+}
+
+fn open_url(path: &Path) -> String {
+    format!("{URL_SCHEME}://open?path={}", enc(path.to_str().unwrap()))
+}
+
+fn file_url(path: &Path) -> String {
+    format!(
+        "file://{}/",
+        enc(path.to_str().unwrap()).replace("%2F", "/")
+    )
+}
+
+#[test]
+fn parses_open_urls() {
+    #[cfg(feature = "crossover")]
+    assert_eq!(URL_SCHEME, "kimbo");
+    #[cfg(not(feature = "crossover"))]
+    assert_eq!(URL_SCHEME, "kimbo-next");
+
+    let tmp = Temp::new("parse");
+    let ab = tmp.path().join("a b");
+    std::fs::create_dir_all(&ab).unwrap();
+    let want = canonical(&ab);
+
+    assert_eq!(
+        parse_open_url(&open_url(&ab)),
+        Ok(OpenRequest {
+            dir: want.clone(),
+            new_window: false
+        })
+    );
+    // The literal shape from the brief, with the space as %20.
+    let literal = format!(
+        "{URL_SCHEME}://open?path={}%2Fa%20b",
+        tmp.path().to_str().unwrap().replace('/', "%2F")
+    );
+    assert_eq!(parse_open_url(&literal).map(|r| r.dir), Ok(want.clone()));
+    assert_eq!(
+        parse_open_url(&format!("{}&window=new", open_url(&ab))),
+        Ok(OpenRequest {
+            dir: want.clone(),
+            new_window: true
+        })
+    );
+    // A Finder or Dock drop: a file URL with a trailing slash.
+    assert_eq!(
+        parse_open_url(&file_url(&ab)),
+        Ok(OpenRequest {
+            dir: want.clone(),
+            new_window: false
+        })
+    );
+    assert_eq!(
+        parse_open_url(&format!(
+            "file://localhost{}",
+            enc(ab.to_str().unwrap()).replace("%2F", "/")
+        ))
+        .map(|r| r.dir),
+        Ok(want.clone())
+    );
+    // A file from Finder opens the folder it is in.
+    let file = ab.join("notes.txt");
+    std::fs::write(&file, "x").unwrap();
+    assert_eq!(
+        parse_open_url(&format!(
+            "file://{}",
+            enc(file.to_str().unwrap()).replace("%2F", "/")
+        ))
+        .map(|r| r.dir),
+        Ok(want)
+    );
+}
+
+/// Review Focus 4: every hostile URL is refused with its own error, and
+/// none of them touches anything.
+#[test]
+fn hostile_open_urls_open_nothing_bad() {
+    let tmp = Temp::new("hostile");
+    let dir = tmp.path().join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("f.txt");
+    std::fs::write(&file, "x").unwrap();
+    let d = dir.to_str().unwrap();
+    let s = URL_SCHEME;
+    let cases: Vec<(String, OpenError)> = vec![
+        // Relative paths.
+        (format!("{s}://open?path=tmp%2Fx"), OpenError::NotAbsolute),
+        (format!("{s}://open?path=~%2Fx"), OpenError::NotAbsolute),
+        // `..` in any spelling, even when it would land on a real folder.
+        (
+            format!("{s}://open?path={}", enc(&format!("{d}/../d"))),
+            OpenError::NotAbsolute,
+        ),
+        (
+            format!("{s}://open?path={}%2F%2E%2E%2Fd", enc(d)),
+            OpenError::NotAbsolute,
+        ),
+        (
+            format!("file://{d}/../d/").replace(' ', "%20"),
+            OpenError::NotAbsolute,
+        ),
+        (
+            format!("{s}://open?path={}", enc(&format!("{d}/./"))),
+            OpenError::NotAbsolute,
+        ),
+        // Missing.
+        (
+            format!("{s}://open?path={}", enc(&format!("{d}/nope"))),
+            OpenError::Missing,
+        ),
+        // A file is not a folder through the scheme.
+        (
+            format!("{s}://open?path={}", enc(file.to_str().unwrap())),
+            OpenError::NotADirectory,
+        ),
+        // Control characters: an encoded newline, CR, NUL, ESC, raw ones.
+        (
+            format!("{s}://open?path={}%0Arm%20-rf%20~", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (
+            format!("{s}://open?path={}%0D", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (
+            format!("{s}://open?path={}%00", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (
+            format!("{s}://open?path={}%1B%5B201~", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (format!("{s}://open?path=/tmp\n"), OpenError::BadEncoding),
+        (format!("{s}://open?path=/tmp\0"), OpenError::BadEncoding),
+        (format!("file://{d}%0A/"), OpenError::BadEncoding),
+        // Broken escapes and bytes that are not UTF-8.
+        (format!("{s}://open?path=%2Ftmp%2"), OpenError::BadEncoding),
+        (format!("{s}://open?path=%2Ftmp%ZZ"), OpenError::BadEncoding),
+        (format!("{s}://open?path=%2Ftmp%FF"), OpenError::BadEncoding),
+        // Very long input, before any file system work.
+        (
+            format!("{s}://open?path=%2F{}", "a".repeat(100_000)),
+            OpenError::BadEncoding,
+        ),
+        (
+            format!("{s}://open?path=%2F{}", "a%2F".repeat(1_000)),
+            OpenError::BadEncoding,
+        ),
+        // No path, a path twice, a fragment, a remote file host.
+        (format!("{s}://open"), OpenError::BadEncoding),
+        (format!("{s}://open?window=new"), OpenError::BadEncoding),
+        (
+            format!("{s}://open?path={}&path=%2Ftmp", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (
+            format!("{s}://open?path={}#x", enc(d)),
+            OpenError::BadEncoding,
+        ),
+        (format!("file://evil.example{d}/"), OpenError::BadEncoding),
+        // Unknown actions and parameters.
+        (
+            format!("{s}://run?cmd=touch%20%2Ftmp%2Fpwned"),
+            OpenError::UnknownAction,
+        ),
+        (
+            format!("{s}://open?path={}&cmd=ls", enc(d)),
+            OpenError::UnknownAction,
+        ),
+        (
+            format!("{s}://open?path={}&window=old", enc(d)),
+            OpenError::UnknownAction,
+        ),
+        (format!("{s}://?path={}", enc(d)), OpenError::UnknownAction),
+        // Other schemes.
+        (
+            format!("https://example.com/?path={}", enc(d)),
+            OpenError::WrongScheme,
+        ),
+        (
+            format!("{}://open?path={}", other_scheme(), enc(d)),
+            OpenError::WrongScheme,
+        ),
+        (d.to_string(), OpenError::WrongScheme),
+        (String::new(), OpenError::WrongScheme),
+    ];
+    for (url, want) in &cases {
+        let shown: String = url.chars().take(120).collect();
+        assert_eq!(parse_open_url(url), Err(want.clone()), "{shown:?}");
+    }
+    // Nothing above created anything.
+    let made: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(made, vec![std::ffi::OsString::from("f.txt")]);
+    assert!(!Path::new("/tmp/pwned").exists());
+
+    // A flood: 500 valid file URLs give at most MAX_OPENS_PER_EVENT
+    // requests, and rejected URLs in between count for nothing.
+    let mut urls: Vec<String> = (0..500).map(|_| file_url(&dir)).collect();
+    urls.insert(3, format!("{s}://run?x=1"));
+    assert_eq!(open_requests(&urls).len(), MAX_OPENS_PER_EVENT);
+    assert_eq!(MAX_OPENS_PER_EVENT, 16);
+}
+
+/// The scheme of the other build: a crossover URL is not this build's.
+fn other_scheme() -> &'static str {
+    if URL_SCHEME == "kimbo" {
+        "kimbo-next"
+    } else {
+        "kimbo"
+    }
+}
+
+// ---- gpui ----
+
+/// Panes run an interactive `/bin/sh` in a temporary `HOME`. Returns it.
+fn install(cx: &mut TestAppContext) -> PathBuf {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    let home = Temp::new("home");
+    let path = home.path().to_path_buf();
+    let mut launch = TerminalLaunch::isolated_sh(path.clone());
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        cx.set_global(home);
+    });
+    path
+}
+
+async fn open(cx: &mut TestAppContext) -> WindowHandle<KimboWindow> {
+    cx.update(open_main_window)
+        .await
+        .expect("main window opens")
+}
+
+fn activate(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) {
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+}
+
+fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
+    cx.update(|cx| cx.windows())
+        .into_iter()
+        .filter_map(|w: AnyWindowHandle| w.downcast::<KimboWindow>())
+        .collect()
+}
+
+fn tab_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(cx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+fn active_tab(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(cx, |root, _, _| root.tabs().active())
+        .expect("window open")
+}
+
+/// The working folder of tab `ix`'s shell process, read from the OS,
+/// waiting until the shell is up.
+fn shell_cwd(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, ix: usize) -> PathBuf {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        cx.run_until_parked();
+        let cwd = handle
+            .update(cx, |root, _, cx| {
+                let panes = root.tabs().panes(ix);
+                let view = panes.view(panes.active()).expect("pane").clone();
+                view.read(cx).pane().cwd()
+            })
+            .expect("window open");
+        if let Some(cwd) = cwd {
+            return cwd;
+        }
+        assert!(Instant::now() < deadline, "tab {ix}'s shell has no folder");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Two windows, B in front: the URL opens one tab in B, in front, whose
+/// shell runs in the folder. A keeps its one tab.
+#[gpui::test]
+async fn url_opens_a_tab_in_the_active_window(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("proj x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    let b = open(cx).await;
+    activate(cx, b);
+    assert_eq!((tab_count(cx, a), tab_count(cx, b)), (1, 1));
+
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    cx.run_until_parked();
+
+    assert_eq!(kimbo_windows(cx).len(), 2, "no new window");
+    assert_eq!(tab_count(cx, a), 1, "A unchanged");
+    assert_eq!(tab_count(cx, b), 2, "one new tab in B");
+    assert_eq!(active_tab(cx, b), 1, "the new tab is in front");
+    assert_eq!(shell_cwd(cx, b, 1), canonical(&dir));
+    assert_ne!(shell_cwd(cx, a, 0), canonical(&dir));
+
+    // `window=new`: a new window whose one tab is at the folder.
+    cx.update(|cx| handle_open_urls(vec![format!("{}&window=new", open_url(&dir))], cx));
+    cx.run_until_parked();
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 3, "a new window");
+    let c = *windows.iter().find(|w| **w != a && **w != b).unwrap();
+    assert_eq!(tab_count(cx, c), 1);
+    assert_eq!(shell_cwd(cx, c, 0), canonical(&dir));
+    assert_eq!((tab_count(cx, a), tab_count(cx, b)), (1, 2));
+}
+
+/// Rejected URLs in a batch open nothing; a flood opens at most
+/// MAX_OPENS_PER_EVENT tabs.
+#[gpui::test]
+async fn a_flood_opens_at_most_the_cap(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let mut urls = vec![
+        format!("{URL_SCHEME}://run?cmd=ls"),
+        format!("{URL_SCHEME}://open?path=%2Fnope%2Fnope"),
+    ];
+    urls.extend((0..40).map(|_| file_url(&dir)));
+    cx.update(|cx| handle_open_urls(urls, cx));
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx, a), 1 + MAX_OPENS_PER_EVENT);
+    assert_eq!(kimbo_windows(cx).len(), 1);
+}
+
+/// A folder named like a command substitution: the tab opens there, and
+/// nothing ever runs it.
+#[gpui::test]
+async fn path_is_never_a_command(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("$(touch pwned)`touch pwned2`;touch pwned3");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir), file_url(&dir)], cx));
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx, a), 3);
+    assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
+    assert_eq!(shell_cwd(cx, a, 2), canonical(&dir));
+    // Give a shell that would run it time to do so.
+    std::thread::sleep(Duration::from_millis(300));
+    cx.run_until_parked();
+    let found = walk(&home)
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("pwned"))
+        })
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "a command ran: {found:?}");
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walk(&path));
+            }
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// Under a dialog (the command palette) the URL opens nothing: a tab
+/// behind it would take the keys the dialog holds.
+#[gpui::test]
+async fn no_tab_under_a_dialog(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    a.update(cx, |root, window, cx| {
+        root.open_palette(PaletteMode::Commands, window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx, a), 1, "no tab under the palette");
+    assert_eq!(kimbo_windows(cx).len(), 1);
+}
+
+/// A link or a Finder open that starts the app arrives before the first
+/// window: it waits, the saved session's two tabs open, and then the
+/// folder tab, in front.
+#[gpui::test]
+async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let one = home.join("one");
+    let two = home.join("two");
+    let dir = home.join("from finder");
+    for d in [&one, &two, &dir] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let own = home.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    let session = serde_json::json!({
+        "version": 1,
+        "windows": { "main": {
+            "tabs": [
+                { "cwd": one.to_str().unwrap(), "name": "one" },
+                { "cwd": two.to_str().unwrap(), "name": "two" }
+            ],
+            "activeIndex": 0,
+            "savedAt": 1
+        }}
+    });
+    std::fs::write(own.join("session.json"), session.to_string()).unwrap();
+
+    cx.update(os::begin_launch);
+    cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
+    cx.run_until_parked();
+    assert!(kimbo_windows(cx).is_empty(), "nothing opens before startup");
+
+    cx.update(|cx| {
+        cx.set_global(kimbo_next::startup::Startup::load(
+            kimbo_next::data::DataPaths::new(home.join("legacy"), own.clone()),
+            &kimbo_next::settings::model::Settings::defaults(),
+        ));
+    });
+    let launched = cx.update(os::launch);
+    let window = launched.await.expect("the launch window opened");
+    cx.run_until_parked();
+
+    assert_eq!(kimbo_windows(cx), vec![window]);
+    assert_eq!(
+        tab_count(cx, window),
+        3,
+        "the session's two tabs and the folder"
+    );
+    assert_eq!(active_tab(cx, window), 2, "the folder tab is in front");
+    assert_eq!(shell_cwd(cx, window, 0), canonical(&one));
+    assert_eq!(shell_cwd(cx, window, 1), canonical(&two));
+    assert_eq!(shell_cwd(cx, window, 2), canonical(&dir));
+
+    // After startup a URL goes straight to the window.
+    cx.update(|cx| handle_open_urls(vec![open_url(&one)], cx));
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx, window), 4);
+}
+
+/// A click on the Dock icon with no window open opens a fresh one.
+#[gpui::test]
+async fn reopen_with_no_window_opens_one(cx: &mut TestAppContext) {
+    install(cx);
+    assert!(kimbo_windows(cx).is_empty());
+    cx.update(os::reopen);
+    cx.run_until_parked();
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 1, "one fresh window");
+    assert_eq!(tab_count(cx, windows[0]), 1);
+    // With a window open it opens no other.
+    cx.update(os::reopen);
+    cx.run_until_parked();
+    assert_eq!(kimbo_windows(cx).len(), 1);
+}

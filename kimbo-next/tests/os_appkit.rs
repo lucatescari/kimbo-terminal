@@ -6,6 +6,15 @@
 //! it. The test hit-tests the real window and asks the view it finds the
 //! same question AppKit does, in-process.
 //!
+//! `app_delegate_open_urls_reaches_kimbo`: a folder from Finder, the Dock
+//! or a `kimbo-next://` link reaches the app as AppKit's
+//! `-[NSApplicationDelegate application:openURLs:]`. The test sends that
+//! message to the real app delegate in-process, as LaunchServices would,
+//! and checks a window opened with a tab whose shell runs in the folder.
+//!
+//! `info_plist_declares_scheme_and_folders`: the bundle's Info.plist, read
+//! with `plutil`, declares the URL scheme and folders.
+//!
 //! `harness = false`: a real gpui `Application` must run on the process's
 //! main thread. A watchdog ends the process with a failure after
 //! [`TIMEOUT`]. Pass a substring to run only matching tests.
@@ -27,7 +36,11 @@ use support::appkit::{gpui_view, ns_window};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-const TESTS: [&str; 1] = ["view_accepts_first_mouse"];
+const TESTS: [&str; 3] = [
+    "view_accepts_first_mouse",
+    "app_delegate_open_urls_reaches_kimbo",
+    "info_plist_declares_scheme_and_folders",
+];
 
 type TestResult = Result<(), String>;
 
@@ -124,9 +137,127 @@ async fn view_accepts_first_mouse(cx: &mut AsyncApp) -> TestResult {
     result
 }
 
+/// Sends `application:openURLs:` with a file URL for `dir` to the app's
+/// delegate, on the main thread.
+fn send_open_urls(dir: &std::path::Path) -> TestResult {
+    use objc2::runtime::AnyClass;
+    use objc2_foundation::{NSArray, NSString};
+    let ns_app = AnyClass::get(c"NSApplication").ok_or("no NSApplication")?;
+    let url_class = AnyClass::get(c"NSURL").ok_or("no NSURL")?;
+    let path = NSString::from_str(dir.to_str().ok_or("path is not UTF-8")?);
+    // SAFETY: AppKit and Foundation on the main thread; the selectors exist
+    // and return autoreleased or retained objects as declared.
+    unsafe {
+        let app: *mut AnyObject = msg_send![ns_app, sharedApplication];
+        let delegate: *mut AnyObject = msg_send![app, delegate];
+        if delegate.is_null() {
+            return Err("the app has no delegate".into());
+        }
+        let url: Option<Retained<AnyObject>> =
+            msg_send![url_class, fileURLWithPath: &*path, isDirectory: Bool::YES];
+        let url = url.ok_or("NSURL fileURLWithPath: returned nil")?;
+        let urls = NSArray::from_retained_slice(&[url]);
+        let _: () = msg_send![delegate, application: app, openURLs: &*urls];
+    }
+    Ok(())
+}
+
+async fn app_delegate_open_urls_reaches_kimbo(cx: &mut AsyncApp) -> TestResult {
+    let dir = support::test_home("os_appkit").join("from finder");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let want = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    let before: Vec<_> = cx.update(|cx| cx.windows());
+    send_open_urls(&dir)?;
+    let started = Instant::now();
+    loop {
+        wait(cx, 50).await;
+        let found = cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .filter(|w| !before.contains(w))
+                .filter_map(|w| w.downcast::<KimboWindow>())
+                .find_map(|w| {
+                    w.update(cx, |root, _, cx| {
+                        (0..root.tabs().len()).any(|ix| {
+                            let panes = root.tabs().panes(ix);
+                            panes
+                                .view(panes.active())
+                                .and_then(|v| v.read(cx).pane().cwd())
+                                .is_some_and(|cwd| cwd == want)
+                        })
+                    })
+                    .ok()
+                    .filter(|found| *found)
+                    .map(|_| w)
+                })
+        });
+        if let Some(window) = found {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            return Ok(());
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            return Err(format!("no window with a tab at {} opened", want.display()));
+        }
+    }
+}
+
+/// `plutil -extract <key path> raw` on packaging/Info.plist.
+fn plist(key: &str) -> Result<String, String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/Info.plist");
+    let out = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", key, "raw", "-o", "-", path])
+        .output()
+        .map_err(|e| format!("plutil: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{key}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+async fn info_plist_declares_scheme_and_folders(_cx: &mut AsyncApp) -> TestResult {
+    let checks = [
+        ("CFBundleURLTypes.0.CFBundleURLSchemes.0", "kimbo-next"),
+        (
+            "CFBundleURLTypes.0.CFBundleURLName",
+            "Kimbo Next folder link",
+        ),
+        (
+            "CFBundleDocumentTypes.0.LSItemContentTypes.0",
+            "public.folder",
+        ),
+        ("CFBundleDocumentTypes.0.CFBundleTypeRole", "Viewer"),
+        ("CFBundleDocumentTypes.0.LSHandlerRank", "Alternate"),
+    ];
+    for (key, want) in checks {
+        let got = plist(key)?;
+        if got != want {
+            return Err(format!("{key} is {got:?}, want {want:?}"));
+        }
+    }
+    for (key, len) in [
+        ("CFBundleURLTypes", "1"),
+        ("CFBundleURLTypes.0.CFBundleURLSchemes", "1"),
+        ("CFBundleDocumentTypes", "1"),
+        ("CFBundleDocumentTypes.0.LSItemContentTypes", "1"),
+    ] {
+        let got = plist(key)?;
+        if got != len {
+            return Err(format!("{key} has {got} entries, want {len}"));
+        }
+    }
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "view_accepts_first_mouse" => view_accepts_first_mouse(cx).await,
+        "app_delegate_open_urls_reaches_kimbo" => app_delegate_open_urls_reaches_kimbo(cx).await,
+        "info_plist_declares_scheme_and_folders" => {
+            info_plist_declares_scheme_and_folders(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }
@@ -143,9 +274,15 @@ fn main() -> ExitCode {
         support::exit(101);
     });
 
-    gpui_platform::application().run(move |cx| {
+    // The app's own URL handlers on the real gpui application, as `run`
+    // registers them (without its quit-on-last-window mode: the tests
+    // close their windows).
+    let app = gpui_platform::application();
+    let opens = kimbo_next::os::register(&app);
+    app.run(move |cx| {
         kimbo_next::init(cx);
         support::isolate_shell(cx, "os_appkit");
+        opens.start(cx);
         cx.activate(true);
         cx.spawn(async move |cx: &mut AsyncApp| {
             let mut failed = false;

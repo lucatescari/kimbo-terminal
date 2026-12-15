@@ -230,7 +230,7 @@ fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWin
 }
 
 /// What a new window opens with.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Opening {
     /// The main window: the saved session's tabs and the session autosave
     /// (with a `Startup` global).
@@ -239,6 +239,9 @@ enum Opening {
     /// autosave. Two windows writing one `session.json` would overwrite
     /// each other; per-window sessions are the session block's.
     Fresh,
+    /// A folder from Finder or a link with no window to take it
+    /// (`crate::os`): like `Fresh`, its one tab in that folder.
+    FreshAt(PathBuf),
 }
 
 impl KimboWindow {
@@ -249,14 +252,17 @@ impl KimboWindow {
         // `Look` global, see `startup::install`); without one (tests, the
         // bench), one tab. A fresh window opens one tab in the default
         // folder either way.
-        let startup = cx.try_global::<Startup>().map(|s| match opening {
-            Opening::Session => {
-                let dirs: Vec<Option<PathBuf>> =
-                    s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-                (dirs, s.active)
-            }
-            Opening::Fresh => (vec![s.launch_dir(None)], 0),
-        });
+        let startup = match &opening {
+            Opening::FreshAt(dir) => Some((vec![Some(dir.clone())], 0)),
+            _ => cx.try_global::<Startup>().map(|s| match &opening {
+                Opening::Session => {
+                    let dirs: Vec<Option<PathBuf>> =
+                        s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
+                    (dirs, s.active)
+                }
+                _ => (vec![s.launch_dir(None)], 0),
+            }),
+        };
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
@@ -565,6 +571,28 @@ impl KimboWindow {
         }
         self.after_focus_change(window, cx);
         self.autosave_now(cx);
+    }
+
+    /// A folder from Finder or a link (`crate::os`): a tab in front at
+    /// `dir`. Under a dialog nothing opens, as a file drop there does not:
+    /// the tab would take the keys the dialog holds. Returns whether a tab
+    /// opened.
+    pub(crate) fn open_folder_tab(
+        &mut self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.dialog_open() {
+            return false;
+        }
+        let before = self.tabs.len();
+        self.new_tab_in(Some(dir), window, cx);
+        let opened = self.tabs.len() > before;
+        if opened {
+            self.mascot_event(KimboEvent::TabCreated, cx);
+        }
+        opened
     }
 
     /// Closes tab `ix`; the last tab closes the window, and the session is
@@ -2006,7 +2034,10 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
 /// from ⌘N never show it.
 pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
-    let welcome = settings::current(cx).config.welcome.show_on_startup;
+    // A folder or link that started the app opens in front of the
+    // session; the welcome would hold the keys and keep it out.
+    let welcome =
+        settings::current(cx).config.welcome.show_on_startup && !crate::os::has_pending(cx);
     open_window_as(Opening::Session, welcome, options, cx)
 }
 
@@ -2016,6 +2047,15 @@ pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
     open_window_as(Opening::Fresh, false, options, cx)
+}
+
+/// [`open_fresh_window`] whose one tab opens at `dir` (`crate::os`).
+pub(crate) fn open_fresh_window_at(
+    dir: PathBuf,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    open_window_as(Opening::FreshAt(dir), false, options, cx)
 }
 
 /// How far a new window sits right of and below the window in front.

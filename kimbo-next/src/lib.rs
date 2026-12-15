@@ -16,6 +16,7 @@ pub mod links;
 pub mod look;
 pub mod mascot;
 mod menus;
+pub mod os;
 pub mod palette;
 pub mod pane;
 pub mod panes;
@@ -231,7 +232,12 @@ pub fn run() {
         build.version,
         build.build_id.as_deref().unwrap_or("no build id")
     );
-    application().run(|cx| {
+    let app = application();
+    // Folders from Finder and the Dock, `kimbo-next://` links
+    // ([`os`]); they can arrive before the first window.
+    let opens = os::register(&app);
+    app.run(move |cx| {
+        os::begin_launch(cx);
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
@@ -245,8 +251,13 @@ pub fn run() {
         if let Some(env) = updater::UpdaterEnv::production() {
             updater::state::install(cx, env);
         }
-        // The first window shows the welcome while it is on.
-        open_launch_window(cx).detach_and_log_err(cx);
+        // The first window shows the welcome while it is on, then the
+        // folders and links that started the app open in it.
+        // At a cold launch AppKit hands over the URLs before this runs:
+        // they are waiting already, so the launch sees them.
+        opens.drain(cx);
+        os::launch(cx).detach();
+        opens.start(cx);
         cx.activate(true);
     });
 }
