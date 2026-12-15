@@ -151,6 +151,10 @@ impl Slider {
     }
 
     fn start_drag(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        // The knob sits on the track: one press reaches both.
+        if self.drag_from.is_some() {
+            return;
+        }
         self.drag_from = Some(self.value);
         self.move_to_x(event.position.x, cx);
     }
@@ -209,14 +213,15 @@ impl Render for Slider {
                 cx.listener(|this, e: &MouseDownEvent, _, cx| this.start_drag(e, cx)),
             )
             .child(
-                // The window-wide drag: moves and the release anywhere,
-                // kept from what is beneath while a drag runs.
+                // The window-wide drag: moves and the release anywhere, in
+                // the capture phase so no widget under the pointer keeps
+                // them, and kept from everything else while a drag runs.
                 canvas(
                     move |bounds, _, _| cell.set(Some(bounds)),
                     move |_, _, window, _| {
                         let e = entity.clone();
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if !phase.bubble() || !e.read(cx).drag_from.is_some() {
+                            if !phase.capture() || e.read(cx).drag_from.is_none() {
                                 return;
                             }
                             if ev.pressed_button != Some(MouseButton::Left) {
@@ -228,7 +233,7 @@ impl Render for Slider {
                         });
                         let e = entity;
                         window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                            if !phase.bubble()
+                            if !phase.capture()
                                 || ev.button != MouseButton::Left
                                 || e.read(cx).drag_from.is_none()
                             {
@@ -313,8 +318,78 @@ mod tests {
 
     impl Render for Host {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().p(px(40.0)).child(self.slider.clone())
+            // A second widget below the slider: a release over it must
+            // still end the drag.
+            div()
+                .size_full()
+                .p(px(40.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(self.slider.clone())
+                .child(super::super::switch("below", false, false, "Below").on_toggle(|_, _, _| {}))
         }
+    }
+
+    fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut gpui::VisualTestContext) {
+        init(cx);
+        cx.add_window_view(|_, cx| {
+            let slider = cx.new(|cx| Slider::new("Opacity", 0.0, 100.0, 1.0, 100.0, percent, cx));
+            cx.subscribe(&slider, |h: &mut Host, _, e: &SliderEvent, _| {
+                h.events.push(*e)
+            })
+            .detach();
+            Host {
+                slider,
+                events: Vec::new(),
+            }
+        })
+    }
+
+    /// T7 review: a release over another widget (which keeps its mouse
+    /// events from what is beneath) still ends the drag and commits.
+    #[gpui::test]
+    fn release_over_another_widget_commits(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let track = bounds(vcx, "slider-track:Opacity");
+        let below = bounds(vcx, "switch:Below");
+        let y = track.center().y;
+        let middle = point(track.left() + track.size.width / 2.0, y);
+        vcx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
+        let over = below.center();
+        vcx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+        vcx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        let events = host.read_with(vcx, |h, _| h.events.clone());
+        let s = host.read_with(vcx, |h, _| h.slider.clone());
+        let value = s.read_with(vcx, |s, _| s.value());
+        assert_ne!(value, 50.0, "the pointer moved the value");
+        assert_eq!(
+            events.last(),
+            Some(&SliderEvent::Committed(value)),
+            "{events:?}"
+        );
+        assert!(
+            s.read_with(vcx, |s, _| s.drag_from.is_none()),
+            "the drag ended"
+        );
+    }
+
+    /// T7 review: a press on the knob (which sits on the track) starts one
+    /// drag, so a press that moves the value commits on release.
+    #[gpui::test]
+    fn press_on_the_knob_commits(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let track = bounds(vcx, "slider-track:Opacity");
+        let at = point(track.right() - px(4.0), track.center().y);
+        vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        let events = host.read_with(vcx, |h, _| h.events.clone());
+        assert_eq!(
+            events,
+            [SliderEvent::Changed(98.0), SliderEvent::Committed(98.0)]
+        );
     }
 
     fn percent(v: f64) -> String {

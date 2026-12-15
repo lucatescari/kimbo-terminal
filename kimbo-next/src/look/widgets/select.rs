@@ -592,6 +592,15 @@ mod tests {
             lb.bottom() > parent.bottom(),
             "listbox {lb:?} inside the scroller {parent:?}"
         );
+        // The third option lies below the scroller's bottom edge: a click
+        // there picks it (a clipped listbox would not be hit there).
+        let third = point(
+            lb.center().x,
+            lb.top() + px(LINE + LISTBOX_PAD + LISTBOX_OPTION_HEIGHT * 2.5),
+        );
+        assert!(third.y > parent.bottom(), "{third:?} vs {parent:?}");
+        click_at(vcx, third);
+        assert_eq!(events(&host, vcx), [SharedString::from("workspace")]);
     }
 
     #[test]

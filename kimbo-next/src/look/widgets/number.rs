@@ -212,7 +212,15 @@ impl Render for NumberField {
             .on_action(cx.listener(|this, _: &Commit, _, cx| this.commit(cx)))
             .on_action(cx.listener(|this, _: &StepUp, _, cx| this.step_by(1.0, cx)))
             .on_action(cx.listener(|this, _: &StepDown, _, cx| this.step_by(-1.0, cx)))
-            .on_action(cx.listener(|this, _: &Revert, _, cx| this.show(cx)))
+            .on_action(cx.listener(|this, _: &Revert, _, cx| {
+                // Nothing to put back: Escape is the host's (it closes
+                // Settings).
+                if this.text(cx) == format_value(this.value, this.decimals) {
+                    cx.propagate();
+                } else {
+                    this.show(cx);
+                }
+            }))
             // A press on the padding focuses the text too.
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.focus(&field.focus_handle(cx), cx)
@@ -344,5 +352,47 @@ mod tests {
         vcx.run_until_parked();
         assert_eq!(events(vcx), [13.5, 40.0, 14.5, 15.0, 16.0], "blur commits");
         assert_eq!(text(vcx), "16");
+    }
+
+    gpui::actions!(number_tests, [HostEscape]);
+
+    struct EscHost {
+        number: Entity<NumberField>,
+        escapes: usize,
+    }
+
+    impl Render for EscHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .key_context("TestHost")
+                .on_action(cx.listener(|this, _: &HostEscape, _, _| this.escapes += 1))
+                .size_full()
+                .p(px(40.0))
+                .child(self.number.clone())
+        }
+    }
+
+    /// T7 review: Escape with nothing to put back is the host's (it closes
+    /// Settings); with typed text it only reverts.
+    #[gpui::test]
+    fn escape_with_nothing_to_revert_reaches_the_host(cx: &mut TestAppContext) {
+        init(cx);
+        cx.update(|cx| cx.bind_keys([KeyBinding::new("escape", HostEscape, Some("TestHost"))]));
+        let (host, vcx) = cx.add_window_view(|_, cx| EscHost {
+            number: cx.new(|cx| NumberField::new("Size", 8.0, 40.0, 0.5, 12.5, 1, cx)),
+            escapes: 0,
+        });
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        click(vcx, "number:Size");
+        let escapes = |vcx: &mut VisualTestContext| host.read_with(vcx, |h, _| h.escapes);
+        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_input("20");
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(escapes(vcx), 0, "escape reverted the typed text only");
+        let n = host.read_with(vcx, |h, _| h.number.clone());
+        assert_eq!(n.read_with(vcx, |n, cx| n.text(cx)), "12.5");
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(escapes(vcx), 1, "nothing to revert: the host's escape");
     }
 }

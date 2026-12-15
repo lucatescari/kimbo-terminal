@@ -18,7 +18,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     actions, div, px, App, ClickEvent, Div, ElementId, FontWeight, KeyBinding, KeyContext,
-    MouseButton, Role, ScrollEvent, SharedString, Stateful, Toggled, Window,
+    MouseButton, NavigationDirection, Role, SharedString, Stateful, Toggled, Window,
 };
 
 pub use number::{NumberField, NumberFieldEvent};
@@ -78,17 +78,26 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     b
 }
 
-/// `el` keeps every mouse event inside its bounds to itself: what is
-/// drawn beneath (the terminal) never sees a press, release, move or
-/// scroll that lands on a widget. Put it on a wrapper *around* the
-/// focusable element, so the element's own focus-on-press still runs.
+/// `el` keeps every press, release and move inside its bounds to itself:
+/// what is drawn beneath (the terminal) never sees one that lands on a
+/// widget. Put it on a wrapper *around* the focusable element, so the
+/// element's own focus-on-press still runs. The wheel goes on to the
+/// scrolling page the widget sits on; the page's host (the Settings
+/// dialog) keeps it from the terminal.
 pub(crate) fn swallow_mouse<E: InteractiveElement>(el: E) -> E {
-    el.on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-        .on_mouse_move(|_, _, cx| cx.stop_propagation())
-        .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
+    let mut el = el
+        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+        .on_mouse_move(|_, _, cx| cx.stop_propagation());
+    for button in [
+        MouseButton::Left,
+        MouseButton::Right,
+        MouseButton::Middle,
+        MouseButton::Navigate(NavigationDirection::Back),
+        MouseButton::Navigate(NavigationDirection::Forward),
+    ] {
+        el = el.on_mouse_up(button, |_, _, cx| cx.stop_propagation());
+    }
+    el
 }
 
 /// Tab and Shift-Tab on a focusable widget element.
@@ -341,6 +350,8 @@ type SelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Chips<T: Copy + PartialEq + 'static> {
     id: ElementId,
+    /// What VoiceOver calls the group (the id until set).
+    label: Option<SharedString>,
     options: Vec<(T, &'static str)>,
     selected: T,
     on_select: Option<SelectHandler<T>>,
@@ -353,6 +364,7 @@ pub fn chips<T: Copy + PartialEq + 'static>(
 ) -> Chips<T> {
     Chips {
         id: id.into(),
+        label: None,
         options: options.to_vec(),
         selected,
         on_select: None,
@@ -360,6 +372,12 @@ pub fn chips<T: Copy + PartialEq + 'static>(
 }
 
 impl<T: Copy + PartialEq + 'static> Chips<T> {
+    /// The group's VoiceOver label (normally the row's title).
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
     pub fn on_select(mut self, f: impl Fn(T, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
@@ -375,6 +393,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             .id(self.id.clone())
             .debug_selector(move || format!("chips:{id}"))
             .role(Role::RadioGroup)
+            .aria_label(
+                self.label
+                    .clone()
+                    .unwrap_or_else(|| self.id.to_string().into()),
+            )
             .flex()
             .flex_none()
             .items_center()
@@ -913,9 +936,62 @@ mod tests {
         let lb = bounds(vcx, "listbox:Shell");
         click_at(vcx, lb.center());
         assert_eq!(presses.get(), 0, "the listbox let a press through");
+        // The back and forward buttons stay on the widget too.
+        let sw = bounds(vcx, "switch:Bell").center();
+        for dir in [
+            gpui::NavigationDirection::Back,
+            gpui::NavigationDirection::Forward,
+        ] {
+            vcx.simulate_mouse_down(sw, MouseButton::Navigate(dir), gpui::Modifiers::none());
+            vcx.simulate_mouse_up(sw, MouseButton::Navigate(dir), gpui::Modifiers::none());
+            vcx.run_until_parked();
+            assert_eq!(presses.get(), 0, "{dir:?} let a press through");
+        }
         // The probe works: a press on nothing reaches it.
         click_at(vcx, gpui::point(px(700.0), px(500.0)));
         assert_eq!(presses.get(), 2);
+    }
+
+    struct ScrollHost {
+        scroll: gpui::ScrollHandle,
+    }
+
+    impl Render for ScrollHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("page")
+                    .h(px(200.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .p(px(20.0))
+                            .child(switch("sw", true, false, "Bell").on_toggle(|_, _, _| {})),
+                    )
+                    .child(div().h(px(1000.0))),
+            )
+        }
+    }
+
+    /// T7 review: the wheel over a control scrolls the page it sits on.
+    #[gpui::test]
+    fn scroll_over_a_widget_scrolls_its_page(cx: &mut TestAppContext) {
+        use super::test_support::bounds;
+        init(cx);
+        let (host, vcx) = cx.add_window_view(|_, _| ScrollHost {
+            scroll: gpui::ScrollHandle::new(),
+        });
+        let at = bounds(vcx, "switch:Bell").center();
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
+            ..Default::default()
+        });
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        let offset = host.read_with(vcx, |h, _| h.scroll.offset());
+        assert_eq!(offset.y, px(-60.0), "the page scrolled");
     }
 
     #[test]
