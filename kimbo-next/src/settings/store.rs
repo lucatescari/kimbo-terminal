@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use gpui::{App, Global};
 
@@ -26,6 +27,13 @@ pub const CONFIG_BACKUP_FILE: &str = "config.toml.bak";
 /// How many of the byte strings issued per file are remembered
 /// ([`wrote_bytes`]).
 const ISSUED_KEPT: usize = 8;
+
+/// The first retry of a failed save waits this long; each failure after
+/// it doubles the wait, up to [`SAVE_RETRY_MAX`].
+pub const SAVE_RETRY_FIRST: Duration = Duration::from_secs(1);
+
+/// The longest wait between two retries of a failed save.
+pub const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
 
 /// The text of the toast a failed save shows (once, until a save lands).
 pub const SAVE_FAILED: &str = "Couldn't save settings";
@@ -63,6 +71,11 @@ struct FileSaver {
     /// The newest write number whose outcome [`saved`] handled: an older
     /// outcome arriving late is ignored.
     handled: u64,
+    /// The wait before the next retry of a failed save.
+    retry_delay: Duration,
+    /// Bumped by every write queued: a retry timer set before a newer
+    /// write finds a different number and does nothing.
+    attempt: u64,
 }
 
 impl FileSaver {
@@ -72,6 +85,8 @@ impl FileSaver {
             issued: VecDeque::new(),
             dirty: false,
             handled: 0,
+            retry_delay: SAVE_RETRY_FIRST,
+            attempt: 0,
         }
     }
 }
@@ -96,6 +111,8 @@ pub struct SettingsStore {
     error_shown: [Option<Vec<u8>>; 2],
     /// The config hot reload ([`super::watch::start`]).
     watch: Option<super::watch::Watch>,
+    /// How many hot reload passes ran (test seam).
+    reloads: u64,
 }
 
 impl Global for SettingsStore {}
@@ -167,6 +184,7 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         launch_toasts,
         error_shown,
         watch: None,
+        reloads: 0,
     });
     loaded
 }
@@ -256,10 +274,13 @@ fn queue(cx: &mut App, file: File, bytes: Vec<u8>) {
     };
     let writer = saver.writer.clone();
     let seq = writer.issue();
-    if saver.issued.len() == ISSUED_KEPT {
-        saver.issued.pop_front();
+    saver.attempt += 1;
+    if saver.issued.back() != Some(&bytes) {
+        if saver.issued.len() == ISSUED_KEPT {
+            saver.issued.pop_front();
+        }
+        saver.issued.push_back(bytes.clone());
     }
-    saver.issued.push_back(bytes.clone());
     let write = cx.background_executor().spawn(async move {
         if let Some(backup) = backup {
             write_backup(&writer, &backup);
@@ -284,10 +305,12 @@ fn write_backup(writer: &OrderedWriter, backup: &parking_lot::Mutex<Option<Vec<u
 }
 
 /// Save number `seq` finished (`None`: skipped for a newer one). A
-/// failure shows the error toast once and marks the file to be saved
-/// again; a save that lands lets the next failure show the toast again.
-/// An outcome older than one already handled is ignored, so a late
-/// failure cannot undo a newer write that landed.
+/// failure shows the error toast once, marks the file to be saved again
+/// and, with no newer write on its way, retries the newest bytes after a
+/// backoff ([`SAVE_RETRY_FIRST`] doubling to [`SAVE_RETRY_MAX`]); a save
+/// that lands lets the next failure show the toast again. An outcome
+/// older than one already handled is ignored, so a late failure cannot
+/// undo a newer write that landed.
 fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>) {
     let Some(outcome) = outcome else { return };
     if !cx.has_global::<SettingsStore>() {
@@ -303,6 +326,7 @@ fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>
         Ok(()) => {
             if let Some(saver) = store.saver_mut(file) {
                 saver.dirty = false;
+                saver.retry_delay = SAVE_RETRY_FIRST;
                 let _ = saver.writer.take_failed();
             }
             store.save_error_shown = false;
@@ -314,11 +338,53 @@ fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>
         saver.dirty = true;
         let _ = saver.writer.take_failed();
     }
+    schedule_retry(cx, file);
+    let store = cx.global_mut::<SettingsStore>();
     if store.save_error_shown {
         return;
     }
     store.save_error_shown = true;
     toast::show(cx, Toast::error(SAVE_FAILED).detail(error));
+}
+
+/// Sets a timer that writes `file`'s newest bytes again, unless a newer
+/// write is on its way (its own outcome decides) or is queued before the
+/// timer fires. Each retry doubles the next wait.
+fn schedule_retry(cx: &mut App, file: File) {
+    let store = cx.global_mut::<SettingsStore>();
+    let Some(saver) = store.saver_mut(file) else {
+        return;
+    };
+    if saver.writer.pending() {
+        return;
+    }
+    let delay = saver.retry_delay;
+    saver.retry_delay = (delay * 2).min(SAVE_RETRY_MAX);
+    let attempt = saver.attempt;
+    let timer = cx.background_executor().timer(delay);
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        timer.await;
+        cx.update(|cx| retry(cx, file, attempt));
+    })
+    .detach();
+}
+
+/// The retry timer of write `attempt` fired: writes the newest bytes
+/// again if the file is still dirty and nothing newer was queued.
+fn retry(cx: &mut App, file: File, attempt: u64) {
+    let Some(store) = cx.try_global::<SettingsStore>() else {
+        return;
+    };
+    let Some(saver) = store.saver(file) else {
+        return;
+    };
+    if !saver.dirty || saver.attempt != attempt || saver.writer.pending() {
+        return;
+    }
+    let Some(bytes) = saver.issued.back().cloned() else {
+        return;
+    };
+    queue(cx, file, bytes);
 }
 
 /// Writes every pending save now, on this thread (Quit): the newest bytes
@@ -358,16 +424,43 @@ pub(crate) fn wrote_bytes(cx: &App, rel: &str, bytes: &[u8]) -> bool {
         .is_some_and(|s| s.issued.iter().any(|b| b == bytes))
 }
 
-/// A save of `rel` is still on its way to disk, or the last one failed:
-/// what the file holds now may be older than the settings in effect, so
-/// the hot reload waits (and looks again) until a save lands.
-pub(crate) fn write_pending(cx: &App, rel: &str) -> bool {
+/// Where the store's saves of a file stand, for the hot reload.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SaveState {
+    /// The file holds the newest bytes saved (or no save was asked for).
+    Clean,
+    /// A save is on its way to disk: look again once it landed.
+    InFlight,
+    /// The last save failed and its retry waits for its timer: the file
+    /// is older than the settings in effect, and the retry's own write
+    /// brings the next event.
+    Failed,
+}
+
+/// Where the saves of `rel` stand. Unless [`SaveState::Clean`], what the
+/// file holds now may be older than the settings in effect, so the hot
+/// reload leaves it alone.
+pub(crate) fn save_state(cx: &App, rel: &str) -> SaveState {
     let (Some(store), Some(file)) = (cx.try_global::<SettingsStore>(), File::of(rel)) else {
-        return false;
+        return SaveState::Clean;
     };
-    store
-        .saver(file)
-        .is_some_and(|s| s.writer.pending() || s.dirty)
+    match store.saver(file) {
+        Some(s) if s.writer.pending() => SaveState::InFlight,
+        Some(s) if s.dirty => SaveState::Failed,
+        _ => SaveState::Clean,
+    }
+}
+
+/// One hot reload pass ran.
+pub(crate) fn count_reload(cx: &mut App) {
+    if cx.has_global::<SettingsStore>() {
+        cx.global_mut::<SettingsStore>().reloads += 1;
+    }
+}
+
+/// Test seam: how many hot reload passes ran.
+pub fn reloads_run(cx: &App) -> u64 {
+    cx.try_global::<SettingsStore>().map_or(0, |s| s.reloads)
 }
 
 /// The read-error toasts of the launch, once: the first window shows

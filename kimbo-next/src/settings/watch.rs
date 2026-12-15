@@ -25,7 +25,7 @@ use gpui::{App, Task};
 use notify::{RecursiveMode, Watcher};
 
 use super::model::{self, adopt_font, normalize, prefs_from_json, Settings, UiPrefs};
-use super::store;
+use super::store::{self, SaveState};
 use crate::data::{DataPaths, Source, CONFIG_FILE, UI_PREFS_FILE};
 
 /// Quiet time after the last file event before the files are read.
@@ -105,8 +105,11 @@ pub fn start(cx: &mut App) {
         while ready.recv().await.is_ok() {
             let again = cx.update(reload_files);
             if again {
-                // A save of ours was still on its way, or failed: look again after
+                // A save of ours was still on its way: look again after
                 // another quiet spell (its own event may have come first).
+                // A failed save is not looked at again here: its retry
+                // (with a backoff, in the store) writes and so brings an
+                // event of its own.
                 let _ = poke.send(());
             }
         }
@@ -168,21 +171,25 @@ pub fn reload(cx: &mut App) {
 }
 
 /// [`reload`]; `true` when a file was skipped because a save of the
-/// store's is still pending or failed (look again later).
+/// store's is still on its way (look again later). A file whose save
+/// failed is skipped too, without looking again: the store retries it.
 fn reload_files(cx: &mut App) -> bool {
     let Some(data) = store::data(cx).cloned() else {
         return false;
     };
+    store::count_reload(cx);
     let current = super::current(cx).clone();
     let mut again = false;
-    let config = if store::write_pending(cx, CONFIG_FILE) {
-        again = true;
+    let config_state = store::save_state(cx, CONFIG_FILE);
+    let config = if config_state != SaveState::Clean {
+        again |= config_state == SaveState::InFlight;
         current.config.clone()
     } else {
         reload_config(cx, &data).unwrap_or_else(|| current.config.clone())
     };
-    let prefs = if store::write_pending(cx, UI_PREFS_FILE) {
-        again = true;
+    let prefs_state = store::save_state(cx, UI_PREFS_FILE);
+    let prefs = if prefs_state != SaveState::Clean {
+        again |= prefs_state == SaveState::InFlight;
         current.prefs.clone()
     } else {
         reload_prefs(cx, &data).unwrap_or_else(|| current.prefs.clone())

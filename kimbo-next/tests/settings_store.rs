@@ -1065,3 +1065,72 @@ async fn failed_save_is_not_reverted_by_a_reload(cx: &mut TestAppContext) {
     }
     std::fs::remove_dir(&blocker).unwrap();
 }
+
+/// A failed save is retried with a backoff (1 s, then 2 s, ...) instead of
+/// the hot reload looking at the file every 150 ms forever. Once the
+/// retry lands, the file holds the setting and an outside edit applies.
+#[gpui::test]
+async fn failed_save_retries_with_backoff_then_honours_edits(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    install(cx, &home);
+    let (_h, _vcx) = open(cx).await;
+    let blocker = own(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(&blocker).unwrap();
+    update(cx, |s| s.config.scrollback.lines = 7000);
+    wait_saved(cx);
+    assert_eq!(own_config(&home).scrollback.lines, 5000, "the save failed");
+    let runs = cx.read(store::saves_run);
+    start_watch(cx);
+
+    // An event wakes the hot reload; with the save failed it must not keep
+    // polling the file every 150 ms.
+    write_own(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
+    wait_for(cx, RELOAD_WITHIN, "ui-prefs.json reloaded", |cx| {
+        cx.read(|cx| settings::current(cx).prefs.density == Density::Roomy)
+    });
+    let passes = cx.read(store::reloads_run);
+    let end = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < end {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let more = cx.read(store::reloads_run) - passes;
+    assert!(
+        more <= 2,
+        "{more} reload passes in 1.5 s with a failed save"
+    );
+
+    // The backoff: one retry after 1 s, the next one 2 s later.
+    cx.executor().advance_clock(Duration::from_millis(1050));
+    wait_saved(cx);
+    assert_eq!(cx.read(store::saves_run), runs + 1, "first retry after 1 s");
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    wait_saved(cx);
+    assert_eq!(cx.read(store::saves_run), runs + 1, "no retry 1 s later");
+    cx.executor().advance_clock(Duration::from_millis(1050));
+    wait_saved(cx);
+    assert_eq!(
+        cx.read(store::saves_run),
+        runs + 2,
+        "second retry 2 s later"
+    );
+    assert_eq!(own_config(&home).scrollback.lines, 5000, "still blocked");
+
+    // Unblocked: the next retry (4 s later) lands.
+    std::fs::remove_dir(&blocker).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(4050));
+    wait_saved(cx);
+    assert_eq!(cx.read(store::saves_run), runs + 3);
+    assert_eq!(own_config(&home).scrollback.lines, 7000, "the retry landed");
+    assert_eq!(
+        cx.read(|cx| settings::current(cx).config.scrollback.lines),
+        7000
+    );
+
+    // The file is clean again: an outside edit applies.
+    write_own(&home, "config.toml", "[scrollback]\nlines = 9000\n");
+    wait_for(cx, RELOAD_WITHIN, "the outside edit", |cx| {
+        cx.read(|cx| settings::current(cx).config.scrollback.lines) == 9000
+    });
+}
