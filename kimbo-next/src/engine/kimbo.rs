@@ -97,7 +97,7 @@ impl KimboVtEngine {
             used += term.feed_pausing(&bytes[used..]);
             match term.image_hold() {
                 Some(id) if release_all => {
-                    term.advance_for_image(id, 0);
+                    term.advance_for_image(id, 0, None);
                 }
                 _ => return used,
             }
@@ -194,7 +194,7 @@ impl TerminalEngine for KimboVtEngine {
                 return;
             }
             log::warn!("no answer for inline images; output resumes");
-            self.term.advance_for_image(id, 0);
+            self.term.advance_for_image(id, 0, None);
             self.feed_held(true);
         }
         let used = Self::feed_until_hold(&mut self.term, bytes, false);
@@ -203,7 +203,7 @@ impl TerminalEngine for KimboVtEngine {
             if rest.len() > MAX_IMAGE_HOLD {
                 // More than the cap at once: no room to wait.
                 let id = self.term.image_hold().expect("feeding stopped at a hold");
-                self.term.advance_for_image(id, 0);
+                self.term.advance_for_image(id, 0, None);
                 Self::feed_until_hold(&mut self.term, rest, true);
             } else {
                 self.hold_bytes(rest);
@@ -390,8 +390,8 @@ impl TerminalEngine for KimboVtEngine {
         self.term.image_hold()
     }
 
-    fn advance_for_image(&mut self, id: u64, rows: u16) {
-        if !self.term.advance_for_image(id, rows) {
+    fn advance_for_image(&mut self, id: u64, rows: u16, fallback: Option<&str>) {
+        if !self.term.advance_for_image(id, rows, fallback) {
             return;
         }
         // Feed what waited; another image in it may start a new hold.
@@ -406,7 +406,7 @@ impl TerminalEngine for KimboVtEngine {
         }
         let id = self.term.image_hold()?;
         log::debug!("inline image not measured in time; output resumes");
-        self.advance_for_image(id, 0);
+        self.advance_for_image(id, 0, None);
         self.hold_started.map(|t| t + IMAGE_HOLD_TIMEOUT)
     }
 }

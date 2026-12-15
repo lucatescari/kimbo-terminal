@@ -370,11 +370,13 @@ pub trait TerminalEngine: Send {
     /// [`Self::advance_for_image`]. `None` for an engine without images.
     fn image_hold(&self) -> Option<u64>;
     /// The app measured the inline image whose token is `id` (from
-    /// [`EngineEvent::InlineImage`]): it is `rows` cells high. The cursor
+    /// [`EngineEvent::InlineImage`]): it is `rows` cells high. A
+    /// `fallback` (the app cannot draw it) is printed where the image was,
+    /// as one plain line, before the kept output. The cursor
     /// moves below it and the output kept since is fed. The app answers
     /// within a frame of the event (`rows` 0 if it cannot draw the image);
     /// an id the engine does not wait on is ignored.
-    fn advance_for_image(&mut self, id: u64, rows: u16);
+    fn advance_for_image(&mut self, id: u64, rows: u16, fallback: Option<&str>);
     /// Release a hold that has waited [`IMAGE_HOLD_TIMEOUT`] or more by
     /// `now`, with 0 rows. Returns when the hold in effect afterwards (if
     /// any) expires. The pane's reader calls it, so a hidden pane whose

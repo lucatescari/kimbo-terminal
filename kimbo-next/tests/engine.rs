@@ -298,7 +298,7 @@ fn pixel_image_waits_for_the_app() {
     assert_eq!(e.image_hold(), Some(got[0].token));
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
     e.feed(b" more");
-    e.advance_for_image(got[0].token, 3);
+    e.advance_for_image(got[0].token, 3, None);
     assert_eq!(e.image_hold(), None);
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
     assert_eq!(
@@ -372,17 +372,34 @@ fn two_images_on_one_row_keep_their_own_holds() {
     let first = images(&mut e);
     assert_eq!(first.len(), 1);
     // Drawn 0 rows high, so the second image starts on the same row.
-    e.advance_for_image(first[0].token, 0);
+    e.advance_for_image(first[0].token, 0, None);
     let second = images(&mut e);
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].anchor, first[0].anchor, "same row");
     assert_ne!(second[0].token, first[0].token);
     assert!(e.image_hold().is_some(), "the second image holds");
     // A stale answer for the first image.
-    e.advance_for_image(first[0].token, 0);
+    e.advance_for_image(first[0].token, 0, None);
     assert!(e.image_hold().is_some(), "still waiting for the second");
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
-    e.advance_for_image(second[0].token, 0);
+    e.advance_for_image(second[0].token, 0, None);
     assert_eq!(e.image_hold(), None);
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "after");
+}
+
+/// An image the app cannot draw: its fallback line goes where the image
+/// was, above the output that waited behind it.
+#[test]
+fn fallback_line_goes_where_the_image_was() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    e.feed(b"\x1b]1337;File=inline=1;width=100px;height=50px:AAAA\x07after");
+    let got = images(&mut e);
+    assert_eq!(e.image_hold(), Some(got[0].token));
+    e.advance_for_image(got[0].token, 0, Some("[inline image: x]"));
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(
+        conformance::row_text(&e, 0).unwrap().trim_end(),
+        "[inline image: x]"
+    );
+    assert_eq!(conformance::row_text(&e, 1).unwrap().trim_end(), "after");
 }

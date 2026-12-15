@@ -788,7 +788,7 @@ impl TerminalEngine for AlacrittyEngine {
         None
     }
 
-    fn advance_for_image(&mut self, _id: u64, _rows: u16) {}
+    fn advance_for_image(&mut self, _id: u64, _rows: u16, _fallback: Option<&str>) {}
 
     fn expire_image_hold(&mut self, _now: Instant) -> Option<Instant> {
         None

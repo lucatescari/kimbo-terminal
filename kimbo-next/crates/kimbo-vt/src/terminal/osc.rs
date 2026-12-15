@@ -126,14 +126,28 @@ impl Terminal {
     }
 
     /// The app measured the image whose token is `token`: it is `rows`
-    /// cells high. The cursor moves below it (`rows` CR LFs, at most a
-    /// screen) and the hold ends. Returns `false`, doing nothing, when no
-    /// image with that token is waiting.
-    pub fn advance_for_image(&mut self, token: u64, rows: u16) -> bool {
+    /// cells high. With a `fallback` (the app cannot draw the image), that
+    /// text is printed where the image was, as plain text (control
+    /// characters dropped), followed by CR LF. Then the cursor moves below
+    /// the image (`rows` CR LFs, at most a screen) and the hold ends, so
+    /// the output that waited lands after both. Returns `false`, doing
+    /// nothing, when no image with that token is waiting.
+    pub fn advance_for_image(&mut self, token: u64, rows: u16, fallback: Option<&str>) -> bool {
         if self.core.image_hold != Some(token) {
             return false;
         }
         self.core.image_hold = None;
+        if let Some(text) = fallback {
+            // Printed by the core directly, not parsed: the parser may sit
+            // inside a sequence (an ST terminator's second byte) and the
+            // held output continues it.
+            for c in text.chars().filter(|c| !c.is_control()) {
+                self.core.print(c);
+            }
+            self.core.carriage_return();
+            self.core.linefeed();
+            self.core.prune_links();
+        }
         self.core.advance_below_image(rows);
         true
     }
@@ -731,6 +745,26 @@ mod tests {
         assert_eq!((t.cursor().x, t.cursor().y), (0, 0), "no cell advance");
     }
 
+    /// The fallback is printed at the hold point as plain text: control
+    /// characters in it cannot run as sequences.
+    #[test]
+    fn fallback_is_printed_as_plain_text() {
+        let mut t = term(30, 10);
+        t.feed_pausing(b"ab\x1b]1337;File=inline=1;width=9px;height=9px:AAAA\x07");
+        let token = t.image_hold().expect("held");
+        assert!(t.advance_for_image(token, 0, Some("[x\x1b[2J\x07y]")));
+        assert_eq!(row(&t, 0), "ab[x[2Jy]");
+        assert_eq!((t.cursor().x, t.cursor().y), (0, 1), "next line");
+        // Ended by ST: the held output may still finish the terminator.
+        let input = b"\x1b]1337;File=inline=1;width=9px;height=9px:AAAA\x1b\\after";
+        let used = t.feed_pausing(input);
+        let token = t.image_hold().expect("held");
+        assert!(t.advance_for_image(token, 0, Some("[fb]")));
+        t.feed(&input[used..]);
+        assert_eq!(row(&t, 1), "[fb]");
+        assert_eq!(row(&t, 2), "after");
+    }
+
     #[test]
     fn pixel_sized_image_pauses_the_feed() {
         let mut t = term(20, 10);
@@ -744,8 +778,8 @@ mod tests {
             0,
             "nothing more until the app answers"
         );
-        assert!(!t.advance_for_image(token + 1, 3), "wrong id");
-        assert!(t.advance_for_image(token, 3));
+        assert!(!t.advance_for_image(token + 1, 3, None), "wrong id");
+        assert!(t.advance_for_image(token, 3, None));
         assert_eq!(t.image_hold(), None);
         assert_eq!(t.feed_pausing(b"after"), 5);
         assert_eq!(row(&t, 3), "after");

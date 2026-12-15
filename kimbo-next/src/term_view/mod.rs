@@ -854,7 +854,7 @@ impl TerminalView {
                     EngineEvent::InlineImage(img) => {
                         let mut engine = self.pane.engine();
                         if engine.image_hold() == Some(img.token) {
-                            engine.advance_for_image(img.token, 0);
+                            engine.advance_for_image(img.token, 0, None);
                             engine.drain_events(&mut released);
                         }
                     }
