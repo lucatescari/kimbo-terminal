@@ -1,8 +1,9 @@
 //! The Theme section: the toolbar (search and the All / Dark / Light
 //! filter) and the grid of installed themes, each a card that applies its
 //! theme on a click, Space or Enter. An own theme's card shows an X on
-//! hover; the first click arms it (`Delete?`) for [`UNINSTALL_ARM`], a
-//! second click within that time uninstalls the theme.
+//! hover and while the card has the keys; the first click (or Delete /
+//! Backspace on the focused card) arms it (`Delete?`) for
+//! [`UNINSTALL_ARM`], a second one within that time uninstalls the theme.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ use crate::look::widgets::{
 use crate::look::{self, text, Icon, Look, TokenKey};
 use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::settings::{self, model::ThemePickerMode};
-use crate::settings_ui::SettingsView;
+use crate::settings_ui::{RemoveTheme, SettingsView, THEME_CARD_CONTEXT};
 use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};
 use crate::themes::preview::PreviewColors;
@@ -45,6 +46,8 @@ pub(super) const EMPTY_SELECTOR: &str = "theme-empty";
 const NO_MATCH: &str = "No themes match your search.";
 const ARMED_TEXT: &str = "Delete?";
 const UNINSTALL_FAILED: &str = "Couldn't remove theme";
+const REMOVE_HINT: &str = "Press Delete to remove this theme.";
+const CONFIRM_HINT: &str = "Press Delete again to remove this theme.";
 /// How long the armed X waits for the second click (today's
 /// `UNINSTALL_ARM_MS`).
 pub const UNINSTALL_ARM: Duration = Duration::from_secs(3);
@@ -99,6 +102,8 @@ const STATUS_PAD_Y: f32 = 12.0;
 #[derive(Default)]
 struct State {
     hovered: Option<String>,
+    /// The card that has the keys.
+    focused: Option<String>,
     /// The card whose X waits for its second click.
     armed: Option<String>,
     /// Bumped on every arm and disarm, so an old timer does nothing.
@@ -155,6 +160,16 @@ pub fn card_label(theme: &InstalledTheme) -> String {
             author.trim_start_matches('@')
         ),
         None => format!("{}, {base} theme", theme.name),
+    }
+}
+
+/// What VoiceOver adds for a card that can be uninstalled (none for a
+/// built-in or a theme in today's folder).
+pub fn card_hint(theme: &InstalledTheme, armed: bool) -> Option<&'static str> {
+    match (theme.removable, armed) {
+        (false, _) => None,
+        (true, false) => Some(REMOVE_HINT),
+        (true, true) => Some(CONFIRM_HINT),
     }
 }
 
@@ -221,6 +236,16 @@ impl Grid {
             .update(cx, |s, cx| s.set_value(mode.as_str().into(), cx));
     }
 
+    /// Notes which card has the keys, so its X shows.
+    pub(super) fn before_draw(&mut self, window: &Window) {
+        let focused = self
+            .card_focus
+            .iter()
+            .find(|(_, f)| f.is_focused(window))
+            .map(|(slug, _)| slug.clone());
+        self.state.borrow_mut().focused = focused;
+    }
+
     fn focus_for(&mut self, slug: &str, cx: &mut Context<SettingsView>) -> FocusHandle {
         self.card_focus
             .entry(slug.to_string())
@@ -234,16 +259,17 @@ impl Grid {
         let query = self.search.read(cx).text().to_string();
         let themes = visible_cards(&look, &query, mode(cx), cx);
         let view = cx.entity().downgrade();
-        let (hovered, armed) = {
+        let (hovered, focused, armed) = {
             let s = self.state.borrow();
-            (s.hovered.clone(), s.armed.clone())
+            (s.hovered.clone(), s.focused.clone(), s.armed.clone())
         };
         let mut x_shown = Vec::new();
         let mut cards: Vec<AnyElement> = Vec::new();
         for t in &themes {
             let focus = self.focus_for(&t.slug, cx);
             let is_armed = armed.as_deref() == Some(t.slug.as_str());
-            let show_x = t.removable && (is_armed || hovered.as_deref() == Some(t.slug.as_str()));
+            let here = |s: &Option<String>| s.as_deref() == Some(t.slug.as_str());
+            let show_x = t.removable && (is_armed || here(&hovered) || here(&focused));
             if show_x {
                 x_shown.push(t.slug.clone());
             }
@@ -654,7 +680,7 @@ fn card(
 ) -> AnyElement {
     let slug = theme.slug.clone();
     let selector = format!("theme-card-{slug}");
-    let (on_press, on_click) = (slug.clone(), slug.clone());
+    let (on_press, on_click, on_remove) = (slug.clone(), slug.clone(), slug.clone());
     let ring = if st.selected {
         (RING_SELECTED, look.color(TokenKey::Fg))
     } else {
@@ -672,6 +698,12 @@ fn card(
     }
     let hover_state = state.clone();
     let hover_view = view.clone();
+    let (remove_state, remove_view) = (state.clone(), view.clone());
+    let key_context = if theme.removable {
+        context(&format!("{BUTTON_CONTEXT} {THEME_CARD_CONTEXT}"))
+    } else {
+        context(BUTTON_CONTEXT)
+    };
     let hover_slug = slug.clone();
     let el = div()
         .id(SharedString::from(selector.clone()))
@@ -683,9 +715,12 @@ fn card(
         .role(Role::RadioButton)
         .aria_label(SharedString::from(card_label(theme)))
         .aria_selected(st.selected)
+        .when_some(card_hint(theme, st.armed), |el, hint| {
+            el.aria_description(hint).aria_keyshortcuts("Delete")
+        })
         .track_focus(focus)
         .tab_index(0)
-        .key_context(context(BUTTON_CONTEXT))
+        .key_context(key_context)
         .relative()
         .flex()
         .flex_col()
@@ -732,6 +767,11 @@ fn card(
             redraw(&hover_view, cx);
         })
         .on_action(move |_: &Press, _, cx| pick(&on_press, cx))
+        .when(theme.removable, |el| {
+            el.on_action(move |_: &RemoveTheme, window, cx| {
+                press_x(&on_remove, &remove_state, &remove_view, window, cx)
+            })
+        })
         .on_click(move |event: &ClickEvent, _, cx| {
             if !event.is_keyboard() {
                 pick(&on_click, cx)
@@ -776,5 +816,20 @@ mod tests {
         t.author = None;
         t.base = Base::Dark;
         assert_eq!(card_label(&t), "Paper, Dark theme");
+    }
+
+    #[test]
+    fn only_removable_cards_get_the_delete_hint() {
+        let mut t = installed_of(builtin("kimbo-light").unwrap());
+        assert_eq!(card_hint(&t, false), None);
+        t.removable = true;
+        assert_eq!(
+            card_hint(&t, false),
+            Some("Press Delete to remove this theme.")
+        );
+        assert_eq!(
+            card_hint(&t, true),
+            Some("Press Delete again to remove this theme.")
+        );
     }
 }

@@ -47,6 +47,10 @@ pub trait PageBody {
     /// new values.
     fn sync(&mut self, _cx: &mut Context<SettingsView>) {}
 
+    /// Called with the window just before [`PageBody::sections`], so a
+    /// page can draw what depends on the focus.
+    fn before_draw(&mut self, _window: &Window, _cx: &App) {}
+
     /// The page's focusable controls with their labels, in Tab order.
     fn controls(&self, _cx: &App) -> Vec<(SharedString, FocusHandle)> {
         Vec::new()

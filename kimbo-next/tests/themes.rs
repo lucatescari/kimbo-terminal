@@ -559,3 +559,68 @@ async fn author_link_opens_github(cx: &mut TestAppContext) {
     // Built-ins without a GitHub login have no link.
     assert!(drawn(&mut vcx, "theme-author-lightroot").is_none());
 }
+
+/// Tabs until the page control labelled `label` has the keys.
+fn tab_to(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, label: &str) {
+    for _ in 0..40 {
+        let focused = vcx.update(|window, cx| {
+            view.read(cx)
+                .focused_control(window, cx)
+                .map(|s| s.to_string())
+        });
+        if focused.as_deref() == Some(label) {
+            return;
+        }
+        vcx.simulate_keystrokes("tab");
+        draw(vcx);
+    }
+    panic!("Tab never reached {label}");
+}
+
+#[gpui::test]
+async fn keyboard_uninstall_with_delete_on_a_focused_card(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_appearance(&mut vcx, a);
+    let file = own_themes(&home).join("forest.json");
+    // Keep the pointer off every card, so only the focus can show the X.
+    vcx.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    settle(&mut vcx);
+    tab_to(&mut vcx, &view, "Forest");
+    assert_eq!(
+        value_shown(&mut vcx, &view, "theme-uninstall-forest").as_deref(),
+        Some("X"),
+        "a focused own card shows its X"
+    );
+    vcx.simulate_keystrokes("backspace");
+    settle(&mut vcx);
+    assert_eq!(
+        value_shown(&mut vcx, &view, "theme-uninstall-forest").as_deref(),
+        Some("Delete?"),
+        "the first Delete arms it"
+    );
+    assert!(file.exists(), "one key removes nothing");
+    vcx.simulate_keystrokes("delete");
+    settle(&mut vcx);
+    assert!(!file.exists(), "the second key removes the file");
+    assert!(!cards_drawn(&mut vcx).contains(&"forest"));
+    assert_eq!(theme_slug(&mut vcx), "kimbo-dark");
+
+    // A built-in and a theme in today's folder offer nothing.
+    for (label, slug) in [("Kimbo Dark", "kimbo-dark"), ("Nord", "nord")] {
+        tab_to(&mut vcx, &view, label);
+        assert!(value_shown(&mut vcx, &view, &format!("theme-uninstall-{slug}")).is_none());
+        vcx.simulate_keystrokes("backspace");
+        settle(&mut vcx);
+        vcx.simulate_keystrokes("backspace");
+        settle(&mut vcx);
+        assert!(
+            value_shown(&mut vcx, &view, &format!("theme-uninstall-{slug}")).is_none(),
+            "{slug} shows an X"
+        );
+        assert!(cards_drawn(&mut vcx).contains(&slug));
+    }
+    assert!(home
+        .join("Library/Application Support/kimbo/themes/nord.json")
+        .exists());
+}

@@ -118,6 +118,10 @@ impl PageBody for Appearance {
         ]
     }
 
+    fn before_draw(&mut self, window: &Window, _cx: &App) {
+        self.grid.before_draw(window);
+    }
+
     fn sync(&mut self, cx: &mut Context<SettingsView>) {
         let position = position_of(settings::current(cx));
         self.position.update(cx, |s, cx| s.set_value(position, cx));
