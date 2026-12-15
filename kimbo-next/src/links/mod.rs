@@ -2,6 +2,8 @@
 //! the text, which match `LogicalLine::cells`.
 
 pub mod chain;
+pub mod open;
 pub mod paths;
+pub mod resolve;
 pub mod scheme;
 pub mod url;

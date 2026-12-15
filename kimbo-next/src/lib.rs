@@ -192,6 +192,7 @@ pub fn run() {
     );
     application().run(|cx| {
         init(cx);
+        cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);
