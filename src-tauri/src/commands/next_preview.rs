@@ -104,7 +104,8 @@ struct Inner {
     generation: u64,
     running: bool,
     last: Option<NextPreviewEvent>,
-    sinks: Vec<Sink>,
+    sinks: Vec<(u64, Sink)>,
+    next_sink_id: u64,
     handle: Option<tauri::async_runtime::JoinHandle<()>>,
     part: Option<PathBuf>,
     state: DownloadState,
@@ -112,16 +113,83 @@ struct Inner {
 }
 
 impl Inner {
-    /// Send to every subscriber, dropping the ones whose window is gone.
-    fn broadcast(&mut self, event: &NextPreviewEvent) {
-        self.sinks.retain(|sink| sink(event));
+    fn is_current(&self, generation: u64) -> bool {
+        self.running && self.generation == generation
     }
 
-    fn finish(&mut self) {
-        self.running = false;
-        self.sinks.clear();
-        self.handle = None;
-        self.part = None;
+    /// Record and broadcast an event from job `generation`; subscribers
+    /// whose window is gone are dropped. Terminal events end the job:
+    /// subscribers and the handle are cleared.
+    fn emit(&mut self, generation: u64, event: NextPreviewEvent) {
+        if !self.is_current(generation) {
+            return;
+        }
+        let terminal = match &event {
+            NextPreviewEvent::Progress { downloaded, total } => {
+                self.state = DownloadState::Downloading {
+                    downloaded: *downloaded,
+                    total: *total,
+                };
+                false
+            }
+            NextPreviewEvent::Verifying => {
+                self.state = DownloadState::Verifying;
+                false
+            }
+            NextPreviewEvent::Opened { path } => {
+                self.state = DownloadState::Opened { path: path.clone() };
+                true
+            }
+            NextPreviewEvent::Failed { kind, detail } => {
+                self.state = DownloadState::Failed {
+                    kind: *kind,
+                    detail: detail.clone(),
+                };
+                true
+            }
+            NextPreviewEvent::Cancelled => {
+                self.state = DownloadState::Idle;
+                true
+            }
+        };
+        self.sinks.retain(|(_, sink)| sink(&event));
+        self.last = Some(event);
+        if terminal {
+            self.running = false;
+            self.sinks.clear();
+            self.handle = None;
+            self.part = None;
+        }
+    }
+}
+
+/// A subscriber added by [`NextPreviewState::subscribe`]. Dropping it
+/// without [`Subscription::keep`] removes the sink again, so a download call
+/// that returns early (offline, no preview) leaves no stale sink behind.
+pub struct Subscription {
+    state: NextPreviewState,
+    id: u64,
+    running: bool,
+    kept: bool,
+}
+
+impl Subscription {
+    /// Whether a download was already running when it subscribed.
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// Keep the sink until the download ends.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.state.lock().sinks.retain(|(id, _)| *id != self.id);
+        }
     }
 }
 
@@ -136,26 +204,51 @@ impl NextPreviewState {
 
     /// Subscribe to the download's events. While one runs, the sink first
     /// gets the latest event (so a view opened mid-download shows progress
-    /// at once). Returns whether a download is running. A sink returning
-    /// false is dropped. When nothing runs there is nothing to replay: the
-    /// finished state comes from `snapshot()` via `next_preview_check`, and
-    /// replaying an old terminal event here would flash it in a view that
-    /// is about to start a new download.
-    pub fn attach(&self, sink: Sink) -> bool {
+    /// at once). A sink returning false is dropped. When nothing runs there
+    /// is nothing to replay: the finished state comes from `snapshot()` via
+    /// `next_preview_check`, and replaying an old terminal event here would
+    /// flash it in a view that is about to start a new download.
+    pub fn subscribe(&self, sink: Sink) -> Subscription {
         let mut inner = self.lock();
-        if inner.running {
-            if let Some(last) = &inner.last {
-                if !sink(last) {
-                    return true;
-                }
-            }
+        inner.next_sink_id += 1;
+        let id = inner.next_sink_id;
+        let running = inner.running;
+        let alive = match (&inner.last, running) {
+            (Some(last), true) => sink(last),
+            _ => true,
+        };
+        if alive {
+            inner.sinks.push((id, sink));
         }
-        inner.sinks.push(sink);
-        inner.running
+        Subscription {
+            state: self.clone(),
+            id,
+            running,
+            kept: false,
+        }
     }
 
-    pub fn is_running(&self) -> bool {
-        self.lock().running
+    /// [`subscribe`](Self::subscribe) and keep the sink. Returns whether a
+    /// download is running. The commands use `subscribe`, which can undo it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn attach(&self, sink: Sink) -> bool {
+        let sub = self.subscribe(sink);
+        let running = sub.running();
+        sub.keep();
+        running
+    }
+
+    /// Remove stale `*.part` files from `dir` unless a download runs. The
+    /// check and the removal happen under the state lock, so a download
+    /// cannot start in between and lose its partial file.
+    pub fn clean_stale_if_idle(&self, dir: &Path) -> bool {
+        let inner = self.lock();
+        if inner.running {
+            return false;
+        }
+        download::clean_stale(dir);
+        drop(inner);
+        true
     }
 
     /// Start `job` unless a download already runs (then false).
@@ -168,6 +261,8 @@ impl NextPreviewState {
         let generation = inner.generation;
         inner.running = true;
         inner.last = None;
+        // The new download removes older DMGs, so there is nothing to show.
+        inner.last_dmg = None;
         inner.state = DownloadState::Downloading {
             downloaded: 0,
             total: job.manifest.size,
@@ -187,7 +282,7 @@ impl NextPreviewState {
                 on_verified,
             } = job;
             let progress = me.clone();
-            let mut on_event = move |e: NextPreviewEvent| progress.emit(generation, e);
+            let mut on_event = move |e: NextPreviewEvent| progress.lock().emit(generation, e);
             let result = download::download_verified(
                 &source,
                 &manifest,
@@ -197,69 +292,38 @@ impl NextPreviewState {
                 &mut on_event,
             )
             .await;
-            let event = match result {
-                Ok(path) => match on_verified(&path) {
-                    Ok(()) => {
-                        me.lock().last_dmg = Some(path.clone());
-                        NextPreviewEvent::Opened {
-                            path: path.to_string_lossy().into_owned(),
-                        }
-                    }
-                    Err(detail) => NextPreviewEvent::Failed {
-                        kind: FailKind::Disk,
-                        detail,
-                    },
-                },
-                Err(f) => NextPreviewEvent::Failed {
-                    kind: f.kind,
-                    detail: f.detail,
-                },
-            };
-            me.emit(generation, event);
+            me.complete(generation, result, on_verified);
         }));
         true
     }
 
-    /// Record and broadcast an event from job `generation`. Terminal events
-    /// end the job: subscribers and the handle are cleared.
-    fn emit(&self, generation: u64, event: NextPreviewEvent) {
+    /// Finish job `generation`. The generation check and `on_verified` (which
+    /// opens the DMG) run under the state lock, so a cancel either lands
+    /// before (nothing is opened) or after (the job is already over).
+    fn complete(&self, generation: u64, result: Result<PathBuf, Failure>, on_verified: OnVerified) {
         let mut inner = self.lock();
-        if inner.generation != generation || !inner.running {
+        if !inner.is_current(generation) {
             return;
         }
-        let terminal = match &event {
-            NextPreviewEvent::Progress { downloaded, total } => {
-                inner.state = DownloadState::Downloading {
-                    downloaded: *downloaded,
-                    total: *total,
-                };
-                false
-            }
-            NextPreviewEvent::Verifying => {
-                inner.state = DownloadState::Verifying;
-                false
-            }
-            NextPreviewEvent::Opened { path } => {
-                inner.state = DownloadState::Opened { path: path.clone() };
-                true
-            }
-            NextPreviewEvent::Failed { kind, detail } => {
-                inner.state = DownloadState::Failed {
-                    kind: *kind,
-                    detail: detail.clone(),
-                };
-                true
-            }
-            NextPreviewEvent::Cancelled => {
-                inner.state = DownloadState::Idle;
-                true
-            }
+        let event = match result {
+            Ok(path) => match on_verified(&path) {
+                Ok(()) => {
+                    inner.last_dmg = Some(path.clone());
+                    NextPreviewEvent::Opened {
+                        path: path.to_string_lossy().into_owned(),
+                    }
+                }
+                Err(detail) => NextPreviewEvent::Failed {
+                    kind: FailKind::Disk,
+                    detail,
+                },
+            },
+            Err(f) => NextPreviewEvent::Failed {
+                kind: f.kind,
+                detail: f.detail,
+            },
         };
-        inner.broadcast(&event);
-        inner.last = Some(event);
-        if terminal {
-            inner.finish();
-        }
+        inner.emit(generation, event);
     }
 
     /// Abort the running download and delete its partial file.
@@ -277,10 +341,9 @@ impl NextPreviewState {
             let _ = std::fs::remove_file(part);
         }
         let generation = inner.generation;
-        drop(inner);
-        self.emit(generation, NextPreviewEvent::Cancelled);
+        inner.emit(generation, NextPreviewEvent::Cancelled);
         // Ignore anything the aborted job still emits before its next await.
-        self.lock().generation += 1;
+        inner.generation += 1;
         true
     }
 
@@ -304,10 +367,8 @@ pub async fn next_preview_check(
 ) -> Result<NextPreviewInfo, String> {
     // Only stale partial files go here; an opened DMG must survive the
     // focus re-check while the user drags from it (ruling F6).
-    if !state.is_running() {
-        if let Some(dir) = download::cache_dir() {
-            download::clean_stale(&dir);
-        }
+    if let Some(dir) = download::cache_dir() {
+        state.clean_stale_if_idle(&dir);
     }
     let manifest = download::fetch_manifest(&Source::github()).await?;
     let installed_version = installed::installed_app().and_then(|app| installed::version_at(&app));
@@ -332,8 +393,10 @@ pub async fn next_preview_download(
     state: tauri::State<'_, NextPreviewState>,
     on_event: tauri::ipc::Channel<NextPreviewEvent>,
 ) -> Result<(), String> {
-    let running = state.attach(Box::new(move |e| on_event.send(e.clone()).is_ok()));
-    if running {
+    // Every early return below drops `sub`, which removes the sink again.
+    let sub = state.subscribe(Box::new(move |e| on_event.send(e.clone()).is_ok()));
+    if sub.running() {
+        sub.keep();
         return Ok(());
     }
     let source = Source::github();
@@ -358,6 +421,9 @@ pub async fn next_preview_download(
                 .map_err(|e| e.to_string())
         }),
     });
+    // Started, or another view started one in between: either way this
+    // view follows the running download.
+    sub.keep();
     Ok(())
 }
 
@@ -422,7 +488,7 @@ mod tests {
             pubkey_b64: pubkey(),
             apple_check: ok_check,
             on_verified: Box::new(move |p| {
-                opened.send(p.to_path_buf()).unwrap();
+                let _ = opened.send(p.to_path_buf());
                 Ok(())
             }),
         }
@@ -571,6 +637,111 @@ mod tests {
         // Nothing from the aborted job arrives after Cancelled.
         assert!(rx_a.recv_timeout(Duration::from_millis(300)).is_err());
         assert!(!state.cancel());
+    }
+
+    fn has_part(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".part"))
+    }
+
+    #[test]
+    fn check_cleanup_spares_the_running_jobs_part() {
+        let server = Server::start(Mode::Slow);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (sink_a, rx_a) = sink();
+        state.attach(sink_a);
+        assert!(state.start(job(&server, tmp.path(), mpsc::channel().0)));
+        assert!(is_progress(&recv(&rx_a)));
+        assert!(!state.clean_stale_if_idle(tmp.path()), "a download runs");
+        assert!(
+            has_part(tmp.path()),
+            "the running download's .part was deleted"
+        );
+        until_terminal(&rx_a);
+        std::fs::write(tmp.path().join("stale.part"), b"x").unwrap();
+        assert!(state.clean_stale_if_idle(tmp.path()));
+        assert!(!has_part(tmp.path()));
+    }
+
+    #[test]
+    fn start_clears_the_previous_dmg() {
+        let server = Server::start(Mode::Good);
+        let slow = Server::start(Mode::Slow);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (sink_a, rx_a) = sink();
+        state.attach(sink_a);
+        assert!(state.start(job(&server, tmp.path(), mpsc::channel().0)));
+        until_terminal(&rx_a);
+        assert!(state.last_dmg().is_some());
+
+        let (sink_b, rx_b) = sink();
+        state.attach(sink_b);
+        assert!(state.start(job(&slow, tmp.path(), mpsc::channel().0)));
+        // The new download removed the old DMG, so Show in Finder has
+        // nothing to point at until it finishes.
+        assert_eq!(state.last_dmg(), None);
+        assert!(state.cancel());
+        until_terminal(&rx_b);
+    }
+
+    #[test]
+    fn cancel_before_completion_never_opens() {
+        // The job finished verifying, but a cancel won the race: the
+        // verified DMG must not be opened.
+        let server = Server::start(Mode::Slow);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (sink_a, rx_a) = sink();
+        state.attach(sink_a);
+        assert!(state.start(job(&server, tmp.path(), mpsc::channel().0)));
+        let generation = state.lock().generation;
+        assert!(state.cancel());
+        let (opened_tx, opened_rx) = mpsc::channel();
+        state.complete(
+            generation,
+            Ok(tmp.path().join(DMG)),
+            Box::new(move |p| {
+                opened_tx.send(p.to_path_buf()).unwrap();
+                Ok(())
+            }),
+        );
+        assert!(
+            opened_rx.try_recv().is_err(),
+            "the DMG was opened after cancel"
+        );
+        assert_eq!(state.last_dmg(), None);
+        assert_eq!(
+            until_terminal(&rx_a).last(),
+            Some(&NextPreviewEvent::Cancelled)
+        );
+        assert_eq!(state.snapshot(), DownloadState::Idle);
+    }
+
+    #[test]
+    fn dropped_subscription_gets_no_later_events() {
+        // A download call that returns early (offline, no preview) drops
+        // its subscription; a later download must not feed that sink.
+        let server = Server::start(Mode::Good);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (stale, rx_stale) = sink();
+        let sub = state.subscribe(stale);
+        assert!(!sub.running());
+        drop(sub);
+
+        let (sink_a, rx_a) = sink();
+        let kept = state.subscribe(sink_a);
+        kept.keep();
+        assert!(state.start(job(&server, tmp.path(), mpsc::channel().0)));
+        until_terminal(&rx_a);
+        assert!(
+            rx_stale.try_recv().is_err(),
+            "a dropped subscription still got events"
+        );
     }
 
     #[test]

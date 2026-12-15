@@ -236,12 +236,13 @@ pub async fn download_verified(
         )));
     }
     {
-        let (path, sig, key) = (
+        let (path, sig, key, name) = (
             part.clone(),
             manifest.signature.clone(),
             pubkey_b64.to_string(),
+            file_name.clone(),
         );
-        tauri::async_runtime::spawn_blocking(move || verify_minisign(&path, &sig, &key))
+        tauri::async_runtime::spawn_blocking(move || verify_minisign(&path, &sig, &key, &name))
             .await
             .map_err(|e| verify(e.to_string()))?
             .map_err(verify)?;
@@ -295,8 +296,16 @@ fn set_quarantine(path: &Path) -> std::io::Result<()> {
 
 /// Check `path` against a minisign signature and public key, both base64 as
 /// in `tauri.conf.json` and `tauri signer sign` output. The file is read
-/// back from disk, so what is verified is what will be opened.
-pub fn verify_minisign(path: &Path, signature_b64: &str, pubkey_b64: &str) -> Result<(), String> {
+/// back from disk, so what is verified is what will be opened. The signed
+/// trusted comment must name `file_name` (`tauri signer` writes
+/// `file:<name>`), so a genuine signature for another release (an older
+/// preview, say) is refused.
+pub fn verify_minisign(
+    path: &Path,
+    signature_b64: &str,
+    pubkey_b64: &str,
+    file_name: &str,
+) -> Result<(), String> {
     let decode = |what: &str, s: &str| -> Result<String, String> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(s.trim())
@@ -321,7 +330,18 @@ pub fn verify_minisign(path: &Path, signature_b64: &str, pubkey_b64: &str) -> Re
     }
     verifier
         .finalize()
-        .map_err(|e| format!("signature check failed: {e}"))
+        .map_err(|e| format!("signature check failed: {e}"))?;
+    // Only now is the trusted comment trustworthy: finalize() checked the
+    // global signature that covers it.
+    let want = format!("file:{file_name}");
+    if sig.trusted_comment().split('\t').any(|field| field == want) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the signature is for another file, not {file_name} ({})",
+            sig.trusted_comment()
+        ))
+    }
 }
 
 fn remove_matching(dir: &Path, pred: impl Fn(&str) -> bool) {
@@ -373,17 +393,28 @@ fn team_id_of(app: &Path) -> Option<String> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(id)
 }
 
+/// Code requirement for a Developer ID signature by `team`: Apple's root,
+/// the Developer ID intermediate (6.2.6) and a Developer ID Application
+/// leaf (6.1.13), with the Team ID in the leaf's OU. The same markers
+/// Apple's own designated requirements use for Developer ID.
+fn apple_requirement(team: &str) -> String {
+    format!(
+        "anchor apple generic \
+         and certificate 1[field.1.2.840.113635.100.6.2.6] \
+         and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+         and certificate leaf[subject.OU] = \"{team}\""
+    )
+}
+
 /// The DMG must carry a valid Developer ID signature from the same Team as
 /// the running Kimbo.
 pub fn apple_check_production(dmg: &Path) -> Result<(), String> {
     let team = own_app_bundle()
         .and_then(|app| team_id_of(&app))
         .ok_or_else(|| "this Kimbo build is not signed".to_string())?;
-    let requirement =
-        format!("=anchor apple generic and certificate leaf[subject.OU] = \"{team}\"");
     let out = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
-        .arg(format!("-R{requirement}"))
+        .arg(format!("-R={}", apple_requirement(&team)))
         .arg(dmg)
         .output()
         .map_err(|e| format!("couldn't run codesign: {e}"))?;
@@ -422,7 +453,9 @@ pub(crate) mod testkit {
         Tamper,
         Disconnect,
         Extra,
-        RedirectEvil,
+        /// 302 to the same payload on `localhost`: reachable, but not in
+        /// the test source's allowlist (which has only 127.0.0.1).
+        RedirectLocal,
         Slow,
     }
 
@@ -449,6 +482,11 @@ pub(crate) mod testkit {
 
     pub fn other_signature() -> String {
         read_fixture("other.bin.sig")
+    }
+
+    /// The genuine payload, correctly signed, but as Kimbo-Next_0.1.3.
+    pub fn misnamed_signature() -> String {
+        read_fixture("misnamed.sig")
     }
 
     pub struct Server {
@@ -555,12 +593,13 @@ pub(crate) mod testkit {
                 bad.sha256 = "not-hex".into();
                 respond(&mut stream, "200 OK", "", manifest_json(&bad).as_bytes())
             }
-            p if p == format!("/{DMG}") => serve_dmg(&mut stream, mode),
+            p if p == format!("/{DMG}") => serve_dmg(&mut stream, mode, port),
+            "/real.dmg" => serve_dmg(&mut stream, Mode::Good, port),
             _ => respond(&mut stream, "404 Not Found", "", b"not found"),
         }
     }
 
-    fn serve_dmg(stream: &mut TcpStream, mode: Mode) {
+    fn serve_dmg(stream: &mut TcpStream, mode: Mode, port: u16) {
         let mut body = payload();
         match mode {
             Mode::Good => respond(stream, "200 OK", "", &body),
@@ -581,10 +620,10 @@ pub(crate) mod testkit {
                 let _ = stream.write_all(&body[..100_000]);
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
-            Mode::RedirectEvil => respond(
+            Mode::RedirectLocal => respond(
                 stream,
                 "302 Found",
-                "Location: https://evil.example/x\r\n",
+                &format!("Location: http://localhost:{port}/real.dmg\r\n"),
                 b"",
             ),
             Mode::Slow => {
@@ -715,6 +754,22 @@ mod tests {
     }
 
     #[test]
+    fn signature_for_another_file_name_fails_verify() {
+        // Same bytes, same key, but signed as another release: a replaced
+        // manifest must not be able to pass off an older preview.
+        let server = Server::start(Mode::Good);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut m = server.manifest();
+        m.signature = misnamed_signature();
+        let (r, _) = run(&server, &m, tmp.path(), ok_check);
+        assert_fails(FailKind::Verify, &r, tmp.path());
+        assert!(r
+            .unwrap_err()
+            .detail
+            .contains("Kimbo-Next_0.1.4_aarch64.dmg"));
+    }
+
+    #[test]
     fn apple_check_failure_fails_verify_and_leaves_no_file() {
         let server = Server::start(Mode::Good);
         let tmp = tempfile::tempdir().unwrap();
@@ -754,10 +809,17 @@ mod tests {
 
     #[test]
     fn redirect_to_other_host_is_network_failure() {
-        let server = Server::start(Mode::RedirectEvil);
+        // localhost serves the genuine payload, so without the redirect
+        // policy this download would succeed.
+        let server = Server::start(Mode::RedirectLocal);
         let tmp = tempfile::tempdir().unwrap();
         let (r, _) = run(&server, &server.manifest(), tmp.path(), ok_check);
         assert_fails(FailKind::Network, &r, tmp.path());
+        let detail = r.unwrap_err().detail;
+        assert!(
+            detail.contains("redirect to localhost is not allowed"),
+            "detail: {detail}"
+        );
     }
 
     #[test]
@@ -830,12 +892,34 @@ mod tests {
     #[test]
     fn verify_minisign_accepts_fixture_and_rejects_other() {
         let sig = std::fs::read_to_string(fixture("payload.bin.sig")).unwrap();
+        let payload = fixture("payload.bin");
+        assert_eq!(verify_minisign(&payload, &sig, &pubkey(), DMG), Ok(()));
+        assert!(verify_minisign(&payload, &other_signature(), &pubkey(), DMG).is_err());
+        assert!(verify_minisign(&payload, "!!", &pubkey(), DMG).is_err());
+        // Genuine bytes and key, wrong name.
+        assert!(verify_minisign(&payload, &misnamed_signature(), &pubkey(), DMG).is_err());
         assert_eq!(
-            verify_minisign(&fixture("payload.bin"), &sig, &pubkey()),
+            verify_minisign(
+                &payload,
+                &misnamed_signature(),
+                &pubkey(),
+                "Kimbo-Next_0.1.3_aarch64.dmg"
+            ),
             Ok(())
         );
-        assert!(verify_minisign(&fixture("payload.bin"), &other_signature(), &pubkey()).is_err());
-        assert!(verify_minisign(&fixture("payload.bin"), "!!", &pubkey()).is_err());
+        // A name that only starts like the wanted one is not it.
+        assert!(verify_minisign(&payload, &sig, &pubkey(), "Kimbo-Next_0.1.4_aarch64").is_err());
+    }
+
+    #[test]
+    fn apple_requirement_pins_developer_id_and_team() {
+        assert_eq!(
+            apple_requirement("ABCDE12345"),
+            "anchor apple generic \
+             and certificate 1[field.1.2.840.113635.100.6.2.6] \
+             and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+             and certificate leaf[subject.OU] = \"ABCDE12345\""
+        );
     }
 
     #[test]
