@@ -720,8 +720,10 @@ impl KimboWindow {
             .active_view()
             .map(|view| view.read(cx).focus_handle().clone())
             .unwrap_or_else(|| self.focus_handle.clone());
-        let labels = (0..self.tabs.len()).map(|ix| self.tabs.label(ix)).collect();
-        let palette = cx.new(|cx| CommandPalette::new(mode, Some(target), labels, window, cx));
+        let tabs = (0..self.tabs.len())
+            .map(|ix| (self.tabs.id(ix), self.tabs.label(ix)))
+            .collect();
+        let palette = cx.new(|cx| CommandPalette::new(mode, Some(target), tabs, window, cx));
         let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
             PaletteEvent::Dismiss => this.close_palette(window, cx),
             PaletteEvent::Run(action) => {
@@ -738,10 +740,15 @@ impl KimboWindow {
                 // Mascot hook: the mascot block plays "excited" here.
                 this.new_tab_in(Some(path), window, cx);
             }
-            PaletteEvent::ActivateTab(ix) => {
-                let ix = *ix;
+            PaletteEvent::ActivateTab(id) => {
+                // By identity: a tab may have closed since the palette
+                // opened, moving the ones after it. A closed tab's row only
+                // closes the palette.
+                let ix = this.tabs.index_of(*id);
                 this.close_palette(window, cx);
-                this.activate_tab(ix, window, cx);
+                if let Some(ix) = ix {
+                    this.activate_tab(ix, window, cx);
+                }
             }
         });
         self.palette = Some(palette);

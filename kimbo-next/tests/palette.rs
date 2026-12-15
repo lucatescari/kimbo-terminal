@@ -1162,3 +1162,70 @@ async fn tabs_mode_lists_and_activates_tabs(cx: &mut TestAppContext) {
     let view = front_view(&mut vcx, handle);
     assert!(focused(&mut vcx, &view), "the chosen tab has the keys");
 }
+
+/// A tab closing while Tabs mode is open (its shell ended while the
+/// window was in the background) moves the tabs after it. Picking a tab
+/// the palette listed still brings that same tab to the front, not the one
+/// now at its old index; a closed tab's row only closes the palette.
+#[gpui::test]
+async fn tabs_mode_survives_a_tab_closing(cx: &mut TestAppContext) {
+    install_projects(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t cmd-t");
+    settle(&mut vcx);
+    for (ix, title) in ["one", "two", "three"].iter().enumerate() {
+        title_tab(&mut vcx, handle, ix, title);
+    }
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    let chip = bounds(&mut vcx, "palette-chip-tabs".into());
+    vcx.simulate_click(chip.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(labels(&mut vcx, &p), ["one", "two", "three"]);
+
+    // In the background the palette stays open (as today) while tab "one"
+    // closes.
+    vcx.deactivate_window();
+    handle
+        .update(&mut vcx, |root, window, cx| root.close_tab(0, window, cx))
+        .expect("window open");
+    vcx.update(|window, _| window.activate_window());
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    let p = palette(&mut vcx, handle).expect("the palette is still open");
+
+    let row = bounds(&mut vcx, "palette-row-1".into());
+    assert_eq!(labels(&mut vcx, &p)[1], "two");
+    vcx.simulate_click(row.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none(), "a click runs the row");
+    let front = handle
+        .update(&mut vcx, |root, _, _| {
+            root.tabs().label(root.tabs().active())
+        })
+        .expect("window open");
+    assert_eq!(front, "two", "the tab picked is in front");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+
+    // The closed tab's row: the palette closes, the tab in front stays.
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    let chip = bounds(&mut vcx, "palette-chip-tabs".into());
+    vcx.simulate_click(chip.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(labels(&mut vcx, &p), ["two", "three"]);
+    vcx.deactivate_window();
+    handle
+        .update(&mut vcx, |root, window, cx| root.close_tab(1, window, cx))
+        .expect("window open");
+    vcx.update(|window, _| window.activate_window());
+    settle(&mut vcx);
+    let p = palette(&mut vcx, handle).expect("the palette is still open");
+    assert_eq!(labels(&mut vcx, &p)[1], "three");
+    let row = bounds(&mut vcx, "palette-row-1".into());
+    vcx.simulate_click(row.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none(), "a click closes it");
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    assert_eq!(front_tab(&mut vcx, handle), 0);
+}

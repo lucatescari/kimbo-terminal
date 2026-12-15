@@ -24,7 +24,7 @@ use gpui::{actions, App, Application, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
-pub use tabs::{PaneInfo, Tabs};
+pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
 pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
 

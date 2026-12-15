@@ -40,6 +40,7 @@ use crate::look::metrics::{
 };
 use crate::look::ui::{floating_layer, icon, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
+use crate::tabs::TabId;
 use crate::{
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTab9, ToggleProjects,
@@ -81,8 +82,9 @@ pub enum PaletteEvent {
     Run(Box<dyn Action>),
     /// Close the palette and open a tab at this folder.
     OpenProject(PathBuf),
-    /// Close the palette and bring this tab to the front.
-    ActivateTab(usize),
+    /// Close the palette and bring this tab to the front (nothing more
+    /// when it closed meanwhile).
+    ActivateTab(TabId),
 }
 
 /// Projects mode while the scan runs.
@@ -120,8 +122,8 @@ pub struct CommandPalette {
     /// The focus handle of the pane commands run in (the window's own
     /// handle when it has no terminal).
     target: Option<FocusHandle>,
-    /// The window's tab labels when the palette opened.
-    tabs: Vec<String>,
+    /// The window's tabs (identity and label) when the palette opened.
+    tabs: Vec<(TabId, String)>,
     field: Entity<QueryField>,
     commands: Vec<PaletteCommand>,
     /// The projects the scan found (`None` until it has run). Kept for the
@@ -160,7 +162,7 @@ impl CommandPalette {
     pub fn new(
         mode: PaletteMode,
         target: Option<FocusHandle>,
-        tabs: Vec<String>,
+        tabs: Vec<(TabId, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -274,8 +276,8 @@ impl CommandPalette {
     }
 
     /// The window's tab labels when the palette opened.
-    pub fn tab_labels(&self) -> &[String] {
-        &self.tabs
+    pub fn tab_labels(&self) -> Vec<String> {
+        self.tabs.iter().map(|(_, label)| label.clone()).collect()
     }
 
     /// The rows shown, in order.
@@ -289,7 +291,7 @@ impl CommandPalette {
         match self.mode {
             PaletteMode::Commands => self.commands[ix].label.clone(),
             PaletteMode::Projects => self.project(ix).name.clone().into(),
-            PaletteMode::Tabs => self.tabs[ix].clone().into(),
+            PaletteMode::Tabs => self.tabs[ix].1.clone().into(),
         }
     }
 
@@ -420,7 +422,7 @@ impl CommandPalette {
                 let scores: Vec<u32> = self
                     .tabs
                     .iter()
-                    .map(|label| score_command(label, &[], "", &q))
+                    .map(|(_, label)| score_command(label, &[], "", &q))
                     .collect();
                 self.rows = rank(&scores);
                 self.grouped = false;
@@ -487,7 +489,7 @@ impl CommandPalette {
                 return;
             }
             PaletteMode::Tabs => {
-                cx.emit(PaletteEvent::ActivateTab(ix));
+                cx.emit(PaletteEvent::ActivateTab(self.tabs[ix].0));
                 return;
             }
             PaletteMode::Commands => {}
