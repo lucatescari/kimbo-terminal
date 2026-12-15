@@ -36,7 +36,7 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 7] = [
+const TESTS: [&str; 8] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
@@ -44,6 +44,7 @@ const TESTS: [&str; 7] = [
     "find_bar_is_exposed_to_voiceover",
     "settings_controls_are_exposed_to_voiceover",
     "toasts_are_status_nodes",
+    "themes_are_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -329,14 +330,14 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
         .ok_or_else(|| format!("no Palette mode tab group in the dialog: {}", dump(&inside)))?;
     let chips = walk(tabs);
     let chip_names: Vec<&str> = chips.iter().map(|(n, _)| n.label.as_str()).collect();
-    if chip_names != ["Commands", "Projects", "Tabs"] {
+    if chip_names != ["Commands", "Projects", "Tabs", "Themes"] {
         return Err(format!("the mode tabs are {}", dump(&chips)));
     }
     let chip_selected: Vec<bool> = chips
         .iter()
         .map(|(_, e)| selected(e) || value(e) == "1")
         .collect();
-    if chip_selected != [true, false, false] {
+    if chip_selected != [true, false, false, false] {
         return Err(format!(
             "Commands is not the one selected tab: {chip_selected:?}, {}",
             dump(&chips)
@@ -528,7 +529,9 @@ fn show_page(
 /// with their on or off state), the opacity slider with its value and
 /// range, and the two selects as combo boxes. Appearance exposes the
 /// theme cards as the radio group "Theme" with the current theme
-/// selected, and the density chips as the radio group "Density". After
+/// selected (each card labelled with its name, base and author), the
+/// theme search field and the filter combo box, and the density chips as
+/// the radio group "Density". After
 /// ⌘, closes the dialog, no settings node is left.
 async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     use kimbo_next::settings_ui::SettingsPage;
@@ -615,9 +618,35 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
             .map(|(n, _)| n.label.clone())
             .collect())
     };
+    // Each card reads `<name>, <Dark|Light> theme, by <author>`; only the
+    // active one is selected.
+    let dark = kimbo_config::look::builtin("kimbo-dark").expect("built in");
+    let want = if dark.author.is_empty() {
+        "Kimbo Dark, Dark theme".to_string()
+    } else {
+        format!("Kimbo Dark, Dark theme, by {}", dark.author)
+    };
     let theme = picked("Theme")?;
-    if theme != ["Kimbo Dark"] {
-        return Err(format!("selected theme cards {theme:?}, not [Kimbo Dark]"));
+    if theme != [want.clone()] {
+        return Err(format!("selected theme cards {theme:?}, not [{want}]"));
+    }
+    let light = kimbo_config::look::builtin("kimbo-light").expect("built in");
+    let light_label = if light.author.is_empty() {
+        "Kimbo Light, Light theme".to_string()
+    } else {
+        format!("Kimbo Light, Light theme, by {}", light.author)
+    };
+    find(&tree, LINK_ROLE, &light_label)
+        .ok_or_else(|| format!("no {light_label} card: {}", dump(&tree)))?;
+    find(&tree, "AXTextField", "Search themes")
+        .ok_or_else(|| format!("no Search themes field: {}", dump(&tree)))?;
+    let filter = find(&tree, COMBO_ROLE, "Filter themes")
+        .ok_or_else(|| format!("no Filter themes combo box: {}", dump(&tree)))?;
+    if value(filter) != "All themes" {
+        return Err(format!(
+            "Filter themes reads {:?}, not \"All themes\"",
+            value(filter)
+        ));
     }
     let density = picked("Density")?;
     if density != ["Comfortable"] {
@@ -694,6 +723,202 @@ const NAV_ROLE: &str = "AXGroup";
 const LINK_ROLE: &str = "AXRadioButton";
 const HEADING_ROLE: &str = "Heading";
 
+/// A community index entry for [`themes_are_exposed_to_voiceover`].
+fn gallery_entry(
+    slug: &str,
+    name: &str,
+    kind: &str,
+) -> kimbo_config::community::CommunityThemeEntry {
+    kimbo_config::community::CommunityThemeEntry {
+        slug: slug.into(),
+        name: name.into(),
+        theme_type: kind.into(),
+        author: "@ada".into(),
+        version: "1.0.0".into(),
+        swatches: kimbo_config::community::ManifestSwatches {
+            background: "#101010".into(),
+            foreground: "#f0f0f0".into(),
+            accent: "#33aa55".into(),
+            cursor: "#f0f0f0".into(),
+        },
+        download_url: format!("https://raw.githubusercontent.com/x/y/main/{slug}.json"),
+    }
+}
+
+/// The theme surfaces of plan 5 in the AX tree. Appearance: the radio
+/// group "Theme" holds one radio button per installed theme, labelled
+/// `<name>, <Dark|Light> theme[, by <author>]`; the group "Community
+/// gallery" holds a group per community theme (a fake index, no network)
+/// labelled the same way, each with its button `Install <name>`. The
+/// palette's Themes tab (pressed as VoiceOver presses it) lists every
+/// installed theme by name, the active one selected.
+async fn themes_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::settings_ui::SettingsPage;
+    use kimbo_next::themes::catalog::{self, FakeCatalog};
+    let index = kimbo_config::community::CommunityIndex {
+        generated: "2026-12-15".into(),
+        themes: vec![
+            gallery_entry("gallery-green", "Gallery Green", "dark"),
+            gallery_entry("gallery-paper", "Gallery Paper", "light"),
+        ],
+    };
+    cx.update(|cx| {
+        catalog::init(
+            cx,
+            std::sync::Arc::new(FakeCatalog {
+                index: Some(index),
+                ..FakeCatalog::default()
+            }),
+        )
+    });
+    let result = themes_tree(cx, SettingsPage::Appearance).await;
+    // The next tests see no community index, as before.
+    cx.update(catalog::init_offline);
+    result
+}
+
+async fn themes_tree(
+    cx: &mut AsyncApp,
+    appearance: kimbo_next::settings_ui::SettingsPage,
+) -> TestResult {
+    use kimbo_next::themes::library::ThemeLibrary;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    let installed: Vec<(String, String)> = cx.update(|cx| {
+        ThemeLibrary::installed(cx)
+            .iter()
+            .map(|t| {
+                let base = match t.base {
+                    kimbo_config::look::Base::Light => "Light",
+                    _ => "Dark",
+                };
+                let label = match t.author.as_deref().filter(|a| !a.is_empty()) {
+                    Some(author) => format!("{}, {base} theme, by {author}", t.name),
+                    None => format!("{}, {base} theme", t.name),
+                };
+                (t.name.clone(), label)
+            })
+            .collect()
+    });
+    if installed.len() < 2 {
+        return Err(format!("setup: installed themes {installed:?}"));
+    }
+
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    show_page(cx, window, appearance)?;
+    let gallery = [
+        ("Gallery Green, Dark theme, by ada", "Install Gallery Green"),
+        (
+            "Gallery Paper, Light theme, by ada",
+            "Install Gallery Paper",
+        ),
+    ];
+    let shown = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, RADIO_GROUP_ROLE, "Theme")
+            && has(tree, GROUP_ROLE, "Community gallery")
+            && gallery.iter().all(|(_, b)| has(tree, "AXButton", b))
+    };
+    let tree = tree_when(cx, window, &view, shown).await;
+    if !shown(&tree) {
+        return Err(format!(
+            "no Theme grid with the gallery's Install buttons: {}",
+            dump(&tree)
+        ));
+    }
+    let grid = find(&tree, RADIO_GROUP_ROLE, "Theme").expect("checked above");
+    let cards: Vec<String> = walk(grid)
+        .into_iter()
+        .filter(|(n, _)| n.role == LINK_ROLE)
+        .map(|(n, _)| n.label)
+        .collect();
+    let want: Vec<String> = installed.iter().map(|(_, l)| l.clone()).collect();
+    if cards != want {
+        return Err(format!(
+            "the Theme grid's radio buttons are {cards:?}, not {want:?}"
+        ));
+    }
+    let section = find(&tree, GROUP_ROLE, "Community gallery").expect("checked above");
+    let inside = walk(section);
+    for (card, button) in gallery {
+        let card_el = find(&inside, GROUP_ROLE, card)
+            .ok_or_else(|| format!("no gallery card {card:?}: {}", dump(&inside)))?;
+        if !has(&walk(card_el), "AXButton", button) {
+            return Err(format!(
+                "the {card:?} card has no {button:?} button: {}",
+                dump(&walk(card_el))
+            ));
+        }
+    }
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        !has(tree, RADIO_GROUP_ROLE, "Theme")
+    })
+    .await;
+
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::ToggleCommandPalette), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let tree = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXRadioButton", "Themes")
+    })
+    .await;
+    let chip = find(&tree, "AXRadioButton", "Themes")
+        .ok_or_else(|| format!("no Themes tab in the palette: {}", dump(&tree)))?;
+    if !press(chip) {
+        return Err("the Themes tab refused the press".into());
+    }
+    let names: Vec<String> = installed.iter().map(|(n, _)| n.clone()).collect();
+    let options = |tree: &[(Node, Retained<AnyObject>)]| {
+        find(tree, LIST_ROLE, "Themes")
+            .map(|l| {
+                walk(l)
+                    .into_iter()
+                    .filter(|(n, _)| n.role == OPTION_ROLE)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let listed = |tree: &[(Node, Retained<AnyObject>)]| {
+        options(tree)
+            .iter()
+            .map(|(n, _)| n.label.clone())
+            .collect::<Vec<_>>()
+            == names
+    };
+    let tree = tree_when(cx, window, &view, listed).await;
+    if !listed(&tree) {
+        return Err(format!(
+            "the palette's Themes list is not {names:?}: {}",
+            dump(&tree)
+        ));
+    }
+    let active = cx.update(|cx| kimbo_next::look::current(cx).theme.name.clone());
+    let picked: Vec<String> = options(&tree)
+        .into_iter()
+        .filter(|(_, e)| selected(e))
+        .map(|(n, _)| n.label)
+        .collect();
+    if picked != [active.clone()] {
+        return Err(format!("selected theme rows {picked:?}, not [{active}]"));
+    }
+    Ok(())
+}
+
+const GROUP_ROLE: &str = "AXGroup";
+
 /// How AccessKit's macOS adapter maps the palette's roles.
 const DIALOG_ROLE: &str = "AXWindow";
 const LIST_ROLE: &str = "AXList";
@@ -712,6 +937,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             settings_controls_are_exposed_to_voiceover(cx).await
         }
         "toasts_are_status_nodes" => toasts_are_status_nodes(cx).await,
+        "themes_are_exposed_to_voiceover" => themes_are_exposed_to_voiceover(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

@@ -24,6 +24,7 @@ pub mod pane;
 pub mod panes;
 pub mod platform;
 pub mod self_test;
+pub mod session;
 pub mod settings;
 pub mod settings_ui;
 pub mod startup;
@@ -32,6 +33,7 @@ pub mod tabs;
 pub mod telemetry;
 pub mod term_view;
 pub mod text;
+pub mod themes;
 pub mod toast;
 pub mod updater;
 pub mod version;
@@ -45,7 +47,8 @@ pub use menus::{app_menus, APP_NAME};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
 pub use window::{
-    main_window_options, open_launch_window, open_main_window, KimboWindow, AUTOSAVE_EVERY,
+    main_window_options, open_launch_window, open_launch_windows, open_main_window, KimboWindow,
+    AUTOSAVE_EVERY,
 };
 
 actions!(
@@ -99,9 +102,6 @@ actions!(
         FocusPaneLeft,
         /// The next pane, wrapping (⌘→).
         FocusPaneRight,
-        /// Debug: switch to the next theme of the look's list. No key: ⌘⇧T
-        /// is Reopen Closed Tab, as today.
-        CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
         Paste,
         /// Open a new window with no session (File > New Window, ⌘N).
@@ -136,7 +136,10 @@ actions!(
         /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
         SelectAll,
         /// Show the About panel (Kimbo > About).
-        About
+        About,
+        /// Bring every Kimbo window forward, the one in front staying in
+        /// front (Window > Bring All to Front).
+        BringAllToFront
     ]
 );
 
@@ -166,26 +169,19 @@ impl gpui::Global for QuitRequests {}
 pub fn init(cx: &mut App) {
     look::fonts::register(cx);
     look::init(cx);
+    themes::library::ThemeLibrary::init_builtin(cx);
+    // Offline until `run` installs the real catalog: tests and `--bench`
+    // never reach the network.
+    themes::catalog::init_offline(cx);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
-    cx.on_action(|_: &Quit, cx| {
-        // Every window that owns a session saves it, whichever is in
-        // front: a fresh window (⌘N) may hold the focus while the main
-        // window has changes from the last autosave interval. The window
-        // Quit was dispatched to is busy here (gpui has it out for the
-        // dispatch) and saved itself already.
-        window::save_all_sessions(cx);
-        settings::store::flush_blocking(cx);
-        if cx.has_global::<QuitRequests>() {
-            cx.global_mut::<QuitRequests>().0 += 1;
-        }
-        cx.quit();
-    });
+    cx.on_action(|_: &Quit, cx| quit_saving(cx));
     // File > New Window, ⌘N and the Dock menu with no window in front: a
     // fresh window, no session, centred. With a window in front its own
     // handler opens it cascaded from that window.
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
+    cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
     // The keymap: today's defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
@@ -196,6 +192,26 @@ pub fn init(cx: &mut App) {
     if objc2::MainThreadMarker::new().is_some() {
         platform::end_composition_on_command_keys();
     }
+}
+
+/// What Quit does once the window it was dispatched to saved itself:
+/// saves every window's session and the scrollback, flushes the settings
+/// and quits.
+pub(crate) fn quit_saving(cx: &mut App) {
+    // Every window that owns a session saves it, whichever is in front: a
+    // fresh window (⌘N) may hold the focus while the main window has
+    // changes from the last autosave interval. The window Quit was
+    // dispatched to is busy here (gpui has it out for the dispatch) and
+    // saved itself already.
+    window::save_all_sessions(cx);
+    // One save of the whole book, scrollback included (at most
+    // `QUIT_BUDGET`).
+    session::book::SessionSaver::save_scrollback(cx, session::book::SaveReason::Quit);
+    settings::store::flush_blocking(cx);
+    if cx.has_global::<QuitRequests>() {
+        cx.global_mut::<QuitRequests>().0 += 1;
+    }
+    cx.quit();
 }
 
 /// The gpui application Kimbo runs in. It quits when its last window
@@ -210,8 +226,9 @@ pub fn application() -> Application {
 
 /// Installs the settings store from `$HOME` ([`settings::store::install`]:
 /// the settings, look, terminal options and keymap), then the
-/// [`startup::Startup`] global (the tabs to open) and makes its look the
-/// shared one ([`startup::install`]). Without `$HOME` the store holds the
+/// [`startup::Startup`] global (the tabs to open), makes its look the
+/// shared one ([`startup::install`]) and installs the
+/// [`themes::library::ThemeLibrary`] over the same folders. Without `$HOME` the store holds the
 /// defaults and saves nothing, and there is no `Startup`. Call after
 /// [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
@@ -220,8 +237,12 @@ pub fn install_startup(cx: &mut App) {
     let Some(data) = data else {
         return;
     };
-    let startup = startup::Startup::load(data, settings::current(cx));
+    // Temp files a crash or a kill left in own `sessions/`.
+    session::restore::sweep_stale_tmp(&data, std::time::SystemTime::now());
+    let startup = startup::Startup::load(data.clone(), settings::current(cx));
     startup::install(cx, startup);
+    // After the startup look: the library gives it its theme list.
+    themes::library::ThemeLibrary::init(cx, data);
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
@@ -243,6 +264,7 @@ pub fn run() {
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
+        themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
@@ -253,8 +275,9 @@ pub fn run() {
         if let Some(env) = updater::UpdaterEnv::production() {
             updater::state::install(cx, env);
         }
-        // The first window shows the welcome while it is on, then the
-        // folders and links that started the app open in it.
+        // Every saved window (`OpenOnLaunch::Last`), else one; the first
+        // shows the welcome while it is on. Then the folders and links that
+        // started the app open in front of them.
         // At a cold launch AppKit hands over the URLs before this runs:
         // they are waiting already, so the launch sees them.
         opens.drain(cx);

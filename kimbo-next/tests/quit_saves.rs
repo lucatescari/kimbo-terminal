@@ -97,9 +97,9 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
     assert_eq!(quits(&vcx), 1, "the app handler ran after the window's");
     let saved = std::fs::read_to_string(own.join("session.json"))
         .expect("Quit wrote session.json before returning");
-    let session: kimbo_config::bridge::BridgeSession =
-        serde_json::from_str(&saved).expect("valid session");
-    assert_eq!(session.windows["main"].tabs.len(), 2);
+    let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
+    assert_eq!(session.windows[0].key, "main");
+    assert_eq!(session.windows[0].tabs.len(), 2);
     assert!(
         !root.join("legacy").exists(),
         "today's folder is never created"
@@ -117,9 +117,9 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
 
 fn saved_tabs(own: &Path) -> usize {
     let saved = std::fs::read_to_string(own.join("session.json")).expect("session.json written");
-    let session: kimbo_config::bridge::BridgeSession =
-        serde_json::from_str(&saved).expect("valid session");
-    session.windows["main"].tabs.len()
+    let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
+    // v2 drops a window with no tab, so a saved session with none has no windows.
+    session.windows.iter().map(|w| w.tabs.len()).sum()
 }
 
 fn closes(handle: WindowHandle<KimboWindow>, vcx: &VisualTestContext) -> usize {
@@ -263,7 +263,7 @@ async fn failed_autosave_is_retried_on_the_next_tick(cx: &mut TestAppContext) {
 /// A fresh window (⌘N) in front, a change in the main window whose
 /// background write has not run, then Quit within the autosave interval:
 /// the main window's change is on disk when Quit returns, though Quit went
-/// to the fresh window. Quit is dispatched directly: simulated keys run
+/// to the fresh window, and the fresh window keeps its own entry. Quit is dispatched directly: simulated keys run
 /// the executor until parked, which would run the queued write too.
 #[gpui::test]
 async fn quit_saves_the_main_window_with_a_fresh_window_in_front(cx: &mut TestAppContext) {
@@ -290,9 +290,18 @@ async fn quit_saves_the_main_window_with_a_fresh_window_in_front(cx: &mut TestAp
 
     fresh_vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
     assert_eq!(quits(&vcx), 1, "the app asked to quit");
+    // Each window keeps its own entry (Task 14): main's two tabs, the
+    // fresh window's one.
+    let saved = std::fs::read_to_string(own.join("session.json")).expect("session.json written");
+    let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
+    let tabs: Vec<(&str, usize)> = session
+        .windows
+        .iter()
+        .map(|w| (w.key.as_str(), w.tabs.len()))
+        .collect();
     assert_eq!(
-        saved_tabs(&own),
-        2,
+        tabs,
+        vec![("main", 2), ("win-2", 1)],
         "the main window's new tab was saved before quitting"
     );
 }

@@ -50,6 +50,7 @@ fn options(tag: &str, command: Option<&[&str]>) -> PaneOptions {
         rows: ROWS,
         cell_px: (8, 16),
         scrollback_lines: SCROLLBACK,
+        preload: None,
     }
 }
 

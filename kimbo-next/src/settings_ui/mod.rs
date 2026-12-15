@@ -54,8 +54,14 @@ actions!(
         FocusNext,
         /// The previous control, wrapping inside it (shift-tab).
         FocusPrev,
+        /// Arm, then confirm, removing the focused own theme card
+        /// (delete, backspace).
+        RemoveTheme,
     ]
 );
+
+/// The key context of a theme card that can be uninstalled.
+pub const THEME_CARD_CONTEXT: &str = "RemovableThemeCard";
 
 /// The dialog's bindings, under [`KEY_CONTEXT`].
 pub fn key_bindings() -> Vec<KeyBinding> {
@@ -63,6 +69,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrev, Some(KEY_CONTEXT)),
+        KeyBinding::new("backspace", RemoveTheme, Some(THEME_CARD_CONTEXT)),
+        KeyBinding::new("delete", RemoveTheme, Some(THEME_CARD_CONTEXT)),
     ]
 }
 
@@ -679,6 +687,7 @@ impl Render for SettingsView {
         let viewport = window.viewport_size();
         let (w, h) = dialog_size(f32::from(viewport.width), f32::from(viewport.height));
         let nav = self.nav(cx);
+        self.body.before_draw(window, cx);
         let content = self.content(cx);
         let dialog = floating_layer(
             &look,

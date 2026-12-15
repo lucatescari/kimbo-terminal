@@ -36,7 +36,7 @@ use gpui::{App, Application, Task, TaskExt as _, WindowHandle};
 
 use crate::confirm::{middle_truncate, printable, ConfirmButton, ConfirmSpec};
 
-use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_window};
+use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_windows};
 use crate::KimboWindow;
 
 /// The URL scheme this build answers (decision 11): `kimbo-next`, or
@@ -351,14 +351,15 @@ pub(crate) fn has_pending(cx: &App) -> bool {
         .is_some_and(|l| !l.started && !l.pending.is_empty())
 }
 
-/// Opens the first window ([`open_launch_window`]: the saved session), then
-/// the requests that arrived before it, each a tab in front of the
-/// session's. Resolves to the window, `None` when it could not open.
+/// Opens the launch windows ([`open_launch_windows`]: every saved window,
+/// else one), then the requests that arrived before them, each a tab in
+/// front of the window in front. Resolves to the first window, `None`
+/// when none could open.
 pub fn launch(cx: &mut App) -> Task<Option<WindowHandle<KimboWindow>>> {
-    let opening = open_launch_window(cx);
+    let opening = open_launch_windows(cx);
     cx.spawn(async move |cx| {
         let window = match opening.await {
-            Ok(window) => Some(window),
+            Ok(windows) => windows.first().copied(),
             Err(error) => {
                 log::error!("the main window did not open: {error:#}");
                 None

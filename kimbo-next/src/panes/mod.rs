@@ -50,6 +50,26 @@ impl PaneGroup {
         }
     }
 
+    /// A restored tab's panes: `tree` with a slot for each of its leaves,
+    /// `active` focused (the first leaf when it is not one of them).
+    pub(crate) fn restored(
+        tree: PaneTree,
+        panes: HashMap<PaneId, PaneSlot>,
+        active: PaneId,
+    ) -> Self {
+        debug_assert!(tree.leaves().iter().all(|id| panes.contains_key(id)));
+        let active = if panes.contains_key(&active) {
+            active
+        } else {
+            tree.leaves()[0]
+        };
+        PaneGroup {
+            tree,
+            active,
+            panes,
+        }
+    }
+
     /// The focused pane.
     pub fn active(&self) -> PaneId {
         self.active
@@ -97,6 +117,39 @@ impl PaneGroup {
             .filter(exists)
             .or_else(|| slot.view.read(cx).pane().cwd().filter(exists))
             .or_else(|| slot.polled.clone().filter(exists))
+    }
+
+    /// The tab's layout as the session saves it: each leaf with its
+    /// shell's live folder (else the last one known) and the scrollback
+    /// file `scrollback_for` names.
+    pub fn shape(
+        &self,
+        scrollback_for: impl Fn(PaneId) -> Option<String>,
+        cx: &App,
+    ) -> crate::session::ShapeNode {
+        self.tree.shape(|id| crate::session::ShapeNode::Leaf {
+            cwd: self.panes.get(&id).and_then(|slot| {
+                slot.view
+                    .read(cx)
+                    .pane()
+                    .cwd()
+                    .or_else(|| self.known_cwd(id).cloned())
+                    .map(|p| p.display().to_string())
+            }),
+            scrollback: scrollback_for(id),
+        })
+    }
+
+    /// The panes with a handle on each engine, in tree order.
+    pub fn handles(&self, cx: &App) -> Vec<(PaneId, crate::pane::PaneHandle)> {
+        self.tree
+            .leaves()
+            .into_iter()
+            .filter_map(|id| {
+                let slot = self.panes.get(&id)?;
+                Some((id, slot.view.read(cx).pane().handle()))
+            })
+            .collect()
     }
 
     /// The folder the head and tab label show for `id` without asking the

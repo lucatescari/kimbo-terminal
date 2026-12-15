@@ -195,6 +195,7 @@ fn feed(
     // Under the engine lock, so replies made on the UI thread (resize,
     // theme) and here reach the program in the order they were made.
     let _ = queue_engine_replies(shared, pty, &mut **engine);
+    shared.output_seq.fetch_add(1, Ordering::SeqCst);
     parking_lot::MutexGuard::unlock_fair(engine);
     shared
         .bytes_fed

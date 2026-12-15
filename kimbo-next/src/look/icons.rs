@@ -37,10 +37,12 @@ pub enum Icon {
     ChevronUp,
     ArrowUp,
     ArrowDown,
+    /// The theme card's uninstall X (smaller than [`Icon::Close`]).
+    Remove,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 28] = [
+    pub const ALL: [Icon; 29] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
@@ -69,6 +71,7 @@ impl Icon {
         Icon::ChevronUp,
         Icon::ArrowUp,
         Icon::ArrowDown,
+        Icon::Remove,
     ];
 
     /// The asset path [`KimboAssets`] serves it at.
@@ -102,6 +105,7 @@ impl Icon {
             Icon::ChevronUp => "icons/chevron-up.svg",
             Icon::ArrowUp => "icons/arrow-up.svg",
             Icon::ArrowDown => "icons/arrow-down.svg",
+            Icon::Remove => "icons/remove.svg",
         }
     }
 }
@@ -116,7 +120,8 @@ macro_rules! asset {
 }
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 29] = [
+const ASSETS: [(&str, &[u8]); 30] = [
+    asset!("remove.svg"),
     asset!("split.svg"),
     asset!("settings.svg"),
     asset!("close.svg"),
@@ -174,7 +179,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
-        assert_eq!(Icon::ALL.len(), 28);
+        assert_eq!(Icon::ALL.len(), 29);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -187,7 +192,7 @@ mod tests {
             assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 29);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 30);
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

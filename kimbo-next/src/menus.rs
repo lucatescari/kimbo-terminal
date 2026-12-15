@@ -5,9 +5,9 @@
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::{
-    About, ClosePane, CloseTab, CloseWindow, Copy, MinimizeWindow, NewTab, NewWindow, NextTab,
-    OpenSettings, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, SplitDown, SplitRight,
-    ToggleFullscreen, ZoomWindow,
+    About, BringAllToFront, ClosePane, CloseTab, CloseWindow, Copy, MinimizeWindow, NewTab,
+    NewWindow, NextTab, OpenSettings, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, SplitDown,
+    SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Name of the app menu and of its About and Quit items.
@@ -16,13 +16,16 @@ pub const APP_NAME: &str = "Kimbo Next";
 /// The app menu (About, Settings…, Services, Quit), File (New Window, New
 /// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
 /// Select All), View (Split Right, Split Down) and Window (Minimize, Zoom,
-/// Enter Full Screen, Show Next Tab, Show Previous Tab, Close).
+/// Enter Full Screen, Show Next Tab, Show Previous Tab, Close, Bring All to
+/// Front, then AppKit's one item per open window, titled by the window's
+/// tab in front).
 ///
 /// Shortcuts come from the live keymap ([`crate::keys::keymap`]), so each
 /// key sits on its menu item and never falls through to a macOS default.
 /// gpui validates every item with `is_action_available`: an item whose
-/// action has no handler yet (Settings…, Reopen Closed Tab), or Copy
-/// without a selection, shows disabled but keeps its key.
+/// action has no handler, such as Reopen Closed Tab while the window has
+/// no closed tab or Copy without a selection, shows disabled but keeps its
+/// key.
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
@@ -61,6 +64,8 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Show Previous Tab", PrevTab),
             MenuItem::separator(),
             MenuItem::action("Close", CloseWindow),
+            MenuItem::separator(),
+            MenuItem::action("Bring All to Front", BringAllToFront),
         ]),
     ]
 }

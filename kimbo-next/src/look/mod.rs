@@ -14,11 +14,10 @@ pub mod text;
 pub mod ui;
 pub mod widgets;
 
+use crate::themes::builtin::{builtin, BUILTIN_SLUGS};
 use gpui::{App, Global, Hsla, Rgba};
-use kimbo_config::look::{
-    builtin, load, LookTheme, MascotSettings, TerminalFont, ThemeDirs, ThemeEntry, BUILTIN_SLUGS,
-};
 pub use kimbo_config::look::{Base, Color, TokenKey, Tokens};
+use kimbo_config::look::{LookTheme, MascotSettings, TerminalFont, ThemeDirs, ThemeEntry};
 
 pub use icons::{Icon, KimboAssets};
 
@@ -30,7 +29,7 @@ pub struct Look {
     pub opacity: f32,
     pub font: TerminalFont,
     pub mascot: MascotSettings,
-    /// What [`cycle_theme`] steps through, in order.
+    /// The installed themes, in the library's order.
     pub themes: Vec<ThemeEntry>,
     /// Where `themes` came from; `None`: the built-ins only, nothing on disk
     /// is read.
@@ -44,7 +43,7 @@ fn kimbo_dark() -> LookTheme {
 }
 
 impl Look {
-    /// Kimbo Dark at full opacity, the default font and mascot, the two
+    /// Kimbo Dark at full opacity, the default font and mascot, the four
     /// built-in themes, no folders. What tests and `--bench` run with.
     pub fn builtin_default() -> Look {
         let themes = BUILTIN_SLUGS
@@ -124,26 +123,6 @@ pub fn set_theme(cx: &mut App, theme: LookTheme) {
     cx.refresh_windows();
 }
 
-/// The theme after the current one in [`Look::themes`], wrapping; the first
-/// one when the current theme is not listed.
-pub fn cycle_theme(cx: &mut App) {
-    let look = current(cx);
-    if look.themes.is_empty() {
-        return;
-    }
-    let next = look
-        .themes
-        .iter()
-        .position(|e| e.slug == look.theme.slug)
-        .map_or(0, |i| (i + 1) % look.themes.len());
-    let slug = look.themes[next].slug.clone();
-    let theme = match &look.dirs {
-        Some(dirs) => load(&slug, dirs),
-        None => builtin(&slug).unwrap_or_else(kimbo_dark),
-    };
-    set_theme(cx, theme);
-}
-
 /// Switches every window to `font` (each window pushes it to its panes).
 pub fn set_font(cx: &mut App, font: TerminalFont) {
     cx.global_mut::<Look>().font = font;
@@ -165,8 +144,6 @@ pub fn set_opacity(cx: &mut App, opacity: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
-    use kimbo_config::look::builtin;
 
     #[test]
     fn bg_and_chrome_follow_opacity_surface_does_not() {
@@ -180,19 +157,5 @@ mod tests {
         assert!(close(look.color(TokenKey::Surface).a, 1.0));
         assert!(close(look.color(TokenKey::Line).a, 0x12 as f32 / 255.0));
         assert!(close(look.rgba(TokenKey::Bg).a, 0.5));
-    }
-
-    #[gpui::test]
-    fn cycle_order_is_the_entry_list(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            install(cx, Look::builtin_default());
-            let slugs: Vec<&str> = current(cx).themes.iter().map(|e| e.slug.as_str()).collect();
-            assert_eq!(slugs, ["kimbo-dark", "kimbo-light"]);
-            assert_eq!(current(cx).theme.slug, "kimbo-dark");
-            cycle_theme(cx);
-            assert_eq!(current(cx).theme, builtin("kimbo-light").unwrap());
-            cycle_theme(cx);
-            assert_eq!(current(cx).theme, builtin("kimbo-dark").unwrap());
-        });
     }
 }

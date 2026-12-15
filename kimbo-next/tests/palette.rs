@@ -26,6 +26,7 @@ use kimbo_next::palette::model::{commands, PaletteMode};
 use kimbo_next::palette::projects::ProjectSource;
 use kimbo_next::palette::CommandPalette;
 use kimbo_next::panes::PaneId;
+use kimbo_next::themes::library::ThemeLibrary;
 use kimbo_next::{open_main_window, KimboWindow, QuitRequests, TerminalLaunch, TerminalView};
 
 /// No echo, the first format (`$0`), then each line typed as a format.
@@ -825,7 +826,8 @@ async fn hints_follow_the_live_bindings(cx: &mut TestAppContext) {
         );
     }
     assert_eq!(hint(&mut vcx_b, &pb, "Open project…"), ["⌘", "O"]);
-    assert_eq!(hint(&mut vcx_b, &pb, "Change theme…"), ["Settings"]);
+    assert_eq!(hint(&mut vcx_b, &pb, "Change font…"), ["Settings"]);
+    assert_eq!(hint(&mut vcx_b, &pb, "Change theme…"), ["Themes"]);
 }
 
 #[gpui::test]
@@ -1074,7 +1076,7 @@ async fn chips_and_tab_switch_modes(cx: &mut TestAppContext) {
     assert_eq!(mode(&mut vcx, &p), PaletteMode::Tabs);
     assert_eq!(query(&mut vcx, &p), "");
     for (key, want) in [
-        ("tab", PaletteMode::Commands),
+        ("tab", PaletteMode::Themes),
         ("shift-tab", PaletteMode::Tabs),
         ("shift-tab", PaletteMode::Projects),
     ] {
@@ -1257,4 +1259,264 @@ async fn tabs_mode_survives_a_tab_closing(cx: &mut TestAppContext) {
     assert!(palette(&mut vcx, handle).is_none(), "a click closes it");
     assert_eq!(tab_count(&mut vcx, handle), 1);
     assert_eq!(front_tab(&mut vcx, handle), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Themes mode
+// ---------------------------------------------------------------------------
+
+/// [`install`] plus the settings store and the theme library over the
+/// temporary `HOME` (the built-in themes only).
+fn install_themes(cx: &mut TestAppContext) {
+    let home = install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            PRINTF_SCRIPT.into(),
+            "ready\\n".into(),
+        ],
+    );
+    cx.update(|cx| {
+        let data = DataPaths::from_home(&home);
+        kimbo_next::settings::store::install(cx, Some(data.clone()));
+        ThemeLibrary::init(cx, data);
+    });
+}
+
+/// The theme the settings name and the theme the look draws.
+fn themes_in_use(vcx: &mut VisualTestContext) -> (String, String) {
+    vcx.update(|_, cx| {
+        (
+            kimbo_next::settings::current(cx).config.theme.name.clone(),
+            kimbo_next::look::current(cx).theme.slug.clone(),
+        )
+    })
+}
+
+fn installed_names(vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.update(|_, cx| {
+        ThemeLibrary::installed(cx)
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    })
+}
+
+fn placeholder(vcx: &mut VisualTestContext, p: &Entity<CommandPalette>) -> String {
+    p.read_with(vcx, |p, cx| p.placeholder(cx).to_string())
+}
+
+fn terminal_bg(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> gpui::Rgba {
+    let view = front_view(vcx, handle);
+    draw(vcx);
+    vcx.update(|_, cx| view.read(cx).background())
+}
+
+/// ⌘K, then a click on the Themes chip.
+fn open_themes(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<CommandPalette> {
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(vcx, handle);
+    let chip = bounds(vcx, "palette-chip-themes".into());
+    vcx.simulate_click(chip.center(), Modifiers::none());
+    draw(vcx);
+    assert_eq!(mode(vcx, &p), PaletteMode::Themes);
+    p
+}
+
+#[gpui::test]
+async fn themes_chip_lists_installed_themes(cx: &mut TestAppContext) {
+    install_themes(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.theme.name = "kimbo-classic-dark".into())
+    });
+    settle(&mut vcx);
+    let p = open_themes(&mut vcx, handle);
+    let names = installed_names(&mut vcx);
+    assert_eq!(names.len(), 4, "the four built-ins");
+    assert_eq!(labels(&mut vcx, &p), names);
+    let active = vcx.update(|_, cx| {
+        ThemeLibrary::installed(cx)
+            .iter()
+            .position(|t| t.slug == "kimbo-classic-dark")
+            .expect("listed")
+    });
+    assert_eq!(
+        selected(&mut vcx, &p),
+        active,
+        "the active theme is selected"
+    );
+    assert_eq!(placeholder(&mut vcx, &p), "Switch theme…");
+    assert_eq!(count(&mut vcx, &p), "4 themes");
+    for row in 0..names.len() {
+        bounds(&mut vcx, format!("palette-row-{row}"));
+        bounds(&mut vcx, format!("palette-row-{row}-swatch"));
+    }
+    bounds(&mut vcx, "theme-active:kimbo-classic-dark".into());
+    assert_eq!(
+        p.read_with(&vcx, |p, cx| p.hint_parts(active, cx)),
+        ["Dark"]
+    );
+    let light = row_of(&mut vcx, &p, &names[1]);
+    assert_eq!(
+        p.read_with(&vcx, |p, cx| p.hint_parts(light, cx)),
+        ["Light"]
+    );
+
+    // A query ranks by name; clearing it selects the active theme again.
+    vcx.simulate_input("light");
+    let ranked = labels(&mut vcx, &p);
+    assert_eq!(ranked.len(), 2, "{ranked:?}");
+    assert!(ranked.iter().all(|l| l.to_lowercase().contains("light")));
+    vcx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+    assert_eq!(labels(&mut vcx, &p), names);
+    assert_eq!(selected(&mut vcx, &p), active);
+}
+
+#[gpui::test]
+async fn enter_applies_the_theme_in_every_window(cx: &mut TestAppContext) {
+    install_themes(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view_a = front_view(&mut vcx_a, a);
+    wait_shown(&mut vcx_a, &view_a, "ready", |r| has(r, "ready"));
+    let dark_bg = terminal_bg(&mut vcx_b, b);
+
+    let p = open_themes(&mut vcx_a, a);
+    // Moving the selection previews nothing (decision 5), in either window.
+    vcx_a.simulate_keystrokes("down down");
+    draw(&mut vcx_a);
+    assert_eq!(
+        themes_in_use(&mut vcx_a),
+        ("kimbo-dark".into(), "kimbo-dark".into())
+    );
+    assert_eq!(terminal_bg(&mut vcx_b, b), dark_bg);
+
+    vcx_a.simulate_input("classic l");
+    let classic_light = vcx_a.update(|_, cx| {
+        ThemeLibrary::installed(cx)
+            .iter()
+            .find(|t| t.slug == "kimbo-classic-light")
+            .map(|t| t.name.clone())
+            .expect("listed")
+    });
+    assert_eq!(labels(&mut vcx_a, &p), [classic_light]);
+    vcx_a.simulate_keystrokes("enter");
+    settle(&mut vcx_a);
+    assert!(palette(&mut vcx_a, a).is_none(), "Enter closes the palette");
+    assert_eq!(
+        themes_in_use(&mut vcx_a),
+        ("kimbo-classic-light".into(), "kimbo-classic-light".into())
+    );
+    settle(&mut vcx_b);
+    assert_eq!(themes_in_use(&mut vcx_b).1, "kimbo-classic-light");
+    let light_bg = terminal_bg(&mut vcx_b, b);
+    assert_ne!(light_bg, dark_bg, "B's terminal repaints in the new theme");
+    assert_eq!(terminal_bg(&mut vcx_a, a), light_bg);
+
+    // Nothing typed into the palette reached A's terminal, and the keys
+    // are back on it now.
+    assert!(focused(&mut vcx_a, &view_a));
+    typed_reaches_terminal(&mut vcx_a, a, "after");
+    let rows = shown(&mut vcx_a, &view_a);
+    assert!(
+        !has(&rows, "classic"),
+        "palette keys reached the terminal: {rows:#?}"
+    );
+}
+
+#[gpui::test]
+async fn escape_leaves_the_theme(cx: &mut TestAppContext) {
+    install_themes(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view_a = front_view(&mut vcx_a, a);
+    wait_shown(&mut vcx_a, &view_a, "ready", |r| has(r, "ready"));
+    let bg_b = terminal_bg(&mut vcx_b, b);
+
+    let p = open_themes(&mut vcx_a, a);
+    vcx_a.simulate_keystrokes("down down");
+    assert_eq!(selected(&mut vcx_a, &p), 2);
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert_eq!(
+        themes_in_use(&mut vcx_a),
+        ("kimbo-dark".into(), "kimbo-dark".into())
+    );
+    // As in the other modes, Escape goes back to Commands first.
+    assert_eq!(mode(&mut vcx_a, &p), PaletteMode::Commands);
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert!(palette(&mut vcx_a, a).is_none());
+    assert_eq!(
+        themes_in_use(&mut vcx_a),
+        ("kimbo-dark".into(), "kimbo-dark".into())
+    );
+    settle(&mut vcx_b);
+    assert_eq!(terminal_bg(&mut vcx_b, b), bg_b, "B keeps its theme");
+    assert!(focused(&mut vcx_a, &view_a));
+    typed_reaches_terminal(&mut vcx_a, a, "e");
+}
+
+#[gpui::test]
+async fn commands_placeholder_mentions_themes(cx: &mut TestAppContext) {
+    install_themes(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    assert_eq!(
+        placeholder(&mut vcx, &p),
+        "Run a command, open a project, switch theme…"
+    );
+    // Change theme… switches to Themes mode and stays open.
+    let row = row_of(&mut vcx, &p, "Change theme…");
+    assert_eq!(p.read_with(&vcx, |p, cx| p.hint_parts(row, cx)), ["Themes"]);
+    vcx.simulate_input("change theme");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    let p2 = palette(&mut vcx, handle).expect("still open");
+    assert_eq!(p2.entity_id(), p.entity_id());
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Themes);
+    assert_eq!(placeholder(&mut vcx, &p), "Switch theme…");
+    let settings_open = handle
+        .update(&mut vcx, |root, _, _| root.settings_view().is_some())
+        .expect("window open");
+    assert!(!settings_open, "Settings did not open");
+}
+
+#[gpui::test]
+async fn tab_cycles_four_modes(cx: &mut TestAppContext) {
+    install_themes(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    for want in [
+        PaletteMode::Projects,
+        PaletteMode::Tabs,
+        PaletteMode::Themes,
+        PaletteMode::Commands,
+    ] {
+        vcx.simulate_keystrokes("tab");
+        assert_eq!(mode(&mut vcx, &p), want);
+    }
+    vcx.simulate_keystrokes("shift-tab");
+    assert_eq!(mode(&mut vcx, &p), PaletteMode::Themes);
+    assert_eq!(
+        PaletteMode::ALL
+            .iter()
+            .map(|m| m.chip_label())
+            .collect::<Vec<_>>(),
+        ["Commands", "Projects", "Tabs", "Themes"]
+    );
+    for chip in ["commands", "projects", "tabs", "themes"] {
+        bounds(&mut vcx, format!("palette-chip-{chip}"));
+    }
 }
