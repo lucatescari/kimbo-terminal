@@ -169,6 +169,7 @@ impl KimboVtEngine {
                 Event::ColorsChanged => EngineEvent::ColorsChanged,
                 Event::RenderHold(on) => EngineEvent::RenderHold(on),
                 Event::InlineImage(img) => EngineEvent::InlineImage(img),
+                Event::ImagesCleared(tokens) => EngineEvent::ImagesCleared(tokens),
                 // Prompt marks are read from the terminal, progress and
                 // pointer shapes have no consumer yet.
                 Event::Prompt(_) | Event::Progress(_) | Event::MouseShape(_) => continue,

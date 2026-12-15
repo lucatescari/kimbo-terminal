@@ -504,6 +504,10 @@ pub(crate) struct Core {
     /// The token of the last inline image raised (0 before the first).
     /// Never reset, so a token is never reused.
     pub(crate) last_image_token: u64,
+    /// The rows of the newest inline images (at most
+    /// [`osc::MAX_IMAGE_SPANS`]), so a full clear of one of their rows reports
+    /// them gone ([`Event::ImagesCleared`]).
+    pub(crate) image_spans: std::collections::VecDeque<osc::ImageSpan>,
     /// Set while [`Terminal::feed_pausing`] runs: only then does an image
     /// sized in pixels, percent or `auto` start a hold.
     pub(crate) pause_for_images: bool,
@@ -565,6 +569,7 @@ impl Core {
             multipart: None,
             image_hold: None,
             last_image_token: 0,
+            image_spans: std::collections::VecDeque::new(),
             pause_for_images: false,
             dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),

@@ -99,7 +99,7 @@ fn forget_later(cx: &mut TestAppContext, dir: &Path) {
 
 /// A printf format that sets the pane's cwd to `dir` (OSC 7).
 fn osc7(dir: &Path) -> String {
-    format!("\\033]7;file://h{}\\033\\\\", dir.display())
+    format!("\\033]7;file://localhost{}\\033\\\\", dir.display())
 }
 
 async fn open(

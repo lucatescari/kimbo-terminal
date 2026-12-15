@@ -24,6 +24,7 @@ use crate::look::metrics::{
 };
 use crate::look::ui::{icon, key_cap, tooltip};
 use crate::look::{text, Icon, Look, TokenKey};
+use crate::tab_drag::{TabStrip, ARROW_BUTTON};
 use crate::tabs::Tabs;
 use crate::{CloseTab, KimboWindow, NewTab, ToggleCommandPalette};
 
@@ -66,6 +67,7 @@ fn stop_press(el: Stateful<Div>) -> Stateful<Div> {
 fn tab(
     tabs: &Tabs,
     ix: usize,
+    shift: f32,
     look: &Look,
     root: &Entity<KimboWindow>,
     window: &Window,
@@ -94,6 +96,9 @@ fn tab(
         .id(("tab", ix))
         .debug_selector(move || tab_selector(ix))
         .relative()
+        // A drag in progress: the dragged tab follows the pointer and the
+        // others slide to show where it lands.
+        .when(shift != 0.0, |el| el.left(px(shift)))
         .flex_none()
         .flex()
         .flex_row()
@@ -115,10 +120,12 @@ fn tab(
                 }
             });
         })
-        // A press on a tab selects it and does not move the window.
-        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+        // A press on a tab does not move the window: its release selects
+        // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
-            let _ = on_press.update(cx, |this, cx| this.activate_tab(ix, window, cx));
+            let x = f32::from(event.position.x);
+            let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
         })
         // Both texts at their shaped widths (`text::exact_width`).
         .child(text::exact_width(
@@ -166,8 +173,14 @@ fn tab(
                 .rounded_full()
                 .hover(move |style| style.bg(close_hover))
                 .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
+                // The click that brought the window to the front closes
+                // nothing: the button may only have shown under it then.
                 .on_click(move |_, window, cx| {
-                    let _ = on_close.update(cx, |this, cx| this.close_tab(ix, window, cx));
+                    let _ = on_close.update(cx, |this, cx| {
+                        if !this.activating_press() {
+                            this.close_tab(ix, window, cx);
+                        }
+                    });
                 }),
             )
         })
@@ -189,6 +202,32 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
         .hover(move |style| style.bg(hover))
         .child(icon(Icon::Plus, px(ICON_SIZE), look.color(TokenKey::Fg3)))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTab), cx))
+}
+
+/// An overflow arrow at one end of the tab strip (the new tab button's
+/// look): scrolls the strip by one tab toward its side.
+fn scroll_arrow(look: &Look, right: bool, root: &Entity<KimboWindow>) -> Stateful<Div> {
+    let hover = look.color(TokenKey::Hover);
+    let (id, label, glyph) = if right {
+        ("tab-scroll-right", "Scroll tabs right", Icon::ChevronRight)
+    } else {
+        ("tab-scroll-left", "Scroll tabs left", Icon::ChevronLeft)
+    };
+    let root = root.downgrade();
+    stop_press(div().id(id).debug_selector(move || id.into()))
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(ARROW_BUTTON))
+        .rounded_full()
+        .hover(move |style| style.bg(hover))
+        .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
+        .on_click(move |_, _, cx| {
+            let _ = root.update(cx, |this, cx| this.scroll_tabs(right, cx));
+        })
 }
 
 /// The command pill: a click opens the command palette, as ⌘K does.
@@ -243,14 +282,24 @@ fn run_pill(look: &Look, cx: &App) -> Stateful<Div> {
     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleCommandPalette), cx))
 }
 
-/// The tab row and its bottom line, for `root`'s `tabs`.
+/// The tab row and its bottom line, for `root`'s `tabs`. The tabs scroll
+/// sideways in their strip, with arrows at its ends when they do not fit
+/// (`strip`).
 pub fn tab_row(
     tabs: &Tabs,
+    strip: &TabStrip,
     look: &Look,
     root: &Entity<KimboWindow>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    let preview = strip.preview(tabs);
+    let shift = |ix: usize| {
+        preview
+            .as_ref()
+            .and_then(|p| p.shifts.get(ix).copied())
+            .unwrap_or(0.0)
+    };
     let tab_list = div()
         .id("tab-list")
         .debug_selector(|| "tab-list".into())
@@ -259,8 +308,51 @@ pub fn tab_row(
         .items_center()
         .gap(px(TAB_GAP))
         .min_w_0()
-        .overflow_hidden()
-        .children((0..tabs.len()).map(|ix| tab(tabs, ix, look, root, window)));
+        .overflow_x_scroll()
+        .track_scroll(strip.scroll_handle())
+        .on_scroll({
+            let root = root.downgrade();
+            move |_, _, cx| {
+                let _ = root.update(cx, |this, _| this.tab_wheel());
+            }
+        })
+        .children((0..tabs.len()).map(|ix| tab(tabs, ix, shift(ix), look, root, window)));
+    let overflow = strip.overflows();
+    let tab_strip = div()
+        .id("tab-strip")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(TAB_GAP))
+        .min_w_0()
+        .when(overflow, |el| el.child(scroll_arrow(look, false, root)))
+        .child(tab_list)
+        .when(overflow, |el| el.child(scroll_arrow(look, true, root)));
+    // After layout: whether the tabs fit in the room the strip got. The
+    // tabs keep their width, so the strip is narrower than its tabs only
+    // when the row is full; a change shows or hides the arrows in the
+    // next frame.
+    let measure = {
+        let handle = strip.scroll_handle().clone();
+        let cell = strip.overflow_cell();
+        let root_id = root.entity_id();
+        move |bounds: Vec<gpui::Bounds<gpui::Pixels>>, _: &mut Window, cx: &mut App| {
+            let Some(strip_box) = bounds.first() else {
+                return;
+            };
+            let (mut content, mut n) = (0.0, 0);
+            while let Some(b) = handle.bounds_for_item(n) {
+                content += f32::from(b.size.width);
+                n += 1;
+            }
+            content += TAB_GAP * n.saturating_sub(1) as f32;
+            let now = content > f32::from(strip_box.size.width) + 0.5;
+            if now != cell.get() {
+                cell.set(now);
+                cx.defer(move |cx| cx.notify(root_id));
+            }
+        }
+    };
     div()
         .flex_none()
         .w_full()
@@ -268,6 +360,7 @@ pub fn tab_row(
         .flex_col()
         .child(
             div()
+                .on_children_prepainted(measure)
                 .id("tab-row")
                 .debug_selector(|| "tab-row".into())
                 .w_full()
@@ -282,7 +375,7 @@ pub fn tab_row(
                 .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
                     drag_press(event.click_count, window, cx)
                 })
-                .child(tab_list)
+                .child(tab_strip)
                 .child(new_tab_button(look))
                 .child(div().flex_1())
                 .child(run_pill(look, cx)),

@@ -422,6 +422,7 @@ impl Core {
         if let Some(alt) = self.other.take() {
             self.alt_next_id = alt.pages.next_id();
         }
+        self.clear_all_images();
         self.screen.reset();
         let was_synchronized = self.modes.get(Mode::SynchronizedOutput);
         self.modes.reset();

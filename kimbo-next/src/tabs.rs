@@ -50,7 +50,7 @@ use crate::engine::{ClipboardKind, EngineEvent};
 use crate::look::{self, Look};
 use crate::pane::Pane;
 use crate::panes::{
-    osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
+    local_osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
 };
 use crate::term_view::{spawn_pane_with, TerminalEvent, TerminalView};
 use crate::KimboWindow;
@@ -648,6 +648,21 @@ impl Tabs {
         }
     }
 
+    /// Moves tab `from` to index `to` (the others close up). The tab in
+    /// front stays in front wherever it ends up, and every tab keeps its
+    /// [`TabId`]. False when nothing moved.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        let len = self.tabs.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let active = self.tabs[self.active].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.index_of(active).unwrap_or(0);
+        true
+    }
+
     /// Tab `ix`'s identity. Panics when there is no such tab.
     pub fn id(&self, ix: usize) -> TabId {
         self.tabs[ix].id
@@ -853,7 +868,7 @@ impl Tabs {
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {
-                if let Some(path) = osc7_path(value) {
+                if let Some(path) = local_osc7_path(value) {
                     tab.panes.set_osc7_cwd(pane, path);
                     push_link_cwd(&tab.panes, pane, cx);
                     cx.notify();
@@ -862,7 +877,8 @@ impl Tabs {
             // The view keeps these.
             EngineEvent::ColorsChanged
             | EngineEvent::RenderHold(_)
-            | EngineEvent::InlineImage(_) => {}
+            | EngineEvent::InlineImage(_)
+            | EngineEvent::ImagesCleared(_) => {}
         }
     }
 }
