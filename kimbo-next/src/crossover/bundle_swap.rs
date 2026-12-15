@@ -354,10 +354,12 @@ fn rename_swap(a: &Path, b: &Path) -> std::io::Result<()> {
 }
 
 /// Ends every pane's process tree in every window, after saving the
-/// sessions and the settings.
+/// sessions, the scrollback and the settings exactly as Quit does
+/// ([`crate::save_for_exit`]). The session is then sealed: nothing the
+/// ended panes or a close before the restart cause replaces it.
 pub fn sweep(cx: &mut App) {
-    crate::window::save_all_sessions(cx);
-    crate::settings::store::flush_blocking(cx);
+    crate::save_for_exit(cx);
+    crate::session::book::SessionSaver::seal(cx);
     for window in cx.windows() {
         if let Some(window) = window.downcast::<KimboWindow>() {
             let _ = window.update(cx, |root, _, cx| {

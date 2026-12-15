@@ -198,6 +198,17 @@ pub fn init(cx: &mut App) {
 /// saves every window's session and the scrollback, flushes the settings
 /// and quits.
 pub(crate) fn quit_saving(cx: &mut App) {
+    save_for_exit(cx);
+    if cx.has_global::<QuitRequests>() {
+        cx.global_mut::<QuitRequests>().0 += 1;
+    }
+    cx.quit();
+}
+
+/// The app is about to end (Quit, or the crossover restart into a new
+/// bundle): saves every window's session and every pane's scrollback,
+/// and flushes the settings.
+pub(crate) fn save_for_exit(cx: &mut App) {
     // Every window that owns a session saves it, whichever is in front: a
     // fresh window (⌘N) may hold the focus while the main window has
     // changes from the last autosave interval. The window Quit was
@@ -208,10 +219,6 @@ pub(crate) fn quit_saving(cx: &mut App) {
     // `QUIT_BUDGET`).
     session::book::SessionSaver::save_scrollback(cx, session::book::SaveReason::Quit);
     settings::store::flush_blocking(cx);
-    if cx.has_global::<QuitRequests>() {
-        cx.global_mut::<QuitRequests>().0 += 1;
-    }
-    cx.quit();
 }
 
 /// The gpui application Kimbo runs in. It quits when its last window

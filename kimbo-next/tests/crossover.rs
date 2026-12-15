@@ -18,6 +18,11 @@ use gpui::{TestAppContext, VisualTestContext};
 use kimbo_next::crossover::bundle_swap::{
     check_target, swap_and_clean, swap_with, SwapMode, TODAYS_APP,
 };
+use kimbo_next::data::DataPaths;
+use kimbo_next::engine::conformance::row_text;
+use kimbo_next::session::{scrollback_file, ShapeNode};
+use kimbo_next::settings::model::Settings;
+use kimbo_next::startup::Startup;
 use kimbo_next::updater::{UpdateError, UpdateUi};
 use update_server as us;
 
@@ -224,10 +229,15 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
     let root = us::temp_dir("bundle");
     let bundle = make_bundle(&root, "1.2.0");
     let for_env = bundle.clone();
-    us::install_app(cx, move |home| {
+    let home = us::install_app(cx, move |home| {
         let mut env = us::env_for(&base, home, "1.2.0");
         env.bundle = Some(for_env);
         env
+    });
+    // Sessions are saved to the temp HOME's own folder.
+    let data = DataPaths::from_home(&home);
+    cx.update(|cx| {
+        cx.set_global(Startup::load(data.clone(), &Settings::defaults()));
     });
     let restarted = watch_restart(cx);
     let (a, mut vcx) = us::open(cx).await;
@@ -238,6 +248,7 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
     all.extend(pids(&mut vcx_b, b));
     assert_eq!(all.len(), 3, "two panes in A, one in B");
     assert!(all.iter().all(|p| alive(*p)));
+    print_marker(&mut vcx_b, b, "sweep-marker");
 
     vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
     us::wait_until(&mut vcx, "the release", |vcx| {
@@ -259,7 +270,74 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
         assert!(Instant::now() < deadline, "panes still running: {all:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // A close after the sweep (here B's, as a pane's exit or the OS could
+    // start) and a periodic save change nothing on disk any more.
+    vcx_b.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::CloseWindow), cx));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        use kimbo_next::session::book::{SaveReason, SessionSaver};
+        assert!(SessionSaver::save_scrollback(cx, SaveReason::Periodic).is_none());
+        assert!(SessionSaver::save_shape(cx).is_none());
+    });
+    // The restart saved like Quit: both windows with all three panes, and
+    // B's pane naming a scrollback file that holds what it printed (a pane
+    // that printed nothing saves no file). The panes the sweep ended never
+    // replaced it.
+    vcx.run_until_parked();
+    let bytes = std::fs::read(data.own().join("session.json")).expect("session.json written");
+    let session = kimbo_next::session::parse(&bytes).expect("session parses");
+    assert_eq!(session.windows.len(), 2, "both windows saved: {session:#?}");
+    let leaves: Vec<Option<String>> = session
+        .windows
+        .iter()
+        .flat_map(|w| w.tabs.iter())
+        .flat_map(|t| t.tree.leaves())
+        .map(|l| match l {
+            ShapeNode::Leaf { scrollback, .. } => scrollback.clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(leaves.len(), 3, "every pane: {leaves:?}");
+    let names: Vec<String> = leaves.into_iter().flatten().collect();
+    let marked = names.iter().any(|n| {
+        scrollback_file::read(&data, n)
+            .is_some_and(|raw| String::from_utf8_lossy(&raw).contains("sweep-marker"))
+    });
+    assert!(marked, "B's scrollback holds its output: {names:?}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Prints `marker` in the one pane of `handle` and waits until the engine
+/// holds it as a row of output.
+fn print_marker(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<kimbo_next::KimboWindow>,
+    marker: &str,
+) {
+    let view = handle
+        .update(vcx, |root, _, _| {
+            let panes = root.tabs().panes(root.tabs().active());
+            panes.view(panes.active()).expect("pane").clone()
+        })
+        .unwrap();
+    let line = format!("printf '%s\\n' {marker}\n");
+    assert!(vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes())));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        vcx.run_until_parked();
+        let found = vcx.update(|_, cx| {
+            let engine = view.read(cx).pane().engine();
+            let (_, rows) = engine.size();
+            let top = -(engine.history_len() as isize);
+            (top..rows as isize)
+                .any(|y| row_text(&**engine, y).is_some_and(|r| r.trim_end() == marker))
+        });
+        if found {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the pane never printed {marker}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Running 1.4.0, stable is 1.3.0: a check finds nothing, Reinstall latest
