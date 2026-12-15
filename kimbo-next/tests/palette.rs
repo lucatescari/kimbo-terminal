@@ -508,7 +508,6 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         "Change theme…",
         "Change font…",
         "Edit keybinds…",
-        "Find in terminal",
     ] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
@@ -519,6 +518,8 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         "Close pane",
         "Open project…",
         "Clear terminal buffer",
+        // The find bar (plan 4, Task 8).
+        "Find in terminal",
     ] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));

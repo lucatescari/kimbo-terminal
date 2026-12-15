@@ -7,6 +7,7 @@ mod controls;
 pub mod data;
 pub mod engine;
 pub mod file_drop;
+pub mod find_bar;
 pub mod keys;
 pub mod links;
 pub mod look;
@@ -104,7 +105,7 @@ actions!(
         OpenSettingsFont,
         /// Open settings on Keybinds (palette entry). No handler yet: block 3.
         OpenSettingsKeybinds,
-        /// Find in the terminal (⌘F). No handler yet: block 4.
+        /// Show or hide the find bar of the focused pane (⌘F).
         Find,
         /// Clear the terminal buffer (⌘L).
         ClearBuffer,

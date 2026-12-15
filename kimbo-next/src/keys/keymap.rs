@@ -12,9 +12,11 @@ use std::fmt;
 use gpui::{Action, App, Global, KeyBinding};
 
 use crate::data::DataPaths;
+use crate::find_bar::{self, KEY_CONTEXT as FIND_BAR};
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
 use crate::palette::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
 use crate::palette::{self, KEY_CONTEXT as PALETTE};
+use crate::term_view::KEY_CONTEXT as TERMINAL;
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
@@ -178,6 +180,14 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", palette::Dismiss, Some(PALETTE)),
         KeyBinding::new("tab", palette::NextMode, Some(PALETTE)),
         KeyBinding::new("shift-tab", palette::PrevMode, Some(PALETTE)),
+        // The find bar, while its field has focus.
+        KeyBinding::new("enter", find_bar::FindNext, Some(FIND_BAR)),
+        KeyBinding::new("shift-enter", find_bar::FindPrev, Some(FIND_BAR)),
+        KeyBinding::new("escape", find_bar::CloseFind, Some(FIND_BAR)),
+        // Escape in the terminal closes an open find bar. The window
+        // handles `CloseFind` only while the bar is open; otherwise the
+        // binding has no handler and Escape reaches the program.
+        KeyBinding::new("escape", find_bar::CloseFind, Some(TERMINAL)),
     ]
 }
 

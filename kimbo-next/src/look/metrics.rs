@@ -236,6 +236,12 @@ pub const FIND_BAR_PAD_RIGHT: f32 = 5.0;
 pub const FIND_BAR_GAP: f32 = 6.0;
 pub const FIND_TOGGLE_HEIGHT: f32 = 24.0;
 pub const FIND_SEPARATOR_HEIGHT: f32 = 16.0;
+/// A find toggle's (`Aa`, `.*`) horizontal padding.
+pub const FIND_TOGGLE_PAD_X: f32 = 7.0;
+/// The find count's horizontal padding.
+pub const FIND_COUNT_PAD_X: f32 = 4.0;
+/// The find bar separator's horizontal margin.
+pub const FIND_SEPARATOR_MARGIN: f32 = 2.0;
 /// Corner radius of a find match's highlight in the terminal.
 pub const MATCH_RADIUS: f32 = 3.0;
 /// Thickness of a hovered link's underline.

@@ -58,6 +58,16 @@ pub enum QueryFieldEvent {
     Changed,
 }
 
+/// The type size of the field's text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldTextSize {
+    /// `input`, 16 / 24: the palette.
+    #[default]
+    Input,
+    /// `desc`, 13 / 18: the find bar.
+    Desc,
+}
+
 /// A one-line text field.
 pub struct QueryField {
     focus_handle: FocusHandle,
@@ -76,6 +86,7 @@ pub struct QueryField {
     /// held. Tests read it to check the key route without writing the
     /// user's clipboard.
     paste_dispatches: usize,
+    text_size: FieldTextSize,
 }
 
 impl EventEmitter<QueryFieldEvent> for QueryField {}
@@ -100,7 +111,26 @@ impl QueryField {
             scroll_x: px(0.),
             is_selecting: false,
             paste_dispatches: 0,
+            text_size: FieldTextSize::Input,
         }
+    }
+
+    /// The field with its text in `size` instead of `input`.
+    pub fn with_text_size(mut self, size: FieldTextSize) -> Self {
+        self.text_size = size;
+        self
+    }
+
+    /// Selects the whole text (what reopening the find bar does).
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    /// The selected byte range (empty at the caret).
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
     }
 
     /// How many Paste actions reached this field, for tests.
@@ -714,7 +744,11 @@ impl Element for LineElement {
 impl Render for QueryField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = look::current(cx).color(TokenKey::Fg);
-        text::input(div())
+        let sized = match self.text_size {
+            FieldTextSize::Input => text::input(div()),
+            FieldTextSize::Desc => text::desc(div()),
+        };
+        sized
             .flex()
             .flex_1()
             .min_w_0()
@@ -946,6 +980,31 @@ mod tests {
             scroll_x <= most,
             "scroll {scroll_x:?} leaves blank space (most {most:?})"
         );
+    }
+
+    #[gpui::test]
+    fn select_all_text_then_typing_replaces(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let f = field(&host, vcx);
+        f.update(vcx, |f, cx| f.set_text("needle", cx));
+        f.update(vcx, |f, cx| f.select_all_text(cx));
+        assert_eq!(f.read_with(vcx, |f, _| f.selection()), 0..6);
+        vcx.simulate_input("x");
+        assert_eq!(text(&host, vcx), "x");
+    }
+
+    #[gpui::test]
+    fn desc_size_lays_out_a_shorter_line(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        let f = field(&host, vcx);
+        let input = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);
+        f.update(vcx, |f, cx| {
+            f.text_size = FieldTextSize::Desc;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let desc = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);
+        assert_eq!((input, desc), (px(24.), px(18.)), "16 / 24, then 13 / 18");
     }
 
     #[gpui::test]

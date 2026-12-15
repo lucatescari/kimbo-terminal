@@ -397,3 +397,417 @@ async fn clear_find_removes_highlights(cx: &mut TestAppContext) {
     assert!(match_rows(&mut vcx, &view).is_empty());
     assert_eq!(status(&mut vcx, &view).total, 0);
 }
+
+// ---------------------------------------------------------------------------
+// The find bar (Task 8): ⌘F, the field, the count, the toggles, Escape and
+// the bar following the focused pane. Assertions read the bar's count and
+// field, the target pane's find status and overlay rows, what the shell
+// received and the bar's laid out bounds.
+
+use gpui::{px, Bounds, Modifiers, Pixels};
+use kimbo_next::find_bar::FindBar;
+
+fn find_bar(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Option<Entity<FindBar>> {
+    handle
+        .update(vcx, |root, _, _| {
+            root.find_open().then(|| root.find_bar().cloned()).flatten()
+        })
+        .expect("window open")
+}
+
+fn open_bar(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Entity<FindBar> {
+    find_bar(vcx, handle).expect("the find bar is open")
+}
+
+fn count(vcx: &mut VisualTestContext, bar: &Entity<FindBar>) -> String {
+    draw(vcx);
+    vcx.update(|_, cx| bar.read(cx).count_text())
+}
+
+fn field_text(vcx: &mut VisualTestContext, bar: &Entity<FindBar>) -> String {
+    vcx.update(|_, cx| bar.read(cx).field().read(cx).text().to_string())
+}
+
+fn field_focused(vcx: &mut VisualTestContext, bar: &Entity<FindBar>) -> bool {
+    vcx.update(|window, cx| {
+        let field = bar.read(cx).field().clone();
+        gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window)
+    })
+}
+
+fn view_focused(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
+    vcx.update(|window, cx| view.read(cx).focus_handle().is_focused(window))
+}
+
+fn target_is(
+    vcx: &mut VisualTestContext,
+    bar: &Entity<FindBar>,
+    view: &Entity<TerminalView>,
+) -> bool {
+    vcx.update(|_, cx| {
+        bar.read(cx)
+            .target()
+            .and_then(|t| t.upgrade())
+            .is_some_and(|t| t == *view)
+    })
+}
+
+fn bounds_of(vcx: &mut VisualTestContext, name: String) -> Bounds<Pixels> {
+    draw(vcx);
+    let name: &'static str = Box::leak(name.into_boxed_str());
+    vcx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+fn click(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    vcx.simulate_click(at, Modifiers::none());
+    draw(vcx);
+}
+
+/// Waits until the pane's buffer shows a row equal to `row`.
+fn wait_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, row: &str) {
+    wait_shown(vcx, view, row, |rows| rows.iter().any(|r| r == row));
+}
+
+const NEEDLE_LINES: &str = "a\\nneedle 1\\nb\\nneedle 2\\nc\\nneedle 3\\nd\\n";
+
+#[gpui::test]
+async fn cmd_f_opens_types_and_counts(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    assert!(find_bar(&mut vcx, handle).is_none(), "closed at first");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let bar = open_bar(&mut vcx, handle);
+    assert!(field_focused(&mut vcx, &bar), "the field has the keys");
+    assert_eq!(count(&mut vcx, &bar), "0/0");
+    vcx.simulate_input("needle");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(count(&mut vcx, &bar), "2/3");
+    vcx.simulate_keystrokes("shift-enter");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    vcx.simulate_keystrokes("shift-enter");
+    assert_eq!(count(&mut vcx, &bar), "3/3");
+    assert_eq!(field_text(&mut vcx, &bar), "needle", "Enter typed nothing");
+    assert_eq!(status(&mut vcx, &view).current, Some(2), "the pane stepped");
+
+    // A NEEDLE line arrives; Aa on leaves it out.
+    vcx.update(|_, cx| view.read(cx).pane().write(b"NEEDLE\\n\n"));
+    wait_row(&mut vcx, &view, "NEEDLE");
+    vcx.executor().advance_clock(Duration::from_millis(250));
+    vcx.run_until_parked();
+    assert_eq!(count(&mut vcx, &bar), "3/4", "the refresh counted NEEDLE");
+    let case = bounds_of(&mut vcx, "find-case".into());
+    click(&mut vcx, case.center());
+    assert!(
+        vcx.update(|_, cx| bar.read(cx).query(cx).case_sensitive),
+        "Aa is on"
+    );
+    assert!(
+        vcx.update(|_, cx| bar.read(cx).match_case()),
+        "Aa reports toggled"
+    );
+    assert_eq!(status(&mut vcx, &view).total, 3, "Aa re-ran the search");
+    assert!(count(&mut vcx, &bar).ends_with("/3"));
+    assert!(
+        field_focused(&mut vcx, &bar),
+        "a toggle keeps the keys in the field"
+    );
+
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_input("ne+dle");
+    assert_eq!(count(&mut vcx, &bar), "No matches", "plain text first");
+    let regex = bounds_of(&mut vcx, "find-regex".into());
+    click(&mut vcx, regex.center());
+    assert!(vcx.update(|_, cx| bar.read(cx).query(cx).regex));
+    assert_eq!(status(&mut vcx, &view).total, 3);
+    assert!(count(&mut vcx, &bar).ends_with("/3"));
+}
+
+#[gpui::test]
+async fn escape_closes_and_returns_focus(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "closed");
+    assert!(match_rows(&mut vcx, &view).is_empty(), "no highlights");
+    assert!(view_focused(&mut vcx, &view), "the pane has the keys");
+    vcx.simulate_input("typed");
+    vcx.simulate_keystrokes("enter");
+    wait_row(&mut vcx, &view, "typed");
+    assert_eq!(
+        field_text(&mut vcx, &bar),
+        "needle",
+        "the field got nothing"
+    );
+}
+
+/// A pane that writes every byte it reads to `<home>/in`.
+fn install_recorder(cx: &mut TestAppContext) -> std::path::PathBuf {
+    install_with(
+        cx,
+        "stty raw -echo; printf 'needle\\r\\n'; : > \"$HOME/in\"; exec cat > \"$HOME/in\"",
+        "",
+        ROWS,
+        false,
+    );
+    cx.update(|cx| cx.global::<TempHome>().0.join("in"))
+}
+
+fn recorded(path: &std::path::Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_default()
+}
+
+#[gpui::test]
+async fn escape_in_terminal_closes_the_open_bar(cx: &mut TestAppContext) {
+    let input = install_recorder(cx);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "needle");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !input.exists() {
+        assert!(Instant::now() < deadline, "the recorder never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "1/1");
+    let grid = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(20, 5))
+        .expect("drawn");
+    click(&mut vcx, grid.center());
+    assert!(
+        view_focused(&mut vcx, &view),
+        "the click focused the terminal"
+    );
+    assert!(find_bar(&mut vcx, handle).is_some(), "still open");
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(
+        find_bar(&mut vcx, handle).is_none(),
+        "Escape closed the bar"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    vcx.run_until_parked();
+    assert_eq!(recorded(&input), b"", "the program got no Escape");
+
+    vcx.simulate_keystrokes("escape");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while recorded(&input).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the program never got the Escape"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    assert_eq!(
+        recorded(&input),
+        b"\x1b",
+        "with the bar closed Escape is the program's"
+    );
+}
+
+#[gpui::test]
+async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("needle");
+    vcx.simulate_keystrokes("enter");
+    let bar = open_bar(&mut vcx, handle);
+    assert_eq!(count(&mut vcx, &bar), "2/3");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none(), "cmd-f closed it");
+    assert!(match_rows(&mut vcx, &view).is_empty(), "highlights gone");
+    assert_eq!(status(&mut vcx, &view).total, 0);
+    assert!(view_focused(&mut vcx, &view));
+
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let again = open_bar(&mut vcx, handle);
+    assert_eq!(again, bar, "the same bar, kept while closed");
+    assert_eq!(field_text(&mut vcx, &bar), "needle");
+    let selection = vcx.update(|_, cx| bar.read(cx).field().read(cx).selection());
+    assert_eq!(selection, 0..6, "the kept query is selected");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "re-run at once");
+    assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
+    vcx.simulate_input("n");
+    assert_eq!(
+        field_text(&mut vcx, &bar),
+        "n",
+        "typing replaces the selection"
+    );
+}
+
+/// Ruling A3: while open, the bar follows the focused pane.
+#[gpui::test]
+async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, "ready\\n", ROWS, true);
+    let (handle, mut vcx, p) = open(cx).await;
+    wait_row(&mut vcx, &p, "ready");
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let views = pane_views(&mut vcx, handle);
+    assert_eq!(views.len(), 2);
+    let q = views[1].clone();
+    wait_row(&mut vcx, &q, "ready");
+    vcx.update(|_, cx| p.read(cx).pane().write(b"x\\nx\\n\n"));
+    vcx.update(|_, cx| q.read(cx).pane().write(b"x\\nx\\nx\\n\n"));
+    wait_shown(&mut vcx, &p, "two x", |r| {
+        r.iter().filter(|r| *r == "x").count() == 2
+    });
+    wait_shown(&mut vcx, &q, "three x", |r| {
+        r.iter().filter(|r| *r == "x").count() == 3
+    });
+
+    // Focus P (the split focused Q), then open the bar there.
+    let p_cell = vcx
+        .update(|_, cx| p.read(cx).cell_bounds(30, 10))
+        .expect("drawn");
+    click(&mut vcx, p_cell.center());
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    vcx.simulate_input("x");
+    let bar = open_bar(&mut vcx, handle);
+    assert!(target_is(&mut vcx, &bar, &p));
+    assert_eq!(count(&mut vcx, &bar), "1/2");
+
+    // ⌘→ (FocusPaneRight; in the field cmd-right is End, so dispatched).
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::FocusPaneRight), cx));
+    draw(&mut vcx);
+    assert!(target_is(&mut vcx, &bar, &q), "the bar follows to Q");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+    assert!(
+        match_rows(&mut vcx, &p).is_empty(),
+        "P's highlights are cleared"
+    );
+    assert_eq!(status(&mut vcx, &p).total, 0);
+
+    let p_cell = vcx
+        .update(|_, cx| p.read(cx).cell_bounds(30, 10))
+        .expect("drawn");
+    click(&mut vcx, p_cell.center());
+    assert!(target_is(&mut vcx, &bar, &p), "a click on P brings it back");
+    assert_eq!(count(&mut vcx, &bar), "1/2");
+    assert!(match_rows(&mut vcx, &q).is_empty());
+
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let new = handle
+        .update(&mut vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("a terminal");
+    wait_row(&mut vcx, &new, "ready");
+    assert!(
+        target_is(&mut vcx, &bar, &new),
+        "a new tab's pane is the target"
+    );
+    assert_eq!(count(&mut vcx, &bar), "No matches");
+
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    assert!(target_is(&mut vcx, &bar, &p), "cmd-1 brings P back");
+    assert_eq!(count(&mut vcx, &bar), "1/2");
+
+    vcx.simulate_keystrokes("cmd-w");
+    draw(&mut vcx);
+    assert!(target_is(&mut vcx, &bar, &q), "closing P targets Q");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+}
+
+#[gpui::test]
+async fn palette_find_row_opens_the_bar(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    assert!(
+        vcx.update(|window, cx| window.is_action_available(&kimbo_next::Find, cx)),
+        "Find is available"
+    );
+    vcx.simulate_keystrokes("cmd-k");
+    draw(&mut vcx);
+    vcx.simulate_input("find");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    let bar = open_bar(&mut vcx, handle);
+    assert!(field_focused(&mut vcx, &bar));
+    vcx.simulate_input("needle");
+    assert_eq!(count(&mut vcx, &bar), "1/3");
+}
+
+#[gpui::test]
+async fn find_bar_in_narrow_pane_stays_inside_it(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, "ready\\n", ROWS, true);
+    let (handle, mut vcx, view) = open(cx).await;
+    vcx.simulate_resize(gpui::size(px(600.), px(500.)));
+    wait_row(&mut vcx, &view, "ready");
+    for _ in 0..3 {
+        vcx.simulate_keystrokes("cmd-d");
+        vcx.run_until_parked();
+    }
+    let focused = handle
+        .update(&mut vcx, |root, _, _| root.tabs().panes(0).active())
+        .expect("window open");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let leaf = bounds_of(&mut vcx, format!("pane-{}", focused.0));
+    let bar = bounds_of(&mut vcx, "find-bar".into());
+    assert!(leaf.size.width < px(396.), "a narrow leaf: {leaf:?}");
+    assert!(
+        bar.left() >= leaf.left() && bar.right() <= leaf.right(),
+        "the bar {bar:?} is inside the leaf {leaf:?}"
+    );
+    assert!(
+        (leaf.right() - bar.right() - px(12.)).abs() <= px(1.),
+        "12 px from the right"
+    );
+    assert!(
+        (bar.size.width - (leaf.size.width - px(24.))).abs() <= px(1.),
+        "leaf width - 24"
+    );
+    assert!(
+        (leaf.bottom() - bar.bottom() - px(16.)).abs() <= px(1.),
+        "16 px from the bottom"
+    );
+}
+
+#[gpui::test]
+async fn two_windows_have_their_own_bars(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (a, mut vcx_a, view_a) = open(cx).await;
+    let (b, mut vcx_b, view_b) = open(cx).await;
+    wait_row(&mut vcx_a, &view_a, "d");
+    wait_row(&mut vcx_b, &view_b, "d");
+    vcx_a.simulate_keystrokes("cmd-f");
+    draw(&mut vcx_a);
+    assert!(find_bar(&mut vcx_a, a).is_some());
+    assert!(find_bar(&mut vcx_b, b).is_none(), "B has no bar");
+    vcx_b.simulate_keystrokes("cmd-f");
+    draw(&mut vcx_b);
+    let bar_b = open_bar(&mut vcx_b, b);
+    vcx_a.simulate_input("needle");
+    let bar_a = open_bar(&mut vcx_a, a);
+    assert_ne!(bar_a, bar_b);
+    assert_eq!(count(&mut vcx_a, &bar_a), "1/3");
+    assert_eq!(field_text(&mut vcx_b, &bar_b), "", "B's field is untouched");
+    assert_eq!(count(&mut vcx_b, &bar_b), "0/0");
+    assert!(match_rows(&mut vcx_b, &view_b).is_empty());
+}

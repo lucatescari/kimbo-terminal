@@ -819,7 +819,6 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     for (name, action) in [
         ("Settings…", &kimbo_next::OpenSettings as &dyn gpui::Action),
         ("Reopen Closed Tab", &kimbo_next::ReopenClosedTab),
-        ("Find", &kimbo_next::Find),
     ] {
         assert!(!available(cx, action), "{name} has no handler yet");
     }
@@ -841,6 +840,8 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         ("Minimize", &kimbo_next::MinimizeWindow),
         ("Show Next Tab", &kimbo_next::NextTab),
         ("Select All", &kimbo_next::SelectAll),
+        // The find bar (plan 4, Task 8).
+        ("Find", &kimbo_next::Find),
     ] {
         assert!(available(cx, action), "{name} is enabled");
     }

@@ -22,6 +22,9 @@
 //! the window whether the pointer is over it
 //! ([`KimboWindow::drag_files_over`]); the pane under the drag is outlined,
 //! tinted and shows the hint ([`PaneOverlays::drop`]).
+//!
+//! The find bar ([`PaneOverlays::find_bar`]) sits over the focused leaf
+//! of the tab in front.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -36,8 +39,8 @@ use super::{Node, Split, SplitDirection, SplitId};
 use crate::chrome::pane_head::pane_head;
 use crate::file_drop::drop_hint;
 use crate::look::metrics::{
-    DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, MIN_PANE, PANE_DIVIDER,
-    PANE_DIVIDER_HIT, RADIUS_PILL,
+    DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
+    FIND_BAR_RIGHT, FIND_BAR_WIDTH, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT, RADIUS_PILL,
 };
 use crate::look::{text, ui, Look, TokenKey};
 use crate::tabs::{PaneInfo, Tabs};
@@ -64,6 +67,12 @@ pub(crate) struct PaneOverlays {
     pub drop: Option<(super::PaneId, usize)>,
     /// Test seam: where the drop hint pill was laid out in the last frame.
     pub drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The find bar, drawn over the bottom right of the focused pane of
+    /// the tab in front.
+    pub find_bar: Option<AnyElement>,
+    /// Test seam: where the leaf holding the find bar was laid out in the
+    /// last frame.
+    pub find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// The view gpui draws under the pointer during a divider drag: nothing.
@@ -90,10 +99,11 @@ pub(crate) fn pane_area(
     window_active: bool,
     info_override: Option<&PaneInfo>,
     dragging: Option<SplitId>,
-    overlays: &PaneOverlays,
+    mut overlays: PaneOverlays,
     root: &Entity<KimboWindow>,
     _cx: &App,
 ) -> AnyElement {
+    let find_bar = std::cell::RefCell::new(overlays.find_bar.take());
     let ix = tabs.active();
     if tabs.is_empty() {
         return div()
@@ -108,7 +118,8 @@ pub(crate) fn pane_area(
         window_active,
         info_override,
         dragging,
-        overlays,
+        overlays: &overlays,
+        find_bar,
         root,
     };
     div()
@@ -130,6 +141,8 @@ struct Ctx<'a> {
     info_override: Option<&'a PaneInfo>,
     dragging: Option<SplitId>,
     overlays: &'a PaneOverlays,
+    /// Taken by the focused leaf.
+    find_bar: std::cell::RefCell<Option<AnyElement>>,
     root: &'a Entity<KimboWindow>,
 }
 
@@ -169,6 +182,12 @@ impl Ctx<'_> {
             .drop
             .filter(|(pane, _)| *pane == id)
             .map(|(_, n)| self.drop_overlay(n));
+        let find_bar = if focused_pane {
+            self.find_bar.borrow_mut().take()
+        } else {
+            None
+        }
+        .map(|bar| self.find_overlay(bar));
         div()
             .debug_selector(move || name)
             .relative()
@@ -200,6 +219,39 @@ impl Ctx<'_> {
             // padding (2 top, 14 left and right) too.
             .children(panes.view(id).cloned())
             .children(drop)
+            .children(find_bar)
+            .into_any_element()
+    }
+
+    /// The find bar over the bottom right of its leaf: [`FIND_BAR_RIGHT`]
+    /// from the right, [`FIND_BAR_BOTTOM`] from the bottom,
+    /// [`FIND_BAR_WIDTH`] wide or the leaf's width less twice
+    /// [`FIND_BAR_RIGHT`] when that is narrower.
+    fn find_overlay(&self, bar: AnyElement) -> AnyElement {
+        let leaf_box = self.overlays.find_leaf_box.clone();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(move |b, _, _| leaf_box.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(FIND_BAR_RIGHT))
+                    .right(px(FIND_BAR_RIGHT))
+                    .bottom(px(FIND_BAR_BOTTOM))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(div().flex().min_w_0().w(px(FIND_BAR_WIDTH)).child(bar)),
+            )
             .into_any_element()
     }
 

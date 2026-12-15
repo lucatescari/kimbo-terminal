@@ -26,8 +26,8 @@ use gpui::{
 };
 use kimbo_config::look::{builtin, Color, LookTheme};
 use kimbo_next::look::metrics::{
-    BOARD_HEIGHT, BOARD_WIDTH, DROP_HINT_PAD_X, DROP_TINT_ALPHA, LINK_UNDERLINE_FROM_BOTTOM,
-    UNFOCUSED_PANE_OPACITY,
+    BOARD_HEIGHT, BOARD_WIDTH, DROP_HINT_PAD_X, DROP_TINT_ALPHA, FIND_BAR_BOTTOM, FIND_BAR_RIGHT,
+    FIND_BAR_WIDTH, FIND_TOGGLE_PAD_X, LINK_UNDERLINE_FROM_BOTTOM, UNFOCUSED_PANE_OPACITY,
 };
 use kimbo_next::look::{self, Look};
 use kimbo_next::term_view::FindStep;
@@ -548,9 +548,88 @@ fn drop_target_look() {
     }
 }
 
+/// The find bar at 1280 x 800 with a query and `.*` on: its right edge is
+/// 12 px inside the pane's and its bottom 16 px above the pane's; a point
+/// left of its icon is `surface`; the `.*` toggle (on) is `active` in its
+/// left padding, the `Aa` toggle (off) has no fill.
+fn find_bar_look() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("findbar-{slug}"), "\\033[?25lneedle");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, gpui::size(px(1280.0), px(800.0)));
+        let views = pane_views(&mut cx, window);
+        wait_for(&mut cx, window, &views, "needle");
+        dispatch(&mut cx, window, kimbo_next::Find);
+        let bar = cx
+            .update(|cx| window.read(cx).expect("window open").find_bar().cloned())
+            .expect("the find bar was made");
+        cx.update(|cx| {
+            let field = bar.read(cx).field().clone();
+            field.update(cx, |field, cx| field.set_text("ne+dle", cx));
+        });
+        dispatch(&mut cx, window, kimbo_next::find_bar::ToggleRegex);
+        let _ = capture(&mut cx, window);
+        let image = capture(&mut cx, window);
+        assert_eq!(
+            cx.update(|cx| bar.read(cx).count_text()),
+            "1/1",
+            "{slug}: the regex ran"
+        );
+        let scale = scale_factor(&mut cx, window);
+        let leaf = cx
+            .update(|cx| window.read(cx).expect("window open").find_leaf_bounds())
+            .expect("the leaf was laid out");
+        let (bar_box, case, regex) = cx.update(|cx| {
+            let boxes = bar.read(cx).boxes();
+            (boxes.bar.get(), boxes.case.get(), boxes.regex.get())
+        });
+        let bar_box = bar_box.expect("the bar was laid out");
+        let (case, regex) = (case.expect("Aa laid out"), regex.expect(".* laid out"));
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.0);
+        assert!(
+            near(bar_box.right(), leaf.right() - px(FIND_BAR_RIGHT)),
+            "{slug}: bar {bar_box:?} right vs leaf {leaf:?}"
+        );
+        assert!(
+            near(bar_box.bottom(), leaf.bottom() - px(FIND_BAR_BOTTOM)),
+            "{slug}: bar {bar_box:?} bottom vs leaf {leaf:?}"
+        );
+        assert!(
+            near(bar_box.size.width, px(FIND_BAR_WIDTH)),
+            "{slug}: {bar_box:?}"
+        );
+        let surface = composite(t.surface, bg);
+        let left = gpui::point(bar_box.left() + px(7.0), bar_box.center().y);
+        assert_within(
+            pixel(&image, scale, left),
+            surface,
+            1,
+            &format!("{slug}: the bar left of its icon is surface"),
+        );
+        let pad =
+            |b: Bounds<Pixels>| gpui::point(b.left() + px(FIND_TOGGLE_PAD_X / 2.0), b.center().y);
+        assert_within(
+            pixel(&image, scale, pad(regex)),
+            composite(t.active, surface),
+            1,
+            &format!("{slug}: .* on is active"),
+        );
+        assert_within(
+            pixel(&image, scale, pad(case)),
+            surface,
+            1,
+            &format!("{slug}: Aa off has no fill"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -573,6 +652,7 @@ fn main() -> ExitCode {
             thumbnail_drawn_above_the_link,
         ),
         ("drop_target_look", drop_target_look),
+        ("find_bar_look", find_bar_look),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);
