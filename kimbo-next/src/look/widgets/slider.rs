@@ -109,6 +109,14 @@ impl Slider {
         self.drag_from.is_some()
     }
 
+    /// Ends a running drag without `Committed`, showing `value` (no
+    /// event). No effect without a drag.
+    pub fn cancel_drag(&mut self, value: f64, cx: &mut Context<Self>) {
+        if self.drag_from.take().is_some() {
+            self.set_value(value, cx);
+        }
+    }
+
     /// The value text it shows.
     pub fn shown(&self) -> String {
         (self.format)(self.value)

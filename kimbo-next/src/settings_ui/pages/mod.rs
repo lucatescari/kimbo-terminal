@@ -38,6 +38,10 @@ pub trait PageBody {
         Vec::new()
     }
 
+    /// The page is going away (the dialog closes or shows another page):
+    /// undo any preview a control left that was never committed.
+    fn leave(&mut self, _cx: &mut App) {}
+
     /// The text the control labelled `label` shows (a test seam: the
     /// headless renderer has no text to read back).
     fn value_shown(&self, _label: &str, _cx: &App) -> Option<String> {

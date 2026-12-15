@@ -616,8 +616,8 @@ fn wheel(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>, lines: f32) {
     draw(vcx);
 }
 
-/// A point in the content of the General page below its rows: nothing
-/// there scrolls.
+/// A point in the content of the About page below its heading: the page
+/// does not overflow, so nothing there scrolls.
 fn blank_page_point(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
     let dialog = bounds(vcx, "settings-dialog");
     let content = bounds(vcx, "settings-content");
@@ -671,7 +671,7 @@ async fn wheel_and_motion_over_settings_never_reach_the_terminal(cx: &mut TestAp
     });
     handle
         .update(&mut vcx, |root, window, cx| {
-            root.open_settings(Some(SettingsPage::General), window, cx)
+            root.open_settings(Some(SettingsPage::About), window, cx)
         })
         .unwrap();
     draw(&mut vcx);
@@ -724,7 +724,7 @@ async fn wheel_over_settings_never_scrolls_the_terminal(cx: &mut TestAppContext)
     assert_eq!(offset(&mut vcx), 0);
     handle
         .update(&mut vcx, |root, window, cx| {
-            root.open_settings(Some(SettingsPage::General), window, cx)
+            root.open_settings(Some(SettingsPage::About), window, cx)
         })
         .unwrap();
     draw(&mut vcx);
@@ -1312,4 +1312,67 @@ async fn show_welcome_opens_the_popup_over_settings(cx: &mut TestAppContext) {
     settle(&mut vcx);
     assert!(welcome(&mut vcx, handle).is_none());
     assert!(settings(&mut vcx, handle).is_some());
+}
+
+/// Starts an opacity drag on the General page and moves it to 40 %
+/// (previewed in the shared look, nothing saved).
+fn drag_opacity_to_40(vcx: &mut VisualTestContext) {
+    let track = reveal(vcx, "slider-track:Background opacity");
+    let y = track.center().y;
+    vcx.simulate_mouse_down(
+        point(track.right(), y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let at = point(track.left() + track.size.width * 0.4, y);
+    vcx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    draw(vcx);
+    let opacity = vcx.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert!((opacity - 0.4).abs() < 1e-6, "previewed: {opacity}");
+}
+
+/// T10 follow-up: closing Settings, or switching its page, in the middle
+/// of an opacity drag puts the saved opacity back in every window, and
+/// saves nothing.
+#[gpui::test]
+async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let bar_alpha = |vcx: &mut VisualTestContext| {
+        b.update(vcx, |root, _, cx| root.title_bar().read(cx).background().a)
+            .expect("window B")
+    };
+    let saves = saves_run(&mut vcx_a);
+
+    // Closed with Escape, no release.
+    open_general(&mut vcx_a, a);
+    drag_opacity_to_40(&mut vcx_a);
+    draw(&mut vcx_b);
+    assert!((bar_alpha(&mut vcx_b) - 0.4).abs() < 1e-3, "B previews too");
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert!(settings(&mut vcx_a, a).is_none(), "escape closed Settings");
+    let opacity = vcx_a.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert_eq!(opacity, 1.0, "the saved opacity is back");
+    draw(&mut vcx_b);
+    assert_eq!(bar_alpha(&mut vcx_b), 1.0, "B's title bar is opaque again");
+
+    // A page switch, no release.
+    let view = open_general(&mut vcx_a, a);
+    drag_opacity_to_40(&mut vcx_a);
+    vcx_a.update(|window, cx| view.update(cx, |v, cx| v.set_page(SettingsPage::About, window, cx)));
+    settle(&mut vcx_a);
+    let opacity = vcx_a.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert_eq!(opacity, 1.0, "the page switch put it back");
+    vcx_a.simulate_mouse_up(
+        point(px(0.0), px(0.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(&mut vcx_a);
+    assert_eq!(current_settings(&mut vcx_a).prefs.background_opacity, 100);
+    assert_eq!(saves_run(&mut vcx_a), saves, "nothing saved");
 }

@@ -270,6 +270,18 @@ impl PageBody for General {
         ]
     }
 
+    fn leave(&mut self, cx: &mut App) {
+        // A drag cut short (no release) previewed an opacity that was
+        // never saved: the saved one comes back in every window.
+        if !self.opacity.read(cx).dragging() {
+            return;
+        }
+        let saved = settings::current(cx).prefs.background_opacity;
+        self.opacity
+            .update(cx, |s, cx| s.cancel_drag(f64::from(saved), cx));
+        look::set_opacity(cx, f32::from(saved) / 100.0);
+    }
+
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
             OPACITY => Some(self.opacity.read(cx).shown()),

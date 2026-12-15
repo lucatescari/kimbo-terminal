@@ -284,6 +284,7 @@ impl SettingsView {
     pub fn set_page(&mut self, page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) {
         // Key capture hook (Task 13): switching pages ends a capture.
         if page != self.page {
+            self.body.leave(cx);
             self.page = page;
             self.body = pages::build(page, window, cx);
             // A control of the old page may have had the keys; they stay
@@ -301,6 +302,11 @@ impl SettingsView {
     pub fn set_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
         self.overlay = overlay;
         cx.notify();
+    }
+
+    /// The dialog is closing: the page undoes any uncommitted preview.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        self.body.leave(cx);
     }
 
     /// The page heading as last drawn.

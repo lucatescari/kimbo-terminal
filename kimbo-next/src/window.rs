@@ -945,6 +945,7 @@ impl KimboWindow {
         let Some(view) = self.settings.take() else {
             return;
         };
+        view.update(cx, |v, cx| v.leave(cx));
         self.settings_page = view.read(cx).page();
         self.settings_events = None;
         match self.tabs.active_view() {
