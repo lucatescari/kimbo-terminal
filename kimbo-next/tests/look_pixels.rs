@@ -17,8 +17,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use gpui::{
-    px, Bounds, Entity, Font, FontFeatures, FontStyle, FontWeight, HeadlessAppContext, Pixels,
-    SharedString, WindowHandle,
+    px, Bounds, Entity, Font, FontStyle, FontWeight, HeadlessAppContext, Pixels, SharedString,
+    WindowHandle,
 };
 use image::RgbaImage;
 use kimbo_config::look::{
@@ -38,7 +38,7 @@ use kimbo_next::look::metrics::{
 };
 use kimbo_next::look::ui::floating_layer;
 use kimbo_next::look::{self, Look, TokenKey};
-use kimbo_next::term_view::font::cell_font;
+use kimbo_next::term_view::font::{cell_font, no_ligatures};
 use kimbo_next::PaneInfo;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
@@ -166,10 +166,12 @@ fn strong_ink(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>, bg: [u8; 4]
         .count()
 }
 
+/// `family` at `weight`, with the terminal's features (`cell_font`'s), so
+/// the resolved face differs from a cell's only by what is asked for.
 fn text_font(family: &str, weight: FontWeight) -> Font {
     Font {
         family: SharedString::from(family.to_string()),
-        features: FontFeatures::disable_ligatures(),
+        features: no_ligatures(),
         fallbacks: None,
         weight,
         style: FontStyle::Normal,
@@ -260,6 +262,55 @@ fn bold_cell_draws_heavier_ink() {
         bold as f64 >= regular as f64 * 1.08,
         "bold ink {bold} is not at least 8 % above regular ink {regular}"
     );
+}
+
+/// The device pixels wholly inside cell `(col, row)`.
+fn cell_pixels(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    image: &RgbaImage,
+    scale: f32,
+    col: u16,
+    row: u16,
+) -> Vec<[u8; 4]> {
+    inner(image, scale, cell_at(cx, view, col, row))
+}
+
+/// Geist Mono has ligatures for `->` and `--` (the design boards show
+/// none, and a terminal draws one glyph per cell). Each cell of `->` and
+/// `--` must look exactly like the same character drawn alone in the same
+/// column of another row (same column, so the same subpixel offset).
+fn terminal_draws_no_ligatures() {
+    let mut cx = headless();
+    let (window, view) = open_term(
+        &mut cx,
+        "ligatures",
+        "\\033[?25l->--\\r\\n-  -\\r\\n >\\r\\n  -",
+    );
+    let image = wait_for_text(&mut cx, window, &view, "the four rows", |rows| {
+        rows.len() >= 4 && rows[3].starts_with("  -")
+    });
+    let scale = scale_factor(&mut cx, window);
+    // (what, col, row, the row holding the same glyph alone in that column)
+    let pairs = [
+        ("'-' of '->'", 0, 0, 1),
+        ("'>' of '->'", 1, 0, 2),
+        ("first '-' of '--'", 2, 0, 3),
+        ("second '-' of '--'", 3, 0, 1),
+    ];
+    for (what, col, row, alone) in pairs {
+        let joined = cell_pixels(&mut cx, &view, &image, scale, col, row);
+        let single = cell_pixels(&mut cx, &view, &image, scale, col, alone);
+        let off = differing(&joined, &single);
+        println!(
+            "{what}: {off} of {} pixels differ from the lone glyph",
+            joined.len()
+        );
+        assert_eq!(
+            off, 0,
+            "{what} is drawn as part of a ligature: {off} pixels differ from the lone glyph"
+        );
+    }
 }
 
 /// Draws U+E0A0 (powerline branch) in `font` and checks it has ink in its
@@ -1584,8 +1635,9 @@ fn head_and_status_text_colours_match_tokens() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 21] = [
+    let tests: [(&str, fn()); 22] = [
         ("fonts_are_registered", fonts_are_registered),
+        ("terminal_draws_no_ligatures", terminal_draws_no_ligatures),
         (
             "terminal_cell_is_geist_mono_advance",
             terminal_cell_is_geist_mono_advance,

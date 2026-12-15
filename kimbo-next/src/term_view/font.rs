@@ -35,12 +35,22 @@ pub fn cell_height(size: f32, line_height: f32, scale: f32) -> f32 {
     ((size * line_height * scale).round().max(1.0)) / scale
 }
 
-/// The font for a cell. Ligatures are off: a terminal draws one glyph per
-/// cell, and a ligature would join cells.
+/// Ligatures off: contextual alternates (`calt`) and standard ligatures
+/// (`liga`). gpui's `FontFeatures::disable_ligatures` turns off only
+/// `calt`, and Geist Mono joins `->` and `--` through `liga`.
+pub fn no_ligatures() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![
+        ("calt".into(), 0),
+        ("liga".into(), 0),
+    ]))
+}
+
+/// The font for a cell. Ligatures are off ([`no_ligatures`]): a terminal
+/// draws one glyph per cell, and a ligature would join cells.
 pub fn cell_font(family: &SharedString, bold: bool, italic: bool) -> Font {
     Font {
         family: family.clone(),
-        features: FontFeatures::disable_ligatures(),
+        features: no_ligatures(),
         fallbacks: None,
         weight: if bold {
             // Geist Mono ships SemiBold, not Bold.
