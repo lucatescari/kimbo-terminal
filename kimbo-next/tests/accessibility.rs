@@ -36,7 +36,10 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 1] = ["window_controls_and_terminal_are_labelled"];
+const TESTS: [&str; 2] = [
+    "window_controls_and_terminal_are_labelled",
+    "split_button_press_adds_a_divider",
+];
 
 type TestResult = Result<(), String>;
 
@@ -203,11 +206,46 @@ async fn window_controls_and_terminal_are_labelled(cx: &mut AsyncApp) -> TestRes
     }
 }
 
+/// Pressing the Split pane button the way VoiceOver does splits the pane:
+/// the tree then holds a divider and two terminals.
+async fn split_button_press_adds_a_divider(cx: &mut AsyncApp) -> TestResult {
+    let (window, view) = open(cx).await?;
+    let tree = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXButton", "Split pane")
+    })
+    .await;
+    let (_, split) = tree
+        .iter()
+        .find(|(n, _)| n.role == "AXButton" && n.label == "Split pane")
+        .ok_or_else(|| "no Split pane button in the tree".to_string())?;
+    if !press(split) {
+        return Err("accessibilityPerformPress on Split pane returned NO".into());
+    }
+    let split_done = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, "AXSplitter", "Pane divider")
+            && tree
+                .iter()
+                .filter(|(n, _)| n.role == "AXTextArea" && n.label == "Terminal")
+                .count()
+                == 2
+    };
+    let tree = tree_when(cx, window, &view, split_done).await;
+    if split_done(&tree) {
+        Ok(())
+    } else {
+        let seen: Vec<&Node> = tree.iter().map(|(n, _)| n).collect();
+        Err(format!(
+            "after pressing Split pane the tree lacks a Pane divider splitter and two terminals: {seen:?}"
+        ))
+    }
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "window_controls_and_terminal_are_labelled" => {
             window_controls_and_terminal_are_labelled(cx).await
         }
+        "split_button_press_adds_a_divider" => split_button_press_adds_a_divider(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

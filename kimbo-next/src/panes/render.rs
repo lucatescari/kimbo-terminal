@@ -1,0 +1,301 @@
+//! The pane area of the tab in front: its pane tree as nested flex rows
+//! (split right) and columns (split down). Each split holds its first
+//! child, a 1 px divider in `line`, and its second child; the first child
+//! takes `ratio` of the split's length, the second the rest, each at
+//! least [`MIN_PANE`]. Each leaf is the pane head over the terminal.
+//!
+//! A divider drags with the primary button (today's `split-handle-drag.ts`):
+//! its grab area, [`PANE_DIVIDER_HIT`] wide and drawn over the panes on
+//! either side, shows the resize cursor, turns the line `accent` while
+//! hovered or dragged, and takes the press, so the pane under it is not
+//! focused and its terminal gets nothing. Each side keeps at least
+//! [`MIN_PANE`]. Each pane then fits its own grid (and its PTY) to its new
+//! bounds after its resize debounce.
+//!
+//! Test lookup keys (`VisualTestContext::debug_bounds`): `pane-<id>` on
+//! each leaf, `pane-head-<id>` on each leaf's head, `pane-divider-<split
+//! id>` on each divider's line and `pane-divider-grab-<split id>` on its
+//! grab area. The unnumbered `pane-head*` keys are on the focused pane's
+//! head only.
+
+use gpui::prelude::*;
+use gpui::{
+    deferred, div, px, relative, AnyElement, App, CursorStyle, Div, Entity, MouseButton, Pixels,
+    Point, Window,
+};
+
+use super::{Node, Split, SplitDirection, SplitId};
+use crate::chrome::pane_head::pane_head;
+use crate::look::metrics::{MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT};
+use crate::look::{Look, TokenKey};
+use crate::tabs::{PaneInfo, Tabs};
+use crate::KimboWindow;
+
+/// What gpui carries while a divider is dragged. `start` and
+/// `start_ratio` of the drag in progress come from the press
+/// ([`KimboWindow::press_divider`]): gpui builds the value when the
+/// element is rendered, before the press, so the value it carries names
+/// the split and its direction only (its `start` is the origin).
+#[derive(Clone, Debug)]
+pub(crate) struct DraggedDivider {
+    pub split: SplitId,
+    pub direction: SplitDirection,
+    pub start_ratio: f32,
+    pub start: Point<Pixels>,
+}
+
+/// The view gpui draws under the pointer during a divider drag: nothing.
+struct DividerDragView;
+
+impl Render for DividerDragView {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The panes of the tab in front, filling their parent. `window_active`:
+/// the focused pane's head shows its dot only while its window is key.
+/// `info_override` (a test seam, [`KimboWindow::override_pane_info`]) is
+/// shown by the focused pane's head instead of its live info.
+/// `dragging`: the split whose divider is being dragged.
+pub(crate) fn pane_area(
+    tabs: &Tabs,
+    look: &Look,
+    window_active: bool,
+    info_override: Option<&PaneInfo>,
+    dragging: Option<SplitId>,
+    root: &Entity<KimboWindow>,
+    _cx: &App,
+) -> AnyElement {
+    let ix = tabs.active();
+    if tabs.is_empty() {
+        return div()
+            .flex_1()
+            .bg(look.color(TokenKey::Bg))
+            .into_any_element();
+    }
+    let ctx = Ctx {
+        tabs,
+        ix,
+        look,
+        window_active,
+        info_override,
+        dragging,
+        root,
+    };
+    div()
+        .id("pane-area")
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .child(ctx.node(tabs.panes(ix).tree().root()))
+        .into_any_element()
+}
+
+struct Ctx<'a> {
+    tabs: &'a Tabs,
+    ix: usize,
+    look: &'a Look,
+    window_active: bool,
+    info_override: Option<&'a PaneInfo>,
+    dragging: Option<SplitId>,
+    root: &'a Entity<KimboWindow>,
+}
+
+impl Ctx<'_> {
+    fn node(&self, node: &Node) -> AnyElement {
+        match node {
+            Node::Leaf(id) => self.leaf(*id),
+            Node::Split(split) => self.split(split),
+        }
+    }
+
+    fn leaf(&self, id: super::PaneId) -> AnyElement {
+        let panes = self.tabs.panes(self.ix);
+        let focused_pane = panes.active() == id;
+        let info = match self.info_override {
+            Some(info) if focused_pane => Some(info.clone()),
+            _ => self.tabs.pane_info_for(self.ix, id),
+        };
+        let head_key = format!("pane-head-{}", id.0);
+        let head = info.as_ref().map(|info| {
+            div()
+                .debug_selector(move || head_key)
+                .flex_none()
+                .w_full()
+                .child(pane_head(
+                    info,
+                    self.window_active && focused_pane,
+                    focused_pane,
+                    self.look,
+                ))
+        });
+        let name = format!("pane-{}", id.0);
+        let root = self.root.clone();
+        div()
+            .debug_selector(move || name)
+            // A press anywhere in the pane focuses it first; the press then
+            // reaches the terminal as before (selection, mouse reporting).
+            .capture_any_mouse_down(move |_, window, cx| {
+                root.update(cx, |root, cx| root.focus_pane(id, window, cx));
+            })
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .children(head)
+            // The terminal paints its own background (the engine's, which
+            // a program may change), at the window opacity, over its
+            // padding (2 top, 14 left and right) too.
+            .children(panes.view(id).cloned())
+            .into_any_element()
+    }
+
+    fn split(&self, split: &Split) -> AnyElement {
+        let row = split.direction == SplitDirection::Right;
+        let half = |el: Div| {
+            let el = el.flex().overflow_hidden();
+            if row {
+                el.min_w(px(MIN_PANE)).h_full()
+            } else {
+                el.min_h(px(MIN_PANE)).w_full()
+            }
+        };
+        let first = half(div())
+            .flex_basis(relative(split.ratio))
+            .flex_shrink_0()
+            .child(self.node(&split.first));
+        let second = half(div())
+            .flex_1()
+            .flex_basis(px(0.0))
+            .child(self.node(&split.second));
+        let id = split.id;
+        let root = self.root.clone();
+        let container = div()
+            .size_full()
+            .flex()
+            // The split follows the pointer wherever it goes, also outside
+            // the window, until the button is released.
+            .on_drag_move::<DraggedDivider>(move |event, _, cx| {
+                if event.drag(cx).split != id {
+                    return;
+                }
+                let len = if row {
+                    event.bounds.size.width
+                } else {
+                    event.bounds.size.height
+                };
+                let pointer = event.event.position;
+                root.update(cx, |root, cx| {
+                    root.drag_divider(id, f32::from(len), pointer, cx)
+                });
+            });
+        let container = if row {
+            container.flex_row()
+        } else {
+            container.flex_col()
+        };
+        container
+            .child(first)
+            .child(self.divider(split))
+            .child(second)
+            .into_any_element()
+    }
+
+    /// The 1 px line between a split's halves, with a wider grab area
+    /// centred on it that drags it.
+    fn divider(&self, split: &Split) -> AnyElement {
+        let row = split.direction == SplitDirection::Right;
+        let id = split.id;
+        let direction = split.direction;
+        let ratio = split.ratio;
+        let name = format!("pane-divider-{}", id.0);
+        let grab_name = format!("pane-divider-grab-{}", id.0);
+        let group = format!("pane-divider-{}", id.0);
+        let offset = px(-(PANE_DIVIDER_HIT - PANE_DIVIDER) / 2.0);
+        let inset = px((PANE_DIVIDER_HIT - PANE_DIVIDER) / 2.0);
+        let accent = self.look.color(TokenKey::Accent);
+        let fill = if self.dragging == Some(id) {
+            accent
+        } else {
+            self.look.color(TokenKey::Line)
+        };
+        // The visible line, inside the grab area so the grab's hover can
+        // colour it.
+        let visible = div().absolute().bg(fill);
+        let visible = if row {
+            visible.top_0().bottom_0().left(inset).w(px(PANE_DIVIDER))
+        } else {
+            visible.left_0().right_0().top(inset).h(px(PANE_DIVIDER))
+        };
+        let visible = visible.group_hover(group.clone(), move |s| s.bg(accent));
+        let press_root = self.root.clone();
+        let drag_root = self.root.clone();
+        let grab = div()
+            .id(gpui::ElementId::Name(grab_name.clone().into()))
+            .debug_selector(move || grab_name)
+            .group(group)
+            .absolute()
+            // Over the panes on either side: the press is the divider's.
+            .occlude()
+            .cursor(if row {
+                CursorStyle::ResizeLeftRight
+            } else {
+                CursorStyle::ResizeUpDown
+            })
+            .on_any_mouse_down(move |event, _, cx| {
+                if event.button == MouseButton::Left {
+                    let press = DraggedDivider {
+                        split: id,
+                        direction,
+                        start_ratio: ratio,
+                        start: event.position,
+                    };
+                    press_root.update(cx, |root, _| root.press_divider(press));
+                }
+                // Neither the pane under the grab area nor its terminal
+                // gets the press (gpui's own drag tracking ran first).
+                cx.stop_propagation();
+            })
+            .on_drag(
+                DraggedDivider {
+                    split: id,
+                    direction,
+                    start_ratio: ratio,
+                    start: Point::default(),
+                },
+                move |_, _, _, cx| {
+                    drag_root.update(cx, |root, cx| root.start_divider_drag(cx));
+                    cx.new(|_| DividerDragView)
+                },
+            )
+            .child(visible);
+        let grab = if row {
+            grab.top_0().bottom_0().left(offset).w(px(PANE_DIVIDER_HIT))
+        } else {
+            grab.left_0().right_0().top(offset).h(px(PANE_DIVIDER_HIT))
+        };
+        let line = div()
+            .id(gpui::ElementId::Name(name.clone().into()))
+            .debug_selector(move || name)
+            .role(gpui::Role::Splitter)
+            .aria_label("Pane divider")
+            .relative()
+            .flex_none()
+            // `line` is translucent: drawn over the content ground, like
+            // the other hairlines.
+            .bg(self.look.color(TokenKey::Bg));
+        let line = if row {
+            line.w(px(PANE_DIVIDER)).h_full()
+        } else {
+            line.h(px(PANE_DIVIDER)).w_full()
+        };
+        // Deferred: drawn after both halves, so the grab area is on top of
+        // the pane it overlaps.
+        line.child(deferred(grab)).into_any_element()
+    }
+}

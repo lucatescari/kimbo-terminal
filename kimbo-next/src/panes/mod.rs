@@ -1,0 +1,185 @@
+//! Panes and splits. The layout rules (split, close, focus order, divider
+//! drags) are plain data in [`tree`], with no gpui entity, so they are unit
+//! testable. [`PaneGroup`] is one tab's panes: that tree, one
+//! [`TerminalView`] (one shell) per leaf, and the focused leaf.
+
+mod cwd;
+pub(crate) mod render;
+mod tree;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui::{App, Entity, Subscription};
+
+use crate::term_view::TerminalView;
+
+pub use cwd::osc7_path;
+pub use tree::{
+    dragged_ratio, predicted_grid, Node, PaneId, PaneTree, Split, SplitDirection, SplitId,
+};
+
+/// One pane of a [`PaneGroup`]: its view and what the head shows about it.
+pub(crate) struct PaneSlot {
+    pub(crate) view: Entity<TerminalView>,
+    /// The basename of the program the pane started.
+    pub(crate) shell: String,
+    /// The shell's OS process id.
+    pub(crate) pid: u32,
+    /// The folder the shell last reported with OSC 7.
+    pub(crate) osc7: Option<PathBuf>,
+    /// The shell process's folder as last read (when the pane opened, by
+    /// the cwd poll, when its tab comes to the front).
+    pub(crate) polled: Option<PathBuf>,
+    pub(crate) _events: Subscription,
+}
+
+/// One tab's panes. Always at least one; the focused pane is one of them.
+pub struct PaneGroup {
+    tree: PaneTree,
+    active: PaneId,
+    panes: HashMap<PaneId, PaneSlot>,
+}
+
+impl PaneGroup {
+    pub(crate) fn new(id: PaneId, slot: PaneSlot) -> Self {
+        PaneGroup {
+            tree: PaneTree::new(id),
+            active: id,
+            panes: HashMap::from([(id, slot)]),
+        }
+    }
+
+    /// The focused pane.
+    pub fn active(&self) -> PaneId {
+        self.active
+    }
+
+    /// The focused pane's view.
+    pub fn active_view(&self) -> &Entity<TerminalView> {
+        &self.panes[&self.active].view
+    }
+
+    pub fn view(&self, id: PaneId) -> Option<&Entity<TerminalView>> {
+        self.panes.get(&id).map(|slot| &slot.view)
+    }
+
+    /// The panes in tree order.
+    pub fn ids(&self) -> Vec<PaneId> {
+        self.tree.leaves()
+    }
+
+    pub fn len(&self) -> usize {
+        self.panes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.panes.is_empty()
+    }
+
+    pub fn tree(&self) -> &PaneTree {
+        &self.tree
+    }
+
+    /// Sets split `split`'s ratio ([`PaneTree::set_ratio`]).
+    pub(crate) fn set_ratio(&mut self, split: SplitId, ratio: f32) -> bool {
+        self.tree.set_ratio(split, ratio)
+    }
+
+    /// The folder a pane opened from `id` starts in: the OSC 7 value, else
+    /// the shell process's folder now, else the last one read.
+    pub fn cwd(&self, id: PaneId, cx: &App) -> Option<PathBuf> {
+        let slot = self.panes.get(&id)?;
+        slot.osc7
+            .clone()
+            .or_else(|| slot.view.read(cx).pane().cwd())
+            .or_else(|| slot.polled.clone())
+    }
+
+    /// The folder the head and tab label show for `id` without asking the
+    /// OS: the OSC 7 value, else the last one read.
+    pub fn known_cwd(&self, id: PaneId) -> Option<&PathBuf> {
+        let slot = self.panes.get(&id)?;
+        slot.osc7.as_ref().or(slot.polled.as_ref())
+    }
+
+    pub(crate) fn set_osc7_cwd(&mut self, id: PaneId, path: PathBuf) {
+        if let Some(slot) = self.panes.get_mut(&id) {
+            slot.osc7 = Some(path);
+        }
+    }
+
+    pub(crate) fn set_polled_cwd(&mut self, id: PaneId, path: PathBuf) {
+        if let Some(slot) = self.panes.get_mut(&id) {
+            slot.polled = Some(path);
+        }
+    }
+
+    pub(crate) fn slot(&self, id: PaneId) -> Option<&PaneSlot> {
+        self.panes.get(&id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slot_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot> {
+        self.panes.get_mut(&id)
+    }
+
+    pub(crate) fn slots(&self) -> impl Iterator<Item = (PaneId, &PaneSlot)> {
+        self.panes.iter().map(|(id, slot)| (*id, slot))
+    }
+
+    pub(crate) fn slots_mut(&mut self) -> impl Iterator<Item = (PaneId, &mut PaneSlot)> {
+        self.panes.iter_mut().map(|(id, slot)| (*id, slot))
+    }
+
+    /// Makes `id` the focused pane. False (nothing changed) when `id` is
+    /// not in the group.
+    pub(crate) fn focus(&mut self, id: PaneId) -> bool {
+        if !self.panes.contains_key(&id) {
+            return false;
+        }
+        self.active = id;
+        true
+    }
+
+    /// The pane after (or before) the focused one in tree order, wrapping;
+    /// `None` with one pane.
+    pub fn cycle(&self, forward: bool) -> Option<PaneId> {
+        self.tree.cycle(self.active, forward)
+    }
+
+    /// Puts `slot` as `new` in the second half of `target`, split in
+    /// `direction`, and focuses it. False (nothing changed) when `target`
+    /// is not in the group.
+    pub(crate) fn split(
+        &mut self,
+        target: PaneId,
+        direction: SplitDirection,
+        new: PaneId,
+        split: SplitId,
+        slot: PaneSlot,
+    ) -> bool {
+        if !self.tree.split(target, direction, new, split) {
+            return false;
+        }
+        self.panes.insert(new, slot);
+        self.active = new;
+        true
+    }
+
+    /// Takes pane `id` out of the tree: its sibling takes its place, and
+    /// when `id` was focused the first leaf of that sibling takes the
+    /// focus. Returns the removed slot, which the caller drops last (that
+    /// ends the pane's shell). `None` (nothing changed) for the last pane
+    /// or an unknown one.
+    pub(crate) fn remove(&mut self, id: PaneId) -> Option<PaneSlot> {
+        if !self.panes.contains_key(&id) {
+            return None;
+        }
+        let promoted = self.tree.remove(id)?;
+        if self.active == id {
+            self.active = promoted;
+        }
+        self.panes.remove(&id)
+    }
+}

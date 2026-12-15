@@ -87,6 +87,13 @@ pub const PANE_HEAD_GAP: f32 = 8.0;
 pub const PANE_DOT: f32 = 6.0;
 pub const TERMINAL_PAD_TOP: f32 = 2.0;
 pub const TERMINAL_PAD_X: f32 = 14.0;
+/// The visible divider between two panes: one hairline.
+pub const PANE_DIVIDER: f32 = LINE;
+/// The invisible grab area centred on the divider (today's handle is 2 px
+/// wide and the design draws 1 px, so the grab area is wider than both).
+pub const PANE_DIVIDER_HIT: f32 = 7.0;
+/// The least a pane may be dragged down to, along the split.
+pub const MIN_PANE: f32 = 80.0;
 /// Phase 2 splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
 

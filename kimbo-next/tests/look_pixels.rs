@@ -1728,9 +1728,114 @@ fn head_and_status_text_colours_match_tokens() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Pane divider states (plan 1, Task 5).
+// ---------------------------------------------------------------------------
+
+fn mouse(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    input: gpui::PlatformInput,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(input, cx);
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// A split right at 1280 x 800: the divider is `line` over the content
+/// ground at rest, `accent` under the pointer, `accent` while dragged
+/// with the pointer outside the window (not hovering it), and `line`
+/// again where it was dropped once the button is released.
+fn pane_divider_takes_accent_on_hover_and_drag() {
+    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(
+            &theme,
+            &format!("divider-{slug}"),
+            "exec cat >/dev/null",
+            "",
+        );
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::SplitRight);
+        let scale = scale_factor(&mut cx, window);
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let line = composite(t.line, bg);
+        let accent = composite(t.accent, bg);
+        // The first half takes 640 px; the 1 px line follows.
+        let probe = at(640.5, 400.0);
+        let check = |cx: &mut HeadlessAppContext, at: gpui::Point<Pixels>, want, what: &str| {
+            let image = capture(cx, window);
+            assert_within(
+                pixel(&image, scale, at),
+                want,
+                1,
+                &format!("{slug}: {what}"),
+            );
+        };
+        check(&mut cx, probe, line, "divider at rest");
+        support::move_pointer(&mut cx, window, at(642.0, 400.0));
+        check(
+            &mut cx,
+            probe,
+            accent,
+            "divider under the pointer (in its grab area)",
+        );
+        support::move_pointer(&mut cx, window, at(300.0, 400.0));
+        check(&mut cx, probe, line, "divider after the pointer left");
+
+        let none = gpui::Modifiers::none();
+        mouse(
+            &mut cx,
+            window,
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: probe,
+                modifiers: none,
+                click_count: 1,
+                first_mouse: false,
+            }),
+        );
+        for position in [at(645.5, 400.0), at(700.5, -50.0)] {
+            mouse(
+                &mut cx,
+                window,
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: none,
+                }),
+            );
+        }
+        let moved = at(700.5, 400.0);
+        check(
+            &mut cx,
+            moved,
+            accent,
+            "dragged divider, pointer outside the window",
+        );
+        mouse(
+            &mut cx,
+            window,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at(700.5, -50.0),
+                modifiers: none,
+                click_count: 1,
+            }),
+        );
+        check(&mut cx, moved, line, "dropped divider");
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 23] = [
+    let tests: [(&str, fn()); 24] = [
         ("fonts_are_registered", fonts_are_registered),
         ("terminal_draws_no_ligatures", terminal_draws_no_ligatures),
         (
@@ -1807,6 +1912,10 @@ fn main() -> ExitCode {
         (
             "head_and_status_text_colours_match_tokens",
             head_and_status_text_colours_match_tokens,
+        ),
+        (
+            "pane_divider_takes_accent_on_hover_and_drag",
+            pane_divider_takes_accent_on_hover_and_drag,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

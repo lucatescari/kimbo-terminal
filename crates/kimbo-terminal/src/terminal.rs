@@ -173,6 +173,9 @@ fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
     entries
 }
 
+/// Serialises `forkpty`; see [`PtySession::with_options`].
+static FORKPTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl PtySession {
     /// Spawn a new PTY session using `forkpty` + `execvp`.
     ///
@@ -299,20 +302,28 @@ impl PtySession {
             .as_mut()
             .map_or(std::ptr::null_mut(), |ws| ws as *mut libc::winsize);
 
-        let pid = unsafe {
-            libc::forkpty(
-                &mut master_fd as *mut libc::c_int,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                winsize_ptr,
-            )
+        // macOS `forkpty` goes through `openpty`, which is not thread-safe
+        // (it uses the static buffer of `ptsname`). Two threads opening a PTY
+        // at the same moment made one of them fail now and then, so spawns
+        // take turns. The child never unlocks: it only `chdir`s and `execve`s.
+        let (pid, spawn_error) = {
+            let guard = FORKPTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let pid = unsafe {
+                libc::forkpty(
+                    &mut master_fd as *mut libc::c_int,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    winsize_ptr,
+                )
+            };
+            if pid == 0 {
+                std::mem::forget(guard);
+            }
+            (pid, io::Error::last_os_error())
         };
 
         if pid < 0 {
-            return Err(anyhow::anyhow!(
-                "forkpty failed: {}",
-                io::Error::last_os_error()
-            ));
+            return Err(anyhow::anyhow!("forkpty failed: {spawn_error}"));
         }
 
         if pid == 0 {

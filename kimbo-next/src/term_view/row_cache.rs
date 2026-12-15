@@ -11,7 +11,9 @@
 //! ([`EngineResolvedColors`]), so colours a program set (OSC 4, 10, 11)
 //! show. Bold does not brighten (as Ghostty's default); inverse swaps the
 //! resolved foreground and background; faint draws the foreground at
-//! [`FAINT_ALPHA`].
+//! [`FAINT_ALPHA`]. A dimmed view (an unfocused pane) shapes its rows
+//! with every colour's alpha multiplied by its `alpha` factor; the default
+//! background is not a cell colour and so is never dimmed here.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -111,14 +113,28 @@ pub struct ShapedRow {
     pub text: Vec<TextSegment>,
 }
 
+/// `c` with its alpha multiplied by `alpha`.
+pub fn with_alpha(c: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        a: c.a * alpha,
+        ..c
+    }
+}
+
 /// The background runs of a row: equal neighbours merged, default
 /// background left out.
 pub fn background_runs(row: &RenderRow, colors: &EngineResolvedColors) -> Vec<BgRun> {
+    background_runs_at(row, colors, 1.0)
+}
+
+/// As [`background_runs`], each colour's alpha multiplied by `alpha`.
+fn background_runs_at(row: &RenderRow, colors: &EngineResolvedColors, alpha: f32) -> Vec<BgRun> {
     let mut runs: Vec<BgRun> = Vec::new();
     for (col, cell) in row.cells.iter().enumerate() {
         let Some(color) = cell_colors(&cell.style, colors).bg else {
             continue;
         };
+        let color = with_alpha(color, alpha);
         let col = col as u16;
         match runs.last_mut() {
             Some(last) if last.end == col && last.color == color => last.end += 1,
@@ -167,8 +183,14 @@ fn text_attrs(
     cell: &RenderCell,
     colors: &EngineResolvedColors,
     metrics: &CellMetrics,
+    alpha: f32,
 ) -> TextAttrs {
     let c = cell_colors(&cell.style, colors);
+    let c = CellColors {
+        fg: with_alpha(c.fg, alpha),
+        bg: c.bg,
+        underline: with_alpha(c.underline, alpha),
+    };
     let flags = cell.style.flags;
     // Concealed (SGR 8) hides the whole cell but its background, lines
     // under and through it included, as in xterm and Ghostty.
@@ -213,14 +235,16 @@ struct Run {
 /// cells with equal text attributes. A wide character is a run of its own,
 /// so the glyphs after it stay on the grid. Spacer cells draw nothing.
 /// Runs of only blanks with no line under or through them are left out.
+/// Every colour's alpha is multiplied by `alpha` (1.0: as resolved).
 pub fn shape_row(
     row: &RenderRow,
     colors: &EngineResolvedColors,
     metrics: &CellMetrics,
     text_system: &WindowTextSystem,
+    alpha: f32,
 ) -> ShapedRow {
     let mut shaped = ShapedRow {
-        backgrounds: background_runs(row, colors),
+        backgrounds: background_runs_at(row, colors, alpha),
         text: Vec::new(),
     };
     let mut current: Option<Run> = None;
@@ -245,7 +269,7 @@ pub fn shape_row(
                 flush(current.take(), &mut shaped.text, false);
                 let mut text = String::new();
                 push_cell_text(&mut text, cell);
-                let attrs = text_attrs(cell, colors, metrics);
+                let attrs = text_attrs(cell, colors, metrics, alpha);
                 let run = Run {
                     col,
                     cols: 2,
@@ -256,7 +280,7 @@ pub fn shape_row(
                 flush(Some(run), &mut shaped.text, true);
             }
             CellWidth::Narrow => {
-                let attrs = text_attrs(cell, colors, metrics);
+                let attrs = text_attrs(cell, colors, metrics, alpha);
                 let blank = matches!(cell.text, CellText::Empty)
                     || cell.style.flags.contains(StyleFlags::INVISIBLE)
                     || matches!(cell.text, CellText::Char(' '));

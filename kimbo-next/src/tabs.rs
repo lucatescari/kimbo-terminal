@@ -1,10 +1,11 @@
 //! The tabs of a window, and hibernation tier 1 for the hidden ones.
 //!
-//! [`Tabs`] belongs to its [`KimboWindow`]: each tab is one
-//! [`TerminalView`] (one pane), and only the tab in front is drawn. The
-//! window renders the active tab's view under the tab row
-//! ([`crate::chrome::tab_row`]), which reads the labels, activity and
-//! hover state kept here.
+//! [`Tabs`] belongs to its [`KimboWindow`]: each tab is a [`PaneGroup`]
+//! (split panes, one [`TerminalView`] and one shell each, and the focused
+//! pane, which each tab remembers), and only the tab in front is drawn.
+//! The window renders the active tab's panes under the tab row
+//! ([`crate::chrome::tab_row`], [`crate::panes::render`]), which read the
+//! labels, activity and hover state kept here.
 //!
 //! Hibernation tier 1, what keeps memory low with many tabs:
 //!
@@ -20,18 +21,24 @@
 //!   it goes quiet (and again after each later burst).
 //! - Coming to the front calls `set_visible(true)` and draws from scratch.
 //!
+//! Hibernation covers every pane of a hidden tab.
+//!
 //! Events: the view is the only consumer of its pane's events (see
-//! `term_view`); the tab handles what it re-emits. A title labels the tab
-//! (else the basename of its cwd, else the shell's name), a bell in a
+//! `term_view`); the tab handles what it re-emits, knowing which pane sent
+//! it. The latest title from any of its panes labels the tab, as today's
+//! `setTabTitle` does (else the basename of the focused pane's cwd, else
+//! the shell's name), an OSC 7 folder is kept for its pane, a bell in a
 //! hidden tab gives it activity (a dot in the tab row) until it is shown, an OSC 52 clipboard write goes to the
 //! system clipboard (reads are answered empty by the engine, ruling P6), a
-//! notification is logged, and a shell that exited closes its tab (and the
-//! window with its last tab, as the Tauri app does).
+//! notification is logged. A shell that exited leaves its pane open with
+//! "[Process exited]" under its output (the view writes it, as today's
+//! app does, ruling P1-6); the pane closes only when the user closes it.
 //!
-//! A tab's working folder is read from its shell when the tab opens and
-//! whenever it comes to the front, and the window's cwd poll reads the tab
-//! in front every [`CWD_POLL`] (hidden tabs are not read); the folder
-//! labels the tab and fills the pane head and status bar ([`PaneInfo`]).
+//! Each pane's working folder is read from its shell when the pane opens
+//! and whenever its tab comes to the front, and the window's cwd poll reads
+//! the panes of the tab in front every [`CWD_POLL`] (hidden tabs are not
+//! read); the folder labels the tab and fills the pane heads and status
+//! bar ([`PaneInfo`]).
 //!
 //! The timers run on gpui's executor clock, which tests advance.
 
@@ -40,11 +47,16 @@ use std::time::{Duration, Instant};
 
 use crate::controls::{perform, WindowControl};
 use crate::engine::{ClipboardKind, EngineEvent};
-use crate::look::Look;
-use crate::term_view::{spawn_pane, TerminalEvent, TerminalView};
+use crate::look::{self, Look};
+use crate::pane::Pane;
+use crate::panes::{
+    osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
+};
+use crate::term_view::{spawn_pane_with, TerminalEvent, TerminalView};
 use crate::KimboWindow;
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Subscription, Task, WeakEntity, Window};
+use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Task, WeakEntity, Window};
+use kimbo_config::look::TerminalFont;
 
 /// A hidden tab is hibernated once it has been hidden this long...
 pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
@@ -57,8 +69,8 @@ pub const CWD_POLL: Duration = Duration::from_secs(2);
 /// What the pane head and the status bar show about a pane.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaneInfo {
-    /// The tab's creation order in its window, from 1 (`pty<N>`). It
-    /// stays when tabs before it close.
+    /// The pane's id ([`PaneId`]), process-wide from 1 (`pty<N>`). It
+    /// stays when other panes or tabs close.
     pub number: u32,
     /// The basename of the program the pane started (`zsh`).
     pub shell: String,
@@ -92,25 +104,19 @@ impl Hidden {
 
 struct Tab {
     id: TabId,
-    view: Entity<TerminalView>,
+    panes: PaneGroup,
+    /// The latest title any of its panes' programs set (OSC 0, 2), as
+    /// today's `setTabTitle`; `None` until then or once cleared.
+    title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
-    /// Set by the program (OSC 0, 2); `None` until then or when cleared.
-    title: Option<String>,
-    /// The shell's working folder, once known ([`Tabs::set_cwd`]).
-    cwd: Option<PathBuf>,
     /// A bell rang while the tab was hidden.
     bell: bool,
-    /// The basename of the program the pane started.
-    shell: String,
-    /// The shell's OS process id.
-    pid: u32,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
     /// Wall time of the last `hibernate()` call, which runs on the UI
     /// thread holding the engine lock (the bench harness reports it).
     hibernate_took: Option<Duration>,
-    _events: Subscription,
 }
 
 /// The tabs of one window. Always at least one while the window is open,
@@ -156,24 +162,35 @@ impl Tabs {
         self.active
     }
 
-    /// The view of tab `ix`. Panics when there is no such tab.
+    /// The focused pane's view of tab `ix`. Panics when there is no such
+    /// tab.
     pub fn view(&self, ix: usize) -> &Entity<TerminalView> {
-        &self.tabs[ix].view
+        self.tabs[ix].panes.active_view()
     }
 
-    /// The view of the tab in front.
+    /// The focused pane's view of the tab in front.
     pub fn active_view(&self) -> Option<&Entity<TerminalView>> {
-        self.tabs.get(self.active).map(|tab| &tab.view)
+        self.tabs
+            .get(self.active)
+            .map(|tab| tab.panes.active_view())
     }
 
-    /// The name tab `ix` shows: the program's title, else the basename of
-    /// its cwd, else the shell's name. (User names come in phase 2.)
+    /// The panes of tab `ix`. Panics when there is no such tab.
+    pub fn panes(&self, ix: usize) -> &PaneGroup {
+        &self.tabs[ix].panes
+    }
+
+    /// The name tab `ix` shows: the latest title a program in any of its
+    /// panes set, else the basename of its focused pane's cwd, else the
+    /// shell's name. (User names come in phase 2.)
     pub fn label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
         if let Some(title) = &tab.title {
             return title.clone();
         }
-        if let Some(cwd) = &tab.cwd {
+        let panes = &tab.panes;
+        let focused = panes.active();
+        if let Some(cwd) = panes.known_cwd(focused) {
             return match cwd.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
                 None => cwd.display().to_string(),
@@ -187,40 +204,54 @@ impl Tabs {
         self.tabs[ix].bell
     }
 
-    /// Records tab `ix`'s working folder, which labels it when its program
-    /// set no title. The caller redraws.
+    /// Records the working folder of tab `ix`'s focused pane, which labels
+    /// the tab when its program set no title. The caller redraws.
     pub fn set_cwd(&mut self, ix: usize, cwd: PathBuf) {
         if let Some(tab) = self.tabs.get_mut(ix) {
-            tab.cwd = Some(cwd);
+            let focused = tab.panes.active();
+            tab.panes.set_polled_cwd(focused, cwd);
         }
     }
 
-    /// What the pane head and status bar show for tab `ix`. Panics when
-    /// there is no such tab.
+    /// What the status bar shows for tab `ix`: its focused pane's info.
+    /// Panics when there is no such tab.
     pub fn pane_info(&self, ix: usize) -> PaneInfo {
-        let tab = &self.tabs[ix];
-        PaneInfo {
-            number: u32::try_from(tab.id.0 + 1).unwrap_or(u32::MAX),
-            shell: tab.shell.clone(),
-            pid: tab.pid,
-            cwd: tab.cwd.clone(),
-        }
+        let panes = &self.tabs[ix].panes;
+        self.pane_info_for(ix, panes.active())
+            .expect("the focused pane is in its group")
     }
 
-    /// Reads the working folder of the tab in front from its shell and
-    /// stores it. Hidden tabs are not read. Returns whether it changed.
+    /// What pane `pane` of tab `ix` shows in its head; `None` when there
+    /// is no such tab or pane.
+    pub fn pane_info_for(&self, ix: usize, pane: PaneId) -> Option<PaneInfo> {
+        let panes = &self.tabs.get(ix)?.panes;
+        let slot = panes.slot(pane)?;
+        Some(PaneInfo {
+            number: pane.0,
+            shell: slot.shell.clone(),
+            pid: slot.pid,
+            cwd: panes.known_cwd(pane).cloned(),
+        })
+    }
+
+    /// Reads the working folder of every pane of the tab in front from its
+    /// shell and stores it. Hidden tabs are not read. Returns whether any
+    /// changed.
     pub(crate) fn poll_cwd(&mut self, cx: &App) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let Some(cwd) = tab.view.read(cx).pane().cwd() else {
-            return false;
-        };
-        if tab.cwd.as_ref() == Some(&cwd) {
-            return false;
+        let mut changed = false;
+        for (_, slot) in tab.panes.slots_mut() {
+            let Some(cwd) = slot.view.read(cx).pane().cwd() else {
+                continue;
+            };
+            if slot.polled.as_ref() != Some(&cwd) {
+                slot.polled = Some(cwd);
+                changed = true;
+            }
         }
-        tab.cwd = Some(cwd);
-        true
+        changed
     }
 
     /// The window's cwd poll: every [`CWD_POLL`] on the executor's clock,
@@ -279,10 +310,10 @@ impl Tabs {
         self.tabs[ix].hibernate_took
     }
 
-    /// Tab `ix`'s shell's live folder (from the OS), `None` when it cannot
-    /// be read.
+    /// The live folder (from the OS) of the shell in tab `ix`'s focused
+    /// pane, `None` when it cannot be read.
     pub fn live_cwd(&self, ix: usize, cx: &gpui::App) -> Option<PathBuf> {
-        self.tabs.get(ix)?.view.read(cx).pane().cwd()
+        self.tabs.get(ix)?.panes.active_view().read(cx).pane().cwd()
     }
 
     /// The folder each tab's session entry saves, in tab order: the
@@ -316,36 +347,21 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<()> {
-        let (pane, font, shell) = spawn_pane(window, look, cwd.clone(), cx)?;
+        let (pane, font, shell) = spawn_pane_with(window, look, cx, cwd.clone(), None)?;
         self.shell_name = shell_name(shell.as_deref());
-        let pid = pane.pid();
-        // The launch folder at once, as today's app shows it; the poll
-        // follows later changes.
-        let start_cwd = pane.start_cwd();
-        let view = cx.new(|cx| TerminalView::new(pane, look, &font, window, cx));
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            let before = this.tabs().len();
-            this.tabs_mut().on_terminal_event(id, event, window, cx);
-            // A shell that exited closed its tab: save at once (not when it
-            // was the last tab, which closes the window instead).
-            if this.tabs().len() < before {
-                this.autosave_now(cx);
-            }
-        });
+        let pane_id = PaneId::next();
+        let shell = self.shell_name.clone();
+        let slot = Self::make_slot(id, pane_id, pane, shell, &font, look, window, cx);
         self.tabs.push(Tab {
             id,
-            view,
-            opened_in: cwd,
+            panes: PaneGroup::new(pane_id, slot),
             title: None,
-            cwd: start_cwd,
+            opened_in: cwd,
             bell: false,
-            shell: self.shell_name.clone(),
-            pid,
             hidden: None,
             hibernate_took: None,
-            _events: events,
         });
         let ix = self.tabs.len() - 1;
         if ix == 0 {
@@ -358,7 +374,175 @@ impl Tabs {
         Ok(())
     }
 
-    /// Closes tab `ix` (its shell ends). The last tab closes the window
+    /// The view and head data for a pane just spawned as `pane_id` in tab
+    /// `tab`, running `shell` (its basename), subscribed to its events.
+    #[allow(clippy::too_many_arguments)]
+    fn make_slot(
+        tab: TabId,
+        pane_id: PaneId,
+        pane: Pane,
+        shell: String,
+        font: &TerminalFont,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> PaneSlot {
+        let pid = pane.pid();
+        // The launch folder at once, as today's app shows it; the poll
+        // follows later changes.
+        let start_cwd = pane.start_cwd();
+        let view = cx.new(|cx| TerminalView::new(pane, look, font, window, cx));
+        let events = cx.subscribe(&view, move |this, _, event, cx| {
+            this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+        });
+        PaneSlot {
+            view,
+            shell,
+            pid,
+            osc7: None,
+            polled: start_cwd,
+            _events: events,
+        }
+    }
+
+    /// Splits the focused pane of the tab in front in `direction`: it keeps
+    /// the first half, a new pane (its own shell, started in the focused
+    /// pane's folder at the grid its half will hold) takes the second and
+    /// the focus. On error (no tab, or the shell could not start) nothing
+    /// changes.
+    pub fn split_active(
+        &mut self,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<PaneId> {
+        let ix = self.active;
+        let tab = self
+            .tabs
+            .get(ix)
+            .ok_or_else(|| anyhow::anyhow!("no tab to split"))?;
+        let (tab_id, target) = (tab.id, tab.panes.active());
+        let cwd = tab.panes.cwd(target, cx);
+        let grid = {
+            let view = tab.panes.active_view().read(cx);
+            view.fits_bounds()
+                .then(|| view.grid_area())
+                .flatten()
+                .map(|area| predicted_grid(area, view.cell_size(), direction))
+        };
+        let look = look::current(cx).clone();
+        let (pane, font, shell) = spawn_pane_with(window, &look, cx, cwd, grid)?;
+        let new = PaneId::next();
+        let shell = shell_name(shell.as_deref());
+        let slot = Self::make_slot(tab_id, new, pane, shell, &font, &look, window, cx);
+        let panes = &mut self.tabs[ix].panes;
+        if !panes.split(target, direction, new, SplitId::next(), slot) {
+            anyhow::bail!("the focused pane is not in its tab");
+        }
+        self.dim_unfocused(ix, cx);
+        self.focus_active(window, cx);
+        cx.notify();
+        Ok(new)
+    }
+
+    /// Focuses pane `pane` of the tab in front: it takes the keys, its
+    /// head the dot, and the title and status bar follow it. Writes
+    /// nothing to any pane. An unknown pane does nothing.
+    pub fn focus_pane(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<KimboWindow>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if !tab.panes.focus(pane) {
+            return;
+        }
+        self.dim_unfocused(self.active, cx);
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Sets the ratio of split `split` of the tab in front (a divider
+    /// drag). Each pane then fits its own grid to its new bounds. False,
+    /// with nothing changed, when that tab has no such split.
+    pub fn set_split_ratio(
+        &mut self,
+        split: SplitId,
+        ratio: f32,
+        cx: &mut Context<KimboWindow>,
+    ) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        let same = tab.panes.tree().split_by_id(split).map(|s| s.ratio) == Some(ratio);
+        if same {
+            return true;
+        }
+        if !tab.panes.set_ratio(split, ratio) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Focuses the next (`forward`) or previous pane of the tab in front
+    /// in tree order, wrapping, as today's `focusDirection` does for every
+    /// ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑ and ⌘← back. One pane: nothing.
+    pub fn focus_cycle(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let next = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.cycle(forward));
+        if let Some(next) = next {
+            self.focus_pane(next, window, cx);
+        }
+    }
+
+    /// Closes pane `pane` of tab `tab` in a split: the tree and the focus
+    /// change first, its sibling takes its place and, when it was focused,
+    /// the first leaf of that sibling takes the focus (and the keys, when
+    /// the tab is in front). Its view is dropped last, which ends its
+    /// shell's process tree, so a slow teardown cannot leave a half closed
+    /// pane.
+    ///
+    /// Returns true, with nothing changed, when `pane` is its tab's last
+    /// pane: closing it closes the tab, which the caller does through
+    /// [`KimboWindow::close_tab`] (that route saves the session before the
+    /// last tab closes the window). Nothing happens for an unknown tab or
+    /// pane. [`KimboWindow::request_close_pane`] is the route for ⌘W.
+    pub fn close_pane(
+        &mut self,
+        tab: usize,
+        pane: PaneId,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> bool {
+        let Some(group) = self.tabs.get_mut(tab).map(|t| &mut t.panes) else {
+            return false;
+        };
+        if group.slot(pane).is_none() {
+            return false;
+        }
+        if group.len() == 1 {
+            return true;
+        }
+        let was_focused = group.active() == pane;
+        let Some(slot) = group.remove(pane) else {
+            return false;
+        };
+        self.dim_unfocused(tab, cx);
+        if was_focused && tab == self.active {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+        drop(slot);
+        false
+    }
+
+    /// Closes tab `ix` (its shells end). The last tab closes the window
     /// instead, through the same route as the red light.
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<KimboWindow>) {
         if ix >= self.tabs.len() {
@@ -368,8 +552,8 @@ impl Tabs {
             perform(WindowControl::Close, window, cx);
             return;
         }
-        // Dropping the tab drops its view and so its pane, which ends the
-        // shell's process tree.
+        // Dropping the tab drops its views and so its panes, which ends
+        // their shells' process trees.
         self.tabs.remove(ix);
         if ix < self.active {
             self.active -= 1;
@@ -413,7 +597,7 @@ impl Tabs {
         }
     }
 
-    /// Applies `f` to every tab's view (theme and opacity changes reach
+    /// Applies `f` to every pane's view (theme and opacity changes reach
     /// hidden tabs too).
     pub fn for_each_view(
         &self,
@@ -421,7 +605,9 @@ impl Tabs {
         mut f: impl FnMut(&mut TerminalView, &mut Context<TerminalView>),
     ) {
         for tab in &self.tabs {
-            tab.view.update(cx, |view, cx| f(view, cx));
+            for (_, slot) in tab.panes.slots() {
+                slot.view.update(cx, |view, cx| f(view, cx));
+            }
         }
     }
 
@@ -437,10 +623,12 @@ impl Tabs {
         let tab = &mut self.tabs[ix];
         let was_hidden = tab.hidden.take().is_some();
         tab.bell = false;
-        tab.view.update(cx, |view, cx| view.set_visible(true, cx));
-        if was_hidden {
-            if let Some(cwd) = tab.view.read(cx).pane().cwd() {
-                tab.cwd = Some(cwd);
+        for (_, slot) in tab.panes.slots_mut() {
+            slot.view.update(cx, |view, cx| view.set_visible(true, cx));
+            if was_hidden {
+                if let Some(cwd) = slot.view.read(cx).pane().cwd() {
+                    slot.polled = Some(cwd);
+                }
             }
         }
     }
@@ -448,7 +636,9 @@ impl Tabs {
     fn hide(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
         let now = cx.background_executor().now();
         let tab = &mut self.tabs[ix];
-        tab.view.update(cx, |view, cx| view.set_visible(false, cx));
+        for (_, slot) in tab.panes.slots() {
+            slot.view.update(cx, |view, cx| view.set_visible(false, cx));
+        }
         tab.hidden = Some(Hidden {
             since: now,
             last_output: now,
@@ -457,6 +647,21 @@ impl Tabs {
         });
         let id = tab.id;
         self.arm(id, cx);
+    }
+
+    /// Draws every pane of tab `ix` but its focused one dimmed (see
+    /// [`TerminalView::set_dimmed`]). Called whenever the tab's focused
+    /// pane changes, so rendering never has to change a view.
+    fn dim_unfocused(&self, ix: usize, cx: &mut Context<KimboWindow>) {
+        let Some(tab) = self.tabs.get(ix) else {
+            return;
+        };
+        let focused = tab.panes.active();
+        for id in tab.panes.ids() {
+            if let Some(view) = tab.panes.view(id) {
+                view.update(cx, |view, cx| view.set_dimmed(id != focused, cx));
+            }
+        }
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<KimboWindow>) {
@@ -516,7 +721,11 @@ impl Tabs {
         }
         hidden.hibernated = true;
         let started = Instant::now();
-        let saved = tab.view.read(cx).pane().engine().hibernate();
+        let saved: usize = tab
+            .panes
+            .slots()
+            .map(|(_, slot)| slot.view.read(cx).pane().engine().hibernate())
+            .sum();
         let took = started.elapsed();
         tab.hibernate_took = Some(took);
         log::debug!("tab {}: hibernated in {took:?}, {saved} bytes saved", id.0);
@@ -526,8 +735,8 @@ impl Tabs {
     fn on_terminal_event(
         &mut self,
         id: TabId,
+        pane: PaneId,
         event: &TerminalEvent,
-        window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) {
         let Some(ix) = self.index_of(id) else {
@@ -542,20 +751,32 @@ impl Tabs {
                     self.arm(id, cx);
                 }
             }
+            // Ruling P1-6, as today's app: the pane stays, showing
+            // "[Process exited]" (its view wrote it), until the user
+            // closes it.
             TerminalEvent::Exited(code) => {
-                log::debug!("tab {}: shell exited ({code:?})", id.0);
-                self.close_tab(ix, window, cx);
+                log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
             }
-            TerminalEvent::Engine(event) => self.on_engine_event(ix, event, cx),
+            TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
         }
     }
 
-    fn on_engine_event(&mut self, ix: usize, event: &EngineEvent, cx: &mut Context<KimboWindow>) {
+    fn on_engine_event(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        event: &EngineEvent,
+        cx: &mut Context<KimboWindow>,
+    ) {
         let tab = &mut self.tabs[ix];
         match event {
+            // Any pane's title labels the tab, the latest one winning.
             EngineEvent::Title(title) => {
-                tab.title = (!title.is_empty()).then(|| title.clone());
-                cx.notify();
+                let title = (!title.is_empty()).then(|| title.clone());
+                if tab.title != title {
+                    tab.title = title;
+                    cx.notify();
+                }
             }
             EngineEvent::Bell => {
                 if tab.hidden.is_some() && !tab.bell {
@@ -577,9 +798,14 @@ impl Tabs {
             EngineEvent::Notification { title, body } => {
                 log::info!("notification from tab {}: {title}: {body}", tab.id.0);
             }
-            // Not used: the cwd that labels a tab is polled from the
-            // shell's process ([`Tabs::set_cwd`]).
-            EngineEvent::Cwd(_) => {}
+            // Where a pane split from this one starts, and what its head
+            // shows.
+            EngineEvent::Cwd(value) => {
+                if let Some(path) = osc7_path(value) {
+                    tab.panes.set_osc7_cwd(pane, path);
+                    cx.notify();
+                }
+            }
             // The view keeps these.
             EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => {}
         }
@@ -637,7 +863,11 @@ mod tests {
         assert_eq!(label(&mut vcx), launch_name, "the launch folder, at once");
 
         handle
-            .update(&mut vcx, |root, _, _| root.tabs_mut().tabs[0].cwd = None)
+            .update(&mut vcx, |root, _, _| {
+                let panes = &mut root.tabs_mut().tabs[0].panes;
+                let focused = panes.active();
+                panes.slot_mut(focused).unwrap().polled = None;
+            })
             .unwrap();
         assert_eq!(label(&mut vcx), "sh", "no title, no cwd: the shell");
 
