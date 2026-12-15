@@ -468,6 +468,32 @@ impl Tabs {
         cx.notify();
     }
 
+    /// Files dropped on pane `pane` of the tab in front: their quoted
+    /// paths ([`crate::file_drop::join_paths_for_paste`]) are pasted into
+    /// it (bracketed when its program asked; a refused paste rings the
+    /// bell), and it takes focus. An unknown pane does nothing.
+    pub fn drop_paths(
+        &mut self,
+        pane: PaneId,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let Some(view) = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.view(pane))
+            .cloned()
+        else {
+            return;
+        };
+        let text = crate::file_drop::join_paths_for_paste(paths);
+        if !view.update(cx, |view, cx| view.paste(&text, cx)) {
+            window.play_system_bell();
+        }
+        self.focus_pane(pane, window, cx);
+    }
+
     /// Sets the ratio of split `split` of the tab in front (a divider
     /// drag). Each pane then fits its own grid to its new bounds. False,
     /// with nothing changed, when that tab has no such split.

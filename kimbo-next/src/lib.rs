@@ -6,6 +6,7 @@ pub mod chrome;
 mod controls;
 pub mod data;
 pub mod engine;
+pub mod file_drop;
 pub mod links;
 pub mod look;
 mod menus;

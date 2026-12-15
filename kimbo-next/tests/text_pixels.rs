@@ -16,13 +16,18 @@
 mod support;
 
 use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
+use gpui::{
+    px, Bounds, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, InputEvent as _, Pixels,
+    WindowHandle,
+};
 use kimbo_config::look::{builtin, Color, LookTheme};
 use kimbo_next::look::metrics::{
-    BOARD_HEIGHT, BOARD_WIDTH, LINK_UNDERLINE_FROM_BOTTOM, UNFOCUSED_PANE_OPACITY,
+    BOARD_HEIGHT, BOARD_WIDTH, DROP_HINT_PAD_X, DROP_TINT_ALPHA, LINK_UNDERLINE_FROM_BOTTOM,
+    UNFOCUSED_PANE_OPACITY,
 };
 use kimbo_next::look::{self, Look};
 use kimbo_next::term_view::FindStep;
@@ -479,9 +484,73 @@ fn thumbnail_drawn_above_the_link() {
     }
 }
 
+/// A file drag entering the focused right pane of a split: a point of
+/// that pane away from its text is `accent` at 8 % over `bg`, the centre
+/// of the hint pill's left padding is `accent`, and the left pane, not
+/// under the drag, stays `bg`.
+fn drop_target_look() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("drop-{slug}"), "\\033[?25lx");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::SplitRight);
+        let views = pane_views(&mut cx, window);
+        assert_eq!(views.len(), 2, "the split made two panes");
+        wait_for(&mut cx, window, &views, "x");
+        let (left, right) = (views[0].clone(), views[1].clone());
+        let scale = scale_factor(&mut cx, window);
+        // Row 3, far from the "x" and the hint in the middle.
+        let away = cell_at(&mut cx, &right, 6, 3).center();
+        let left_away = cell_at(&mut cx, &left, 6, 3).center();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(
+                FileDropEvent::Entered {
+                    position: away,
+                    paths: ExternalPaths(["/tmp/a"].iter().map(PathBuf::from).collect()),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .expect("window open");
+        cx.run_until_parked();
+        let image = capture(&mut cx, window);
+        let pill = cx
+            .update(|cx| window.read(cx).expect("window open").drop_hint_bounds())
+            .expect("the hint pill was laid out");
+        let mut tint = t.accent;
+        tint.a = (f32::from(t.accent.a) * DROP_TINT_ALPHA).round() as u8;
+        let tinted = composite(tint, bg);
+        assert_within(
+            pixel(&image, scale, away),
+            tinted,
+            2,
+            &format!("{slug}: the pane under the drag is tinted"),
+        );
+        assert_within(
+            pixel(&image, scale, left_away),
+            bg,
+            0,
+            &format!("{slug}: the other pane is not"),
+        );
+        let padding = gpui::point(pill.origin.x + px(DROP_HINT_PAD_X / 2.0), pill.center().y);
+        assert_within(
+            pixel(&image, scale, padding),
+            composite(t.accent, tinted),
+            1,
+            &format!("{slug}: the hint pill's left padding"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -503,6 +572,7 @@ fn main() -> ExitCode {
             "thumbnail_drawn_above_the_link",
             thumbnail_drawn_above_the_link,
         ),
+        ("drop_target_look", drop_target_look),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

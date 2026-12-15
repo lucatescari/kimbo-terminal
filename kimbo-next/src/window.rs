@@ -1,22 +1,25 @@
 //! The main window: options, the `KimboWindow` root view, its tabs and its
 //! handlers for the window-control and tab actions.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Pixels, Point, Result, SharedString,
-    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowOptions,
+    canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, Entity, FocusHandle, MouseUpEvent,
+    Pixels, Point, Result, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
+use crate::file_drop::drop_hint;
 use crate::look::{self, Base, Look, TokenKey};
-use crate::panes::render::{pane_area, DraggedDivider};
+use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
@@ -53,6 +56,16 @@ pub struct KimboWindow {
     divider_press: Option<DraggedDivider>,
     /// The divider being dragged (only while gpui has a drag active).
     divider_drag: Option<DraggedDivider>,
+    /// The pane of the tab in front under a file drag from the Finder, and
+    /// how many paths it carries.
+    drop_target: Option<(PaneId, usize)>,
+    /// The paths of the file drag in progress over this window, once a
+    /// leaf saw it move (gpui keeps the drag's value to itself).
+    drop_paths: Option<Vec<PathBuf>>,
+    /// The drop hint as last drawn, and where its pill was laid out (test
+    /// seams: the headless renderer has no text or debug bounds).
+    drop_hint_shown: Option<String>,
+    drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
@@ -234,6 +247,10 @@ impl KimboWindow {
             pane_info_override: None,
             divider_press: None,
             divider_drag: None,
+            drop_target: None,
+            drop_paths: None,
+            drop_hint_shown: None,
+            drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
             _activation: activation,
@@ -415,6 +432,71 @@ impl KimboWindow {
         };
         let ratio = dragged_ratio(drag.start_ratio, container_len, f32::from(delta));
         self.tabs.set_split_ratio(split, ratio, cx);
+    }
+
+    /// The pane under a file drag and the drag's path count, if any.
+    pub fn drop_target(&self) -> Option<(PaneId, usize)> {
+        self.drop_target
+    }
+
+    /// The drop hint's text as last drawn, if shown.
+    pub fn drop_hint_shown(&self) -> Option<&str> {
+        self.drop_hint_shown.as_deref()
+    }
+
+    /// Where the drop hint's pill was laid out in the last frame, if shown.
+    pub fn drop_hint_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.drop_hint_shown.as_ref()?;
+        self.drop_hint_box.get()
+    }
+
+    /// A file drag of `paths` moved: the pointer is (`inside`) or is not
+    /// over pane `pane`. Re-renders only when the target changes.
+    pub(crate) fn drag_files_over(
+        &mut self,
+        pane: PaneId,
+        inside: bool,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        if self.drop_paths.is_none() {
+            self.drop_paths = Some(paths.to_vec());
+        }
+        let next = if inside {
+            Some((pane, paths.len()))
+        } else if self.drop_target.is_some_and(|(p, _)| p == pane) {
+            None
+        } else {
+            return;
+        };
+        if next != self.drop_target {
+            self.drop_target = next;
+            cx.notify();
+        }
+    }
+
+    /// The button went up during a file drag: the files are dropped on the
+    /// pane under the pointer, or the focused pane when the pointer is
+    /// under none (tab row, status bar). Returns whether a file drag ended
+    /// here.
+    ///
+    /// Not through gpui's `on_drop`: it hit-tests with hover, and gpui
+    /// keeps a window in keyboard mode, where nothing is hovered, until a
+    /// real mouse move; a file drag sends none, so after any key press the
+    /// drop would be lost.
+    pub(crate) fn finish_file_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(paths) = self.drop_paths.take() else {
+            return false;
+        };
+        let pane = self.drop_target.take().map(|(pane, _)| pane);
+        cx.notify();
+        if self.tabs.is_empty() || paths.is_empty() {
+            return true;
+        }
+        let pane = pane.unwrap_or_else(|| self.tabs.panes(self.tabs.active()).active());
+        self.tabs.drop_paths(pane, &paths, window, cx);
+        self.autosave_now(cx);
+        true
     }
 
     /// The next (`forward`) or previous pane of the tab in front
@@ -676,7 +758,19 @@ impl Render for KimboWindow {
         // divider's live state.
         if !cx.has_active_drag() {
             self.divider_drag = None;
+            self.drop_target = None;
+            self.drop_paths = None;
         }
+        // Only a pane of the tab in front shows the drop target.
+        let drop = self.drop_target.filter(|(pane, _)| {
+            !self.tabs.is_empty() && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
+        });
+        self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
+        self.drop_hint_box.set(None);
+        let overlays = PaneOverlays {
+            drop,
+            drop_hint_box: self.drop_hint_box.clone(),
+        };
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
         let name: SharedString = if self.tabs.is_empty() {
@@ -699,6 +793,7 @@ impl Render for KimboWindow {
             self.focused,
             self.pane_info_override.as_ref(),
             self.divider_drag(cx).map(|d| d.split),
+            &overlays,
             &root,
             cx,
         );
@@ -708,6 +803,12 @@ impl Render for KimboWindow {
             .id("kimbo-window")
             .key_context("KimboWindow")
             .track_focus(&self.focus_handle)
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                this.drop_paths = None;
+                if this.drop_target.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
             )
@@ -766,12 +867,35 @@ impl Render for KimboWindow {
             // Title bar, tab row, the panes of the tab in front (each its
             // head over its terminal), the status bar; the badge floats
             // over them.
+            .child(file_drop_catcher(root.clone()))
             .child(self.title_bar.clone())
             .child(row)
             .child(panes)
             .child(status)
             .children(mascot)
     }
+}
+
+/// Ends a file drag on the button's release, wherever it is, before any
+/// other handler sees it ([`KimboWindow::finish_file_drop`]): an empty
+/// element whose paint registers a capture-phase mouse-up listener.
+fn file_drop_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !cx.has_active_drag() {
+                    return;
+                }
+                if root.update(cx, |root, cx| root.finish_file_drop(window, cx)) {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Options for the main window: titled, with a transparent title bar so the

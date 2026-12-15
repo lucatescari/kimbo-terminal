@@ -211,6 +211,14 @@ pub const PREVIEW_PAD: f32 = 6.0;
 pub const PREVIEW_CAPTION_LINE: f32 = 16.0;
 /// The gap between the caption's file name and its hint (today's CSS).
 pub const PREVIEW_CAPTION_GAP: f32 = 12.0;
+/// The dashed `accent` outline of the pane under a file drag: its width,
+/// and how far it is inset from the pane's edge.
+pub const DROP_OUTLINE: f32 = 2.0;
+/// The `accent` tint over the pane under a file drag.
+pub const DROP_TINT_ALPHA: f32 = 0.08;
+/// The file drop hint pill's horizontal and vertical padding.
+pub const DROP_HINT_PAD_X: f32 = 14.0;
+pub const DROP_HINT_PAD_Y: f32 = 8.0;
 
 /// The y of the status bar's top line in a window `window_height` tall.
 pub fn status_line_y(window_height: f32) -> f32 {
