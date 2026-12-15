@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const CFG: &str = "#[cfg(feature = \"crossover\")]";
 const LIB_OK: &str = "#[cfg(feature = \"crossover\")]\npub mod crossover;\npub mod data;\n";
 
-/// A temp folder holding `kimbo-next/src` and `scripts/`, removed on drop.
+/// A temp folder holding `kimbo-next/src` and `scripts/` (with a clean
+/// release script), removed on drop.
 struct Tree(PathBuf);
 
 impl Tree {
@@ -25,6 +26,12 @@ impl Tree {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("kimbo-next/src")).unwrap();
         std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        // A clean release script, so a planted violation is the only one.
+        std::fs::write(
+            dir.join("scripts/release-next.sh"),
+            "#!/bin/sh\ncargo build --release\n",
+        )
+        .unwrap();
         Tree(dir)
     }
 
@@ -34,6 +41,10 @@ impl Tree {
 
     fn release(&self) -> PathBuf {
         self.0.join("scripts/release-next.sh")
+    }
+
+    fn manifest(&self) -> PathBuf {
+        self.0.join("kimbo-next/Cargo.toml")
     }
 
     fn put(&self, rel: &str, body: &str) -> &Self {
@@ -95,6 +106,9 @@ fn other_shared_paths_outside_crossover_fail() {
         "const B: &str = \"claude-statusline-backup.json\";",
         "fn f() { kimbo_claude_notify::resolve_socket_path(); }",
         "fn f() { kimbo_claude_statusline::write_cache(p, c).ok(); }",
+        "fn f(h: &str) -> String { format!(\"{h}/.kimbo\") }",
+        "const S: &str = \"/tmp/kimbo-123.sock\";",
+        "fn f(h: &Path) -> PathBuf { h.join(\"notify\") }",
     ] {
         let tree = Tree::new();
         tree.put("x.rs", body);
@@ -212,4 +226,95 @@ fn the_clean_tree_passes() {
         root.join("../scripts/release-next.sh").exists(),
         "the preview release script is checked"
     );
+}
+
+/// A bundle id that merely contains ".kimbo" is not a shared path.
+#[test]
+fn bundle_id_is_not_a_shared_path() {
+    let tree = Tree::new();
+    tree.put("x.rs", "const C: &str = \"com.kimbo.terminal.next\";\n");
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+}
+
+/// build.rs, next to src/, is scanned for the shared paths too.
+#[test]
+fn shared_path_in_build_rs_fails() {
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod data;\n");
+    std::fs::write(
+        tree.0.join("kimbo-next/build.rs"),
+        "fn main() { let _ = \"~/.kimbo/notify.sock\"; }\n",
+    )
+    .unwrap();
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+}
+
+/// The release check fails closed: a missing script is an error, not a
+/// pass.
+#[test]
+fn missing_release_script_fails() {
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod data;\n");
+    std::fs::remove_file(tree.release()).unwrap();
+    let (code, out) = tree.check();
+    assert_ne!(code, 0, "{out}");
+}
+
+/// Any way of turning features on in the release script fails; a comment
+/// that names the crossover build does not.
+#[test]
+fn release_script_feature_flags_fail() {
+    for line in [
+        "cargo build --release --all-features",
+        "cargo build --release --features engine-alacritty",
+        "cargo build --release --features=x",
+        "cargo build --release -F x",
+        "CARGO_FEATURE_CROSSOVER=1 cargo build --release",
+        "RUSTFLAGS='--cfg feature=\"x\"' cargo build --release",
+    ] {
+        let tree = Tree::new();
+        tree.put("lib.rs", "pub mod data;\n");
+        std::fs::write(tree.release(), format!("#!/bin/sh\n{line}\n")).unwrap();
+        let (code, out) = tree.check();
+        assert_eq!(code, 1, "not caught: {line}\n{out}");
+    }
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod data;\n");
+    std::fs::write(
+        tree.release(),
+        "#!/bin/sh\n# Never the crossover build.\n  # nor --features here\ncargo build --release\n",
+    )
+    .unwrap();
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+}
+
+/// The crossover feature on by default fails, on one line or several.
+#[test]
+fn crossover_in_default_features_fails() {
+    for features in [
+        "[features]\ndefault = [\"crossover\"]\ncrossover = []\n",
+        "[features]\ndefault = [\n  \"engine-alacritty\",\n  \"crossover\",\n]\ncrossover = []\n",
+    ] {
+        let tree = Tree::new();
+        tree.put("lib.rs", "pub mod data;\n");
+        std::fs::write(
+            tree.manifest(),
+            format!("[package]\nname = \"x\"\n\n{features}"),
+        )
+        .unwrap();
+        let (code, out) = tree.check();
+        assert_eq!(code, 1, "not caught: {features}\n{out}");
+    }
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod data;\n");
+    std::fs::write(
+        tree.manifest(),
+        "[package]\nname = \"x\"\n\n[features]\ndefault = []\n# crossover stays off\ncrossover = []\n",
+    )
+    .unwrap();
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
 }

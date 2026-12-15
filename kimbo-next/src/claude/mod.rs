@@ -39,8 +39,13 @@ impl ClaudeHome {
             .map(Self::new)
     }
 
-    /// `<home>/.claude`.
-    pub fn claude_dir(&self) -> PathBuf {
+    /// `<home>/.claude`. Crate-private: outside code gets the read
+    /// folders below, never the whole of Claude's folder.
+    ///
+    /// ```compile_fail,E0624
+    /// let _ = kimbo_next::claude::ClaudeHome::new("/t").claude_dir();
+    /// ```
+    pub(crate) fn claude_dir(&self) -> PathBuf {
         self.home.join(".claude")
     }
 

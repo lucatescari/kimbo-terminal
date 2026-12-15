@@ -28,14 +28,21 @@
 # The crossover gate (decision C as amended): the shared paths (today's
 # notify socket, ~/.kimbo, Claude's settings.json and Kimbo's hook and
 # status line scripts in ~/.claude) may be named only in src/crossover/,
-# which is compiled only with `--features crossover`. Also:
+# which is compiled only with `--features crossover`. That name check
+# (src/ and build.rs next to it) is a tripwire for the obvious spellings
+# only; the real confinement is the writer checks below (FS_PATTERN,
+# OO_*, PROC_PATTERN), which allow writes only in named places. Also:
 # - outside src/crossover/, every non-comment line naming `crossover::`
 #   carries `#[cfg(feature = "crossover")]` itself or on the line above;
 # - src/crossover/mod.rs exists only with `pub mod crossover;` right
 #   after `#[cfg(feature = "crossover")]` in src/lib.rs, and lib.rs
 #   declares the module no other way;
 # - the preview release script (the second argument, default
-#   ../../scripts/release-next.sh) never names `crossover`.
+#   ../../scripts/release-next.sh) must exist, and outside comment lines
+#   never names `crossover`, `--all-features`, `--features`, `-F`,
+#   `CARGO_FEATURE_` or `RUSTFLAGS`;
+# - Cargo.toml next to src/ (when present) never lists `crossover` in
+#   its `default` features.
 #
 # Usage: check-data-rule.sh [src-dir] [release-script]
 set -euo pipefail
@@ -49,8 +56,10 @@ fi
 DIR=${DIR%/}
 PATTERN='AppConfig::save|AppConfig::load\(|AppConfig::config_dir|AppConfig::config_path|install_from_repo|JsonTheme::load_by_name|JsonTheme::list_available|Theme::load_by_name|Theme::all_available|dirs::config_dir|WorkspaceProfile|kimbo_workspace::profile|profiles_dir|list_profiles|bridge::write_|notify\.sock|\.claude/settings'
 # Today's shared files, named any other way (crossover only).
-SHARED_PATTERN='"\.kimbo"|\.kimbo/|settings\.json|kimbo-statusline\.sh|kimbo-notify\.sh|statusline-backup|resolve_socket_path|write_cache'
-if grep -rnE --include='*.rs' "$PATTERN|$SHARED_PATTERN" "$DIR" | grep -v "^$DIR/crossover/"; then
+SHARED_PATTERN='(^|[^A-Za-z0-9_])\.kimbo(["/]|$)|settings\.json|kimbo-statusline\.sh|kimbo-notify\.sh|statusline-backup|resolve_socket_path|write_cache|\.sock"|"notify"'
+BUILD_RS="$DIR/../build.rs"
+if { grep -rnE --include='*.rs' "$PATTERN|$SHARED_PATTERN" "$DIR" | grep -v "^$DIR/crossover/"; } ||
+  { [ -f "$BUILD_RS" ] && grep -nHE "$PATTERN|$SHARED_PATTERN" "$BUILD_RS"; }; then
   echo "check-data-rule: forbidden call above; kimbo-next must write only through DataPaths, shared paths only in src/crossover/" >&2
   exit 1
 fi
@@ -101,10 +110,35 @@ elif [ -e "$DIR/crossover/mod.rs" ] && [ "$decl" != "ok" ]; then
   gate=1
 fi
 
-# The preview release never builds the crossover feature.
-if [ -f "$RELEASE" ] && grep -n 'crossover' "$RELEASE"; then
-  echo "check-data-rule: $RELEASE names crossover; the preview release never builds it" >&2
+# The preview release never builds the crossover feature, nor any other
+# feature: fails closed when the script is missing. Comment lines are
+# left out.
+RELEASE_PATTERN='crossover|--all-features|--features|(^|[[:space:]])-F([[:space:]=]|$)|CARGO_FEATURE_|RUSTFLAGS'
+if [ ! -f "$RELEASE" ]; then
+  echo "check-data-rule: no release script at $RELEASE; cannot check that it never builds crossover" >&2
   gate=1
+elif grep -nE "$RELEASE_PATTERN" "$RELEASE" | grep -vE '^[0-9]+:[[:space:]]*#'; then
+  echo "check-data-rule: $RELEASE enables a feature (or names crossover); the preview release builds the default features only" >&2
+  gate=1
+fi
+
+# Cargo.toml never turns crossover on by default.
+MANIFEST="$DIR/../Cargo.toml"
+if [ -f "$MANIFEST" ]; then
+  default_hit=$(awk '
+    /^[[:space:]]*\[/ { features = ($0 ~ /^[[:space:]]*\[features\][[:space:]]*$/); indefault = 0 }
+    features && $0 ~ /^[[:space:]]*default[[:space:]]*=/ { indefault = 1 }
+    indefault {
+      line = $0; sub(/#.*/, "", line)
+      if (line ~ /crossover/) { print NR ":" $0 }
+      if (line ~ /\]/) { indefault = 0 }
+    }
+  ' "$MANIFEST")
+  if [ -n "$default_hit" ]; then
+    echo "$default_hit"
+    echo "check-data-rule: $MANIFEST turns crossover on by default" >&2
+    gate=1
+  fi
 fi
 if [ "$gate" -ne 0 ]; then
   exit 1
