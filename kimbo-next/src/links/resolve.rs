@@ -44,7 +44,8 @@ fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf {
 /// canonical path, or `None` when it does not exist.
 ///
 /// - `~` and `~/...` expand against `home`.
-/// - A relative path joins `cwd` when one is given.
+/// - A relative path joins `cwd` when one (absolute) is given; without one
+///   it never resolves against the process's own folder.
 /// - With `search_user_dirs`, a name with no folder that is not in `cwd` is
 ///   also looked for in `home`'s Downloads, Desktop and Documents, in that
 ///   order. The working directory always wins.
@@ -61,12 +62,16 @@ pub fn resolve_in(
         return found(expanded);
     }
 
-    let in_cwd = match cwd.filter(|c| !c.as_os_str().is_empty()) {
-        Some(cwd) => cwd.join(&expanded),
-        None => expanded.clone(),
-    };
-    if let Some(hit) = found(in_cwd) {
-        return Some(hit);
+    // `~/x` with no home is relative to nothing.
+    if raw == "~" || raw.starts_with("~/") {
+        return None;
+    }
+    // Relative to the pane's folder only: never to wherever the app
+    // process happens to run.
+    if let Some(cwd) = cwd.filter(|c| c.is_absolute()) {
+        if let Some(hit) = found(cwd.join(&expanded)) {
+            return Some(hit);
+        }
     }
 
     // Only a name with no folder falls back: "sub/b.txt" says where it is
@@ -98,9 +103,11 @@ pub fn may_open(path: &Path, home: Option<&Path>) -> bool {
         return false;
     }
     let mut roots: Vec<PathBuf> = SCOPE_ROOTS.iter().map(PathBuf::from).collect();
-    if let Some(home) = home.filter(|h| h.is_absolute()) {
+    // A home of `/` would put everything in scope: it is no root then.
+    let is_slash = |p: &Path| p.parent().is_none();
+    if let Some(home) = home.filter(|h| h.is_absolute() && !is_slash(h)) {
         roots.push(home.to_path_buf());
-        if let Ok(real) = home.canonicalize() {
+        if let Some(real) = home.canonicalize().ok().filter(|r| !is_slash(r)) {
             roots.push(real);
         }
     }
@@ -337,6 +344,31 @@ mod tests {
             cache.get(&key(&MAX_CACHE.to_string()), t0),
             Some(Some(PathBuf::from("/p")))
         );
+    }
+
+    #[test]
+    fn a_relative_path_without_a_cwd_never_uses_the_process_cwd() {
+        // The test process runs in the crate folder, which has Cargo.toml.
+        assert!(Path::new("Cargo.toml").exists());
+        assert_eq!(resolve_in("Cargo.toml", None, None, false), None);
+        assert_eq!(resolve_in("./Cargo.toml", None, None, true), None);
+        let home = TempDir::new("nocwd-home");
+        assert_eq!(
+            resolve_in("Cargo.toml", None, Some(home.path()), true),
+            None
+        );
+        // `~/x` without a home is not a path relative to anything.
+        assert_eq!(resolve_in("~/Cargo.toml", None, None, false), None);
+    }
+
+    #[test]
+    fn a_home_of_slash_is_no_scope_root() {
+        assert!(!may_open(Path::new("/etc/hosts"), Some(Path::new("/"))));
+        assert!(!may_open(
+            Path::new("/Applications/X.app"),
+            Some(Path::new("/"))
+        ));
+        assert!(may_open(Path::new("/tmp/a"), Some(Path::new("/"))));
     }
 
     #[test]
