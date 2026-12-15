@@ -127,6 +127,7 @@ pub fn logical_line(engine: &dyn TerminalEngine, y: isize, max_rows: usize) -> O
     let mut rows = vec![read(engine, y)?];
     let mut first_y = y;
     let mut starts_line = true;
+    // Rows above are pushed newest first, then put in order.
     while first_y > oldest {
         let Some(prev) = read(engine, first_y - 1).filter(|r| r.wrapped) else {
             break;
@@ -135,9 +136,10 @@ pub fn logical_line(engine: &dyn TerminalEngine, y: isize, max_rows: usize) -> O
             starts_line = false;
             break;
         }
-        rows.insert(0, prev);
+        rows.push(prev);
         first_y -= 1;
     }
+    rows.reverse();
     let mut last_y = y;
     while rows.last().is_some_and(|r| r.wrapped) && ((last_y - y) as usize) < max_rows {
         let Some(next) = read(engine, last_y + 1) else {
@@ -171,7 +173,9 @@ pub fn text_in(
     let mut row = RenderRow::default();
     let mut joined = false;
     let mut first = true;
-    for y in start.y..=end.y {
+    let oldest = -(engine.history_len() as isize);
+    let bottom = engine.size().1 as isize - 1;
+    for y in start.y.max(oldest)..=end.y.min(bottom) {
         if !engine.read_row(y, &mut row) {
             continue;
         }
@@ -236,23 +240,26 @@ mod tests {
 
     #[test]
     fn wide_and_clustered_text_maps_to_cells() {
-        for (i, e) in fed(20, 3, 10, "a日b👍🏽c").into_iter().enumerate() {
-            let line = row_line(&*e, 0).unwrap();
+        fn cols_of(e: &mut dyn TerminalEngine) -> Vec<u16> {
+            e.feed("a日b👍🏽c".as_bytes());
+            let line = row_line(e, 0).unwrap();
             assert_eq!(line.text, "a日b👍🏽c");
             assert_eq!(line.cells.len(), line.text.chars().count());
             assert!(line.cells.iter().all(|p| p.y == 0));
             let mut cols: Vec<u16> = line.cells.iter().map(|p| p.col).collect();
             cols.dedup();
-            if i == 0 {
-                // kimbo-vt clusters the emoji and its skin tone in one cell.
-                assert_eq!(cols, [0, 1, 3, 4, 6]);
-            } else {
-                // alacritty has no grapheme clustering: the modifier U+1F3FD
-                // takes a wide cell of its own, so its grid holds `c` at
-                // column 8. Each char is still copied once.
-                assert_eq!(cols, [0, 1, 3, 4, 6, 8]);
-            }
+            cols
         }
+        // kimbo-vt clusters the emoji and its skin tone in one cell.
+        assert_eq!(cols_of(&mut KimboVtEngine::new(20, 3, 10)), [0, 1, 3, 4, 6]);
+        // alacritty has no grapheme clustering: the modifier U+1F3FD takes a
+        // wide cell of its own, so its grid holds `c` at column 8. Each char
+        // is still copied once.
+        #[cfg(feature = "engine-alacritty")]
+        assert_eq!(
+            cols_of(&mut crate::engine::AlacrittyEngine::new(20, 3, 10)),
+            [0, 1, 3, 4, 6, 8]
+        );
     }
 
     #[test]
@@ -398,6 +405,10 @@ mod tests {
             assert!(row_line(&*e, 3).is_none());
             assert!(logical_line(&*e, -1, 16).is_none());
             assert_eq!(text_in(&*e, gp(5, 0), gp(6, 0), false), "");
+            // A range far past history and screen reads only the rows that
+            // exist (without the clamp this loops over every number).
+            let far = gp(isize::MIN / 2, 0);
+            assert_eq!(text_in(&*e, far, gp(isize::MAX / 2, 0), false), "x\n\n");
         }
     }
 }

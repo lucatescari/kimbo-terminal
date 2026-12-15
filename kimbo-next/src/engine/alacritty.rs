@@ -16,24 +16,24 @@
 //! engine, which costs redraws but never shows a stale row.
 //!
 //! [`row_id_at`] (what selection and find hold on to) names a row by its
-//! place instead: `RowId(epoch << ROW_BITS | (history + y))`. The epoch grows at
-//! every change that can move rows: a feed after which alacritty reports
-//! full damage (it does for every scroll, a screen switch and a clear) or
-//! the history size changed, a synchronized update ending with the same
-//! effect, a resize, and a screen switch. [`row_y`] resolves only ids of
-//! the current epoch. So this engine's ids stop resolving at the next such
-//! change instead of following the row into history (decision 24): a
-//! selection or find match on it ends there. Clearing the buffer reaches
-//! the engine as output and moves the epoch through the same checks.
-//! alacritty's full damage stays set until [`take_damage`] resets it, so an
-//! id taken after a scroll stops resolving at the next feed even when that
-//! feed moved no rows, until the app takes the damage: this fails safe
-//! (the id ends early, it never names another row).
+//! place instead: `RowId(epoch << ROW_BITS | (history + y))`. The epoch
+//! grows at every change that can move rows: a feed after which alacritty
+//! reports full damage (it does for every scroll, a screen switch and a
+//! clear) or the history size changed, a synchronized update ending with
+//! the same effect, a resize, and a screen switch. [`row_y`] resolves only
+//! ids of the current epoch. So this engine's ids stop resolving at the
+//! next such change instead of following the row into history (decision
+//! 24): a selection or find match on it ends there. Clearing the buffer
+//! reaches the engine as output and moves the epoch through the same
+//! checks. alacritty's full damage stays set until [`take_damage`] resets
+//! it, so an id taken after a scroll stops resolving at the next feed even
+//! when that feed moved no rows, until the app takes the damage: this fails
+//! safe (the id ends early, it never names another row).
 //!
-//! The epoch is a `u64` and takes the top `EPOCH_BITS` (40) of the id, the row
-//! index the low `ROW_BITS` (24). Ids never repeat: once the epoch has used
-//! every value the id can hold, or a row index does not fit, `row_id_at`
-//! gives `None` instead of an id an old one could equal.
+//! The epoch is a `u64` and takes the top `EPOCH_BITS` (40) of the id, the
+//! row index the low `ROW_BITS` (24). Ids never repeat: once the epoch has
+//! used every value the id can hold, or a row index does not fit,
+//! `row_id_at` gives `None` instead of an id an old one could equal.
 //!
 //! [`row_id_at`]: TerminalEngine::row_id_at
 //! [`row_y`]: TerminalEngine::row_y
