@@ -1,7 +1,9 @@
 //! The installed theme grid on Settings > Appearance, on the gpui test
 //! platform: every installed theme as a card, search and the Dark / Light
 //! filter, picking a card in one window and seeing it in another, the
-//! two-click uninstall and the author link.
+//! two-click uninstall and the author link; then the community gallery
+//! (over a `FakeCatalog` with the fixture index: dracula, forest,
+//! catppuccin-latte), Import from file and Create theme.
 //!
 //! Every test installs the settings store and the theme library on a
 //! temporary `HOME` holding two own themes (`forest`, dark, by
@@ -21,6 +23,7 @@ use gpui::{
 use kimbo_next::data::DataPaths;
 use kimbo_next::settings::model::ThemePickerMode;
 use kimbo_next::settings_ui::{SettingsPage, SettingsView};
+use kimbo_next::themes::catalog::{self, FakeCatalog};
 use kimbo_next::themes::library::ThemeLibrary;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -623,4 +626,329 @@ async fn keyboard_uninstall_with_delete_on_a_focused_card(cx: &mut TestAppContex
     assert!(home
         .join("Library/Application Support/kimbo/themes/nord.json")
         .exists());
+}
+
+// ---------------------------------------------------------------------------
+// Community gallery, Import from file, Create theme
+// ---------------------------------------------------------------------------
+
+const INDEX: &str = include_str!("fixtures/themes/index.json");
+const DRACULA: &[u8] = include_bytes!("fixtures/themes/dracula.json");
+const FOREST_FILE: &[u8] = include_bytes!("fixtures/themes/forest.json");
+const LATTE: &[u8] = include_bytes!("fixtures/themes/catppuccin-latte.json");
+const GALLERY: [&str; 3] = ["dracula", "forest", "catppuccin-latte"];
+const DOCS_URL: &str = "https://github.com/lucatescari/kimbo-terminal/blob/main/docs/themes.md";
+
+/// Installs the fake catalog: the fixture index (or offline) and its three
+/// files. Forest is installed already by [`install`].
+fn fake_catalog(cx: &mut TestAppContext, online: bool) -> std::sync::Arc<FakeCatalog> {
+    let mut files = std::collections::HashMap::new();
+    files.insert("dracula".to_string(), DRACULA.to_vec());
+    files.insert("forest".to_string(), FOREST_FILE.to_vec());
+    files.insert("catppuccin-latte".to_string(), LATTE.to_vec());
+    let fake = FakeCatalog {
+        index: online.then(|| serde_json::from_str(INDEX).expect("fixture index parses")),
+        files,
+        ..Default::default()
+    };
+    let fake = std::sync::Arc::new(fake);
+    let source: std::sync::Arc<dyn catalog::ThemeCatalog> = fake.clone();
+    cx.update(|cx| catalog::init(cx, source));
+    fake
+}
+
+/// A left click delivered to the window without running the executors,
+/// so a download the click starts has not run yet.
+fn click_now(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    vcx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+}
+
+/// One frame drawn without running the executors.
+fn draw_now(vcx: &mut VisualTestContext) {
+    vcx.update(|window, cx| {
+        let clear = window.draw(cx);
+        clear.clear(cx);
+    });
+}
+
+/// The gallery cards drawn.
+fn gallery_drawn(vcx: &mut VisualTestContext) -> Vec<&'static str> {
+    draw(vcx);
+    GALLERY
+        .into_iter()
+        .filter(|slug| {
+            vcx.debug_bounds(selector(format!("gallery-card-{slug}")))
+                .is_some()
+        })
+        .collect()
+}
+
+fn status(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> Option<String> {
+    value_shown(vcx, view, "gallery-status")
+}
+
+fn toasts(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Vec<kimbo_next::toast::ToastInfo> {
+    handle
+        .update(vcx, |root, _, _| root.toasts())
+        .expect("window open")
+}
+
+#[gpui::test]
+async fn gallery_shows_not_installed_themes(cx: &mut TestAppContext) {
+    install(cx);
+    fake_catalog(cx, true);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_appearance(&mut vcx, a);
+    settle(&mut vcx);
+    assert_eq!(gallery_drawn(&mut vcx), ["dracula", "catppuccin-latte"]);
+    reveal(&mut vcx, "gallery-install-dracula");
+    assert_eq!(
+        value_shown(&mut vcx, &view, "gallery-install-dracula").as_deref(),
+        Some("Install")
+    );
+    // After the installed grid.
+    let grid = bounds(&mut vcx, "appearance-themes");
+    let card = bounds(&mut vcx, "gallery-card-dracula");
+    assert!(card.top() > grid.bottom(), "the gallery follows the grid");
+    // The search and the filter apply to the gallery too.
+    search(&mut vcx, "latte");
+    assert_eq!(gallery_drawn(&mut vcx), ["catppuccin-latte"]);
+    search(&mut vcx, "purple");
+    assert_eq!(gallery_drawn(&mut vcx), ["dracula"], "its accent is purple");
+    search(&mut vcx, "zzz");
+    assert!(gallery_drawn(&mut vcx).is_empty());
+    assert_eq!(
+        status(&mut vcx, &view).as_deref(),
+        Some("No themes match your search.")
+    );
+    search(&mut vcx, "");
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.prefs.theme_picker_mode = ThemePickerMode::Light)
+    });
+    settle(&mut vcx);
+    assert_eq!(gallery_drawn(&mut vcx), ["catppuccin-latte"]);
+    // The author link opens the GitHub profile; the card is no link.
+    click_on(&mut vcx, "gallery-author-catppuccin-latte");
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari")
+    );
+}
+
+#[gpui::test]
+async fn gallery_status_lines(cx: &mut TestAppContext) {
+    // Offline.
+    install(cx);
+    fake_catalog(cx, false);
+    let (a, mut vcx) = open(cx).await;
+    board_size(&mut vcx);
+    a.update(&mut vcx, |root, window, cx| {
+        root.open_settings(Some(SettingsPage::Appearance), window, cx)
+    })
+    .unwrap();
+    // Drawn once before the fetch ran.
+    draw_now(&mut vcx);
+    let view = settings(&mut vcx, a).expect("Settings is open");
+    assert_eq!(
+        status(&mut vcx, &view).as_deref(),
+        Some("Loading community themes…")
+    );
+    settle(&mut vcx);
+    reveal(&mut vcx, "gallery-status");
+    assert_eq!(
+        status(&mut vcx, &view).as_deref(),
+        Some("Community themes unavailable (offline?)")
+    );
+    assert!(gallery_drawn(&mut vcx).is_empty());
+
+    // Online, every theme installed.
+    let home = vcx.update(|_, cx| cx.global::<TempHome>().0.clone());
+    std::fs::write(own_themes(&home).join("dracula.json"), DRACULA).unwrap();
+    std::fs::write(own_themes(&home).join("catppuccin-latte.json"), LATTE).unwrap();
+    vcx.update(|_, cx| ThemeLibrary::reload(cx));
+    fake_catalog(cx, true);
+    vcx.update(|_, cx| catalog::refresh(cx, true));
+    settle(&mut vcx);
+    assert!(gallery_drawn(&mut vcx).is_empty());
+    assert_eq!(
+        status(&mut vcx, &view).as_deref(),
+        Some(
+            "All 3 community themes are installed. Uninstall any theme above (hover → ×) to see it in the gallery again."
+        )
+    );
+    reveal(&mut vcx, "gallery-status");
+}
+
+#[gpui::test]
+async fn install_pill_installs_and_applies(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let fake = fake_catalog(cx, true);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_appearance(&mut vcx, a);
+    settle(&mut vcx);
+    let pill = reveal(&mut vcx, "gallery-install-dracula");
+    click_now(&mut vcx, pill.center());
+    // Running: the pill says so (the fake download has not run yet), and
+    // a second click does nothing.
+    draw_now(&mut vcx);
+    assert_eq!(
+        value_shown(&mut vcx, &view, "gallery-install-dracula").as_deref(),
+        Some("Installing…")
+    );
+    click_now(&mut vcx, pill.center());
+    settle(&mut vcx);
+    assert_eq!(
+        fake.downloads.load(Ordering::SeqCst),
+        1,
+        "a double click downloads once"
+    );
+    let file = own_themes(&home).join("dracula.json");
+    assert_eq!(std::fs::read(&file).unwrap(), DRACULA);
+    assert_eq!(theme_slug(&mut vcx), "dracula");
+    let all = toasts(&mut vcx, a);
+    let toast = all
+        .iter()
+        .find(|t| t.message == "Theme installed")
+        .unwrap_or_else(|| panic!("no install toast: {all:?}"));
+    assert_eq!(toast.detail.as_deref(), Some("Dracula"));
+    assert_eq!(toast.kind, kimbo_next::toast::ToastKind::Success);
+    assert!(!gallery_drawn(&mut vcx).contains(&"dracula"));
+    assert!(drawn(&mut vcx, "theme-card-dracula").is_some());
+}
+
+#[gpui::test]
+async fn install_in_one_window_updates_the_other(cx: &mut TestAppContext) {
+    install(cx);
+    let _fake = fake_catalog(cx, true);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    open_appearance(&mut vcx_a, a);
+    open_appearance(&mut vcx_b, b);
+    settle(&mut vcx_a);
+    settle(&mut vcx_b);
+    assert!(gallery_drawn(&mut vcx_b).contains(&"dracula"));
+    assert!(drawn(&mut vcx_b, "theme-card-dracula").is_none());
+    click_on(&mut vcx_a, "gallery-install-dracula");
+    settle(&mut vcx_a);
+    settle(&mut vcx_b);
+    assert!(
+        drawn(&mut vcx_b, "theme-card-dracula").is_some(),
+        "B's grid lists Dracula"
+    );
+    assert!(
+        !gallery_drawn(&mut vcx_b).contains(&"dracula"),
+        "B's gallery drops Dracula"
+    );
+    assert!(toasts(&mut vcx_b, b)
+        .iter()
+        .all(|t| t.message != "Theme installed"));
+}
+
+/// Clicks `theme-import` and answers the open panel with `path`; returns
+/// the prompt's options.
+fn import(vcx: &mut VisualTestContext, path: std::path::PathBuf) -> gpui::PathPromptOptions {
+    click_on(vcx, "theme-import");
+    assert!(vcx.did_prompt_for_paths(), "an open panel is shown");
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let keep = seen.clone();
+    vcx.simulate_path_prompt_response(move |options| {
+        *keep.borrow_mut() = Some(options.clone());
+        Some(vec![path])
+    });
+    settle(vcx);
+    let options = seen.borrow_mut().take().expect("the prompt was answered");
+    options
+}
+
+#[gpui::test]
+async fn import_errors_toast(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, a);
+    let bad = home.join("bad.json");
+    std::fs::write(&bad, "{ not json").unwrap();
+    let before: Vec<_> = std::fs::read_dir(own_themes(&home))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    let options = import(&mut vcx, bad);
+    assert!(options.files && !options.directories && !options.multiple);
+    assert_eq!(options.prompt.as_deref(), Some("Import Kimbo theme"));
+    let all = toasts(&mut vcx, a);
+    let toast = all
+        .iter()
+        .find(|t| t.message == "Couldn't import theme")
+        .unwrap_or_else(|| panic!("no import error toast: {all:?}"));
+    assert_eq!(toast.kind, kimbo_next::toast::ToastKind::Error);
+    let detail = toast.detail.clone().unwrap_or_default();
+    assert!(
+        detail.starts_with("This file is not a Kimbo theme:"),
+        "the detail names the parse error: {detail:?}"
+    );
+    let after: Vec<_> = std::fs::read_dir(own_themes(&home))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(before, after, "nothing written");
+    assert_eq!(theme_slug(&mut vcx), "kimbo-dark");
+}
+
+#[gpui::test]
+async fn import_success_applies(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, a);
+    let mut paper = kimbo_config::JsonTheme::builtin("kimbo-light").expect("builtin theme");
+    paper.name = "Paper".into();
+    paper.theme_type = "light".into();
+    let src = home.join("paper.json");
+    std::fs::write(&src, serde_json::to_vec_pretty(&paper).unwrap()).unwrap();
+    import(&mut vcx, src.clone());
+    assert_eq!(theme_slug(&mut vcx), "paper");
+    assert_eq!(
+        std::fs::read(own_themes(&home).join("paper.json")).unwrap(),
+        std::fs::read(&src).unwrap()
+    );
+    let all = toasts(&mut vcx, a);
+    let toast = all
+        .iter()
+        .find(|t| t.message == "Theme imported")
+        .unwrap_or_else(|| panic!("no import toast: {all:?}"));
+    assert_eq!(toast.detail.as_deref(), Some("Paper"));
+    assert!(drawn(&mut vcx, "theme-card-paper").is_some());
+}
+
+#[gpui::test]
+async fn create_theme_opens_the_doc(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, a);
+    click_on(&mut vcx, "theme-create");
+    assert_eq!(vcx.opened_url().as_deref(), Some(DOCS_URL));
 }

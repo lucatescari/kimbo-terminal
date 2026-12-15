@@ -5,17 +5,18 @@
 //! capped bodies. Fetches run on the background executor; the results are
 //! applied on the UI thread through the [`Catalog`] global.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Global, Task};
 use kimbo_config::community::{CommunityIndex, CommunityThemeEntry};
 
 use super::library::ThemeLibrary;
-use crate::data::{ImportError, MAX_THEME_BYTES};
+use crate::data::{theme_slug, ImportError, MAX_THEME_BYTES};
 
 /// The community index (kimbo-config's `INDEX_URL`, which is private there).
 pub const INDEX_URL: &str =
@@ -165,12 +166,13 @@ impl ThemeCatalog for HttpCatalog {
 }
 
 /// The test seam: `index: None` is offline. `files` maps a slug to its
-/// download; `calls` counts index fetches.
+/// download; `calls` counts index fetches, `downloads` theme downloads.
 #[derive(Default)]
 pub struct FakeCatalog {
     pub index: Option<CommunityIndex>,
     pub files: HashMap<String, Vec<u8>>,
     pub calls: AtomicUsize,
+    pub downloads: AtomicUsize,
 }
 
 impl FakeCatalog {
@@ -187,6 +189,7 @@ impl ThemeCatalog for FakeCatalog {
     }
 
     fn download(&self, entry: &CommunityThemeEntry) -> anyhow::Result<Vec<u8>> {
+        self.downloads.fetch_add(1, Ordering::SeqCst);
         self.files
             .get(&entry.slug)
             .cloned()
@@ -209,10 +212,42 @@ pub struct Catalog {
     pub state: CatalogState,
     pub fetched_at: Option<Instant>,
     pub source: Arc<dyn ThemeCatalog>,
-    in_flight: bool,
+    in_flight: Arc<AtomicBool>,
+    /// Slugs whose install is running (one download per slug).
+    installing: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Global for Catalog {}
+
+/// Clears the index fetch's in-flight flag when dropped, so a fetch task
+/// that is dropped or panics never blocks the next refresh.
+struct InFlight(Arc<AtomicBool>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A slug's install claim, released when dropped (however the install
+/// ends).
+struct Claim {
+    set: Arc<Mutex<HashSet<String>>>,
+    slug: String,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Ok(mut set) = self.set.lock() {
+            set.remove(&self.slug);
+        }
+    }
+}
+
+/// Runs `f`, turning a panic into an error.
+fn no_panic<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("the fetch panicked")))
+}
 
 /// Installs the catalog over `source`, idle (nothing fetched yet).
 pub fn init(cx: &mut App, source: Arc<dyn ThemeCatalog>) {
@@ -220,7 +255,8 @@ pub fn init(cx: &mut App, source: Arc<dyn ThemeCatalog>) {
         state: CatalogState::Idle,
         fetched_at: None,
         source,
-        in_flight: false,
+        in_flight: Arc::default(),
+        installing: Arc::default(),
     });
 }
 
@@ -250,24 +286,25 @@ pub fn refresh(cx: &mut App, force: bool) {
         && catalog
             .fetched_at
             .is_some_and(|at| now.saturating_duration_since(at) < CACHE_TTL);
-    if catalog.in_flight || (fresh && !force) {
+    if catalog.in_flight.load(Ordering::SeqCst) || (fresh && !force) {
         return;
     }
     let source = catalog.source.clone();
     let catalog = cx.global_mut::<Catalog>();
-    catalog.in_flight = true;
+    catalog.in_flight.store(true, Ordering::SeqCst);
+    let guard = InFlight(catalog.in_flight.clone());
     if !matches!(catalog.state, CatalogState::Ready(_)) {
         catalog.state = CatalogState::Loading;
     }
     let fetch = cx
         .background_executor()
-        .spawn(async move { source.index() });
+        .spawn(async move { no_panic(|| source.index()) });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         let result = fetch.await;
         cx.update(|cx| {
             let now = cx.background_executor().now();
+            drop(guard);
             let catalog = cx.global_mut::<Catalog>();
-            catalog.in_flight = false;
             match result {
                 Ok(index) => {
                     catalog.state = CatalogState::Ready(Arc::new(index));
@@ -286,7 +323,8 @@ pub fn refresh(cx: &mut App, force: bool) {
 }
 
 /// The index entries not installed yet (no installed theme has the slug),
-/// in index order. Empty unless the index is `Ready`.
+/// in index order. Entries whose slug is not a valid slug are left out.
+/// Empty unless the index is `Ready`.
 pub fn not_installed(cx: &App) -> Vec<CommunityThemeEntry> {
     let CatalogState::Ready(index) = state(cx) else {
         return Vec::new();
@@ -295,9 +333,23 @@ pub fn not_installed(cx: &App) -> Vec<CommunityThemeEntry> {
     index
         .themes
         .iter()
+        .filter(|e| theme_slug(&e.slug).as_deref() == Some(e.slug.as_str()))
         .filter(|e| !installed.iter().any(|t| t.slug == e.slug))
         .cloned()
         .collect()
+}
+
+/// A theme file with this slug is installed (a built-in's slug is left
+/// to [`ThemeLibrary::install_bytes`], which refuses it).
+fn on_disk(cx: &App, slug: &str) -> bool {
+    !super::builtin::is_builtin(slug) && ThemeLibrary::installed(cx).iter().any(|t| t.slug == slug)
+}
+
+/// The install of `slug` is running.
+pub fn installing(cx: &App, slug: &str) -> bool {
+    cx.try_global::<Catalog>()
+        .and_then(|c| c.installing.lock().ok().map(|s| s.contains(slug)))
+        .unwrap_or(false)
 }
 
 /// Why a community theme was not installed.
@@ -305,6 +357,10 @@ pub fn not_installed(cx: &App) -> Vec<CommunityThemeEntry> {
 pub enum InstallError {
     Offline,
     NotInIndex,
+    /// The same slug is being installed already.
+    InProgress,
+    /// A theme with this slug is installed already (never overwritten).
+    AlreadyInstalled,
     Download(String),
     Invalid(ImportError),
 }
@@ -314,6 +370,10 @@ impl std::fmt::Display for InstallError {
         match self {
             InstallError::Offline => write!(f, "The community gallery is offline."),
             InstallError::NotInIndex => write!(f, "This theme is not in the community gallery."),
+            InstallError::InProgress => write!(f, "This theme is being installed already."),
+            InstallError::AlreadyInstalled => {
+                write!(f, "A theme with this name is installed already.")
+            }
             InstallError::Download(e) => write!(f, "Could not download the theme: {e}"),
             InstallError::Invalid(e) => write!(f, "{e}"),
         }
@@ -325,7 +385,9 @@ impl std::error::Error for InstallError {}
 /// Downloads `slug` on the background executor, then on the UI thread
 /// validates and writes it with [`ThemeLibrary::install_bytes`] (the
 /// import's checks and caps) and makes it the theme (today, Install also
-/// activates).
+/// activates). One install per slug at a time ([`installing`]); a slug
+/// that is installed already (before or by the time the download ends)
+/// is never overwritten. Observers hear when an install starts and ends.
 pub fn install(cx: &mut App, slug: &str) -> Task<Result<(), InstallError>> {
     let Some(catalog) = cx.try_global::<Catalog>() else {
         return Task::ready(Err(InstallError::Offline));
@@ -336,18 +398,45 @@ pub fn install(cx: &mut App, slug: &str) -> Task<Result<(), InstallError>> {
     let Some(entry) = index.themes.iter().find(|e| e.slug == slug).cloned() else {
         return Task::ready(Err(InstallError::NotInIndex));
     };
+    if on_disk(cx, slug) {
+        return Task::ready(Err(InstallError::AlreadyInstalled));
+    }
+    let set = catalog.installing.clone();
+    if !set
+        .lock()
+        .map(|mut s| s.insert(slug.to_string()))
+        .unwrap_or(false)
+    {
+        return Task::ready(Err(InstallError::InProgress));
+    }
+    let claim = Claim {
+        set,
+        slug: slug.to_string(),
+    };
     let source = catalog.source.clone();
+    // Observers see the install start.
+    cx.global_mut::<Catalog>();
     let download = cx
         .background_executor()
-        .spawn(async move { source.download(&entry).map(|b| (entry.slug, b)) });
+        .spawn(async move { no_panic(|| source.download(&entry)).map(|b| (entry.slug, b)) });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let (slug, bytes) = download
-            .await
-            .map_err(|e| InstallError::Download(format!("{e:#}")))?;
+        let downloaded = download.await;
         cx.update(|cx| {
-            ThemeLibrary::install_bytes(cx, &slug, &bytes).map_err(InstallError::Invalid)?;
-            crate::settings::update(cx, |s| s.config.theme.name = slug);
-            Ok(())
+            let result = downloaded
+                .map_err(|e| InstallError::Download(format!("{e:#}")))
+                .and_then(|(slug, bytes)| {
+                    if on_disk(cx, &slug) {
+                        return Err(InstallError::AlreadyInstalled);
+                    }
+                    ThemeLibrary::install_bytes(cx, &slug, &bytes)
+                        .map_err(InstallError::Invalid)?;
+                    crate::settings::update(cx, |s| s.config.theme.name = slug);
+                    Ok(())
+                });
+            drop(claim);
+            // Observers see the install end.
+            cx.global_mut::<Catalog>();
+            result
         })
     })
 }
@@ -604,6 +693,94 @@ mod tests {
         assert!(written.is_empty(), "{written:?}");
         assert!(!t.0.join("evil.json").exists());
         cx.read(|cx| assert_eq!(settings::current(cx).config.theme.name, before));
+    }
+
+    #[gpui::test]
+    fn a_double_install_downloads_once(cx: &mut TestAppContext) {
+        let t = temp("double");
+        let mut files = HashMap::new();
+        files.insert("dracula".to_string(), DRACULA.to_vec());
+        let fake = setup(
+            cx,
+            &t.0,
+            FakeCatalog {
+                index: Some(index(&["dracula"])),
+                files,
+                ..Default::default()
+            },
+        );
+        cx.update(|cx| refresh(cx, false));
+        cx.run_until_parked();
+        let first = cx.update(|cx| install(cx, "dracula"));
+        let second = cx.update(|cx| install(cx, "dracula"));
+        cx.run_until_parked();
+        assert!(cx.foreground_executor().block_test(first).is_ok());
+        assert!(cx.foreground_executor().block_test(second).is_err());
+        assert_eq!(fake.downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[gpui::test]
+    fn install_never_overwrites_an_installed_theme(cx: &mut TestAppContext) {
+        let t = temp("overwrite");
+        let mut files = HashMap::new();
+        files.insert("dracula".to_string(), DRACULA.to_vec());
+        files.insert("mine".to_string(), DRACULA.to_vec());
+        setup(
+            cx,
+            &t.0,
+            FakeCatalog {
+                index: Some(index(&["dracula", "mine"])),
+                files,
+                ..Default::default()
+            },
+        );
+        let own = DataPaths::from_home(&t.0).own().join(THEMES_DIR);
+        let theirs = br##"{"name":"Mine","base":"dark","tokens":{"bg":"#010203"}}"##;
+        cx.update(|cx| {
+            ThemeLibrary::install_bytes(cx, "mine", theirs).unwrap();
+            refresh(cx, false);
+        });
+        cx.run_until_parked();
+        // Installed before the click.
+        let r = cx.update(|cx| install(cx, "mine"));
+        cx.run_until_parked();
+        assert!(cx.foreground_executor().block_test(r).is_err());
+        assert_eq!(fs::read(own.join("mine.json")).unwrap(), theirs);
+        // Installed (imported) while the download runs.
+        let r = cx.update(|cx| install(cx, "dracula"));
+        cx.update(|cx| ThemeLibrary::install_bytes(cx, "dracula", theirs).unwrap());
+        cx.run_until_parked();
+        assert!(cx.foreground_executor().block_test(r).is_err());
+        assert_eq!(fs::read(own.join("dracula.json")).unwrap(), theirs);
+        cx.read(|cx| assert_ne!(settings::current(cx).config.theme.name, "dracula"));
+    }
+
+    /// An index fetch that panics the first time.
+    struct Panics(AtomicUsize);
+    impl ThemeCatalog for Panics {
+        fn index(&self) -> anyhow::Result<CommunityIndex> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                panic!("boom");
+            }
+            Ok(index(&["dracula"]))
+        }
+        fn download(&self, _: &CommunityThemeEntry) -> anyhow::Result<Vec<u8>> {
+            anyhow::bail!("no")
+        }
+    }
+
+    #[gpui::test]
+    fn a_panicking_fetch_does_not_block_the_next_refresh(cx: &mut TestAppContext) {
+        let t = temp("panic");
+        setup(cx, &t.0, FakeCatalog::offline());
+        let source = Arc::new(Panics(AtomicUsize::new(0)));
+        cx.update(|cx| init(cx, source.clone()));
+        cx.update(|cx| refresh(cx, false));
+        cx.run_until_parked();
+        cx.update(|cx| refresh(cx, false));
+        cx.run_until_parked();
+        assert_eq!(source.0.load(Ordering::SeqCst), 2, "the second refresh ran");
+        cx.read(|cx| assert!(matches!(state(cx), CatalogState::Ready(_))));
     }
 
     // HttpCatalog against a local server only: no real network.

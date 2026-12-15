@@ -43,7 +43,7 @@ const FILTER_OPTIONS: [(ThemePickerMode, &str); 3] = [
     (ThemePickerMode::Light, "Light themes"),
 ];
 pub(super) const EMPTY_SELECTOR: &str = "theme-empty";
-const NO_MATCH: &str = "No themes match your search.";
+pub(super) const NO_MATCH: &str = "No themes match your search.";
 const ARMED_TEXT: &str = "Delete?";
 const UNINSTALL_FAILED: &str = "Couldn't remove theme";
 const REMOVE_HINT: &str = "Press Delete to remove this theme.";
@@ -61,8 +61,8 @@ const SEARCH_GAP: f32 = 10.0;
 const SEARCH_ICON: f32 = 16.0;
 
 // The board's theme card.
-const GRID_COLUMNS: u16 = 3;
-const GRID_GAP: f32 = 12.0;
+pub(super) const GRID_COLUMNS: u16 = 3;
+pub(super) const GRID_GAP: f32 = 12.0;
 const PREVIEW_HEIGHT: f32 = 112.0;
 const PREVIEW_PAD_Y: f32 = 12.0;
 const PREVIEW_PAD_X: f32 = 14.0;
@@ -75,11 +75,11 @@ const DOTS_MARGIN_BOTTOM: f32 = 10.0;
 const DOT_ALPHA: f32 = 0.25;
 const BLOCK_W: f32 = 6.0;
 const BLOCK_H: f32 = 12.0;
-const META_PAD_TOP: f32 = 10.0;
-const META_PAD_X: f32 = 14.0;
-const META_PAD_BOTTOM: f32 = 12.0;
-const META_GAP: f32 = 2.0;
-const NAME_SIZE: f32 = 14.0;
+pub(super) const META_PAD_TOP: f32 = 10.0;
+pub(super) const META_PAD_X: f32 = 14.0;
+pub(super) const META_PAD_BOTTOM: f32 = 12.0;
+pub(super) const META_GAP: f32 = 2.0;
+pub(super) const NAME_SIZE: f32 = 14.0;
 const NAME_GAP: f32 = 8.0;
 const BY_SIZE: f32 = 12.0;
 const PILL_HEIGHT: f32 = 18.0;
@@ -95,7 +95,7 @@ const X_TEXT: f32 = 12.0;
 const X_ARMED_PAD_X: f32 = 8.0;
 
 // The empty line.
-const STATUS_PAD_Y: f32 = 12.0;
+pub(super) const STATUS_PAD_Y: f32 = 12.0;
 
 /// What the pointer and the clicks left behind, shared with the cards'
 /// handlers.
@@ -131,7 +131,7 @@ fn filter_options() -> Vec<(SharedString, SharedString)> {
         .collect()
 }
 
-fn mode(cx: &App) -> ThemePickerMode {
+pub(super) fn mode(cx: &App) -> ThemePickerMode {
     settings::current(cx).prefs.theme_picker_mode
 }
 
@@ -228,6 +228,11 @@ impl Grid {
             state: Rc::default(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// What the search field holds (the gallery is filtered by it too).
+    pub(super) fn query(&self, cx: &App) -> String {
+        self.search.read(cx).text().to_string()
     }
 
     pub(super) fn sync(&mut self, cx: &mut Context<SettingsView>) {
@@ -423,8 +428,9 @@ fn color(c: gpui::Rgba) -> Hsla {
 }
 
 /// The card's preview: the theme's own colours (never the window
-/// opacity), a prompt, a command and its output.
-fn preview(p: &PreviewColors, look: &Look) -> impl IntoElement {
+/// opacity), a prompt, a command and its output. The installed card has a
+/// line under it, the gallery card none.
+pub(super) fn preview(p: &PreviewColors, look: &Look, bottom_line: bool) -> impl IntoElement {
     let fg = color(p.fg);
     let dot = || {
         div().size(px(DOT)).rounded(px(RADIUS_PILL)).bg(Hsla {
@@ -440,8 +446,10 @@ fn preview(p: &PreviewColors, look: &Look) -> impl IntoElement {
         .py(px(PREVIEW_PAD_Y))
         .px(px(PREVIEW_PAD_X))
         .bg(color(p.bg))
-        .border_b(px(LINE))
-        .border_color(look.color(TokenKey::Line))
+        .when(bottom_line, |el| {
+            el.border_b(px(LINE))
+                .border_color(look.color(TokenKey::Line))
+        })
         .font_family(kimbo_config::look::GEIST_MONO)
         .text_size(px(PREVIEW_TEXT))
         .line_height(px(PREVIEW_LINE_HEIGHT))
@@ -620,8 +628,23 @@ fn uninstall_x(
 /// The by line: `@author` (a link to the GitHub profile when the author
 /// is a GitHub login) and `· vversion`, or the part there is.
 fn by_line(theme: &InstalledTheme, look: &Look) -> Option<AnyElement> {
-    let author = theme.author.as_deref();
-    let version = theme.version.as_deref();
+    by_line_of(
+        "theme-author",
+        &theme.slug,
+        theme.author.as_deref(),
+        theme.version.as_deref(),
+        look,
+    )
+}
+
+/// The by line of any card; the link's selector is `<prefix>-<slug>`.
+pub(super) fn by_line_of(
+    prefix: &str,
+    slug: &str,
+    author: Option<&str>,
+    version: Option<&str>,
+    look: &Look,
+) -> Option<AnyElement> {
     if author.is_none() && version.is_none() {
         return None;
     }
@@ -638,7 +661,7 @@ fn by_line(theme: &InstalledTheme, look: &Look) -> Option<AnyElement> {
         match github_login(author) {
             Some(login) => {
                 let url = format!("https://github.com/{login}");
-                let selector = format!("theme-author-{}", theme.slug);
+                let selector = format!("{prefix}-{slug}");
                 let link = div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
@@ -729,7 +752,7 @@ fn card(
         .overflow_hidden()
         .bg(look.color(TokenKey::Surface))
         .cursor_pointer()
-        .child(preview(&theme.preview, look))
+        .child(preview(&theme.preview, look, true))
         .child(
             div()
                 .flex()

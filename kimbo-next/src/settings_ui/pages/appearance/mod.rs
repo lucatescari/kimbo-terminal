@@ -1,9 +1,10 @@
 //! Appearance: themes, window chrome and notifications (today's page).
 //!
 //! Theme is the installed theme grid with its search and filter
-//! ([`grid`]). The community gallery, Import from file and Create theme
-//! come with later tasks.
+//! ([`grid`]), then the community gallery, Create theme… and Import from
+//! file ([`gallery`]).
 
+mod gallery;
 mod grid;
 
 use gpui::prelude::*;
@@ -15,6 +16,7 @@ use crate::look::{self};
 use crate::settings::model::Density;
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
+use gallery::Gallery;
 use grid::{Grid, THEME};
 
 const DENSITY: &str = "Density";
@@ -24,6 +26,7 @@ const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 pub(super) struct Appearance {
     position: gpui::Entity<Select>,
     grid: Grid,
+    gallery: Gallery,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -58,6 +61,7 @@ impl Appearance {
         Appearance {
             position,
             grid: Grid::new(cx),
+            gallery: Gallery::new(cx),
             _subscriptions: subscriptions,
         }
     }
@@ -75,7 +79,14 @@ fn row(title: &'static str, description: &'static str, control: AnyElement) -> R
 impl PageBody for Appearance {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
-        let grid = self.grid.body(cx);
+        let query = self.grid.query(cx);
+        let mode = grid::mode(cx);
+        let grid = gpui::div()
+            .flex()
+            .flex_col()
+            .child(self.grid.body(cx))
+            .child(self.gallery.body(&query, mode, cx))
+            .into_any_element();
         let density = chips(
             "appearance-density",
             &[
@@ -130,6 +141,7 @@ impl PageBody for Appearance {
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out = self.grid.controls(cx);
+        out.extend(self.gallery.controls());
         out.push((POSITION.into(), self.position.focus_handle(cx)));
         out
     }
@@ -144,7 +156,10 @@ impl PageBody for Appearance {
                     .find(|(v, _)| *v == value.as_ref())
                     .map(|(_, l)| l.to_string())
             }
-            other => self.grid.value_shown(other, cx),
+            other => self
+                .gallery
+                .value_shown(other, cx)
+                .or_else(|| self.grid.value_shown(other, cx)),
         }
     }
 }

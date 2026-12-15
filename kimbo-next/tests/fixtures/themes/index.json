@@ -1,0 +1,47 @@
+{
+  "generated": "2026-09-01T08:35:59.574Z",
+  "themes": [
+    {
+      "slug": "dracula",
+      "name": "Dracula",
+      "type": "dark",
+      "author": "lucatescari",
+      "version": "1.0.0",
+      "swatches": {
+        "background": "#282a36",
+        "foreground": "#f8f8f2",
+        "accent": "#bd93f9",
+        "cursor": "#f8f8f2"
+      },
+      "download_url": "https://raw.githubusercontent.com/lucatescari/kimbo-themes/main/themes/dracula.json"
+    },
+    {
+      "slug": "forest",
+      "name": "Forest",
+      "type": "dark",
+      "author": "lucatescari",
+      "version": "1.0.0",
+      "swatches": {
+        "background": "#0e1a14",
+        "foreground": "#c8d4c0",
+        "accent": "#7fdca4",
+        "cursor": "#7fdca4"
+      },
+      "download_url": "https://raw.githubusercontent.com/lucatescari/kimbo-themes/main/themes/forest.json"
+    },
+    {
+      "slug": "catppuccin-latte",
+      "name": "Catppuccin Latte",
+      "type": "light",
+      "author": "lucatescari",
+      "version": "1.0.0",
+      "swatches": {
+        "background": "#eff1f5",
+        "foreground": "#4c4f69",
+        "accent": "#1e66f5",
+        "cursor": "#dc8a78"
+      },
+      "download_url": "https://raw.githubusercontent.com/lucatescari/kimbo-themes/main/themes/catppuccin-latte.json"
+    }
+  ]
+}
