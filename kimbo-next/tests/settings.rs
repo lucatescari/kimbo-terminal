@@ -3181,10 +3181,16 @@ async fn open_in_editor_materialises_the_own_file(cx: &mut TestAppContext) {
     wait_saved(&mut vcx);
     let own = home.join("Library/Application Support/kimbo-next/config.toml");
     std::fs::remove_file(&own).expect("setup: the save wrote it");
+    let runs = saves_run(&mut vcx);
     open_advanced(&mut vcx, a);
     click_on(&mut vcx, "button:Open in editor");
     settle(&mut vcx);
     assert!(own.exists(), "the own config.toml is written first");
+    assert_eq!(
+        saves_run(&mut vcx),
+        runs + 1,
+        "written as one of the store's ordered saves"
+    );
     assert_eq!(
         own_config(&home).font.size,
         15.0,

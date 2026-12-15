@@ -3,8 +3,6 @@
 //! Scrollback and cursor apply live to every pane in every window through
 //! the settings store.
 
-use std::path::Path;
-
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel, SharedString,
@@ -16,7 +14,7 @@ use crate::data::{DataPaths, CONFIG_FILE};
 use crate::look::widgets::{
     button, chips, coming_soon_for, switch, ButtonKind, NumberField, NumberFieldEvent,
 };
-use crate::settings::model::{config_bytes, SCROLLBACK};
+use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
 use crate::toast::{self, Toast};
@@ -81,8 +79,9 @@ fn shown_path(data: Option<&DataPaths>) -> String {
 }
 
 /// Open in editor: writes the own config.toml from the current settings
-/// when it does not exist yet (off the UI thread), then opens it with the
-/// system's editor. A failed write shows an error toast in `window`.
+/// when it does not exist yet (off the UI thread, through the store's
+/// ordered writer), then opens it with the system's editor. A failed
+/// write shows an error toast in `window`.
 fn open_in_editor(window: &mut Window, cx: &mut App) {
     let Some(data) = settings::data(cx).cloned() else {
         return;
@@ -90,13 +89,10 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
     let Some(path) = data.own_path(CONFIG_FILE) else {
         return;
     };
-    let bytes = config_bytes(&settings::current(cx).config);
+    let written = settings::store::materialise_config(cx);
     let handle = window.window_handle().downcast::<KimboWindow>();
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let target = path.clone();
-        let written = cx
-            .background_spawn(async move { materialise(&data, &target, &bytes) })
-            .await;
+        let written = written.await;
         cx.update(|cx| match written {
             Ok(()) => cx.open_with_system(&path),
             Err(error) => {
@@ -113,15 +109,6 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
         })
     })
     .detach();
-}
-
-/// Writes `bytes` to the own config.toml unless `path` exists already.
-fn materialise(data: &DataPaths, path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if path.exists() {
-        return Ok(());
-    }
-    data.write(CONFIG_FILE, bytes)
-        .map_err(|error| format!("{error:#}"))
 }
 
 /// Reset…: asks first; `Reset` puts every setting back to its default,
@@ -329,7 +316,7 @@ mod tests {
 
     #[test]
     fn config_path_is_shown_under_the_home_folder() {
-        let data = DataPaths::from_home(Path::new("/Users/someone"));
+        let data = DataPaths::from_home(std::path::Path::new("/Users/someone"));
         assert_eq!(
             shown_path(Some(&data)),
             "~/Library/Application Support/kimbo-next/config.toml"

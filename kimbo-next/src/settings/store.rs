@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use gpui::{App, Global};
+use gpui::{App, Global, Task};
 
 use super::apply::{self, apply, look_for, terminal_options};
 use super::model::{
@@ -267,6 +267,18 @@ fn commit(cx: &mut App, old: &Settings, new: Settings, force: bool) {
 /// Takes a number for `bytes` on the UI thread and writes them on the
 /// background executor; the outcome comes back to [`saved`].
 fn queue(cx: &mut App, file: File, bytes: Vec<u8>) {
+    queue_with(cx, file, bytes, None);
+}
+
+/// [`queue`]; with `report`, the outcome also goes there (`Ok` when the
+/// write was skipped for a newer one), and a failure is left to the
+/// caller: no toast, no retry.
+fn queue_with(
+    cx: &mut App,
+    file: File,
+    bytes: Vec<u8>,
+    report: Option<async_channel::Sender<Result<(), String>>>,
+) {
     let store = cx.global_mut::<SettingsStore>();
     let backup = (file == File::Config && store.config_broken).then(|| store.backup.clone());
     let Some(saver) = store.saver_mut(file) else {
@@ -289,9 +301,41 @@ fn queue(cx: &mut App, file: File, bytes: Vec<u8>) {
     });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         let outcome = write.await;
-        cx.update(|cx| saved(cx, file, seq, outcome));
+        let reported = outcome.clone().unwrap_or(Ok(()));
+        let quiet = report.is_some();
+        cx.update(|cx| saved(cx, file, seq, outcome, quiet));
+        if let Some(report) = report {
+            let _ = report.try_send(reported);
+        }
     })
     .detach();
+}
+
+/// Open in editor: writes the settings in effect to the own
+/// `config.toml` when it does not exist yet, through the config file's
+/// ordered writer (so never beside one of the store's saves). Resolves to
+/// the outcome; `Ok` too when the file was there. A failure shows no
+/// toast of the store's: the caller reports it.
+pub fn materialise_config(cx: &mut App) -> Task<Result<(), String>> {
+    let path = data(cx).and_then(|d| d.own_path(CONFIG_FILE));
+    let Some(path) = path.filter(|_| cx.global::<SettingsStore>().config.is_some()) else {
+        return Task::ready(Err("no settings folder".into()));
+    };
+    let exists = cx.background_executor().spawn(async move { path.exists() });
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        if exists.await {
+            return Ok(());
+        }
+        let (report, outcome) = async_channel::bounded(1);
+        cx.update(|cx| {
+            let bytes = config_bytes(&current(cx).config);
+            queue_with(cx, File::Config, bytes, Some(report));
+        });
+        outcome
+            .recv()
+            .await
+            .unwrap_or_else(|_| Err("the save did not run".into()))
+    })
 }
 
 /// Writes the broken own `config.toml` to [`CONFIG_BACKUP_FILE`] once.
@@ -311,7 +355,10 @@ fn write_backup(writer: &OrderedWriter, backup: &parking_lot::Mutex<Option<Vec<u
 /// that lands lets the next failure show the toast again. An outcome
 /// older than one already handled is ignored, so a late failure cannot
 /// undo a newer write that landed.
-fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>) {
+///
+/// `quiet`: the caller reports a failure itself, and the file is left as
+/// it was (not marked to be saved again).
+fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>, quiet: bool) {
     let Some(outcome) = outcome else { return };
     if !cx.has_global::<SettingsStore>() {
         return;
@@ -332,6 +379,7 @@ fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>
             store.save_error_shown = false;
             return;
         }
+        Err(_) if quiet => return,
         Err(error) => error,
     };
     if let Some(saver) = store.saver_mut(file) {

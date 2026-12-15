@@ -73,7 +73,6 @@ pub struct Select {
     value: SharedString,
     open: bool,
     highlight: usize,
-    disabled: bool,
     /// Where the closed box was last drawn, in window coordinates.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _blur: Option<Subscription>,
@@ -116,7 +115,6 @@ impl Select {
             value,
             open: false,
             highlight: 0,
-            disabled: false,
             bounds: Rc::new(Cell::new(None)),
             _blur: None,
         }
@@ -146,22 +144,12 @@ impl Select {
         cx.notify();
     }
 
-    /// A disabled select ignores clicks and keys and is no tab stop.
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        self.disabled = disabled;
-        self.focus = self.focus.clone().tab_stop(!disabled);
-        if disabled {
-            self.open = false;
-        }
-        cx.notify();
-    }
-
     fn selected_index(&self) -> Option<usize> {
         self.options.iter().position(|(v, _)| *v == self.value)
     }
 
     fn open_listbox(&mut self, cx: &mut Context<Self>) {
-        if self.disabled || self.options.is_empty() {
+        if self.options.is_empty() {
             return;
         }
         self.open = true;
@@ -352,7 +340,7 @@ impl Render for Select {
                 px(ICON_SIZE),
                 look.color(TokenKey::Fg3),
             ));
-        if !self.disabled {
+        {
             select = select
                 .track_focus(&self.focus)
                 .key_context(context(if open {

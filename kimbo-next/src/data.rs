@@ -250,20 +250,6 @@ impl DataPaths {
         })
     }
 
-    /// Saves `slug` as the theme in `own/config.toml`. The file keeps its
-    /// own keys and takes today's other settings along, except today's old
-    /// font defaults, which still count as never chosen
-    /// ([`kimbo_config::look::own_config_with_theme`]). Today's file is
-    /// only read.
-    pub fn save_theme(&self, slug: &str) -> Result<()> {
-        let text = |bytes: Option<Vec<u8>>| bytes.and_then(|b| String::from_utf8(b).ok());
-        let own = text(self.read_own(CONFIG_FILE)?);
-        let legacy = text(self.read_legacy(CONFIG_FILE)?);
-        let config =
-            kimbo_config::look::own_config_with_theme(own.as_deref(), legacy.as_deref(), slug);
-        self.write(CONFIG_FILE, config.as_bytes())
-    }
-
     pub fn save_config(&self, config: &AppConfig) -> Result<()> {
         self.write(CONFIG_FILE, toml::to_string_pretty(config)?.as_bytes())
     }
@@ -486,49 +472,6 @@ mod tests {
             orig
         );
         assert_eq!(p.load_config().theme.name, "kimbo-light");
-    }
-
-    /// The theme switch lands in own `config.toml` only. Today's chosen
-    /// settings come along, today's old font defaults do not (they still
-    /// read as never chosen, so the look keeps Geist Mono), and own keys
-    /// win over today's.
-    #[test]
-    fn save_theme_writes_only_own_and_keeps_old_defaults_unchosen() {
-        use kimbo_config::look::read_layered;
-        let (_t, p, legacy, own) = setup("savetheme");
-        let orig = "[theme]\nname = \"legacy-theme\"\n\n[font]\nfamily = \"JetBrains Mono\"\nsize = 17.0\nline_height = 1.2\n\n[kimbo]\ncorner = \"top_left\"\n";
-        fs::write(legacy.join("config.toml"), orig).unwrap();
-        p.save_theme("kimbo-light").unwrap();
-
-        assert_eq!(
-            fs::read_to_string(legacy.join("config.toml")).unwrap(),
-            orig
-        );
-        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
-        let parsed: AppConfig = toml::from_str(&own_text).unwrap();
-        assert_eq!(parsed.theme.name, "kimbo-light");
-        assert_eq!(parsed.font.size, 17.0, "a chosen value came along");
-        let look = read_layered(Some(&own_text), Some(orig));
-        assert_eq!(look.theme, "kimbo-light");
-        assert_eq!(
-            look.font.family, "Geist Mono",
-            "an old default stays unchosen"
-        );
-        assert_eq!(look.font.size, 17.0);
-        assert_eq!(look.font.line_height, 1.6, "an old default stays unchosen");
-        assert_eq!(look.mascot.corner, kimbo_config::look::Corner::TopLeft);
-
-        // A second switch keeps what own already holds.
-        fs::write(own.join("config.toml"), "[font]\nsize = 20.0\n").unwrap();
-        p.save_theme("ocean").unwrap();
-        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
-        let look = read_layered(Some(&own_text), Some(orig));
-        assert_eq!(look.theme, "ocean");
-        assert_eq!(look.font.size, 20.0, "own keys win over today's");
-        assert_eq!(
-            fs::read_to_string(legacy.join("config.toml")).unwrap(),
-            orig
-        );
     }
 
     #[test]
