@@ -66,6 +66,7 @@ mod unicode_tests;
 pub use cursor::{CursorState, CursorStyle};
 pub use input::PromptClickMove;
 pub use modes::{mode_from_int, Mode, Modes};
+pub use osc::MAX_IMAGE_PARTS;
 pub use palette::{Palette, Rgb};
 pub use reports::{ColorScheme, DeviceAttributes, StatusDisplay, SYNC_OUTPUT_TIMEOUT};
 
@@ -492,6 +493,7 @@ impl Terminal {
     /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
+            + self.core.multipart.as_ref().map_or(0, |m| m.memory_bytes())
             + self.core.lock_links().memory_bytes()
             + self.core.screen.pages.memory_bytes()
             + self
@@ -523,6 +525,18 @@ pub(crate) struct Core {
     pub(crate) reports: reports::Reports,
     /// The OSC being received (see `stream`).
     pub(crate) osc: crate::osc::Parser,
+    /// The OSC 1337 multipart image being received (see `osc`).
+    pub(crate) multipart: Option<Box<osc::Multipart>>,
+    /// The token of an inline image whose height the app measures:
+    /// [`Terminal::feed_pausing`] takes no output until
+    /// [`Terminal::advance_for_image`] answers.
+    pub(crate) image_hold: Option<u64>,
+    /// The token of the last inline image raised (0 before the first).
+    /// Never reset, so a token is never reused.
+    pub(crate) last_image_token: u64,
+    /// Set while [`Terminal::feed_pausing`] runs: only then does an image
+    /// sized in pixels, percent or `auto` start a hold.
+    pub(crate) pause_for_images: bool,
     /// The DCS being received (see `dcs`).
     pub(crate) dcs: dcs::DcsState,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
@@ -585,6 +599,10 @@ impl Core {
             pty_out: Vec::new(),
             reports: reports::Reports::new(&config),
             osc: crate::osc::Parser::new(),
+            multipart: None,
+            image_hold: None,
+            last_image_token: 0,
+            pause_for_images: false,
             dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),
             print_plain: true,

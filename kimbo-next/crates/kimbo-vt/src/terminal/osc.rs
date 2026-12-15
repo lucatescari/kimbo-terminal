@@ -17,22 +17,141 @@
 //!   reported as events or state.
 //! * The other ConEmu OSC 9 forms are parsed and ignored, as Ghostty's
 //!   terminal ignores them.
+//! * OSC 1337 inline images (Kimbo's own) raise [`Event::InlineImage`];
+//!   multipart images are joined here. An inline image sized in cells
+//!   (`width=N` and `height=N`) moves the cursor below it with `height` CR
+//!   LFs, as iTerm2 does and fastfetch relies on; one sized otherwise
+//!   waits for the app to measure it (see [`Terminal::feed_pausing`]).
 
-use crate::event::{ClipboardTarget, Event, MouseShape, PromptEvent, PromptStart};
+use crate::event::{ClipboardTarget, Event, InlineImage, MouseShape, PromptEvent, PromptStart};
 use crate::osc::{
-    decode_base64, Command, KittyColorKey, KittyColorRequest, KittySpecial, PromptOption,
-    SemanticAction, SemanticPrompt, Terminator,
+    decode_base64, Command, ImagePart, KittyColorKey, KittyColorRequest, KittySpecial,
+    PromptOption, SemanticAction, SemanticPrompt, Terminator, MAX_BUF, MAX_IMAGE_OSC,
 };
 use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::row::PromptKind;
 
-use super::{Core, PromptClick};
+use super::{Core, PromptClick, Terminal};
 
 /// Ghostty's limit on a title, in bytes.
 const MAX_TITLE: usize = 1024;
 /// Ghostty's limit on a reported working directory, in bytes.
 const MAX_PWD: usize = 4096;
+
+/// The most `FilePart`s one multipart image may have; more make it too
+/// large. iTerm2's `imgcat` sends parts of a few hundred bytes, so this
+/// leaves room for a full [`MAX_IMAGE_OSC`] image.
+pub const MAX_IMAGE_PARTS: usize = 1 << 18;
+
+/// An OSC 1337 multipart image being received.
+#[derive(Debug)]
+pub(crate) struct Multipart {
+    args: String,
+    data: Vec<u8>,
+    parts: usize,
+    too_large: bool,
+}
+
+impl Multipart {
+    pub(crate) fn memory_bytes(&self) -> usize {
+        self.data.capacity() + self.args.capacity()
+    }
+}
+
+/// How the cursor moves after an inline image.
+enum ImageAdvance {
+    /// Not inline, or too large: it stays.
+    None,
+    /// Sized in cells: down this many rows.
+    Cells(u16),
+    /// Sized in pixels, percent or `auto`: the app measures it.
+    App,
+}
+
+/// The advance an image's arguments ask for: cells when it is inline and
+/// both `width` and `height` are plain cell counts (`N`; iTerm2 has no `c`
+/// suffix, so `Nc` is not one and the app sizes the image).
+fn image_advance(args: &str) -> ImageAdvance {
+    let (mut inline, mut width, mut height) = (false, None, None);
+    for kv in args.split(';') {
+        let Some((key, value)) = kv.split_once('=') else {
+            continue;
+        };
+        match key {
+            "inline" => inline = value == "1",
+            "width" => width = Some(value),
+            "height" => height = Some(value),
+            _ => {}
+        }
+    }
+    if !inline {
+        return ImageAdvance::None;
+    }
+    let cells = |v: Option<&str>| -> Option<u32> {
+        let v = v?;
+        if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse::<u32>().ok().filter(|&n| n > 0)
+    };
+    match (cells(width), cells(height)) {
+        (Some(_), Some(h)) => ImageAdvance::Cells(u16::try_from(h).unwrap_or(u16::MAX)),
+        _ => ImageAdvance::App,
+    }
+}
+
+impl Terminal {
+    /// Like [`Terminal::feed`], but stops right after an inline image the
+    /// app must measure (inline, sized in pixels, percent or `auto`) and
+    /// returns the bytes consumed. Until [`Terminal::advance_for_image`]
+    /// answers, [`Terminal::image_hold`] names the image and this takes
+    /// nothing (returns 0). The caller keeps the rest of the input and
+    /// feeds it after the answer. [`Terminal::feed`] never pauses.
+    pub fn feed_pausing(&mut self, bytes: &[u8]) -> usize {
+        if self.core.image_hold.is_some() {
+            return 0;
+        }
+        self.core.pause_for_images = true;
+        let used = self.parser.advance_until_paused(bytes, &mut self.core);
+        self.core.pause_for_images = false;
+        self.core.prune_links();
+        used
+    }
+
+    /// The token ([`InlineImage::token`]) of the inline image
+    /// [`Terminal::feed_pausing`] waits on, if any.
+    pub fn image_hold(&self) -> Option<u64> {
+        self.core.image_hold
+    }
+
+    /// The app measured the image whose token is `token`: it is `rows`
+    /// cells high. With a `fallback` (the app cannot draw the image), that
+    /// text is printed where the image was, as plain text (control
+    /// characters dropped), followed by CR LF. Then the cursor moves below
+    /// the image (`rows` CR LFs, at most a screen) and the hold ends, so
+    /// the output that waited lands after both. Returns `false`, doing
+    /// nothing, when no image with that token is waiting.
+    pub fn advance_for_image(&mut self, token: u64, rows: u16, fallback: Option<&str>) -> bool {
+        if self.core.image_hold != Some(token) {
+            return false;
+        }
+        self.core.image_hold = None;
+        if let Some(text) = fallback {
+            // Printed by the core directly, not parsed: the parser may sit
+            // inside a sequence (an ST terminator's second byte) and the
+            // held output continues it.
+            for c in text.chars().filter(|c| !c.is_control()) {
+                self.core.print(c);
+            }
+            self.core.carriage_return();
+            self.core.linefeed();
+            self.core.prune_links();
+        }
+        self.core.advance_below_image(rows);
+        true
+    }
+}
 
 impl Core {
     /// Run the OSC the parser holds. `self.osc` is taken out for the call,
@@ -127,6 +246,102 @@ impl Core {
             | Command::ConEmuOutputEnvironmentVariable(_)
             | Command::ConEmuXtermEmulation { .. }
             | Command::ConEmuComment(_) => {}
+            Command::InlineImage {
+                part,
+                args,
+                data,
+                too_large,
+            } => self.inline_image(part, args, data, too_large),
+        }
+    }
+
+    /// OSC 1337 inline images: a `File` is raised at once; a multipart
+    /// image collects its parts until `FileEnd`. A new `File` or
+    /// `MultipartFile` drops a multipart image in progress; parts and an
+    /// end without a start are ignored.
+    fn inline_image(&mut self, part: ImagePart, args: &[u8], data: &[u8], too_large: bool) {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        match part {
+            ImagePart::File => {
+                self.multipart = None;
+                let data = if too_large { Vec::new() } else { data.to_vec() };
+                self.raise_image(text(args), data, too_large);
+            }
+            ImagePart::MultipartFile => {
+                // Arguments are short; a start only holds MAX_BUF of them.
+                let args = &args[..args.len().min(MAX_BUF)];
+                self.multipart = Some(Box::new(Multipart {
+                    args: text(args),
+                    data: Vec::new(),
+                    parts: 0,
+                    too_large,
+                }));
+            }
+            ImagePart::FilePart => {
+                let Some(m) = self.multipart.as_mut() else {
+                    return;
+                };
+                if m.too_large {
+                    return;
+                }
+                m.parts += 1;
+                if too_large
+                    || m.parts > MAX_IMAGE_PARTS
+                    || m.data.len() + data.len() > MAX_IMAGE_OSC
+                {
+                    m.too_large = true;
+                    m.data = Vec::new();
+                } else {
+                    m.data.extend_from_slice(data);
+                }
+            }
+            ImagePart::FileEnd => {
+                if let Some(m) = self.multipart.take() {
+                    let Multipart {
+                        args,
+                        data,
+                        too_large,
+                        ..
+                    } = *m;
+                    self.raise_image(args, data, too_large);
+                }
+            }
+        }
+    }
+
+    /// Report an image anchored at the cursor, then move the cursor below
+    /// it (cells) or hold for the app to measure it.
+    fn raise_image(&mut self, args: String, data: Vec<u8>, too_large: bool) {
+        let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
+        let anchor = self.active_row(y).meta().id;
+        self.last_image_token += 1;
+        let token = self.last_image_token;
+        let advance = if too_large {
+            ImageAdvance::None
+        } else {
+            image_advance(&args)
+        };
+        self.events.push(Event::InlineImage(InlineImage {
+            args,
+            data,
+            too_large,
+            anchor,
+            col: x,
+            token,
+        }));
+        match advance {
+            ImageAdvance::Cells(rows) => self.advance_below_image(rows),
+            ImageAdvance::App if self.pause_for_images => self.image_hold = Some(token),
+            ImageAdvance::App | ImageAdvance::None => {}
+        }
+    }
+
+    /// `rows` CR LFs, scrolling as needed, at most a screen's worth: the
+    /// cursor ends on the row below an image that tall.
+    pub(crate) fn advance_below_image(&mut self, rows: u16) {
+        for _ in 0..rows.min(self.rows()) {
+            self.carriage_return();
+            self.linefeed();
         }
     }
 
@@ -371,5 +586,202 @@ fn terminator_byte(t: crate::osc::Terminator) -> u8 {
     match t {
         crate::osc::Terminator::Bel => 0x07,
         crate::osc::Terminator::St => 0x1B,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::event::{ClipboardTarget, Event, InlineImage};
+    use crate::osc::MAX_IMAGE_OSC;
+    use crate::terminal::{Config, Terminal};
+
+    fn term(cols: u16, rows: u16) -> Terminal {
+        Terminal::new(cols, rows, Config::default())
+    }
+
+    fn images(t: &mut Terminal) -> Vec<InlineImage> {
+        t.drain_events()
+            .filter_map(|e| match e {
+                Event::InlineImage(img) => Some(img),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn row(t: &Terminal, y: usize) -> String {
+        t.dump().active[y].text()
+    }
+
+    #[test]
+    fn file_osc_raises_an_image_event() {
+        let mut t = term(20, 10);
+        t.feed(b"ab");
+        let anchor = t.row_id_at(0).unwrap();
+        t.feed(b"\x1b]1337;File=name=YS5wbmc=;inline=1;width=4;height=2:iVBORw0KGgo=\x07");
+        assert_eq!(
+            images(&mut t),
+            [InlineImage {
+                args: "name=YS5wbmc=;inline=1;width=4;height=2".into(),
+                data: b"iVBORw0KGgo=".to_vec(),
+                too_large: false,
+                anchor,
+                col: 2,
+                token: 1,
+            }]
+        );
+        let c = t.cursor();
+        assert_eq!((c.x, c.y), (0, 2), "the cursor moved below the image");
+        t.feed(b"next");
+        assert_eq!(row(&t, 2), "next");
+    }
+
+    #[test]
+    fn multipart_is_joined() {
+        let mut t = term(20, 10);
+        // Parts without a start, and an end without one, are ignored.
+        t.feed(b"\x1b]1337;FilePart=ZZZ\x07\x1b]1337;FileEnd\x07");
+        assert_eq!(images(&mut t), []);
+        t.feed(b"\x1b]1337;MultipartFile=name=eA==;inline=1;size=6\x07");
+        t.feed(b"\x1b]1337;FilePart=AAA\x07\x1b]1337;FilePart=BBB\x1b\\");
+        t.feed(b"\x1b]1337;FileEnd\x07");
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].args, "name=eA==;inline=1;size=6");
+        assert_eq!(got[0].data, b"AAABBB");
+        assert!(!got[0].too_large);
+        // The end consumed the start.
+        t.feed(b"\x1b]1337;FileEnd\x07");
+        assert_eq!(images(&mut t), []);
+    }
+
+    #[test]
+    fn multipart_resets_on_ris_and_new_file() {
+        let mut t = term(20, 10);
+        t.feed(b"\x1b]1337;MultipartFile=inline=1\x07\x1b]1337;FilePart=AAA\x07");
+        t.feed(b"\x1bc\x1b]1337;FileEnd\x07");
+        assert_eq!(images(&mut t), []);
+        t.feed(b"\x1b]1337;MultipartFile=inline=1\x07\x1b]1337;FilePart=AAA\x07");
+        t.feed(b"\x1b]1337;File=inline=0:QUJD\x07\x1b]1337;FileEnd\x07");
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].data, b"QUJD");
+    }
+
+    #[test]
+    fn multipart_sum_over_the_cap_is_too_large() {
+        let mut t = term(20, 10);
+        t.feed(b"\x1b]1337;MultipartFile=inline=1\x07");
+        let part = vec![b'A'; MAX_IMAGE_OSC / 2 + 16];
+        for _ in 0..2 {
+            let mut seq = b"\x1b]1337;FilePart=".to_vec();
+            seq.extend_from_slice(&part);
+            seq.push(0x07);
+            t.feed(&seq);
+        }
+        t.feed(b"\x1b]1337;FileEnd\x07");
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].too_large);
+        assert!(got[0].data.is_empty());
+    }
+
+    #[test]
+    fn oversize_is_dropped_with_a_marker() {
+        let mut t = term(20, 5);
+        let mut seq = b"\x1b]1337;File=name=eA==;inline=1;width=4;height=2:".to_vec();
+        seq.extend(std::iter::repeat_n(b'A', 15 * 1024 * 1024));
+        seq.extend_from_slice(b"\x07next");
+        for chunk in seq.chunks(64 * 1024) {
+            t.feed(chunk);
+        }
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].args, "name=eA==;inline=1;width=4;height=2");
+        assert!(got[0].too_large);
+        assert!(got[0].data.is_empty());
+        // Nothing of the payload reached the grid; the text after it did.
+        assert_eq!(row(&t, 0), "next");
+        assert!(t.memory_bytes() < 8 * 1024 * 1024, "the capture was freed");
+    }
+
+    #[test]
+    fn multipart_args_are_capped() {
+        let mut t = term(20, 10);
+        let mut seq = b"\x1b]1337;MultipartFile=inline=1;name=".to_vec();
+        seq.extend(std::iter::repeat_n(b'n', 3 * crate::osc::MAX_BUF));
+        seq.extend_from_slice(b"\x07\x1b]1337;FileEnd\x07");
+        t.feed(&seq);
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].args.len(), crate::osc::MAX_BUF);
+    }
+
+    #[test]
+    fn copy_and_currentdir_still_work() {
+        let mut t = term(20, 5);
+        t.feed(b"\x1b]1337;Copy=:aGk=\x07\x1b]1337;CurrentDir=/var\x07");
+        assert_eq!(
+            t.drain_events().collect::<Vec<_>>(),
+            [
+                Event::Clipboard {
+                    target: ClipboardTarget::Standard,
+                    data: b"hi".to_vec()
+                },
+                Event::Cwd("/var".into()),
+            ]
+        );
+    }
+
+    /// iTerm2 has no `c` suffix: `10c` is not a cell count, so the image is
+    /// sized by the app (as the app's argument parser reads it: auto) and
+    /// the feed waits for it instead of moving the cursor.
+    #[test]
+    fn c_suffix_is_not_a_cell_count() {
+        let mut t = term(20, 10);
+        let input = b"\x1b]1337;File=inline=1;width=10c;height=3c:AAAA\x07after";
+        let used = t.feed_pausing(input);
+        assert_eq!(&input[used..], b"after");
+        assert!(t.image_hold().is_some(), "the app measures it");
+        assert_eq!((t.cursor().x, t.cursor().y), (0, 0), "no cell advance");
+    }
+
+    /// The fallback is printed at the hold point as plain text: control
+    /// characters in it cannot run as sequences.
+    #[test]
+    fn fallback_is_printed_as_plain_text() {
+        let mut t = term(30, 10);
+        t.feed_pausing(b"ab\x1b]1337;File=inline=1;width=9px;height=9px:AAAA\x07");
+        let token = t.image_hold().expect("held");
+        assert!(t.advance_for_image(token, 0, Some("[x\x1b[2J\x07y]")));
+        assert_eq!(row(&t, 0), "ab[x[2Jy]");
+        assert_eq!((t.cursor().x, t.cursor().y), (0, 1), "next line");
+        // Ended by ST: the held output may still finish the terminator.
+        let input = b"\x1b]1337;File=inline=1;width=9px;height=9px:AAAA\x1b\\after";
+        let used = t.feed_pausing(input);
+        let token = t.image_hold().expect("held");
+        assert!(t.advance_for_image(token, 0, Some("[fb]")));
+        t.feed(&input[used..]);
+        assert_eq!(row(&t, 1), "[fb]");
+        assert_eq!(row(&t, 2), "after");
+    }
+
+    #[test]
+    fn pixel_sized_image_pauses_the_feed() {
+        let mut t = term(20, 10);
+        let input = b"\x1b]1337;File=inline=1;width=100px;height=40px:AAAA\x07after";
+        let used = t.feed_pausing(input);
+        assert_eq!(&input[used..], b"after", "stopped right after the image");
+        let token = t.image_hold().expect("waiting for the app");
+        assert_eq!(images(&mut t)[0].token, token);
+        assert_eq!(
+            t.feed_pausing(b"x"),
+            0,
+            "nothing more until the app answers"
+        );
+        assert!(!t.advance_for_image(token + 1, 3, None), "wrong id");
+        assert!(t.advance_for_image(token, 3, None));
+        assert_eq!(t.image_hold(), None);
+        assert_eq!(t.feed_pausing(b"after"), 5);
+        assert_eq!(row(&t, 3), "after");
     }
 }

@@ -860,7 +860,9 @@ impl Tabs {
                 }
             }
             // The view keeps these.
-            EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => {}
+            EngineEvent::ColorsChanged
+            | EngineEvent::RenderHold(_)
+            | EngineEvent::InlineImage(_) => {}
         }
     }
 }

@@ -13,11 +13,13 @@ use std::io::Read as _;
 
 use kimbo_terminal::{read_coalesced_nonblocking, wait_ready_any, PtySession};
 
+use std::collections::VecDeque;
+
 use super::{
-    flush_input, lock, queue_engine_replies, PaneState, Shared, FRAME_INTERVAL, MAX_QUEUED_EVENTS,
-    READ_CHUNK, READ_SETTLE,
+    event_bytes, flush_input, lock, queue_engine_replies, PaneState, Shared, FRAME_INTERVAL,
+    MAX_QUEUED_EVENTS, MAX_QUEUED_EVENT_BYTES, READ_CHUNK, READ_SETTLE,
 };
-use crate::engine::EngineEvent;
+use crate::engine::{ClipboardKind, EngineEvent};
 
 /// How long the reader sleeps in `poll` with nothing to read. `Drop` wakes
 /// it through the wake pipe, so this is only a backstop.
@@ -100,8 +102,14 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
     // program wrote before it exited is read before the end of stream
     // shows up, so the loop ending means all output is in the engine.
     let wake_fd = shared.wake_rx.as_raw_fd();
+    // When an inline image holding the engine's output must be released.
+    let mut hold_due: Option<Instant> = None;
     while !shared.stop.load(Ordering::SeqCst) {
-        let timeout = wake.due_in().unwrap_or(IDLE_POLL);
+        let hold_in = hold_due.map(|t| t.saturating_duration_since(Instant::now()));
+        let timeout = match (wake.due_in(), hold_in) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b).unwrap_or(IDLE_POLL),
+        };
         // Waits for the PTY to take input too while some is pending.
         let want_write = !lock(&shared.input).bytes.is_empty();
         let (pty_ready, woken) = match wait_ready_any([(fd, want_write), (wake_fd, false)], timeout)
@@ -121,6 +129,12 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
         }
         if pty_ready.writable {
             flush_input(shared, pty);
+        }
+        if hold_due.is_some_and(|t| t <= Instant::now()) {
+            // Nobody measured the image in time (a hidden pane, or no
+            // view): release it so queries behind it are answered.
+            hold_due = expire_hold(shared, pty, &mut events);
+            wake.output(shared);
         }
         if !pty_ready.readable {
             wake.tick(shared);
@@ -148,7 +162,7 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
                 break;
             }
         };
-        feed(shared, pty, &buf[..n], &mut events);
+        hold_due = feed(shared, pty, &buf[..n], &mut events);
         wake.output(shared);
     }
 
@@ -162,14 +176,21 @@ pub(super) fn run(shared: &Shared, pty: &Mutex<PtySession>, fd: RawFd) {
 
 /// Feed `bytes` (one read, at most [`READ_CHUNK`]) in one hold of the
 /// engine lock, write the engine's replies back and queue its events.
+/// Returns when an inline image now holding the output must be released.
 ///
 /// The lock is released fairly: a thread waiting for it (the UI) gets it
 /// before this thread can lock it again for the next read. A plain unlock
 /// lets the reader, which relocks within microseconds, win the race again
 /// and again during a flood.
-fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec<EngineEvent>) {
+fn feed(
+    shared: &Shared,
+    pty: &Mutex<PtySession>,
+    bytes: &[u8],
+    events: &mut Vec<EngineEvent>,
+) -> Option<Instant> {
     let mut engine = shared.engine.lock();
     engine.feed(bytes);
+    let hold_due = engine.expire_image_hold(Instant::now());
     engine.drain_events(events);
     // Under the engine lock, so replies made on the UI thread (resize,
     // theme) and here reach the program in the order they were made.
@@ -178,20 +199,87 @@ fn feed(shared: &Shared, pty: &Mutex<PtySession>, bytes: &[u8], events: &mut Vec
     shared
         .bytes_fed
         .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-    if !events.is_empty() {
-        let mut queue = lock(&shared.events);
-        for ev in events.drain(..) {
-            if let EngineEvent::Clipboard { kind, .. } = &ev {
-                // The newest clipboard write of a kind replaces the older
-                // ones.
-                queue.retain(
-                    |old| !matches!(old, EngineEvent::Clipboard { kind: k, .. } if k == kind),
-                );
-            }
-            queue.push_back(ev);
+    queue_events(shared, events);
+    hold_due
+}
+
+/// Release an inline image hold whose time ran out, as [`feed`] does with
+/// output. Returns when the next hold, if any, must be released.
+fn expire_hold(
+    shared: &Shared,
+    pty: &Mutex<PtySession>,
+    events: &mut Vec<EngineEvent>,
+) -> Option<Instant> {
+    let mut engine = shared.engine.lock();
+    let hold_due = engine.expire_image_hold(Instant::now());
+    engine.drain_events(events);
+    let _ = queue_engine_replies(shared, pty, &mut **engine);
+    parking_lot::MutexGuard::unlock_fair(engine);
+    queue_events(shared, events);
+    hold_due
+}
+
+/// Move `events` into the pane's queue, within its count and byte caps.
+fn queue_events(shared: &Shared, events: &mut Vec<EngineEvent>) {
+    if events.is_empty() {
+        return;
+    }
+    let mut queue = lock(&shared.events);
+    merge_events(&mut queue, events, MAX_QUEUED_EVENTS);
+    cap_event_bytes(&mut queue, MAX_QUEUED_EVENT_BYTES);
+}
+
+/// Append `events` to `queue`: the newest clipboard write of a kind
+/// replaces the older ones, and past `max` the oldest events are dropped.
+///
+/// Linear in the batch: one release-all can produce over 100k events, and
+/// this runs with the queue's lock held.
+fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>, max: usize) {
+    // Walk the batch newest first, keeping at most `max` events and only
+    // the newest clipboard write of each kind.
+    let mut seen: Vec<ClipboardKind> = Vec::new();
+    let mut kept: Vec<EngineEvent> = Vec::with_capacity(events.len().min(max));
+    for ev in events.drain(..).rev() {
+        if kept.len() == max {
+            break;
         }
-        let excess = queue.len().saturating_sub(MAX_QUEUED_EVENTS);
-        queue.drain(..excess);
+        if let EngineEvent::Clipboard { kind, .. } = &ev {
+            if seen.contains(kind) {
+                continue;
+            }
+            seen.push(*kind);
+        }
+        kept.push(ev);
+    }
+    if kept.len() == max {
+        // The batch alone fills the queue.
+        queue.clear();
+    } else if !seen.is_empty() {
+        queue.retain(
+            |old| !matches!(old, EngineEvent::Clipboard { kind, .. } if seen.contains(kind)),
+        );
+    }
+    queue.extend(kept.into_iter().rev());
+    let excess = queue.len().saturating_sub(max);
+    queue.drain(..excess);
+}
+
+/// Past `max` payload bytes, the oldest inline images lose their data and
+/// become `too_large`, in place, until the queue fits (or no image is left
+/// to shrink).
+fn cap_event_bytes(queue: &mut VecDeque<EngineEvent>, max: usize) {
+    let mut total: usize = queue.iter().map(event_bytes).sum();
+    for ev in queue.iter_mut() {
+        if total <= max {
+            return;
+        }
+        if let EngineEvent::InlineImage(img) = ev {
+            if !img.data.is_empty() {
+                total -= img.data.len();
+                img.data = Vec::new();
+                img.too_large = true;
+            }
+        }
     }
 }
 
@@ -207,5 +295,147 @@ fn exit_status(shared: &Shared, pty: &Mutex<PtySession>) -> Option<i32> {
             return None;
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{InlineImage, RowId};
+
+    fn image(n: usize) -> EngineEvent {
+        EngineEvent::InlineImage(InlineImage {
+            args: "inline=0".into(),
+            data: vec![b'A'; n],
+            too_large: false,
+            anchor: RowId(0),
+            col: 0,
+            token: 0,
+        })
+    }
+
+    fn clip(kind: ClipboardKind, tag: u32) -> EngineEvent {
+        EngineEvent::Clipboard {
+            kind,
+            data: tag.to_string().into_bytes(),
+        }
+    }
+
+    fn tagged_image(tag: u32) -> EngineEvent {
+        EngineEvent::InlineImage(InlineImage {
+            args: tag.to_string(),
+            data: Vec::new(),
+            too_large: false,
+            anchor: RowId(0),
+            col: 0,
+            token: 0,
+        })
+    }
+
+    /// A release-all can queue a huge batch at once. Merging it is linear
+    /// (it used to rescan the queue for every clipboard event, with the
+    /// lock held), keeps the newest events, and leaves one clipboard write
+    /// per kind, the newest.
+    #[test]
+    fn huge_mixed_batch_merges_fast_and_keeps_the_newest() {
+        const N: u32 = 150_000;
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(EngineEvent::Bell);
+        queue.push_back(clip(ClipboardKind::Selection, 999_999));
+        let mut batch: Vec<EngineEvent> = (0..N)
+            .map(|i| {
+                if i % 2 == 0 {
+                    tagged_image(i)
+                } else {
+                    clip(ClipboardKind::Standard, i)
+                }
+            })
+            .collect();
+        let started = Instant::now();
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        let took = started.elapsed();
+        assert!(batch.is_empty());
+        assert!(took < Duration::from_secs(2), "merge took {took:?}");
+        // Only the newest Standard clipboard survives, at the very end.
+        let clips: Vec<_> = queue
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::Clipboard { kind, data } => {
+                    Some((*kind, String::from_utf8_lossy(data).into_owned()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clips, [(ClipboardKind::Standard, (N - 1).to_string())]);
+        assert_eq!(queue.len(), MAX_QUEUED_EVENTS);
+        // The rest are the newest images, in order.
+        let tags: Vec<u32> = queue
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::InlineImage(i) => Some(i.args.parse().unwrap()),
+                _ => None,
+            })
+            .collect();
+        let want: Vec<u32> = (0..N)
+            .step_by(2)
+            .skip((N / 2) as usize - (MAX_QUEUED_EVENTS - 1))
+            .collect();
+        assert_eq!(tags, want);
+    }
+
+    /// A small batch keeps today's rule: the queue's older events stay,
+    /// a newer clipboard write replaces an older one of the same kind only.
+    #[test]
+    fn small_batch_replaces_clipboard_of_the_same_kind_only() {
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(clip(ClipboardKind::Standard, 1));
+        queue.push_back(EngineEvent::Bell);
+        queue.push_back(clip(ClipboardKind::Selection, 2));
+        let mut batch = vec![
+            clip(ClipboardKind::Standard, 3),
+            EngineEvent::Title("t".into()),
+            clip(ClipboardKind::Standard, 4),
+        ];
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        assert_eq!(
+            Vec::from(queue),
+            [
+                EngineEvent::Bell,
+                clip(ClipboardKind::Selection, 2),
+                EngineEvent::Title("t".into()),
+                clip(ClipboardKind::Standard, 4),
+            ]
+        );
+    }
+
+    /// Images past the byte cap lose their data, oldest first, and keep
+    /// their places; the newest stays whole and other events are untouched.
+    #[test]
+    fn queued_images_are_capped_by_bytes() {
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(image(400));
+        queue.push_back(EngineEvent::Bell);
+        queue.push_back(image(400));
+        queue.push_back(EngineEvent::Title("t".into()));
+        queue.push_back(image(400));
+        cap_event_bytes(&mut queue, 1000);
+        let shape: Vec<_> = queue
+            .iter()
+            .map(|e| match e {
+                EngineEvent::InlineImage(i) => format!("img {} {}", i.data.len(), i.too_large),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "img 0 true",
+                "Bell",
+                "img 400 false",
+                "Title(\"t\")",
+                "img 400 false"
+            ]
+        );
+        assert!(queue.iter().map(event_bytes).sum::<usize>() <= 1000);
     }
 }

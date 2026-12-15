@@ -186,8 +186,9 @@ fn cancel_anywhere_dispatches_nothing() {
     }
 }
 
-/// Unknown numbers and malformed prefixes are dropped, Kimbo's OSC 1337
-/// inline images included.
+/// Unknown numbers and malformed prefixes are dropped, as are OSC 1337
+/// keys Kimbo does not handle (inline images are handled: see
+/// `osc1337_inline_images`).
 #[test]
 fn unknown_and_unhandled_numbers_dispatch_nothing() {
     for input in [
@@ -198,8 +199,8 @@ fn unknown_and_unhandled_numbers_dispatch_nothing() {
         b"12345;x",
         b"a;b",
         b";",
-        b"1337;File=inline=1:AAAA",
         b"1337;SetMark",
+        b"1337;file=inline=1:AAAA",
         b"55;x",
         b"750;x",
     ] {
@@ -511,6 +512,100 @@ fn osc1337_not_commands() {
             "{}",
             String::from_utf8_lossy(input)
         );
+    }
+}
+
+/// Kimbo's own: the OSC 1337 inline image keys.
+#[test]
+fn osc1337_inline_images() {
+    use kimbo_vt::osc::ImagePart;
+    let image = |input: &[u8]| {
+        parse(input, Some(BEL), |c| match c {
+            Some(Command::InlineImage {
+                part,
+                args,
+                data,
+                too_large,
+            }) => Some((part, args.to_vec(), data.to_vec(), too_large)),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        image(b"1337;File=inline=1:AAAA"),
+        Some((
+            ImagePart::File,
+            b"inline=1".to_vec(),
+            b"AAAA".to_vec(),
+            false
+        ))
+    );
+    assert_eq!(
+        image(b"1337;MultipartFile=inline=1;size=3"),
+        Some((
+            ImagePart::MultipartFile,
+            b"inline=1;size=3".to_vec(),
+            vec![],
+            false
+        ))
+    );
+    assert_eq!(
+        image(b"1337;FilePart=QUJD"),
+        Some((ImagePart::FilePart, vec![], b"QUJD".to_vec(), false))
+    );
+    assert_eq!(
+        image(b"1337;FileEnd"),
+        Some((ImagePart::FileEnd, vec![], vec![], false))
+    );
+    // Past MAX_BUF the capture grows for an image only.
+    let mut big = b"1337;File=inline=1:".to_vec();
+    big.extend(std::iter::repeat_n(b'A', 3 * MAX_BUF));
+    assert_eq!(image(&big).map(|i| i.2.len()), Some(3 * MAX_BUF));
+    let mut other = b"1337;SetBadgeFormat=".to_vec();
+    other.extend(std::iter::repeat_n(b'A', 3 * MAX_BUF));
+    assert!(is_none(&other, Some(BEL)));
+}
+
+/// An image past MAX_IMAGE_OSC keeps only its arguments and stops growing
+/// at the limit.
+#[test]
+fn osc1337_image_past_the_limit_is_too_large() {
+    let mut p = Parser::new();
+    p.next_slice(b"1337;File=name=eA==;inline=1:");
+    let chunk = vec![b'A'; 1 << 20];
+    for _ in 0..16 {
+        p.next_slice(&chunk);
+        assert!(p.memory_bytes() <= kimbo_vt::osc::MAX_IMAGE_OSC + 64);
+    }
+    assert!(p.memory_bytes() <= 4096, "freed once too large");
+    match p.end(Some(BEL)) {
+        Some(Command::InlineImage {
+            args,
+            data,
+            too_large,
+            ..
+        }) => {
+            assert_eq!(args, b"name=eA==;inline=1");
+            assert!(data.is_empty());
+            assert!(too_large);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A `FilePart` past MAX_IMAGE_OSC reports no data at all.
+#[test]
+fn osc1337_file_part_past_the_limit_has_no_data() {
+    let mut p = Parser::new();
+    p.next_slice(b"1337;FilePart=");
+    p.next_slice(&vec![b'A'; kimbo_vt::osc::MAX_IMAGE_OSC + 1]);
+    match p.end(Some(BEL)) {
+        Some(Command::InlineImage {
+            data, too_large, ..
+        }) => {
+            assert!(data.is_empty(), "{} bytes", data.len());
+            assert!(too_large);
+        }
+        other => panic!("{other:?}"),
     }
 }
 

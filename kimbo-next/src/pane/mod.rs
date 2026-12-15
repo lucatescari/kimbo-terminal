@@ -54,6 +54,10 @@ pub const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Engine events kept for [`Pane::take_events`]; older ones are dropped
 /// once the app stops taking them.
 pub const MAX_QUEUED_EVENTS: usize = 1024;
+/// The most payload bytes the queued events may hold. Past it the oldest
+/// inline images lose their data and become `too_large` (the app prints the
+/// fallback), keeping their place in the queue.
+pub const MAX_QUEUED_EVENT_BYTES: usize = 64 * 1024 * 1024;
 /// The most input that builds up behind a pending write, for a program
 /// that is not reading it. A write into a pane with nothing pending is
 /// always taken, whatever its size (a large paste); writes behind it are
@@ -506,11 +510,12 @@ fn flush_input(shared: &Shared, pty: &Mutex<PtySession>) {
     }
 }
 
-fn event_bytes(ev: &EngineEvent) -> usize {
+pub(super) fn event_bytes(ev: &EngineEvent) -> usize {
     match ev {
         EngineEvent::Title(s) | EngineEvent::Cwd(s) => s.len(),
         EngineEvent::Clipboard { data, .. } => data.len(),
         EngineEvent::Notification { title, body } => title.len() + body.len(),
+        EngineEvent::InlineImage(img) => img.args.len() + img.data.len(),
         EngineEvent::Bell | EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => 0,
     }
 }

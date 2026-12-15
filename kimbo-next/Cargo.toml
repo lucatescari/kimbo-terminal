@@ -62,6 +62,16 @@ url = "2"
 # Already in the lock through gpui's tree.
 unicode-segmentation = "1"
 raw-window-handle = "0.6"
+# Inline image decoding (src/images). Already in the lock through gpui's
+# tree; same four formats as the link preview, nothing else.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The updater (src/updater). ureq and base64 are already in the lock
+# (kimbo-config's update check, ureq's own tree); sha2 moves here from the
+# dev dependencies; minisign-verify is the one new package (no deps).
+ureq = "3"
+base64 = "0.22"
+sha2 = "0.11"
+minisign-verify = "0.3"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
 # 1b can measure both engines. Build with `--features engine-alacritty` and
@@ -116,9 +126,6 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
-# Content hashes of today's files in tests/data_isolation.rs (already in
-# the lock through gpui's tree, so no new package).
-sha2 = "0.11"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",

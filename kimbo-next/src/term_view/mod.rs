@@ -938,19 +938,37 @@ impl TerminalView {
         let now = cx.background_executor().now();
         let mut events = std::mem::take(&mut self.events);
         self.pane.take_events(&mut events);
-        for event in events.drain(..) {
-            match event {
-                EngineEvent::ColorsChanged => self.colors_dirty = true,
-                EngineEvent::RenderHold(true) => {
-                    self.hold_started.get_or_insert(now);
+        // Events of output an image held back, handled in a second round.
+        let mut released = Vec::new();
+        loop {
+            for event in events.drain(..) {
+                match event {
+                    EngineEvent::ColorsChanged => self.colors_dirty = true,
+                    EngineEvent::RenderHold(true) => {
+                        self.hold_started.get_or_insert(now);
+                    }
+                    EngineEvent::RenderHold(false) => self.hold_started = None,
+                    // Drawn by the image layer (plan 6, Task 24). Until
+                    // then nothing measures images: release a hold at once
+                    // so output never waits on an answer that never comes.
+                    EngineEvent::InlineImage(img) => {
+                        let mut engine = self.pane.engine();
+                        if engine.image_hold() == Some(img.token) {
+                            engine.advance_for_image(img.token, 0, None);
+                            engine.drain_events(&mut released);
+                        }
+                    }
+                    event @ (EngineEvent::Title(_)
+                    | EngineEvent::Cwd(_)
+                    | EngineEvent::Bell
+                    | EngineEvent::Clipboard { .. }
+                    | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
                 }
-                EngineEvent::RenderHold(false) => self.hold_started = None,
-                event @ (EngineEvent::Title(_)
-                | EngineEvent::Cwd(_)
-                | EngineEvent::Bell
-                | EngineEvent::Clipboard { .. }
-                | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
             }
+            if released.is_empty() {
+                break;
+            }
+            std::mem::swap(&mut events, &mut released);
         }
         // Kept for its capacity.
         self.events = events;

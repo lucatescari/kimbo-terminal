@@ -5,9 +5,11 @@
 
 use kimbo_next::engine::conformance::{self, MakeEngine};
 use kimbo_next::engine::{
-    encode_key_legacy, KeyCode, KeyInput, KeyMods, KimboVtEngine, LegacyKeyModes, OptionAsAlt,
-    TerminalEngine,
+    encode_key_legacy, EngineEvent, InlineImage, KeyCode, KeyInput, KeyMods, KimboVtEngine,
+    LegacyKeyModes, OptionAsAlt, TerminalEngine,
 };
+
+use std::time::{Duration, Instant};
 
 const SCROLLBACK: usize = 10_000;
 
@@ -252,4 +254,165 @@ fn cursor_default_applies_until_decscusr() {
 #[test]
 fn scrollback_limit_shrinks_history() {
     conformance::scrollback_limit_shrinks_history(MAKE);
+}
+
+/// The inline images an engine raised since the last drain.
+fn images(engine: &mut KimboVtEngine) -> Vec<InlineImage> {
+    let mut events = Vec::new();
+    engine.drain_events(&mut events);
+    events
+        .into_iter()
+        .filter_map(|e| match e {
+            EngineEvent::InlineImage(img) => Some(img),
+            _ => None,
+        })
+        .collect()
+}
+
+/// fastfetch's layout: an image 12 cells high, then cursor up 12 and right
+/// past it, then the info text. The text must start on the image's first
+/// row, right of it, even when the image scrolled the screen.
+#[test]
+fn fastfetch_layout_lands_right() {
+    let mut e = KimboVtEngine::new(80, 24, SCROLLBACK);
+    for i in 0..20 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    let mut stream = b"\x1b]1337;File=inline=1;width=20;height=12;preserveAspectRatio=1:".to_vec();
+    stream.extend_from_slice(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+    stream.extend_from_slice(b"\x07\x1b[12A\x1b[22Cuser@host\r\n\x1b[22COS: macOS");
+    // Split mid-sequence, as PTY reads are.
+    let (a, b) = stream.split_at(30);
+    e.feed(a);
+    e.feed(b);
+    let got = images(&mut e);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].col, 0);
+    let top = e
+        .row_y(got[0].anchor)
+        .expect("the image's row is still there");
+    let top_text = conformance::row_text(&e, top).unwrap();
+    assert_eq!(top_text.trim_end(), format!("{:22}user@host", ""));
+    let next = conformance::row_text(&e, top + 1).unwrap();
+    assert_eq!(next.trim_end(), format!("{:22}OS: macOS", ""));
+}
+
+/// A pixel-sized image: output after it waits until the app says how many
+/// rows the image took, then lands below it.
+#[test]
+fn pixel_image_waits_for_the_app() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    e.feed(b"\x1b]1337;File=inline=1;width=100px;height=50px:AAAA\x07below");
+    let got = images(&mut e);
+    assert_eq!(got.len(), 1);
+    assert_eq!(e.image_hold(), Some(got[0].token));
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    e.feed(b" more");
+    e.advance_for_image(got[0].token, 3, None);
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    assert_eq!(
+        conformance::row_text(&e, 3).unwrap().trim_end(),
+        "below more"
+    );
+}
+
+/// A flood of tiny pixel-sized images nobody answers: the engine keeps at
+/// most its cap of held output, the text after the flood lands in the grid,
+/// and the whole run stays linear in the input.
+#[test]
+fn unanswered_image_flood_stays_bounded() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    let one: &[u8] = b"\x1b]1337;File=inline=1:\x07";
+    let total = 12 * 1024 * 1024;
+    let chunk: Vec<u8> = one.repeat(64 * 1024 / one.len());
+    let start = Instant::now();
+    let mut fed = 0;
+    let mut peak = 0;
+    while fed < total {
+        e.feed(&chunk);
+        fed += chunk.len();
+        peak = peak.max(e.memory_bytes());
+        let mut events = Vec::new();
+        e.drain_events(&mut events);
+    }
+    e.feed(b"the end");
+    let base = KimboVtEngine::new(40, 10, SCROLLBACK).memory_bytes();
+    assert!(
+        peak < base + kimbo_next::engine::MAX_IMAGE_HOLD + 512 * 1024,
+        "held output grew past the cap: {peak} bytes"
+    );
+    // Linear work takes well under a second. The bound is loose so a
+    // loaded machine does not flake it; the memory bound above is the
+    // main check.
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "took {:?}",
+        start.elapsed()
+    );
+    // The last images of the flood still hold the text; the reader's
+    // timer releases them with no app involved.
+    let timeout = kimbo_next::engine::IMAGE_HOLD_TIMEOUT;
+    while e.expire_image_hold(Instant::now() + timeout).is_some() {}
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "the end");
+}
+
+/// A hold nobody answers ends by itself after IMAGE_HOLD_TIMEOUT.
+#[test]
+fn image_hold_expires_without_an_answer() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    e.feed(b"\x1b]1337;File=inline=1;width=10px;height=10px:AAAA\x07\x1b[6n");
+    assert!(
+        e.take_pty_output().is_empty(),
+        "the query waits behind the image"
+    );
+    let deadline = e.expire_image_hold(Instant::now()).expect("a hold is on");
+    assert!(e.take_pty_output().is_empty());
+    assert_eq!(e.expire_image_hold(deadline), None);
+    assert_eq!(e.take_pty_output(), b"\x1b[1;1R");
+}
+
+/// Two images on one row: a late answer for the first must not release the
+/// second's hold.
+#[test]
+fn two_images_on_one_row_keep_their_own_holds() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    let img: &[u8] = b"\x1b]1337;File=inline=1;width=10px;height=10px:AAAA\x07";
+    let mut stream = img.repeat(2);
+    stream.extend_from_slice(b"after");
+    e.feed(&stream);
+    let first = images(&mut e);
+    assert_eq!(first.len(), 1);
+    // Drawn 0 rows high, so the second image starts on the same row.
+    e.advance_for_image(first[0].token, 0, None);
+    let second = images(&mut e);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].anchor, first[0].anchor, "same row");
+    assert_ne!(second[0].token, first[0].token);
+    assert!(e.image_hold().is_some(), "the second image holds");
+    // A stale answer for the first image.
+    e.advance_for_image(first[0].token, 0, None);
+    assert!(e.image_hold().is_some(), "still waiting for the second");
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    e.advance_for_image(second[0].token, 0, None);
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "after");
+}
+
+/// An image the app cannot draw: its fallback line goes where the image
+/// was, above the output that waited behind it.
+#[test]
+fn fallback_line_goes_where_the_image_was() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    e.feed(b"\x1b]1337;File=inline=1;width=100px;height=50px:AAAA\x07after");
+    let got = images(&mut e);
+    assert_eq!(e.image_hold(), Some(got[0].token));
+    e.advance_for_image(got[0].token, 0, Some("[inline image: x]"));
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(
+        conformance::row_text(&e, 0).unwrap().trim_end(),
+        "[inline image: x]"
+    );
+    assert_eq!(conformance::row_text(&e, 1).unwrap().trim_end(), "after");
 }

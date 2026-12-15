@@ -696,3 +696,27 @@ fn reply_made_when_a_synchronized_update_times_out_reaches_the_program() {
         "the device attributes reply did not reach the program: {rows:#?}"
     );
 }
+
+/// A pixel-sized inline image holds kimbo-vt's output until the app
+/// measures it. With no view to answer (a hidden pane), the reader releases
+/// it by itself, so the cursor position query behind it is answered.
+#[test]
+fn query_behind_an_unanswered_image_is_answered() {
+    if !kimbo_vt_only("inline image holds") {
+        return;
+    }
+    let pane = spawn_argv(
+        "imagehold",
+        reply_reader(
+            "\\033]1337;File=inline=1;width=10px;height=10px:AAAA\\007\\033[6n",
+            "R",
+        ),
+    );
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r.starts_with("E[1;1"))
+    });
+    assert!(
+        rows.iter().any(|r| r.starts_with("E[1;1")),
+        "the cursor position reply did not reach the program: {rows:#?}"
+    );
+}

@@ -824,6 +824,17 @@ impl TerminalEngine for AlacrittyEngine {
         self.scrollback_lines = lines;
         self.apply_options();
     }
+
+    // alacritty_terminal ignores OSC 1337 inline images: nothing waits.
+    fn image_hold(&self) -> Option<u64> {
+        None
+    }
+
+    fn advance_for_image(&mut self, _id: u64, _rows: u16, _fallback: Option<&str>) {}
+
+    fn expire_image_hold(&mut self, _now: Instant) -> Option<Instant> {
+        None
+    }
 }
 
 #[cfg(test)]

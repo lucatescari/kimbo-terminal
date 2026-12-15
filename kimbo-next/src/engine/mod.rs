@@ -27,10 +27,11 @@ pub use keys::{
     encode_key_legacy, encode_key_with, encode_paste_with, KeyCode, KeyInput, KeyMods,
     LegacyKeyModes, OptionAsAlt, CTRL_BRACKET_BYTES, SHIFT_ENTER_BYTES,
 };
-pub use kimbo::KimboVtEngine;
+pub use kimbo::{KimboVtEngine, IMAGE_HOLD_TIMEOUT, MAX_IMAGE_HOLD};
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};
 pub use kimbo_vt::{
-    CellText, CellWidth, Color, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags, Underline,
+    CellText, CellWidth, Color, InlineImage, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags,
+    Underline,
 };
 pub use mouse::encode_mouse_with;
 
@@ -142,6 +143,10 @@ pub enum EngineEvent {
     /// [`TerminalEngine::synchronized`] after every feed as the truth; the
     /// events do not always pair up.
     RenderHold(bool),
+    /// An OSC 1337 inline image (kimbo-vt only). One sized in pixels,
+    /// percent or `auto` holds the engine's output until the app answers
+    /// with [`TerminalEngine::advance_for_image`].
+    InlineImage(InlineImage),
 }
 
 /// What an engine supports beyond the common contract. The conformance
@@ -367,4 +372,21 @@ pub trait TerminalEngine: Send {
     /// The history limit. A smaller limit drops the oldest history at once
     /// (the newest rows stay); a larger one keeps what is there.
     fn set_scrollback_lines(&mut self, lines: usize);
+    /// The token ([`InlineImage::token`]) of the inline image whose height
+    /// the engine waits for: output fed meanwhile is kept, not shown, until
+    /// [`Self::advance_for_image`]. `None` for an engine without images.
+    fn image_hold(&self) -> Option<u64>;
+    /// The app measured the inline image whose token is `id` (from
+    /// [`EngineEvent::InlineImage`]): it is `rows` cells high. A
+    /// `fallback` (the app cannot draw it) is printed where the image was,
+    /// as one plain line, before the kept output. The cursor
+    /// moves below it and the output kept since is fed. The app answers
+    /// within a frame of the event (`rows` 0 if it cannot draw the image);
+    /// an id the engine does not wait on is ignored.
+    fn advance_for_image(&mut self, id: u64, rows: u16, fallback: Option<&str>);
+    /// Release a hold that has waited [`IMAGE_HOLD_TIMEOUT`] or more by
+    /// `now`, with 0 rows. Returns when the hold in effect afterwards (if
+    /// any) expires. The pane's reader calls it, so a hidden pane whose
+    /// view never answers still answers the program's queries.
+    fn expire_image_hold(&mut self, now: std::time::Instant) -> Option<std::time::Instant>;
 }

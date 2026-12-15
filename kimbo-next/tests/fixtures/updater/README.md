@@ -1,0 +1,26 @@
+# Updater test fixtures
+
+Everything here is for tests only (`tests/updater.rs` and the unit tests in
+`src/updater/`). None of it is the release signing key, and nothing here can
+sign a real Kimbo release.
+
+- `test.key`, `test.key.pub`: a minisign key pair generated for these tests on
+  2026-12-15 with `tauri signer generate --ci -p kimbo-test -w test.key`.
+  The secret key's password is `kimbo-test`. The public key file is base64,
+  the same form as `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+- `payload.bin`: 262144 bytes of fixed filler (the first 262144 bytes of
+  `sha256("kimbo-updater-fixture-0")`, `sha256("kimbo-updater-fixture-1")`,
+  ... concatenated). Not a disk image. It was signed as
+  `Kimbo-Next_0.1.4_aarch64.dmg`, the name a Kimbo Next signature's trusted
+  comment must carry; it is stored as `payload.bin` because the repo ignores
+  `*.dmg`. sha256
+  `514e6fe771e0d52bd4cf993547ae46ec24d9804655b410161dd55a38eb03133e`.
+- `payload.sig`: its signature, base64 of the minisign `.sig` text, from
+  `tauri signer sign -f test.key -p kimbo-test Kimbo-Next_0.1.4_aarch64.dmg`
+  run on a copy of `payload.bin` under that name.
+- `other.sig`: a signature by the same test key over other bytes stored under
+  the same file name. It must never verify the payload above.
+
+To regenerate, run the commands above with a clean environment
+(`env -i PATH="$PATH" HOME=<temp dir>`) so no signing variable from the
+shell can be picked up, then update the sha256 here and in the tests.

@@ -446,6 +446,8 @@ impl Core {
         self.previous_char = None;
         self.title.clear();
         self.cwd = None;
+        // A multipart image in progress is forgotten.
+        self.multipart = None;
         self.shell_redraws_prompt = Redraw::True;
         self.input = InputFlags::default();
         // Ghostty's handler reports the progress bar removed.
