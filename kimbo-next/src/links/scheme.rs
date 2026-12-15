@@ -1,7 +1,7 @@
 //! Scheme gate for links handed to the system opener (an OSC 8 URI is chosen
 //! by whatever writes to the pane, so only a few schemes may pass).
 
-const ALLOWED: [&str; 4] = ["http", "https", "mailto", "file"];
+const ALLOWED: [&str; 4] = ["http", "https", "mailto", "tel"];
 
 pub(super) fn trimmable(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
@@ -36,7 +36,8 @@ mod tests {
         assert!(is_allowed_uri("https://example.com/x"));
         assert!(is_allowed_uri("http://example.com"));
         assert!(is_allowed_uri("mailto:someone@example.com"));
-        assert!(is_allowed_uri("file:///Users/me/notes.md"));
+        assert!(is_allowed_uri("tel:+15551234567"));
+        assert!(!is_allowed_uri("file:///Users/me/notes.md"));
     }
 
     #[test]
@@ -90,7 +91,7 @@ mod tests {
             "https://a",
             "HTTP://a",
             "mailto:x@y",
-            "file:///tmp/x",
+            "tel:+15551234567",
             " \u{0}https://a",
         ] {
             assert!(is_allowed_uri(ok), "{ok:?}");
@@ -98,6 +99,7 @@ mod tests {
         for bad in [
             "javascript:alert(1)",
             "\u{0}javascript:x",
+            "file:///tmp/x",
             "ms-msdt:x",
             "https-evil://x",
             "zoommtg://x",
