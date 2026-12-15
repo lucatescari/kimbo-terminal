@@ -6,6 +6,7 @@ pub mod chrome;
 mod controls;
 pub mod data;
 pub mod engine;
+pub mod keys;
 pub mod look;
 mod menus;
 pub mod pane;
@@ -80,7 +81,42 @@ actions!(
         /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
-        Paste
+        Paste,
+        /// Open a new window with no session (File > New Window, ⌘N).
+        NewWindow,
+        /// Reopen the last closed tab (File > Reopen Closed Tab, ⌘⇧T).
+        /// No handler yet: the closed-tabs block adds it.
+        ReopenClosedTab,
+        /// Show or hide the command palette (⌘K).
+        ToggleCommandPalette,
+        /// Show or hide the projects palette (⌘O).
+        ToggleProjects,
+        /// Open settings (Kimbo > Settings..., ⌘,). No handler yet: block 3.
+        OpenSettings,
+        /// Open settings on Appearance (palette entry). No handler yet: block 3.
+        OpenSettingsAppearance,
+        /// Open settings on Font (palette entry). No handler yet: block 3.
+        OpenSettingsFont,
+        /// Open settings on Keybinds (palette entry). No handler yet: block 3.
+        OpenSettingsKeybinds,
+        /// Find in the terminal (⌘F). No handler yet: block 4.
+        Find,
+        /// Clear the terminal buffer (⌘L).
+        ClearBuffer,
+        /// Scroll to the previous shell prompt (⌘⇧↑). No handler yet: the
+        /// shell integration block adds it.
+        JumpToPrevPrompt,
+        /// Scroll to the next shell prompt (⌘⇧↓). No handler yet: the shell
+        /// integration block adds it.
+        JumpToNextPrompt,
+        /// Copy the selection (Edit > Copy, ⌘C). No handler yet: the
+        /// selection block adds it.
+        Copy,
+        /// Select all text (Edit > Select All, ⌘A). No handler yet: the
+        /// selection block adds it.
+        SelectAll,
+        /// Show the About panel (Kimbo > About).
+        About
     ]
 );
 
