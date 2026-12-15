@@ -183,7 +183,7 @@ fn preview_session_leaves_todays_files_untouched() {
 
     write(
         &legacy.join("config.toml"),
-        "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n",
+        "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n\n[scrollback]\nlines = 20000\n",
     );
     write(
         &legacy.join("themes/fixture-red.json"),
@@ -326,9 +326,18 @@ fn preview_session_leaves_todays_files_untouched() {
     let config: AppConfig =
         toml::from_str(&fs::read_to_string(own.join("config.toml")).expect("own config.toml"))
             .expect("own config parses");
-    assert_eq!(config.theme.name, theme_after, "the theme switch was saved");
+    // The theme switch was saved; the outside edit (step 13) replaced it
+    // later, so the self-test read the file back right after the switch.
     assert_eq!(
-        config.font.size, 17.0,
+        result["saved_theme_after_switch"], theme_after,
+        "the theme switch was saved"
+    );
+    assert_ne!(
+        theme_after, "kimbo-light",
+        "the reload must change the theme"
+    );
+    assert_eq!(
+        config.scrollback.lines, 20000,
         "the rest of today's settings came along"
     );
     assert!(
@@ -348,6 +357,59 @@ fn preview_session_leaves_todays_files_untouched() {
         result["new_tab_title"],
         moved.display().to_string(),
         "⌘T opens in the front tab's live folder"
+    );
+
+    // Settings (steps 8 to 13): every change is in the own config.toml,
+    // and the outside edit was applied live by the hot reload.
+    assert_eq!(result["settings_font_size"], 15.0, "font size applied live");
+    assert_eq!(result["settings_toast_position"], "top");
+    assert_eq!(
+        result["settings_theme_after_reload"], "kimbo-light",
+        "the hot reload applied the outside edit"
+    );
+    assert_eq!(config.font.size, 15.0, "the font size was saved");
+    assert_eq!(config.toast.position, "top", "the toast position was saved");
+    assert_eq!(
+        config
+            .keybindings
+            .bindings
+            .get("new_tab")
+            .map(String::as_str),
+        Some("cmd-alt-t"),
+        "the rebind was saved"
+    );
+    assert!(
+        config.kimbo.shell_integration,
+        "shell integration was saved"
+    );
+    assert_eq!(
+        config.workspace.scan_dirs,
+        vec![
+            "~/Projects".to_string(),
+            h.join("work").display().to_string()
+        ],
+        "the scan directory was added"
+    );
+    assert_eq!(config.theme.name, "kimbo-light", "the outside edit stays");
+    assert!(
+        !own.join("ui-prefs.json").exists(),
+        "no UI pref changed, so no own ui-prefs.json"
+    );
+    assert!(
+        own.join("shell/kimbo-init.zsh").exists(),
+        "the shell integration scripts were written"
+    );
+    assert_eq!(
+        result["settings_shell_dir"],
+        own.join("shell").display().to_string()
+    );
+    assert!(
+        !legacy.join("shell").exists(),
+        "no shell/ in today's folder"
+    );
+    assert!(
+        !legacy.join("config.toml.bak").exists(),
+        "no config.toml.bak in today's folder"
     );
 
     // The saved session: the third tab (its shell exited) was closed, the first

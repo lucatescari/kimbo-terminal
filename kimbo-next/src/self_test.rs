@@ -20,13 +20,25 @@
 //! 7. End the third tab's shell (`exit`): its tab stays open (ruling
 //!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs), then
 //!    bring the first tab to the front. Both save the session; the
-//!    self-test waits for those writes before it reports.
+//!    self-test waits for those writes before it reports, and reads the
+//!    own `config.toml` back for the theme step 2 saved.
+//! 8. Open Settings with `OpenSettings` (what ⌘, runs).
+//! 9. `settings::update` the font size to 15 and the toast position to top.
+//! 10. Rebind `new_tab` to ⌘⌥T through `keymap::rebind` and save it as the
+//!     Keybinds page does.
+//! 11. Show the Kimbo page and turn on shell integration: the page writes
+//!     the scripts to the own `shell/`.
+//! 12. Add `$HOME/work` as a scan directory.
+//! 13. Once every save landed, write an own `config.toml` change from
+//!     outside the store (theme `kimbo-light`) and wait until the hot
+//!     reload applied it. Then flush the settings and quit.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, WindowHandle};
 
+use crate::settings;
 use crate::startup::Startup;
 use crate::KimboWindow;
 
@@ -99,6 +111,12 @@ struct Report {
     tabs_final: usize,
     /// The third tab was still open after its shell exited.
     exited_tab_stayed: bool,
+    /// The theme in the own `config.toml` once step 2's save landed.
+    saved_theme_after_switch: String,
+    settings_font_size: f64,
+    settings_toast_position: String,
+    settings_theme_after_reload: String,
+    settings_shell_dir: String,
     version: String,
 }
 
@@ -116,6 +134,11 @@ impl Report {
             "new_tab_title": self.new_tab_title,
             "tabs_final": self.tabs_final,
             "exited_tab_stayed": self.exited_tab_stayed,
+            "saved_theme_after_switch": self.saved_theme_after_switch,
+            "settings_font_size": self.settings_font_size,
+            "settings_toast_position": self.settings_toast_position,
+            "settings_theme_after_reload": self.settings_theme_after_reload,
+            "settings_shell_dir": self.settings_shell_dir,
             "version": self.version,
         })
     }
@@ -266,11 +289,24 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     }
     // The theme switch saved through the settings store, also off the UI
     // thread.
-    while cx.update(|cx| crate::settings::store::saves_pending(cx)) {
-        cx.background_executor().timer(POLL).await;
-    }
+    wait_settings_saved(cx).await;
+    let saved_theme_after_switch = cx.update(|cx| {
+        let data = &cx.global::<Startup>().data;
+        let bytes = data
+            .read_own(crate::data::CONFIG_FILE)?
+            .ok_or_else(|| anyhow::anyhow!("no own config.toml after the theme switch"))?;
+        let config = settings::model::parse_config(&bytes).map_err(anyhow::Error::msg)?;
+        anyhow::Ok(config.theme.name)
+    })?;
+
+    let settings = drive_settings(&window, cx).await?;
 
     Ok(Report {
+        saved_theme_after_switch,
+        settings_font_size: settings.font_size,
+        settings_toast_position: settings.toast_position,
+        settings_theme_after_reload: settings.theme_after_reload,
+        settings_shell_dir: settings.shell_dir,
         moved_title,
         new_tab_title,
         tabs_final,
@@ -284,6 +320,131 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         tabs_after,
         version: crate::version::current().version,
     })
+}
+
+struct SettingsReport {
+    font_size: f64,
+    toast_position: String,
+    theme_after_reload: String,
+    shell_dir: String,
+}
+
+/// Steps 8 to 13 (see the module doc).
+async fn drive_settings(
+    window: &WindowHandle<KimboWindow>,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<SettingsReport> {
+    let any: AnyWindowHandle = (*window).into();
+    // 8. ⌘,'s action, routed from the focused pane as a key press is.
+    cx.update_window(any, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_action(Box::new(crate::OpenSettings), cx)
+    })?;
+    while window.read_with(cx, |root, _| root.settings_view().is_none())? {
+        cx.background_executor().timer(POLL).await;
+    }
+
+    // 9.
+    cx.update(|cx| {
+        settings::update(cx, |s| {
+            s.config.font.size = 15.0;
+            s.config.toast.position = "top".into();
+        })
+    });
+    let (font_size, toast_position) = window.read_with(cx, |root, cx: &App| {
+        let size = root
+            .terminal()
+            .map_or(0.0, |view| view.read(cx).font().size);
+        let position = match root.toast_position() {
+            crate::toast::ToastPosition::Top => "top",
+            crate::toast::ToastPosition::Bottom => "bottom",
+        };
+        (f64::from(size), position.to_string())
+    })?;
+
+    // 10. As the Keybinds page's capture saves a chord.
+    cx.update(|cx| {
+        let chord = crate::keys::Chord::parse("cmd-alt-t").expect("a chord");
+        crate::keys::keymap::rebind(cx, "new_tab", &chord)
+            .map_err(|e| anyhow::anyhow!("rebind refused: {e}"))?;
+        let bindings: std::collections::HashMap<String, String> =
+            crate::keys::keymap::overrides(cx).into_iter().collect();
+        settings::update(cx, move |s| s.config.keybindings.bindings = bindings);
+        anyhow::Ok(())
+    })?;
+
+    // 11. The Kimbo page writes the scripts when the switch turns on.
+    window.update(cx, |root, window, cx| {
+        root.open_settings(Some(crate::settings_ui::SettingsPage::Kimbo), window, cx)
+    })?;
+    cx.update(|cx| settings::update(cx, |s| s.config.kimbo.shell_integration = true));
+    let script = format!("{}/kimbo-init.zsh", settings::shell::DIR);
+    loop {
+        // The page follows the switch when it is drawn.
+        cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx))?;
+        let written = cx.update(|cx| {
+            cx.global::<Startup>()
+                .data
+                .read_own(&script)
+                .is_ok_and(|b| b.is_some())
+        });
+        if written {
+            break;
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+    let shell_dir = cx.update(|cx| {
+        cx.global::<Startup>()
+            .data
+            .own()
+            .join(settings::shell::DIR)
+            .display()
+            .to_string()
+    });
+
+    // 12.
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("no HOME"))?;
+    let work = home.join("work").display().to_string();
+    cx.update(|cx| {
+        settings::update(cx, move |s| {
+            if !s.config.workspace.scan_dirs.contains(&work) {
+                s.config.workspace.scan_dirs.push(work);
+            }
+        })
+    });
+
+    // 13. An edit from outside: bytes the store never wrote.
+    wait_settings_saved(cx).await;
+    cx.update(|cx| {
+        let mut config = settings::current(cx).config.clone();
+        config.theme.name = "kimbo-light".into();
+        let bytes = settings::model::config_bytes(&config);
+        cx.global::<Startup>()
+            .data
+            .write(crate::data::CONFIG_FILE, &bytes)
+    })?;
+    while cx.update(|cx| settings::current(cx).config.theme.name != "kimbo-light") {
+        cx.background_executor().timer(POLL).await;
+    }
+    let theme_after_reload = cx.update(|cx| settings::current(cx).config.theme.name.clone());
+    cx.update(|cx| settings::store::flush_blocking(cx));
+    wait_settings_saved(cx).await;
+
+    Ok(SettingsReport {
+        font_size,
+        toast_position,
+        theme_after_reload,
+        shell_dir,
+    })
+}
+
+/// Waits until every settings save, off the UI thread, has landed.
+async fn wait_settings_saved(cx: &mut AsyncApp) {
+    while cx.update(|cx| settings::store::saves_pending(cx)) {
+        cx.background_executor().timer(POLL).await;
+    }
 }
 
 fn import_theme(path: &Path, cx: &mut AsyncApp) -> anyhow::Result<String> {
