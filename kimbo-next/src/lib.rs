@@ -128,8 +128,9 @@ pub struct QuitRequests(pub usize);
 
 impl gpui::Global for QuitRequests {}
 
-/// Registers Kimbo's key bindings, the global Quit handler and the menu bar.
-/// Call once per app, before opening windows.
+/// Registers Kimbo's key bindings, the global Quit, New Window and About
+/// handlers, the menu bar and the Dock menu. Call once per app, before
+/// opening windows.
 ///
 /// The bindings come from [`keys::keymap`] (today's defaults, plus the
 /// user's overrides when [`run`] installed them first). The menu items take
@@ -154,9 +155,13 @@ pub fn init(cx: &mut App) {
         }
         cx.quit();
     });
+    // File > New Window, ⌘N and the Dock menu: a fresh window, no session.
+    cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
+    cx.on_action(|_: &About, _| platform::show_about_panel());
     // The keymap: today's defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
+    cx.set_dock_menu(menus::dock_menu());
     // AppKit only on the main thread; gpui's test platform runs tests on
     // worker threads, where there is no composition to end.
     #[cfg(target_os = "macos")]

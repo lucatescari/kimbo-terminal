@@ -50,16 +50,23 @@ const ARROW: usize = (1 << 23) | (1 << 21);
 const KEY_W: u16 = 13;
 const KEY_D: u16 = 2;
 const KEY_X: u16 = 7;
+const KEY_N: u16 = 45;
+const KEY_T: u16 = 17;
+const KEY_C: u16 = 8;
+const KEY_A: u16 = 0;
+const KEY_COMMA: u16 = 43;
 const KEY_LEFT: u16 = 123;
 const KEY_RIGHT: u16 = 124;
 const KEY_DOWN: u16 = 125;
 const KEY_UP: u16 = 126;
 
-const TESTS: [&str; 4] = [
+const TESTS: [&str; 6] = [
     "cmd_d_through_appkit_splits_once",
     "cmd_w_through_appkit_closes_one_pane",
     "cmd_arrows_through_appkit_move_focus",
     "cmd_shift_w_through_appkit_closes_tab",
+    "cmd_n_through_appkit_opens_one_window",
+    "unhandled_menu_keys_through_appkit_send_nothing",
 ];
 
 type TestResult = Result<(), String>;
@@ -494,12 +501,70 @@ async fn cmd_shift_w_through_appkit_closes_tab(cx: &mut AsyncApp) -> TestResult 
     Ok(())
 }
 
+/// Every Kimbo window open.
+fn kimbo_windows(cx: &mut AsyncApp) -> Vec<WindowHandle<KimboWindow>> {
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<KimboWindow>())
+            .collect()
+    })
+}
+
+/// One ⌘N (File > New Window): exactly one more window, with one tab, and
+/// no program reads a byte.
+async fn cmd_n_through_appkit_opens_one_window(cx: &mut AsyncApp) -> TestResult {
+    let win = Win::open(cx, "cmd_n_through_appkit_opens_one_window").await?;
+    expect_eq(kimbo_windows(cx).len(), 1, "setup: one window")?;
+    win.press(KEY_N, "n", CMD);
+    wait_for(cx, "a second window", |cx| kimbo_windows(cx).len() >= 2).await?;
+    wait(cx, SETTLE_MS).await;
+    let windows = kimbo_windows(cx);
+    expect_eq(windows.len(), 2, "windows after one ⌘N")?;
+    let fresh = windows
+        .into_iter()
+        .find(|w| w.window_id() != win.window.window_id())
+        .ok_or("no new window")?;
+    let tabs = fresh
+        .update(cx, |root, _, _| root.tabs().len())
+        .map_err(closed)?;
+    expect_eq(tabs, 1, "tabs of the new window")?;
+    expect_eq(win.tab_count(cx)?, 1, "tabs of the first window")?;
+    win.probe.expect_all_empty(cx, "⌘N").await?;
+    Ok(())
+}
+
+/// ⌘, (Settings…), ⌘⇧T (Reopen Closed Tab), ⌘C (Copy) and ⌘A (Select
+/// All) sit on their menu items even with no handler yet: no program reads
+/// a byte, and the window keeps its one tab and one pane.
+async fn unhandled_menu_keys_through_appkit_send_nothing(cx: &mut AsyncApp) -> TestResult {
+    let win = Win::open(cx, "unhandled_menu_keys_through_appkit_send_nothing").await?;
+    for (code, chars, modifiers, name) in [
+        (KEY_COMMA, ",", CMD, "⌘,"),
+        (KEY_T, "T", CMD | SHIFT, "⌘⇧T"),
+        (KEY_C, "c", CMD, "⌘C"),
+        (KEY_A, "a", CMD, "⌘A"),
+    ] {
+        win.press(code, chars, modifiers);
+        win.probe.expect_all_empty(cx, name).await?;
+        expect_eq(win.tab_count(cx)?, 1, &format!("tabs after {name}"))?;
+        expect_eq(win.panes(cx)?.len(), 1, &format!("panes after {name}"))?;
+        expect_eq(kimbo_windows(cx).len(), 1, &format!("windows after {name}"))?;
+    }
+    win.close(cx);
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "cmd_d_through_appkit_splits_once" => cmd_d_through_appkit_splits_once(cx).await,
         "cmd_w_through_appkit_closes_one_pane" => cmd_w_through_appkit_closes_one_pane(cx).await,
         "cmd_arrows_through_appkit_move_focus" => cmd_arrows_through_appkit_move_focus(cx).await,
         "cmd_shift_w_through_appkit_closes_tab" => cmd_shift_w_through_appkit_closes_tab(cx).await,
+        "cmd_n_through_appkit_opens_one_window" => cmd_n_through_appkit_opens_one_window(cx).await,
+        "unhandled_menu_keys_through_appkit_send_nothing" => {
+            unhandled_menu_keys_through_appkit_send_nothing(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }

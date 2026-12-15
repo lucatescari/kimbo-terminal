@@ -15,12 +15,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui::{
-    Keystroke, OperatingSystem, OwnedMenuItem, TestAppContext, VisualTestContext, WindowHandle,
+    Keystroke, Modifiers, OperatingSystem, OsAction, OwnedMenuItem, SystemMenuType, TestAppContext,
+    VisualTestContext, WindowHandle,
 };
 use kimbo_next::data::DataPaths;
 use kimbo_next::keys::keymap::{self, RebindError};
 use kimbo_next::keys::Chord;
 use kimbo_next::look;
+use kimbo_next::startup::Startup;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
 /// Waits at a prompt-less shell; nothing on the screen matters here.
@@ -647,4 +649,290 @@ async fn clear_leaves_other_panes_and_windows_alone(cx: &mut TestAppContext) {
     assert_eq!(q_history, 0, "Q's history is gone");
     assert_eq!(seen(&mut vcx_a, &p), p_before, "P is untouched");
     assert_eq!(seen(&mut vcx_b, &r), r_before, "window B is untouched");
+}
+
+// ---------------------------------------------------------------------------
+// Today's menu bar, New Window, About, the Settings button
+// ---------------------------------------------------------------------------
+
+/// Every entry of every menu, separators and system menus included:
+/// "-" for a separator, "[Services]" for the system Services menu, the
+/// title for an item.
+fn menu_shape(cx: &mut TestAppContext) -> Vec<(String, Vec<String>)> {
+    cx.update(|cx| {
+        cx.get_menus()
+            .expect("the test platform keeps the menus it was given")
+            .into_iter()
+            .map(|menu| {
+                let entries = menu
+                    .items
+                    .iter()
+                    .map(|entry| match entry {
+                        OwnedMenuItem::Separator => "-".to_string(),
+                        OwnedMenuItem::SystemMenu(os) => match os.menu_type {
+                            SystemMenuType::Services => format!("[{}]", os.name),
+                        },
+                        OwnedMenuItem::Submenu(sub) => format!("<{}>", sub.name),
+                        OwnedMenuItem::Action { name, .. } => name.clone(),
+                    })
+                    .collect();
+                (menu.name.to_string(), entries)
+            })
+            .collect()
+    })
+}
+
+/// The menu bar is today's (src-tauri/src/main.rs): the app menu with
+/// About, Settings…, Services and Quit; File, Edit, View and Window. Each
+/// item shows the shortcut gpui writes onto its `NSMenuItem`, so every key
+/// stays a menu accelerator and none falls through to a macOS default.
+#[gpui::test]
+fn menu_bar_matches_today(cx: &mut TestAppContext) {
+    install(cx);
+    assert_eq!(
+        shown_menus(cx),
+        vec![
+            (
+                "Kimbo Next".to_string(),
+                vec![
+                    item("About Kimbo Next", None),
+                    item("Settings…", Some("cmd-,")),
+                    item("Quit Kimbo Next", Some("cmd-q")),
+                ]
+            ),
+            (
+                "File".to_string(),
+                vec![
+                    item("New Window", Some("cmd-n")),
+                    item("New Tab", Some("cmd-t")),
+                    item("Close Pane", Some("cmd-w")),
+                    item("Close Tab", Some("cmd-shift-w")),
+                    item("Reopen Closed Tab", Some("cmd-shift-t")),
+                ]
+            ),
+            (
+                "Edit".to_string(),
+                vec![
+                    item("Copy", Some("cmd-c")),
+                    item("Paste", Some("cmd-v")),
+                    item("Select All", Some("cmd-a")),
+                ]
+            ),
+            (
+                "View".to_string(),
+                vec![
+                    item("Split Right", Some("cmd-d")),
+                    item("Split Down", Some("cmd-shift-d")),
+                ]
+            ),
+            (
+                "Window".to_string(),
+                vec![
+                    item("Minimize", Some("cmd-m")),
+                    item("Zoom", None),
+                    item("Enter Full Screen", Some("ctrl-cmd-f")),
+                    item("Show Next Tab", Some("cmd-]")),
+                    item("Show Previous Tab", Some("cmd-[")),
+                    item("Close", None),
+                ]
+            ),
+        ]
+    );
+    let s = |v: &[&str]| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        menu_shape(cx),
+        vec![
+            (
+                "Kimbo Next".to_string(),
+                s(&[
+                    "About Kimbo Next",
+                    "-",
+                    "Settings…",
+                    "-",
+                    "[Services]",
+                    "-",
+                    "Quit Kimbo Next",
+                ])
+            ),
+            (
+                "File".to_string(),
+                s(&[
+                    "New Window",
+                    "New Tab",
+                    "-",
+                    "Close Pane",
+                    "Close Tab",
+                    "Reopen Closed Tab",
+                ])
+            ),
+            ("Edit".to_string(), s(&["Copy", "Paste", "Select All"])),
+            ("View".to_string(), s(&["Split Right", "Split Down"])),
+            (
+                "Window".to_string(),
+                s(&[
+                    "Minimize",
+                    "Zoom",
+                    "-",
+                    "Enter Full Screen",
+                    "-",
+                    "Show Next Tab",
+                    "Show Previous Tab",
+                    "-",
+                    "Close",
+                ])
+            ),
+        ]
+    );
+    // Copy, Paste and Select All are the OS's edit actions, so AppKit
+    // sends copy:, paste: and selectAll: as it does for every app.
+    let edit_os_actions = cx.update(|cx| {
+        let menus = cx.get_menus().unwrap();
+        let edit = menus.iter().find(|m| m.name == "Edit").unwrap();
+        edit.items
+            .iter()
+            .map(|entry| match entry {
+                OwnedMenuItem::Action { os_action, .. } => match os_action {
+                    Some(OsAction::Copy) => "copy:",
+                    Some(OsAction::Paste) => "paste:",
+                    Some(OsAction::SelectAll) => "selectAll:",
+                    Some(_) => "another OS action",
+                    None => "none",
+                },
+                _ => "not an action",
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(edit_os_actions, vec!["copy:", "paste:", "selectAll:"]);
+}
+
+/// gpui validates every menu item with `is_action_available`: an item
+/// whose action nothing handles yet shows disabled (its key still sits on
+/// it), the others are enabled.
+#[gpui::test]
+async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    draw(&mut vcx);
+    let available = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
+        cx.update(|cx| cx.is_action_available(action))
+    };
+    for (name, action) in [
+        ("Settings…", &kimbo_next::OpenSettings as &dyn gpui::Action),
+        ("Reopen Closed Tab", &kimbo_next::ReopenClosedTab),
+        ("Copy", &kimbo_next::Copy),
+        ("Select All", &kimbo_next::SelectAll),
+        ("Find", &kimbo_next::Find),
+    ] {
+        assert!(!available(cx, action), "{name} has no handler yet");
+    }
+    for (name, action) in [
+        ("About", &kimbo_next::About as &dyn gpui::Action),
+        ("New Window", &kimbo_next::NewWindow),
+        ("New Tab", &kimbo_next::NewTab),
+        ("Close Pane", &kimbo_next::ClosePane),
+        ("Close Tab", &kimbo_next::CloseTab),
+        ("Split Right", &kimbo_next::SplitRight),
+        ("Split Down", &kimbo_next::SplitDown),
+        ("Paste", &kimbo_next::Paste),
+        ("Quit", &kimbo_next::Quit),
+        ("Minimize", &kimbo_next::MinimizeWindow),
+        ("Show Next Tab", &kimbo_next::NextTab),
+    ] {
+        assert!(available(cx, action), "{name} is enabled");
+    }
+}
+
+/// Every Kimbo window open, newest last.
+fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<KimboWindow>())
+            .collect()
+    })
+}
+
+/// ⌘N opens a fresh window: one tab, whatever the saved session holds, and
+/// no session autosave (two windows writing one session.json would
+/// overwrite each other). The first window keeps its restored tabs.
+#[gpui::test]
+async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
+    let home = install(cx);
+    cx.update(|cx| {
+        let mut startup = Startup::load(DataPaths::from_home(&home));
+        startup.tabs = vec![Some(home.clone()); 3];
+        startup.active = 0;
+        startup.home = Some(home.clone());
+        cx.set_global(startup);
+    });
+    let (first, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    assert_eq!(tab_count(&mut vcx, first), 3, "setup: the session's tabs");
+
+    vcx.simulate_keystrokes("cmd-n");
+    settle(&mut vcx);
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 2, "⌘N opened a window");
+    let fresh = *windows.iter().find(|w| **w != first).unwrap();
+    let mut fresh_vcx = VisualTestContext::from_window(fresh.into(), cx);
+    assert_eq!(
+        tab_count(&mut fresh_vcx, fresh),
+        1,
+        "a fresh window: one tab"
+    );
+    // A change in the fresh window would save at once with an autosave.
+    fresh
+        .update(&mut fresh_vcx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::NewTab), cx)
+        })
+        .unwrap();
+    settle(&mut fresh_vcx);
+    assert_eq!(tab_count(&mut fresh_vcx, fresh), 2, "setup: the new tab");
+    cx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 2);
+    settle(&mut fresh_vcx);
+    let writes = fresh
+        .update(&mut fresh_vcx, |root, _, _| root.session_writes_run())
+        .unwrap();
+    assert_eq!(writes, 0, "the fresh window writes no session");
+    assert_eq!(tab_count(&mut vcx, first), 3, "the first window keeps 3");
+}
+
+/// A menu item dispatches through `App::dispatch_action`, which reaches
+/// the active window only.
+#[gpui::test]
+async fn menu_actions_reach_only_the_focused_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx, IDLE_SCRIPT).await;
+    let (b, mut vcx_b) = open(cx, IDLE_SCRIPT).await;
+    vcx_b.update(|window, _| window.activate_window());
+    vcx_b.run_until_parked();
+
+    cx.update(|cx| cx.dispatch_action(&kimbo_next::NewTab));
+    settle(&mut vcx_b);
+    assert_eq!(tab_count(&mut vcx_b, b), 2, "B got the new tab");
+    assert_eq!(tab_count(&mut vcx_a, a), 1, "A is untouched");
+
+    cx.update(|cx| cx.dispatch_action(&kimbo_next::SplitRight));
+    settle(&mut vcx_b);
+    assert_eq!(pane_count(&mut vcx_b, b), 2, "B's front tab split");
+    assert_eq!(pane_count(&mut vcx_a, a), 1, "A is untouched");
+}
+
+/// The title bar's Settings button dispatches OpenSettings (settings
+/// itself arrives in block 3).
+#[gpui::test]
+async fn title_bar_settings_button_dispatches_open_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let seen = count.clone();
+    cx.update(|cx| {
+        cx.on_action(move |_: &kimbo_next::OpenSettings, _| seen.set(seen.get() + 1));
+    });
+    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    draw(&mut vcx);
+    let button = vcx
+        .debug_bounds("settings")
+        .expect("the Settings button is drawn");
+    vcx.simulate_click(button.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(count.get(), 1, "one click, one OpenSettings");
 }

@@ -144,17 +144,33 @@ fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWin
     let _ = (look, window, cx);
 }
 
+/// What a new window opens with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// The main window: the saved session's tabs and the session autosave
+    /// (with a `Startup` global).
+    Session,
+    /// File > New Window: one tab in the launch's default folder, no
+    /// autosave. Two windows writing one `session.json` would overwrite
+    /// each other; per-window sessions are the session block's.
+    Fresh,
+}
+
 impl KimboWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
         let look = look::current(cx).clone();
         // With a `Startup` global (the app), today's tabs (its look is the
         // `Look` global, see `startup::install`); without one (tests, the
-        // bench), one tab.
-        let startup = cx.try_global::<Startup>().map(|s| {
-            let dirs: Vec<Option<PathBuf>> =
-                s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-            (dirs, s.active)
+        // bench), one tab. A fresh window opens one tab in the default
+        // folder either way.
+        let startup = cx.try_global::<Startup>().map(|s| match opening {
+            Opening::Session => {
+                let dirs: Vec<Option<PathBuf>> =
+                    s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
+                (dirs, s.active)
+            }
+            Opening::Fresh => (vec![s.launch_dir(None)], 0),
         });
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
@@ -208,6 +224,7 @@ impl KimboWindow {
         }
         let autosave = cx
             .try_global::<Startup>()
+            .filter(|_| opening == Opening::Session)
             .map(|s| s.data.clone())
             .map(|data| {
                 let timer = cx.spawn(
@@ -808,17 +825,33 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
     open_window_with(options, cx)
 }
 
+/// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
+/// the launch's default folder, whatever the saved session holds, and no
+/// session autosave.
+pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    open_window_as(Opening::Fresh, options, cx)
+}
+
 /// Opens a main window with `options` (the bench opens one that does not
 /// take focus).
 pub(crate) fn open_window_with(
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
-    cx.open_window(options, |window, cx| {
+    open_window_as(Opening::Session, options, cx)
+}
+
+fn open_window_as(
+    opening: Opening,
+    options: WindowOptions,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
+    cx.open_window(options, move |window, cx| {
         // The platform window exists by now; hide AppKit's own traffic
         // lights so only Kimbo's are visible.
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
-        cx.new(|cx| KimboWindow::new(window, cx))
+        cx.new(|cx| KimboWindow::new(opening, window, cx))
     })
 }

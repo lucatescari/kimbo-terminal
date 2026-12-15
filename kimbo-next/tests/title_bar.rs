@@ -9,7 +9,7 @@
 
 use gpui::{
     point, px, size, AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    OperatingSystem, OwnedMenuItem, Pixels, Point, Rgba, TestAppContext, VisualTestContext,
+    OwnedMenuItem, Pixels, Point, Rgba, TestAppContext, VisualTestContext,
     WindowBackgroundAppearance, WindowHandle,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -655,106 +655,6 @@ async fn window_shortcuts_reach_the_window_controls(cx: &mut TestAppContext) {
 
     vcx_a.simulate_keystrokes("cmd-w");
     assert_eq!(calls(&vcx_a, a.into()), vec![WindowControl::Close]);
-}
-
-/// One menu item as the menu bar shows it: its title and the shortcut gpui
-/// puts on the `NSMenuItem` (the first key binding of its action).
-#[derive(Debug, PartialEq)]
-struct ShownItem {
-    title: String,
-    shortcut: Option<String>,
-}
-
-fn shown_menus(cx: &mut TestAppContext) -> Vec<(String, Vec<ShownItem>)> {
-    cx.update(|cx| {
-        let menus = cx
-            .get_menus()
-            .expect("the test platform keeps the menus it was given");
-        let keymap = cx.key_bindings();
-        let keymap = keymap.borrow();
-        menus
-            .into_iter()
-            .map(|menu| {
-                let items = menu
-                    .items
-                    .iter()
-                    .filter_map(|item| match item {
-                        OwnedMenuItem::Action { name, action, .. } => Some(ShownItem {
-                            title: name.clone(),
-                            shortcut: keymap.bindings_for_action(action.as_ref()).next().map(
-                                |binding| {
-                                    binding
-                                        .keystrokes()
-                                        .iter()
-                                        .map(|k| k.unparse(OperatingSystem::Mac))
-                                        .collect::<Vec<_>>()
-                                        .join(" ")
-                                },
-                            ),
-                        }),
-                        _ => None,
-                    })
-                    .collect();
-                (menu.name.to_string(), items)
-            })
-            .collect()
-    })
-}
-
-fn item(title: &str, shortcut: Option<&str>) -> ShownItem {
-    ShownItem {
-        title: title.into(),
-        shortcut: shortcut.map(Into::into),
-    }
-}
-
-/// The menu bar has an app menu with Quit (⌘Q), a File menu with New Tab
-/// (⌘T), Close Pane (⌘W) and Close Tab (⌘⇧W), a View menu with Split Right (⌘D) and Split
-/// Down (⌘⇧D), and a menu named exactly "Window" (gpui makes
-/// that one AppKit's Windows menu) with Minimize (⌘M), Zoom, Enter Full
-/// Screen (⌃⌘F), Show Next Tab (⌘]), Show Previous Tab (⌘[) and Close
-/// (the whole window, no key: ⌘W is Close Pane, which closes the tab with
-/// its last pane and the window with its last tab). The shortcuts are what gpui writes onto the
-/// `NSMenuItem`s, so each one stays a real menu accelerator instead of
-/// falling through to a macOS default.
-#[gpui::test]
-fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
-    install(cx);
-    assert_eq!(
-        shown_menus(cx),
-        vec![
-            (
-                "Kimbo Next".to_string(),
-                vec![item("Quit Kimbo Next", Some("cmd-q"))]
-            ),
-            (
-                "File".to_string(),
-                vec![
-                    item("New Tab", Some("cmd-t")),
-                    item("Close Pane", Some("cmd-w")),
-                    item("Close Tab", Some("cmd-shift-w")),
-                ]
-            ),
-            (
-                "View".to_string(),
-                vec![
-                    item("Split Right", Some("cmd-d")),
-                    item("Split Down", Some("cmd-shift-d")),
-                ]
-            ),
-            (
-                "Window".to_string(),
-                vec![
-                    item("Minimize", Some("cmd-m")),
-                    item("Zoom", None),
-                    item("Enter Full Screen", Some("ctrl-cmd-f")),
-                    item("Show Next Tab", Some("cmd-]")),
-                    item("Show Previous Tab", Some("cmd-[")),
-                    item("Close", None),
-                ]
-            ),
-        ]
-    );
 }
 
 /// The window reports "Kimbo Next" to the OS (Mission Control, Window menu).
