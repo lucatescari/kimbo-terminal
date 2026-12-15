@@ -14,7 +14,9 @@
 //! process: no machine name, no user, the home folder shown as `~`, any
 //! other `/Users/<name>` path, `NAME=value` pairs and e-mail addresses
 //! redacted. The app never attaches terminal contents, scrollback or
-//! command lines to an event.
+//! command lines to an event. Std panics quote the data they failed on, so
+//! a panic's value is its location and its message with every quoted span
+//! redacted, at most 200 characters; breadcrumb messages too.
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -81,7 +83,9 @@ pub fn init(enabled: bool) -> Option<sentry::ClientInitGuard> {
     if !enabled {
         return None;
     }
-    Some(sentry::init(options(true)))
+    let guard = sentry::init(options(true));
+    install_location_hook();
+    Some(guard)
 }
 
 /// Removes what could identify the user from an event: the machine name,
@@ -95,6 +99,7 @@ pub fn scrub(event: Event<'static>) -> Option<Event<'static>> {
 }
 
 fn scrub_with(mut event: Event<'static>, home: Option<&str>) -> Option<Event<'static>> {
+    redact_event(&mut event);
     event.server_name = None;
     event.user = None;
     event.request = None;
@@ -144,6 +149,78 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     // release) is not an address.
     Regex::new(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b").expect("valid regex")
 });
+
+/// The longest panic or breadcrumb message sent, in characters.
+const MAX_MESSAGE_CHARS: usize = 200;
+
+thread_local! {
+    /// Where this thread's last panic happened (`file:line`), for
+    /// [`scrub`] to put in front of the redacted message.
+    static PANIC_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Notes each panic's location for the panic event. Installed after
+/// Sentry's own hook, so it runs first and the event can carry it.
+/// Calling it again only adds a layer that notes the same location.
+pub fn install_location_hook() {
+    let next = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()));
+        PANIC_AT.with(|p| *p.borrow_mut() = at);
+        next(info);
+    }));
+}
+
+/// A char literal as std's `Debug` prints it: `'x'`, `'\''`, `'\u{202e}'`.
+static CHAR_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"'(?:[^'\\]|\\u\{[0-9A-Fa-f]{1,6}\}|\\.)'").expect("valid regex"));
+static BACKTICKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").expect("valid regex"));
+
+/// A panic or breadcrumb message as it may leave the process: std quotes
+/// the data it failed on (a str slice quotes the string, terminal text
+/// included), so the message is cut at " of `", every backtick span and
+/// char literal becomes `<redacted>` (a lone backtick redacts the rest),
+/// and at most [`MAX_MESSAGE_CHARS`] characters stay.
+fn redact_message(text: &str) -> String {
+    let text = text.find(" of `").map_or(text, |at| &text[..at]);
+    let out = BACKTICKED.replace_all(text, "<redacted>");
+    let mut out = CHAR_LITERAL.replace_all(&out, "<redacted>").into_owned();
+    if let Some(at) = out.find('`') {
+        out.truncate(at);
+        out.push_str("<redacted>");
+    }
+    match out.char_indices().nth(MAX_MESSAGE_CHARS) {
+        Some((at, _)) => out[..at].to_string(),
+        None => out,
+    }
+}
+
+/// Exception values and breadcrumb messages redacted
+/// ([`redact_message`]); a panic's value gets the location in front.
+fn redact_event(event: &mut Event<'static>) {
+    let at = PANIC_AT.with(|p| p.borrow_mut().take());
+    for exception in event.exception.values.iter_mut() {
+        let Some(value) = exception.value.as_deref() else {
+            continue;
+        };
+        let clean = redact_message(value);
+        let panic = exception
+            .mechanism
+            .as_ref()
+            .is_some_and(|m| m.ty == "panic");
+        exception.value = Some(match (&at, panic) {
+            (Some(at), true) => format!("{at}: {clean}"),
+            _ => clean,
+        });
+    }
+    for crumb in event.breadcrumbs.values.iter_mut() {
+        if let Some(message) = crumb.message.as_deref() {
+            crumb.message = Some(redact_message(message));
+        }
+    }
+}
 
 /// Turns crash reports off at once (the setting was switched off): the
 /// process's client is closed, so every hub that shares it, on any thread,
@@ -293,6 +370,7 @@ mod tests {
         // The defaults `sentry::init` adds: the panic hook, contexts (which
         // fill in the machine name) and stack traces.
         let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        install_location_hook();
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/x".into());
         let message = format!("cannot open {home}/secret/file with API_KEY=s3cr3t");
         Hub::run(hub.clone(), || {
@@ -307,14 +385,99 @@ mod tests {
             .collect();
         assert_eq!(events.len(), 1, "one panic event");
         let event = &events[0];
-        assert_eq!(
-            event.exception.values[0].value.as_deref(),
-            Some("cannot open ~/secret/file with API_KEY=[redacted]")
-        );
+        // The panic's location, then the scrubbed message.
+        let value = event.exception.values[0].value.as_deref().unwrap();
+        let (at, rest) = value.split_once(": ").expect("location: message");
+        assert!(at.starts_with("src/telemetry.rs:"), "{value}");
+        assert_eq!(rest, "cannot open ~/secret/file with API_KEY=[redacted]");
         assert!(event.server_name.is_none(), "{:?}", event.server_name);
         let all = serde_json::to_string(event).unwrap();
         assert!(!all.contains(&home), "no home path anywhere");
         assert!(!all.contains("s3cr3t"), "no env value anywhere");
+    }
+
+    /// A std panic quotes the data it failed on (a str slice quotes the
+    /// whole string, terminal text included): only the location and the
+    /// message with every quoted span redacted leave the process.
+    #[test]
+    fn panic_messages_lose_quoted_data() {
+        let transport = TestTransport::new();
+        let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        install_location_hook();
+        let text = String::from("SECRET-TOKEN \u{e9}");
+        Hub::run(hub.clone(), || {
+            // Today's std quotes the char; older ones (and the shape the
+            // second panic copies) quote the whole string too.
+            let end = std::hint::black_box(14);
+            let result = std::panic::catch_unwind(|| text[..end].len());
+            assert!(result.is_err());
+            let result = std::panic::catch_unwind(|| {
+                panic!(
+                    "byte index 14 is not a char boundary; it is inside '\u{e9}' \
+                     (bytes 13..15) of `{text}`"
+                )
+            });
+            assert!(result.is_err());
+        });
+        hub.client().unwrap().flush(None);
+        let events: Vec<_> = transport
+            .fetch_and_clear_events()
+            .into_iter()
+            .filter(|e| e.level == Level::Fatal)
+            .collect();
+        assert_eq!(events.len(), 2, "two panic events");
+        for event in &events {
+            let all = serde_json::to_string(event).unwrap();
+            assert!(!all.contains("SECRET-TOKEN"), "terminal text sent: {all}");
+            assert!(!all.contains('\u{e9}'), "the char sent: {all}");
+        }
+        let values: Vec<&str> = events
+            .iter()
+            .map(|e| e.exception.values[0].value.as_deref().unwrap())
+            .collect();
+        for value in &values {
+            assert!(
+                value.starts_with("src/telemetry.rs:"),
+                "the location first: {value}"
+            );
+        }
+        assert!(
+            values[0].ends_with(
+                ": end byte index 14 is not a char boundary; it is inside <redacted> (bytes 13..15 of string)"
+            ),
+            "{}",
+            values[0]
+        );
+        assert!(
+            values[1].ends_with(
+                ": byte index 14 is not a char boundary; it is inside <redacted> (bytes 13..15)"
+            ),
+            "{}",
+            values[1]
+        );
+    }
+
+    #[test]
+    fn redaction_rules() {
+        assert_eq!(
+            redact_message("left `a` right `b c` x"),
+            "left <redacted> right <redacted> x"
+        );
+        assert_eq!(
+            redact_message("inside '\\'' and 'q' and '\\u{202e}' end"),
+            "inside <redacted> and <redacted> and <redacted> end"
+        );
+        assert_eq!(
+            redact_message("byte index 9 is out of bounds of `secret`"),
+            "byte index 9 is out of bounds"
+        );
+        assert_eq!(redact_message("open `abc"), "open <redacted>");
+        assert_eq!(
+            redact_message("don't panic, it's fine"),
+            "don't panic, it's fine"
+        );
+        let long = "x".repeat(500);
+        assert_eq!(redact_message(&long).chars().count(), MAX_MESSAGE_CHARS);
     }
 
     #[test]
