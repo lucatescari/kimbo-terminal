@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Kimbo now also saves your interface settings and open tabs as JSON files in its settings folder, so a future version can carry them over.
+- **Try Kimbo Next.** On the unstable channel, Settings > About now has a Kimbo Next section. It downloads a preview of the new Kimbo, rebuilt in Rust, checks that the download is genuine, and opens the installer. Kimbo Next is a separate app. It starts with your current settings, themes and tabs, keeps its own changes in its own folder, and never changes this app's files.
 
 ## 1.2.8 - 2026-12-13
 
