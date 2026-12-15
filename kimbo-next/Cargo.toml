@@ -71,6 +71,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSBundle",
     "NSString",
     "NSDictionary",
+    "NSGeometry",
+    "NSValue",
+    "NSArray",
 ] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
@@ -79,9 +82,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
     "NSAppearance",
+    "NSBezierPath",
+    "NSColor",
     "NSEvent",
+    "NSImage",
     "NSResponder",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
 ] }
 
@@ -164,6 +171,14 @@ harness = false
 [[test]]
 name = "accessibility"
 path = "tests/accessibility.rs"
+harness = false
+
+# The blur probe (KIMBO_NEXT_BLUR_PROBE): a real window's view tree, hit
+# tests and in-process key events, so a real gpui `Application` on the
+# main thread, as in vibrancy.
+[[test]]
+name = "blur_probe"
+path = "tests/blur_probe.rs"
 harness = false
 
 # The engines run optimized in debug and test builds. The pane tests time

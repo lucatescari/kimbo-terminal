@@ -95,6 +95,48 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
     let _ = (window, dark);
 }
 
+/// `KIMBO_NEXT_BLUR_PROBE=1` at start: the spike 1c blur probe
+/// (`platform::scrim_probe`) over every window this process opens.
+fn blur_probe_requested() -> bool {
+    std::env::var_os("KIMBO_NEXT_BLUR_PROBE").is_some_and(|v| v == "1")
+}
+
+/// Attaches the blur probe with a 400 x 240 hole in the centre, tinted with
+/// the theme's `scrim`, and sets its blur radius once AppKit has built the
+/// backdrop layer (a display pass later).
+fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWindow>) {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::platform::scrim_probe;
+        let viewport = window.viewport_size();
+        let hole = size(px(400.0), px(240.0));
+        let origin = gpui::point(
+            (viewport.width - hole.width) / 2.0,
+            (viewport.height - hole.height) / 2.0,
+        );
+        let tint = look.rgba(TokenKey::Scrim);
+        if let Err(error) = scrim_probe::attach(window, Bounds::new(origin, hole), tint) {
+            log::warn!("blur probe not attached: {error:#}");
+            return;
+        }
+        cx.spawn_in(
+            window,
+            async move |_: WeakEntity<KimboWindow>, cx: &mut gpui::AsyncWindowContext| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = cx.update(|window, _| {
+                    let set = scrim_probe::set_blur_radius(window, scrim_probe::RADIUS);
+                    log::info!("blur probe radius set on {set} backdrop layer(s)");
+                });
+            },
+        )
+        .detach();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (look, window, cx);
+}
+
 impl KimboWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
@@ -111,9 +153,20 @@ impl KimboWindow {
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
         refresh_vibrancy(window, vibrancy_dark);
-        let activation = cx.observe_window_activation(window, |this, window, cx| {
+        let blur_probe = blur_probe_requested();
+        if blur_probe {
+            attach_blur_probe(&look, window, cx);
+        }
+        let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
+            #[cfg(target_os = "macos")]
+            if blur_probe {
+                crate::platform::scrim_probe::set_blur_radius(
+                    window,
+                    crate::platform::scrim_probe::RADIUS,
+                );
+            }
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
