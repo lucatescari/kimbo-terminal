@@ -336,6 +336,17 @@ pub fn printable(text: &str) -> String {
         .collect()
 }
 
+/// Unicode's bidirectional formatting characters (the Arabic letter
+/// mark, marks, embeddings, overrides and isolates: U+061C, U+200E,
+/// U+200F, U+202A to U+202E, U+2066 to U+2069), which could reorder the
+/// text around them. The one list every name and title cleaner uses.
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// The Unicode line and paragraph separators (U+2028, U+2029), which are
 /// not control characters but break a line.
 fn is_line_break(c: char) -> bool {

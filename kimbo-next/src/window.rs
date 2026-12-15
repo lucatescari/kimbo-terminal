@@ -65,7 +65,7 @@ pub const MAX_TITLE_LABEL_CHARS: usize = 60;
 pub fn window_title(label: &str) -> String {
     let clean: String = label
         .chars()
-        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {
@@ -76,15 +76,6 @@ pub fn window_title(label: &str) -> String {
         shown = format!("{}…", shown.trim_end());
     }
     format!("{shown} · {WINDOW_TITLE}")
-}
-
-/// Unicode's bidirectional formatting characters (marks, embeddings,
-/// overrides and isolates), which could reorder the rest of a menu item.
-pub(crate) fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 /// Root view of every Kimbo window. Its colours come from the shared

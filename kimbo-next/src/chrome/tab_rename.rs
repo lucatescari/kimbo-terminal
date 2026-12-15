@@ -69,17 +69,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 pub fn clean_title(raw: &str) -> Option<String> {
     let kept: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
         .collect();
     let cut: String = kept.trim().chars().take(TITLE_MAX_CHARS).collect();
     let cut = cut.trim_end();
     (!cut.is_empty()).then(|| cut.to_string())
-}
-
-/// Marks, embeddings, overrides and isolates (U+061C, U+200E, U+200F,
-/// U+202A to U+202E, U+2066 to U+2069).
-fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// A rename in progress.

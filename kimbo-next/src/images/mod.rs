@@ -472,7 +472,7 @@ pub fn fallback_line(args: &ImageArgs, refusal: Refusal, bytes: Option<u64>) -> 
         .as_deref()
         .unwrap_or("")
         .chars()
-        .filter(|&c| !c.is_control() && !is_bidi_control(c))
+        .filter(|&c| !c.is_control() && !crate::confirm::is_bidi_control(c))
         .take(MAX_NAME_CHARS)
         .collect();
     let name = if name.is_empty() { "image" } else { &name };
@@ -494,12 +494,6 @@ pub fn fallback_line(args: &ImageArgs, refusal: Refusal, bytes: Option<u64>) -> 
         "[inline image: {name}, {geometry}, {size}, {}]",
         refusal.reason()
     )
-}
-
-/// The bidi marks, embeddings, overrides and isolates (U+200E, U+200F,
-/// U+202A to U+202E, U+2066 to U+2069).
-fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
