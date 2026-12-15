@@ -1,8 +1,9 @@
 //! The Settings pages. Each draws its rows from the settings store; the
 //! dialog draws the heading, the description and the row layout around
-//! them. Pages not filled yet draw their header only (Tasks 10 to 16).
+//! them.
 
 mod about;
+mod advanced;
 mod appearance;
 mod claude;
 mod font;
@@ -62,15 +63,6 @@ pub trait PageBody {
     }
 }
 
-/// A page with no rows yet.
-struct Header;
-
-impl PageBody for Header {
-    fn sections(&mut self, _cx: &mut Context<SettingsView>) -> Vec<Section> {
-        Vec::new()
-    }
-}
-
 /// The body of `page`, its controls subscribed through `cx`.
 pub fn build(
     page: SettingsPage,
@@ -85,7 +77,7 @@ pub fn build(
         SettingsPage::Keybinds => Box::new(keybinds::Keybinds::new(window, cx)),
         SettingsPage::Kimbo => Box::new(kimbo::Kimbo::new(window, cx)),
         SettingsPage::ClaudeCode => Box::new(claude::Claude),
+        SettingsPage::Advanced => Box::new(advanced::Advanced::new(window, cx)),
         SettingsPage::About => Box::new(about::About::new(window, cx)),
-        _ => Box::new(Header),
     }
 }

@@ -2939,8 +2939,9 @@ async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
         )]
     );
     bounds(&mut vcx, "coming-soon:Claude Code integration");
-    // Nothing on the page takes the keys: Tab reaches Close in as many
-    // steps as on a page with no controls at all (Advanced, header only).
+    // Nothing on the page takes the keys: Tab reaches Close after the
+    // dialog's own stops only, the nav items (a page with no controls at
+    // all; Advanced, the old baseline, has controls since Task 16).
     let tabs_to_close = |vcx: &mut VisualTestContext, view: &Entity<SettingsView>| {
         vcx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         draw(vcx);
@@ -2955,14 +2956,9 @@ async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
         panic!("Tab never reached Close");
     };
     let claude = tabs_to_close(&mut vcx, &view);
-    let advanced = open_page(&mut vcx, a, SettingsPage::Advanced);
-    assert_eq!(
-        vcx.update(|_, cx| advanced.read(cx).heading_shown().to_string()),
-        "Advanced"
-    );
     assert_eq!(
         claude,
-        tabs_to_close(&mut vcx, &advanced),
+        SettingsPage::ALL.len() + 1,
         "no tab stop on the page"
     );
 }
@@ -3058,4 +3054,309 @@ async fn prompt_jump_follows_the_integration_setting(cx: &mut TestAppContext) {
     vcx_b.simulate_keystrokes("cmd-shift-down");
     assert_eq!(top_row(&mut vcx_b, &view_b), "$ cmd3", "no jump when off");
     assert_eq!(all_toasts(&mut vcx_b, b).len(), 1, "the hint in B");
+}
+
+// Advanced page (Task 16).
+
+fn open_advanced(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    open_page(vcx, handle, SettingsPage::Advanced)
+}
+
+/// Every pane's options in the window, hidden tabs too.
+fn pane_options(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Vec<kimbo_next::term_view::TerminalOptions> {
+    handle
+        .update(vcx, |root, _, cx| {
+            let mut out = Vec::new();
+            root.tabs()
+                .for_each_view(cx, |view, _| out.push(view.options().clone()));
+            out
+        })
+        .expect("window open")
+}
+
+const CRASH: &str = "Send anonymous crash reports";
+
+#[gpui::test]
+async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    a.update(&mut vcx_a, |root, window, cx| {
+        root.new_tab_in(None, window, cx)
+    })
+    .unwrap();
+    settle(&mut vcx_a);
+    let view = open_advanced(&mut vcx_a, a);
+    assert_eq!(
+        rows_shown(&mut vcx_a, &view),
+        [
+            (
+                "Scrollback lines".to_string(),
+                "How many lines Kimbo keeps in memory per pane.".to_string()
+            ),
+            ("Cursor style".to_string(), String::new()),
+            ("Cursor blink".to_string(), String::new()),
+            (
+                "Config file".to_string(),
+                "~/Library/Application Support/kimbo-next/config.toml".to_string()
+            ),
+            (
+                "Reset all settings".to_string(),
+                "Clears your preferences and applies the defaults.".to_string()
+            ),
+            (
+                CRASH.to_string(),
+                "Opt-in. Sends crashes and JS errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart.".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        ["Performance", "Cursor", "Config", "Privacy"]
+            .map(gpui::SharedString::from)
+            .to_vec()
+    );
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Scrollback lines").as_deref(),
+        Some("10000")
+    );
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Config file").as_deref(),
+        Some("~/Library/Application Support/kimbo-next/config.toml")
+    );
+
+    type_number(&mut vcx_a, "Scrollback lines", "2000");
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        draw(vcx);
+        let all = pane_options(vcx, h);
+        assert!(!all.is_empty());
+        for o in &all {
+            assert_eq!(o.scrollback_lines, 2000, "every pane takes the limit");
+        }
+    }
+    assert_eq!(pane_options(&mut vcx_a, a).len(), 2, "both tabs of A");
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Scrollback lines").as_deref(),
+        Some("2000"),
+        "no decimals"
+    );
+
+    click_on(&mut vcx_a, "chip:Bar");
+    draw(&mut vcx_b);
+    let view_b = front_view(&mut vcx_b, b);
+    let shape = vcx_b.update(|_, cx| view_b.read(cx).pane().engine().cursor().shape);
+    assert_eq!(shape, kimbo_next::engine::CursorShape::Bar, "B's cursor");
+
+    assert!(!switch_off(&mut vcx_a, "Cursor blink"), "on by default");
+    click_on(&mut vcx_a, "switch:Cursor blink");
+    assert!(switch_off(&mut vcx_a, "Cursor blink"));
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        draw(vcx);
+        for o in pane_options(vcx, h) {
+            assert!(!o.cursor_blink, "blink off in every pane");
+            assert_eq!(o.cursor_shape, kimbo_next::engine::CursorShape::Bar);
+        }
+    }
+    wait_saved(&mut vcx_a);
+    let saved = own_config(&home);
+    assert_eq!(saved.scrollback.lines, 2000);
+    assert_eq!(saved.cursor.style, "bar");
+    assert!(!saved.cursor.blink);
+}
+
+#[gpui::test]
+async fn open_in_editor_materialises_the_own_file(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.config.font.size = 15.0));
+    wait_saved(&mut vcx);
+    let own = home.join("Library/Application Support/kimbo-next/config.toml");
+    std::fs::remove_file(&own).expect("setup: the save wrote it");
+    open_advanced(&mut vcx, a);
+    click_on(&mut vcx, "button:Open in editor");
+    settle(&mut vcx);
+    assert!(own.exists(), "the own config.toml is written first");
+    assert_eq!(
+        own_config(&home).font.size,
+        15.0,
+        "from the current settings"
+    );
+    let parsed =
+        kimbo_next::settings::model::parse_config(&std::fs::read(&own).unwrap()).expect("parses");
+    assert_eq!(
+        kimbo_next::settings::model::config_bytes(&parsed),
+        kimbo_next::settings::model::config_bytes(&current_settings(&mut vcx).config),
+        "the current settings"
+    );
+    assert_eq!(vcx.opened_path().as_deref(), Some(own.as_path()));
+    assert!(all_toasts(&mut vcx, a).is_empty(), "no toast");
+}
+
+#[gpui::test]
+async fn open_in_editor_reports_a_failed_write(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = install(cx);
+    let own_dir = home.join("Library/Application Support/kimbo-next");
+    std::fs::create_dir_all(&own_dir).unwrap();
+    let _ = std::fs::remove_file(own_dir.join("config.toml"));
+    std::fs::set_permissions(&own_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let (a, mut vcx) = open(cx).await;
+    open_advanced(&mut vcx, a);
+    click_on(&mut vcx, "button:Open in editor");
+    settle(&mut vcx);
+    std::fs::set_permissions(&own_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let toasts = all_toasts(&mut vcx, a);
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].kind, kimbo_next::toast::ToastKind::Error);
+    assert_eq!(toasts[0].message, "Couldn't open config in editor");
+    let own = own_dir.join("config.toml");
+    let detail = toasts[0].detail.clone().unwrap_or_default();
+    assert!(
+        detail.starts_with(&format!("{}\n", own.display())),
+        "the detail starts with the own path: {detail:?}"
+    );
+    assert!(
+        detail.len() > own.display().to_string().len() + 1,
+        "and the error"
+    );
+    assert_eq!(vcx.opened_path(), None, "nothing opened");
+}
+
+#[gpui::test]
+async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
+    let home = install_with(cx, |home| {
+        let today = home.join("Library/Application Support/kimbo");
+        std::fs::create_dir_all(&today).unwrap();
+        std::fs::write(today.join("config.toml"), "[scrollback]\nlines = 5000\n").unwrap();
+        std::fs::write(today.join("ui-prefs.json"), r#"{"confirmQuit": false}"#).unwrap();
+    });
+    let today = home.join("Library/Application Support/kimbo");
+    let snapshot = |dir: &std::path::Path| {
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let legacy_before = snapshot(&today);
+    let (a, mut vcx) = open(cx).await;
+    assert_eq!(current_settings(&mut vcx).config.scrollback.lines, 5000);
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| {
+            s.config.theme.name = "kimbo-light".into();
+            s.config.font.size = 18.0;
+        });
+        // As the Keybinds page's capture does: rebind, then save.
+        let chord = kimbo_next::keys::chord::Chord::parse("cmd-alt-t").unwrap();
+        kimbo_next::keys::keymap::rebind(cx, "new_tab", &chord).expect("rebinds");
+        let bindings = kimbo_next::keys::keymap::overrides(cx)
+            .into_iter()
+            .collect();
+        kimbo_next::settings::update(cx, move |s| s.config.keybindings.bindings = bindings);
+    });
+    wait_saved(&mut vcx);
+    assert_eq!(
+        own_config(&home)
+            .keybindings
+            .bindings
+            .get("new_tab")
+            .map(String::as_str),
+        Some("cmd-alt-t"),
+        "setup: the rebind is saved"
+    );
+    let changed = current_settings(&mut vcx);
+    let view = open_advanced(&mut vcx, a);
+
+    click_on(&mut vcx, "button:Reset…");
+    assert_eq!(
+        vcx.pending_prompt(),
+        Some((
+            "Reset all settings to defaults?".to_string(),
+            "This cannot be undone.".to_string()
+        ))
+    );
+    vcx.simulate_prompt_answer("Cancel");
+    settle(&mut vcx);
+    assert!(
+        current_settings(&mut vcx) == changed,
+        "Cancel changes nothing"
+    );
+    assert_eq!(
+        vcx.update(|_, cx| kimbo_next::look::current(cx).theme.slug.clone()),
+        "kimbo-light"
+    );
+
+    click_on(&mut vcx, "button:Reset…");
+    vcx.simulate_prompt_answer("Reset");
+    settle(&mut vcx);
+    wait_saved(&mut vcx);
+    let mut now = current_settings(&mut vcx);
+    let defaults = kimbo_next::settings::model::Settings::defaults();
+    now.config.general.default_shell = defaults.config.general.default_shell.clone();
+    assert!(now == defaults, "the defaults: {now:?}");
+    assert_eq!(
+        vcx.update(|_, cx| kimbo_next::look::current(cx).theme.slug.clone()),
+        "kimbo-dark"
+    );
+    let fonts = pane_fonts(&mut vcx, a);
+    assert!(!fonts.is_empty());
+    for font in fonts {
+        assert_eq!(
+            (font.family.to_string(), font.size),
+            ("Geist Mono".to_string(), 12.5)
+        );
+    }
+    assert!(settings(&mut vcx, a).is_some(), "Settings still open");
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).page()),
+        SettingsPage::Advanced
+    );
+    // Both own files hold the defaults, so today's are no longer read.
+    let own = home.join("Library/Application Support/kimbo-next");
+    assert_eq!(own_config(&home).scrollback.lines, 10000);
+    assert!(own.join("ui-prefs.json").exists(), "ui-prefs.json written");
+    assert_eq!(snapshot(&today), legacy_before, "today's folder unchanged");
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    let tabs = tab_count(&mut vcx, a);
+    vcx.simulate_keystrokes("cmd-t");
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, a), tabs + 1, "⌘T is New Tab again");
+}
+
+#[gpui::test]
+async fn crash_report_toggle_is_coming_soon(cx: &mut TestAppContext) {
+    install_with(cx, |home| {
+        let today = home.join("Library/Application Support/kimbo");
+        std::fs::create_dir_all(&today).unwrap();
+        std::fs::write(today.join("config.toml"), "[telemetry]\nenabled = true\n").unwrap();
+    });
+    let (a, mut vcx) = open(cx).await;
+    assert!(current_settings(&mut vcx).config.telemetry.enabled);
+    open_advanced(&mut vcx, a);
+    assert!(!switch_off(&mut vcx, CRASH), "shows today's value");
+    let tag = bounds(&mut vcx, &format!("coming-soon:{CRASH}"));
+    let row = bounds(&mut vcx, "settings-row-5");
+    assert!(row.contains(&tag.center()), "the tag sits in its row");
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, &format!("switch:{CRASH}"));
+    assert!(!switch_off(&mut vcx, CRASH), "still on");
+    assert!(current_settings(&mut vcx).config.telemetry.enabled);
+    assert_eq!(saves_run(&mut vcx), saves, "no save");
 }
