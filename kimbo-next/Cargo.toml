@@ -192,3 +192,11 @@ opt-level = 3
 
 [profile.dev.package.alacritty_terminal]
 opt-level = 3
+
+# Compares a 1280 x 800 window with measures taken from the design boards
+# (kimbo-dark and kimbo-light). Real Metal frames, own runner, as
+# look_pixels. `-- --regen` rewrites the measures from the board PNGs.
+[[test]]
+name = "look_boards"
+path = "tests/look_boards.rs"
+harness = false
