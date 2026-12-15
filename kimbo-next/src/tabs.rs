@@ -50,7 +50,7 @@ use crate::engine::{ClipboardKind, EngineEvent};
 use crate::look::{self, Look};
 use crate::pane::Pane;
 use crate::panes::{
-    osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
+    local_osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
 };
 use crate::term_view::{spawn_pane_with, TerminalEvent, TerminalView};
 use crate::KimboWindow;
@@ -853,7 +853,7 @@ impl Tabs {
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {
-                if let Some(path) = osc7_path(value) {
+                if let Some(path) = local_osc7_path(value) {
                     tab.panes.set_osc7_cwd(pane, path);
                     push_link_cwd(&tab.panes, pane, cx);
                     cx.notify();

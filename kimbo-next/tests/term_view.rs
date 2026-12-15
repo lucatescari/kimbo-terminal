@@ -857,6 +857,53 @@ async fn thumb_drag_into_the_grid_reports_nothing(cx: &mut TestAppContext) {
     }
 }
 
+/// T20 review minor. A thumb drag whose release was lost (the button
+/// came up outside the window) ends at the next motion with no button
+/// held: that motion is the program's again, and the view does not scroll.
+#[gpui::test]
+async fn thumb_drag_ends_when_no_button_is_held(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+    install_with(
+        cx,
+        "stty -icanon echo echoctl; seq 1 200; printf '\\033[?1003h'; exec cat >/dev/null",
+        None,
+        false,
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    seq_screen(&mut vcx, &view);
+    wait_tracking(&mut vcx, &view);
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scroll_lines(1);
+            v.scroll_lines(-1);
+            cx.notify();
+        })
+    });
+    draw(&mut vcx);
+    let bar = scrollbar(&mut vcx, &view).expect("scroll_lines shows the thumb");
+    vcx.simulate_mouse_down(bar.thumb.center(), MouseButton::Left, Modifiers::none());
+    // No release: it happened outside the window. Motion with no button.
+    let at = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(30, 2))
+        .expect("a frame")
+        .center();
+    vcx.simulate_mouse_move(at, None, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        offset(&mut vcx, &view),
+        0,
+        "the lost drag scrolled the view"
+    );
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !reported(&mut vcx, &view) {
+        assert!(
+            Instant::now() < deadline,
+            "motion after the lost release was not reported: {:#?}",
+            screen_text(&mut vcx, &view)
+        );
+    }
+}
+
 /// T21 review minor. The alternate screen has no scrollbar, even right
 /// after a scroll request.
 #[gpui::test]

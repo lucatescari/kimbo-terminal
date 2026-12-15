@@ -14,12 +14,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, WindowHandle,
+    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, WindowHandle,
 };
 use kimbo_next::chrome::tab_row::tab_close_selector;
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::panes::PaneId;
-use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView, ACTIVATION_GUARD};
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
 
@@ -169,21 +170,47 @@ fn reported(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
     screen(vcx, view).iter().any(|r| r.contains("^[[M"))
 }
 
-/// Clicks the middle of a cell of `view`'s grid.
-fn click_cell(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
-    let at = vcx
-        .update(|_, cx| view.read(cx).cell_bounds(10, 10))
+/// The middle of a cell of `view`'s grid.
+fn cell_centre(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Point<Pixels> {
+    vcx.update(|_, cx| view.read(cx).cell_bounds(10, 10))
         .expect("a frame")
-        .center();
-    vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        .center()
+}
+
+/// Clicks at `at` with `button`. `first_mouse`: the press is the one that
+/// brought the window to the front, flagged as AppKit's
+/// `acceptsFirstMouse:` makes gpui flag it (the test platform's own
+/// `simulate_mouse_down` never sets it).
+fn click_at(
+    vcx: &mut VisualTestContext,
+    at: Point<Pixels>,
+    button: MouseButton,
+    first_mouse: bool,
+) {
+    vcx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button,
+        click_count: 1,
+        first_mouse,
+    });
+    vcx.simulate_mouse_up(at, button, Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// Sends the window to the background and brings it back, as a click on
+/// it does before AppKit delivers that click.
+fn background_then_front(vcx: &mut VisualTestContext) {
+    vcx.deactivate_window();
+    assert!(!vcx.update(|window, _| window.is_window_active()));
+    vcx.update(|window, _| window.activate_window());
     vcx.run_until_parked();
 }
 
 /// The window is in the background with pane 1 focused. The click that
 /// brings it to the front lands on pane 2: the window is active, pane 2
 /// has the focus, and its program gets no mouse report for that click.
-/// Once the guard is over, a click is the program's again.
+/// The next click is the program's again.
 #[gpui::test]
 async fn activating_click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
     install(cx, Some(MOUSE_SCRIPT));
@@ -205,16 +232,9 @@ async fn activating_click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
             root.focus_pane(one, window, cx)
         })
         .expect("window open");
-    vcx.executor().advance_clock(ACTIVATION_GUARD * 2);
-    vcx.deactivate_window();
-    assert!(!vcx.update(|window, _| window.is_window_active()));
-
-    // The click that activates the window: AppKit makes it key, then
-    // delivers the press.
-    vcx.update(|window, _| window.activate_window());
-    vcx.run_until_parked();
-    vcx.executor().advance_clock(Duration::from_millis(20));
-    click_cell(&mut vcx, &second);
+    background_then_front(&mut vcx);
+    let at = cell_centre(&mut vcx, &second);
+    click_at(&mut vcx, at, MouseButton::Left, true);
     assert!(vcx.update(|window, _| window.is_window_active()));
     assert_eq!(active_pane(&mut vcx, handle), two, "pane 2 has the focus");
     let focused = vcx.update(|window, cx| second.read(cx).focus_handle().is_focused(window));
@@ -225,10 +245,8 @@ async fn activating_click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
         screen(&mut vcx, &second)
     );
 
-    // After the guard a click is reported, so the check above can see one.
-    vcx.executor()
-        .advance_clock(ACTIVATION_GUARD + Duration::from_millis(50));
-    click_cell(&mut vcx, &second);
+    // The next click is reported, so the check above can see one.
+    click_at(&mut vcx, at, MouseButton::Left, false);
     let deadline = Instant::now() + OUTPUT_WAIT;
     while !reported(&mut vcx, &second) {
         assert!(Instant::now() < deadline, "a later click was not reported");
@@ -236,8 +254,60 @@ async fn activating_click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
     assert!(!reported(&mut vcx, &first), "pane 1 never got a report");
 }
 
-/// A click on tab 2's close button 100 ms after the window came to the
-/// front closes nothing; the same click 300 ms after does.
+/// T20 review: after an activating click, a right click (here 300 ms
+/// later) is the program's: the activating flag does not outlive the
+/// press it was for.
+#[gpui::test]
+async fn right_click_after_an_activating_click_is_reported(cx: &mut TestAppContext) {
+    install(cx, Some(MOUSE_SCRIPT));
+    let (handle, mut vcx) = open(cx).await;
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let v = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &v, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    background_then_front(&mut vcx);
+    let at = cell_centre(&mut vcx, &v);
+    click_at(&mut vcx, at, MouseButton::Left, true);
+    assert!(
+        !reported(&mut vcx, &v),
+        "the activating click is not reported"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    click_at(&mut vcx, at, MouseButton::Right, false);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !reported(&mut vcx, &v) {
+        assert!(
+            Instant::now() < deadline,
+            "the right click was not reported: {:#?}",
+            screen(&mut vcx, &v)
+        );
+    }
+}
+
+/// T20 review: a window opened in the background whose first activation
+/// is a click gets the guard too (AppKit flags that press as well).
+#[gpui::test]
+async fn activating_click_on_a_new_window_is_not_reported(cx: &mut TestAppContext) {
+    install(cx, Some(MOUSE_SCRIPT));
+    let (handle, mut vcx) = open(cx).await;
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let v = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &v, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    let at = cell_centre(&mut vcx, &v);
+    click_at(&mut vcx, at, MouseButton::Left, true);
+    assert!(
+        !reported(&mut vcx, &v),
+        "the first click of a new window is reported: {:#?}",
+        screen(&mut vcx, &v)
+    );
+}
+
+/// A click on tab 2's close button that brought the window to the front
+/// closes nothing; the next click does.
 #[gpui::test]
 async fn activating_click_on_close_x_is_ignored(cx: &mut TestAppContext) {
     install(cx, Some(MOUSE_SCRIPT));
@@ -245,32 +315,18 @@ async fn activating_click_on_close_x_is_ignored(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-t");
     vcx.run_until_parked();
     assert_eq!(tab_count(&mut vcx, handle), 2);
-    vcx.executor().advance_clock(ACTIVATION_GUARD * 2);
-    vcx.deactivate_window();
-
-    vcx.update(|window, _| window.activate_window());
-    vcx.run_until_parked();
+    background_then_front(&mut vcx);
     let x = bounds(&mut vcx, tab_close_selector(1)).center();
-    vcx.executor().advance_clock(Duration::from_millis(100));
-    vcx.simulate_mouse_down(x, MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(x, MouseButton::Left, Modifiers::none());
-    vcx.run_until_parked();
+    click_at(&mut vcx, x, MouseButton::Left, true);
     assert_eq!(
         tab_count(&mut vcx, handle),
         2,
         "the activating click closes nothing"
     );
 
-    vcx.executor().advance_clock(Duration::from_millis(200));
     let x = bounds(&mut vcx, tab_close_selector(1)).center();
-    vcx.simulate_mouse_down(x, MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(x, MouseButton::Left, Modifiers::none());
-    vcx.run_until_parked();
-    assert_eq!(
-        tab_count(&mut vcx, handle),
-        1,
-        "a click 300 ms after closes it"
-    );
+    click_at(&mut vcx, x, MouseButton::Left, false);
+    assert_eq!(tab_count(&mut vcx, handle), 1, "the next click closes it");
 }
 
 /// The new tab starts in the focused pane's folder, OSC 7 first: pane 1
@@ -309,7 +365,7 @@ async fn new_tab_uses_the_focused_pane_folder(cx: &mut TestAppContext) {
         &mut vcx,
         &second,
         format!(
-            "cd {}; printf '\\033]7;file://host{}\\007'; echo in-second",
+            "cd {}; printf '\\033]7;file://localhost{}\\007'; echo in-second",
             home.display(),
             second_dir.display()
         ),
@@ -366,5 +422,103 @@ async fn new_tab_uses_the_focused_pane_folder(cx: &mut TestAppContext) {
         pwd_of_new_tab(&mut vcx, "from-one"),
         canonical(&first_dir),
         "the process folder of the focused pane 1"
+    );
+}
+
+/// Opens a tab with ⌘T and returns the folder its shell prints.
+fn pwd_of_new_tab(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    tag: &str,
+) -> String {
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let ix = handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .expect("window open");
+    let id = ids(vcx, handle, ix)[0];
+    let v = view(vcx, handle, ix, id);
+    let ok = vcx.update(|_, cx| {
+        v.read(cx)
+            .pane()
+            .write(format!("echo \"{tag}=$(pwd -P)\"\n").as_bytes())
+    });
+    assert!(ok);
+    let want = format!("{tag}=");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        if let Some(row) = screen(vcx, &v).into_iter().find(|r| r.starts_with(&want)) {
+            return row[want.len()..].to_string();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the new tab never printed its folder: {:#?}",
+            screen(vcx, &v)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// T20 review: an OSC 7 folder deleted since it was reported, or one on
+/// another host (a shell over ssh), is not where a new tab starts: it
+/// falls through to the shell's live folder.
+#[gpui::test]
+async fn new_tab_skips_a_gone_or_remote_osc7_folder(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let live = home.join("live");
+    let gone = home.join("gone");
+    let elsewhere = home.join("elsewhere");
+    for d in [&live, &gone, &elsewhere] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let canonical = |p: &PathBuf| std::fs::canonicalize(p).unwrap().display().to_string();
+    let live_name = canonical(&live);
+    let (handle, mut vcx) = open(cx).await;
+    let one = ids(&mut vcx, handle, 0)[0];
+    let first = view(&mut vcx, handle, 0, one);
+    let write = |vcx: &mut VisualTestContext, line: String| {
+        let ok = vcx.update(|_, cx| first.read(cx).pane().write(format!("{line}\n").as_bytes()));
+        assert!(ok, "the pane took the input");
+    };
+    write(
+        &mut vcx,
+        format!(
+            "cd {}; printf '\\033]7;file://{}\\007'; echo gone-set",
+            live.display(),
+            gone.display()
+        ),
+    );
+    wait_screen(&mut vcx, &first, "gone-set", |rows| {
+        rows.iter().any(|r| r == "gone-set")
+    });
+    draw(&mut vcx);
+    std::fs::remove_dir(&gone).unwrap();
+    assert_eq!(
+        pwd_of_new_tab(&mut vcx, handle, "after-delete"),
+        live_name,
+        "a deleted OSC 7 folder falls through to the live folder"
+    );
+
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .expect("window open");
+    write(
+        &mut vcx,
+        format!(
+            "printf '\\033]7;file://remotehost.example{}\\007'; echo remote-set",
+            elsewhere.display()
+        ),
+    );
+    wait_screen(&mut vcx, &first, "remote-set", |rows| {
+        rows.iter().any(|r| r == "remote-set")
+    });
+    draw(&mut vcx);
+    assert_eq!(
+        pwd_of_new_tab(&mut vcx, handle, "after-remote"),
+        live_name,
+        "a remote host's OSC 7 folder is ignored"
     );
 }

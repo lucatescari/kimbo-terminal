@@ -14,7 +14,7 @@ use gpui::{App, Entity, Subscription};
 
 use crate::term_view::TerminalView;
 
-pub use cwd::osc7_path;
+pub use cwd::{local_osc7_path, osc7_path};
 pub use tree::{
     dragged_ratio, predicted_grid, Node, PaneId, PaneTree, Split, SplitDirection, SplitId,
 };
@@ -87,13 +87,16 @@ impl PaneGroup {
     }
 
     /// The folder a pane opened from `id` starts in: the OSC 7 value, else
-    /// the shell process's folder now, else the last one read.
+    /// the shell process's folder now, else the last one read. Each only
+    /// while it is a folder that exists (one deleted since is skipped).
     pub fn cwd(&self, id: PaneId, cx: &App) -> Option<PathBuf> {
         let slot = self.panes.get(&id)?;
+        let exists = |p: &PathBuf| p.is_dir();
         slot.osc7
             .clone()
-            .or_else(|| slot.view.read(cx).pane().cwd())
-            .or_else(|| slot.polled.clone())
+            .filter(exists)
+            .or_else(|| slot.view.read(cx).pane().cwd().filter(exists))
+            .or_else(|| slot.polled.clone().filter(exists))
     }
 
     /// The folder the head and tab label show for `id` without asking the

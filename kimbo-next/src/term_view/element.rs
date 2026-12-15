@@ -12,8 +12,8 @@
 use gpui::{
     fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, CursorStyle,
     DispatchPhase, Element, ElementId, Entity, GlobalElementId, HitboxBehavior, InspectorElementId,
-    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, Style, TextAlign,
-    Window,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    Style, TextAlign, Window,
 };
 
 use super::ime::TerminalInputHandler;
@@ -170,6 +170,12 @@ impl Element for TerminalElement {
         let view = self.view.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
             if phase != DispatchPhase::Capture || !view.read(cx).scrollbar_dragging() {
+                return;
+            }
+            // No button held: the release was lost (it came up outside the
+            // window). The drag ends and this motion is the grid's again.
+            if event.pressed_button != Some(MouseButton::Left) {
+                view.update(cx, |view, cx| view.scrollbar_up(cx));
                 return;
             }
             view.update(cx, |view, cx| view.scrollbar_move(event.position, cx));
