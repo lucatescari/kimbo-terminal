@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{point, px, App, ScrollHandle, Task};
 
-use crate::look::metrics::TAB_GAP;
+use crate::look::metrics::{TAB_GAP, TAB_ROW_HEIGHT};
 use crate::tabs::{TabId, Tabs};
 
 /// How far (px) the pointer moves from the press before it is a drag.
@@ -208,6 +208,18 @@ impl TabStrip {
         (f32::from(b.left()), f32::from(b.right()))
     }
 
+    /// Whether `y` is within the tab row's height (the strip is centred
+    /// in the row).
+    fn in_row(&self, y: f32) -> bool {
+        let mid = f32::from(self.scroll.bounds().center().y);
+        (y - mid).abs() <= TAB_ROW_HEIGHT / 2.0
+    }
+
+    /// Whether `pos` is over the strip (last frame).
+    pub(crate) fn contains(&self, pos: gpui::Point<gpui::Pixels>) -> bool {
+        self.scroll.bounds().contains(&pos)
+    }
+
     /// The tabs' widths in the last frame.
     fn widths(&self) -> Vec<f32> {
         let mut out = Vec::new();
@@ -352,8 +364,9 @@ impl TabStrip {
         Some(Preview { from, shifts })
     }
 
-    /// The press was released: what it does. The press is over.
-    pub(crate) fn release(&mut self, tabs: &Tabs) -> Option<Release> {
+    /// The press was released at height `y`: what it does. The press is
+    /// over. A release with no drag is a click only within the row.
+    pub(crate) fn release(&mut self, tabs: &Tabs, y: f32) -> Option<Release> {
         let target = self.target(tabs);
         let d = self.drag.take()?;
         self.stop_auto_scroll();
@@ -361,6 +374,9 @@ impl TabStrip {
             return Some(Release::Nothing);
         }
         if !d.started {
+            if !self.in_row(y) {
+                return Some(Release::Nothing);
+            }
             return Some(tabs.index_of(d.id).map_or(Release::Nothing, Release::Click));
         }
         Some(match target {

@@ -1017,3 +1017,111 @@ fn sideways_wheel(vcx: &mut VisualTestContext, at: Point<Pixels>, dx: f32) {
     });
     draw(vcx);
 }
+
+/// Final review: a tab press whose release was lost (here `b` pressed and
+/// never released) is forgotten by the next press, so that press's own
+/// release (a click on the command pill) is not taken for the old tab's:
+/// `b` does not come to the front and the pill opens the palette.
+#[gpui::test]
+async fn a_new_press_forgets_a_stale_tab_press(cx: &mut TestAppContext) {
+    let (handle, mut vcx, _) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    vcx.simulate_mouse_down(tab1.center(), MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let pill = bounds(&mut vcx, "run-command".into()).center();
+    vcx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        active_id(&mut vcx, handle),
+        before[0],
+        "the old tab press activated b"
+    );
+    assert_eq!(tab_ids(&mut vcx, handle), before);
+    let palette = handle
+        .update(&mut vcx, |root, _, _| root.palette().is_some())
+        .expect("window open");
+    assert!(palette, "the click on the pill did not reach it");
+}
+
+/// Final review: while a tab is dragged over a terminal that reports the
+/// mouse, a wheel turn and a right click there reach no program. Once
+/// the drag ends, a wheel turn is reported again.
+#[gpui::test]
+async fn wheel_and_other_buttons_during_a_drag_reach_no_terminal(cx: &mut TestAppContext) {
+    let (_handle, mut vcx, a_view) = three_tabs(cx).await;
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let grid = vcx
+        .update(|_, cx| a_view.read(cx).cell_bounds(40, 5))
+        .expect("a frame")
+        .center();
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, grid);
+    vcx.simulate_event(ScrollEvent {
+        position: grid,
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    vcx.simulate_mouse_down(grid, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(grid, MouseButton::Right, Modifiers::none());
+    draw(&mut vcx);
+    assert!(
+        !reported(&mut vcx, &a_view),
+        "the wheel or the right click reached the terminal: {:#?}",
+        screen(&mut vcx, &a_view)
+    );
+    vcx.simulate_mouse_up(grid, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert!(
+        !reported(&mut vcx, &a_view),
+        "the drag's release was reported"
+    );
+    // After the drag, a wheel turn is the program's.
+    let pane = a_view.clone();
+    let at = vcx
+        .update(|_, cx| pane.read(cx).cell_bounds(40, 5))
+        .expect("a frame")
+        .center();
+    vcx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !reported(&mut vcx, &a_view) {
+        assert!(
+            Instant::now() < deadline,
+            "a later wheel turn was not reported"
+        );
+    }
+}
+
+/// Final review: a press on a tab released far below the row, over the
+/// terminal, is not a click on the tab, even with no sideways motion.
+#[gpui::test]
+async fn release_below_the_row_is_not_a_click(cx: &mut TestAppContext) {
+    let (handle, mut vcx, a_view) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    let grid_y = vcx
+        .update(|_, cx| a_view.read(cx).cell_bounds(20, 5))
+        .expect("a frame")
+        .center()
+        .y;
+    let below = Point::new(tab1.center().x, grid_y);
+    vcx.simulate_mouse_down(tab1.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, below);
+    vcx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        active_id(&mut vcx, handle),
+        before[0],
+        "a release over the terminal clicked tab b"
+    );
+    assert_eq!(tab_ids(&mut vcx, handle), before);
+}

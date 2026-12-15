@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{
     canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Result,
-    SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    ScrollEvent, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
@@ -829,10 +829,11 @@ impl KimboWindow {
         true
     }
 
-    /// The primary button came up while a tab press was held: a click
-    /// activates the tab, a drag moves it, a cancelled drag does nothing.
-    fn tab_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.tab_strip.release(&self.tabs) {
+    /// The primary button came up at height `y` while a tab press was
+    /// held: a click (within the row) activates the tab, a drag moves it,
+    /// a cancelled drag does nothing.
+    fn tab_release(&mut self, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab_strip.release(&self.tabs, y) {
             Some(Release::Click(ix)) => self.activate_tab(ix, window, cx),
             Some(Release::Move { from, to }) => self.move_tab(from, to, cx),
             Some(Release::Nothing) | None => {}
@@ -1386,8 +1387,11 @@ fn activation_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
 }
 
 /// Owns the pointer while a tab press is held ([`crate::tab_drag`]): the
-/// motion and the primary release are caught in the capture phase, before
-/// any terminal (or other element) sees them, wherever the pointer is.
+/// motion, the presses and releases of every button and the wheel (unless
+/// over the strip, which it scrolls) are caught in the capture phase,
+/// before any terminal (or other element) sees them, wherever the pointer
+/// is. A new primary press means the held one's release was lost: the
+/// held press is forgotten and the new one goes on as usual.
 fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -1403,16 +1407,40 @@ fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
                     cx.stop_propagation();
                 }
             });
-            let ups = root.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture
-                    || event.button != MouseButton::Left
-                    || !ups.read(cx).tab_strip.pressed()
-                {
+            let downs = root.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || !downs.read(cx).tab_strip.pressed() {
                     return;
                 }
-                ups.update(cx, |root, cx| root.tab_release(window, cx));
+                if event.button == MouseButton::Left {
+                    downs.update(cx, |root, cx| {
+                        root.tab_strip.forget();
+                        cx.notify();
+                    });
+                } else {
+                    cx.stop_propagation();
+                }
+            });
+            let ups = root.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !ups.read(cx).tab_strip.pressed() {
+                    return;
+                }
+                if event.button == MouseButton::Left {
+                    let y = f32::from(event.position.y);
+                    ups.update(cx, |root, cx| root.tab_release(y, window, cx));
+                }
                 cx.stop_propagation();
+            });
+            let wheels = root.clone();
+            window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let strip = &wheels.read(cx).tab_strip;
+                if strip.pressed() && !strip.contains(event.position) {
+                    cx.stop_propagation();
+                }
             });
         },
     )
