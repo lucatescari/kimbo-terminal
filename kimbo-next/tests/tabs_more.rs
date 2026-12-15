@@ -1221,3 +1221,333 @@ async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
         "the arrow animation overrode the wheel: {wheeled} then {at}"
     );
 }
+
+// ---- Task 18: rename a tab ----
+
+/// Like [`install`], with a `Startup` whose own data folder is `own`, so the
+/// window saves `session.json` there.
+fn install_saving(cx: &mut TestAppContext, script: Option<&str>) -> PathBuf {
+    let home = install(cx, script);
+    let own = home.join("own");
+    cx.update(|cx| {
+        // Quit records instead of ending the test app.
+        cx.set_global(kimbo_next::WindowControls::recording());
+        cx.set_global(kimbo_next::QuitRequests::default());
+        cx.set_global(kimbo_next::startup::Startup::load(
+            kimbo_next::data::DataPaths::new(home.join("legacy"), own.clone()),
+            &kimbo_next::settings::model::Settings::defaults(),
+        ));
+    });
+    own
+}
+
+fn click_count(vcx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton, n: usize) {
+    vcx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button,
+        click_count: n,
+        first_mouse: false,
+    });
+    vcx.simulate_mouse_up(at, button, Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn double_click_tab(vcx: &mut VisualTestContext, ix: usize) {
+    let at = bounds(vcx, kimbo_next::chrome::tab_row::tab_label_selector(ix)).center();
+    click_count(vcx, at, MouseButton::Left, 1);
+    click_count(vcx, at, MouseButton::Left, 2);
+}
+
+fn label(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> String {
+    handle
+        .update(vcx, |root, _, _| root.tabs().label(ix))
+        .expect("window open")
+}
+
+fn renaming(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<usize> {
+    handle
+        .update(vcx, |root, _, _| root.renaming_tab())
+        .expect("window open")
+}
+
+fn title_bar(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> String {
+    handle
+        .update(vcx, |root, _, cx| {
+            root.title_bar().read(cx).title().to_string()
+        })
+        .expect("window open")
+}
+
+/// The main window's tabs in `session.json` once it is there.
+fn saved_tabs(own: &std::path::Path) -> Vec<kimbo_next::session::TabEntry> {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        if let Ok(bytes) = std::fs::read(own.join("session.json")) {
+            let session = kimbo_next::session::parse(&bytes).expect("valid session");
+            return session.windows[0].tabs.clone();
+        }
+        assert!(Instant::now() < deadline, "session.json never appeared");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn saved_user_names(own: &std::path::Path) -> Vec<Option<String>> {
+    saved_tabs(own).into_iter().map(|t| t.user_name).collect()
+}
+
+/// Renames tab `ix` through its field: a double click, `text`, Enter
+/// (empty `text` clears the name).
+fn rename_tab(vcx: &mut VisualTestContext, ix: usize, text: &str) {
+    draw(vcx);
+    double_click_tab(vcx, ix);
+    vcx.simulate_keystrokes("cmd-a backspace");
+    if !text.is_empty() {
+        vcx.simulate_input(text);
+    }
+    vcx.simulate_keystrokes("enter");
+    draw(vcx);
+}
+
+/// Quits (the session is written), closes the window, then starts again
+/// from what is on disk as the next launch does. Returns the restored
+/// main window.
+async fn quit_and_restore(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<KimboWindow>,
+    own: &std::path::Path,
+) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::Quit), cx));
+    vcx.run_until_parked();
+    assert!(own.join("session.json").exists(), "Quit wrote the session");
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    let home = own.parent().unwrap().to_path_buf();
+    cx.update(|cx| {
+        cx.set_global(kimbo_next::startup::Startup::load(
+            kimbo_next::data::DataPaths::new(home.join("legacy"), own.to_path_buf()),
+            &kimbo_next::settings::model::Settings::defaults(),
+        ));
+    });
+    let handles = cx
+        .update(kimbo_next::open_launch_windows)
+        .await
+        .expect("the launch windows open");
+    let restored = handles[0];
+    let mut vcx = VisualTestContext::from_window(restored.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    (restored, vcx)
+}
+
+/// A tab renamed in the field keeps its name after Quit and the next
+/// launch, and through a close and reopen of the tab.
+#[gpui::test]
+async fn renamed_tab_survives_restore_and_reopen(cx: &mut TestAppContext) {
+    let own = install_saving(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    rename_tab(&mut vcx, 0, "api");
+    rename_tab(&mut vcx, 1, "logs");
+    assert_eq!(label(&mut vcx, handle, 0), "api");
+    assert_eq!(label(&mut vcx, handle, 1), "logs");
+
+    let (restored, mut vcx) = quit_and_restore(cx, handle, &own).await;
+    let saved = saved_tabs(&own);
+    assert_eq!(saved[0].user_name.as_deref(), Some("api"));
+    assert_ne!(
+        saved[0].name.as_deref(),
+        Some("api"),
+        "name is not the user name"
+    );
+    assert_eq!(
+        label(&mut vcx, restored, 0),
+        "api",
+        "restored with its name"
+    );
+    assert_eq!(label(&mut vcx, restored, 1), "logs");
+
+    // Close and reopen: the name comes back with the tab.
+    restored
+        .update(&mut vcx, |root, window, cx| root.close_tab(1, window, cx))
+        .expect("window open");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        vcx.run_until_parked();
+        let (n, pending) = restored
+            .update(&mut vcx, |root, _, _| {
+                (root.closed_tab_count(), root.closed_captures_pending())
+            })
+            .expect("window open");
+        if n == 1 && !pending {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the tab was never closed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(tab_count(&mut vcx, restored), 1);
+    vcx.simulate_keystrokes("cmd-shift-t");
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, restored), 2);
+    assert_eq!(
+        label(&mut vcx, restored, 1),
+        "logs",
+        "reopened with its name"
+    );
+}
+
+/// A cleared name leaves no trace: renamed, restored, then cleared, the
+/// tab shows its own label again, now and after the next restore, never
+/// the old name (the saved `name` never holds the user name).
+#[gpui::test]
+async fn cleared_name_is_gone_after_restore(cx: &mut TestAppContext) {
+    let own = install_saving(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    let before = label(&mut vcx, handle, 0);
+    rename_tab(&mut vcx, 0, "api");
+    assert_eq!(label(&mut vcx, handle, 0), "api");
+
+    let (restored, mut vcx) = quit_and_restore(cx, handle, &own).await;
+    assert_eq!(label(&mut vcx, restored, 0), "api");
+    rename_tab(&mut vcx, 0, "");
+    assert_eq!(label(&mut vcx, restored, 0), before, "cleared at once");
+
+    let (again, mut vcx) = quit_and_restore(cx, restored, &own).await;
+    let saved = saved_tabs(&own);
+    assert_eq!(saved[0].user_name, None);
+    assert_ne!(saved[0].name.as_deref(), Some("api"));
+    assert_eq!(label(&mut vcx, again, 0), before, "the old name is gone");
+}
+
+#[gpui::test]
+async fn double_click_renames(cx: &mut TestAppContext) {
+    let own = install_saving(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    double_click_tab(&mut vcx, 0);
+    assert_eq!(renaming(&mut vcx, handle), Some(0), "the field opened");
+    vcx.simulate_input("api");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert_eq!(renaming(&mut vcx, handle), None);
+    assert_eq!(label(&mut vcx, handle, 0), "api");
+    // The title bar follows the tab in front: show tab 1.
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .expect("window open");
+    draw(&mut vcx);
+    assert_eq!(title_bar(&mut vcx, handle), "api");
+    assert_eq!(saved_user_names(&own)[0].as_deref(), Some("api"));
+}
+
+#[gpui::test]
+async fn escape_cancels_blur_commits(cx: &mut TestAppContext) {
+    install(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    let before = label(&mut vcx, handle, 0);
+    double_click_tab(&mut vcx, 0);
+    assert_eq!(renaming(&mut vcx, handle), Some(0));
+    vcx.simulate_input("zzz");
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert_eq!(renaming(&mut vcx, handle), None, "escape closed the field");
+    assert_eq!(label(&mut vcx, handle, 0), before, "nothing was renamed");
+
+    double_click_tab(&mut vcx, 0);
+    vcx.simulate_input("logs");
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let v = view(&mut vcx, handle, 0, pane);
+    let at = cell_centre(&mut vcx, &v);
+    click_at(&mut vcx, at, MouseButton::Left, false);
+    draw(&mut vcx);
+    assert_eq!(
+        renaming(&mut vcx, handle),
+        None,
+        "a click outside closed it"
+    );
+    assert_eq!(label(&mut vcx, handle, 0), "logs", "and committed");
+}
+
+#[gpui::test]
+async fn empty_name_restores_program_title(cx: &mut TestAppContext) {
+    install(
+        cx,
+        Some("printf '\\033]2;vim\\007'; stty -echo; exec cat >/dev/null"),
+    );
+    let (handle, mut vcx) = open(cx).await;
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while label(&mut vcx, handle, 0) != "vim" {
+        assert!(Instant::now() < deadline, "the title never arrived");
+        std::thread::sleep(Duration::from_millis(20));
+        draw(&mut vcx);
+    }
+    double_click_tab(&mut vcx, 0);
+    vcx.simulate_input("api");
+    vcx.simulate_keystrokes("enter");
+    draw(&mut vcx);
+    assert_eq!(label(&mut vcx, handle, 0), "api");
+    double_click_tab(&mut vcx, 0);
+    vcx.simulate_keystrokes("backspace enter");
+    draw(&mut vcx);
+    assert_eq!(
+        label(&mut vcx, handle, 0),
+        "vim",
+        "the program title is back"
+    );
+}
+
+#[gpui::test]
+async fn context_menu_rename(cx: &mut TestAppContext) {
+    install(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    let at = bounds(&mut vcx, kimbo_next::chrome::tab_row::tab_selector(1)).center();
+    click_count(&mut vcx, at, MouseButton::Right, 1);
+    draw(&mut vcx);
+    let items = handle
+        .update(&mut vcx, |root, _, _| root.tab_menu())
+        .expect("window open");
+    assert_eq!(items, Some((1, vec!["Rename".to_string()])));
+    let item = bounds(&mut vcx, "tab-menu-item:Rename".into()).center();
+    click_count(&mut vcx, item, MouseButton::Left, 1);
+    draw(&mut vcx);
+    assert_eq!(renaming(&mut vcx, handle), Some(1), "the field is on tab 2");
+    let menu = handle
+        .update(&mut vcx, |root, _, _| root.tab_menu())
+        .expect("window open");
+    assert_eq!(menu, None, "the menu closed");
+}
+
+/// The keys typed in the field go to the field: a shell that echoes
+/// everything it gets never shows them.
+#[gpui::test]
+async fn rename_keys_never_reach_the_terminal(cx: &mut TestAppContext) {
+    install(cx, Some("stty echo; printf 'ready\\n'; exec cat"));
+    let (handle, mut vcx) = open(cx).await;
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let v = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &v, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    double_click_tab(&mut vcx, 0);
+    vcx.simulate_input("qzqz");
+    vcx.simulate_keystrokes("enter");
+    std::thread::sleep(Duration::from_millis(300));
+    draw(&mut vcx);
+    assert!(
+        screen(&mut vcx, &v).iter().all(|r| !r.contains("qzqz")),
+        "the terminal got the keys: {:#?}",
+        screen(&mut vcx, &v)
+    );
+    assert_eq!(label(&mut vcx, handle, 0), "qzqz");
+}

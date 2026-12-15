@@ -1,5 +1,5 @@
-//! Pixel tests of plan 6 on the real Metal renderer: inline images and
-//! the scrollbar.
+//! Pixel tests of plan 6 on the real Metal renderer: inline images, the
+//! scrollbar and the mascot's motion.
 //!
 //! Every pane runs `/bin/sh` with an empty `ENV` and a temporary `HOME`;
 //! it hides the cursor, turns echo off and prints each line the test
@@ -337,7 +337,12 @@ fn thumb_pixels() {
     let mut cx = headless();
     let mut launch = TerminalLaunch::isolated_sh(support::test_home("thumb"));
     launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
-    cx.update(|cx| cx.set_global(launch));
+    // No greeting: its bubble's shadow falls on the right pane's scrollbar
+    // inset in the bottom-right corner.
+    cx.update(|cx| {
+        cx.set_global(launch);
+        kimbo_next::mascot::view::take_app_start(cx);
+    });
     let window = open(&mut cx);
     activate(&mut cx, window);
     support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
@@ -424,9 +429,98 @@ fn thumb_pixels() {
     }
 }
 
+/// The badge's resting box with room for its motion around it (the hop
+/// rises 6 px), in device pixels of `image`.
+fn badge_patch(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>) -> Vec<[u8; 4]> {
+    use kimbo_next::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH};
+    let origin =
+        kimbo_next::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let room = 8.0;
+    let (x0, y0) = (
+        ((f32::from(origin.x) - room) * scale) as u32,
+        ((f32::from(origin.y) - room) * scale) as u32,
+    );
+    let (w, h) = (
+        ((BADGE_WIDTH + 2.0 * room) * scale) as u32,
+        ((BADGE_HEIGHT + 2.0 * room) * scale) as u32,
+    );
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            out.push(image.get_pixel(x, y).0);
+        }
+    }
+    out
+}
+
+/// The badge's pixels in frames drawn over 200 ms of the app's clock
+/// (five, 50 ms apart), with the mood held at Happy.
+fn happy_badge_frames(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+) -> Vec<Vec<[u8; 4]>> {
+    let mascot = cx.update(|cx| window.read(cx).expect("window open").mascot().clone());
+    cx.update(|cx| {
+        mascot.update(cx, |m, cx| {
+            m.force_mood(kimbo_next::mascot::Mood::Happy, cx)
+        })
+    });
+    let scale = scale_factor(cx, window);
+    let size = cx
+        .update_window(window.into(), |_, w, _| w.viewport_size())
+        .expect("window open");
+    let mut frames = Vec::new();
+    for i in 0..5 {
+        if i > 0 {
+            cx.advance_clock(Duration::from_millis(50));
+        }
+        let image = capture(cx, window);
+        frames.push(badge_patch(&image, scale, size));
+    }
+    let face = cx.update(|cx| mascot.read(cx).face_shown());
+    assert_eq!(face, Some("^_^"), "the badge showed Happy throughout");
+    frames
+}
+
+/// Reduce motion on, mood Happy: the badge's pixels stay the same over
+/// 200 ms. Off: they change (the bounce). A sample of five frames, since
+/// any loop draws the same pose twice at some pair of moments.
+fn reduced_motion_freezes_the_mascot() {
+    let mut cx = headless();
+    launch(&mut cx, "mascot-motion", None);
+    // No greeting: its wave (priority over Happy) and bubble would be in
+    // the way of the mood under test.
+    cx.update(|cx| {
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let still = happy_badge_frames(&mut cx, window);
+    assert!(
+        still.iter().all(|f| *f == still[0]),
+        "reduce motion: the badge moved"
+    );
+
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let moving = happy_badge_frames(&mut cx, window);
+    assert!(
+        moving.iter().any(|f| *f != moving[0]),
+        "motion on: the badge stood still over 200 ms"
+    );
+
+    // Kimbo's own reduce motion setting freezes it too.
+    cx.update(|cx| cx.set_global(kimbo_next::tab_drag::ReduceMotion(true)));
+    let still = happy_badge_frames(&mut cx, window);
+    assert!(
+        still.iter().all(|f| *f == still[0]),
+        "Kimbo's reduce motion: the badge moved"
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 3] = [
+    let tests: [(&str, fn()); 4] = [
         (
             "image_pixels_land_on_their_cells",
             image_pixels_land_on_their_cells,
@@ -436,6 +530,10 @@ fn main() -> ExitCode {
             image_in_one_pane_leaves_the_other_alone,
         ),
         ("thumb_pixels", thumb_pixels),
+        (
+            "reduced_motion_freezes_the_mascot",
+            reduced_motion_freezes_the_mascot,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

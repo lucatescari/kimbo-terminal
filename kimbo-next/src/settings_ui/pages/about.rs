@@ -1,14 +1,19 @@
-//! About: the app's name, version and tagline, the update controls
-//! ("Coming soon": the updates block adds them) and today's links.
+//! About: the app's name, version and tagline, the update controls (the
+//! shared [`crate::updater::state`], so every window shows the same check
+//! and download) and today's links.
 
 use gpui::prelude::*;
 use gpui::{div, px, App, Context, FocusHandle, FontWeight, SharedString, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::widgets::{button, chips, coming_soon_for, switch, ButtonKind};
+use crate::look::metrics::DISABLED_OPACITY;
+use crate::look::widgets::{button, chips, switch, ButtonKind};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::SettingsView;
+use crate::updater::download::Progress;
+use crate::updater::state::{self as updater, UpdateUi};
+use crate::updater::UpdateError;
 use crate::version;
 
 const REPO: &str = "https://github.com/lucatescari/kimbo-terminal";
@@ -17,6 +22,13 @@ const CHANNEL: &str = "Update channel";
 const UPDATES: &str = "Updates";
 const AUTO_UPDATE: &str = "Auto-update";
 const UNSTABLE_NOTE: &str = "Unstable builds are preview releases and may be rough.";
+/// The preview's channel row (new copy).
+pub const PREVIEW_CHANNEL_NOTE: &str = "Kimbo Next previews update from the next channel.";
+const RELEASES: &str = "Releases";
+const PROGRESS_WIDTH: f32 = 120.0;
+const PROGRESS_HEIGHT: f32 = 4.0;
+const CONTROLS_GAP: f32 = 8.0;
+const MB: f64 = 1_048_576.0;
 const BUTTON_HEIGHT: f32 = 32.0;
 const LINKS_GAP: f32 = 8.0;
 /// The logo tile, as the welcome's.
@@ -54,6 +66,49 @@ pub fn build_label(version: &str, build_id: Option<&str>) -> String {
     match build_id.map(str::trim) {
         Some(id) if !id.is_empty() && id != "unknown" => format!("{version} ({id})"),
         _ => version.to_string(),
+    }
+}
+
+fn mb(bytes: u64, decimals: usize) -> String {
+    format!("{:.*} MB", decimals, bytes as f64 / MB)
+}
+
+fn percent(p: &Progress) -> Option<u64> {
+    let total = p.total.filter(|t| *t > 0)?;
+    Some((p.downloaded.saturating_mul(100) / total).min(100))
+}
+
+/// The Updates row's status line: try-kimbo-next's copy in the preview,
+/// today's in the crossover build.
+pub fn status_line(ui: &UpdateUi, current: &str, preview: bool) -> String {
+    match ui {
+        UpdateUi::Idle => "Click 'Check for updates' to check.".into(),
+        UpdateUi::Checking if preview => "Checking for a preview\u{2026}".into(),
+        UpdateUi::Checking => "Checking\u{2026}".into(),
+        UpdateUi::UpToDate => "You're up to date.".into(),
+        UpdateUi::Available(r) if preview => {
+            format!("Kimbo Next {} is available. You have {current}.", r.version)
+        }
+        UpdateUi::Available(r) => format!("v{} is available.", r.version),
+        UpdateUi::Downloading(p) => match (percent(p), p.total) {
+            (Some(pct), Some(total)) if preview => format!(
+                "Downloading {pct}%, {} of {}",
+                mb(p.downloaded, 1),
+                mb(total, 1)
+            ),
+            (Some(pct), _) => format!("Downloading {pct}%"),
+            (None, _) if preview => format!("Downloading, {}", mb(p.downloaded, 1)),
+            (None, _) => "Downloading\u{2026}".into(),
+        },
+        UpdateUi::Verifying => "Checking the download\u{2026}".into(),
+        UpdateUi::Ready(_) if preview => "Checking the download\u{2026}".into(),
+        UpdateUi::Ready(_) => "Installed, relaunching".into(),
+        UpdateUi::Opened => "The installer is open. Drag Kimbo Next to Applications.".into(),
+        UpdateUi::Failed(e) if preview => e.user_text(),
+        UpdateUi::Failed(UpdateError::Offline(_) | UpdateError::Manifest(_)) => {
+            "Couldn't check (offline?)".into()
+        }
+        UpdateUi::Failed(e) => format!("Update failed: {}", e.user_text()),
     }
 }
 
@@ -158,6 +213,7 @@ fn row(title: &'static str, description: Option<&'static str>, control: gpui::An
 impl PageBody for About {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
+        let preview = !cfg!(feature = "crossover");
         let channel = if current.config.updates.channel == "unstable" {
             Channel::Unstable
         } else {
@@ -169,20 +225,59 @@ impl PageBody for About {
             channel,
         )
         .aria_label(CHANNEL)
-        .disabled(true);
-        let check = button(
-            "about-check-updates",
-            "Check for updates",
-            ButtonKind::Secondary,
-            BUTTON_HEIGHT,
-        )
-        .disabled(true);
+        .disabled(preview)
+        .on_select(|picked, _, cx| {
+            let value = if picked == Channel::Unstable {
+                "unstable"
+            } else {
+                "stable"
+            };
+            settings::update(cx, |s| s.config.updates.channel = value.into());
+        });
+        let channel_control = if preview {
+            div()
+                .opacity(DISABLED_OPACITY)
+                .child(chips)
+                .into_any_element()
+        } else {
+            chips.into_any_element()
+        };
+        let channel_note = if preview {
+            Some(PREVIEW_CHANNEL_NOTE)
+        } else {
+            (channel == Channel::Unstable).then_some(UNSTABLE_NOTE)
+        };
         let auto = switch(
             "about-auto-update",
             current.config.updates.auto_check,
-            true,
+            false,
             AUTO_UPDATE,
+        )
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.updates.auto_check = on));
+        let ui = updater::status(cx);
+        let status = status_line(&ui, &updater::current_version(cx), preview);
+        let page = crate::updater::channel(cx).page_url();
+        let mut releases = div().flex().items_center().gap(px(CONTROLS_GAP)).child(
+            button(
+                "about-release-page",
+                "Release page",
+                ButtonKind::Ghost,
+                BUTTON_HEIGHT,
+            )
+            .on_click(move |_, cx| cx.open_url(page)),
         );
+        if !preview {
+            releases = releases.child(
+                button(
+                    "about-reinstall",
+                    "Reinstall latest stable",
+                    ButtonKind::Ghost,
+                    BUTTON_HEIGHT,
+                )
+                .disabled(ui.busy())
+                .on_click(|_, cx| updater::reinstall_stable(cx)),
+            );
+        }
         vec![
             Section {
                 label: None,
@@ -194,21 +289,15 @@ impl PageBody for About {
                 label: Some("Updates".into()),
                 body: None,
                 rows: vec![
-                    row(
-                        CHANNEL,
-                        (channel == Channel::Unstable).then_some(UNSTABLE_NOTE),
-                        coming_soon_for(CHANNEL, chips).into_any_element(),
-                    ),
-                    row(
-                        UPDATES,
-                        Some("Last checked when you opened this panel."),
-                        coming_soon_for(UPDATES, check).into_any_element(),
-                    ),
-                    row(
-                        AUTO_UPDATE,
-                        None,
-                        coming_soon_for(AUTO_UPDATE, auto).into_any_element(),
-                    ),
+                    row(CHANNEL, channel_note, channel_control),
+                    Row {
+                        title: UPDATES.into(),
+                        description: Some(status.into()),
+                        code: None,
+                        control: update_controls(&ui, preview, cx),
+                    },
+                    row(AUTO_UPDATE, None, auto.into_any_element()),
+                    row(RELEASES, None, releases.into_any_element()),
                 ],
                 footer: None,
             },
@@ -230,8 +319,13 @@ impl PageBody for About {
     }
 
     /// `about-name`, `about-version`: the identity's name and version.
-    fn value_shown(&self, label: &str, _cx: &App) -> Option<String> {
+    fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
+            "about-update-status" => Some(status_line(
+                &updater::status(cx),
+                &updater::current_version(cx),
+                !cfg!(feature = "crossover"),
+            )),
             "about-name" => Some(crate::APP_NAME.to_string()),
             "about-version" => Some(self.version.clone()),
             _ => None,
@@ -239,9 +333,140 @@ impl PageBody for About {
     }
 }
 
+/// The progress bar: `fraction` of it filled (`None`: unknown size, an
+/// empty track).
+fn progress_bar(fraction: Option<f32>, cx: &App) -> gpui::AnyElement {
+    let look = look::current(cx);
+    let fill = fraction.unwrap_or(0.0).clamp(0.0, 1.0);
+    div()
+        .debug_selector(|| "about-update-progress".into())
+        .flex_none()
+        .w(px(PROGRESS_WIDTH))
+        .h(px(PROGRESS_HEIGHT))
+        .rounded(px(PROGRESS_HEIGHT / 2.0))
+        .bg(look.color(TokenKey::Active))
+        .child(
+            div()
+                .h_full()
+                .w(px(PROGRESS_WIDTH * fill))
+                .rounded(px(PROGRESS_HEIGHT / 2.0))
+                .bg(look.color(TokenKey::Accent)),
+        )
+        .into_any_element()
+}
+
+/// The Updates row's buttons for the state shown, then Check for updates.
+fn update_controls(ui: &UpdateUi, preview: bool, cx: &App) -> gpui::AnyElement {
+    let mut row = div().flex().items_center().gap(px(CONTROLS_GAP));
+    match ui {
+        UpdateUi::Available(_) => {
+            let label = if preview {
+                "Download update"
+            } else {
+                "Download & install"
+            };
+            row = row.child(
+                button("about-install", label, ButtonKind::Primary, BUTTON_HEIGHT)
+                    .on_click(|_, cx| updater::start_install(cx)),
+            );
+        }
+        UpdateUi::Downloading(p) => {
+            row = row.child(progress_bar(percent(p).map(|n| n as f32 / 100.0), cx));
+            row = row.child(
+                button(
+                    "about-cancel",
+                    "Cancel",
+                    ButtonKind::Secondary,
+                    BUTTON_HEIGHT,
+                )
+                .on_click(|_, cx| updater::cancel(cx)),
+            );
+        }
+        UpdateUi::Verifying | UpdateUi::Ready(_) => {
+            row = row.child(progress_bar(Some(1.0), cx));
+        }
+        UpdateUi::Opened => {
+            row = row.child(
+                button(
+                    "about-reveal",
+                    "Show in Finder",
+                    ButtonKind::Ghost,
+                    BUTTON_HEIGHT,
+                )
+                .on_click(|_, cx| {
+                    if let Some(path) = updater::opened_path(cx) {
+                        cx.reveal_path(&path);
+                    }
+                }),
+            );
+        }
+        UpdateUi::Failed(_) => {
+            row = row.child(
+                button(
+                    "about-try-again",
+                    "Try again",
+                    ButtonKind::Secondary,
+                    BUTTON_HEIGHT,
+                )
+                .on_click(|_, cx| updater::check(cx, true)),
+            );
+        }
+        UpdateUi::Idle | UpdateUi::Checking | UpdateUi::UpToDate => {}
+    }
+    row.child(
+        button(
+            "about-check-updates",
+            "Check for updates",
+            ButtonKind::Secondary,
+            BUTTON_HEIGHT,
+        )
+        .disabled(ui.busy())
+        .on_click(|_, cx| updater::check(cx, true)),
+    )
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_lines_follow_the_tables() {
+        let p = |downloaded, total| UpdateUi::Downloading(Progress { downloaded, total });
+        assert_eq!(
+            status_line(&p(15_938_355, Some(42_991_616)), "0.1.4", true),
+            "Downloading 37%, 15.2 MB of 41.0 MB"
+        );
+        assert_eq!(
+            status_line(&p(15_938_355, None), "0.1.4", true),
+            "Downloading, 15.2 MB"
+        );
+        assert_eq!(
+            status_line(&p(15_938_355, Some(42_991_616)), "1.2.0", false),
+            "Downloading 37%"
+        );
+        assert_eq!(
+            status_line(&UpdateUi::Checking, "0.1.4", true),
+            "Checking for a preview\u{2026}"
+        );
+        assert_eq!(
+            status_line(&UpdateUi::Verifying, "0.1.4", true),
+            "Checking the download\u{2026}"
+        );
+        assert_eq!(
+            status_line(&UpdateUi::Opened, "0.1.4", true),
+            "The installer is open. Drag Kimbo Next to Applications."
+        );
+        let offline = UpdateUi::Failed(UpdateError::Offline("x".into()));
+        assert_eq!(
+            status_line(&offline, "0.1.4", true),
+            "Couldn't check for the preview (offline?)"
+        );
+        assert_eq!(
+            status_line(&offline, "1.2.0", false),
+            "Couldn't check (offline?)"
+        );
+    }
 
     #[test]
     fn build_label_follows_todays_rule() {

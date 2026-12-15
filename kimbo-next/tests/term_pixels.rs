@@ -1133,6 +1133,16 @@ fn hold_then_time_out(
     after
 }
 
+/// Turns the badge off: it lives (moods, motion, bubbles on the clock), so
+/// tests that compare whole frames across time leave it out.
+fn without_mascot(cx: &mut HeadlessAppContext) {
+    cx.update(|cx| {
+        let mut look = kimbo_next::look::current(cx).clone();
+        look.mascot.enabled = false;
+        kimbo_next::look::install(cx, look);
+    });
+}
+
 /// While the program holds synchronized output, the view keeps its last
 /// frame although the engine already has new text; 1 s after the hold
 /// began it draws anyway, woken by its own timer, with no further output,
@@ -1140,6 +1150,7 @@ fn hold_then_time_out(
 /// the same way.
 fn synchronized_output_holds_last_frame_then_times_out() {
     let mut cx = headless();
+    without_mascot(&mut cx);
     launch_script(&mut cx, "hold", 20, 4, HOLD_SCRIPT);
     let window = open(&mut cx);
     activate(&mut cx, window);
@@ -1158,6 +1169,7 @@ const COLOUR_FILL_SCRIPT: &str = r#"stty -echo; awk 'BEGIN { for (i = 1; i <= 50
 /// compressed pages (kimbo-vt) and the viewport must find the same rows.
 fn hidden_tab_comes_back_pixel_identical() {
     let mut cx = headless();
+    without_mascot(&mut cx);
     let mut launch = TerminalLaunch::isolated_sh(support::test_home("hibernate-a"));
     launch.pane.cols = 40;
     launch.pane.rows = 12;

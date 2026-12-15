@@ -13,9 +13,17 @@
 #   `.append(true`, across lines) only in src/data.rs (`DataPaths::write` and `DataPaths::remove_own`).
 #   Exempt: src/updater/ (its own download cache,
 #   ~/Library/Caches/com.kimbo.terminal.next), src/bench.rs (the `--bench`
-#   result file the caller names) and the single lines in EXEMPT_LINES below.
+#   result file the caller names), src/crossover/bundle_swap.rs (replaces
+#   the running app bundle with a verified update; crossover build only,
+#   which the preview release never builds) and the single lines in
+#   EXEMPT_LINES below.
 # - the network (`ureq::`) only in src/themes/catalog.rs. Exempt:
 #   src/updater/ (the update feed and download).
+# - symbolic links (`fs::symlink`, `unix::fs::symlink`) and running the
+#   helpers that write, delete or unpack (`Command::new` of osascript,
+#   ln, rm or tar, by full path or bare name) nowhere, src/data.rs,
+#   src/updater/ and src/crossover/ included, but for the lines in
+#   EXEMPT_PROC below.
 set -euo pipefail
 DIR=${1:-"$(cd "$(dirname "$0")" && pwd)/../src"}
 if [ ! -d "$DIR" ]; then
@@ -35,15 +43,33 @@ FS_PATTERN='(^|[^A-Za-z0-9_])fs::(write|remove_file|remove_dir(_all)?|rename|cop
 OO_START='(OpenOptions::new|File::options)[(][)]'
 OO_WRITE='[.](write|create|append)[(]true'
 NET_PATTERN='ureq::'
+PROC_PATTERN='(^|[^A-Za-z0-9_])fs::symlink([^A-Za-z0-9_]|$)|Command::new[(]"(/usr/bin/|/bin/)?(osascript|ln|rm|tar)"'
 
 # Named single-line exemptions, `file|ERE matched against the line`:
 # - self_test.rs: `--self-test` writes its JSON report to the `--out` path
 #   the caller names (like bench.rs), never into a Kimbo data folder.
 # - term_view/mod.rs: `TerminalLaunch::isolated_sh` creates the temp HOME
 #   its caller (a test or the benchmark) passes in.
+# - cli.rs: the command line tool's link the user asks for (Settings >
+#   Advanced > Install, decision C): the link folder made and the link
+#   removed again (Uninstall), only when it is our own link.
 EXEMPT_LINES=(
   'self_test.rs|std::fs::write\(&args\.out, bytes\)'
   'term_view/mod.rs|std::fs::create_dir_all\(&home\)'
+  'cli.rs|let made = std::fs::create_dir_all\(link_dir\)'
+  'cli.rs|CliStatus::Installed => match std::fs::remove_file\(&link\)'
+)
+
+# Named exemptions from PROC_PATTERN, `file|ERE matched against the line`:
+# - cli.rs: the command line tool's link the user asks for (Install), and
+#   the administrator install through osascript when /usr/local/bin is
+#   not writable (macOS asks for the password).
+# - crossover/bundle_swap.rs: unpacking a verified update into a fresh
+#   folder next to the running bundle (crossover build only).
+EXEMPT_PROC=(
+  'cli.rs|\.and_then\(\|\(\)\| std::os::unix::fs::symlink\(launcher, &link\)\)'
+  'cli.rs|let output = std::process::Command::new\("/usr/bin/osascript"\)$'
+  'crossover/bundle_swap.rs|let out = std::process::Command::new\("/usr/bin/tar"\)$'
 )
 
 # Prints `file:line:text` for each line of `file` that matches `pattern`,
@@ -74,11 +100,21 @@ production_hits() {
 found=0
 while IFS= read -r -d '' file; do
   rel=${file#"$DIR"/}
+  hits=$(production_hits "$file" "$PROC_PATTERN")
+  for entry in "${EXEMPT_PROC[@]}"; do
+    if [ "$rel" = "${entry%%|*}" ]; then
+      hits=$(printf '%s\n' "$hits" | grep -vE "${entry#*|}" || true)
+    fi
+  done
+  if [ -n "$hits" ]; then
+    echo "$hits"
+    found=1
+  fi
   case "$rel" in
     updater/*) continue ;;
   esac
   case "$rel" in
-    data.rs | bench.rs) ;;
+    data.rs | bench.rs | crossover/bundle_swap.rs) ;;
     *)
       hits=$(production_hits "$file" "$FS_PATTERN" "$OO_START" "$OO_WRITE")
       for entry in "${EXEMPT_LINES[@]}"; do
@@ -104,6 +140,6 @@ while IFS= read -r -d '' file; do
   esac
 done < <(find "$DIR" -name '*.rs' -print0)
 if [ "$found" -ne 0 ]; then
-  echo "check-data-rule: file writes above belong in src/data.rs (DataPaths), network calls in src/themes/catalog.rs" >&2
+  echo "check-data-rule: file writes above belong in src/data.rs (DataPaths), network calls in src/themes/catalog.rs; links and write helpers only on the named lines" >&2
   exit 1
 fi

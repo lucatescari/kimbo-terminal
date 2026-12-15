@@ -14,6 +14,7 @@ use gpui::{
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
+use super::tab_rename::{self, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::{chord_for_action, with_chord};
 use crate::look::metrics::{
@@ -69,6 +70,7 @@ fn tab(
     ix: usize,
     shift: f32,
     look: &Look,
+    editor: Option<Div>,
     root: &Entity<KimboWindow>,
     window: &Window,
 ) -> Stateful<Div> {
@@ -92,6 +94,8 @@ fn tab(
     let on_hover = root.downgrade();
     let on_press = root.downgrade();
     let on_close = root.downgrade();
+    let on_menu = root.downgrade();
+    let editing = editor.is_some();
     div()
         .id(("tab", ix))
         .debug_selector(move || tab_selector(ix))
@@ -122,10 +126,23 @@ fn tab(
         })
         // A press on a tab does not move the window: its release selects
         // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let x = f32::from(event.position.x);
+                // The second press of a double click renames the tab.
+                if event.click_count == 2 {
+                    let _ = on_press.update(cx, |this, cx| this.start_rename(ix, window, cx));
+                    return;
+                }
+                let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
+            },
+        )
+        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
-            let x = f32::from(event.position.x);
-            let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
+            let at = event.position;
+            let _ = on_menu.update(cx, |this, cx| this.open_tab_menu(ix, at, cx));
         })
         // Both texts at their shaped widths (`text::exact_width`).
         .child(text::exact_width(
@@ -135,17 +152,22 @@ fn tab(
                 .child(index),
             index_width,
         ))
-        .child(
-            text::exact_width(
-                text::desc(div())
-                    .max_w(px(TAB_LABEL_MAX_WIDTH))
-                    .truncate()
-                    .text_color(label_colour)
-                    .child(label),
-                label_width,
+        .children(editor.map(|editor| editor.into_any_element()))
+        .children(if editing {
+            None
+        } else {
+            Some(
+                text::exact_width(
+                    text::desc(div())
+                        .max_w(px(TAB_LABEL_MAX_WIDTH))
+                        .truncate()
+                        .text_color(label_colour)
+                        .child(label),
+                    label_width,
+                )
+                .debug_selector(move || tab_label_selector(ix)),
             )
-            .debug_selector(move || tab_label_selector(ix)),
-        )
+        })
         .when(tabs.has_activity(ix), |el| {
             el.child(
                 div()
@@ -288,6 +310,7 @@ fn run_pill(look: &Look, cx: &App) -> Stateful<Div> {
 pub fn tab_row(
     tabs: &Tabs,
     strip: &TabStrip,
+    rename: Option<&TabRename>,
     look: &Look,
     root: &Entity<KimboWindow>,
     window: &Window,
@@ -316,7 +339,12 @@ pub fn tab_row(
                 let _ = root.update(cx, |this, _| this.tab_wheel());
             }
         })
-        .children((0..tabs.len()).map(|ix| tab(tabs, ix, shift(ix), look, root, window)));
+        .children((0..tabs.len()).map(|ix| {
+            let editor = rename
+                .filter(|r| r.tab() == tabs.id(ix))
+                .map(|r| tab_rename::editor(r, look, root, window, cx));
+            tab(tabs, ix, shift(ix), look, editor, root, window)
+        }));
     let overflow = strip.overflows();
     let tab_strip = div()
         .id("tab-strip")

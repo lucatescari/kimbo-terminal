@@ -105,6 +105,15 @@ impl MoodMachine {
         }
     }
 
+    /// When [`Self::tick`] next has something to do (ms on the caller's
+    /// clock): the reaction ending or Kimbo getting sleepy.
+    pub fn next_deadline(&self) -> Option<u64> {
+        match (self.reaction_deadline, self.idle_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// A keystroke: leaves sleepy and restarts the sleepy timer.
     pub fn note_activity(&mut self, now: Now) {
         if self.current == Mood::Sleepy {
@@ -245,6 +254,16 @@ mod tests {
         let mut m = MoodMachine::new(at(0));
         m.trigger(Mood::Happy, at(119_500));
         assert_eq!(m.tick(at(121_000)), Some(Mood::Idle));
+    }
+
+    #[test]
+    fn next_deadline_is_the_earliest_timer() {
+        let mut m = MoodMachine::new(at(0));
+        assert_eq!(m.next_deadline(), Some(IDLE_AFTER));
+        m.trigger(Mood::Happy, at(1000));
+        assert_eq!(m.next_deadline(), Some(2200));
+        m.tick(at(IDLE_AFTER));
+        assert_eq!(m.next_deadline(), None, "sleepy and no reaction");
     }
 
     #[test]

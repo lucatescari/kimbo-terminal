@@ -13,8 +13,8 @@
 
 use super::{CellText, CellWidth, RenderRow};
 use super::{
-    Color, CursorShape, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput, KeyMods,
-    MouseAction, MouseButton, MouseInput, OptionAsAlt, Rgb, TerminalEngine,
+    Color, CommandEvent, CursorShape, EngineColors, EngineDamage, EngineEvent, KeyCode, KeyInput,
+    KeyMods, MouseAction, MouseButton, MouseInput, OptionAsAlt, Rgb, TerminalEngine,
 };
 
 /// Builds a fresh engine of `cols` x `rows`. The engine keeps at least
@@ -47,6 +47,7 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     row_ids_stop_on_screen_switch(make);
     hyperlink_uri_names_osc8_cells(make);
     prompt_starts_follow_osc133(make);
+    osc133_c_and_d_raise_command_events(make);
     prompt_starts_follow_rows_into_history(make);
     primary_row_ids_resolve_after_alt_screen(make);
     clear_buffer_keeps_cursor_row_on_top(make);
@@ -680,6 +681,40 @@ pub fn prompt_starts_follow_osc133(make: &MakeEngine) {
         assert!(e.prompt_starts().is_empty(), "no prompt marks, no starts");
         skipped("prompt_starts_follow_osc133", "prompt_marks");
     }
+}
+
+/// OSC 133 `C` and `D` raise [`EngineEvent::Command`]: `C` starts a
+/// command, `D;<code>` ends it, a bare `D` or a code that is not an `i32`
+/// ends it without a code (engines with `prompt_marks`; the others raise
+/// none).
+pub fn osc133_c_and_d_raise_command_events(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"\x1b]133;C\x1b\\");
+    e.feed(b"\x1b]133;D;2\x1b\\");
+    e.feed(b"\x1b]133;C\x07\x1b]133;D\x07");
+    // Edge exit values: not a number and out of range give no code, a
+    // negative one is kept.
+    e.feed(b"\x1b]133;D;abc\x07");
+    e.feed(b"\x1b]133;D;99999999999\x07");
+    e.feed(b"\x1b]133;D;-1\x07");
+    let got = drained(&mut *e);
+    if !e.capabilities().prompt_marks {
+        assert!(got.is_empty(), "no prompt marks, no command events");
+        skipped("osc133_c_and_d_raise_command_events", "prompt_marks");
+        return;
+    }
+    assert_eq!(
+        got,
+        vec![
+            EngineEvent::Command(CommandEvent::Started),
+            EngineEvent::Command(CommandEvent::Ended { exit: Some(2) }),
+            EngineEvent::Command(CommandEvent::Started),
+            EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: Some(-1) }),
+        ]
+    );
 }
 
 /// Prompt starts that scrolled into history come back as negative rows,

@@ -362,6 +362,12 @@ impl Pane {
         ReaderProbe(self.shared.reader_done.clone())
     }
 
+    /// Ends the shell's whole process tree now (SIGHUP, then SIGKILL),
+    /// as dropping the pane does.
+    pub fn kill_tree(&self) {
+        self.killer.kill_tree();
+    }
+
     /// A handle on the pane's engine and output counter that other threads
     /// may hold (the session saver serialises through it). It keeps the
     /// engine alive after the pane is gone.
@@ -631,7 +637,10 @@ pub(super) fn event_bytes(ev: &EngineEvent) -> usize {
         EngineEvent::Notification { title, body } => title.len() + body.len(),
         EngineEvent::InlineImage(img) => img.args.len() + img.data.len(),
         EngineEvent::ImagesCleared(tokens) => tokens.len() * std::mem::size_of::<u64>(),
-        EngineEvent::Bell | EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => 0,
+        EngineEvent::Bell
+        | EngineEvent::ColorsChanged
+        | EngineEvent::RenderHold(_)
+        | EngineEvent::Command(_) => 0,
     }
 }
 

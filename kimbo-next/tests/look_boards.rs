@@ -737,6 +737,14 @@ fn scene(theme: &LookTheme) -> RgbImage {
         "printf '\\033]0;demo-app\\007'; cat \"$0\"; exec sleep 600",
         file.to_str().expect("utf-8 path"),
     );
+    // The boards predate the living mascot: its greeting, breathing and
+    // bubbles are pinned in `parity6_pixels` and `tests/mascot.rs`. Here the
+    // badge is drawn at rest: no greeting, reduced motion.
+    cx.update(|cx| {
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(kimbo_next::tab_drag::ReduceMotion(true));
+    });
     let window = open(&mut cx);
     activate(&mut cx, window);
     support::resize(
@@ -793,6 +801,17 @@ fn scene(theme: &LookTheme) -> RgbImage {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The scene's new tabs and commands made the mascot react (a bubble,
+    // Excited). Let the reactions run out on the test clock, then hold Idle,
+    // whose breathing reduced motion freezes.
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mascot = window.read(cx).expect("open").mascot().clone();
+        mascot.update(cx, |m, cx| m.force_mood(kimbo_next::mascot::Mood::Idle, cx));
+    });
+    cx.run_until_parked();
     downsample(&capture(&mut cx, window))
 }
 

@@ -110,8 +110,9 @@ struct Tab {
     title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
-    /// The name the user gave the tab; it wins over every other label.
-    /// Carried through sessions (the rename UI comes later).
+    /// The name the user gave the tab (rename,
+    /// [`crate::chrome::tab_rename`]); it wins over every other label.
+    /// Carried through sessions and closed-tab reopen.
     user_name: Option<String>,
     /// A fixed title that wins over the programs' titles. Carried through
     /// sessions.
@@ -242,10 +243,12 @@ impl Tabs {
         let panes = &tab.panes;
         let focused = panes.active();
         if let Some(cwd) = panes.known_cwd(focused) {
-            return match cwd.file_name() {
+            // A folder name can come from a link or Finder: no control or
+            // format (bidi) characters in what the tab shows.
+            return crate::confirm::printable(&match cwd.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
                 None => cwd.display().to_string(),
-            };
+            });
         }
         self.shell_name.clone()
     }
@@ -253,6 +256,20 @@ impl Tabs {
     /// The name the user gave tab `ix`, if any.
     pub fn user_name(&self, ix: usize) -> Option<&str> {
         self.tabs.get(ix)?.user_name.as_deref()
+    }
+
+    /// Gives tab `ix` the name `name` (cleaned by
+    /// [`crate::chrome::tab_rename::clean_title`]; `None` or an empty
+    /// result clears it). Returns whether the label may have changed.
+    pub fn set_user_name(&mut self, ix: usize, name: Option<&str>) -> bool {
+        let name = name.and_then(crate::chrome::tab_rename::clean_title);
+        match self.tabs.get_mut(ix) {
+            Some(tab) if tab.user_name != name => {
+                tab.user_name = name;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Tab `ix`'s title override, if any.
@@ -744,6 +761,11 @@ impl Tabs {
         });
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+            // The view forwards these only with shell integration on;
+            // starts and ends need not pair up.
+            if let TerminalEvent::Engine(EngineEvent::Command(command)) = event {
+                this.on_command(pane_id, *command, cx);
+            }
             if *event == TerminalEvent::PromptJumpUnavailable {
                 this.on_prompt_jump_unavailable(window, cx);
             }
@@ -1272,6 +1294,8 @@ impl Tabs {
                     cx.notify();
                 }
             }
+            // The window sends these to its mascot (`spawn_view`).
+            EngineEvent::Command(_) => {}
             // The view keeps these.
             EngineEvent::ColorsChanged
             | EngineEvent::RenderHold(_)

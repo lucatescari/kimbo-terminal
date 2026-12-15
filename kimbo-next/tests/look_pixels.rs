@@ -1377,6 +1377,12 @@ fn pane_status_and_badge_match_tokens() {
     for theme in four_themes() {
         let slug = theme.slug.clone();
         let mut cx = app_in(&theme, &format!("pane-{slug}"), "exec cat >/dev/null", "");
+        // The badge at rest: no greeting bubble (its shadow falls on the
+        // badge) and no wave. The living mascot is pinned in
+        // `parity6_pixels` and `tests/mascot.rs`.
+        cx.update(|cx| {
+            kimbo_next::mascot::view::take_app_start(cx);
+        });
         let window = open(&mut cx);
         activate(&mut cx, window);
         support::resize(&mut cx, window, BOARD);

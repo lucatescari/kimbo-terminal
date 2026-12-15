@@ -189,6 +189,8 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         // binding has no handler and Escape reaches the program.
         KeyBinding::new("escape", find_bar::CloseFind, Some(TERMINAL)),
     ];
+    // The tab rename field (enter, escape).
+    bindings.extend(crate::chrome::tab_rename::key_bindings());
     // The settings widgets, while one has focus.
     bindings.extend(crate::look::widgets::key_bindings());
     // The Settings dialog (escape, tab, shift-tab), shallower than the
@@ -198,6 +200,9 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
     // The welcome popup (enter, escape, tab, shift-tab); a focused
     // button's Enter is deeper and presses that button.
     bindings.extend(crate::welcome::key_bindings());
+    // The confirm dialog (escape, tab, shift-tab); a focused button's
+    // Enter is deeper and presses that button.
+    bindings.extend(crate::confirm::key_bindings());
     bindings
 }
 

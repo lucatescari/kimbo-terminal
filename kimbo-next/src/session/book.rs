@@ -460,6 +460,9 @@ struct SaverState {
     /// The scrollback save whose results count; an older one's are dropped.
     job: u64,
     in_flight: bool,
+    /// The app is ending and its final session is written
+    /// ([`SessionSaver::seal`]): no later save replaces it.
+    sealed: bool,
 }
 
 #[cfg(test)]
@@ -725,6 +728,15 @@ impl SessionSaver {
         }
     }
 
+    /// The app is ending and its final session was just saved: every
+    /// later save does nothing, so a pane the exit ends, a window that
+    /// closes or a periodic save never replaces it.
+    pub fn seal(cx: &App) {
+        if let Some(saver) = cx.try_global::<SessionSaver>() {
+            saver.core.state.lock().sealed = true;
+        }
+    }
+
     /// A new generation for scrollback file names.
     pub fn generation(&self) -> u64 {
         self.core.generation()
@@ -734,6 +746,9 @@ impl SessionSaver {
     /// the last scrollback save, off the UI thread. `None` without a saver.
     pub fn save_shape(cx: &mut App) -> Option<Task<()>> {
         let core = cx.try_global::<SessionSaver>()?.core.clone();
+        if core.state.lock().sealed {
+            return None;
+        }
         let session = SessionBook::snapshot(cx);
         let limit = core.state.lock().committed;
         let seq = core.json.issue();
@@ -752,6 +767,9 @@ impl SessionSaver {
     pub fn save_scrollback(cx: &mut App, reason: SaveReason) -> Option<Task<()>> {
         let core = cx.try_global::<SessionSaver>()?.core.clone();
         let book = cx.try_global::<SessionBook>()?;
+        if core.state.lock().sealed {
+            return None;
+        }
         if reason == SaveReason::Quit {
             core.save_blocking(
                 book,

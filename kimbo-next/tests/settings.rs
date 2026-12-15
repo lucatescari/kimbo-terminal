@@ -97,6 +97,13 @@ fn install_full(
         launch.pane.rows = 24;
         launch.pane.command = Some(command);
         cx.set_global(launch);
+        // The command line row looks in a temporary folder, never the
+        // real /usr/local/bin.
+        cx.set_global(kimbo_next::cli::CliPaths {
+            link_dir: home.join("cli-bin"),
+            launcher: home.join("no-launcher"),
+            ask_admin: false,
+        });
     });
     home
 }
@@ -2954,23 +2961,39 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         Some("https://github.com/lucatescari/kimbo-terminal")
     );
 
-    // Check for updates waits for the updates block.
-    bounds(&mut vcx, "coming-soon:Updates");
+    // Task 28: the updates rows are live (no "Coming soon" tag). The
+    // preview follows only the next channel: its chips stay disabled,
+    // with the note, whatever the config says. With no updater
+    // environment (tests) Check for updates reaches nothing.
+    assert!(
+        vcx.debug_bounds("coming-soon:Updates").is_none(),
+        "no Coming soon tag"
+    );
+    assert_eq!(
+        description_of(&mut vcx, &view, "Updates"),
+        "Click 'Check for updates' to check."
+    );
     let saves = saves_run(&mut vcx);
     click_on(&mut vcx, "button:Check for updates");
     click_on(&mut vcx, "chip:Unstable");
     assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
     assert_eq!(saves_run(&mut vcx), saves, "no save");
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
-
-    // Channel "unstable" in the config: the note shows.
+    let note = "Kimbo Next previews update from the next channel.";
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
     vcx.update(|_, cx| {
         kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
     });
     draw(&mut vcx);
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+
+    // Auto-update saves.
+    click_on(&mut vcx, "switch:Auto-update");
+    wait_saved(&mut vcx);
+    assert!(!current_settings(&mut vcx).config.updates.auto_check);
+    click_on(&mut vcx, "button:Release page");
     assert_eq!(
-        description_of(&mut vcx, &view, "Update channel"),
-        "Unstable builds are preview releases and may be rough."
+        vcx.opened_url().as_deref(),
+        Some("https://github.com/lucatescari/kimbo-terminal/releases/tag/next")
     );
 }
 
@@ -3165,14 +3188,22 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
                 "Clears your preferences and applies the defaults.".to_string()
             ),
             (
+                "Command line tool".to_string(),
+                // The description, then the status line.
+                format!(
+                    "Open folders in Kimbo Next from any terminal with {} <folder>.Not installed",
+                    kimbo_next::cli::CLI_NAME
+                )
+            ),
+            (
                 CRASH.to_string(),
-                "Opt-in. Sends crashes and JS errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart.".to_string()
+                "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.".to_string()
             ),
         ]
     );
     assert_eq!(
         vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
-        ["Performance", "Cursor", "Config", "Privacy"]
+        ["Performance", "Cursor", "Config", "Command line", "Privacy"]
             .map(gpui::SharedString::from)
             .to_vec()
     );
@@ -3398,25 +3429,137 @@ async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, a), tabs + 1, "⌘T is New Tab again");
 }
 
+/// The Privacy row is live: a click saves `[telemetry] enabled` to the own
+/// config.toml and says the change applies after a restart (info, 2.5 s).
+/// Today's file, which showed the old value, is left alone.
 #[gpui::test]
-async fn crash_report_toggle_is_coming_soon(cx: &mut TestAppContext) {
-    install_with(cx, |home| {
-        let today = home.join("Library/Application Support/kimbo");
-        std::fs::create_dir_all(&today).unwrap();
-        std::fs::write(today.join("config.toml"), "[telemetry]\nenabled = true\n").unwrap();
-    });
+async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
+    let home = install(cx);
     let (a, mut vcx) = open(cx).await;
-    assert!(current_settings(&mut vcx).config.telemetry.enabled);
+    assert!(
+        !current_settings(&mut vcx).config.telemetry.enabled,
+        "off by default"
+    );
     open_advanced(&mut vcx, a);
-    assert!(!switch_off(&mut vcx, CRASH), "shows today's value");
-    let tag = bounds(&mut vcx, &format!("coming-soon:{CRASH}"));
-    let row = bounds(&mut vcx, "settings-row-5");
-    assert!(row.contains(&tag.center()), "the tag sits in its row");
-    let saves = saves_run(&mut vcx);
+    assert!(switch_off(&mut vcx, CRASH), "shows off");
+    assert!(all_toasts(&mut vcx, a).is_empty(), "setup: no toast");
     click_on(&mut vcx, &format!("switch:{CRASH}"));
-    assert!(!switch_off(&mut vcx, CRASH), "still on");
-    assert!(current_settings(&mut vcx).config.telemetry.enabled);
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
+    wait_saved(&mut vcx);
+    assert!(!switch_off(&mut vcx, CRASH), "now on");
+    assert!(
+        own_config(&home).telemetry.enabled,
+        "saved to the own config.toml"
+    );
+    let toasts = all_toasts(&mut vcx, a);
+    assert_eq!(toasts.len(), 1, "one toast: {toasts:?}");
+    assert_eq!(toasts[0].kind, kimbo_next::toast::ToastKind::Info);
+    assert_eq!(toasts[0].message, "Takes effect after a restart.");
+    assert_eq!(toasts[0].detail, None);
+    let shown = a
+        .update(&mut vcx, |root, _, _| root.toast_durations())
+        .expect("window open");
+    assert_eq!(shown, [Some(Duration::from_millis(2500))]);
+    assert!(
+        !home
+            .join("Library/Application Support/kimbo/config.toml")
+            .exists(),
+        "today's folder untouched"
+    );
+
+    // Turning off applies at once: a live client (as `telemetry::init`
+    // made at launch) stops sending, and no restart toast.
+    let transport = sentry::test::TestTransport::new();
+    let mut options = kimbo_next::telemetry::options(true);
+    options.transport = Some(std::sync::Arc::new(transport.clone()));
+    let client = std::sync::Arc::new(sentry::Client::from(options));
+    sentry::Hub::main().bind_client(Some(client.clone()));
+    assert!(client.is_enabled(), "setup: a live client");
+    let toasts_before = all_toasts(&mut vcx, a).len();
+    click_on(&mut vcx, &format!("switch:{CRASH}"));
+    wait_saved(&mut vcx);
+    assert!(switch_off(&mut vcx, CRASH), "off again");
+    assert!(!own_config(&home).telemetry.enabled, "saved off");
+    assert!(!client.is_enabled(), "the client was closed at once");
+    client.capture_event(sentry::protocol::Event::new(), None);
+    client.flush(None);
+    assert!(
+        transport.fetch_and_clear_envelopes().is_empty(),
+        "nothing sent after turning off"
+    );
+    assert!(
+        all_toasts(&mut vcx, a).len() <= toasts_before,
+        "no restart toast for off: {:?}",
+        all_toasts(&mut vcx, a)
+    );
+    sentry::Hub::main().bind_client(None);
+}
+
+/// The Command line row installs the tool as a link in the folder the
+/// seam names (a temporary one here, never /usr/local/bin), uninstalls
+/// only its own link, and hides the button when another program's file is
+/// there.
+#[gpui::test]
+async fn advanced_row_installs(cx: &mut TestAppContext) {
+    use kimbo_next::cli::{CliPaths, CLI_NAME};
+    let home = install(cx);
+    let link_dir = home.join("bin");
+    let launcher = home.join("Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
+    cx.update(|cx| {
+        cx.set_global(CliPaths {
+            link_dir: link_dir.clone(),
+            launcher: launcher.clone(),
+            ask_admin: false,
+        })
+    });
+    let link = link_dir.join(CLI_NAME);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_advanced(&mut vcx, a);
+    const ROW: &str = "Command line tool";
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW).as_deref(),
+        Some("Not installed")
+    );
+    click_on(&mut vcx, "button:Install");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while value_shown(&mut vcx, &view, ROW).as_deref() == Some("Not installed") {
+        assert!(Instant::now() < deadline, "never installed");
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW),
+        Some(format!("Installed at {}", link.display()))
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), launcher);
+
+    click_on(&mut vcx, "button:Uninstall");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while value_shown(&mut vcx, &view, ROW).as_deref() != Some("Not installed") {
+        assert!(Instant::now() < deadline, "never uninstalled");
+        settle(&mut vcx);
+    }
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "our link is gone"
+    );
+
+    // Another program's file: named, untouched, and no button.
+    std::fs::write(&link, "today's kimbo").unwrap();
+    a.update(&mut vcx, |root, window, cx| root.close_settings(window, cx))
+        .unwrap();
+    let view = open_advanced(&mut vcx, a);
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW),
+        Some(format!("Another program uses {}", link.display()))
+    );
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("button:Install").is_none(), "no Install");
+    assert!(
+        vcx.debug_bounds("button:Uninstall").is_none(),
+        "no Uninstall"
+    );
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), "today's kimbo");
 }
 
 // ---------------------------------------------------------------------------

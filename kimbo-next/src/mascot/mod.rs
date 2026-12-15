@@ -1,11 +1,14 @@
-//! Kimbo's mascot: moods, milestones and the reaction to an event. Pure
-//! logic with the clock passed in; nothing here draws.
+//! Kimbo's mascot: moods, milestones and the reaction to an event (pure
+//! logic with the clock passed in), and the per-window view that draws
+//! them ([`view`]).
 
 pub mod milestones;
 pub mod state;
+pub mod view;
 
 pub use milestones::{default_mood, overlay_for, Milestones, BUBBLES};
 pub use state::{Mood, MoodMachine, IDLE_AFTER};
+pub use view::{emit, Mascot};
 
 /// A moment: milliseconds on any monotonic-enough clock the caller picks
 /// (but fixed per mascot) and the local hour of day (0 to 23).

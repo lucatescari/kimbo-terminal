@@ -250,7 +250,7 @@ fn sanitise_tree(tree: ShapeNode) -> ShapeNode {
 fn clean_name(s: String) -> String {
     cut(s
         .chars()
-        .filter(|c| !c.is_control() && !crate::window::is_bidi_control(*c))
+        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
         .collect())
 }
 
@@ -259,7 +259,10 @@ fn sanitise_tab(tab: TabEntry) -> TabEntry {
     let last = tree.leaves().len() - 1;
     TabEntry {
         name: tab.name.map(clean_name),
-        user_name: tab.user_name.map(clean_name),
+        // As a rename: trimmed, capped, nothing left is no name.
+        user_name: tab
+            .user_name
+            .and_then(|n| crate::chrome::tab_rename::clean_title(&n)),
         title_override: tab.title_override.map(clean_name),
         focused_leaf: tab.focused_leaf.min(last),
         tree,
@@ -437,6 +440,41 @@ mod tests {
         assert_eq!(t.name.as_deref(), Some("ab[31mc"));
         assert_eq!(t.user_name.as_deref(), Some("mine"));
         assert_eq!(t.title_override.as_deref(), Some("xy"));
+    }
+
+    /// A restored user name is cleaned as a rename is (trimmed, capped,
+    /// controls and bidi dropped); nothing left means no name, so the tab
+    /// shows its own label instead of a blank one.
+    #[test]
+    fn restored_user_names_clean_like_renames() {
+        let named = |n: &str| {
+            let mut t = tab(leaf("/a"));
+            t.user_name = Some(n.into());
+            t
+        };
+        let long = "y".repeat(100);
+        let raw = file(vec![window(
+            "main",
+            vec![
+                named("   "),
+                named("\u{202E}\t \u{2066}"),
+                named("  padded name  "),
+                named(&long),
+            ],
+        )]);
+        let s = parse(&serde_json::to_vec(&raw).unwrap()).expect("parses");
+        let names: Vec<Option<&str>> = s.windows[0]
+            .tabs
+            .iter()
+            .map(|t| t.user_name.as_deref())
+            .collect();
+        assert_eq!(names[0], None, "whitespace only");
+        assert_eq!(names[1], None, "only controls and spaces");
+        assert_eq!(names[2], Some("padded name"));
+        assert_eq!(
+            names[3].map(|n| n.chars().count()),
+            Some(crate::chrome::tab_rename::TITLE_MAX_CHARS)
+        );
     }
 
     #[test]
