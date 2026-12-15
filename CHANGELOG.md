@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Try Kimbo Next.** On the unstable channel, Settings > About now has a Kimbo Next section. It downloads a preview of the new Kimbo, rebuilt in Rust, checks that the download is genuine, and opens the installer. Kimbo Next is a separate app. It starts with your current settings, themes and tabs, keeps its own changes in its own folder, and never changes this app's files.
 - **Kimbo Next preview: new design.** The preview now uses the new look: Kimbo Dark and Kimbo Light themes, the Geist fonts, a new title bar, pill-shaped tabs, a pane header and a status bar showing the shell's process and folder.
 
+### Fixes
+
+- **A new tab or pane no longer opens without a shell now and then.** When several terminals started at the same moment, for example while restoring your tabs, one of them could fail to start its shell. Terminals now start one after another.
+
 ## 1.2.8 - 2026-12-13
 
 ### Added
