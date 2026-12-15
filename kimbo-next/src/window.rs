@@ -1199,6 +1199,15 @@ impl KimboWindow {
         self.toasts.info()
     }
 
+    /// How long each of [`Self::toasts`] shows (`None`: until clicked).
+    pub fn toast_durations(&self) -> Vec<Option<std::time::Duration>> {
+        self.toasts
+            .entries
+            .iter()
+            .map(|e| e.toast.duration)
+            .collect()
+    }
+
     /// Where this window's toasts sit.
     pub fn toast_position(&self) -> ToastPosition {
         self.toasts.position

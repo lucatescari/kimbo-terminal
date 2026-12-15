@@ -14,7 +14,17 @@ fn main() {
     // Without a bench flag (`--bench`, `--bench-gen`, `--data-dir`) this
     // is the app as always; see `kimbo_next::bench`.
     match kimbo_next::bench::parse_args(args) {
-        Ok(kimbo_next::bench::Command::App) => kimbo_next::run(),
+        Ok(kimbo_next::bench::Command::App) => {
+            // Crash reports, opt-in, read once before gpui starts (a change
+            // applies after a restart). Off: no client, nothing sent. On:
+            // this also starts the crash reporter, which re-runs this binary
+            // and never returns from here, so nothing above may have side
+            // effects. The guard lives as long as the app.
+            let data = kimbo_next::data::DataPaths::from_env();
+            let enabled = kimbo_next::telemetry::enabled_at_launch(data.as_ref());
+            let _telemetry = kimbo_next::telemetry::init(enabled);
+            kimbo_next::run()
+        }
         Ok(command) => std::process::exit(kimbo_next::bench::run(command)),
         Err(error) => {
             eprintln!("kimbo-next: {error}");

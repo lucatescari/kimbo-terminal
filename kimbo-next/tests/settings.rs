@@ -3409,25 +3409,47 @@ async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, a), tabs + 1, "⌘T is New Tab again");
 }
 
+/// The Privacy row is live: a click saves `[telemetry] enabled` to the own
+/// config.toml and says the change applies after a restart (info, 2.5 s).
+/// Today's file, which showed the old value, is left alone.
 #[gpui::test]
-async fn crash_report_toggle_is_coming_soon(cx: &mut TestAppContext) {
-    install_with(cx, |home| {
-        let today = home.join("Library/Application Support/kimbo");
-        std::fs::create_dir_all(&today).unwrap();
-        std::fs::write(today.join("config.toml"), "[telemetry]\nenabled = true\n").unwrap();
-    });
+async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
+    let home = install(cx);
     let (a, mut vcx) = open(cx).await;
-    assert!(current_settings(&mut vcx).config.telemetry.enabled);
+    assert!(
+        !current_settings(&mut vcx).config.telemetry.enabled,
+        "off by default"
+    );
     open_advanced(&mut vcx, a);
-    assert!(!switch_off(&mut vcx, CRASH), "shows today's value");
-    let tag = bounds(&mut vcx, &format!("coming-soon:{CRASH}"));
-    let row = bounds(&mut vcx, "settings-row-5");
-    assert!(row.contains(&tag.center()), "the tag sits in its row");
-    let saves = saves_run(&mut vcx);
+    assert!(switch_off(&mut vcx, CRASH), "shows off");
+    assert!(all_toasts(&mut vcx, a).is_empty(), "setup: no toast");
     click_on(&mut vcx, &format!("switch:{CRASH}"));
-    assert!(!switch_off(&mut vcx, CRASH), "still on");
-    assert!(current_settings(&mut vcx).config.telemetry.enabled);
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
+    wait_saved(&mut vcx);
+    assert!(!switch_off(&mut vcx, CRASH), "now on");
+    assert!(
+        own_config(&home).telemetry.enabled,
+        "saved to the own config.toml"
+    );
+    let toasts = all_toasts(&mut vcx, a);
+    assert_eq!(toasts.len(), 1, "one toast: {toasts:?}");
+    assert_eq!(toasts[0].kind, kimbo_next::toast::ToastKind::Info);
+    assert_eq!(toasts[0].message, "Takes effect after a restart.");
+    assert_eq!(toasts[0].detail, None);
+    let shown = a
+        .update(&mut vcx, |root, _, _| root.toast_durations())
+        .expect("window open");
+    assert_eq!(shown, [Some(Duration::from_millis(2500))]);
+    assert!(
+        !home
+            .join("Library/Application Support/kimbo/config.toml")
+            .exists(),
+        "today's folder untouched"
+    );
+
+    click_on(&mut vcx, &format!("switch:{CRASH}"));
+    wait_saved(&mut vcx);
+    assert!(switch_off(&mut vcx, CRASH), "off again");
+    assert!(!own_config(&home).telemetry.enabled, "saved off");
 }
 
 // ---------------------------------------------------------------------------

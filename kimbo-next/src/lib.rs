@@ -26,6 +26,7 @@ pub mod settings_ui;
 pub mod startup;
 pub mod tab_drag;
 pub mod tabs;
+pub mod telemetry;
 pub mod term_view;
 pub mod text;
 pub mod toast;

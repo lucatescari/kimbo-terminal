@@ -1,7 +1,7 @@
 //! Advanced: history, cursor, the config file and the reset, and the crash
-//! report opt-in ("Coming soon": Kimbo Next has no crash reporting yet).
-//! Scrollback and cursor apply live to every pane in every window through
-//! the settings store.
+//! report opt-in (`crate::telemetry`, read at launch, so a change says it
+//! takes effect after a restart). Scrollback and cursor apply live to every
+//! pane in every window through the settings store.
 
 use gpui::prelude::*;
 use gpui::{
@@ -11,9 +11,7 @@ use gpui::{
 
 use super::{PageBody, Row, Section};
 use crate::data::{DataPaths, CONFIG_FILE};
-use crate::look::widgets::{
-    button, chips, coming_soon_for, switch, ButtonKind, NumberField, NumberFieldEvent,
-};
+use crate::look::widgets::{button, chips, switch, ButtonKind, NumberField, NumberFieldEvent};
 use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
@@ -26,6 +24,9 @@ const CURSOR_BLINK: &str = "Cursor blink";
 const CONFIG: &str = "Config file";
 const RESET: &str = "Reset all settings";
 const CRASH: &str = "Send anonymous crash reports";
+/// The toast after the crash report switch changes.
+const RESTART_NOTE: &str = "Takes effect after a restart.";
+const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The board's secondary button height.
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The own folder under the home folder, as [`DataPaths::from_home`] makes
@@ -129,9 +130,20 @@ fn ask_reset(window: &mut Window, cx: &mut App) {
     .detach();
 }
 
+/// The crash report switch changed: says when it applies, in this window.
+fn restart_note(window: &mut Window, cx: &mut App) {
+    let toast = Toast::info(RESTART_NOTE).duration(RESTART_NOTE_FOR);
+    if let Some(Some(root)) = window.root::<KimboWindow>() {
+        root.update(cx, |root, cx| root.show_toast(toast, cx));
+    } else {
+        toast::show(cx, toast);
+    }
+}
+
 pub(super) struct Advanced {
     scrollback: Entity<NumberField>,
     blink_focus: FocusHandle,
+    crash_focus: FocusHandle,
     open_focus: FocusHandle,
     reset_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -162,6 +174,7 @@ impl Advanced {
         Advanced {
             scrollback,
             blink_focus: cx.focus_handle(),
+            crash_focus: cx.focus_handle(),
             open_focus: cx.focus_handle(),
             reset_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -222,15 +235,17 @@ impl PageBody for Advanced {
         .track_focus(&self.reset_focus)
         .on_click(ask_reset)
         .into_any_element();
-        let crash = coming_soon_for(
+        let crash = switch(
+            "advanced-crash-reports",
+            current.config.telemetry.enabled,
+            false,
             CRASH,
-            switch(
-                "advanced-crash-reports",
-                current.config.telemetry.enabled,
-                true,
-                CRASH,
-            ),
         )
+        .track_focus(&self.crash_focus)
+        .on_toggle(|on, window, cx| {
+            settings::update(cx, |s| s.config.telemetry.enabled = on);
+            restart_note(window, cx);
+        })
         .into_any_element();
         vec![
             Section {
@@ -295,6 +310,7 @@ impl PageBody for Advanced {
             (CURSOR_BLINK.into(), self.blink_focus.clone()),
             ("Open in editor".into(), self.open_focus.clone()),
             ("Reset…".into(), self.reset_focus.clone()),
+            (CRASH.into(), self.crash_focus.clone()),
         ]
     }
 

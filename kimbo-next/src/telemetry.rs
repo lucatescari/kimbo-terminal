@@ -1,0 +1,343 @@
+//! Opt-in crash reports (Settings > Advanced > Privacy).
+//!
+//! Off by default. The setting is read once at launch, before gpui starts;
+//! a change takes effect after a restart. While it is off no Sentry client
+//! is set up at all: nothing is captured, no crash reporter process starts
+//! and no network call is made. `sentry::init` is never called then,
+//! because it would read a `SENTRY_DSN` from the environment.
+//!
+//! While it is on, every event passes [`scrub`] before it leaves the
+//! process: no machine name, no user, the home folder shown as `~`, any
+//! other `/Users/<name>` path, `NAME=value` pairs and e-mail addresses
+//! redacted. The app never attaches terminal contents, scrollback or
+//! command lines to an event.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+
+use regex::Regex;
+use sentry::protocol::Event;
+use sentry::ClientOptions;
+
+use crate::data::DataPaths;
+
+/// Sentry ingest DSN, the same as the shipping app's (`src-tauri`). A
+/// client DSN is a write-only ingest key, safe to embed.
+pub const SENTRY_DSN: &str = "https://91e26e0fae89dda62952208d70b71c94@o4511292110536704.ingest.de.sentry.io/4511529624076368";
+
+/// The environment events are filed under.
+pub const ENVIRONMENT: &str = if cfg!(feature = "crossover") {
+    "production"
+} else {
+    "next"
+};
+
+/// What replaces a redacted value.
+const REDACTED: &str = "[redacted]";
+
+/// Whether the user opted in, from the settings as they are at launch
+/// (the own config.toml, else today's). Off when there is no `HOME`.
+pub fn enabled_at_launch(data: Option<&DataPaths>) -> bool {
+    data.map(|d| {
+        crate::settings::model::load(d)
+            .settings
+            .config
+            .telemetry
+            .enabled
+    })
+    .unwrap_or(false)
+}
+
+/// `<home>/Library/Caches/com.kimbo.terminal.next/crashes`: where the crash
+/// reporter keeps a minidump until it is sent.
+pub fn crashes_dir_in(home: &Path) -> PathBuf {
+    home.join("Library/Caches/com.kimbo.terminal.next/crashes")
+}
+
+/// The client options: never default PII, `kimbo-next@<version>`, the
+/// environment, [`scrub`] before every send. The DSN only when `enabled`;
+/// without it the client is disabled and drops every event.
+pub fn options(enabled: bool) -> ClientOptions {
+    let mut options = ClientOptions::default();
+    options.release = Some(Cow::Owned(format!(
+        "kimbo-next@{}",
+        crate::version::current().version
+    )));
+    options.environment = Some(Cow::Borrowed(ENVIRONMENT));
+    options.send_default_pii = false;
+    options.before_send = Some(Arc::new(scrub));
+    if enabled {
+        options.dsn = SENTRY_DSN.parse().ok();
+    }
+    options
+}
+
+/// Sets up crash reports for the process when `enabled`; keep the guard
+/// for the life of the process. `None` when off: no client, no crash
+/// reporter, nothing sent.
+///
+/// With a DSN this also starts the native crash reporter: it re-runs this
+/// binary as a child that never returns from here, so call it first thing
+/// in `main`. Code before it runs in both processes.
+pub fn init(enabled: bool) -> Option<sentry::ClientInitGuard> {
+    if !enabled {
+        return None;
+    }
+    let mut options = options(true);
+    let crashes = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|home| crashes_dir_in(Path::new(&home)));
+    let mut minidump = sentry::integrations::minidump::MinidumpIntegration::new();
+    if let Some(dir) = crashes {
+        minidump = minidump.crashes_dir(dir);
+    }
+    options = options.add_integration(minidump);
+    Some(sentry::init(options))
+}
+
+/// Removes what could identify the user from an event: the machine name,
+/// the user, and in every string (message, exception values, stack frames,
+/// breadcrumbs, tags, extra, contexts) the home folder (shown as `~`), any
+/// other `/Users/<name>`, `NAME=value` values and e-mail addresses. An
+/// event that cannot be checked is dropped.
+pub fn scrub(event: Event<'static>) -> Option<Event<'static>> {
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
+    scrub_with(event, home.as_deref())
+}
+
+fn scrub_with(mut event: Event<'static>, home: Option<&str>) -> Option<Event<'static>> {
+    event.server_name = None;
+    event.user = None;
+    event.request = None;
+    let mut value = serde_json::to_value(&event).ok()?;
+    scrub_value(&mut value, home);
+    let mut scrubbed: Event<'static> = serde_json::from_value(value).ok()?;
+    scrubbed.server_name = None;
+    scrubbed.user = None;
+    Some(scrubbed)
+}
+
+fn scrub_value(value: &mut serde_json::Value, home: Option<&str>) {
+    match value {
+        serde_json::Value::String(s) => {
+            let clean = scrub_text(s, home);
+            if clean != *s {
+                *s = clean;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scrub_value(item, home);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values_mut() {
+                scrub_value(item, home);
+            }
+        }
+        _ => {}
+    }
+}
+
+static USERS_PATH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"/Users/[^/\s"'`:;,)\]}]+"#).expect("valid regex"));
+static ENV_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b([A-Z][A-Z0-9_]*[A-Z0-9])=("[^"]*"|'[^']*'|[^\s"',;)\]}]+)"#)
+        .expect("valid regex")
+});
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    // The top-level domain is letters only, so `kimbo-next@0.1.5` (the
+    // release) is not an address.
+    Regex::new(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b").expect("valid regex")
+});
+
+/// One string, scrubbed.
+pub fn scrub_text(text: &str, home: Option<&str>) -> String {
+    let mut out = text.to_string();
+    if let Some(home) = home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| h.len() > 1)
+    {
+        out = replace_home(&out, home);
+    }
+    out = USERS_PATH.replace_all(&out, "~").into_owned();
+    out = ENV_PAIR
+        .replace_all(&out, format!("${{1}}={REDACTED}").as_str())
+        .into_owned();
+    EMAIL.replace_all(&out, REDACTED).into_owned()
+}
+
+/// `home` replaced by `~` where it is a whole path prefix (followed by
+/// `/`, the end, or a character that cannot be part of a path name here).
+fn replace_home(text: &str, home: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(home) {
+        let after = &rest[at + home.len()..];
+        let whole = after
+            .chars()
+            .next()
+            .is_none_or(|c| c == '/' || c.is_whitespace() || "\"'`:;,)]}".contains(c));
+        out.push_str(&rest[..at]);
+        out.push_str(if whole { "~" } else { home });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sentry::protocol::{Breadcrumb, Exception, User};
+    use sentry::test::TestTransport;
+    use sentry::{Client, Hub, Level};
+
+    /// A hub whose client is built from `options`, sending to `transport`
+    /// instead of the network.
+    fn hub_with(mut options: ClientOptions, transport: &Arc<TestTransport>) -> Arc<Hub> {
+        options.transport = Some(Arc::new(transport.clone()));
+        Arc::new(Hub::new(
+            Some(Arc::new(Client::from(options))),
+            Arc::new(Default::default()),
+        ))
+    }
+
+    #[test]
+    fn disabled_client_sends_nothing() {
+        assert!(options(false).dsn.is_none(), "no DSN while off");
+        assert!(init(false).is_none(), "no client while off");
+        let transport = TestTransport::new();
+        let hub = hub_with(options(false), &transport);
+        Hub::run(hub.clone(), || {
+            sentry::capture_message("boom", Level::Error);
+        });
+        assert!(
+            !hub.client().expect("a client").is_enabled(),
+            "the client is disabled"
+        );
+        hub.client().unwrap().flush(None);
+        assert!(
+            transport.fetch_and_clear_envelopes().is_empty(),
+            "nothing reached the transport"
+        );
+    }
+
+    #[test]
+    fn enabled_client_scrubs() {
+        let transport = TestTransport::new();
+        let hub = hub_with(options(true), &transport);
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/x".into());
+        Hub::run(hub.clone(), || {
+            sentry::add_breadcrumb(Breadcrumb {
+                message: Some(format!("opened {home}/notes.txt")),
+                ..Default::default()
+            });
+            let mut event = Event::new();
+            event.server_name = Some("mac.local".into());
+            event.user = Some(User {
+                username: Some("x".into()),
+                email: Some("x@example.com".into()),
+                ..Default::default()
+            });
+            event.message = Some("/Users/x/proj failed".into());
+            event.exception.values.push(Exception {
+                ty: "panic".into(),
+                value: Some(format!("{home}/proj: TOKEN=abc123 for x@example.com")),
+                ..Default::default()
+            });
+            sentry::capture_event(event);
+        });
+        hub.client().unwrap().flush(None);
+        let events = transport.fetch_and_clear_events();
+        assert_eq!(events.len(), 1, "one event sent");
+        let event = &events[0];
+        assert!(event.server_name.is_none(), "{:?}", event.server_name);
+        assert!(event.user.is_none(), "{:?}", event.user);
+        assert_eq!(event.message.as_deref(), Some("~/proj failed"));
+        assert_eq!(
+            event.exception.values[0].value.as_deref(),
+            Some("~/proj: TOKEN=[redacted] for [redacted]")
+        );
+        assert_eq!(
+            event.breadcrumbs.values[0].message.as_deref(),
+            Some("opened ~/notes.txt")
+        );
+        assert_eq!(
+            event
+                .release
+                .as_deref()
+                .map(|r| r.starts_with("kimbo-next@")),
+            Some(true)
+        );
+        assert_eq!(event.environment.as_deref(), Some(ENVIRONMENT));
+        let all = serde_json::to_string(event).unwrap();
+        assert!(!all.contains(&home), "no home path anywhere: {all}");
+        assert!(!all.contains("mac.local"), "{all}");
+        assert!(!all.contains("abc123"), "{all}");
+    }
+
+    #[test]
+    fn panic_is_captured_when_enabled() {
+        let transport = TestTransport::new();
+        // The defaults `sentry::init` adds: the panic hook, contexts (which
+        // fill in the machine name) and stack traces.
+        let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/x".into());
+        let message = format!("cannot open {home}/secret/file with API_KEY=s3cr3t");
+        Hub::run(hub.clone(), || {
+            let result = std::panic::catch_unwind(|| panic!("{message}"));
+            assert!(result.is_err());
+        });
+        hub.client().unwrap().flush(None);
+        let events: Vec<_> = transport
+            .fetch_and_clear_events()
+            .into_iter()
+            .filter(|e| e.level == Level::Fatal)
+            .collect();
+        assert_eq!(events.len(), 1, "one panic event");
+        let event = &events[0];
+        assert_eq!(
+            event.exception.values[0].value.as_deref(),
+            Some("cannot open ~/secret/file with API_KEY=[redacted]")
+        );
+        assert!(event.server_name.is_none(), "{:?}", event.server_name);
+        let all = serde_json::to_string(event).unwrap();
+        assert!(!all.contains(&home), "no home path anywhere");
+        assert!(!all.contains("s3cr3t"), "no env value anywhere");
+    }
+
+    #[test]
+    fn scrubber_cleans_a_panic_message() {
+        let text = "panicked at /Users/luca/Projects/k/src/a.rs:3: \
+                    HOME=/Users/luca PATH=\"/usr/bin:/bin\" mail luca@example.com";
+        assert_eq!(
+            scrub_text(text, Some("/Users/luca")),
+            "panicked at ~/Projects/k/src/a.rs:3: HOME=[redacted] PATH=[redacted] mail [redacted]"
+        );
+        // Another user's folder, and a home outside /Users.
+        assert_eq!(
+            scrub_text("read /Users/other/x and /home/me/y", Some("/home/me")),
+            "read ~/x and ~/y"
+        );
+        // The release is not an e-mail address.
+        assert_eq!(
+            scrub_text("kimbo-next@0.1.5-dev", None),
+            "kimbo-next@0.1.5-dev"
+        );
+        // A longer name that only starts like the home folder stays.
+        assert_eq!(
+            scrub_text("/opt/lucas/x", Some("/opt/luca")),
+            "/opt/lucas/x"
+        );
+    }
+
+    #[test]
+    fn crashes_stay_in_the_own_caches_folder() {
+        assert_eq!(
+            crashes_dir_in(Path::new("/Users/x")),
+            PathBuf::from("/Users/x/Library/Caches/com.kimbo.terminal.next/crashes")
+        );
+    }
+}
