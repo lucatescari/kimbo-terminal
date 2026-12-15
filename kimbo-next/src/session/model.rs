@@ -245,13 +245,22 @@ fn sanitise_tree(tree: ShapeNode) -> ShapeNode {
     sanitise_node(tree)
 }
 
+/// A tab name from the file: control and bidi characters dropped (as
+/// [`crate::window::window_title`] does), then [`cut`].
+fn clean_name(s: String) -> String {
+    cut(s
+        .chars()
+        .filter(|c| !c.is_control() && !crate::window::is_bidi_control(*c))
+        .collect())
+}
+
 fn sanitise_tab(tab: TabEntry) -> TabEntry {
     let tree = sanitise_tree(tab.tree);
     let last = tree.leaves().len() - 1;
     TabEntry {
-        name: tab.name.map(cut),
-        user_name: tab.user_name.map(cut),
-        title_override: tab.title_override.map(cut),
+        name: tab.name.map(clean_name),
+        user_name: tab.user_name.map(clean_name),
+        title_override: tab.title_override.map(clean_name),
         focused_leaf: tab.focused_leaf.min(last),
         tree,
     }
@@ -412,6 +421,22 @@ mod tests {
             first: Box::new(a),
             second: Box::new(b),
         }
+    }
+
+    /// Names come from programs and the file: control and bidi characters
+    /// are dropped before they reach the tab row, as for window titles.
+    #[test]
+    fn names_lose_control_and_bidi_characters() {
+        let mut t = tab(leaf("/a"));
+        t.name = Some("a\u{202E}b\x1b[31mc\u{2066}\n".into());
+        t.user_name = Some("\u{200F}mine\t".into());
+        t.title_override = Some("x\u{061C}y\u{7}".into());
+        let raw = file(vec![window("main", vec![t])]);
+        let s = parse(&serde_json::to_vec(&raw).unwrap()).expect("parses");
+        let t = &s.windows[0].tabs[0];
+        assert_eq!(t.name.as_deref(), Some("ab[31mc"));
+        assert_eq!(t.user_name.as_deref(), Some("mine"));
+        assert_eq!(t.title_override.as_deref(), Some("xy"));
     }
 
     #[test]

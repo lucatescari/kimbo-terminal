@@ -225,13 +225,18 @@ impl Tabs {
     /// panes set), else the basename of its focused pane's cwd, else the
     /// shell's name.
     pub fn label(&self, ix: usize) -> String {
+        match &self.tabs[ix].user_name {
+            Some(name) => name.clone(),
+            None => self.auto_label(ix),
+        }
+    }
+
+    /// [`Tabs::label`] without the user name: what the session saves as
+    /// the tab's `name` (the user name is saved on its own, so clearing it
+    /// leaves no trace).
+    fn auto_label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
-        if let Some(name) = tab
-            .user_name
-            .as_ref()
-            .or(tab.title_override.as_ref())
-            .or(tab.title.as_ref())
-        {
+        if let Some(name) = tab.title_override.as_ref().or(tab.title.as_ref()) {
             return name.clone();
         }
         let panes = &tab.panes;
@@ -291,7 +296,7 @@ impl Tabs {
             .unwrap_or(0);
         (
             crate::session::TabEntry {
-                name: Some(self.label(ix)),
+                name: Some(self.auto_label(ix)),
                 user_name: tab.user_name.clone(),
                 title_override: tab.title_override.clone(),
                 focused_leaf,
@@ -1365,6 +1370,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(label(&mut vcx), "vim", "a title wins over the cwd");
+
+        // The saved name is the label without the user name: a user name
+        // cleared later must not come back as the title after a restart.
+        let saved_name = |vcx: &mut VisualTestContext| {
+            handle
+                .update(vcx, |root, _, cx| root.tabs().session_tab(0, cx).0.name)
+                .expect("window open")
+        };
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().set_names(0, Some("Mine".into()), None)
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "Mine", "a user name wins");
+        assert_eq!(saved_name(&mut vcx).as_deref(), Some("vim"));
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().set_names(0, None, None)
+            })
+            .unwrap();
+        assert_eq!(saved_name(&mut vcx).as_deref(), Some("vim"));
 
         handle
             .update(&mut vcx, |root, _, _| {
