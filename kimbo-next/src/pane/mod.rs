@@ -388,7 +388,36 @@ pub struct PaneHandle {
     wake_tx: Arc<UnixStream>,
 }
 
+/// Tells whether a pane's engine and PTY are still held by anyone
+/// ([`PaneHandle::probe`]), without holding them.
+#[derive(Clone)]
+pub struct EngineProbe {
+    shared: std::sync::Weak<Shared>,
+    pty: std::sync::Weak<Mutex<PtySession>>,
+}
+
+impl EngineProbe {
+    /// Something (the pane, a handle) still holds the engine or the PTY.
+    pub fn alive(&self) -> bool {
+        self.shared.strong_count() > 0 || self.pty.strong_count() > 0
+    }
+}
+
 impl PaneHandle {
+    /// A probe that does not keep the engine or the PTY alive.
+    pub fn probe(&self) -> EngineProbe {
+        EngineProbe {
+            shared: Arc::downgrade(&self.shared),
+            pty: Arc::downgrade(&self.pty),
+        }
+    }
+
+    /// Test seam: as if the reader fed a chunk of output.
+    #[cfg(test)]
+    pub(crate) fn bump_output_seq(&self) {
+        self.shared.output_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Bumped by the reader on every chunk of output it feeds: a pane whose
     /// number did not change since its last saved file has nothing new.
     pub fn output_seq(&self) -> u64 {

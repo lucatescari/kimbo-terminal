@@ -97,6 +97,8 @@ pub struct KimboWindow {
     status_shown: Option<(String, String)>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
+    /// The window's entry in the session: `main`, or `win-<n>`.
+    key: String,
     /// The command palette, while it is open; drawn over everything.
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
@@ -262,7 +264,7 @@ impl KimboWindow {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
             if focused && this.autosave.is_some() {
-                SessionBook::set_focused(cx, MAIN_WINDOW);
+                SessionBook::set_focused(cx, &this.key);
             }
             if focused {
                 this.refocus_dialog(window, cx);
@@ -366,6 +368,7 @@ impl KimboWindow {
             drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
+            key: free_window_key(&SessionBook::live_keys(cx)),
             palette: None,
             palette_events: None,
             settings: None,
@@ -404,7 +407,7 @@ impl KimboWindow {
             if let Some(entry) = this.book_window(cx) {
                 this.record(entry, true, cx);
             }
-            SessionBook::set_focused(cx, MAIN_WINDOW);
+            SessionBook::set_focused(cx, &this.key);
         }
         this
     }
@@ -545,7 +548,7 @@ impl KimboWindow {
         if closes_window {
             let empty = BookWindow {
                 entry: WindowEntry {
-                    key: MAIN_WINDOW.to_string(),
+                    key: self.key.clone(),
                     bounds: None,
                     active_tab: 0,
                     tabs: Vec::new(),
@@ -790,7 +793,7 @@ impl KimboWindow {
             .unzip();
         Some(BookWindow {
             entry: WindowEntry {
-                key: MAIN_WINDOW.to_string(),
+                key: self.key.clone(),
                 bounds: None,
                 active_tab: self.tabs.active(),
                 tabs,
@@ -843,15 +846,47 @@ impl KimboWindow {
         }
     }
 
-    /// The window is closing: puts `window` in the book and saves it now
-    /// with the changed panes' scrollback (waiting at most
-    /// [`crate::session::book::QUIT_BUDGET`]; `None` saves nothing, a
-    /// window with no terminal), and stops the autosave so nothing written
-    /// later replaces it.
+    /// The window is closing; the autosave stops so nothing written later
+    /// replaces its final state. As in today's Kimbo, only windows still
+    /// open at quit stay in the session:
+    /// - another session window stays open: the entry leaves the book and
+    ///   `session.json` is rewritten without it, in the background (its
+    ///   files go at that save's collection);
+    /// - it is the last session window and the app keeps running (other
+    ///   windows open): its entry and scrollback are saved in the
+    ///   background, then frozen (names kept, panes let go);
+    /// - it is the last window (the app quits next): the same save, but
+    ///   waited for at most [`crate::session::book::QUIT_BUDGET`], as Quit.
+    ///
+    /// `window` `None` (no terminal) saves nothing.
     fn save_final_session(&mut self, window: Option<BookWindow>, cx: &mut Context<Self>) {
-        if let Some(window) = window {
-            if self.record(window, true, cx) {
-                SessionSaver::save_scrollback(cx, SaveReason::WindowClosed);
+        let Some(autosave) = self.autosave.as_ref() else {
+            return;
+        };
+        if autosave.closed {
+            return;
+        }
+        let key = self.key.clone();
+        if SessionBook::has_other_live(cx, &key) {
+            SessionBook::remove_window(cx, &key);
+            if let Some(write) = SessionSaver::save_shape(cx) {
+                write.detach();
+            }
+        } else if let Some(window) = window {
+            self.record(window, true, cx);
+            let last_window = cx.windows().len() <= 1;
+            if last_window {
+                SessionSaver::save_scrollback(cx, SaveReason::Quit);
+                SessionBook::freeze(cx, &key);
+            } else {
+                let save = SessionSaver::save_scrollback(cx, SaveReason::WindowClosed);
+                cx.spawn(async move |_, cx: &mut AsyncApp| {
+                    if let Some(save) = save {
+                        save.await;
+                    }
+                    cx.update(|cx| SessionBook::freeze(cx, &key));
+                })
+                .detach();
             }
         }
         if let Some(autosave) = self.autosave.as_mut() {
@@ -1949,6 +1984,18 @@ pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> 
         origin = visible.origin;
     }
     Bounds::new(origin, size)
+}
+
+/// `main` when no open window has it, else `win-<n>`, the lowest `n` from
+/// 2 not in `live` (today's labels).
+pub(crate) fn free_window_key(live: &[String]) -> String {
+    if !live.iter().any(|k| k == MAIN_WINDOW) {
+        return MAIN_WINDOW.to_string();
+    }
+    (2..)
+        .map(|n| format!("win-{n}"))
+        .find(|k| !live.contains(k))
+        .expect("a free number")
 }
 
 /// Saves the session of every window that owns one, now (Quit). A window

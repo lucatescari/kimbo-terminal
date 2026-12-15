@@ -25,6 +25,7 @@ use super::ansi::{serialise_with, MAX_PANE_BYTES};
 use super::scrollback_file::{self, SESSIONS_DIR};
 use super::{SessionFile, WindowEntry, SESSION_VERSION};
 use crate::data::DataPaths;
+use crate::engine::TerminalEngine;
 use crate::pane::PaneHandle;
 use crate::panes::PaneId;
 use crate::startup::SessionWriter;
@@ -82,6 +83,10 @@ pub struct SessionBook {
     order: Vec<String>,
     /// The window in front last.
     focused: Option<String>,
+    /// Windows that closed (the last session window, the app staying up or
+    /// quitting): their entries hold the scrollback names of their final
+    /// save and no pane handles, so their engines and PTYs are gone.
+    frozen: HashSet<String>,
 }
 
 impl gpui::Global for SessionBook {}
@@ -94,6 +99,32 @@ impl SessionBook {
 
     pub fn remove_window(cx: &mut App, key: &str) {
         cx.default_global::<SessionBook>().remove(key);
+    }
+
+    /// Window `key` closed and its final save landed: its entry keeps the
+    /// scrollback names of that save and lets go of its pane handles (the
+    /// engines and PTYs end with the window). No later save serialises it.
+    pub fn freeze(cx: &mut App, key: &str) {
+        let core = cx.try_global::<SessionSaver>().map(|s| s.core.clone());
+        cx.default_global::<SessionBook>()
+            .freeze_with(key, |id| core.as_ref().and_then(|c| c.name_of(id)));
+    }
+
+    /// Some window other than `key` is open and saves its session.
+    pub fn has_other_live(cx: &App, key: &str) -> bool {
+        cx.try_global::<SessionBook>()
+            .is_some_and(|b| b.windows.keys().any(|k| k != key && !b.frozen.contains(k)))
+    }
+
+    /// The keys of the open windows that save a session.
+    pub fn live_keys(cx: &App) -> Vec<String> {
+        cx.try_global::<SessionBook>().map_or(Vec::new(), |b| {
+            b.order
+                .iter()
+                .filter(|k| !b.frozen.contains(*k))
+                .cloned()
+                .collect()
+        })
     }
 
     /// Window `key` came to the front: its panes save first under the cap.
@@ -118,12 +149,26 @@ impl SessionBook {
         if !self.order.contains(&key) {
             self.order.push(key.clone());
         }
+        self.frozen.remove(&key);
         self.windows.insert(key, window);
     }
 
     pub(crate) fn remove(&mut self, key: &str) {
         self.windows.remove(key);
         self.order.retain(|k| k != key);
+        self.frozen.remove(key);
+    }
+
+    pub(crate) fn freeze_with(&mut self, key: &str, name: impl Fn(PaneId) -> Option<String>) {
+        let Some(w) = self.windows.get_mut(key) else {
+            return;
+        };
+        for (tab, panes) in w.entry.tabs.iter_mut().zip(&w.panes) {
+            tab.tree
+                .set_scrollback(&mut panes.iter().map(|(id, _)| name(*id)));
+        }
+        w.panes = Vec::new();
+        self.frozen.insert(key.to_string());
     }
 
     /// Window order: opened first, first. A window with no tab is left out.
@@ -135,6 +180,7 @@ impl SessionBook {
             .filter(|w| !w.entry.tabs.is_empty())
             .map(|w| {
                 let mut entry = w.entry.clone();
+                // A frozen entry has no panes: it keeps its own names.
                 for (tab, panes) in entry.tabs.iter_mut().zip(&w.panes) {
                     tab.tree
                         .set_scrollback(&mut panes.iter().map(|(id, _)| name(*id)));
@@ -249,17 +295,34 @@ pub(crate) struct PaneJob {
 }
 
 fn handle_source(h: PaneHandle) -> Source {
-    Box::new(move |max| {
-        if h.with_engine(|e| e.alt_screen()) {
-            return None;
-        }
-        let bytes = serialise_locked(&h, max);
-        // The alternate screen came up while serialising: nothing usable.
-        if bytes.is_empty() && h.with_engine(|e| e.alt_screen()) {
-            return None;
-        }
-        Some(bytes)
-    })
+    Box::new(move |max| serialise_main_screen(|f| h.with_engine(|e| f(e)), max))
+}
+
+/// [`serialise_with`], but only while the engine shows the main screen:
+/// every lock (the shape and each chunk of rows) checks it first, and once
+/// the alternate screen is up no more rows are read and the result is
+/// `None` (the pane keeps its last main-screen file, ruling T10-a). Also
+/// `None` when the alternate screen is up right after.
+pub(crate) fn serialise_main_screen(
+    mut with_engine: impl FnMut(&mut dyn FnMut(&dyn TerminalEngine)),
+    max: usize,
+) -> Option<Vec<u8>> {
+    let saw_alt = std::cell::Cell::new(false);
+    let bytes = serialise_with(
+        |f| {
+            with_engine(&mut |e| {
+                if saw_alt.get() || e.alt_screen() {
+                    saw_alt.set(true);
+                    return;
+                }
+                f(e)
+            })
+        },
+        max,
+    );
+    let mut alt_after = false;
+    with_engine(&mut |e| alt_after = e.alt_screen());
+    (!saw_alt.get() && !alt_after).then_some(bytes)
 }
 
 /// Runs a save's panes in order: each changed pane is serialised and
@@ -336,6 +399,15 @@ pub(crate) fn run_files(
             }
         }
     }
+}
+
+/// The scrollback file name inside a temp file [`DataPaths::write`] left
+/// behind, `.<name>.ksb.<pid>.tmp` exactly; `None` for any other name.
+pub(crate) fn leftover_tmp_of(name: &str) -> Option<&str> {
+    let inner = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let (file, pid) = inner.rsplit_once('.')?;
+    let pid_ok = !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    (pid_ok && file.ends_with(".ksb") && !file.starts_with('.')).then_some(file)
 }
 
 /// The generation in a scrollback file name `<key>-<gen>-<leaf>.ksb`.
@@ -465,8 +537,9 @@ impl SaverCore {
     }
 
     /// Removes every regular `*.ksb` file in own `sessions/` that
-    /// `session` does not name and whose generation is at most `limit`.
-    /// Nothing else: no other extension, no folder, no symlink (neither
+    /// `session` does not name and whose generation is at most `limit`,
+    /// and the same for the `.<name>.ksb.<pid>.tmp` files a cut off write
+    /// left. Nothing else: no other name, no folder, no symlink (neither
     /// listed nor removed), never outside the own folder.
     fn gc(&self, session: &SessionFile, limit: u64) {
         let keep: HashSet<&str> = session
@@ -483,10 +556,12 @@ impl SaverCore {
             }
         };
         for name in names {
-            if !name.ends_with(".ksb") || keep.contains(name.as_str()) {
+            // A write cut off mid-way leaves `.<name>.ksb.<pid>.tmp`.
+            let file = leftover_tmp_of(&name).unwrap_or(&name);
+            if !file.ends_with(".ksb") || keep.contains(file) {
                 continue;
             }
-            if generation_of(&name).unwrap_or(0) > limit {
+            if generation_of(file).unwrap_or(0) > limit {
                 continue;
             }
             if let Err(e) = self.data.remove_own(&format!("{SESSIONS_DIR}/{name}")) {
@@ -618,13 +693,14 @@ impl SessionSaver {
 
     /// Saves the scrollback of the panes that printed something since
     /// their last file (every pane for Quit), then `session.json`, then
-    /// removes unnamed files. Periodic runs in the background (and is
-    /// skipped while another save runs); Quit and WindowClosed block for
-    /// at most [`QUIT_BUDGET`].
+    /// removes unnamed files. Only Quit blocks (for at most
+    /// [`QUIT_BUDGET`]); Periodic and WindowClosed run in the background,
+    /// Periodic skipped while another save runs. `None`: nothing to do, or
+    /// done already (Quit).
     pub fn save_scrollback(cx: &mut App, reason: SaveReason) -> Option<Task<()>> {
         let core = cx.try_global::<SessionSaver>()?.core.clone();
         let book = cx.try_global::<SessionBook>()?;
-        if reason != SaveReason::Periodic {
+        if reason == SaveReason::Quit {
             core.save_blocking(
                 book,
                 reason,
@@ -635,7 +711,9 @@ impl SessionSaver {
         }
         {
             let mut state = core.state.lock();
-            if state.in_flight {
+            // A window close never waits for (or is dropped behind) a
+            // periodic save: its newer job makes that one's results stale.
+            if state.in_flight && reason == SaveReason::Periodic {
                 return None;
             }
             state.in_flight = true;
@@ -879,6 +957,174 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(legacy_names.len(), 1, "nothing else in today's folder");
+    }
+
+    /// Ruling T10-a under a race: the pane switches to the alternate
+    /// screen between two chunk locks of one serialise. Nothing may be
+    /// saved (not the main rows read so far, not the alternate grid).
+    #[test]
+    fn alt_screen_between_chunks_saves_nothing() {
+        use crate::engine::EngineKind;
+        let mut engine = EngineKind::from_env().create(80, 24, 10_000);
+        for i in 0..(3 * super::super::ansi::CHUNK_ROWS) {
+            engine.feed(format!("main-line {i}\r\n").as_bytes());
+        }
+        let engine = std::cell::RefCell::new(engine);
+        let mut calls = 0;
+        let out = serialise_main_screen(
+            |f| {
+                calls += 1;
+                // Call 1 is the shape, 2 the first chunk of rows; the
+                // editor opens before the second chunk.
+                if calls == 3 {
+                    engine.borrow_mut().feed(b"\x1b[?1049h\x1b[HALT-SECRET\r\n");
+                }
+                f(&**engine.borrow())
+            },
+            MAX_PANE_BYTES,
+        );
+        assert!(calls >= 3, "the serialise took several locks");
+        assert_eq!(
+            out.as_ref()
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+            None,
+            "nothing saved once the alternate screen came up mid-save"
+        );
+    }
+
+    /// A real pane (a `/bin/sh` that is never written to) whose engine
+    /// holds `text`.
+    fn pane_with(dir: &std::path::Path, text: &str) -> crate::pane::Pane {
+        use crate::engine::EngineKind;
+        let opts = crate::pane::PaneOptions {
+            shell: Some("/bin/sh".into()),
+            env: vec![
+                ("ENV".into(), String::new()),
+                ("HOME".into(), dir.display().to_string()),
+            ],
+            ..Default::default()
+        };
+        let pane = crate::pane::Pane::spawn(opts.create_engine(EngineKind::from_env()), opts)
+            .expect("the shell starts");
+        // Let the shell's prompt land: its output is not part of a test.
+        let mut last = u64::MAX;
+        while pane.handle().output_seq() != last {
+            last = pane.handle().output_seq();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        pane.engine().feed(format!("{text}\r\n").as_bytes());
+        pane
+    }
+
+    fn book_window(key: &str, panes: &[(PaneId, &crate::pane::Pane)]) -> BookWindow {
+        BookWindow {
+            entry: WindowEntry {
+                key: key.into(),
+                bounds: None,
+                active_tab: 0,
+                tabs: panes
+                    .iter()
+                    .map(|_| TabEntry {
+                        name: Some(key.into()),
+                        user_name: None,
+                        title_override: None,
+                        focused_leaf: 0,
+                        tree: ShapeNode::leaf(None),
+                    })
+                    .collect(),
+            },
+            panes: panes
+                .iter()
+                .map(|(id, p)| vec![(*id, p.handle())])
+                .collect(),
+        }
+    }
+
+    fn window_names(s: &SessionFile, key: &str) -> Vec<String> {
+        s.windows
+            .iter()
+            .filter(|w| w.key == key)
+            .flat_map(|w| w.tabs.iter())
+            .flat_map(|t| {
+                t.tree
+                    .scrollback_names()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Two windows: a save after only `main` changed keeps `win-2`'s entry
+    /// and file as they were, and a frozen (closed) `win-2` lets go of its
+    /// engine, keeps its names, and is not serialised by a later Quit.
+    #[test]
+    fn untouched_and_frozen_windows_survive_saves_of_the_other() {
+        let (t, data) = setup("two-windows");
+        let core = Arc::new(SaverCore::new(data.clone()));
+        let (a, b) = (PaneId(9001), PaneId(9002));
+        let pane_a = pane_with(&t.0, "alpha-one");
+        let pane_b = pane_with(&t.0, "bravo-one");
+        let mut book = SessionBook::default();
+        book.put(book_window("main", &[(a, &pane_a)]));
+        book.put(book_window("win-2", &[(b, &pane_b)]));
+        let first = core.save_blocking(&book, SaveReason::Quit, None, Limits::default());
+        let b_names = window_names(&first, "win-2");
+        assert_eq!(b_names.len(), 1, "{first:#?}");
+
+        // Only main prints; a periodic-style save (changed panes only).
+        pane_a.engine().feed(b"alpha-two\r\n");
+        pane_a.handle().bump_output_seq();
+        let second = core.save_blocking(&book, SaveReason::Periodic, None, Limits::default());
+        assert_eq!(window_names(&second, "win-2"), b_names, "win-2 untouched");
+        assert_ne!(window_names(&second, "main"), window_names(&first, "main"));
+        let raw_b = scrollback_file::read(&data, &b_names[0]).expect("win-2's file stays");
+        assert!(String::from_utf8_lossy(&raw_b).contains("bravo-one"));
+
+        // win-2 closes: frozen, its pane goes away.
+        let probe = pane_b.handle().probe();
+        book.freeze_with("win-2", |id| core.name_of(id));
+        drop(pane_b);
+        assert!(!probe.alive(), "the frozen entry holds no engine");
+        let quit = core.save_blocking(&book, SaveReason::Quit, None, Limits::default());
+        assert_eq!(window_names(&quit, "win-2"), b_names, "names kept");
+        let on_disk = data.list_own(SESSIONS_DIR).unwrap();
+        assert!(on_disk.contains(&b_names[0]), "its file is not collected");
+        let b_files = on_disk.iter().filter(|n| n.starts_with("win-2-")).count();
+        assert_eq!(
+            b_files, 1,
+            "Quit did not serialise win-2 again: {on_disk:?}"
+        );
+    }
+
+    #[test]
+    fn gc_removes_leftover_temp_files_of_scrollback_writes_only() {
+        let (t, data) = setup("gc-tmp");
+        let sessions = t.0.join("Library/Application Support/kimbo-next/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let leftover = ".main-0-3.ksb.4242.tmp";
+        let keep = [
+            ".notes.txt.4242.tmp",
+            ".main-0-3.ksb.tmp",
+            ".main-0-3.ksb.42x.tmp",
+            "main-0-3.ksb.4242.tmp",
+            ".session.json.4242.tmp",
+        ];
+        std::fs::write(sessions.join(leftover), "x").unwrap();
+        for k in keep {
+            std::fs::write(sessions.join(k), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(
+            t.0.join("elsewhere"),
+            sessions.join(".main-0-4.ksb.4242.tmp"),
+        )
+        .unwrap();
+        let core = Arc::new(SaverCore::new(data.clone()));
+        save(&core, &[(1, b"a\r\n")]);
+        assert!(!sessions.join(leftover).exists(), "the leftover went");
+        for k in keep {
+            assert!(sessions.join(k).exists(), "{k} kept");
+        }
+        assert!(std::fs::symlink_metadata(sessions.join(".main-0-4.ksb.4242.tmp")).is_ok());
     }
 
     #[test]

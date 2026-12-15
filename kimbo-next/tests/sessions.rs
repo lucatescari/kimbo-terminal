@@ -273,3 +273,62 @@ async fn alt_screen_keeps_the_last_main_screen_scrollback(cx: &mut TestAppContex
     let kept = main_file(&root);
     assert!(kept.contains("main-marker"), "Quit kept it: {kept:?}");
 }
+
+/// T12 review: closing one of two session windows. The close returns at
+/// once (no scrollback is serialised for it), its entry leaves the
+/// session (today's Kimbo keeps only windows open at quit), its engine
+/// and PTY are let go, and Quit later neither names nor serialises it.
+/// The window left open keeps its entry.
+#[gpui::test]
+async fn closing_one_of_two_windows_drops_it_without_waiting(cx: &mut TestAppContext) {
+    let root = root("close-one");
+    install(cx, &root);
+    // Real closes: the recording seam would keep the window alive.
+    cx.update(|cx| cx.set_global(WindowControls::Native));
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    let pane_a = views(&mut vcx_a, a).remove(0);
+    let pane_b = views(&mut vcx_b, b).remove(0);
+    type_line(&mut vcx_a, &pane_a, "printf '%s\\n' window-a-marker");
+    type_line(&mut vcx_b, &pane_b, "printf '%s\\n' window-b-marker");
+    wait_row(&mut vcx_a, &pane_a, "window-a-marker");
+    wait_row(&mut vcx_b, &pane_b, "window-b-marker");
+    let probe_b = vcx_b.update(|_, cx| pane_b.read(cx).pane().handle().probe());
+    drop(pane_b);
+    let files_before = ksb_files(&root);
+
+    let started = Instant::now();
+    vcx_b.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::CloseWindow), cx));
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_millis(300),
+        "the close did not wait for a save: {took:?}"
+    );
+    assert_eq!(
+        ksb_files(&root),
+        files_before,
+        "no scrollback serialised for the closing window"
+    );
+    // Let the background write and the window's teardown run.
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while probe_b.alive() {
+        vcx_a.run_until_parked();
+        assert!(Instant::now() < deadline, "window B's engine is still held");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    vcx_a.run_until_parked();
+
+    vcx_a.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    let session = saved(&root);
+    assert_eq!(session.windows.len(), 1, "only window A: {session:#?}");
+    let names = leaf_names(&session.windows[0].tabs[0].tree);
+    let file = decoded(&root, names[0].as_deref().expect("A's scrollback"));
+    assert!(file.contains("window-a-marker"), "{file:?}");
+    for name in ksb_files(&root) {
+        let raw = decoded(&root, &name);
+        assert!(
+            !raw.contains("window-b-marker"),
+            "Quit serialised the closed window into {name}"
+        );
+    }
+}
