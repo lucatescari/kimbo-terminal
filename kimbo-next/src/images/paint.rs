@@ -37,11 +37,21 @@ pub struct PlacedImage {
     pub image: Option<Arc<RenderImage>>,
     /// The decode in flight; dropping it cancels a decode not started.
     pub decoding: Option<Task<()>>,
+    /// The base64 bytes the decode holds until it finishes.
+    pub reserve: usize,
 }
 
 impl PlacedImage {
+    /// What it counts against the byte cap: its RGBA pixels, or while
+    /// not decoded yet, the larger of those and the base64 data the decode
+    /// holds.
     fn bytes(&self) -> usize {
-        rgba_bytes(self.px)
+        let rgba = rgba_bytes(self.px);
+        if self.image.is_some() {
+            rgba
+        } else {
+            rgba.max(self.reserve)
+        }
     }
 }
 
@@ -121,22 +131,22 @@ impl PaneImages {
         let Some(placed) = self.placed.iter_mut().find(|p| p.token == token) else {
             return Err(image);
         };
-        self.bytes = self.bytes - rgba_bytes(placed.px) + rgba_bytes(px);
+        self.bytes -= placed.bytes();
         placed.px = px;
         placed.image = Some(image);
         placed.decoding = None;
+        self.bytes += placed.bytes();
         Ok(())
     }
 
-    /// Removes `token` (its decode failed). Returns whether it was there.
-    pub fn remove(&mut self, token: u64) -> bool {
-        let Some(at) = self.placed.iter().position(|p| p.token == token) else {
-            return false;
-        };
-        if let Some(old) = self.placed.remove(at) {
-            self.bytes -= old.bytes();
-        }
-        true
+    /// Removes `token` (its decode failed, or its rows were cleared).
+    /// `None` when it was not there; else its pixels, if decoded, for the
+    /// atlas.
+    pub fn take(&mut self, token: u64) -> Option<Option<Arc<RenderImage>>> {
+        let at = self.placed.iter().position(|p| p.token == token)?;
+        let old = self.placed.remove(at)?;
+        self.bytes -= old.bytes();
+        Some(old.image)
     }
 
     /// Keeps the images whose anchor `keep` accepts. Returns the dropped
@@ -237,6 +247,7 @@ mod tests {
             preserve_aspect: true,
             image: decoded.then(|| render(1, 1)),
             decoding: None,
+            reserve: 0,
         }
     }
 
@@ -273,9 +284,26 @@ mod tests {
         let mut images = PaneImages::default();
         images.place(placed(1, (10, 10), false));
         assert!(images.decoded(1, render(10, 10), (10, 10)).is_ok());
-        assert!(images.remove(1));
+        assert!(images.take(1).is_some_and(|image| image.is_some()));
         assert_eq!(images.bytes(), 0);
         assert!(images.decoded(1, render(10, 10), (10, 10)).is_err());
+    }
+
+    #[test]
+    fn a_decode_in_flight_reserves_its_base64_until_done() {
+        let mut images = PaneImages::default();
+        let mut p = placed(1, (10, 10), false);
+        p.reserve = 1000;
+        images.place(p);
+        assert_eq!(images.bytes(), 1000, "the base64 is larger than 400 RGBA");
+        assert!(images.decoded(1, render(10, 10), (10, 10)).is_ok());
+        assert_eq!(images.bytes(), 400, "decoded: its pixels only");
+        let mut p = placed(2, (100, 100), false);
+        p.reserve = 1000;
+        images.place(p);
+        assert_eq!(images.bytes(), 400 + 40_000, "RGBA larger than the base64");
+        assert!(images.take(2).is_some());
+        assert_eq!(images.bytes(), 400);
     }
 
     #[test]

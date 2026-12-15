@@ -317,3 +317,111 @@ async fn evicted_row_frees_the_image(cx: &mut TestAppContext) {
     assert!(images.is_empty(), "the image left with its row: {images:?}");
     assert_eq!(bytes, 0, "its pixels are freed");
 }
+
+/// Asserts the image is gone from the view and its pixels freed once the
+/// marker `done` is on screen.
+fn assert_image_cleared(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, what: &str) {
+    wait_for(vcx, view, "the marker after the clear", |v| {
+        v.visible_text().iter().any(|r| r == "done")
+    });
+    draw(vcx);
+    let (drawn, images, bytes) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        (v.drawn_images(), v.images(), v.image_bytes())
+    });
+    assert!(
+        drawn.is_empty(),
+        "{what}: the image is not drawn: {drawn:?}"
+    );
+    assert!(
+        images.is_empty(),
+        "{what}: the pane keeps no image: {images:?}"
+    );
+    assert_eq!(bytes, 0, "{what}: its pixels are freed");
+}
+
+/// Ruling P6-3: RIS clears the screen and the images on it.
+#[gpui::test]
+async fn full_reset_removes_images(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    send(&mut vcx, &view, "\\033cdone\\n");
+    assert_image_cleared(&mut vcx, &view, "after RIS");
+}
+
+/// Ruling P6-3: ED 2 with no shell integration clears the rows in place
+/// (they keep their ids), and the image on them goes too.
+#[gpui::test]
+async fn erase_display_removes_images(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    send(&mut vcx, &view, "\\033[2J\\033[20;1Hdone\\n");
+    assert_image_cleared(&mut vcx, &view, "after ED 2");
+}
+
+/// Ruling P6-3: EL 2 on the image's top row erases that row in full.
+#[gpui::test]
+async fn erase_line_over_the_image_removes_it(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    let anchor = vcx.update(|_, cx| view.read(cx).images()[0].0);
+    let y = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is on screen");
+    send(
+        &mut vcx,
+        &view,
+        &format!("\\033[{};1H\\033[2K\\033[20;1Hdone\\n", y + 1),
+    );
+    assert_image_cleared(&mut vcx, &view, "after EL 2");
+}
+
+/// Text erased next to the image (EL 0 right of column 10 on its row)
+/// leaves it alone.
+#[gpui::test]
+async fn partial_erase_keeps_the_image(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    let anchor = vcx.update(|_, cx| view.read(cx).images()[0].0);
+    let y = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is on screen");
+    send(
+        &mut vcx,
+        &view,
+        &format!("\\033[{};11H\\033[K\\033[20;1Hdone\\n", y + 1),
+    );
+    wait_for(&mut vcx, &view, "the marker", |v| {
+        v.visible_text().iter().any(|r| r == "done")
+    });
+    draw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).drawn_images()).len(), 1);
+}
+
+/// Review minor 3: a resize keeps the image on its row, also when a long
+/// line above it reflows (70 columns wrap onto two rows at 40 and join
+/// again at 100). kimbo-vt keeps a row's id through a resize and reflow,
+/// so the image stays.
+#[gpui::test]
+async fn resize_keeps_the_image(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let png = png_4x2(&mut vcx, &view, &home);
+    send(&mut vcx, &view, &format!("{}\\n", "x".repeat(70)));
+    send(&mut vcx, &view, &format!("img:{png}"));
+    wait_for(&mut vcx, &view, "the image drawn", |v| {
+        v.drawn_images().len() == 1
+    });
+    let before = vcx.update(|_, cx| view.read(cx).images());
+    let cell = vcx.update(|_, cx| view.read(cx).metrics().cell_px());
+    for (cols, rows) in [(40, 20), (100, 30)] {
+        vcx.update(|_, cx| view.read(cx).pane().resize(cols, rows, cell));
+        draw(&mut vcx);
+        let text = vcx.update(|_, cx| buffer_text(view.read(cx)));
+        let widest = text.iter().map(|r| r.matches('x').count()).max();
+        assert_eq!(widest, Some(cols.min(70) as usize), "reflowed at {cols}");
+        let images = vcx.update(|_, cx| view.read(cx).images());
+        assert_eq!(images, before, "kept at {cols} x {rows}");
+        assert_eq!(
+            vcx.update(|_, cx| view.read(cx).drawn_images()).len(),
+            1,
+            "drawn at {cols} x {rows}"
+        );
+    }
+}

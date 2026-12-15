@@ -907,6 +907,16 @@ impl TerminalView {
                     }
                     EngineEvent::RenderHold(false) => self.hold_started = None,
                     EngineEvent::InlineImage(img) => self.inline_image(img, &mut released, cx),
+                    EngineEvent::ImagesCleared(tokens) => {
+                        // Ruling P6-3: clearing the screen removes the
+                        // images on it, as iTerm2 does.
+                        for token in tokens {
+                            if let Some(Some(image)) = self.images.take(token) {
+                                cx.drop_image(image, None);
+                            }
+                        }
+                        cx.notify();
+                    }
                     event @ (EngineEvent::Title(_)
                     | EngineEvent::Cwd(_)
                     | EngineEvent::Bell
@@ -1156,6 +1166,7 @@ impl TerminalView {
         let token = img.token;
         let preserve_aspect = args.preserve_aspect;
         let data = img.data;
+        let reserve = data.len();
         let decode_args = args.clone();
         let decoding = cx
             .background_executor()
@@ -1173,6 +1184,7 @@ impl TerminalView {
             preserve_aspect,
             image: None,
             decoding: Some(task),
+            reserve,
         }));
         for image in dropped {
             cx.drop_image(image, None);
@@ -1198,7 +1210,7 @@ impl TerminalView {
             Err(refusal) => {
                 // Measured, then refused (corrupt past its header): the
                 // fallback line goes at the cursor, as today's renderer.
-                if !self.images.remove(token) {
+                if self.images.take(token).is_none() {
                     return;
                 }
                 let mut engine = self.pane.engine();
