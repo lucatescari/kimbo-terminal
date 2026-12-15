@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod chrome;
+pub mod claude;
 pub mod cli;
 pub mod confirm;
 mod controls;
@@ -270,6 +271,17 @@ pub fn run() {
         os::begin_launch(cx);
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
+        claude::install(
+            cx,
+            claude::ClaudeEnv {
+                home: claude::ClaudeHome::from_env(),
+                path: std::env::var_os("PATH").unwrap_or_default(),
+                shell: std::env::var("SHELL")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "/bin/zsh".into()),
+            },
+        );
         install_startup(cx);
         themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.

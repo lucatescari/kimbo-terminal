@@ -2921,6 +2921,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kimbo-claude-notify"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kimbo-claude-statusline"
+version = "0.1.0"
+dependencies = [
+ "dirs 7.0.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kimbo-config"
 version = "1.2.8"
 dependencies = [
@@ -2948,6 +2966,8 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "image",
+ "kimbo-claude-notify",
+ "kimbo-claude-statusline",
  "kimbo-config",
  "kimbo-terminal",
  "kimbo-vt",

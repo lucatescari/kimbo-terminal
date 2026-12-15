@@ -1,0 +1,215 @@
+//! `scripts/check-data-rule.sh` on planted temp trees: the crossover gate
+//! (decision C as amended). Shared paths may be named only in
+//! `src/crossover/`, a use of the module needs its cfg line, the preview
+//! release script may never enable the feature, and the module exists only
+//! behind its cfg line in `lib.rs`. Then the clean tree passes.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CFG: &str = "#[cfg(feature = \"crossover\")]";
+const LIB_OK: &str = "#[cfg(feature = \"crossover\")]\npub mod crossover;\npub mod data;\n";
+
+/// A temp folder holding `kimbo-next/src` and `scripts/`, removed on drop.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kimbo-data-rule-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("kimbo-next/src")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        Tree(dir)
+    }
+
+    fn src(&self) -> PathBuf {
+        self.0.join("kimbo-next/src")
+    }
+
+    fn release(&self) -> PathBuf {
+        self.0.join("scripts/release-next.sh")
+    }
+
+    fn put(&self, rel: &str, body: &str) -> &Self {
+        let path = self.src().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        self
+    }
+
+    /// Exit code of the check on this tree's `src`, with this tree's
+    /// release script (present or not).
+    fn check(&self) -> (i32, String) {
+        run(&self.src(), &self.release())
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/check-data-rule.sh")
+}
+
+fn run(src: &Path, release: &Path) -> (i32, String) {
+    let out = Command::new(script())
+        .arg(src)
+        .arg(release)
+        .output()
+        .expect("the script runs");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code().unwrap_or(-1), text)
+}
+
+#[test]
+fn notify_sock_outside_crossover_fails() {
+    let tree = Tree::new();
+    tree.put("x.rs", "const P: &str = \"notify.sock\";\n");
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+}
+
+/// Today's shared files, named any other way, are caught outside
+/// `src/crossover/` too.
+#[test]
+fn other_shared_paths_outside_crossover_fail() {
+    for body in [
+        "fn f(h: &Path) -> PathBuf { h.join(\".kimbo\") }",
+        "const S: &str = \"~/.kimbo/bin\";",
+        "fn f(h: &Path) -> PathBuf { h.join(\".claude\").join(\"settings.json\") }",
+        "const W: &str = \"kimbo-statusline.sh\";",
+        "const W: &str = \"kimbo-notify.sh\";",
+        "const B: &str = \"claude-statusline-backup.json\";",
+        "fn f() { kimbo_claude_notify::resolve_socket_path(); }",
+        "fn f() { kimbo_claude_statusline::write_cache(p, c).ok(); }",
+    ] {
+        let tree = Tree::new();
+        tree.put("x.rs", body);
+        let (code, out) = tree.check();
+        assert_eq!(code, 1, "not caught: {body}\n{out}");
+    }
+}
+
+#[test]
+fn notify_sock_inside_crossover_passes() {
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK)
+        .put("crossover/mod.rs", "pub mod a;\n")
+        .put(
+            "crossover/a.rs",
+            "const S: &str = \".claude/settings.json\";\nconst K: &str = \"~/.kimbo/notify.sock\";\n",
+        );
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn unguarded_crossover_use_fails() {
+    let call = "fn f() {\n    crate::crossover::notify_socket::spawn();\n}\n";
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK)
+        .put("crossover/mod.rs", "")
+        .put("y.rs", call);
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+
+    let guarded =
+        format!("fn f() {{\n    {CFG}\n    crate::crossover::notify_socket::spawn();\n}}\n");
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK)
+        .put("crossover/mod.rs", "")
+        .put("y.rs", &guarded);
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+
+    // On the same line, and a mention in a comment, are fine too.
+    let same_line = format!("{CFG} use crate::crossover::notify_socket;\n// see crossover::x\n");
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK)
+        .put("crossover/mod.rs", "")
+        .put("y.rs", &same_line);
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+
+    // `not(feature = "crossover")` is the opposite of a guard.
+    let negated = "#[cfg(not(feature = \"crossover\"))]\nuse crate::crossover::x;\n";
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK)
+        .put("crossover/mod.rs", "")
+        .put("y.rs", negated);
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+}
+
+#[test]
+fn release_script_enabling_crossover_fails() {
+    let tree = Tree::new();
+    tree.put("lib.rs", LIB_OK);
+    std::fs::write(
+        tree.release(),
+        "#!/bin/sh\n(cd \"$NEXT_DIR\" && cargo build --release --features crossover)\n",
+    )
+    .unwrap();
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+
+    std::fs::write(
+        tree.release(),
+        "#!/bin/sh\n(cd \"$NEXT_DIR\" && cargo build --release)\n",
+    )
+    .unwrap();
+    let (code, out) = tree.check();
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn crossover_module_without_its_cfg_line_fails() {
+    // The folder without a declaration behind the cfg line.
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod crossover;\npub mod data;\n")
+        .put("crossover/mod.rs", "");
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+
+    // A cfg line on something else does not count.
+    let tree = Tree::new();
+    tree.put(
+        "lib.rs",
+        &format!("{CFG}\npub mod data;\npub mod crossover;\n"),
+    )
+    .put("crossover/mod.rs", "");
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+
+    // No lib.rs line at all.
+    let tree = Tree::new();
+    tree.put("lib.rs", "pub mod data;\n")
+        .put("crossover/mod.rs", "");
+    let (code, out) = tree.check();
+    assert_eq!(code, 1, "{out}");
+}
+
+/// The real tree, with the real preview release script, passes.
+#[test]
+fn the_clean_tree_passes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (code, out) = run(&root.join("src"), &root.join("../scripts/release-next.sh"));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        root.join("../scripts/release-next.sh").exists(),
+        "the preview release script is checked"
+    );
+}

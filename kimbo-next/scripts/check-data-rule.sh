@@ -24,16 +24,89 @@
 #   ln, rm or tar, by full path or bare name) nowhere, src/data.rs,
 #   src/updater/ and src/crossover/ included, but for the lines in
 #   EXEMPT_PROC below.
+#
+# The crossover gate (decision C as amended): the shared paths (today's
+# notify socket, ~/.kimbo, Claude's settings.json and Kimbo's hook and
+# status line scripts in ~/.claude) may be named only in src/crossover/,
+# which is compiled only with `--features crossover`. Also:
+# - outside src/crossover/, every non-comment line naming `crossover::`
+#   carries `#[cfg(feature = "crossover")]` itself or on the line above;
+# - src/crossover/mod.rs exists only with `pub mod crossover;` right
+#   after `#[cfg(feature = "crossover")]` in src/lib.rs, and lib.rs
+#   declares the module no other way;
+# - the preview release script (the second argument, default
+#   ../../scripts/release-next.sh) never names `crossover`.
+#
+# Usage: check-data-rule.sh [src-dir] [release-script]
 set -euo pipefail
-DIR=${1:-"$(cd "$(dirname "$0")" && pwd)/../src"}
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DIR=${1:-"$HERE/../src"}
+RELEASE=${2:-"$HERE/../../scripts/release-next.sh"}
 if [ ! -d "$DIR" ]; then
   echo "check-data-rule: no such directory: $DIR" >&2
   exit 2
 fi
 DIR=${DIR%/}
 PATTERN='AppConfig::save|AppConfig::load\(|AppConfig::config_dir|AppConfig::config_path|install_from_repo|JsonTheme::load_by_name|JsonTheme::list_available|Theme::load_by_name|Theme::all_available|dirs::config_dir|WorkspaceProfile|kimbo_workspace::profile|profiles_dir|list_profiles|bridge::write_|notify\.sock|\.claude/settings'
-if grep -rnE --include='*.rs' "$PATTERN" "$DIR"; then
-  echo "check-data-rule: forbidden call above; kimbo-next must write only through DataPaths" >&2
+# Today's shared files, named any other way (crossover only).
+SHARED_PATTERN='"\.kimbo"|\.kimbo/|settings\.json|kimbo-statusline\.sh|kimbo-notify\.sh|statusline-backup|resolve_socket_path|write_cache'
+if grep -rnE --include='*.rs' "$PATTERN|$SHARED_PATTERN" "$DIR" | grep -v "^$DIR/crossover/"; then
+  echo "check-data-rule: forbidden call above; kimbo-next must write only through DataPaths, shared paths only in src/crossover/" >&2
+  exit 1
+fi
+
+gate=0
+# A use of the crossover module outside it needs its cfg line.
+CFG_LINE='#[cfg(feature = "crossover")]'
+while IFS= read -r -d '' file; do
+  rel=${file#"$DIR"/}
+  case "$rel" in crossover/*) continue ;; esac
+  hits=$(awk -v cfg="$CFG_LINE" -v file="$rel" '
+    function trim(t) { sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
+    $0 ~ /crossover::/ && trim($0) !~ /^\/\// {
+      if (index($0, cfg) == 0 && trim(prev) != cfg) { print file ":" NR ":" $0 }
+    }
+    { prev = $0 }
+  ' "$file")
+  if [ -n "$hits" ]; then
+    echo "$hits"
+    gate=1
+  fi
+done < <(find "$DIR" -name '*.rs' -print0)
+if [ "$gate" -ne 0 ]; then
+  echo "check-data-rule: crossover:: above without $CFG_LINE on it or the line before" >&2
+fi
+
+# The module only behind its cfg line in lib.rs.
+LIB="$DIR/lib.rs"
+decl=0
+if [ -f "$LIB" ]; then
+  decl=$(awk -v cfg="$CFG_LINE" '
+    function trim(t) { sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
+    trim($0) ~ /^(pub(\([a-z]+\))? )?mod crossover( |;|\{)/ || trim($0) ~ /[ \]](pub(\([a-z]+\))? )?mod crossover( |;|\{)/ {
+      ok = (trim($0) == cfg " pub mod crossover;") || (trim($0) == "pub mod crossover;" && trim(prev) == cfg)
+      if (ok) good++; else bad++
+    }
+    { prev = $0 }
+    END { if (bad > 0) print "bad"; else if (good > 0) print "ok"; else print "none" }
+  ' "$LIB")
+else
+  decl=none
+fi
+if [ "$decl" = "bad" ]; then
+  echo "check-data-rule: src/lib.rs declares the crossover module without $CFG_LINE on the line before" >&2
+  gate=1
+elif [ -e "$DIR/crossover/mod.rs" ] && [ "$decl" != "ok" ]; then
+  echo "check-data-rule: src/crossover/mod.rs needs $CFG_LINE then pub mod crossover; in src/lib.rs" >&2
+  gate=1
+fi
+
+# The preview release never builds the crossover feature.
+if [ -f "$RELEASE" ] && grep -n 'crossover' "$RELEASE"; then
+  echo "check-data-rule: $RELEASE names crossover; the preview release never builds it" >&2
+  gate=1
+fi
+if [ "$gate" -ne 0 ]; then
   exit 1
 fi
 

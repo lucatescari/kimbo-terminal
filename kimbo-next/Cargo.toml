@@ -43,6 +43,10 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 # Project detection for the palette's Projects mode, shared with the
 # shipping app (src/palette/projects.rs).
 kimbo-workspace = { path = "../crates/kimbo-workspace" }
+# Claude Code's status line cache and hook events, shared with the shipping
+# app (src/claude, src/crossover). Their dependencies are already in the lock.
+kimbo-claude-statusline = { path = "../crates/kimbo-claude-statusline" }
+kimbo-claude-notify = { path = "../crates/kimbo-claude-notify" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -93,8 +97,10 @@ alacritty_terminal = { version = "=0.26.0", default-features = false, optional =
 [features]
 engine-alacritty = ["dep:alacritty_terminal"]
 # The crossover build (Decisions for the owner, 1): code that replaces the
-# running app bundle lives in src/crossover/ and is compiled only with this
-# feature. The preview release never enables it.
+# running app bundle, writes Claude's settings and hook scripts or binds
+# today's notify socket lives in src/crossover/ and is compiled only with
+# this feature. The preview release never enables it
+# (scripts/check-data-rule.sh fails if it does).
 crossover = []
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
