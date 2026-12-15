@@ -20,6 +20,7 @@ use gpui::{
 use kimbo_next::data::DataPaths;
 use kimbo_next::settings::model::Density;
 use kimbo_next::settings_ui::{SettingsPage, SettingsView};
+use kimbo_next::welcome::WelcomeView;
 use kimbo_next::{
     open_main_window, KimboWindow, TerminalLaunch, TerminalView, WindowControl, WindowControls,
 };
@@ -720,4 +721,289 @@ async fn wheel_over_settings_never_scrolls_the_terminal(cx: &mut TestAppContext)
     settle(&mut vcx);
     wheel(&mut vcx, scrim, 5.0);
     assert!(offset(&mut vcx) > 0, "closed, the wheel scrolls back");
+}
+
+// ---------------------------------------------------------------------------
+// The welcome popup
+// ---------------------------------------------------------------------------
+
+fn welcome(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Option<Entity<WelcomeView>> {
+    handle
+        .update(vcx, |root, _, _| root.welcome().cloned())
+        .expect("window open")
+}
+
+fn show_welcome(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) {
+    handle
+        .update(vcx, |root, window, cx| root.show_welcome(window, cx))
+        .unwrap();
+    draw(vcx);
+}
+
+fn show_on_startup(vcx: &mut VisualTestContext) -> bool {
+    vcx.update(|_, cx| {
+        kimbo_next::settings::current(cx)
+            .config
+            .welcome
+            .show_on_startup
+    })
+}
+
+fn saves_run(vcx: &mut VisualTestContext) -> u64 {
+    vcx.update(|_, cx| kimbo_next::settings::store::saves_run(cx))
+}
+
+fn focused_button(vcx: &mut VisualTestContext, view: &Entity<WelcomeView>) -> Option<String> {
+    vcx.update(|window, cx| view.read(cx).focused_button(window).map(str::to_string))
+}
+
+/// Runs until no settings save is pending.
+fn wait_saved(vcx: &mut VisualTestContext) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        vcx.run_until_parked();
+        if !vcx.update(|_, cx| kimbo_next::settings::store::saves_pending(cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "a settings save never finished");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The own config.toml as written.
+fn own_config(home: &std::path::Path) -> kimbo_config::AppConfig {
+    let path = home.join("Library/Application Support/kimbo-next/config.toml");
+    let text = std::fs::read_to_string(path).expect("own config.toml");
+    toml::from_str(&text).expect("own config.toml parses")
+}
+
+#[gpui::test]
+async fn welcome_shows_live_shortcuts(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|_, cx| {
+        let chord = kimbo_next::keys::chord::Chord::parse("cmd-alt-d").unwrap();
+        kimbo_next::keys::keymap::rebind(cx, "split_vertical", &chord).expect("rebinds");
+    });
+    show_welcome(&mut vcx, handle);
+    let view = welcome(&mut vcx, handle).expect("the welcome is shown");
+    let first = view.entity_id();
+    show_welcome(&mut vcx, handle);
+    assert_eq!(
+        welcome(&mut vcx, handle).unwrap().entity_id(),
+        first,
+        "no second one"
+    );
+    bounds(&mut vcx, "welcome");
+    for n in 0..7 {
+        bounds(&mut vcx, &format!("welcome-row-{n}"));
+    }
+    bounds(&mut vcx, "welcome-never");
+    bounds(&mut vcx, "welcome-ok");
+    let rows = view.read_with(&vcx, |v, _| v.rows_shown());
+    let labels: Vec<&str> = rows.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Command palette",
+            "New tab",
+            "Split pane right",
+            "Split pane down",
+            "Close pane",
+            "Settings",
+            "Quit"
+        ]
+    );
+    assert_eq!(rows[2].1, ["⌘", "⌥", "D"], "the rebound chord");
+    assert_eq!(rows[1].1, ["⌘", "T"]);
+    let cap = view.read_with(&vcx, |v, _| v.body_cap_shown());
+    assert_eq!(cap.as_deref(), Some("⌘K"));
+}
+
+#[gpui::test]
+async fn got_it_enter_and_escape_dismiss_without_saving(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let saves = saves_run(&mut vcx);
+    for key in ["enter", "escape"] {
+        show_welcome(&mut vcx, handle);
+        assert!(welcome(&mut vcx, handle).is_some());
+        vcx.simulate_keystrokes(key);
+        settle(&mut vcx);
+        assert!(welcome(&mut vcx, handle).is_none(), "{key} dismisses");
+    }
+    show_welcome(&mut vcx, handle);
+    let ok = bounds(&mut vcx, "welcome-ok");
+    vcx.simulate_click(ok.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_none(), "Got it dismisses");
+    assert!(show_on_startup(&mut vcx), "still shown at the next launch");
+    assert_eq!(saves_run(&mut vcx), saves, "nothing was saved");
+    // The keys are back in the terminal.
+    typed_reaches_terminal(&mut vcx, handle, "after");
+}
+
+#[gpui::test]
+async fn dont_show_again_saves_the_opt_out(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    show_welcome(&mut vcx, handle);
+    let never = bounds(&mut vcx, "welcome-never");
+    vcx.simulate_click(never.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_none());
+    assert!(!show_on_startup(&mut vcx));
+    wait_saved(&mut vcx);
+    assert!(!own_config(&home).welcome.show_on_startup, "saved to disk");
+}
+
+#[gpui::test]
+async fn launch_shows_it_in_the_first_window_only(cx: &mut TestAppContext) {
+    install(cx);
+    let handle = cx
+        .update(kimbo_next::open_launch_window)
+        .await
+        .expect("the window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_some(), "shown at launch");
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::NewWindow), cx));
+    settle(&mut vcx);
+    let others: Vec<WindowHandle<KimboWindow>> = vcx.update(|_, cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<KimboWindow>())
+            .filter(|w| w.window_id() != handle.window_id())
+            .collect()
+    });
+    assert_eq!(others.len(), 1, "⌘N opened a window");
+    let mut vcx_b = VisualTestContext::from_window(others[0].into(), cx);
+    assert!(
+        welcome(&mut vcx_b, others[0]).is_none(),
+        "not in ⌘N windows"
+    );
+
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.welcome.show_on_startup = false));
+    let quiet = cx
+        .update(kimbo_next::open_launch_window)
+        .await
+        .expect("the window opens");
+    let mut vcx_c = VisualTestContext::from_window(quiet.into(), cx);
+    settle(&mut vcx_c);
+    assert!(welcome(&mut vcx_c, quiet).is_none(), "opted out");
+}
+
+#[gpui::test]
+async fn tab_cycles_the_two_buttons(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    show_welcome(&mut vcx, handle);
+    let view = welcome(&mut vcx, handle).unwrap();
+    assert_eq!(focused_button(&mut vcx, &view).as_deref(), Some("Got it"));
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_button(&mut vcx, &view).as_deref(),
+        Some("Don't show again")
+    );
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    assert_eq!(focused_button(&mut vcx, &view).as_deref(), Some("Got it"));
+    vcx.simulate_keystrokes("shift-tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_button(&mut vcx, &view).as_deref(),
+        Some("Don't show again")
+    );
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_none());
+    assert!(
+        !show_on_startup(&mut vcx),
+        "Enter on Don't show again opts out"
+    );
+}
+
+/// Ruling S8-1: the welcome opens over Settings without closing it, keys
+/// typed into it never reach the terminal, and Escape closes only the
+/// welcome, leaving Settings with the keys.
+#[gpui::test]
+async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let term = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &term, "ready", |r| has(r, "ready"));
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::General), window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    show_welcome(&mut vcx, handle);
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_some(), "the welcome is shown");
+    assert!(settings(&mut vcx, handle).is_some(), "Settings stays open");
+    bounds(&mut vcx, "welcome");
+    let view = welcome(&mut vcx, handle).unwrap();
+    assert_eq!(focused_button(&mut vcx, &view).as_deref(), Some("Got it"));
+
+    // Tab stays in the welcome (Settings does not take it).
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_button(&mut vcx, &view).as_deref(),
+        Some("Don't show again")
+    );
+    vcx.simulate_input("zzz");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some());
+    assert!(welcome(&mut vcx, handle).is_some());
+    assert!(!focused(&mut vcx, &term));
+
+    // A click on the welcome's card keeps both.
+    let card = bounds(&mut vcx, "welcome");
+    vcx.simulate_click(
+        point(card.center().x, card.top() + px(10.0)),
+        Modifiers::none(),
+    );
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_some());
+    assert!(settings(&mut vcx, handle).is_some());
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(
+        welcome(&mut vcx, handle).is_none(),
+        "escape closes the welcome"
+    );
+    assert!(settings(&mut vcx, handle).is_some(), "and only the welcome");
+    let dialog = settings(&mut vcx, handle).unwrap();
+    let inside = vcx.update(|window, cx| dialog.focus_handle(cx).contains_focused(window, cx));
+    assert!(inside, "Settings has the keys again");
+    assert!(show_on_startup(&mut vcx));
+
+    // A click on the welcome's scrim closes the welcome only too.
+    show_welcome(&mut vcx, handle);
+    let card = bounds(&mut vcx, "welcome");
+    vcx.simulate_click(
+        point(card.left() - px(40.0), card.center().y),
+        Modifiers::none(),
+    );
+    settle(&mut vcx);
+    assert!(
+        welcome(&mut vcx, handle).is_none(),
+        "a scrim click closes it"
+    );
+    assert!(settings(&mut vcx, handle).is_some());
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none());
+    let rows = shown(&mut vcx, &term);
+    assert!(!has(&rows, "zzz"), "the terminal got nothing: {rows:#?}");
+    typed_reaches_terminal(&mut vcx, handle, "back");
 }

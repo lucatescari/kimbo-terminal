@@ -21,6 +21,7 @@ pub mod tabs;
 pub mod term_view;
 pub mod toast;
 pub mod version;
+pub mod welcome;
 mod window;
 
 use gpui::{actions, App, Application, QuitMode, TaskExt as _};
@@ -29,7 +30,9 @@ pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
-pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
+pub use window::{
+    main_window_options, open_launch_window, open_main_window, KimboWindow, AUTOSAVE_EVERY,
+};
 
 actions!(
     kimbo,
@@ -227,7 +230,8 @@ pub fn run() {
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);
         }
-        open_main_window(cx).detach_and_log_err(cx);
+        // The first window shows the welcome while it is on.
+        open_launch_window(cx).detach_and_log_err(cx);
         cx.activate(true);
     });
 }

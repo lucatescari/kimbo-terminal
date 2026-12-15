@@ -17,8 +17,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, App, ClickEvent, Div, ElementId, FontWeight, KeyBinding, KeyContext,
-    MouseButton, NavigationDirection, Role, SharedString, Stateful, Toggled, Window,
+    actions, div, px, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, KeyBinding,
+    KeyContext, MouseButton, NavigationDirection, Role, SharedString, Stateful, Toggled, Window,
 };
 
 pub use number::{NumberField, NumberFieldEvent};
@@ -233,6 +233,9 @@ pub struct Button {
     disabled: bool,
     leading_icon: Option<Icon>,
     on_click: Option<ClickHandler>,
+    focus: Option<FocusHandle>,
+    pad_x: Option<f32>,
+    text_color: Option<TokenKey>,
 }
 
 pub fn button(
@@ -249,6 +252,9 @@ pub fn button(
         disabled: false,
         leading_icon: None,
         on_click: None,
+        focus: None,
+        pad_x: None,
+        text_color: None,
     }
 }
 
@@ -266,6 +272,25 @@ impl Button {
 
     pub fn leading_icon(mut self, glyph: Icon) -> Self {
         self.leading_icon = Some(glyph);
+        self
+    }
+
+    /// Tracks `handle` (made a tab stop), so its owner can focus the
+    /// button and tell whether it has the keys.
+    pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
+
+    /// Horizontal padding other than the height's own.
+    pub fn pad_x(mut self, pad: f32) -> Self {
+        self.pad_x = Some(pad);
+        self
+    }
+
+    /// Label colour other than the kind's own.
+    pub fn text_color(mut self, token: TokenKey) -> Self {
+        self.text_color = Some(token);
         self
     }
 }
@@ -289,7 +314,7 @@ impl RenderOnce for Button {
             ButtonKind::Ghost => (TokenKey::Fg2, None, false),
             ButtonKind::Danger => (TokenKey::Red, None, true),
         };
-        let fg = look.color(fg);
+        let fg = look.color(self.text_color.unwrap_or(fg));
         let label = self.label.clone();
         let mut el = text::desc(div())
             .id(self.id)
@@ -302,7 +327,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(8.0))
             .h(px(self.height))
-            .px(px(button_pad(self.height)))
+            .px(px(self.pad_x.unwrap_or_else(|| button_pad(self.height))))
             .rounded(px(RADIUS_PILL))
             .text_color(fg)
             .whitespace_nowrap()
@@ -321,6 +346,10 @@ impl RenderOnce for Button {
         if self.disabled {
             el = el.opacity(DISABLED_OPACITY);
         } else {
+            if let Some(handle) = &self.focus {
+                // gpui gives a tracked handle no tab stop of its own.
+                el = el.track_focus(&handle.clone().tab_stop(true));
+            }
             el = tab_moves(el.tab_index(0).key_context(context(BUTTON_CONTEXT)))
                 .when(self.kind != ButtonKind::Primary, |el| {
                     el.hover(move |s| s.bg(hover))

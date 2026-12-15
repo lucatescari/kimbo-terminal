@@ -185,6 +185,9 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
     // widgets' contexts, so an open listbox or a number field takes its
     // own Escape first.
     bindings.extend(crate::settings_ui::key_bindings());
+    // The welcome popup (enter, escape, tab, shift-tab); a focused
+    // button's Enter is deeper and presses that button.
+    bindings.extend(crate::welcome::key_bindings());
     bindings
 }
 

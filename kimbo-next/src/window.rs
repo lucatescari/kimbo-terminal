@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, DisplayId, Entity, FocusHandle, Pixels, Point, Result,
-    SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    div, px, size, App, AsyncApp, Bounds, DisplayId, Entity, FocusHandle, Focusable, Pixels, Point,
+    Result, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 use kimbo_config::look::TerminalFont;
@@ -27,6 +27,7 @@ use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
+use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
@@ -76,6 +77,11 @@ pub struct KimboWindow {
     settings_events: Option<Subscription>,
     /// The page Settings showed last in this window (it opens there).
     settings_page: SettingsPage,
+    /// The welcome popup, while it is up: over Settings (inside its
+    /// dialog) when that is open, else over the window.
+    welcome: Option<Entity<WelcomeView>>,
+    /// The window's subscription to the popup's events.
+    welcome_events: Option<Subscription>,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -298,6 +304,8 @@ impl KimboWindow {
             settings_events: None,
             // Today's first page.
             settings_page: SettingsPage::Appearance,
+            welcome: None,
+            welcome_events: None,
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = settings::apply::toast_position_of(settings::current(cx));
@@ -828,9 +836,10 @@ impl KimboWindow {
             palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
             return;
         }
-        // Settings closes first, so the dialog's focus leaving does not
-        // close the palette in turn.
+        // Settings (and a welcome) close first, so their focus leaving
+        // does not close the palette in turn.
         self.close_settings(window, cx);
+        self.close_welcome(window, cx);
         // Mascot hook: the mascot block plays "curious" here.
         let target = self
             .tabs
@@ -913,6 +922,7 @@ impl KimboWindow {
             return;
         }
         self.close_palette(window, cx);
+        self.close_welcome(window, cx);
         // Mascot hook: the mascot block plays "curious" here.
         let view = cx.new(|cx| SettingsView::new(page, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
@@ -926,6 +936,11 @@ impl KimboWindow {
     /// Closes Settings and gives the keys back to the focused pane of the
     /// tab in front, or to the window when it has no terminal.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            return;
+        }
+        // A welcome over the dialog goes with it.
+        self.close_welcome(window, cx);
         let Some(view) = self.settings.take() else {
             return;
         };
@@ -937,6 +952,66 @@ impl KimboWindow {
                 window.focus(&focus, cx);
             }
             None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
+    /// The welcome popup, while it is up.
+    pub fn welcome(&self) -> Option<&Entity<WelcomeView>> {
+        self.welcome.as_ref()
+    }
+
+    /// Shows the welcome popup (one already up stays). Over an open
+    /// Settings it sits inside the dialog's focus tree, so Settings stays
+    /// open under it.
+    pub fn show_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.welcome.is_some() {
+            return;
+        }
+        let view = cx.new(|cx| WelcomeView::new(window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            WelcomeEvent::Dismiss { never_again } => {
+                if *never_again {
+                    settings::update(cx, |s| s.config.welcome.show_on_startup = false);
+                }
+                this.close_welcome(window, cx);
+            }
+        });
+        if let Some(dialog) = &self.settings {
+            let overlay = view.clone().into();
+            dialog.update(cx, |d, cx| d.set_overlay(Some(overlay), cx));
+        }
+        self.welcome = Some(view);
+        self.welcome_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes the welcome popup. When it had the keys they go back to
+    /// Settings if that is open, else to the focused pane of the tab in
+    /// front (or the window). When the focus already left it, it stays
+    /// where it went.
+    pub fn close_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.welcome.take() else {
+            return;
+        };
+        self.welcome_events = None;
+        let had_keys = view.read(cx).focus_handle(cx).contains_focused(window, cx);
+        match &self.settings {
+            Some(dialog) => {
+                dialog.update(cx, |d, cx| d.set_overlay(None, cx));
+                if had_keys {
+                    let focus = dialog.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+            }
+            None if had_keys => match self.tabs.active_view() {
+                Some(view) => {
+                    let focus = view.read(cx).focus_handle().clone();
+                    window.focus(&focus, cx);
+                }
+                None => window.focus(&self.focus_handle, cx),
+            },
+            None => {}
         }
         cx.notify();
     }
@@ -1109,7 +1184,15 @@ impl Render for KimboWindow {
             // Settings: above the palette slot (and plan 4's find bar),
             // below the toasts.
             .children(self.settings.clone())
-            // Last of all: above the palette and Settings.
+            // The welcome, when Settings is not open (else the dialog
+            // draws it).
+            .children(
+                self.welcome
+                    .clone()
+                    .filter(|_| self.settings.is_none())
+                    .map(|welcome| div().absolute().top_0().left_0().size_full().child(welcome)),
+            )
+            // Last of all: above the palette, Settings and the welcome.
             .children(toast_layer(&self.toasts, cx))
     }
 }
@@ -1143,12 +1226,21 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
     open_window_with(options, cx)
 }
 
+/// Opens the first window at launch ([`crate::run`]): the main window,
+/// with the welcome popup while `welcome.show_on_startup` is on. Windows
+/// from ⌘N never show it.
+pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    let welcome = settings::current(cx).config.welcome.show_on_startup;
+    open_window_as(Opening::Session, welcome, options, cx)
+}
+
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
 /// the launch's default folder, whatever the saved session holds, and no
 /// session autosave. Centred: used when no window is in front.
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
-    open_window_as(Opening::Fresh, options, cx)
+    open_window_as(Opening::Fresh, false, options, cx)
 }
 
 /// How far a new window sits right of and below the window in front.
@@ -1171,7 +1263,7 @@ pub(crate) fn open_fresh_window_from(
         None => Bounds::new(front.origin + gpui::point(CASCADE, CASCADE), front.size),
     };
     options.window_bounds = Some(WindowBounds::Windowed(bounds));
-    open_window_as(Opening::Fresh, options, cx)
+    open_window_as(Opening::Fresh, false, options, cx)
 }
 
 /// Where a window cascaded from `front` goes: [`CASCADE`] right and down,
@@ -1209,11 +1301,12 @@ pub(crate) fn open_window_with(
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
-    open_window_as(Opening::Session, options, cx)
+    open_window_as(Opening::Session, false, options, cx)
 }
 
 fn open_window_as(
     opening: Opening,
+    welcome: bool,
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
@@ -1222,7 +1315,11 @@ fn open_window_as(
         // lights so only Kimbo's are visible.
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
-        cx.new(|cx| KimboWindow::new(opening, window, cx))
+        let root = cx.new(|cx| KimboWindow::new(opening, window, cx));
+        if welcome {
+            root.update(cx, |root, cx| root.show_welcome(window, cx));
+        }
+        root
     })
 }
 

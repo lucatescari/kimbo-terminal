@@ -24,9 +24,10 @@ pub mod pages;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, point, px, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Role, ScrollEvent, ScrollHandle, SharedString, Subscription, Window,
+    actions, anchored, deferred, div, point, px, AnyElement, AnyView, App, Context, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Subscription,
+    Window,
 };
 
 use crate::controls::{perform, WindowControl};
@@ -216,6 +217,10 @@ pub struct SettingsView {
     /// Where a primary press on the scrim landed, until its release or
     /// until the pointer moved far enough to drag the window.
     scrim_press: Option<Point<Pixels>>,
+    /// A popup the window shows over the dialog (the welcome), drawn
+    /// inside the dialog's focus tree so its keys do not count as the
+    /// focus leaving the dialog.
+    overlay: Option<AnyView>,
     /// The heading as last drawn (for tests: the headless renderer has no
     /// text to read back).
     heading_shown: SharedString,
@@ -260,6 +265,7 @@ impl SettingsView {
             content_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             scrim_press: None,
+            overlay: None,
             heading_shown: SharedString::default(),
             _subscriptions: vec![focus_out, store],
         }
@@ -282,6 +288,13 @@ impl SettingsView {
             }
         }
         self.content_scroll.set_offset(point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
+    /// Shows `overlay` over the dialog (`None` removes it). While it is
+    /// there, Tab belongs to it, not to the dialog's controls.
+    pub fn set_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
+        self.overlay = overlay;
         cx.notify();
     }
 
@@ -541,47 +554,59 @@ impl Render for SettingsView {
         let (w, h) = dialog_size(f32::from(viewport.width), f32::from(viewport.height));
         let nav = self.nav(cx);
         let content = self.content(cx);
-        let dialog =
-            floating_layer(
-                &look,
-                div()
-                    .id("settings-dialog")
-                    .debug_selector(|| "settings-dialog".into())
-                    .role(Role::Dialog)
-                    .aria_label("Settings")
-                    .key_context(KEY_CONTEXT)
-                    .track_focus(&self.focus)
-                    .on_action(cx.listener(Self::dismiss))
-                    .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+        let dialog = floating_layer(
+            &look,
+            div()
+                .id("settings-dialog")
+                .debug_selector(|| "settings-dialog".into())
+                .role(Role::Dialog)
+                .aria_label("Settings")
+                .key_context(KEY_CONTEXT)
+                .track_focus(&self.focus)
+                .on_action(cx.listener(Self::dismiss))
+                .on_action(
+                    cx.listener(|this, _: &FocusNext, window, cx| {
                         this.cycle_focus(true, window, cx)
-                    }))
-                    .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
-                        this.cycle_focus(false, window, cx)
-                    }))
-                    // A widget's own Tab moves through the whole window; inside
-                    // the dialog it stays inside.
-                    .capture_action(cx.listener(|this, _: &widgets::FocusNext, window, cx| {
+                    }),
+                )
+                .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
+                    this.cycle_focus(false, window, cx)
+                }))
+                // A widget's own Tab moves through the whole window; inside
+                // the dialog it stays inside.
+                // (An overlay over the dialog handles its own Tab.)
+                .capture_action(cx.listener(|this, _: &widgets::FocusNext, window, cx| {
+                    if this.overlay.is_none() {
                         cx.stop_propagation();
                         this.cycle_focus(true, window, cx)
-                    }))
-                    .capture_action(cx.listener(|this, _: &widgets::FocusPrev, window, cx| {
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &widgets::FocusPrev, window, cx| {
+                    if this.overlay.is_none() {
                         cx.stop_propagation();
                         this.cycle_focus(false, window, cx)
-                    }))
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .w(px(w))
-                    .h(px(h))
-                    .overflow_hidden()
-                    .rounded(px(RADIUS_DIALOG))
-                    .bg(look.color(TokenKey::Surface)),
-            )
-            // A press inside stays inside: the scrim must not take it as the
-            // start of a click or a drag, and nothing beneath may see it.
-            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .child(nav)
-            .child(content);
+                    }
+                }))
+                .flex()
+                .flex_row()
+                .flex_none()
+                .w(px(w))
+                .h(px(h))
+                .overflow_hidden()
+                .rounded(px(RADIUS_DIALOG))
+                .bg(look.color(TokenKey::Surface)),
+        )
+        // A press inside stays inside: the scrim must not take it as the
+        // start of a click or a drag, and nothing beneath may see it.
+        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+        .child(nav)
+        .child(content)
+        // The overlay covers the window from its top left; deferred,
+        // so the dialog's clipping does not cut it, and still inside
+        // the dialog's dispatch tree (keys and focus).
+        .children(self.overlay.clone().map(|overlay| {
+            deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay)).with_priority(2)
+        }));
         // The scrim over the whole window: nothing under it (terminal,
         // title bar, tab row) sees the pointer while the dialog is open.
         div()
