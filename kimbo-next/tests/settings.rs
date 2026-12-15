@@ -552,6 +552,52 @@ async fn settings_sits_over_the_find_bar(cx: &mut TestAppContext) {
     );
 }
 
+/// Settings opened over the find bar while its field had the keys gives
+/// them back to the field on close, not to the terminal. When the
+/// terminal had them, it gets them back.
+#[gpui::test]
+async fn closing_settings_gives_the_keys_back_to_the_find_field(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let field = find_field(&mut vcx, handle).expect("the find bar is open");
+    vcx.simulate_input("abc");
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some(), "Settings opened");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "Settings closed");
+    assert_eq!(
+        find_field_state(&mut vcx, &field),
+        ("abc".into(), true),
+        "the find field has the keys again"
+    );
+    assert!(!focused(&mut vcx, &view), "the terminal does not");
+    vcx.simulate_input("d");
+    assert_eq!(
+        find_field_state(&mut vcx, &field).0,
+        "abcd",
+        "typing reaches it"
+    );
+
+    // The terminal had the keys (the bar still open): it gets them back.
+    vcx.update(|window, cx| {
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    });
+    settle(&mut vcx);
+    assert!(find_field(&mut vcx, handle).is_some(), "the bar stays open");
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(focused(&mut vcx, &view), "the terminal has the keys again");
+    assert!(!find_field_state(&mut vcx, &field).1);
+}
+
 #[gpui::test]
 async fn settings_belong_to_one_window(cx: &mut TestAppContext) {
     install(cx);

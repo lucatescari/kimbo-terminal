@@ -92,6 +92,9 @@ pub struct KimboWindow {
     settings_events: Option<Subscription>,
     /// The page Settings showed last in this window (it opens there).
     settings_page: SettingsPage,
+    /// The find field had the keys when Settings opened: closing Settings
+    /// gives them back to it.
+    settings_from_find: bool,
     /// The welcome popup, while it is up: over Settings (inside its
     /// dialog) when that is open, else over the window.
     welcome: Option<Entity<WelcomeView>>,
@@ -348,6 +351,7 @@ impl KimboWindow {
             settings_events: None,
             // Today's first page.
             settings_page: SettingsPage::Appearance,
+            settings_from_find: false,
             welcome: None,
             welcome_events: None,
             toasts: {
@@ -1089,6 +1093,10 @@ impl KimboWindow {
         }
         self.close_palette(window, cx);
         self.close_welcome(window, cx);
+        self.settings_from_find = self.find_open
+            && self.find_bar.as_ref().is_some_and(|bar| {
+                gpui::Focusable::focus_handle(bar.read(cx), cx).contains_focused(window, cx)
+            });
         // Mascot hook: the mascot block plays "curious" here.
         let view = cx.new(|cx| SettingsView::new(page, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
@@ -1100,8 +1108,10 @@ impl KimboWindow {
         cx.notify();
     }
 
-    /// Closes Settings and gives the keys back to the focused pane of the
-    /// tab in front, or to the window when it has no terminal.
+    /// Closes Settings and gives the keys back to the find field when it
+    /// had them before Settings opened (and the bar is still open), else
+    /// to the focused pane of the tab in front, or to the window when it
+    /// has no terminal.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_none() {
             return;
@@ -1114,6 +1124,17 @@ impl KimboWindow {
         view.update(cx, |v, cx| v.leave(cx));
         self.settings_page = view.read(cx).page();
         self.settings_events = None;
+        let from_find = std::mem::take(&mut self.settings_from_find);
+        let find = self
+            .find_bar
+            .as_ref()
+            .filter(|_| from_find && self.find_open)
+            .map(|bar| gpui::Focusable::focus_handle(bar.read(cx), cx));
+        if let Some(focus) = find {
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
         match self.tabs.active_view() {
             Some(view) => {
                 let focus = view.read(cx).focus_handle().clone();
