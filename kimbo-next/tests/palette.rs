@@ -44,6 +44,19 @@ impl Drop for TempHome {
 }
 
 fn install(cx: &mut TestAppContext) {
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            PRINTF_SCRIPT.into(),
+            "ready\\n".into(),
+        ],
+    );
+}
+
+/// [`install`] with panes running `command`; returns the temporary `HOME`.
+fn install_command(cx: &mut TestAppContext, command: Vec<String>) -> std::path::PathBuf {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
     cx.executor().allow_parking();
@@ -54,21 +67,66 @@ fn install(cx: &mut TestAppContext) {
         NEXT_HOME.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&home).expect("temp HOME");
+    // The shell's `pwd` prints the real path (/private/var/..., not the
+    // /var symlink), so the tests compare against the canonical one.
+    let home = home.canonicalize().expect("temp HOME resolves");
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
         cx.set_global(QuitRequests::default());
-        let mut launch = TerminalLaunch::isolated_sh(home);
+        let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;
-        launch.pane.command = Some(vec![
-            "/bin/sh".into(),
-            "-c".into(),
-            PRINTF_SCRIPT.into(),
-            "ready\\n".into(),
-        ]);
+        launch.pane.command = Some(command);
         cx.set_global(launch);
     });
+    home
+}
+
+/// The hex dump program of tests/term_input.rs: after printing `setup` (a
+/// mouse mode) and `ready`, it shows every byte it reads from the tty as
+/// two hex digits, from row 1 on.
+fn hex_command(setup: &str) -> Vec<String> {
+    let script = format!(
+        "stty raw -echo; printf '{setup}'; printf 'ready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; done"
+    );
+    vec!["/bin/sh".into(), "-c".into(), script]
+}
+
+/// Every byte the hex dump program received, as hex.
+fn received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    shown(vcx, view)[1..].concat().trim().to_string()
+}
+
+/// Waits long enough for any stray byte to show, then checks that the
+/// hex dump program received nothing.
+fn expect_no_bytes(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, what: &str) {
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < deadline {
+        draw(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        received(vcx, view),
+        "",
+        "{what}: the terminal received bytes"
+    );
+}
+
+/// A point on the scrim: inside the window, left of the dialog.
+fn scrim_point(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let dialog = bounds(vcx, "command-palette".into());
+    let at = point(dialog.left() / 2.0, dialog.center().y);
+    let window = vcx.update(|window, _| window.viewport_size());
+    assert!(
+        dialog.left() > px(20.0),
+        "room left of the dialog: {dialog:?}"
+    );
+    assert!(at.x > px(0.0) && at.y > px(0.0) && at.y < window.height);
+    assert!(!dialog.contains(&at));
+    at
 }
 
 async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
@@ -562,6 +620,15 @@ async fn hover_selects_only_after_a_real_mouse_move(cx: &mut TestAppContext) {
     draw(&mut vcx);
     draw(&mut vcx);
     assert_eq!(selected(&mut vcx, &p), 4, "a still pointer selects nothing");
+    // A move event at the same position (the pointer did not move) keeps
+    // the selection the keys made.
+    vcx.simulate_mouse_move(row3.center(), None, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        selected(&mut vcx, &p),
+        4,
+        "a move event without motion selects nothing"
+    );
 
     let row1 = bounds(&mut vcx, "palette-row-1".into());
     assert_eq!(labels(&mut vcx, &p)[1], "Split pane right");
@@ -741,4 +808,67 @@ async fn run_pill_opens_the_palette(cx: &mut TestAppContext) {
         palette(&mut vcx, handle).is_some(),
         "the pill opens the palette"
     );
+}
+
+/// T7 review: with any-motion tracking on (1003, SGR 1006), the pointer
+/// moving over the open palette (the scrim and a row) sends the program
+/// nothing. Once the palette is closed, motion is reported again, so the
+/// mode was on.
+#[gpui::test]
+async fn pointer_motion_over_the_palette_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    install_command(cx, hex_command("\\033[?1003h\\033[?1006h"));
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| {
+        r.first().map(String::as_str) == Some("ready")
+    });
+    vcx.simulate_keystrokes("cmd-k");
+    let p = open_palette(&mut vcx, handle);
+    let scrim = scrim_point(&mut vcx);
+    vcx.simulate_mouse_move(scrim, None, Modifiers::none());
+    vcx.simulate_mouse_move(scrim + point(px(30.0), px(25.0)), None, Modifiers::none());
+    let row2 = bounds(&mut vcx, "palette-row-2".into());
+    vcx.simulate_mouse_move(row2.center(), None, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(selected(&mut vcx, &p), 2, "row hover still selects");
+    expect_no_bytes(&mut vcx, &view, "moves over the palette");
+
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none());
+    vcx.simulate_mouse_move(scrim, None, Modifiers::none());
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !received(&mut vcx, &view).starts_with("1b5b3c3335") {
+        assert!(
+            Instant::now() < deadline,
+            "no motion report after closing: {}",
+            received(&mut vcx, &view)
+        );
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// T7 review: a press on the scrim inside the window (outside the dialog)
+/// closes the palette, and the terminal under it gets nothing: with
+/// button tracking on (1000, SGR 1006) neither the press nor the release
+/// is reported.
+#[gpui::test]
+async fn a_press_on_the_scrim_closes_and_reaches_nothing(cx: &mut TestAppContext) {
+    install_command(cx, hex_command("\\033[?1000h\\033[?1006h"));
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| {
+        r.first().map(String::as_str) == Some("ready")
+    });
+    vcx.simulate_keystrokes("cmd-k");
+    let scrim = scrim_point(&mut vcx);
+    let id = active_pane(&mut vcx, handle);
+    let pane = pane_bounds(&mut vcx, id);
+    assert!(pane.contains(&scrim), "the press is over the terminal");
+    vcx.simulate_click(scrim, Modifiers::none());
+    settle(&mut vcx);
+    assert!(palette(&mut vcx, handle).is_none(), "the press closed it");
+    assert!(focused(&mut vcx, &view), "the pane has the keys again");
+    expect_no_bytes(&mut vcx, &view, "a press on the scrim");
 }

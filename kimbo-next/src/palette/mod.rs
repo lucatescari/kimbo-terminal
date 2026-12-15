@@ -739,6 +739,11 @@ impl Render for CommandPalette {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
+            // The terminal listens to every pointer move in the window (by
+            // bounds, not hitbox); a program tracking motion (mode 1003)
+            // must not see the pointer over the palette. Row hover runs
+            // first: the rows sit above the scrim.
+            .on_mouse_move(|_, _, cx| cx.stop_propagation())
             .child(dialog)
     }
 }

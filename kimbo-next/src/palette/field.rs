@@ -449,9 +449,10 @@ impl EntityInputHandler for QueryField {
     }
 
     /// Where the IME's candidate window goes: the range's box on the line.
-    /// Before the line is laid out again (the first marked text in an
-    /// empty field: the cached layout is the placeholder's), the line's
-    /// start, so the window still appears at the field.
+    /// While the cached layout is stale (the text changed since the last
+    /// frame, for example the first marked text in an empty field, whose
+    /// cached layout is the placeholder's), the field's left edge, so the
+    /// window still appears at the field.
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
@@ -459,17 +460,17 @@ impl EntityInputHandler for QueryField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let left = bounds.left() - self.scroll_x;
         let Some(last_layout) = self
             .last_layout
             .as_ref()
             .filter(|l| l.text.as_str() == self.content)
         else {
             return Some(Bounds::new(
-                point(left.max(bounds.left()), bounds.top()),
+                point(bounds.left(), bounds.top()),
                 size(px(0.), bounds.size.height),
             ));
         };
+        let left = bounds.left() - self.scroll_x;
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(left + last_layout.x_for_index(range.start), bounds.top()),
