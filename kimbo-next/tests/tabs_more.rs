@@ -288,6 +288,47 @@ async fn right_click_after_an_activating_click_is_reported(cx: &mut TestAppConte
     }
 }
 
+/// Final review: gpui clears its `first_mouse` flag only on a left
+/// press, so after a right click brought the window to the front the next
+/// left press still carries it. That press is not the activating one
+/// (the window did not come to the front again) and is reported.
+#[gpui::test]
+async fn left_click_after_a_right_click_activation_is_reported(cx: &mut TestAppContext) {
+    install(cx, Some(MOUSE_SCRIPT));
+    let (handle, mut vcx) = open(cx).await;
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let v = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &v, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    // A left click first, so the window's first activation is used up.
+    let at = cell_centre(&mut vcx, &v);
+    click_at(&mut vcx, at, MouseButton::Left, true);
+    background_then_front(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    click_at(&mut vcx, at, MouseButton::Right, true);
+    let shown = screen(&mut vcx, &v);
+    let before = shown.iter().filter(|r| r.contains("^[[M")).count();
+    // The flag gpui left set.
+    click_at(&mut vcx, at, MouseButton::Left, true);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        vcx.run_until_parked();
+        let rows = screen(&mut vcx, &v);
+        let reports: usize = rows.iter().map(|r| r.matches("^[[M").count()).sum();
+        let earlier: usize = shown.iter().map(|r| r.matches("^[[M").count()).sum();
+        if reports > earlier {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the left click after the right click activation was not reported \
+             (rows with a report before: {before}): {rows:#?}"
+        );
+    }
+}
+
 /// T20 review: a window opened in the background whose first activation
 /// is a click gets the guard too (AppKit flags that press as well).
 #[gpui::test]

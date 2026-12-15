@@ -54,6 +54,12 @@ pub struct KimboWindow {
     /// the window to the front (set by the window's capture-phase press
     /// listener, before any element sees the press).
     activating_press: bool,
+    /// The window came to the front (or opened) since the last press.
+    /// gpui clears its `first_mouse` flag only on a left press, so after a
+    /// right click activated the window the next left press still carries
+    /// it: only a press with the flag that is also the first since an
+    /// activation is the activating one.
+    activated_since_press: bool,
     /// The tab row's scroll position and the tab drag in progress.
     tab_strip: TabStrip,
     /// Base (dark or not) vibrancy was last applied with, so a theme change
@@ -291,6 +297,7 @@ impl KimboWindow {
             tabs,
             focused,
             activating_press: false,
+            activated_since_press: true,
             tab_strip: TabStrip::new(),
             vibrancy_dark,
             focus_handle,
@@ -353,6 +360,7 @@ impl KimboWindow {
             self.tabs.clear_hover();
         }
         if focused {
+            self.activated_since_press = true;
             self.vibrancy_dark = is_dark(look::current(cx));
             refresh_vibrancy(window, self.vibrancy_dark);
         }
@@ -364,10 +372,13 @@ impl KimboWindow {
     /// A press of any button, before any element sees it: notes whether
     /// it is the click that brought the window to the front. AppKit asks
     /// the view `acceptsFirstMouse:` for exactly that press and gpui flags
-    /// it `first_mouse`, as it opens or later; every other press clears
-    /// the flag, so it never outlives the press it was for.
+    /// it `first_mouse`, as it opens or later. A press of any button uses
+    /// up the activation, so a flag gpui left set (it clears it only on a
+    /// left press) never makes a later press activating, and the result
+    /// never outlives the press it was for.
     fn note_press(&mut self, first_mouse: bool) {
-        self.activating_press = first_mouse;
+        self.activating_press = first_mouse && self.activated_since_press;
+        self.activated_since_press = false;
     }
 
     /// Whether the last press brought the window to the front: a pane
