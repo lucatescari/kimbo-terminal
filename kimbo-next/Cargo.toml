@@ -54,8 +54,10 @@ async-channel = "2"
 parking_lot = "0.12"
 log = "0.4"
 # Config hot reload (src/settings/watch.rs). The same version kimbo-config
-# already brings into this lockfile, so no new package.
-notify = "9"
+# already brings into this lockfile. kqueue, not FSEvents: FSEvents drops
+# events unflagged while the system writes many files (watch.rs). This also
+# makes kimbo-config's (unused here) RecommendedWatcher kqueue in this build.
+notify = { version = "9", features = ["macos_kqueue"] }
 # Find (plan 4 task 6) and link detection (task 9).
 regex = "1"
 url = "2"

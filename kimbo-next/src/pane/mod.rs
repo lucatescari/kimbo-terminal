@@ -383,8 +383,16 @@ impl Pane {
     /// program that changes folder without the shell (OSC 7 only) is not
     /// seen. Takes the PTY lock briefly: writers hold it only for a
     /// non-blocking write.
+    ///
+    /// Until the shell has printed anything this is the launch folder (when
+    /// one was given): the child `chdir`s there only after `forkpty`
+    /// returns, so until then the OS reports the app's own folder, which a
+    /// session save or a new tab would otherwise take for the shell's. Any
+    /// output comes after `execve`, so after the `chdir`.
     pub fn cwd(&self) -> Option<PathBuf> {
-        lock(&self.pty).cwd()
+        shell_cwd(self.start_cwd.as_ref(), self.bytes_fed() > 0, || {
+            lock(&self.pty).cwd()
+        })
     }
 
     /// The shell's folder right after [`Pane::spawn`]. The child changes to
@@ -394,6 +402,20 @@ impl Pane {
     /// folder the shell inherits.
     pub fn start_cwd(&self) -> Option<PathBuf> {
         self.start_cwd.clone().or_else(|| self.cwd())
+    }
+}
+
+/// [`Pane::cwd`]: the launch folder `start` while the shell has not
+/// `spoken` (it may not have changed to it yet), else what `ask` (the OS)
+/// says.
+fn shell_cwd(
+    start: Option<&PathBuf>,
+    spoken: bool,
+    ask: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match start {
+        Some(dir) if !spoken => Some(dir.clone()),
+        _ => ask(),
     }
 }
 
@@ -640,5 +662,22 @@ impl Drop for Pane {
                 DROP_JOIN_WAIT
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cwd_tests {
+    use super::*;
+
+    #[test]
+    fn launch_folder_until_the_shell_speaks_then_the_os() {
+        let start = PathBuf::from("/launch");
+        let app = || Some(PathBuf::from("/app-folder"));
+        // Before any output the child may not have changed folder yet.
+        assert_eq!(shell_cwd(Some(&start), false, app), Some(start.clone()));
+        // After output the OS is right (the user may have cd'd).
+        assert_eq!(shell_cwd(Some(&start), true, app), app());
+        // No launch folder: the shell inherits the app's, so the OS is right.
+        assert_eq!(shell_cwd(None, false, app), app());
     }
 }
