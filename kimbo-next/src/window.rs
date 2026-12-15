@@ -372,12 +372,20 @@ impl KimboWindow {
             }
             TabsPlan::Saved { entry, data, home } => {
                 let mut budget = cx.global::<Startup>().restore_budget;
+                let mut panes_left = cx.global::<Startup>().restore_panes_left;
                 for tab in &entry.tabs {
+                    // Past the launch's pane cap: the tab is dropped.
+                    if panes_left == 0 {
+                        crate::session::restore::note_pane_cap();
+                        opened.push(false);
+                        continue;
+                    }
                     let restored = tabs.restore_tab(
                         tab,
                         &data,
                         home.as_deref(),
                         &mut budget,
+                        &mut panes_left,
                         &look,
                         window,
                         cx,
@@ -398,7 +406,18 @@ impl KimboWindow {
                         }
                     }
                 }
-                cx.global_mut::<Startup>().restore_budget = budget;
+                // Every tab past the cap: the window still gets one
+                // default pane.
+                if tabs.is_empty() && opened.iter().all(|o| !o) && !opened.is_empty() {
+                    let result = tabs.new_tab_at(home.clone(), &look, window, cx);
+                    if let Err(error) = &result {
+                        log::error!("could not start the terminal: {error:#}");
+                    }
+                    opened = vec![result.is_ok()];
+                }
+                let startup = cx.global_mut::<Startup>();
+                startup.restore_budget = budget;
+                startup.restore_panes_left = panes_left;
                 entry.active_tab
             }
         };

@@ -44,6 +44,18 @@ thread_local! {
     static DECODE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// How many files [`read`] read past the header on this thread.
+    static FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many scrollback files were read in full (payload read and decoded)
+/// on the calling thread so far. For tests: the launch restores on the UI
+/// thread, so a test reads the count before and after it.
+pub fn file_reads_on_this_thread() -> usize {
+    FILE_READS.with(|c| c.get())
+}
+
 /// The most bytes a valid file can have.
 fn max_file_len() -> u64 {
     (HEADER_LEN + lz4_flex::block::get_maximum_output_size(MAX_PANE_BYTES)) as u64
@@ -139,6 +151,13 @@ fn rel(name: &str) -> String {
 /// the last two are logged). A file longer than a valid one can be is
 /// skipped from its metadata, without reading it.
 pub fn read(data: &DataPaths, name: &str) -> Option<Vec<u8>> {
+    read_within(data, name, usize::MAX)
+}
+
+/// [`read`], but a file whose header claims more than `max_raw` raw bytes
+/// is skipped after its 20 header bytes, unread and undecoded (the
+/// launch's remaining replay budget).
+pub fn read_within(data: &DataPaths, name: &str, max_raw: usize) -> Option<Vec<u8>> {
     if name.contains('/') || name.contains("..") {
         return None;
     }
@@ -159,8 +178,19 @@ pub fn read(data: &DataPaths, name: &str) -> Option<Vec<u8>> {
         log::warn!("scrollback file {name} is {} bytes, skipped", meta.len());
         return None;
     }
-    let mut bytes = Vec::new();
-    file.take(max_file_len() + 1).read_to_end(&mut bytes).ok()?;
+    let mut file = file.take(max_file_len() + 1);
+    let mut bytes = Vec::with_capacity(HEADER_LEN);
+    (&mut file)
+        .take(HEADER_LEN as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    // A header that is not ours goes on to decode, which says why.
+    if bytes.len() == HEADER_LEN && &bytes[..4] == MAGIC && u32_at(&bytes, 8) as usize > max_raw {
+        log::warn!("restore: scrollback {name} past the launch budget, skipped");
+        return None;
+    }
+    FILE_READS.with(|c| c.set(c.get() + 1));
+    file.read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > max_file_len() {
         log::warn!("scrollback file {name} grew past the limit, skipped");
         return None;

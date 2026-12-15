@@ -37,6 +37,9 @@ pub struct Startup {
     /// Scrollback bytes the launch may still replay, all restored panes
     /// together (starts at the save's own cap, `MAX_SESSION_BYTES`).
     pub restore_budget: usize,
+    /// Panes the launch may still restore, all windows together (starts at
+    /// [`crate::session::restore::MAX_RESTORED_PANES`]).
+    pub restore_panes_left: usize,
     /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
     pub home: Option<PathBuf>,
 }
@@ -78,6 +81,7 @@ impl Startup {
             windows,
             focused,
             restore_budget: crate::session::book::MAX_SESSION_BYTES,
+            restore_panes_left: crate::session::restore::MAX_RESTORED_PANES,
             home,
         }
     }

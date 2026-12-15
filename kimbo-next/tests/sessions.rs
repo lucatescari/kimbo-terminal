@@ -1055,3 +1055,93 @@ async fn new_window_after_restore_gets_a_free_key(cx: &mut TestAppContext) {
     assert!(!holds(&saved_cwds(&session.windows[2]), "w4"));
     assert!(holds(&saved_cwds(&session.windows[3]), "w4"));
 }
+
+// T13 follow-ups.
+
+/// Once the launch budget is spent, later leaves read no scrollback file:
+/// only the first file (12 bytes, budget 20) is read and decoded; five
+/// leaves naming a 102-byte file read nothing.
+#[gpui::test]
+async fn restore_reads_no_files_past_the_launch_budget(cx: &mut TestAppContext) {
+    let root = root("restore-no-reads");
+    let a = dir(&root, "a");
+    write_scrollback(&root, "main-5-0.ksb", b"first-mark\r\n");
+    let mut big = vec![b'x'; 100];
+    big.extend_from_slice(b"\r\n");
+    write_scrollback(&root, "main-5-1.ksb", &big);
+    let mut tabs = vec![tab(leaf(&a, Some("main-5-0.ksb")), 0)];
+    tabs.extend((0..5).map(|_| tab(leaf(&a, Some("main-5-1.ksb")), 0)));
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "activeTab": 0, "tabs": tabs}
+        ]}),
+    );
+    install(cx, &root);
+    cx.update(|cx| cx.global_mut::<Startup>().restore_budget = 20);
+    let before = scrollback_file::file_reads_on_this_thread();
+    let handles = open_launch(cx).await;
+    let reads = scrollback_file::file_reads_on_this_thread() - before;
+    assert_eq!(reads, 1, "only the file within the budget was read");
+    let tab_count = handles[0]
+        .update(cx, |root, _, _| root.tabs().len())
+        .unwrap();
+    assert_eq!(tab_count, 6, "every tab still opens");
+    let first_view = tab_views(cx, handles[0], 0).remove(0);
+    let first = wait_rows(cx, &first_view, "first-mark shown", |rows| {
+        rows.iter().any(|r| r == "first-mark")
+    });
+    assert!(!first.is_empty());
+}
+
+/// A session with more panes than the launch cap (4 here; 256 in the app)
+/// spawns exactly the cap: the first tab's three panes, the second tab cut
+/// to its first pane, the third tab dropped.
+#[gpui::test]
+async fn restore_spawns_at_most_the_pane_cap(cx: &mut TestAppContext) {
+    let root = root("restore-pane-cap");
+    let (a, b, c) = (dir(&root, "a"), dir(&root, "b"), dir(&root, "c"));
+    let three = |x: &Path, y: &Path, z: &Path| {
+        tab(
+            split(
+                "right",
+                0.5,
+                leaf(x, None),
+                split("down", 0.5, leaf(y, None), leaf(z, None)),
+            ),
+            0,
+        )
+    };
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "activeTab": 0, "tabs": [
+                three(&a, &b, &c), three(&b, &c, &a), tab(leaf(&c, None), 0)
+            ]}
+        ]}),
+    );
+    install(cx, &root);
+    cx.update(|cx| cx.global_mut::<Startup>().restore_panes_left = 4);
+    let handles = open_launch(cx).await;
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 1);
+    let panes: Vec<usize> = handles[0]
+        .update(cx, |root, _, _| {
+            let tabs = root.tabs();
+            (0..tabs.len()).map(|ix| tabs.panes(ix).len()).collect()
+        })
+        .unwrap();
+    assert_eq!(panes, vec![3, 1], "exactly the cap of 4 panes");
+    let second = tab_views(cx, handles[0], 1);
+    let start = cx.update(|cx| second[0].read(cx).pane().start_cwd());
+    assert_eq!(
+        start,
+        Some(std::fs::canonicalize(&b).unwrap()),
+        "the second tab keeps its first pane"
+    );
+}
+
+#[test]
+fn launch_pane_cap_is_256() {
+    assert_eq!(kimbo_next::session::restore::MAX_RESTORED_PANES, 256);
+}

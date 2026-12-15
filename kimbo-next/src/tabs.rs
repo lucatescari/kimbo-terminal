@@ -461,7 +461,10 @@ impl Tabs {
     /// and a file that would pass it is not replayed, so a session that
     /// names many large files cannot hold the launch up. On error (a
     /// shell that does not start) nothing is added; the panes started so
-    /// far end.
+    /// far end. `panes_left` is the panes this launch may still spawn
+    /// ([`crate::session::restore::MAX_RESTORED_PANES`] in all): the tree
+    /// keeps only its first `panes_left` leaves ([`keep_leaves`]), which
+    /// are taken off it; with none left it is an error and nothing spawns.
     #[allow(clippy::too_many_arguments)]
     pub fn restore_tab(
         &mut self,
@@ -469,19 +472,30 @@ impl Tabs {
         data: &crate::data::DataPaths,
         home: Option<&std::path::Path>,
         budget: &mut usize,
+        panes_left: &mut usize,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<Vec<(PaneId, String, usize)>> {
-        use crate::session::restore::{leaf_dir, replay_bytes, RESTORED_SEPARATOR};
+        use crate::session::restore::{
+            keep_leaves, leaf_dir, note_pane_cap, replay_bytes, RESTORED_SEPARATOR,
+        };
         use crate::session::scrollback_file;
         use crate::session::ShapeNode;
+        let saved_leaves = entry.tree.leaves().len();
+        let Some(shape) = keep_leaves(&entry.tree, panes_left) else {
+            note_pane_cap();
+            anyhow::bail!("no pane left under the launch's pane cap");
+        };
+        if shape.leaves().len() < saved_leaves {
+            note_pane_cap();
+        }
         let id = TabId(self.next_id);
         let mut spawned = Vec::new();
         let mut adopted = Vec::new();
         let mut first_dir = None;
         let mut shell_label = None;
-        for (i, leaf) in entry.tree.leaves().into_iter().enumerate() {
+        for (i, leaf) in shape.leaves().into_iter().enumerate() {
             let ShapeNode::Leaf { cwd, scrollback } = leaf else {
                 continue;
             };
@@ -489,19 +503,16 @@ impl Tabs {
             if i == 0 {
                 first_dir = dir.clone();
             }
+            // The header's raw length is checked against the budget
+            // before the file is read and decoded.
             let raw = scrollback
                 .as_deref()
                 .filter(|_| *budget > 0)
-                .and_then(|name| scrollback_file::read(data, name))
-                .filter(|raw| {
-                    let fits = raw.len() <= *budget;
-                    if fits {
-                        *budget -= raw.len();
-                    } else {
-                        log::warn!("restore: scrollback past the launch budget, skipped");
-                    }
-                    fits
-                });
+                .and_then(|name| scrollback_file::read_within(data, name, *budget))
+                .filter(|raw| raw.len() <= *budget);
+            if let Some(raw) = &raw {
+                *budget -= raw.len();
+            }
             let raw_len = raw.as_ref().map(Vec::len);
             let preload = replay_bytes(raw, RESTORED_SEPARATOR, None);
             let (pane, font, shell) =
@@ -527,9 +538,8 @@ impl Tabs {
             slots.insert(pane_id, slot);
         }
         let mut next = ids.iter().copied();
-        let tree = crate::panes::PaneTree::from_shape(&entry.tree, |_| {
-            next.next().expect("one pane per leaf")
-        });
+        let tree =
+            crate::panes::PaneTree::from_shape(&shape, |_| next.next().expect("one pane per leaf"));
         if let Some(label) = shell_label {
             self.shell_name = label;
         }

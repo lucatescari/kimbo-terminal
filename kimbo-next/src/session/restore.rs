@@ -21,6 +21,51 @@ use super::model::SavedBounds;
 use super::scrollback_file::SESSIONS_DIR;
 use crate::data::DataPaths;
 
+/// The most panes one launch restores, all windows together (ruling,
+/// 2026-12-15): a damaged or hostile session.json cannot start thousands
+/// of shells. Panes past it are not spawned.
+pub const MAX_RESTORED_PANES: usize = 256;
+
+/// `tree` with only its first `*left` leaves (tree order), taking them
+/// off `*left`: a split that loses one side becomes the side kept. `None`
+/// when no leaf is left.
+pub fn keep_leaves(tree: &super::ShapeNode, left: &mut usize) -> Option<super::ShapeNode> {
+    use super::ShapeNode;
+    match tree {
+        ShapeNode::Leaf { .. } => {
+            if *left == 0 {
+                return None;
+            }
+            *left -= 1;
+            Some(tree.clone())
+        }
+        ShapeNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => match (keep_leaves(first, left), keep_leaves(second, left)) {
+            (Some(a), Some(b)) => Some(ShapeNode::Split {
+                direction: *direction,
+                ratio: *ratio,
+                first: Box::new(a),
+                second: Box::new(b),
+            }),
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (None, None) => None,
+        },
+    }
+}
+
+/// Logs, once per launch, that the session holds more panes than
+/// [`MAX_RESTORED_PANES`] allows.
+pub fn note_pane_cap() {
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| {
+        log::warn!("restore: the session has more panes than {MAX_RESTORED_PANES}; the rest are not opened");
+    });
+}
+
 /// Written under a restored pane's scrollback (decision 9).
 pub const RESTORED_SEPARATOR: &str =
     "\r\n\x1b[38;5;245m─── restored from last session ───\x1b[0m\r\n";
@@ -315,6 +360,43 @@ pub fn saved_bounds(bounds: gpui::WindowBounds) -> Option<SavedBounds> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_leaves_cuts_the_tree_to_its_first_leaves() {
+        use crate::panes::SplitDirection;
+        use crate::session::ShapeNode;
+        let l = |c: &str| ShapeNode::leaf(Some(c.into()));
+        let tree = ShapeNode::Split {
+            direction: SplitDirection::Right,
+            ratio: 0.3,
+            first: Box::new(l("/a")),
+            second: Box::new(ShapeNode::Split {
+                direction: SplitDirection::Down,
+                ratio: 0.6,
+                first: Box::new(l("/b")),
+                second: Box::new(l("/c")),
+            }),
+        };
+        let mut left = 5;
+        assert_eq!(keep_leaves(&tree, &mut left), Some(tree.clone()));
+        assert_eq!(left, 2);
+        let mut left = 2;
+        let cut = keep_leaves(&tree, &mut left).unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(
+            cut,
+            ShapeNode::Split {
+                direction: SplitDirection::Right,
+                ratio: 0.3,
+                first: Box::new(l("/a")),
+                second: Box::new(l("/b")),
+            }
+        );
+        let mut left = 1;
+        assert_eq!(keep_leaves(&tree, &mut left), Some(l("/a")));
+        let mut left = 0;
+        assert_eq!(keep_leaves(&tree, &mut left), None);
+    }
     use crate::engine::conformance::row_text;
     use crate::engine::{EngineEvent, EngineKind};
 
