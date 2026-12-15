@@ -283,6 +283,9 @@ pub fn run() {
             },
         );
         install_startup(cx);
+        // HUD strips and tab dots for every window, polled off the UI
+        // thread.
+        claude::monitor::ClaudeMonitor::start(cx);
         themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);

@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kimbo_terminal::claude_session::BackgroundJobState;
@@ -323,6 +323,15 @@ fn read_stats(path: &Path) -> Stats {
 /// UUID (any other id could walk out of the folder, so its totals are
 /// zero and nothing else is read).
 pub fn status_for_root(home: &ClaudeHome, table: &ProcessTable, root: u32) -> Option<ClaudeStatus> {
+    status_with_cwd(home, table, root).map(|(status, _)| status)
+}
+
+/// [`status_for_root`] with the session's folder from its session file.
+pub fn status_with_cwd(
+    home: &ClaudeHome,
+    table: &ProcessTable,
+    root: u32,
+) -> Option<(ClaudeStatus, Option<PathBuf>)> {
     let session = first_session(home, table, root)?;
     let stats = session
         .cwd
@@ -338,16 +347,20 @@ pub fn status_for_root(home: &ClaudeHome, table: &ProcessTable, root: u32) -> Op
             )
         })
         .unwrap_or_default();
-    Some(ClaudeStatus {
-        session_id: session.session_id,
-        model: stats.model,
-        started_at_ms: session.started_at_ms,
-        input_tokens: stats.input_tokens,
-        output_tokens: stats.output_tokens,
-        permission_mode: stats.permission_mode,
-        message_count: stats.message_count,
-        tool_count: stats.tool_count,
-    })
+    let cwd = session.cwd.map(PathBuf::from);
+    Some((
+        ClaudeStatus {
+            session_id: session.session_id,
+            model: stats.model,
+            started_at_ms: session.started_at_ms,
+            input_tokens: stats.input_tokens,
+            output_tokens: stats.output_tokens,
+            permission_mode: stats.permission_mode,
+            message_count: stats.message_count,
+            tool_count: stats.tool_count,
+        },
+        cwd,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -363,6 +376,8 @@ pub struct PaneClaudeState {
     pub status: Option<String>,
     pub waiting_for: Option<String>,
     pub status_updated_at_ms: Option<u64>,
+    /// The session's folder, as its session file says.
+    pub cwd: Option<PathBuf>,
     pub background: Vec<BackgroundJobState>,
 }
 
@@ -375,6 +390,7 @@ impl PartialEq for PaneClaudeState {
             && self.status == other.status
             && self.waiting_for == other.waiting_for
             && self.status_updated_at_ms == other.status_updated_at_ms
+            && self.cwd == other.cwd
             && self.background.len() == other.background.len()
             && self.background.iter().zip(&other.background).all(|(a, b)| {
                 a.session_id == b.session_id
@@ -455,6 +471,7 @@ pub fn tab_states(
                 status: session.status,
                 waiting_for: session.waiting_for,
                 status_updated_at_ms: session.status_updated_at_ms,
+                cwd: session.cwd.map(PathBuf::from),
                 background,
             })
         })

@@ -19,10 +19,13 @@ use std::sync::LazyLock;
 use gpui::{App, Global};
 
 pub mod account;
+pub mod activity;
 pub mod hud;
 pub mod limits;
+pub mod monitor;
 pub mod pricing;
 pub mod probe;
+pub mod title;
 
 /// The home folder Claude's files are read from: the user's in the app, a
 /// temp folder in tests. Gives read paths only: no method names Claude's

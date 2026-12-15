@@ -186,6 +186,8 @@ pub struct KimboWindow {
     /// Redraws on a settings change (density, toast position, Settings).
     _settings: Subscription,
     /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
+    /// Redraws when the Claude monitor changes.
+    _claude: Subscription,
     _options: Subscription,
     /// The window going away, by any route, ends Settings' previews.
     _released: Subscription,
@@ -390,6 +392,10 @@ impl KimboWindow {
             this.set_toast_position(position, cx);
             cx.notify();
         });
+        // HUD strips and tab dots: the monitor changes only when something
+        // shown changed.
+        let claude_changed =
+            cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|_, cx| cx.notify());
         let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
             let options = cx.global::<TerminalOptions>().clone();
             this.tabs
@@ -567,6 +573,7 @@ impl KimboWindow {
             _look: look_changed,
             _settings: settings_changed,
             _options: options_changed,
+            _claude: claude_changed,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
             closed: ClosedTabs::default(),

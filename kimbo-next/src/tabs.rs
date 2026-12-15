@@ -938,6 +938,7 @@ impl Tabs {
         if was_focused && tab == self.active {
             self.focus_active(window, cx);
         }
+        crate::claude::monitor::ClaudeMonitor::forget_pane(cx, pane);
         cx.notify();
         drop(slot);
         false
@@ -1259,6 +1260,7 @@ impl Tabs {
         match event {
             // Any pane's title labels the tab, the latest one winning.
             EngineEvent::Title(title) => {
+                crate::claude::monitor::ClaudeMonitor::note_title(cx, pane, title);
                 let title = (!title.is_empty()).then(|| title.clone());
                 if tab.title != title {
                     tab.title = title;

@@ -1,0 +1,466 @@
+//! The Claude monitor on the gpui test platform: one poll for every
+//! window, the HUD for the panes in front, tab activity for every pane,
+//! the account following `.claude.json`, and panes forgotten on close.
+//!
+//! Every pane runs a real `/bin/sh` with a temporary `HOME`. Claude's
+//! files live in that temp home (never the user's `~/.claude`). Which
+//! pane runs Claude is decided by a fixture process table
+//! (`ClaudeMonitor::set_table_source`): a fake child of the pane's real
+//! shell pid, with a `sessions/<pid>.json` in the temp home. A fake
+//! `claude` in a temp `bin/` answers `claude auth status`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use kimbo_next::claude::activity::Activity;
+use kimbo_next::claude::monitor::{ClaudeMonitor, MonitorEvent, HUD_POLL};
+use kimbo_next::claude::probe::ProcessTable;
+use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
+use kimbo_next::panes::{PaneId, SplitDirection};
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
+
+/// Deletes the test's temp home when the app is dropped.
+struct TempHome(PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The fixture process table and how often it was asked for.
+#[derive(Clone, Default)]
+struct Table {
+    rows: Arc<Mutex<Vec<(u32, u32, String)>>>,
+    calls: Arc<AtomicUsize>,
+    fail: Arc<AtomicBool>,
+}
+
+impl Table {
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+struct Fixture {
+    home: PathBuf,
+    table: Table,
+}
+
+impl Fixture {
+    /// Claude in pane `shell` (its real shell pid): a fake child process
+    /// with a session file. Returns the session id.
+    fn claude_in(&self, shell: u32, status: &str) -> String {
+        static NEXT: AtomicU32 = AtomicU32::new(900_000);
+        let pid = NEXT.fetch_add(1, Ordering::SeqCst);
+        let session = format!("6523937f-34ba-4eec-b5f8-{pid:012}");
+        let dir = self.home.join(".claude/sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid":{pid},"sessionId":"{session}","cwd":"/work/proj","startedAt":{},"status":"{status}","waitingFor":"approve Bash"}}"#,
+                now_ms() - 60_000
+            ),
+        )
+        .unwrap();
+        self.table
+            .rows
+            .lock()
+            .unwrap()
+            .push((pid, shell, "claude".into()));
+        session
+    }
+
+    fn put(&self, rel: &str, body: &str) {
+        let path = self.home.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// A fake `claude` that answers `auth status` with the email in
+/// `$HOME/.claude.json` and counts its runs in `$HOME/claude-calls`.
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+echo run >> "$HOME/claude-calls"
+e=$(/usr/bin/sed -n 's/.*"emailAddress":"\([^"]*\)".*/\1/p' "$HOME/.claude.json" 2>/dev/null)
+if [ -z "$e" ]; then echo '{"loggedIn":false}'; exit 0; fi
+echo "{\"loggedIn\":true,\"email\":\"$e\",\"subscriptionType\":\"max\"}"
+"#;
+
+fn install(cx: &mut TestAppContext) -> Fixture {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler, and the account probe runs a real process. Cost: gpui's
+    // non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-claude-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, FAKE_CLAUDE).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let table = Table::default();
+    let source = table.clone();
+    let h = home.clone();
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(TempHome(h.clone()));
+        cx.set_global(TerminalLaunch::isolated_sh(h.clone()));
+        kimbo_next::claude::install(
+            cx,
+            ClaudeEnv {
+                home: Some(ClaudeHome::new(&h)),
+                path: bin.into_os_string(),
+                shell: "/bin/sh".into(),
+            },
+        );
+        ClaudeMonitor::start(cx);
+        ClaudeMonitor::set_table_source(
+            cx,
+            Box::new(move || {
+                source.calls.fetch_add(1, Ordering::SeqCst);
+                if source.fail.load(Ordering::SeqCst) {
+                    return None;
+                }
+                Some(ProcessTable(source.rows.lock().unwrap().clone()))
+            }),
+        );
+    });
+    Fixture { home, table }
+}
+
+async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    let tabs = handle
+        .update(&mut vcx, |root, _, _| root.tabs().len())
+        .unwrap();
+    assert_eq!(tabs, 1, "the first pane failed to spawn (see log)");
+    vcx.run_until_parked();
+    (handle, vcx)
+}
+
+/// `(pane, shell pid)` for every pane of tab `tab`, in tree order.
+fn panes(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    tab: usize,
+) -> Vec<(PaneId, u32)> {
+    handle
+        .update(vcx, |root, _, cx| {
+            let group = root.tabs().panes(tab);
+            group
+                .ids()
+                .into_iter()
+                .map(|id| (id, group.view(id).unwrap().read(cx).pane().pid()))
+                .collect()
+        })
+        .unwrap()
+}
+
+/// One HUD interval passes.
+fn tick(vcx: &mut VisualTestContext) {
+    vcx.executor().advance_clock(HUD_POLL);
+    vcx.run_until_parked();
+}
+
+fn segments(vcx: &mut VisualTestContext, pane: PaneId) -> Option<Vec<String>> {
+    vcx.update(|_, cx| {
+        ClaudeMonitor::global(cx)
+            .pane(pane)
+            .and_then(|p| p.segments.as_ref())
+            .map(|s| s.iter().map(|s| s.text.clone()).collect())
+    })
+}
+
+fn activity(vcx: &mut VisualTestContext, panes: &[PaneId]) -> Activity {
+    vcx.update(|_, cx| ClaudeMonitor::global(cx).tab_activity_for(panes).activity)
+}
+
+fn ticks(vcx: &mut VisualTestContext) -> u64 {
+    vcx.update(|_, cx| ClaudeMonitor::global(cx).ticks())
+}
+
+#[gpui::test]
+async fn hud_tick_fills_only_visible_panes(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    let (back, back_pid) = panes(&mut vcx, handle, 0)[0];
+    let (front, front_pid) = panes(&mut vcx, handle, 1)[0];
+    fx.claude_in(back_pid, "idle");
+    let front_session = fx.claude_in(front_pid, "idle");
+
+    tick(&mut vcx);
+    let shown = segments(&mut vcx, front).expect("the front pane has a HUD");
+    assert_eq!(shown[0], "◉");
+    assert!(shown.contains(&front_session[..8].to_string()), "{shown:?}");
+    assert_eq!(segments(&mut vcx, back), None, "a hidden tab was probed");
+
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    tick(&mut vcx);
+    assert!(segments(&mut vcx, back).is_some());
+    assert!(segments(&mut vcx, front).is_some(), "the last HUD stays");
+}
+
+#[gpui::test]
+async fn activity_covers_hidden_tabs(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    let (hidden, hidden_pid) = panes(&mut vcx, handle, 0)[0];
+    let (front, _) = panes(&mut vcx, handle, 1)[0];
+    fx.claude_in(hidden_pid, "waiting");
+
+    tick(&mut vcx);
+    assert_eq!(activity(&mut vcx, &[hidden]), Activity::Waiting);
+    let reason = vcx.update(|_, cx| ClaudeMonitor::global(cx).tab_activity_for(&[hidden]).reason);
+    assert_eq!(reason.as_deref(), Some("approve Bash"));
+    assert_eq!(activity(&mut vcx, &[front]), Activity::None);
+    // The hidden pane got no HUD.
+    assert_eq!(segments(&mut vcx, hidden), None);
+}
+
+#[gpui::test]
+async fn email_follows_claude_json_within_one_poll(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    // Rate limits stamped for a@x, in the own data folder.
+    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(cx, Some(data.clone()));
+    });
+    fx.put(
+        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        &format!(
+            r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
+            now_ms() / 1000 + 7200,
+            now_ms()
+        ),
+    );
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"a@x"}}"#);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    fx.claude_in(pid, "idle");
+
+    tick(&mut vcx);
+    let email = vcx.update(|_, cx| {
+        ClaudeMonitor::global(cx)
+            .account()
+            .and_then(|a| a.email.clone())
+    });
+    assert_eq!(email.as_deref(), Some("a@x"));
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(shown.contains(&"a@x".to_string()), "{shown:?}");
+    assert!(
+        shown.contains(&"47%".to_string()),
+        "a@x's own limits: {shown:?}"
+    );
+    // Same signal: `claude auth status` does not run again.
+    tick(&mut vcx);
+    let runs = || {
+        std::fs::read_to_string(fx.home.join("claude-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    assert_eq!(runs(), 1);
+
+    // The login switch.
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"b@x"}}"#);
+    tick(&mut vcx);
+    let email = vcx.update(|_, cx| {
+        ClaudeMonitor::global(cx)
+            .account()
+            .and_then(|a| a.email.clone())
+    });
+    assert_eq!(email.as_deref(), Some("b@x"));
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(shown.contains(&"b@x".to_string()), "{shown:?}");
+    assert!(!shown.contains(&"a@x".to_string()), "{shown:?}");
+    // a@x's usage is never shown while b@x is logged in.
+    assert!(
+        !shown.iter().any(|s| s.contains("47%")),
+        "a@x's limits shown for b@x: {shown:?}"
+    );
+    assert_eq!(runs(), 2);
+}
+
+#[gpui::test]
+async fn failed_probe_keeps_last_state(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    let session = fx.claude_in(pid, "busy");
+
+    tick(&mut vcx);
+    assert_eq!(activity(&mut vcx, &[pane]), Activity::Busy);
+    let before = segments(&mut vcx, pane).expect("HUD after the first tick");
+
+    fx.table.fail.store(true, Ordering::SeqCst);
+    let calls = fx.table.calls();
+    tick(&mut vcx);
+    assert!(fx.table.calls() > calls, "the second tick did not probe");
+    assert_eq!(activity(&mut vcx, &[pane]), Activity::Busy);
+    assert_eq!(segments(&mut vcx, pane), Some(before));
+    let mapped = vcx.update(|_, cx| ClaudeMonitor::global(cx).pane_for_session(&session));
+    assert_eq!(mapped, Some(pane));
+
+    // A probe that works and finds no Claude does clear it (the next
+    // activity tick is the idle one, ten seconds on).
+    fx.table.fail.store(false, Ordering::SeqCst);
+    fx.table.rows.lock().unwrap().clear();
+    for _ in 0..5 {
+        tick(&mut vcx);
+    }
+    assert_eq!(activity(&mut vcx, &[pane]), Activity::None);
+    assert_eq!(segments(&mut vcx, pane), None);
+}
+
+#[gpui::test]
+async fn two_windows_share_one_poll(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (a, mut avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    let (a_pane, a_pid) = panes(&mut avcx, a, 0)[0];
+    let (b_pane, _) = panes(&mut bvcx, b, 0)[0];
+    fx.claude_in(a_pid, "busy");
+
+    tick(&mut avcx);
+    assert_eq!(ticks(&mut avcx), 1, "one poll for both windows");
+    assert_eq!(fx.table.calls(), 1, "one process table per tick");
+    assert!(segments(&mut avcx, a_pane).is_some());
+    assert_eq!(segments(&mut bvcx, b_pane), None);
+    assert_eq!(activity(&mut bvcx, &[b_pane]), Activity::None);
+    assert_eq!(activity(&mut avcx, &[a_pane]), Activity::Busy);
+
+    tick(&mut bvcx);
+    assert_eq!(ticks(&mut bvcx), 2);
+    assert_eq!(fx.table.calls(), 2);
+
+    // Window B redraws on a monitor change: its pane now runs Claude too.
+    let (_, b_pid) = panes(&mut bvcx, b, 0)[0];
+    fx.claude_in(b_pid, "idle");
+    tick(&mut bvcx);
+    assert!(segments(&mut bvcx, b_pane).is_some());
+    assert_eq!(activity(&mut bvcx, &[b_pane]), Activity::Idle);
+    assert_eq!(activity(&mut avcx, &[a_pane]), Activity::Busy);
+}
+
+#[gpui::test]
+async fn closing_a_pane_forgets_its_session(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(SplitDirection::Right, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let both = panes(&mut vcx, handle, 0);
+    assert_eq!(both.len(), 2);
+    let (keep, keep_pid) = both[0];
+    let (gone, gone_pid) = both[1];
+    let kept = fx.claude_in(keep_pid, "idle");
+    let closed = fx.claude_in(gone_pid, "busy");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    vcx.update(|_, cx| {
+        ClaudeMonitor::subscribe(cx, move |event, _| {
+            let MonitorEvent::SessionSeen { pane, session, cwd } = event;
+            log.lock()
+                .unwrap()
+                .push((*pane, session.clone(), cwd.clone()));
+        })
+    });
+
+    tick(&mut vcx);
+    let lookup = |vcx: &mut VisualTestContext, s: &str| {
+        vcx.update(|_, cx| ClaudeMonitor::global(cx).pane_for_session(s))
+    };
+    assert_eq!(lookup(&mut vcx, &closed), Some(gone));
+    assert_eq!(lookup(&mut vcx, &kept), Some(keep));
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one SessionSeen per session: {seen:?}");
+        assert!(seen.contains(&(gone, closed.clone(), Some(Path::new("/work/proj").into()))));
+    }
+    tick(&mut vcx);
+    assert_eq!(seen.lock().unwrap().len(), 2, "seen again on a later tick");
+
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.close_pane(0, gone, window, cx)
+        })
+        .unwrap();
+    // At once, not at the next tick.
+    assert_eq!(lookup(&mut vcx, &closed), None);
+    assert_eq!(segments(&mut vcx, gone), None);
+    assert_eq!(lookup(&mut vcx, &kept), Some(keep));
+    assert!(segments(&mut vcx, keep).is_some());
+}
+
+#[gpui::test]
+async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    // A store over the temp home: without one the settings stay the
+    // defaults.
+    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(cx, Some(data));
+        kimbo_next::settings::update(cx, |s| s.prefs.claude_hud_enabled = false);
+    });
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    fx.claude_in(pid, "busy");
+
+    tick(&mut vcx);
+    tick(&mut vcx);
+    let probes = vcx.update(|_, cx| ClaudeMonitor::global(cx).hud_probes());
+    assert_eq!(probes, 0, "the HUD probed with the HUD off");
+    assert_eq!(segments(&mut vcx, pane), None);
+    // The activity tick still runs, every 2 s while Claude runs.
+    assert_eq!(activity(&mut vcx, &[pane]), Activity::Busy);
+    assert_eq!(fx.table.calls(), 2);
+
+    vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.prefs.claude_hud_enabled = true));
+    tick(&mut vcx);
+    let probes = vcx.update(|_, cx| ClaudeMonitor::global(cx).hud_probes());
+    assert_eq!(probes, 1);
+    assert!(segments(&mut vcx, pane).is_some());
+    // One table for both ticks.
+    assert_eq!(fx.table.calls(), 3);
+}
