@@ -1042,7 +1042,11 @@ impl Render for KimboWindow {
             cx,
         );
         let status = status_bar_with(self.status_shown.as_ref(), look);
-        let mascot = badge(&look.mascot, look);
+        // It sits over the find bar's next and close buttons, so it steps
+        // aside while the bar is open in this window.
+        let mascot = (!self.find_open)
+            .then(|| badge(&look.mascot, look))
+            .flatten();
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")

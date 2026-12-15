@@ -811,3 +811,31 @@ async fn two_windows_have_their_own_bars(cx: &mut TestAppContext) {
     assert_eq!(count(&mut vcx_b, &bar_b), "0/0");
     assert!(match_rows(&mut vcx_b, &view_b).is_empty());
 }
+
+/// Ruling F-1: the badge sits where the bar's next and close buttons are,
+/// so it hides while the bar is open in that window and comes back.
+#[gpui::test]
+async fn mascot_hides_while_the_find_bar_is_open(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("mascot-badge").is_some(),
+        "the badge shows before the bar opens"
+    );
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_some());
+    assert!(
+        vcx.debug_bounds("mascot-badge").is_none(),
+        "the badge is gone while the bar is open"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert!(find_bar(&mut vcx, handle).is_none());
+    assert!(
+        vcx.debug_bounds("mascot-badge").is_some(),
+        "the badge is back once the bar closes"
+    );
+}
