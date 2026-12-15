@@ -157,10 +157,16 @@ pub struct Mascot {
     /// The face and bubble drawn in the last frame (`None`: no badge).
     shown_face: Option<&'static str>,
     shown_bubble: Option<String>,
+    /// Frames the badge's motion drew (test seam: an inactive or hidden
+    /// window draws none).
+    motion_frames: std::rc::Rc<std::cell::Cell<u64>>,
+    /// Redraws when the window shows or hides (gpui redraws on focus
+    /// changes by itself), so the motion stops and starts with it.
+    _visibility: Option<gpui::Subscription>,
 }
 
 impl Mascot {
-    pub fn new(root: WeakEntity<KimboWindow>, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: WeakEntity<KimboWindow>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let start = cx.background_executor().now();
         let now = Now {
             ms: 0,
@@ -185,6 +191,8 @@ impl Mascot {
             timer: None,
             shown_face: None,
             shown_bubble: None,
+            motion_frames: Default::default(),
+            _visibility: Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())),
         };
         this.schedule(cx);
         this
@@ -225,6 +233,11 @@ impl Mascot {
     /// The face drawn in the last frame; `None` when no badge was drawn.
     pub fn face_shown(&self) -> Option<&'static str> {
         self.shown_face
+    }
+
+    /// How many frames the badge's motion has drawn so far.
+    pub fn motion_frames(&self) -> u64 {
+        self.motion_frames.get()
     }
 
     /// The bubble drawn in the last frame.
@@ -530,7 +543,10 @@ impl Render for Mascot {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(look.color(TokenKey::Fg))
             .child(face);
-        let face_el: AnyElement = if reduce {
+        // Ruling P6C-2: the motion runs only while the window is active
+        // and shown; otherwise the badge rests and asks for no frames.
+        let still = reduce || !window.is_window_active() || !window.is_visible();
+        let face_el: AnyElement = if still {
             posed(face_box, Pose::REST).into_any_element()
         } else {
             let (length, slow, pose_at) = motion(mood);
@@ -538,11 +554,15 @@ impl Render for Mascot {
             if slow {
                 animation = animation.with_max_fps(SLOW_LOOP_FPS);
             }
+            let frames = self.motion_frames.clone();
             face_box
                 .with_animation(
                     ElementId::from(("mascot-motion", mood_index(mood))),
                     animation,
-                    move |el, t| posed(el, pose_at(t)),
+                    move |el, t| {
+                        frames.set(frames.get() + 1);
+                        posed(el, pose_at(t))
+                    },
                 )
                 .into_any_element()
         };

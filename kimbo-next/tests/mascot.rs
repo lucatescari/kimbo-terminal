@@ -355,3 +355,69 @@ async fn menu_opens_kimbo_settings(cx: &mut TestAppContext) {
         "hidden while Settings is open"
     );
 }
+
+/// Frames the badge's motion drew in `vcx`'s window so far.
+fn motion_frames(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> u64 {
+    handle
+        .update(vcx, |root, _, cx| root.mascot().read(cx).motion_frames())
+        .expect("window open")
+}
+
+/// Lets 500 ms pass on the test clock without asking for a redraw; returns
+/// how many frames the badge's motion drew meanwhile.
+fn frames_over_half_a_second(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> u64 {
+    vcx.run_until_parked();
+    let before = motion_frames(vcx, handle);
+    for _ in 0..10 {
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        vcx.run_until_parked();
+    }
+    motion_frames(vcx, handle) - before
+}
+
+/// Ruling P6C-2: the idle breathing redraws only while the window is
+/// active and visible; otherwise the badge rests and no frames are asked.
+#[gpui::test]
+async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
+    assert!(
+        frames_over_half_a_second(&mut vcx, handle) >= 3,
+        "an active window breathes"
+    );
+
+    vcx.deactivate_window();
+    assert_eq!(
+        frames_over_half_a_second(&mut vcx, handle),
+        0,
+        "an inactive window draws no motion frames"
+    );
+    assert_eq!(
+        face(&mut vcx, handle).as_deref(),
+        Some(">_<"),
+        "still shown"
+    );
+
+    vcx.update(|window, _| window.activate_window());
+    assert!(
+        frames_over_half_a_second(&mut vcx, handle) >= 3,
+        "breathing comes back with the focus"
+    );
+
+    vcx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert_eq!(
+        frames_over_half_a_second(&mut vcx, handle),
+        0,
+        "a hidden window draws no motion frames"
+    );
+    vcx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    assert!(
+        frames_over_half_a_second(&mut vcx, handle) >= 3,
+        "breathing comes back when the window shows again"
+    );
+}

@@ -312,7 +312,7 @@ impl KimboWindow {
         });
         let focus_handle = cx.focus_handle();
         let root = cx.entity().downgrade();
-        let mascot = cx.new(|cx| Mascot::new(root, cx));
+        let mascot = cx.new(|cx| Mascot::new(root, window, cx));
         crate::mascot::view::register(cx, window.window_handle().window_id(), &mascot);
         let mut tabs = Tabs::new();
         let (cwds, active) = startup.unwrap_or((vec![None], 0));
