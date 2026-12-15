@@ -972,3 +972,82 @@ async fn new_window_cascades_from_the_front_window(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(bounds(cx, third).origin, second_bounds.origin + step);
 }
+
+/// Hovers the centre of `selector`, lets the tooltip delay pass and draws.
+fn hover(vcx: &mut VisualTestContext, selector: &'static str) {
+    draw(vcx);
+    let bounds = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    vcx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+    draw(vcx);
+    vcx.executor().advance_clock(Duration::from_millis(600));
+    draw(vcx);
+}
+
+/// Moves the pointer off every control, so the next hover starts afresh.
+fn unhover(vcx: &mut VisualTestContext) {
+    vcx.simulate_mouse_move(
+        gpui::point(gpui::px(450.0), gpui::px(300.0)),
+        None,
+        Modifiers::none(),
+    );
+    draw(vcx);
+}
+
+/// Each chrome control shows its tooltip with today's text and the live
+/// shortcut, and the tab close button does too.
+#[gpui::test]
+async fn tooltips_show_the_live_shortcut(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    for (selector, tip) in [
+        ("split-pane", "tooltip:Split pane (⌘D)"),
+        ("settings", "tooltip:Settings (⌘,)"),
+        ("new-tab", "tooltip:New tab (⌘T)"),
+        ("run-command", "tooltip:Command palette (⌘K)"),
+    ] {
+        hover(&mut vcx, selector);
+        assert!(vcx.debug_bounds(tip).is_some(), "{selector} shows {tip}");
+        unhover(&mut vcx);
+    }
+    vcx.simulate_keystrokes("cmd-t");
+    draw(&mut vcx);
+    hover(&mut vcx, "tab-0");
+    hover(&mut vcx, "tab-close-0");
+    assert!(
+        vcx.debug_bounds("tooltip:Close (⌘⇧W)").is_some(),
+        "the close button shows its shortcut"
+    );
+}
+
+/// A rebind made from A's context reaches B's tooltips and run pill, and
+/// A's own.
+#[gpui::test]
+async fn rebinding_reaches_tooltips_and_the_pill_in_both_windows(cx: &mut TestAppContext) {
+    install(cx);
+    let (_a, mut vcx_a) = open(cx, IDLE_SCRIPT).await;
+    let (_b, mut vcx_b) = open(cx, IDLE_SCRIPT).await;
+    vcx_a.update(|_, cx| {
+        keymap::rebind(cx, "split_vertical", &chord("cmd-alt-d")).expect("rebind split");
+        keymap::rebind(cx, "command_palette", &chord("cmd-alt-k")).expect("rebind palette");
+    });
+    hover(&mut vcx_b, "split-pane");
+    assert!(
+        vcx_b.debug_bounds("tooltip:Split pane (⌘⌥D)").is_some(),
+        "B's tooltip follows the rebind"
+    );
+    draw(&mut vcx_b);
+    assert!(
+        vcx_b.debug_bounds("run-command-key:⌘⌥K").is_some(),
+        "B's pill cap shows ⌘⌥K"
+    );
+    vcx_a.update(|window, _| window.activate_window());
+    draw(&mut vcx_a);
+    assert!(
+        vcx_a.debug_bounds("run-command-key:⌘⌥K").is_some(),
+        "A's pill cap shows ⌘⌥K"
+    );
+    hover(&mut vcx_a, "split-pane");
+    assert!(vcx_a.debug_bounds("tooltip:Split pane (⌘⌥D)").is_some());
+}

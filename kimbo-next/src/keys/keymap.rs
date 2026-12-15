@@ -221,6 +221,16 @@ pub fn chord_for_action(cx: &App, action: &dyn Action) -> Option<Chord> {
     }
 }
 
+/// `base` with the live chord of `action`: `"<base> (<chord display>)"`,
+/// or `base` alone when the action has no chord. Built when a tooltip is
+/// shown, so a rebind appears at the next hover.
+pub fn with_chord(cx: &App, base: &str, action: &dyn Action) -> String {
+    match chord_for_action(cx, action) {
+        Some(chord) => format!("{base} ({})", chord.display()),
+        None => base.to_string(),
+    }
+}
+
 /// Who holds `chord`: a registry action's label, else a reserved key's.
 pub fn owner_label(cx: &App, chord: &Chord) -> Option<&'static str> {
     if let Some(keymap) = cx.try_global::<Keymap>() {

@@ -796,7 +796,7 @@ impl Render for KimboWindow {
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let root = cx.entity();
-        let row = tab_row(&self.tabs, look, &root, window);
+        let row = tab_row(&self.tabs, look, &root, window, cx);
         let panes = pane_area(
             &self.tabs,
             look,
