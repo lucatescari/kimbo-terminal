@@ -814,3 +814,99 @@ async fn copy_keeps_wide_and_wrapped_text(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-c");
     assert_eq!(clipboard(&mut vcx).as_deref(), Some(line));
 }
+
+/// Option+click moves the shell's cursor with arrow keys: Left arrows by
+/// character, `ESC O D` in application cursor mode; nothing after a press
+/// held 600 ms, in a scrolled back viewport, or (a mouse report instead)
+/// with mouse tracking on.
+#[gpui::test]
+async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
+    let home = temp_home();
+    std::fs::create_dir_all(&home).expect("temp dir");
+    let sink = home.join("in");
+    // History first, then "$ hello" on row 0 with the cursor after it.
+    // Each later stage waits for a flag file and shows a marker on a row
+    // the cursor does not use.
+    let script = format!(
+        "seq 1 40; printf '\\033[H\\033[2K$ hello'; stty raw -echo; cat > '{sink}' <&0 & \
+         while [ ! -e '{h}/go1' ]; do sleep 0.05; done; printf '\\0337\\033[10;1HA1\\0338\\033[?1h'; \
+         while [ ! -e '{h}/go2' ]; do sleep 0.05; done; printf '\\0337\\033[11;1HA2\\0338\\033[?1l\\033[?1000h'; wait",
+        sink = sink.display(),
+        h = home.display()
+    );
+    install_with(cx, &script, "", 80, None, false);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "the prompt", |rows| rows[0] == "$ hello");
+    let read = || std::fs::read(&sink).unwrap_or_default();
+    let wait_for = |vcx: &mut VisualTestContext, want: &[u8]| {
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        while read().len() < want.len() {
+            draw(vcx);
+            assert!(Instant::now() < deadline, "got {:?}, want {want:?}", read());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(read(), want);
+    };
+    let settle = |vcx: &mut VisualTestContext| {
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            draw(vcx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let alt_click = |vcx: &mut VisualTestContext, p: Point<Pixels>| {
+        vcx.simulate_mouse_down(p, MouseButton::Left, Modifiers::alt());
+        vcx.simulate_mouse_up(p, MouseButton::Left, Modifiers::alt());
+        draw(vcx);
+    };
+
+    let target = at(&mut vcx, &view, 2, 0, CENTRE);
+    alt_click(&mut vcx, target);
+    let mut want = b"\x1b[D".repeat(5);
+    wait_for(&mut vcx, &want);
+    assert!(!has_selection(&mut vcx, &view), "a click selects nothing");
+
+    std::fs::write(home.join("go1"), b"").unwrap();
+    wait_shown(&mut vcx, &view, "application cursor mode", |rows| {
+        rows[9] == "A1"
+    });
+    alt_click(&mut vcx, target);
+    want.extend(b"\x1bOD".repeat(5));
+    wait_for(&mut vcx, &want);
+
+    // Held too long.
+    vcx.simulate_mouse_down(target, MouseButton::Left, Modifiers::alt());
+    vcx.executor().advance_clock(Duration::from_millis(600));
+    vcx.simulate_mouse_up(target, MouseButton::Left, Modifiers::alt());
+    draw(&mut vcx);
+    settle(&mut vcx);
+    assert_eq!(read(), want, "a slow press moved nothing");
+
+    // Scrolled back: the prompt is on row 3.
+    wheel(&mut vcx, &view, 3.0);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).viewport_offset()), 3);
+    let shown_target = at(&mut vcx, &view, 2, 3, CENTRE);
+    alt_click(&mut vcx, shown_target);
+    settle(&mut vcx);
+    assert_eq!(read(), want, "scrolled back moved nothing");
+    wheel(&mut vcx, &view, -3.0);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).viewport_offset()), 0);
+
+    // Mouse tracking: a report, no arrows.
+    std::fs::write(home.join("go2"), b"").unwrap();
+    wait_shown(&mut vcx, &view, "mouse tracking", |rows| rows[10] == "A2");
+    let before = want.len();
+    alt_click(&mut vcx, target);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while read().len() < before + 12 {
+        draw(&mut vcx);
+        assert!(Instant::now() < deadline, "no mouse report: {:?}", read());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    settle(&mut vcx);
+    let got = read();
+    assert_eq!(&got[..before], &want[..]);
+    assert_eq!(&got[before..before + 3], b"\x1b[M", "a mouse report");
+    assert_eq!(got.len(), before + 12, "one press and one release: {got:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}

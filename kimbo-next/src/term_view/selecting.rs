@@ -18,6 +18,11 @@
 //!   to the row at that edge. It stops on the release or when the pointer
 //!   comes back.
 //!
+//! - Option+click (a press and release with Option held, within
+//!   [`ALT_CLICK_MAX`], no drag, no mouse tracking, viewport at the bottom)
+//!   moves the program's cursor with arrow keys (xterm's
+//!   `altClickMovesCursor`, see `text::cursor_move`).
+//!
 //! Presses the program's mouse mode asks for, with Shift up, are reported
 //! to it exactly as before (see `input`). What clears a selection: input
 //! sent to the program (`send_input`: typing, pastes), a change of the
@@ -25,7 +30,7 @@
 //! leaving the buffer (evicted, or a switch of screen), found in
 //! `prepare_frame`. Scrolling does not.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AsyncApp, Context, MouseButton as GpuiButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -33,7 +38,8 @@ use gpui::{
 };
 
 use super::TerminalView;
-use crate::engine::MouseTracking;
+use crate::engine::{KeyInput, KeyMods, MouseTracking};
+use crate::text::cursor_move::cursor_moves;
 use crate::text::select::{self, Selection, SelectionMode, Side};
 use crate::text::GridPoint;
 
@@ -44,6 +50,10 @@ pub const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 pub const DRAG_SCROLL_MAX_THRESHOLD: f32 = 50.0;
 /// The most rows one tick scrolls (xterm's `DRAG_SCROLL_MAX_SPEED`).
 pub const DRAG_SCROLL_MAX_SPEED: f32 = 15.0;
+
+/// The longest an Option press may be held for its release to move the
+/// cursor (xterm's `altClickMovesCursor` click time).
+pub const ALT_CLICK_MAX: Duration = Duration::from_millis(500);
 
 /// What the view remembers about selecting between mouse events.
 #[derive(Default)]
@@ -61,6 +71,9 @@ pub(crate) struct SelectState {
     timer: Option<Task<()>>,
     /// The program tracked the mouse when last looked at.
     program_tracks: bool,
+    /// When and where an Option press began: a release that is a click
+    /// moves the cursor there.
+    alt_press: Option<(Instant, GridPoint)>,
 }
 
 /// Rows one tick scrolls for a pointer `past` logical pixels beyond the
@@ -161,6 +174,7 @@ impl TerminalView {
         self.select_state.scroll = 0;
         self.select_state.timer = None;
         self.select_state.head = None;
+        self.select_state.alt_press = None;
     }
 
     /// Follows the program's mouse tracking (`mode` as the engine reports
@@ -262,6 +276,9 @@ impl TerminalView {
                     return false;
                 };
                 self.end_drag();
+                self.select_state.alt_press = (event.modifiers.alt && !tracks && !extend)
+                    .then(|| (cx.background_executor().now(), at))
+                    .filter(|_| event.click_count <= 1);
                 let engine = self.pane.engine();
                 if extend {
                     if let Some(selection) = self.selection.as_mut() {
@@ -397,10 +414,37 @@ impl TerminalView {
         if event.button != GpuiButton::Left || !self.select_state.dragging {
             return false;
         }
+        let alt_press = self.select_state.alt_press.take();
         self.end_drag();
         self.drop_empty_selection();
+        if let Some((pressed, at)) = alt_press {
+            let quick = cx.background_executor().now().duration_since(pressed) <= ALT_CLICK_MAX;
+            let same = self
+                .pointer_cell(event.position, true)
+                .is_some_and(|(cell, _, _)| cell == at);
+            if quick
+                && same
+                && self.selection.is_none()
+                && self.offset == 0
+                && !self.select_state.program_tracks
+            {
+                self.alt_click_move(at, cx);
+            }
+        }
         cx.notify();
         true
+    }
+
+    /// Sends the arrow keys that move the program's cursor to `at`.
+    fn alt_click_move(&mut self, at: GridPoint, cx: &mut Context<Self>) {
+        let mut bytes = Vec::new();
+        {
+            let engine = self.pane.engine();
+            for code in cursor_moves(&**engine, at) {
+                engine.encode_key(&KeyInput::new(code, "", KeyMods::default()), &mut bytes);
+            }
+        }
+        self.send_input(&bytes, cx);
     }
 
     fn drop_empty_selection(&mut self) {

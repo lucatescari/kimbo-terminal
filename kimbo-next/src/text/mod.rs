@@ -7,6 +7,7 @@
 //! [`TextPoint`] names the row by its [`RowId`] so it keeps naming the same
 //! text while the row scrolls, and stops resolving once the row is gone.
 
+pub mod cursor_move;
 pub mod line;
 pub mod search;
 pub mod select;
