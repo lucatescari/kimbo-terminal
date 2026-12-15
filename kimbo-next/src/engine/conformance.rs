@@ -54,7 +54,7 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     clear_buffer_on_alternate_screen(make);
     clear_buffer_ends_cleared_row_ids(make);
     serialised_history_replays_identically(make);
-    alt_screen_saves_history_only(make);
+    alt_screen_saves_nothing_main_history_returns(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -860,22 +860,39 @@ pub fn serialised_history_replays_identically(make: &MakeEngine) {
     assert_eq!(b.history_len(), a.history_len(), "same history length");
 }
 
-/// On the alternate screen the main screen is hidden: nothing of the
-/// full-screen program is saved.
-pub fn alt_screen_saves_history_only(make: &MakeEngine) {
+/// Ruling (plan 5, task 10 review): the engines expose no main-screen
+/// history while the alternate screen is up, so `serialise` returns nothing
+/// there, and the session saver (task 12) keeps the last main-screen
+/// snapshot. Quitting inside vim therefore keeps the scrollback taken before
+/// vim started. Back on the main screen the history is saved again.
+pub fn alt_screen_saves_nothing_main_history_returns(make: &MakeEngine) {
     let mut e = make(40, 6);
     for i in 1..=10 {
         e.feed(format!("line {i}\r\n").as_bytes());
     }
-    let main = String::from_utf8(crate::session::ansi::serialise(&*e, 1 << 20)).unwrap();
-    assert!(
-        main.contains("line 1\x1b") && main.contains("line 10"),
-        "main: {main:?}"
+    let text = |e: &dyn TerminalEngine| {
+        String::from_utf8(crate::session::ansi::serialise(e, 1 << 20)).unwrap()
+    };
+    let main = text(&*e);
+    for i in 1..=10 {
+        assert!(
+            main.contains(&format!("line {i}")),
+            "main: line {i} in {main:?}"
+        );
+    }
+    e.feed(b"\x1b[?1049h\x1b[Hvim stuff\r\nmore vim");
+    assert_eq!(
+        crate::session::ansi::serialise(&*e, 1 << 20),
+        Vec::<u8>::new(),
+        "the alternate screen saves nothing"
     );
-    e.feed(b"\x1b[?1049h\x1b[Hvim stuff");
-    let alt = String::from_utf8(crate::session::ansi::serialise(&*e, 1 << 20)).unwrap();
-    assert!(
-        !alt.contains("vim stuff"),
-        "the alternate screen is not saved"
-    );
+    e.feed(b"\x1b[?1049l");
+    let back = text(&*e);
+    for i in 1..=10 {
+        assert!(
+            back.contains(&format!("line {i}")),
+            "back: line {i} in {back:?}"
+        );
+    }
+    assert!(!back.contains("vim stuff"));
 }
