@@ -1428,6 +1428,38 @@ fn ligature_keeps_later_cells_on_the_grid() {
     }
 }
 
+/// A ligature that ends its run (nothing after it, as `(HEAD -> main)`'s
+/// arrow in its own colour) is snapped like any other: Geist Mono's "->"
+/// glyph, one cell wide with its ink centred on its origin, sits over its
+/// two cells, and the blank cell before it stays blank.
+fn ligature_at_the_end_of_a_run_stays_on_its_cells() {
+    let mut cx = headless();
+    let window = open_term(
+        &mut cx,
+        "lig-end",
+        20,
+        4,
+        "\\033[?25la ->",
+        family_font("Geist Mono"),
+    );
+    let on = wait_and_capture(&mut cx, window, "a ->", |rows, _| rows[0] == "a ->");
+    let scale = scale_factor(&mut cx, window);
+    let blank = cell(&mut cx, window, 1, 0);
+    assert_eq!(
+        ink(&on, scale, blank, hex(theme().bg)),
+        0,
+        "the arrow's ink reaches into the blank cell before it"
+    );
+    update_settings(&mut cx, window, |s| s.config.font.ligatures = false);
+    let off = capture(&mut cx, window);
+    let arrow = cells(&mut cx, window, 2, 2);
+    let changed = differing(&on, &off, scale, arrow, 40);
+    assert!(
+        changed >= 20,
+        "setup: Geist Mono joined \"->\" ({changed} pixels differ)"
+    );
+}
+
 /// A font size change made in window A redraws window B's open pane: its
 /// cells grow and its glyph moves.
 fn font_change_redraws_open_panes_in_both_windows() {
@@ -1454,7 +1486,7 @@ fn font_change_redraws_open_panes_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 18] = [
+    let tests: [(&str, fn()); 19] = [
         (
             "black_background_shows_the_ground",
             black_background_shows_the_ground,
@@ -1466,6 +1498,10 @@ fn main() -> ExitCode {
         (
             "ligature_keeps_later_cells_on_the_grid",
             ligature_keeps_later_cells_on_the_grid,
+        ),
+        (
+            "ligature_at_the_end_of_a_run_stays_on_its_cells",
+            ligature_at_the_end_of_a_run_stays_on_its_cells,
         ),
         (
             "font_change_redraws_open_panes_in_both_windows",

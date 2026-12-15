@@ -524,19 +524,26 @@ impl<'a> Columns<'a> {
 
 /// Every glyph is its own character, in text order, within a pixel of
 /// its column: what a run without a ligature that changed the glyph
-/// count looks like. Allocates nothing.
-fn on_grid(line: &ShapedLine, cell_width: Pixels) -> bool {
-    let mut columns = Columns::new(&line.text);
-    let mut last = None;
-    line.runs
+/// count looks like. Glyph `k` must be the character of column `k`, and
+/// there must be one glyph per character: a ligature at the end of the
+/// run (nothing after it to fall off the grid) still has its glyph on its
+/// first column, where its ink reaches back into the cell before.
+/// Allocates nothing.
+fn on_grid(layout: &LineLayout, text: &str, cell_width: Pixels) -> bool {
+    let mut columns = Columns::new(text);
+    let mut count = 0;
+    let in_place = layout
+        .runs
         .iter()
         .flat_map(|run| run.glyphs.iter())
         .all(|glyph| {
-            let in_order = last.is_none_or(|i| glyph.index > i);
-            last = Some(glyph.index);
-            let x = cell_width * columns.at(glyph.index) as f32;
-            in_order && (glyph.position.x - x).abs() <= px(1.0)
-        })
+            let column = columns.at(glyph.index);
+            let own = column == count;
+            count += 1;
+            let x = cell_width * column as f32;
+            own && (glyph.position.x - x).abs() <= px(1.0)
+        });
+    in_place && count == text.chars().count()
 }
 
 /// Puts the glyphs of a ligature run on the cell grid
@@ -544,7 +551,7 @@ fn on_grid(line: &ShapedLine, cell_width: Pixels) -> bool {
 /// than a pixel off, once, when the row is shaped (the row cache keeps
 /// it); a run already on the grid ([`on_grid`]) costs one pass.
 fn snap_to_columns(line: &mut ShapedLine, cell_width: Pixels) {
-    if on_grid(line, cell_width) {
+    if on_grid(line, &line.text, cell_width) {
         return;
     }
     let targets = column_targets(line, &line.text, cell_width);
@@ -745,6 +752,21 @@ mod tests {
             }],
             ..LineLayout::default()
         }
+    }
+
+    /// A ligature that ends the run is not on the grid as shaped: Geist
+    /// Mono's "->" glyph comes on the "-" column; snapped, it ends where
+    /// the ">" column ends.
+    #[test]
+    fn ligature_ending_the_run_is_snapped() {
+        let w = px(10.0);
+        let end = layout(&[(0, 0.0), (1, 10.0)], 20.0);
+        assert!(!on_grid(&end, " ->", w), "one glyph for two characters");
+        assert_eq!(column_targets(&end, " ->", w), vec![px(0.0), px(20.0)]);
+        let plain = layout(&[(0, 0.0), (1, 10.0), (2, 20.0)], 30.0);
+        assert!(on_grid(&plain, " ->", w), "one glyph per character");
+        let skipped = layout(&[(0, 0.0), (2, 10.0)], 20.0);
+        assert!(!on_grid(&skipped, "a->", w), "a glyph off its column");
     }
 
     #[test]
