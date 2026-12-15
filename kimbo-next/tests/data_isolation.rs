@@ -269,6 +269,8 @@ fn preview_session_leaves_todays_files_untouched() {
     );
     assert_eq!(result["startup_titlebar_bg"], "#aa2233");
     assert_eq!(result["font_size"], 17.0);
+    // Run from `target/`, with no bundle: the dev fallback.
+    assert_eq!(result["version"], "0.0.0-dev");
 
     // The writes happened, under kimbo-next/.
     let own = h.join("Library/Application Support/kimbo-next");

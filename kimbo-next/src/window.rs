@@ -18,13 +18,13 @@ use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::Tabs;
 use crate::term_view::TerminalView;
 use crate::{
-    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, SelectTab1,
+    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
     ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
-const WINDOW_TITLE: &str = "Kimbo";
+const WINDOW_TITLE: &str = crate::APP_NAME;
 /// Theme for the spike.
 const DEFAULT_THEME: &str = "kimbo-dark";
 
@@ -246,9 +246,27 @@ impl KimboWindow {
     /// thread. Returns the write, or `None` when nothing changed, there is
     /// no tab, or no `Startup` global.
     pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (writer, seq, session) = self.next_save(false, cx)?;
+        Some(
+            cx.background_executor()
+                .spawn(async move { writer.write(seq, &session) }),
+        )
+    }
+
+    /// The write the session owes, if any: takes its number and records the
+    /// snapshot as saved. A snapshot whose write failed is owed again;
+    /// `force` writes even an unchanged one.
+    fn next_save(
+        &mut self,
+        force: bool,
+        cx: &App,
+    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
         let shape = self.session_shape(cx)?;
         let autosave = self.autosave.as_mut()?;
-        if autosave.last.as_ref() == Some(&shape) {
+        if autosave.writer.take_failed() {
+            autosave.last = None;
+        }
+        if !force && autosave.last.as_ref() == Some(&shape) {
             return None;
         }
         autosave.last = Some(shape.clone());
@@ -271,10 +289,19 @@ impl KimboWindow {
             .into_iter()
             .collect(),
         };
-        Some(
-            cx.background_executor()
-                .spawn(async move { writer.write(seq, &session) }),
-        )
+        Some((writer, seq, session))
+    }
+
+    /// Saves the session now, on this thread (Quit): whatever changed since
+    /// the last save, including the live folders of the last 2 s. A write
+    /// still running finishes first (the writer's lock); the newest wins.
+    pub(crate) fn save_session_blocking(&mut self, cx: &mut Context<Self>) {
+        // A write queued but not yet run counts as not saved: this one
+        // (the newest) lands first and the queued one is then skipped.
+        let queued = self.saves_pending();
+        if let Some((writer, seq, session)) = self.next_save(queued, cx) {
+            writer.write(seq, &session);
+        }
     }
 
     /// [`KimboWindow::autosave`], not waited for.
@@ -409,6 +436,12 @@ impl Render for KimboWindow {
             )
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
                 perform(WindowControl::ToggleFullscreen, window, cx)
+            }))
+            // Save before the app-level handler quits: a folder changed in
+            // the last 2 s is not lost. The action then bubbles up.
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.save_session_blocking(cx);
+                cx.propagate();
             }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
                 this.cycle_theme(cx);

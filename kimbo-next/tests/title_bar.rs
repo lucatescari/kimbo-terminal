@@ -658,8 +658,8 @@ fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
         shown_menus(cx),
         vec![
             (
-                kimbo_next::APP_NAME.to_string(),
-                vec![item("Quit Kimbo", Some("cmd-q"))]
+                "Kimbo Next".to_string(),
+                vec![item("Quit Kimbo Next", Some("cmd-q"))]
             ),
             (
                 "File".to_string(),
@@ -680,6 +680,17 @@ fn menu_bar_has_app_and_window_menus(cx: &mut TestAppContext) {
                 ]
             ),
         ]
+    );
+}
+
+/// The window reports "Kimbo Next" to the OS (Mission Control, Window menu).
+#[gpui::test]
+fn window_title_is_kimbo_next(cx: &mut TestAppContext) {
+    install(cx);
+    let options = cx.update(|cx| main_window_options(cx));
+    assert_eq!(
+        options.titlebar.unwrap().title.as_deref(),
+        Some("Kimbo Next")
     );
 }
 

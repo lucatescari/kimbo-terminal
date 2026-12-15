@@ -7,7 +7,7 @@
 //! kimbo-dark, and nothing is saved.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use kimbo_config::bridge::BridgeSession;
@@ -66,6 +66,8 @@ pub struct SessionWriter {
     lock: Arc<parking_lot::Mutex<()>>,
     written: Arc<AtomicU64>,
     issued: Arc<AtomicU64>,
+    /// The last write that ran failed, and nobody has asked for a retry yet.
+    failed: Arc<AtomicBool>,
 }
 
 impl SessionWriter {
@@ -75,6 +77,7 @@ impl SessionWriter {
             lock: Arc::default(),
             written: Arc::default(),
             issued: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -89,10 +92,20 @@ impl SessionWriter {
         if self.written.load(Ordering::SeqCst) >= seq {
             return;
         }
-        if let Err(error) = self.data.save_session(session) {
-            log::warn!("could not save the session: {error:#}");
+        match self.data.save_session(session) {
+            Ok(()) => self.failed.store(false, Ordering::SeqCst),
+            Err(error) => {
+                log::warn!("could not save the session: {error:#}");
+                self.failed.store(true, Ordering::SeqCst);
+            }
         }
         self.written.store(seq, Ordering::SeqCst);
+    }
+
+    /// True once after a write failed: the caller saves again on its next
+    /// tick instead of treating that snapshot as saved.
+    pub fn take_failed(&self) -> bool {
+        self.failed.swap(false, Ordering::SeqCst)
     }
 
     /// Some issued write has not finished (or was skipped for a newer one
@@ -219,6 +232,25 @@ mod tests {
         assert!(!w.pending());
         assert_eq!(data.load_session(), Some(new));
         assert!(!t.0.join("legacy").exists());
+    }
+
+    #[test]
+    fn failed_write_asks_for_a_retry_until_one_lands() {
+        let t = temp("retry");
+        // `own` sits under a regular file, so every write fails.
+        std::fs::write(t.0.join("blocker"), "x").unwrap();
+        let data = DataPaths::new(t.0.join("legacy"), t.0.join("blocker/own"));
+        let w = SessionWriter::new(data.clone());
+        let s = session(vec![("main", window(&["/a"], 0))]);
+        assert!(!w.take_failed(), "nothing failed yet");
+        w.write(w.issue(), &s);
+        assert!(w.take_failed(), "the failed write is reported");
+        assert!(!w.take_failed(), "reported once");
+        // The folder becomes writable; the retry lands and reports nothing.
+        std::fs::remove_file(t.0.join("blocker")).unwrap();
+        w.write(w.issue(), &s);
+        assert!(!w.take_failed());
+        assert_eq!(data.load_session(), Some(s));
     }
 
     #[test]

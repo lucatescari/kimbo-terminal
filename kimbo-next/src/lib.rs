@@ -13,6 +13,7 @@ pub mod self_test;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod version;
 mod window;
 
 use gpui::{actions, App, Application, KeyBinding, QuitMode, TaskExt as _};
@@ -53,7 +54,7 @@ actions!(
         ZoomWindow,
         /// Enter or leave native fullscreen (Window > Enter Full Screen, ⌃⌘F).
         ToggleFullscreen,
-        /// Quit the app (Kimbo > Quit Kimbo, ⌘Q).
+        /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
         Quit,
         /// Debug: switch to the next built-in theme.
         CycleTheme,
@@ -92,6 +93,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
+    // The window saves its session first (`KimboWindow`'s Quit handler,
+    // which then lets the action bubble up to here).
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(app_menus());
     // AppKit only on the main thread; gpui's test platform runs tests on
@@ -130,6 +133,12 @@ pub fn install_startup(cx: &mut App) {
 
 /// Starts the app and opens the main window. Blocks until the app quits.
 pub fn run() {
+    let build = version::current();
+    log::info!(
+        "Kimbo Next {} ({})",
+        build.version,
+        build.build_id.as_deref().unwrap_or("no build id")
+    );
     application().run(|cx| {
         init(cx);
         install_startup(cx);

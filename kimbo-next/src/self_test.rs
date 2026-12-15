@@ -80,6 +80,7 @@ struct Report {
     moved_title: String,
     new_tab_title: String,
     tabs_final: usize,
+    version: String,
 }
 
 impl Report {
@@ -95,6 +96,7 @@ impl Report {
             "moved_title": self.moved_title,
             "new_tab_title": self.new_tab_title,
             "tabs_final": self.tabs_final,
+            "version": self.version,
         })
     }
 }
@@ -239,6 +241,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         theme_after: theme_after.to_string(),
         imported_theme,
         tabs_after,
+        version: crate::version::current().version,
     })
 }
 

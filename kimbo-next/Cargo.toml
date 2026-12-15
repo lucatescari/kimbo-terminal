@@ -64,6 +64,14 @@ engine-alacritty = ["dep:alacritty_terminal"]
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
 objc2 = "0.6"
+# The app's own version, from its bundle (src/version.rs). Already in the
+# lock (gpui's tree).
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSString",
+    "NSDictionary",
+] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
 block2 = "0.6"
