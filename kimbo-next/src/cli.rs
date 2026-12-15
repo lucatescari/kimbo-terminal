@@ -5,11 +5,14 @@
 //! The bundle carries a launcher script, `Contents/Resources/bin/kimbo-next`
 //! (`packaging/bin/kimbo-next`), that runs the app binary with `--cli`.
 //! `main` sees `--cli` before gpui starts and runs [`run_cli`], which never
-//! opens a window itself: each folder becomes Task 25's link
-//! (`kimbo-next://open?path=...`, percent-encoded) handed to
-//! `/usr/bin/open -b <this bundle's id>`, so the running app (or a fresh
-//! one) opens it through its normal, checked URL path. No argument is ever
-//! shell text: `open` gets fixed argv.
+//! opens a window itself. Ruling P6C-6: each folder is handed over the way
+//! Finder does it, `/usr/bin/open -a <this bundle> <folder>`, so it arrives
+//! as a `file://` URL through `application:openURLs:` and opens at once,
+//! like a folder dropped on the Dock (a local user action: no question, no
+//! rate limit). `--new-window` instead sends Task 25's link
+//! (`kimbo-next://open?path=...&window=new`, percent-encoded), which asks
+//! first like every link. No argument is ever shell text: `open` gets
+//! separate argv entries.
 //!
 //! It never talks to or launches today's Kimbo: the bundle id is this
 //! bundle's own, and the preview build refuses today's id.
@@ -54,7 +57,7 @@ fn usage() -> String {
          Opens each folder, or the current folder, in a new {app} tab.\n\
          \n\
          Options:\n\
-         \x20 --new-window   Open in a new window\n\
+         \x20 --new-window   Open in a new window ({app} asks first)\n\
          \x20 -h, --help     Show this help\n\
          \x20 -v, --version  Show the version\n",
         app = crate::APP_NAME
@@ -72,12 +75,22 @@ pub fn version_line() -> String {
     )
 }
 
+/// What the tool hands to the app, one per folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CliOpen {
+    /// A canonical folder, opened as a document the way Finder does it: it
+    /// arrives as a `file://` URL and opens without a question.
+    Folder(PathBuf),
+    /// A `kimbo-next://` link (`--new-window`): asks first in the app.
+    Link(String),
+}
+
 /// Runs the command line tool: `args` without the program name and
-/// `--cli`; `open` hands one URL to the app.
+/// `--cli`; `open` hands one folder or link to the app.
 pub fn run_cli(
     args: &[OsString],
     cwd: &Path,
-    open: &mut dyn FnMut(&str) -> io::Result<()>,
+    open: &mut dyn FnMut(&CliOpen) -> io::Result<()>,
 ) -> ExitCode {
     let code = run_cli_to(
         args,
@@ -93,7 +106,7 @@ pub fn run_cli(
 pub fn run_cli_to(
     args: &[OsString],
     cwd: &Path,
-    open: &mut dyn FnMut(&str) -> io::Result<()>,
+    open: &mut dyn FnMut(&CliOpen) -> io::Result<()>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -139,7 +152,12 @@ pub fn run_cli_to(
         }
     }
     for dir in dirs {
-        if let Err(error) = open(&open_url(&dir, new_window)) {
+        let target = if new_window {
+            CliOpen::Link(open_url(&dir, true))
+        } else {
+            CliOpen::Folder(dir)
+        };
+        if let Err(error) = open(&target) {
             let _ = writeln!(
                 err,
                 "{CLI_NAME}: could not open {}: {error}",
@@ -215,13 +233,51 @@ pub fn running_bundle_id() -> Option<String> {
     None
 }
 
-/// The production `open`: `/usr/bin/open -b <bundle id> <url>`, fixed argv.
-pub fn open_with_system(bundle_id: &str) -> impl FnMut(&str) -> io::Result<()> + '_ {
-    move |url: &str| {
+/// The running bundle's folder (`.../Kimbo Next.app`), when this binary
+/// runs from a bundle with an id.
+pub fn running_bundle_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::NSBundle;
+        let bundle = NSBundle::mainBundle();
+        bundle.bundleIdentifier().filter(|id| !id.is_empty())?;
+        let path = PathBuf::from(bundle.bundlePath().to_string());
+        (path.is_absolute() && path.extension().is_some_and(|e| e == "app")).then_some(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// Which app `open` hands things to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppRef {
+    /// This bundle, by its folder (`open -a`): this exact copy.
+    Bundle(PathBuf),
+    /// A bundle id (`open -b`), when not run from a bundle (`cargo run`).
+    Id(String),
+}
+
+/// `/usr/bin/open`'s arguments for `target`, each a separate entry:
+/// `-a <bundle> <folder>` (or `-b <id> <folder>`), the link in place of the
+/// folder for [`CliOpen::Link`]. Folders are canonical, so absolute: never
+/// read as an option.
+pub fn open_argv(app: &AppRef, target: &CliOpen) -> Vec<OsString> {
+    let mut argv = match app {
+        AppRef::Bundle(path) => vec![OsString::from("-a"), path.clone().into_os_string()],
+        AppRef::Id(id) => vec![OsString::from("-b"), OsString::from(id)],
+    };
+    argv.push(match target {
+        CliOpen::Folder(dir) => dir.clone().into_os_string(),
+        CliOpen::Link(url) => OsString::from(url),
+    });
+    argv
+}
+
+/// The production `open`: `/usr/bin/open` with [`open_argv`].
+pub fn open_with_system(app: &AppRef) -> impl FnMut(&CliOpen) -> io::Result<()> + '_ {
+    move |target: &CliOpen| {
         let status = std::process::Command::new("/usr/bin/open")
-            .arg("-b")
-            .arg(bundle_id)
-            .arg(url)
+            .args(open_argv(app, target))
             .status()?;
         if status.success() {
             Ok(())
@@ -523,17 +579,18 @@ mod tests {
         }
     }
 
-    /// Runs the tool; returns the status, stdout, stderr and the URLs.
-    fn run(args: &[&str], cwd: &Path) -> (u8, String, String, Vec<String>) {
+    /// Runs the tool; returns the status, stdout, stderr and what it
+    /// handed to the app.
+    fn run(args: &[&str], cwd: &Path) -> (u8, String, String, Vec<CliOpen>) {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let mut urls = Vec::new();
+        let mut opened = Vec::new();
         let mut out = Vec::new();
         let mut err = Vec::new();
         let code = run_cli_to(
             &args,
             cwd,
-            &mut |url| {
-                urls.push(url.to_string());
+            &mut |target| {
+                opened.push(target.clone());
                 Ok(())
             },
             &mut out,
@@ -543,7 +600,7 @@ mod tests {
             code,
             String::from_utf8(out).unwrap(),
             String::from_utf8(err).unwrap(),
-            urls,
+            opened,
         )
     }
 
@@ -566,44 +623,59 @@ mod tests {
     }
 
     #[test]
-    fn cli_quotes_and_resolves_paths() {
+    fn cli_resolves_folders_and_hands_them_over_like_finder() {
         let t = Temp::new("paths");
         let w = t.0.join("w");
         std::fs::create_dir_all(w.join("a b")).unwrap();
         std::fs::create_dir_all(w.join("c%d")).unwrap();
-        let (code, _, err, urls) = run(&["a b", "../w/c%d", "/tmp/x\ny"], &w);
+        let (code, _, err, opened) = run(&["a b", "../w/c%d", "/tmp/x\ny"], &w);
         assert_eq!(code, 1, "one was not a folder");
+        // Ruling P6C-6: folders, not links, so the app opens them without
+        // a question, like Finder.
         assert_eq!(
-            urls,
+            opened,
             [
-                format!("{}://open?path={}", scheme(), enc(&w.join("a b"))),
-                format!("{}://open?path={}", scheme(), enc(&w.join("c%d"))),
+                CliOpen::Folder(w.join("a b")),
+                CliOpen::Folder(w.join("c%d"))
             ]
         );
-        assert!(urls[0].ends_with("%2Fw%2Fa%20b"), "{}", urls[0]);
-        assert!(urls[1].ends_with("%2Fw%2Fc%25d"), "{}", urls[1]);
         assert_eq!(err, format!("{CLI_NAME}: not a folder: /tmp/x?y\n"));
-        // Every URL is one Task 25 accepts, for the same folder.
-        for (url, dir) in urls.iter().zip([w.join("a b"), w.join("c%d")]) {
-            let request = crate::os::parse_open_url(url).expect("valid link");
-            assert_eq!(request.dir, dir);
-        }
 
         // No folder: the current one. A file is not a folder.
-        let (code, _, _, urls) = run(&[], &w);
+        let (code, _, _, opened) = run(&[], &w);
         assert_eq!(code, 0);
-        assert_eq!(urls, [format!("{}://open?path={}", scheme(), enc(&w))]);
+        assert_eq!(opened, [CliOpen::Folder(w.clone())]);
         std::fs::write(w.join("f"), "x").unwrap();
-        let (code, _, err, urls) = run(&["f"], &w);
-        assert_eq!((code, urls.len()), (1, 0));
+        let (code, _, err, opened) = run(&["f"], &w);
+        assert_eq!((code, opened.len()), (1, 0));
         assert_eq!(err, format!("{CLI_NAME}: not a folder: f\n"));
         // After `--` a name that looks like a flag is a folder.
         std::fs::create_dir_all(w.join("-v")).unwrap();
-        let (code, out, _, urls) = run(&["--", "-v"], &w);
+        let (code, out, _, opened) = run(&["--", "-v"], &w);
         assert_eq!((code, out.as_str()), (0, ""));
+        assert_eq!(opened, [CliOpen::Folder(w.join("-v"))]);
+    }
+
+    #[test]
+    fn open_argv_is_separate_entries() {
+        let app = AppRef::Bundle(PathBuf::from("/Apps/It's Kimbo Next.app"));
+        let dir = PathBuf::from("/w/a b; $(touch pwned) -v");
         assert_eq!(
-            urls,
-            [format!("{}://open?path={}", scheme(), enc(&w.join("-v")))]
+            open_argv(&app, &CliOpen::Folder(dir.clone())),
+            [
+                OsString::from("-a"),
+                OsString::from("/Apps/It's Kimbo Next.app"),
+                dir.clone().into_os_string(),
+            ]
+        );
+        let link = open_url(&dir, true);
+        assert_eq!(
+            open_argv(&AppRef::Id(BUNDLE_ID.into()), &CliOpen::Link(link.clone())),
+            [
+                OsString::from("-b"),
+                OsString::from(BUNDLE_ID),
+                OsString::from(link),
+            ]
         );
     }
 
@@ -632,15 +704,33 @@ mod tests {
     }
 
     #[test]
-    fn new_window_flag() {
+    fn new_window_flag_sends_the_link() {
         let t = Temp::new("window");
-        let (code, _, _, urls) = run(&["--new-window", "."], &t.0);
+        let w = t.0.join("a b");
+        std::fs::create_dir_all(w.join("c%d")).unwrap();
+        let (code, _, _, opened) = run(&["--new-window", ".", "c%d"], &w);
         assert_eq!(code, 0);
+        let links = [
+            format!("{}://open?path={}&window=new", scheme(), enc(&w)),
+            format!(
+                "{}://open?path={}&window=new",
+                scheme(),
+                enc(&w.join("c%d"))
+            ),
+        ];
         assert_eq!(
-            urls,
-            [format!("{}://open?path={}&window=new", scheme(), enc(&t.0))]
+            opened,
+            links.clone().map(CliOpen::Link),
+            "--new-window keeps the link, which asks first"
         );
-        assert!(crate::os::parse_open_url(&urls[0]).unwrap().new_window);
+        assert!(links[0].ends_with("%2Fa%20b&window=new"), "{}", links[0]);
+        assert!(links[1].ends_with("%2Fc%25d&window=new"), "{}", links[1]);
+        // Every link is one Task 25 accepts, for the same folder.
+        for (url, dir) in links.iter().zip([w.clone(), w.join("c%d")]) {
+            let request = crate::os::parse_open_url(url).expect("valid link");
+            assert_eq!(request.dir, dir);
+            assert!(request.new_window && request.from_link);
+        }
     }
 
     #[test]

@@ -3,7 +3,8 @@
 # "Kimbo Next.app/Contents/Resources/bin" and is linked from /usr/local/bin
 # when the user clicks Install in Settings. Finds its own bundle through
 # the links and runs the app binary in command line mode, which hands each
-# folder to the app as a kimbo-next:// link and never opens a window itself.
+# folder to the app the way Finder does (open -a) and never opens a window
+# itself.
 self=$0
 while [ -L "$self" ]; do
   target=$(readlink "$self")

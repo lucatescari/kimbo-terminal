@@ -790,31 +790,76 @@ async fn path_checks_run_off_the_calling_task(cx: &mut TestAppContext) {
 
 // ---- Task 26: the command line tool ----
 
-/// The tool's links go through the same checked path: Task 25 accepts
-/// them, and like every link they ask first.
-#[gpui::test]
-async fn cli_links_open_after_the_question(cx: &mut TestAppContext) {
-    let home = install(cx);
-    let dir = home.join("from cli %x");
-    std::fs::create_dir_all(&dir).unwrap();
-    let a = open(cx).await;
-    activate(cx, a);
+/// Runs the tool in `cwd` and returns what macOS hands the app for each
+/// target: a folder as the `file://` URL `open -a` delivers through
+/// `application:openURLs:`, a link as itself.
+fn cli_urls(args: &[&str], cwd: &Path) -> Vec<String> {
+    let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
     let mut urls = Vec::new();
     let code = kimbo_next::cli::run_cli_to(
-        &[std::ffi::OsString::from("from cli %x")],
-        &home,
-        &mut |url| {
-            urls.push(url.to_string());
+        &args,
+        cwd,
+        &mut |target| {
+            urls.push(match target {
+                kimbo_next::cli::CliOpen::Folder(dir) => file_url(dir),
+                kimbo_next::cli::CliOpen::Link(url) => url.clone(),
+            });
             Ok(())
         },
         &mut Vec::new(),
         &mut Vec::new(),
     );
     assert_eq!(code, 0);
-    cx.update(|cx| handle_open_urls(urls, cx));
-    assert_eq!(open_all_asked(cx, a), 1);
-    assert_eq!(tab_count(cx, a), 2);
+    urls
+}
+
+/// Ruling P6C-6: the tool opens folders like Finder, a local user action,
+/// so there is no question and no link rate limit: more runs than the
+/// limit all open their tab.
+#[gpui::test]
+async fn cli_folders_open_like_finder(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("from cli %x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let runs = os::MAX_LINK_OPENS + 4;
+    for _ in 0..runs {
+        let urls = cli_urls(&["from cli %x"], &home);
+        cx.update(|cx| handle_open_urls(urls, cx));
+        cx.run_until_parked();
+        assert!(
+            consent(cx, a).is_none(),
+            "a folder from the tool never asks"
+        );
+    }
+    assert_eq!(tab_count(cx, a), 1 + runs);
     assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
+    assert_eq!(kimbo_windows(cx).len(), 1);
+}
+
+/// `--new-window` keeps the link, which asks first, then opens a window.
+#[gpui::test]
+async fn cli_new_window_asks_first(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("from cli");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let urls = cli_urls(&["--new-window", "from cli"], &home);
+    cx.update(|cx| handle_open_urls(urls, cx));
+    assert!(consent(cx, a).is_some(), "the link asks");
+    assert_eq!(
+        kimbo_windows(cx).len(),
+        1,
+        "nothing opened before the answer"
+    );
+    assert_eq!(open_all_asked(cx, a), 1);
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 2);
+    let b = *windows.iter().find(|w| **w != a).unwrap();
+    assert_eq!(shell_cwd(cx, b, 0), canonical(&dir));
+    assert_eq!(tab_count(cx, a), 1);
 }
 
 /// The real binary in command line mode prints and exits; it never starts

@@ -39,7 +39,7 @@ fn main() {
     }
 }
 
-/// The command line tool: the current folder, this bundle's id, `open`.
+/// The command line tool: the current folder, this bundle, `open`.
 fn cli_main(args: &[std::ffi::OsString]) -> i32 {
     use kimbo_next::cli;
     let cwd = match std::env::current_dir() {
@@ -57,7 +57,12 @@ fn cli_main(args: &[std::ffi::OsString]) -> i32 {
             return 1;
         }
     };
-    let mut open = cli::open_with_system(&bundle_id);
+    // This exact bundle (`open -a`), checked above; its id without one.
+    let app = match cli::running_bundle_path() {
+        Some(path) => cli::AppRef::Bundle(path),
+        None => cli::AppRef::Id(bundle_id),
+    };
+    let mut open = cli::open_with_system(&app);
     i32::from(cli::run_cli_to(
         args,
         &cwd,
