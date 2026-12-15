@@ -162,6 +162,7 @@ impl gpui::Global for QuitRequests {}
 pub fn init(cx: &mut App) {
     look::fonts::register(cx);
     look::init(cx);
+    themes::library::ThemeLibrary::init_builtin(cx);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
     cx.on_action(|_: &Quit, cx| {
@@ -206,8 +207,9 @@ pub fn application() -> Application {
 
 /// Installs the settings store from `$HOME` ([`settings::store::install`]:
 /// the settings, look, terminal options and keymap), then the
-/// [`startup::Startup`] global (the tabs to open) and makes its look the
-/// shared one ([`startup::install`]). Without `$HOME` the store holds the
+/// [`startup::Startup`] global (the tabs to open), makes its look the
+/// shared one ([`startup::install`]) and installs the
+/// [`themes::library::ThemeLibrary`] over the same folders. Without `$HOME` the store holds the
 /// defaults and saves nothing, and there is no `Startup`. Call after
 /// [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
@@ -216,8 +218,10 @@ pub fn install_startup(cx: &mut App) {
     let Some(data) = data else {
         return;
     };
-    let startup = startup::Startup::load(data, settings::current(cx));
+    let startup = startup::Startup::load(data.clone(), settings::current(cx));
     startup::install(cx, startup);
+    // After the startup look: the library gives it its theme list.
+    themes::library::ThemeLibrary::init(cx, data);
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.

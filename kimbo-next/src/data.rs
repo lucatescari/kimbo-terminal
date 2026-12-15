@@ -19,7 +19,9 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use kimbo_config::look::ThemeDirs;
-use kimbo_config::{AppConfig, JsonTheme};
+use kimbo_config::AppConfig;
+#[cfg(test)]
+use kimbo_config::JsonTheme;
 
 use crate::session::{self, SessionFile};
 
@@ -27,6 +29,79 @@ pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
+
+/// The largest theme file Kimbo Next reads for an import or an install.
+pub const MAX_THEME_BYTES: u64 = 256 * 1024;
+
+/// Why a theme file was not imported.
+#[derive(Debug)]
+pub enum ImportError {
+    Io(io::Error),
+    TooLarge,
+    Parse(String),
+    BadName,
+    Builtin(String),
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImportError::Io(e) => write!(f, "Could not read or save the theme: {e}"),
+            ImportError::TooLarge => write!(
+                f,
+                "This file is too large for a theme (the limit is {} KB).",
+                MAX_THEME_BYTES / 1024
+            ),
+            ImportError::Parse(e) => write!(f, "This file is not a Kimbo theme: {e}"),
+            ImportError::BadName => write!(
+                f,
+                "The file name has no letters or digits to name the theme by."
+            ),
+            ImportError::Builtin(slug) => write!(f, "A built-in theme is already called {slug}."),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
+
+impl From<io::Error> for ImportError {
+    fn from(e: io::Error) -> Self {
+        ImportError::Io(e)
+    }
+}
+
+/// Today's slug rule for a theme file stem: lower case; ASCII letters,
+/// digits, `-` and `_` kept; anything else (dots, spaces, `/`) becomes
+/// `-`; runs of `-` collapse to one; `-` trimmed from both ends. `None`
+/// when nothing is left. The result never holds a path separator or `..`.
+pub fn theme_slug(stem: &str) -> Option<String> {
+    let mut slug = String::new();
+    for c in stem.chars() {
+        let c = c.to_ascii_lowercase();
+        let c = if c.is_ascii_alphanumeric() || c == '_' {
+            c
+        } else {
+            '-'
+        };
+        if !(c == '-' && slug.ends_with('-')) {
+            slug.push(c);
+        }
+    }
+    let slug = slug.trim_matches('-');
+    (!slug.is_empty()).then(|| slug.to_string())
+}
+
+/// Reads at most [`MAX_THEME_BYTES`] from `r`; one byte more is
+/// [`ImportError::TooLarge`], and nothing past it is read.
+fn read_capped(r: impl io::Read) -> Result<Vec<u8>, ImportError> {
+    use io::Read as _;
+    let mut bytes = Vec::new();
+    r.take(MAX_THEME_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_THEME_BYTES {
+        return Err(ImportError::TooLarge);
+    }
+    Ok(bytes)
+}
 
 /// Which folder a file was read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,10 +358,21 @@ impl DataPaths {
     }
 
     /// Deletes the file `own/rel` (already gone is fine). Own folder only;
-    /// today's folder is never touched.
+    /// today's folder is never touched. Refused (`PermissionDenied`): an
+    /// absolute `rel`, a `..` part, a symlinked folder on the way or a
+    /// symlink as the file itself, and anything that resolves into the
+    /// legacy folder.
     pub fn remove_own(&self, rel: &str) -> io::Result<()> {
-        let path = self.own_path(rel).ok_or_else(|| invalid(rel))?;
-        self.refuse_symlinked(rel, false)?;
+        let denied =
+            |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, format!("{rel:?}: {why}"));
+        let path = self
+            .own_path(rel)
+            .ok_or_else(|| denied("not inside the own folder"))?;
+        self.refuse_symlinked(rel, true)?;
+        let legacy = canonical_or_ancestor(&self.legacy);
+        if canonical_or_ancestor(&path).starts_with(&legacy) {
+            return Err(denied("resolves into the legacy data dir"));
+        }
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -294,31 +380,47 @@ impl DataPaths {
         }
     }
 
-    /// Validates `src` as a theme and copies its bytes to `own/themes`.
-    /// Returns the theme's name (the sanitized file stem).
-    pub fn import_theme(&self, src: &Path) -> Result<String> {
-        let bytes = fs::read(src).with_context(|| format!("could not read {}", src.display()))?;
-        serde_json::from_slice::<JsonTheme>(&bytes).context("not a valid theme file")?;
-        let raw = src.file_stem().and_then(|s| s.to_str()).unwrap_or("theme");
-        // A slug the theme loader lists (`kimbo_config::look::list`):
-        // letters, digits, `-` and `_`. Anything else (dots, spaces,
-        // separators) becomes `-`, and runs of `-` collapse to one.
-        let mut stem = String::new();
-        for c in raw.chars() {
-            let c = if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '-'
-            };
-            if !(c == '-' && (stem.is_empty() || stem.ends_with('-'))) {
-                stem.push(c);
-            }
+    /// Validates `src` as a theme and copies its bytes to
+    /// `own/themes/<slug>.json`. The slug is the file stem through
+    /// [`theme_slug`]. Reads at most [`MAX_THEME_BYTES`]; the file must
+    /// parse as a theme in either format and must not take a built-in's
+    /// slug. Returns the slug.
+    pub fn import_theme(&self, src: &Path) -> Result<String, ImportError> {
+        let raw = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let slug = theme_slug(raw).ok_or(ImportError::BadName)?;
+        // A FIFO or a device would block or never end: regular files only
+        // (a symlink the user picked is followed for reading only).
+        let meta = fs::metadata(src)?;
+        if !meta.is_file() {
+            return Err(ImportError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            )));
         }
-        if stem.trim_end_matches('-').is_empty() {
-            stem = "theme".into();
+        if meta.len() > MAX_THEME_BYTES {
+            return Err(ImportError::TooLarge);
         }
-        self.write(&format!("{THEMES_DIR}/{stem}.json"), &bytes)?;
-        Ok(stem)
+        let bytes = read_capped(fs::File::open(src)?)?;
+        self.install_theme_bytes(&slug, &bytes)?;
+        Ok(slug)
+    }
+
+    /// Writes `bytes` as the own theme `slug` after the checks of
+    /// [`DataPaths::import_theme`]. `slug` must already be a slug (what
+    /// [`theme_slug`] gives back unchanged), else [`ImportError::BadName`].
+    pub fn install_theme_bytes(&self, slug: &str, bytes: &[u8]) -> Result<(), ImportError> {
+        if theme_slug(slug).as_deref() != Some(slug) {
+            return Err(ImportError::BadName);
+        }
+        if crate::themes::builtin::is_builtin(slug) {
+            return Err(ImportError::Builtin(slug.to_string()));
+        }
+        if bytes.len() as u64 > MAX_THEME_BYTES {
+            return Err(ImportError::TooLarge);
+        }
+        kimbo_config::look::parse(bytes).map_err(|e| ImportError::Parse(e.to_string()))?;
+        self.write(&format!("{THEMES_DIR}/{slug}.json"), bytes)
+            .map_err(|e| ImportError::Io(io::Error::other(format!("{e:#}"))))
     }
 
     pub fn load_config(&self) -> AppConfig {
@@ -718,14 +820,173 @@ mod tests {
         let body = theme_json("Mine");
         fs::write(&src, &body).unwrap();
         let stem = p.import_theme(&src).unwrap();
-        assert_eq!(stem, "My-Theme");
+        assert_eq!(stem, "my-theme");
         assert_eq!(
-            fs::read(own.join("themes/My-Theme.json")).unwrap(),
+            fs::read(own.join("themes/my-theme.json")).unwrap(),
             body.as_bytes()
         );
         let bad = dir.join("bad.json");
         fs::write(&bad, "{nope").unwrap();
         assert!(p.import_theme(&bad).is_err());
         assert!(!own.join("themes/bad.json").exists());
+    }
+
+    const NEW_THEME: &str =
+        r##"{"name":"Mine","base":"dark","tokens":{"bg":"#101010","fg":"#EEEEEE"}}"##;
+
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(dir) {
+            for e in rd {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    out.extend(snapshot(&p));
+                } else {
+                    out.push((p.clone(), fs::read(&p).unwrap_or_default()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn import_accepts_new_and_legacy_formats() {
+        let (t, p, legacy, own) = setup("both-formats");
+        fs::create_dir_all(legacy.join("themes")).unwrap();
+        fs::write(legacy.join("themes/old.json"), theme_json("Old")).unwrap();
+        let before = snapshot(&legacy);
+        let dir = t.0.join("in");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("My Theme!.json");
+        fs::write(&src, NEW_THEME).unwrap();
+        assert_eq!(p.import_theme(&src).unwrap(), "my-theme");
+        assert_eq!(
+            fs::read(own.join("themes/my-theme.json")).unwrap(),
+            NEW_THEME.as_bytes()
+        );
+        let old = dir.join("Classic.json");
+        fs::write(&old, theme_json("Classic")).unwrap();
+        assert_eq!(p.import_theme(&old).unwrap(), "classic");
+        assert!(own.join("themes/classic.json").exists());
+        assert_eq!(snapshot(&legacy), before);
+    }
+
+    /// Counts the bytes taken from an endless source.
+    struct Counting<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
+    impl<R: io::Read> io::Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn import_refuses_bad_files() {
+        let (t, p, legacy, own) = setup("bad-files");
+        let dir = t.0.join("in");
+        fs::create_dir_all(&dir).unwrap();
+        // The cap: an endless reader is read one byte past it, no more.
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let endless = Counting(io::repeat(b' '), count.clone());
+        assert!(matches!(read_capped(endless), Err(ImportError::TooLarge)));
+        assert_eq!(count.get(), MAX_THEME_BYTES + 1);
+        let big = dir.join("big.json");
+        fs::write(&big, vec![b' '; 300 * 1024]).unwrap();
+        assert!(matches!(p.import_theme(&big), Err(ImportError::TooLarge)));
+        let broken = dir.join("broken.json");
+        fs::write(&broken, "{").unwrap();
+        assert!(matches!(
+            p.import_theme(&broken),
+            Err(ImportError::Parse(_))
+        ));
+        let neither = dir.join("neither.json");
+        fs::write(&neither, r#"{"name":"x"}"#).unwrap();
+        assert!(matches!(
+            p.import_theme(&neither),
+            Err(ImportError::Parse(_))
+        ));
+        let dark = dir.join("kimbo-dark.json");
+        fs::write(&dark, NEW_THEME).unwrap();
+        match p.import_theme(&dark) {
+            Err(ImportError::Builtin(slug)) => assert_eq!(slug, "kimbo-dark"),
+            other => panic!("{other:?}"),
+        }
+        let classic = dir.join("Kimbo Classic Light.json");
+        fs::write(&classic, NEW_THEME).unwrap();
+        assert!(matches!(
+            p.import_theme(&classic),
+            Err(ImportError::Builtin(_))
+        ));
+        let bang = dir.join("!!!.json");
+        fs::write(&bang, NEW_THEME).unwrap();
+        assert!(matches!(p.import_theme(&bang), Err(ImportError::BadName)));
+        // A FIFO would block a read: refused before it is opened.
+        let fifo = dir.join("fifo.json");
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(matches!(p.import_theme(&fifo), Err(ImportError::Io(_))));
+        // A slug handed in (the gallery's) must already be one.
+        for bad in ["../x", "a/b", "..", "", "X", "a.b"] {
+            assert!(
+                matches!(
+                    p.install_theme_bytes(bad, NEW_THEME.as_bytes()),
+                    Err(ImportError::BadName)
+                ),
+                "{bad:?}"
+            );
+        }
+        assert!(!own.exists());
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
+        assert_eq!(
+            ImportError::Builtin("kimbo-dark".into()).to_string(),
+            "A built-in theme is already called kimbo-dark."
+        );
+        assert!(ImportError::Parse("not JSON".into())
+            .to_string()
+            .starts_with("This file is not a Kimbo theme: "));
+    }
+
+    #[test]
+    fn theme_slug_is_todays_rule() {
+        assert_eq!(theme_slug("My Theme!").as_deref(), Some("my-theme"));
+        assert_eq!(theme_slug("../../evil").as_deref(), Some("evil"));
+        assert_eq!(theme_slug("a__b--c").as_deref(), Some("a__b-c"));
+        assert_eq!(theme_slug("!!!"), None);
+        assert_eq!(theme_slug(".."), None);
+    }
+
+    #[test]
+    fn remove_own_refuses_escapes() {
+        let (t, p, legacy, own) = setup("escapes");
+        fs::create_dir_all(legacy.join("themes")).unwrap();
+        fs::write(legacy.join("themes/x.json"), "L").unwrap();
+        fs::create_dir_all(own.join("themes")).unwrap();
+        std::os::unix::fs::symlink(legacy.join("themes/x.json"), own.join("themes/x.json"))
+            .unwrap();
+        let outside = t.0.join("hosts");
+        fs::write(&outside, "H").unwrap();
+        for rel in [
+            "../x",
+            "themes/../../legacy/themes/x.json",
+            outside.to_str().unwrap(),
+        ] {
+            let e = p.remove_own(rel).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{rel:?}");
+        }
+        let e = p.remove_own("themes/x.json").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(fs::symlink_metadata(own.join("themes/x.json")).is_ok());
+        assert_eq!(fs::read(legacy.join("themes/x.json")).unwrap(), b"L");
+        assert_eq!(fs::read(&outside).unwrap(), b"H");
+        // An own folder that resolves into today's folder: nothing removed.
+        let inside = DataPaths::new(legacy.clone(), legacy.clone());
+        let e = inside.remove_own("themes/x.json").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(legacy.join("themes/x.json")).unwrap(), b"L");
     }
 }

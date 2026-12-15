@@ -448,7 +448,7 @@ async fn wait_settings_saved(cx: &mut AsyncApp) {
 }
 
 fn import_theme(path: &Path, cx: &mut AsyncApp) -> anyhow::Result<String> {
-    cx.update(|cx| cx.global::<Startup>().data.import_theme(path))
+    Ok(cx.update(|cx| cx.global::<Startup>().data.import_theme(path))?)
 }
 
 /// Waits until tab `ix` has drawn a frame, drawing the window on purpose
