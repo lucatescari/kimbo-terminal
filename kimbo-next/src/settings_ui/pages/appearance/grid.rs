@@ -110,6 +110,11 @@ struct State {
     generation: u64,
     /// Names of the cards drawn last, by slug, in order (Tab order).
     shown: Vec<(String, String)>,
+    /// The tab stops of the cards drawn last, in the order of `shown`.
+    shown_focus: Vec<FocusHandle>,
+    /// The search field's tab stop (where the keys go when an uninstall
+    /// leaves no card).
+    search_focus: Option<FocusHandle>,
     /// Slugs whose X was drawn last.
     x_shown: Vec<String>,
     empty_shown: bool,
@@ -269,9 +274,11 @@ impl Grid {
             (s.hovered.clone(), s.focused.clone(), s.armed.clone())
         };
         let mut x_shown = Vec::new();
+        let mut shown_focus = Vec::new();
         let mut cards: Vec<AnyElement> = Vec::new();
         for t in &themes {
             let focus = self.focus_for(&t.slug, cx);
+            shown_focus.push(focus.clone());
             let is_armed = armed.as_deref() == Some(t.slug.as_str());
             let here = |s: &Option<String>| s.as_deref() == Some(t.slug.as_str());
             let show_x = t.removable && (is_armed || here(&hovered) || here(&focused));
@@ -298,6 +305,8 @@ impl Grid {
                 .iter()
                 .map(|t| (t.slug.clone(), t.name.clone()))
                 .collect();
+            s.shown_focus = shown_focus;
+            s.search_focus = Some(self.search.read(cx).focus_handle(cx));
             s.x_shown = x_shown;
             s.empty_shown = empty;
         }
@@ -525,12 +534,19 @@ fn press_x(
 ) {
     let armed = state.borrow().armed.as_deref() == Some(slug);
     if armed {
-        {
+        let next_focus = {
             let mut s = state.borrow_mut();
             s.armed = None;
             s.generation += 1;
+            focus_after_removing(&s, slug, window)
+        };
+        let result = ThemeLibrary::uninstall(cx, slug);
+        if result.is_ok() {
+            if let Some(next) = next_focus {
+                window.focus(&next, cx);
+            }
         }
-        if let Err(e) = ThemeLibrary::uninstall(cx, slug) {
+        if let Err(e) = result {
             let toast = Toast::error(UNINSTALL_FAILED).detail(e.to_string());
             // The window the click came from (it is busy with the
             // click, so `toast::show` could not reach it).
@@ -568,6 +584,20 @@ fn press_x(
         cx.update(|cx| redraw(&view, cx));
     })
     .detach();
+}
+
+/// Where the keys go once the card `slug` is gone, when that card has
+/// them: the next card, else the previous one, else the search field.
+fn focus_after_removing(s: &State, slug: &str, window: &Window) -> Option<FocusHandle> {
+    let ix = s.shown.iter().position(|(shown, _)| shown == slug)?;
+    if !s.shown_focus.get(ix)?.is_focused(window) {
+        return None;
+    }
+    s.shown_focus
+        .get(ix + 1)
+        .or_else(|| ix.checked_sub(1).and_then(|p| s.shown_focus.get(p)))
+        .or(s.search_focus.as_ref())
+        .cloned()
 }
 
 /// The X at the preview's top right, or the armed `Delete?` pill.

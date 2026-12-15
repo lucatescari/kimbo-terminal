@@ -628,6 +628,81 @@ async fn keyboard_uninstall_with_delete_on_a_focused_card(cx: &mut TestAppContex
         .exists());
 }
 
+/// The page control that has the keys.
+fn focused(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> Option<String> {
+    draw(vcx);
+    vcx.update(|window, cx| {
+        view.read(cx)
+            .focused_control(window, cx)
+            .map(|s| s.to_string())
+    })
+}
+
+/// Backspace arms the focused card, Delete removes it.
+fn delete_focused(vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes("backspace");
+    settle(vcx);
+    vcx.simulate_keystrokes("delete");
+    settle(vcx);
+}
+
+fn name_of(vcx: &mut VisualTestContext, slug: &str) -> String {
+    vcx.update(|_, cx| {
+        ThemeLibrary::installed(cx)
+            .iter()
+            .find(|t| t.slug == slug)
+            .map(|t| t.name.clone())
+            .expect("theme installed")
+    })
+}
+
+#[gpui::test]
+async fn keyboard_uninstall_moves_the_focus_to_a_neighbour(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_appearance(&mut vcx, a);
+    vcx.simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::none());
+    settle(&mut vcx);
+
+    // The next card.
+    tab_to(&mut vcx, &view, "Forest");
+    delete_focused(&mut vcx);
+    assert!(!own_themes(&home).join("forest.json").exists());
+    assert_eq!(focused(&mut vcx, &view).as_deref(), Some("lightroot"));
+
+    // The last card: the previous one.
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.prefs.theme_picker_mode = ThemePickerMode::Light)
+    });
+    settle(&mut vcx);
+    assert_eq!(focused(&mut vcx, &view).as_deref(), Some("lightroot"));
+    let previous = name_of(&mut vcx, "kimbo-classic-light");
+    delete_focused(&mut vcx);
+    assert!(!own_themes(&home).join("lightroot.json").exists());
+    assert_eq!(focused(&mut vcx, &view), Some(previous));
+
+    // The only card: the search field.
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.prefs.theme_picker_mode = ThemePickerMode::All);
+        ThemeLibrary::install_bytes(
+            cx,
+            "moss",
+            br##"{"name":"Moss","base":"dark","tokens":{"bg":"#203020"}}"##,
+        )
+        .expect("moss installs");
+    });
+    search(&mut vcx, "moss");
+    assert_eq!(
+        cards_drawn(&mut vcx),
+        Vec::<&str>::new(),
+        "ALL lists no moss"
+    );
+    tab_to(&mut vcx, &view, "Moss");
+    delete_focused(&mut vcx);
+    assert!(!own_themes(&home).join("moss.json").exists());
+    assert_eq!(focused(&mut vcx, &view).as_deref(), Some("Search themes"));
+}
+
 // ---------------------------------------------------------------------------
 // Community gallery, Import from file, Create theme
 // ---------------------------------------------------------------------------
