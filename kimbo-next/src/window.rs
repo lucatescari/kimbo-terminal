@@ -212,7 +212,14 @@ impl KimboWindow {
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
-        let settings_changed = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
+        // Per-window values follow the store here, not from `apply`'s
+        // loop over windows: that loop cannot reach the window whose own
+        // handler changed the settings.
+        let settings_changed = cx.observe_global::<SettingsStore>(|this, cx| {
+            let position = settings::apply::toast_position_of(settings::current(cx));
+            this.set_toast_position(position, cx);
+            cx.notify();
+        });
         let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
             let options = cx.global::<TerminalOptions>().clone();
             this.tabs
@@ -777,6 +784,11 @@ impl KimboWindow {
     /// The toasts that are up (not leaving), oldest first.
     pub fn toasts(&self) -> Vec<ToastInfo> {
         self.toasts.info()
+    }
+
+    /// Where this window's toasts sit.
+    pub fn toast_position(&self) -> ToastPosition {
+        self.toasts.position
     }
 
     /// Where toasts sit; those showing move at once.

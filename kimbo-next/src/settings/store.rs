@@ -43,6 +43,9 @@ struct FileSaver {
     /// The last write failed: the next update saves this file even when
     /// its bytes did not change.
     dirty: bool,
+    /// The newest write number whose outcome [`saved`] handled: an older
+    /// outcome arriving late is ignored.
+    handled: u64,
 }
 
 impl FileSaver {
@@ -51,6 +54,7 @@ impl FileSaver {
             writer: OrderedWriter::new(data.clone(), rel),
             issued: VecDeque::new(),
             dirty: false,
+            handled: 0,
         }
     }
 }
@@ -230,7 +234,7 @@ fn queue(cx: &mut App, file: File, bytes: Vec<u8>) {
     });
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         let outcome = write.await;
-        cx.update(|cx| saved(cx, file, outcome));
+        cx.update(|cx| saved(cx, file, seq, outcome));
     })
     .detach();
 }
@@ -245,15 +249,22 @@ fn write_backup(writer: &OrderedWriter, backup: &parking_lot::Mutex<Option<Vec<u
     }
 }
 
-/// A save finished (`None`: skipped for a newer one). A failure shows the
-/// error toast once and marks the file to be saved again; a save that
-/// lands lets the next failure show the toast again.
-fn saved(cx: &mut App, file: File, outcome: Option<Result<(), String>>) {
+/// Save number `seq` finished (`None`: skipped for a newer one). A
+/// failure shows the error toast once and marks the file to be saved
+/// again; a save that lands lets the next failure show the toast again.
+/// An outcome older than one already handled is ignored, so a late
+/// failure cannot undo a newer write that landed.
+fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>) {
     let Some(outcome) = outcome else { return };
     if !cx.has_global::<SettingsStore>() {
         return;
     }
     let store = cx.global_mut::<SettingsStore>();
+    match store.saver_mut(file) {
+        Some(saver) if saver.handled >= seq => return,
+        Some(saver) => saver.handled = seq,
+        None => {}
+    }
     let error = match outcome {
         Ok(()) => {
             if let Some(saver) = store.saver_mut(file) {
@@ -277,7 +288,8 @@ fn saved(cx: &mut App, file: File, outcome: Option<Result<(), String>>) {
 }
 
 /// Writes every pending save now, on this thread (Quit): the newest bytes
-/// issued per file land first and the queued writes are then skipped.
+/// issued per file land first and the queued writes are then skipped. A
+/// file left dirty by a failed write is written again.
 pub fn flush_blocking(cx: &App) {
     let Some(store) = cx.try_global::<SettingsStore>() else {
         return;
@@ -286,7 +298,8 @@ pub fn flush_blocking(cx: &App) {
         .into_iter()
         .filter_map(|f| store.saver(f).map(|s| (f, s)))
     {
-        if !saver.writer.pending() {
+        // A file whose last write failed is written again too.
+        if !saver.writer.pending() && !saver.dirty {
             continue;
         }
         let Some(bytes) = saver.issued.back() else {

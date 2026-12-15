@@ -28,7 +28,7 @@ use kimbo_next::palette::projects::ProjectSource;
 use kimbo_next::settings::model::{self, Density, OpenOnLaunch, Settings};
 use kimbo_next::settings::{self, store};
 use kimbo_next::startup::Startup;
-use kimbo_next::toast::ToastKind;
+use kimbo_next::toast::{ToastKind, ToastPosition};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -672,4 +672,55 @@ async fn opening_a_project_records_the_last_workspace(cx: &mut TestAppContext) {
         own_prefs(&home)["lastWorkspace"],
         want.display().to_string()
     );
+}
+
+/// A change made inside a window's own handler (the theme cycle, the
+/// palette, the Settings dialog) reaches that window too, not only the
+/// others: per-window values follow the store from each window's
+/// observer.
+#[gpui::test]
+async fn toast_position_changed_inside_a_window_reaches_that_window(cx: &mut TestAppContext) {
+    let home = new_home();
+    install(cx, &home);
+    let (a, mut avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    let position = |vcx: &mut VisualTestContext, h: WindowHandle<KimboWindow>| -> ToastPosition {
+        h.update(vcx, |root, _, _| root.toast_position()).unwrap()
+    };
+    assert_eq!(position(&mut avcx, a), ToastPosition::Bottom);
+
+    a.update(&mut avcx, |_, _, cx| {
+        settings::update(cx, |s| s.config.toast.position = "top".into())
+    })
+    .unwrap();
+    draw(&mut avcx);
+    draw(&mut bvcx);
+    assert_eq!(
+        position(&mut avcx, a),
+        ToastPosition::Top,
+        "the window that changed it"
+    );
+    assert_eq!(
+        position(&mut bvcx, b),
+        ToastPosition::Top,
+        "the other window"
+    );
+    wait_saved(cx);
+}
+
+/// Quit after a failed save writes the file again, even with no write
+/// pending.
+#[gpui::test]
+async fn flush_rewrites_a_file_whose_save_failed(cx: &mut TestAppContext) {
+    let home = new_home();
+    install(cx, &home);
+    let (_h, mut vcx) = open(cx).await;
+    std::fs::write(own(&home), "blocker").unwrap();
+    update(cx, |s| s.config.scrollback.lines = 5000);
+    wait_saved(cx);
+    draw(&mut vcx);
+    std::fs::remove_file(own(&home)).unwrap();
+
+    cx.read(store::flush_blocking);
+    assert_eq!(own_config(&home).scrollback.lines, 5000);
 }

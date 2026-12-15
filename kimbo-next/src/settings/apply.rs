@@ -15,7 +15,6 @@ use crate::keys::keymap;
 use crate::look::{self, Look};
 use crate::term_view::{TerminalLaunch, TerminalOptions};
 use crate::toast::ToastPosition;
-use crate::window::KimboWindow;
 
 /// The theme `slug` from the own `themes/`, then today's, then the
 /// built-ins (Kimbo Dark when it is nowhere). Without folders, the
@@ -132,14 +131,10 @@ pub(crate) fn apply(old: &Settings, new: &Settings, cx: &mut App) {
     if shell_of(old) != shell_of(new) || o.scrollback.lines != n.scrollback.lines {
         set_launch(new, cx);
     }
-    if o.toast.position != n.toast.position {
-        let position = toast_position_of(new);
-        for window in cx.windows() {
-            if let Some(window) = window.downcast::<KimboWindow>() {
-                let _ = window.update(cx, |root, _, cx| root.set_toast_position(position, cx));
-            }
-        }
-    }
+    // Per-window state (the toast position) is not pushed from here: a
+    // window whose handler made this change is out of its slot, so
+    // `window.update` fails for it. Every window reads the store in its
+    // `SettingsStore` observer instead.
     if o.keybindings.bindings != n.keybindings.bindings {
         let wanted: BTreeMap<String, String> = n
             .keybindings
