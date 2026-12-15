@@ -515,6 +515,223 @@ async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppCont
     assert_eq!(*exits.borrow(), vec![Some(7)], "one exit, with its code");
 }
 
+fn scrollbar(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+) -> Option<kimbo_next::chrome::scrollbar::ScrollbarPaint> {
+    vcx.update(|_, cx| view.read(cx).drawn_scrollbar())
+}
+
+/// Splits the window's focused pane to the right and returns the new
+/// (focused) pane's view once it shows `seq`'s last line.
+fn split_right(
+    handle: WindowHandle<KimboWindow>,
+    vcx: &mut VisualTestContext,
+    first: &Entity<TerminalView>,
+) -> Entity<TerminalView> {
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::SplitRight), cx));
+    vcx.run_until_parked();
+    let second = handle
+        .update(vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("the window has a terminal");
+    assert_ne!(second.entity_id(), first.entity_id(), "a new pane");
+    seq_screen(vcx, &second);
+    second
+}
+
+/// Task 21. A scroll shows the thumb in that pane only, inside the right
+/// padding (right of the grid, 2 px from the pane's edge, 6 px wide);
+/// 950 ms later (800 ms idle, 150 ms fade) it is no longer drawn. Output
+/// at the bottom never shows it; output while scrolled back does.
+#[gpui::test]
+async fn scrollbar_fades_after_idle(cx: &mut TestAppContext) {
+    use kimbo_next::chrome::scrollbar::{SCROLLBAR_INSET, SCROLLBAR_WIDTH, THUMB_ALPHA};
+    install(cx);
+    let (handle, mut vcx, left) = open(cx).await;
+    seq_screen(&mut vcx, &left);
+    let view = split_right(handle, &mut vcx, &left);
+    draw(&mut vcx);
+    assert!(scrollbar(&mut vcx, &view).is_none(), "hidden at rest");
+    assert!(scrollbar(&mut vcx, &left).is_none(), "hidden at rest");
+
+    wheel(&mut vcx, &view, 10.0);
+    assert_eq!(offset(&mut vcx, &view), 10);
+    let bar = scrollbar(&mut vcx, &view).expect("a scroll shows the thumb");
+    assert!(
+        scrollbar(&mut vcx, &left).is_none(),
+        "the other pane shows none"
+    );
+    let (grid_right, pane_right) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        let origin = v.cell_bounds(0, 0).expect("a frame").origin;
+        let area = v.grid_area().expect("a frame");
+        (
+            origin.x + area.width,
+            origin.x + area.width + gpui::px(kimbo_next::look::metrics::TERMINAL_PAD_X),
+        )
+    });
+    assert_eq!(bar.thumb.size.width, gpui::px(SCROLLBAR_WIDTH));
+    assert_eq!(
+        bar.thumb.right(),
+        pane_right - gpui::px(SCROLLBAR_INSET),
+        "inset 2 from the pane's right edge"
+    );
+    assert!(bar.thumb.left() >= grid_right, "right of the grid");
+    assert!(bar.hit.left() >= grid_right, "its input strip too");
+
+    // Faded in after 150 ms: fg at 24 %.
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut vcx);
+    let bar = scrollbar(&mut vcx, &view).expect("still shown at 200 ms");
+    assert!((bar.color.a - THUMB_ALPHA).abs() < 1e-3, "{:?}", bar.color);
+
+    vcx.executor().advance_clock(Duration::from_millis(750));
+    draw(&mut vcx);
+    assert!(scrollbar(&mut vcx, &view).is_none(), "gone 950 ms after");
+
+    // Output at the bottom never shows it.
+    vcx.update(|_, cx| view.update(cx, |v, _| v.scroll_to_bottom()));
+    draw(&mut vcx);
+    print_lines(&mut vcx, &view, "bottom", 5);
+    draw(&mut vcx);
+    assert!(
+        scrollbar(&mut vcx, &view).is_none(),
+        "output at the bottom does not show it"
+    );
+
+    // Output while scrolled back moves the viewport: it shows.
+    wheel(&mut vcx, &view, 10.0);
+    vcx.executor().advance_clock(Duration::from_millis(950));
+    draw(&mut vcx);
+    assert!(scrollbar(&mut vcx, &view).is_none(), "faded out again");
+    print_lines(&mut vcx, &view, "back", 5);
+    draw(&mut vcx);
+    assert!(
+        scrollbar(&mut vcx, &view).is_some(),
+        "output under a scrolled back viewport shows it"
+    );
+    assert!(
+        scrollbar(&mut vcx, &left).is_none(),
+        "never in the other pane"
+    );
+}
+
+/// The screen rows of the engine (not the viewport), as text.
+fn screen_text(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    (0..ROWS as isize)
+        .map(|y| engine_row(vcx, view, y))
+        .collect()
+}
+
+/// Task 21. With a program tracking the mouse (mode 1002, button
+/// motion), dragging the thumb to the top scrolls to the oldest row and a
+/// click on the empty track below the thumb pages down; none of it
+/// reaches the program, whose terminal echoes every byte it gets (ESC as
+/// `^[`, echoctl, unbuffered). A
+/// click on the grid does reach it, so the check can see a report.
+#[gpui::test]
+async fn thumb_drag_scrolls(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+    install_with(
+        cx,
+        "stty -icanon echo echoctl; seq 1 200; printf '\\033[?1002h'; exec cat >/dev/null",
+        None,
+        false,
+    );
+    let (handle, mut vcx, left) = open(cx).await;
+    seq_screen(&mut vcx, &left);
+    let view = split_right(handle, &mut vcx, &left);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while vcx.update(|_, cx| {
+        view.read(cx).pane().engine().mouse_mode().0 == kimbo_next::engine::MouseTracking::None
+    }) {
+        assert!(Instant::now() < deadline, "mouse tracking never came on");
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+
+    // The wheel is the program's now; `scroll_lines` shows the thumb.
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    draw(&mut vcx);
+    let bar = scrollbar(&mut vcx, &view).expect("scroll_lines shows the thumb");
+    let x = bar.thumb.center().x;
+    // Hovered: fg at 36 %, and it stays while the pointer is on it.
+    vcx.simulate_mouse_move(bar.thumb.center(), None, Modifiers::none());
+    vcx.executor().advance_clock(Duration::from_millis(1500));
+    draw(&mut vcx);
+    let hovered = scrollbar(&mut vcx, &view).expect("stays while hovered");
+    assert!(
+        (hovered.color.a - kimbo_next::chrome::scrollbar::THUMB_HOVER_ALPHA).abs() < 1e-3,
+        "{:?}",
+        hovered.color
+    );
+    vcx.simulate_mouse_down(bar.thumb.center(), MouseButton::Left, Modifiers::none());
+    let above = point(x, bar.track.top() - gpui::px(40.0));
+    vcx.simulate_mouse_move(
+        point(x, bar.thumb.center().y - gpui::px(100.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(above, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    let history = history(&mut vcx, &view);
+    assert_eq!(offset(&mut vcx, &view), history, "dragged to the top");
+    assert_eq!(shown(&mut vcx, &view)[0], "1");
+
+    // A click on the track below the thumb pages towards the bottom.
+    let bar = scrollbar(&mut vcx, &view).expect("shown after the drag");
+    let below = point(x, bar.track.bottom() - gpui::px(4.0));
+    assert!(below.y > bar.thumb.bottom(), "below the thumb");
+    vcx.simulate_mouse_down(below, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        offset(&mut vcx, &view),
+        history - usize::from(ROWS),
+        "one page down"
+    );
+
+    // Nothing reached the program.
+    std::thread::sleep(Duration::from_millis(200));
+    vcx.run_until_parked();
+    let screen = screen_text(&mut vcx, &view);
+    assert!(
+        !screen.iter().any(|r| r.contains("^[[M")),
+        "a mouse report leaked to the program: {screen:#?}"
+    );
+
+    // A click on the grid is reported, so the check above can see one
+    // (at the bottom: a press on a history row is never reported).
+    vcx.update(|_, cx| view.update(cx, |v, _| v.scroll_to_bottom()));
+    draw(&mut vcx);
+    let cell = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(5, 5))
+        .expect("a frame")
+        .center();
+    vcx.simulate_mouse_down(cell, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(cell, MouseButton::Left, Modifiers::none());
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !screen_text(&mut vcx, &view)
+        .iter()
+        .any(|r| r.contains("^[[M"))
+    {
+        assert!(Instant::now() < deadline, "the grid click was not reported");
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    assert!(
+        scrollbar(&mut vcx, &left).is_none(),
+        "never in the other pane"
+    );
+}
+
 /// A window root holding one terminal view.
 struct Host {
     view: Entity<TerminalView>,

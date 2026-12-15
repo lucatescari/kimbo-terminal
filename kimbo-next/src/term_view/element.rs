@@ -18,6 +18,7 @@ use gpui::{
 
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
+use crate::chrome::scrollbar::SCROLLBAR_RADIUS;
 use crate::look::metrics::{MATCH_RADIUS, TERMINAL_PAD_TOP, TERMINAL_PAD_X};
 
 /// Where the grid goes in an element at `bounds`: inside the terminal
@@ -83,10 +84,15 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let grid = grid_bounds(bounds);
-        let mut frame = self
-            .view
-            .update(cx, |view, cx| view.prepare_frame(grid, window, cx));
+        let mut frame = self.view.update(cx, |view, cx| {
+            let mut frame = view.prepare_frame(grid, window, cx);
+            frame.scrollbar = view.prepare_scrollbar(bounds, window, cx);
+            frame
+        });
         frame.hitbox = Some(window.insert_hitbox(grid, HitboxBehavior::Normal));
+        frame.scrollbar_hitbox = frame
+            .scrollbar
+            .map(|bar| window.insert_hitbox(bar.hit, HitboxBehavior::Normal));
         frame
     }
 
@@ -103,7 +109,11 @@ impl Element for TerminalElement {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             // The default background fills the padding as well.
             window.paint_quad(fill(bounds, frame.background));
-            paint_frame(grid_bounds(bounds), frame, window, cx)
+            paint_frame(grid_bounds(bounds), frame, window, cx);
+            // The scrollbar, in the right padding (Task 21).
+            if let Some(bar) = &frame.scrollbar {
+                window.paint_quad(fill(bar.thumb, bar.color).corner_radii(px(SCROLLBAR_RADIUS)));
+            }
         });
         // The grid's own box: input outside it (the padding) is not the
         // program's.
@@ -121,6 +131,9 @@ impl Element for TerminalElement {
             };
             window.set_cursor_style(style, hitbox);
         }
+        if let Some(hitbox) = &frame.scrollbar_hitbox {
+            window.set_cursor_style(CursorStyle::Arrow, hitbox);
+        }
         if frame.program_mouse {
             // Shift changes the pointer: draw again when it does.
             window.on_modifiers_changed(|_, window, _| window.refresh());
@@ -136,7 +149,15 @@ impl Element for TerminalElement {
         // followed outside the grid too.
         let view = self.view.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            // The scrollbar's presses are never the program's.
+            if view.update(cx, |view, cx| view.scrollbar_down(event, cx)) {
+                cx.stop_propagation();
+                return;
+            }
+            if !bounds.contains(&event.position) {
                 return;
             }
             if view.update(cx, |view, cx| view.mouse_down(event, window, cx)) {
@@ -146,6 +167,10 @@ impl Element for TerminalElement {
         let view = self.view.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
             if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if view.update(cx, |view, cx| view.scrollbar_up(cx)) {
+                cx.stop_propagation();
                 return;
             }
             if view.update(cx, |view, cx| view.mouse_up(event, cx)) {
@@ -158,6 +183,11 @@ impl Element for TerminalElement {
                 return;
             }
             let inside = bounds.contains(&event.position);
+            // A thumb drag takes the motion: no report, no selection.
+            if view.update(cx, |view, cx| view.scrollbar_move(event.position, cx)) {
+                cx.stop_propagation();
+                return;
+            }
             view.update(cx, |view, cx| view.mouse_move(event, inside, cx));
         });
         let view = self.view.clone();

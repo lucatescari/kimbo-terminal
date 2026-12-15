@@ -1,4 +1,5 @@
-//! Pixel tests of plan 6 on the real Metal renderer: inline images.
+//! Pixel tests of plan 6 on the real Metal renderer: inline images and
+//! the scrollbar.
 //!
 //! Every pane runs `/bin/sh` with an empty `ENV` and a temporary `HOME`;
 //! it hides the cursor, turns echo off and prints each line the test
@@ -314,9 +315,118 @@ fn image_in_one_pane_leaves_the_other_alone() {
     );
 }
 
+/// History to scroll into, then as [`SCRIPT`].
+const SEQ_SCRIPT: &str =
+    "stty -echo; printf '\\033[?25l'; seq 1 300; while IFS= read -r l; do printf \"$l\"; done";
+
+fn rgba(p: [u8; 4]) -> gpui::Rgba {
+    gpui::Rgba {
+        r: f32::from(p[0]) / 255.0,
+        g: f32::from(p[1]) / 255.0,
+        b: f32::from(p[2]) / 255.0,
+        a: f32::from(p[3]) / 255.0,
+    }
+}
+
+/// Task 21. In a window split in two, `scroll_lines` in the focused pane
+/// shows its thumb: once faded in, the thumb's centre is `fg` at 24 % over
+/// the pane's ground, and the pixel 1 px right of the thumb (in the 2 px
+/// inset) is the ground. The other pane's scrollbar strip stays ground.
+fn thumb_pixels() {
+    use kimbo_next::look::{Look, TokenKey};
+    let mut cx = headless();
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home("thumb"));
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
+    cx.update(|cx| cx.set_global(launch));
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
+    let has_300 = |v: &TerminalView| v.visible_text().iter().any(|r| r == "300");
+    let left = active_view(&mut cx, window);
+    wait_for(&mut cx, window, &left, "seq in the left pane", has_300);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::SplitRight), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let right = active_view(&mut cx, window);
+    assert_ne!(right.entity_id(), left.entity_id(), "a new pane");
+    wait_for(&mut cx, window, &right, "seq in the right pane", has_300);
+
+    cx.update(|cx| {
+        right.update(cx, |v, cx| {
+            v.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    let _ = capture(&mut cx, window);
+    cx.advance_clock(Duration::from_millis(200));
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let bar = cx
+        .update(|cx| right.read(cx).drawn_scrollbar())
+        .expect("the thumb is drawn");
+    assert!(
+        cx.update(|cx| left.read(cx).drawn_scrollbar()).is_none(),
+        "no thumb in the other pane"
+    );
+
+    // The ground: the thumb's column, above the thumb.
+    let x = bar.thumb.center().x;
+    let ground = pixel(&image, scale, point(x, bar.track.top() + px(4.0)));
+    assert!(
+        bar.track.top() + px(4.0) < bar.thumb.top(),
+        "above the thumb"
+    );
+    let mut fg = Look::builtin_default().rgba(TokenKey::Fg);
+    fg.a *= kimbo_next::chrome::scrollbar::THUMB_ALPHA;
+    let expected = support::to_u8(support::over(fg, rgba(ground)));
+    assert_within(
+        pixel(&image, scale, bar.thumb.center()),
+        expected,
+        2,
+        "the thumb's centre: fg at 24 % over the ground",
+    );
+    assert_ne!(expected, ground, "the thumb shows against the ground");
+    assert_within(
+        pixel(
+            &image,
+            scale,
+            point(bar.thumb.right() + px(1.0), bar.thumb.center().y),
+        ),
+        ground,
+        0,
+        "1 px right of the thumb, in the inset",
+    );
+
+    // The other pane: every pixel of its thumb's column is its ground.
+    let (left_right, top, bottom) = cx.update(|cx| {
+        let v = left.read(cx);
+        let origin = v.cell_bounds(0, 0).expect("a frame").origin;
+        let area = v.grid_area().expect("a frame");
+        (
+            origin.x + area.width + px(kimbo_next::look::metrics::TERMINAL_PAD_X),
+            origin.y,
+            origin.y + area.height,
+        )
+    });
+    let column = left_right - px(5.0);
+    let left_ground = pixel(&image, scale, point(column, top + px(4.0)));
+    let mut y = top + px(4.0);
+    while y < bottom - px(4.0) {
+        assert_within(
+            pixel(&image, scale, point(column, y)),
+            left_ground,
+            0,
+            "the other pane's scrollbar strip",
+        );
+        y += px(2.0);
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 2] = [
+    let tests: [(&str, fn()); 3] = [
         (
             "image_pixels_land_on_their_cells",
             image_pixels_land_on_their_cells,
@@ -325,6 +435,7 @@ fn main() -> ExitCode {
             "image_in_one_pane_leaves_the_other_alone",
             image_in_one_pane_leaves_the_other_alone,
         ),
+        ("thumb_pixels", thumb_pixels),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);
