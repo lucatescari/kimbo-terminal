@@ -1,10 +1,11 @@
 //! The toast column: absolutely positioned, centred, drawn after
-//! everything else in the window.
+//! everything else in the window, deferred layers included (the welcome
+//! over Settings, an open listbox).
 
 use gpui::prelude::*;
 use gpui::{
-    div, ease_out_quint, px, Animation, AnimationExt, Context, ElementId, FontWeight, MouseButton,
-    Role, ScrollEvent, SharedString,
+    deferred, div, ease_out_quint, px, Animation, AnimationExt, Context, ElementId, FontWeight,
+    MouseButton, Role, ScrollEvent, SharedString,
 };
 
 use super::{ToastKind, ToastPosition, ToastState, MOTION};
@@ -84,13 +85,15 @@ pub(crate) fn toast_layer(
                     .role(Role::Status)
                     .aria_label(SharedString::from(label))
                     .occlude()
-                    // What is under a toast never sees the mouse: the
-                    // terminal listens on the window, not on a hitbox.
+                    // What is under a toast never sees its presses,
+                    // releases or wheel: the terminal listens on the
+                    // window, not on a hitbox. Moves go through, so a
+                    // selection drag passing over a toast keeps following
+                    // the pointer.
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
                     .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
                     .flex()
                     .flex_none()
@@ -159,7 +162,7 @@ pub(crate) fn toast_layer(
         .flex()
         .items_center()
         .gap(px(TOAST_STACK_GAP));
-    Some(match position {
+    let column = match position {
         // The first (oldest) child is nearest the bottom edge.
         ToastPosition::Bottom => column
             .bottom(px(TOAST_BOTTOM))
@@ -169,5 +172,13 @@ pub(crate) fn toast_layer(
             .top(px(TAB_ROW_LINE_Y + LINE + TOAST_TOP_GAP))
             .flex_col()
             .children(toasts),
-    })
+    };
+    // Deferred above every other deferred layer: an open listbox (1) and
+    // the welcome drawn over Settings (2) paint after the normal tree, and
+    // a toast must stay visible and clickable over them.
+    Some(deferred(column).with_priority(TOAST_PRIORITY))
 }
+
+/// The paint order of the toast layer among deferred elements: above the
+/// listbox (1) and the welcome over Settings (2).
+const TOAST_PRIORITY: usize = 3;

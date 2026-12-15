@@ -1578,7 +1578,9 @@ impl Render for KimboWindow {
                     .filter(|_| self.settings.is_none())
                     .map(|welcome| div().absolute().top_0().left_0().size_full().child(welcome)),
             )
-            // Last of all: above the palette, Settings and the welcome.
+            // Last of all, and deferred above the other deferred layers:
+            // over the palette, Settings, the welcome (also when Settings
+            // draws it) and an open listbox.
             .children(toast_layer(&self.toasts, cx))
     }
 }

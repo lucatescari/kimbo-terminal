@@ -300,3 +300,91 @@ async fn the_slide_ends_in_the_final_place(cx: &mut TestAppContext) {
         vcx.update(|w, _| w.viewport_size().height) - px(32.0)
     );
 }
+
+/// A toast sits above the welcome popup drawn over Settings (a deferred
+/// layer): a click on it reaches the toast, not the welcome's scrim.
+#[gpui::test]
+async fn toast_is_clickable_over_the_welcome_over_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(None, window, cx);
+            root.show_welcome(window, cx);
+        })
+        .expect("window open");
+    draw(&mut vcx);
+    let count = Rc::new(Cell::new(0));
+    let seen = count.clone();
+    let id = show(
+        &mut vcx,
+        handle,
+        Toast::info("Open it")
+            .sticky()
+            .on_click(move |_, _| seen.set(seen.get() + 1)),
+    );
+    let at = must(&mut vcx, id).center();
+    vcx.simulate_click(at, Modifiers::none());
+    advance(&mut vcx, Duration::from_millis(300));
+    assert_eq!(count.get(), 1, "the toast took the click");
+    assert!(toasts(&mut vcx, handle).is_empty(), "and is gone");
+    let still = handle
+        .update(&mut vcx, |root, _, _| {
+            (root.settings_view().is_some(), root.welcome().is_some())
+        })
+        .expect("window open");
+    assert_eq!(still, (true, true), "Settings and the welcome stay");
+}
+
+/// A selection drag in the terminal that passes over a toast keeps
+/// following the pointer: the toast lets moves through.
+#[gpui::test]
+async fn selection_drag_passes_over_a_toast(cx: &mut TestAppContext) {
+    install(cx);
+    // A plain program (no mouse tracking) filling the screen with rows.
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.command = Some(vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "stty -echo; i=0; while [ $i -lt 23 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; \
+             printf ready; exec cat >/dev/null"
+                .into(),
+        ]);
+        cx.set_global(launch);
+    });
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !shown(&mut vcx, &view).iter().any(|r| r.contains("ready")) {
+        assert!(Instant::now() < deadline, "the rows never showed");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = show(&mut vcx, handle, Toast::info("Over the rows").sticky());
+    let over = must(&mut vcx, id).center();
+    // The row under the toast's centre.
+    let row = (0..24u16)
+        .find(|r| {
+            vcx.update(|_, cx| view.read(cx).cell_bounds(0, *r))
+                .is_some_and(|b| b.top() <= over.y && over.y < b.bottom())
+        })
+        .expect("the toast lies over a terminal row");
+    assert!(row > 2, "setup: the toast is low in the grid ({row})");
+    let start = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(0, 0))
+        .expect("a frame")
+        .center();
+    vcx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(over, gpui::MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    let text = vcx
+        .update(|_, cx| view.read(cx).selection_text())
+        .unwrap_or_default();
+    let want = format!("row{:02}", row - 1);
+    assert!(
+        text.contains(&want),
+        "the selection follows the pointer over the toast to row {row}: {text:?}"
+    );
+    vcx.simulate_mouse_up(start, gpui::MouseButton::Left, Modifiers::none());
+}
