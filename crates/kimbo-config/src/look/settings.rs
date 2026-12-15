@@ -150,6 +150,72 @@ pub fn read_layered(own: Option<&str>, kimbo: Option<&str>) -> LookSettings {
     }
 }
 
+/// Whether `value` for `[table] key`, read from today's file, is one of
+/// today's old defaults, which count as never chosen.
+fn is_old_default(table: &str, key: &str, value: &toml::Value) -> bool {
+    table == "font"
+        && match key {
+            "family" => value.as_str() == Some(OLD_FAMILY),
+            "size" => num(value) == Some(OLD_SIZE),
+            "line_height" => num(value) == Some(OLD_LINE_HEIGHT),
+            _ => false,
+        }
+}
+
+/// The text kimbo-next's own `config.toml` should hold after the user
+/// picks `theme`. Arguments are the two current texts; no I/O.
+///
+/// Own keys stay. Today's keys own does not set come along, except today's
+/// old font defaults: copied into the own file they would count as chosen
+/// ([`read_layered`] checks old defaults only in today's file). Then
+/// `[theme] name` is `theme`. Reading the result with [`read_layered`]
+/// gives the same settings as before, with the new theme.
+pub fn own_config_with_theme(own: Option<&str>, kimbo: Option<&str>, theme: &str) -> String {
+    use toml::{map::Map, Value};
+    let mut out = match parse_toml(own, "kimbo-next") {
+        Some(Value::Table(t)) => t,
+        _ => Map::new(),
+    };
+    if let Some(Value::Table(kimbo)) = parse_toml(kimbo, "kimbo") {
+        for (name, value) in kimbo {
+            match value {
+                Value::Table(theirs) => {
+                    let kept: Map<String, Value> = theirs
+                        .into_iter()
+                        .filter(|(key, v)| !is_old_default(&name, key, v))
+                        .collect();
+                    match out.get_mut(&name) {
+                        Some(Value::Table(mine)) => {
+                            for (key, v) in kept {
+                                mine.entry(key).or_insert(v);
+                            }
+                        }
+                        // Own sets something else under that name: own wins.
+                        Some(_) => {}
+                        None if kept.is_empty() => {}
+                        None => {
+                            out.insert(name, Value::Table(kept));
+                        }
+                    }
+                }
+                other => {
+                    out.entry(name).or_insert(other);
+                }
+            }
+        }
+    }
+    if !matches!(out.get("theme"), Some(Value::Table(_))) {
+        out.insert("theme".into(), Value::Table(Map::new()));
+    }
+    if let Some(Value::Table(t)) = out.get_mut("theme") {
+        t.insert("name".into(), Value::String(theme.into()));
+    }
+    toml::to_string(&Value::Table(out)).unwrap_or_else(|e| {
+        log::warn!("could not write config.toml: {e}");
+        format!("[theme]\nname = {}\n", Value::String(theme.into()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +226,37 @@ mod tests {
             size,
             line_height,
         }
+    }
+
+    #[test]
+    fn own_config_with_theme_keeps_settings_and_old_defaults_unchosen() {
+        let kimbo = "[theme]\nname = \"nord\"\n[font]\nfamily = \"JetBrains Mono\"\nsize = 14.0\nline_height = 1.2\n[kimbo]\ncorner = \"top_left\"\n";
+        let before = read_layered(None, Some(kimbo));
+        let own = own_config_with_theme(None, Some(kimbo), "ocean");
+        let after = read_layered(Some(&own), Some(kimbo));
+        assert_eq!(after.theme, "ocean");
+        assert_eq!(after.font, before.font, "old defaults stay unchosen");
+        assert_eq!(after.font, TerminalFont::default());
+        assert_eq!(after.mascot, before.mascot);
+        // The own file holds no old default, and today's file alone gives
+        // the same look as both.
+        assert!(!own.contains("JetBrains Mono"), "{own}");
+        assert_eq!(read_layered(Some(&own), None), after);
+
+        // Chosen values from today's file come along; own keys win.
+        let kimbo = "[font]\nfamily = \"Fira Code\"\nsize = 16.0\n";
+        let own = own_config_with_theme(Some("[font]\nsize = 20.0\n"), Some(kimbo), "nord");
+        let s = read_layered(Some(&own), None);
+        assert_eq!(s.theme, "nord");
+        assert_eq!(s.font.family, "Fira Code");
+        assert_eq!(s.font.size, 20.0);
+
+        // Unreadable texts: just the theme.
+        let own = own_config_with_theme(Some("not toml [[["), Some("[[["), "kimbo-light");
+        assert_eq!(read_layered(Some(&own), None).theme, "kimbo-light");
+        // A non-table `theme` in own is replaced.
+        let own = own_config_with_theme(Some("theme = 3\n"), None, "kimbo-light");
+        assert_eq!(read_layered(Some(&own), None).theme, "kimbo-light");
     }
 
     #[test]

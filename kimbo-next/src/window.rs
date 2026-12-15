@@ -1,10 +1,14 @@
 //! The main window: options, the `KimboWindow` root view, its tabs and its
 //! handlers for the window-control and tab actions.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, Bounds, Entity, FocusHandle, Result, SharedString, Subscription, Task,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Result, SharedString, Subscription,
+    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -13,16 +17,17 @@ use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
+use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, SelectTab1,
+    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
     ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
-const WINDOW_TITLE: &str = "Kimbo";
+const WINDOW_TITLE: &str = crate::APP_NAME;
 
 /// Root view of every Kimbo window. Its colours come from the shared
 /// [`Look`] global, which it observes: a theme or opacity change made
@@ -45,9 +50,29 @@ pub struct KimboWindow {
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
     status_shown: Option<(String, String)>,
+    /// `Some` with a `Startup` global: the session autosave.
+    autosave: Option<Autosave>,
     _activation: Subscription,
     _look: Subscription,
     _cwd_poll: Task<()>,
+}
+
+/// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
+/// opens, closes, switches and shell exits also save at once.
+pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
+
+/// The window's tabs as last saved: folders, labels, and the tab in front.
+type SessionShape = (Vec<kimbo_config::bridge::TabSession>, usize);
+
+/// The change-detecting session autosave: a snapshot is written only when
+/// it differs from the last one, off the UI thread.
+struct Autosave {
+    writer: SessionWriter,
+    last: Option<SessionShape>,
+    /// The window is closing and its final session is written: no later
+    /// autosave may overwrite it (a closed last tab must stay closed).
+    closed: bool,
+    _timer: Task<()>,
 }
 
 fn is_dark(look: &Look) -> bool {
@@ -74,6 +99,14 @@ impl KimboWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
         let look = look::current(cx).clone();
+        // With a `Startup` global (the app), today's tabs (its look is the
+        // `Look` global, see `startup::install`); without one (tests, the
+        // bench), one tab.
+        let startup = cx.try_global::<Startup>().map(|s| {
+            let dirs: Vec<Option<PathBuf>> =
+                s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
+            (dirs, s.active)
+        });
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
@@ -84,15 +117,55 @@ impl KimboWindow {
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
+        // A close the OS starts (not through Kimbo's own lights or menus)
+        // saves the session too.
+        let this_window = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = this_window.update(cx, |this, cx| {
+                let shape = this.session_shape(cx);
+                this.save_final_session(shape);
+            });
+            true
+        });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
-        // Keys go to the terminal in front (`new_tab` focuses it); the
+        let (cwds, active) = startup.unwrap_or((vec![None], 0));
+        // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.
-        if let Err(error) = tabs.new_tab(&look, window, cx) {
-            log::error!("could not start the terminal: {error:#}");
-            window.focus(&focus_handle, cx);
+        let mut opened = Vec::with_capacity(cwds.len());
+        for cwd in cwds {
+            let result = tabs.new_tab_at(cwd, &look, window, cx);
+            if let Err(error) = &result {
+                log::error!("could not start the terminal: {error:#}");
+            }
+            opened.push(result.is_ok());
         }
-        Self {
+        let active = remap_active(&opened, active);
+        if tabs.is_empty() {
+            window.focus(&focus_handle, cx);
+        } else if active.min(tabs.len() - 1) != tabs.active() {
+            tabs.activate(active.min(tabs.len() - 1), window, cx);
+        }
+        let autosave = cx
+            .try_global::<Startup>()
+            .map(|s| s.data.clone())
+            .map(|data| {
+                let timer = cx.spawn(
+                    async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
+                        cx.background_executor().timer(AUTOSAVE_EVERY).await;
+                        if this.update(cx, |this, cx| this.autosave_now(cx)).is_err() {
+                            break;
+                        }
+                    },
+                );
+                Autosave {
+                    writer: SessionWriter::new(data),
+                    last: None,
+                    closed: false,
+                    _timer: timer,
+                }
+            });
+        let mut this = Self {
             title_bar,
             tabs,
             focused,
@@ -100,10 +173,18 @@ impl KimboWindow {
             focus_handle,
             pane_info_override: None,
             status_shown: None,
+            autosave: None,
             _activation: activation,
             _look: look_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
+        };
+        // The restored state is the baseline: opening writes nothing; the
+        // first change does.
+        if let Some(mut autosave) = autosave {
+            autosave.last = this.session_shape(cx);
+            this.autosave = Some(autosave);
         }
+        this
     }
 
     /// Pushes the current look to the title bar and every tab (hidden ones
@@ -161,39 +242,224 @@ impl KimboWindow {
         &mut self.tabs
     }
 
-    /// Opens a tab in front (⌘T). A shell that cannot start is logged and
-    /// no tab opens.
+    /// Opens a tab in front (⌘T), in the front tab's folder (see below). A
+    /// shell that cannot start is logged and no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // With `Startup`, as in today's Kimbo: the front tab's live folder,
+        // else HOME. Without it, the launch's default (tests, the bench).
+        let cwd = cx.try_global::<Startup>().and_then(|s| {
+            let front = self.tabs.live_cwd(self.tabs.active(), cx);
+            s.launch_dir(front)
+        });
         let look = look::current(cx).clone();
-        if let Err(error) = self.tabs.new_tab(&look, window, cx) {
+        if let Err(error) = self.tabs.new_tab_at(cwd, &look, window, cx) {
             log::error!("could not open a tab: {error:#}");
             window.play_system_bell();
+            return;
+        }
+        self.autosave_now(cx);
+    }
+
+    /// Closes tab `ix`; the last tab closes the window, and the session is
+    /// saved first without that tab (the next start opens a fresh one).
+    pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
+            return;
+        }
+        let closes_window = self.tabs.len() == 1;
+        if closes_window {
+            self.save_final_session(Some((Vec::new(), 0)));
+        }
+        self.tabs.close_tab(ix, window, cx);
+        if !closes_window {
+            self.autosave_now(cx);
         }
     }
 
-    /// Closes tab `ix`; the last tab closes the window.
-    pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.close_tab(ix, window, cx);
+    /// Closes the window (red light, Window > Close) after saving the
+    /// session, as Quit does.
+    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shape = self.session_shape(cx);
+        self.save_final_session(shape);
+        perform(WindowControl::Close, window, cx);
+    }
+
+    /// The tabs as the session saves them: each tab's folder (see
+    /// [`Tabs::session_cwds`]), its label, and the tab in front. `None`
+    /// with no tab.
+    fn session_shape(&self, cx: &App) -> Option<SessionShape> {
+        if self.tabs.is_empty() {
+            return None;
+        }
+        let tabs = self
+            .tabs
+            .session_cwds(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(ix, cwd)| kimbo_config::bridge::TabSession {
+                cwd: cwd.map(|p| p.display().to_string()).unwrap_or_default(),
+                name: self.tabs.label(ix),
+                user_name: None,
+            })
+            .collect();
+        Some((tabs, self.tabs.active()))
+    }
+
+    /// Saves the session to Kimbo Next's own `session.json` (through
+    /// `DataPaths`, never today's file) when it changed since the last
+    /// save. The snapshot is taken here; the write runs on a background
+    /// thread. Returns the write, or `None` when nothing changed, there is
+    /// no tab, or no `Startup` global.
+    pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (writer, seq, session) = self.next_save(false, cx)?;
+        Some(
+            cx.background_executor()
+                .spawn(async move { writer.write(seq, &session) }),
+        )
+    }
+
+    /// The write the session owes, if any: takes its number and records the
+    /// snapshot as saved. A snapshot whose write failed is owed again;
+    /// `force` writes even an unchanged one.
+    fn next_save(
+        &mut self,
+        force: bool,
+        cx: &App,
+    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
+        let shape = self.session_shape(cx)?;
+        self.next_save_of(shape, force)
+    }
+
+    /// [`KimboWindow::next_save`] for a given snapshot. Nothing once the
+    /// window's final session is written.
+    fn next_save_of(
+        &mut self,
+        shape: SessionShape,
+        force: bool,
+    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
+        let autosave = self.autosave.as_mut()?;
+        if autosave.closed {
+            return None;
+        }
+        if autosave.writer.take_failed() {
+            autosave.last = None;
+        }
+        if !force && autosave.last.as_ref() == Some(&shape) {
+            return None;
+        }
+        autosave.last = Some(shape.clone());
+        let writer = autosave.writer.clone();
+        let seq = writer.issue();
+        let (tabs, active_index) = shape;
+        let saved_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let session = kimbo_config::bridge::BridgeSession {
+            version: 1,
+            windows: [(
+                MAIN_WINDOW.to_string(),
+                kimbo_config::bridge::WindowSession {
+                    tabs,
+                    active_index,
+                    saved_at,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        Some((writer, seq, session))
+    }
+
+    /// Saves the session now, on this thread (Quit): whatever changed since
+    /// the last save, including the live folders of the last 2 s. A write
+    /// still running finishes first (the writer's lock); the newest wins.
+    pub(crate) fn save_session_blocking(&mut self, cx: &mut Context<Self>) {
+        // A write queued but not yet run counts as not saved: this one
+        // (the newest) lands first and the queued one is then skipped.
+        let queued = self.saves_pending();
+        if let Some((writer, seq, session)) = self.next_save(queued, cx) {
+            writer.write(seq, &session);
+        }
+    }
+
+    /// The window is closing: writes `shape` now, on this thread (`None`
+    /// writes nothing, a window with no terminal), and stops the autosave
+    /// so nothing written later replaces it.
+    fn save_final_session(&mut self, shape: Option<SessionShape>) {
+        if let Some(shape) = shape {
+            let queued = self.saves_pending();
+            if let Some((writer, seq, session)) = self.next_save_of(shape, queued) {
+                writer.write(seq, &session);
+            }
+        }
+        if let Some(autosave) = self.autosave.as_mut() {
+            autosave.closed = true;
+        }
+    }
+
+    /// [`KimboWindow::autosave`], not waited for.
+    pub(crate) fn autosave_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(write) = self.autosave(cx) {
+            write.detach();
+        }
+    }
+
+    /// How many session writes ran so far (0 without a `Startup` global).
+    pub fn session_writes_run(&self) -> u64 {
+        self.autosave.as_ref().map_or(0, |a| a.writer.writes_run())
+    }
+
+    /// A session write is still running.
+    pub fn saves_pending(&self) -> bool {
+        self.autosave.as_ref().is_some_and(|a| a.writer.pending())
     }
 
     /// Brings tab `ix` to the front.
     pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate(ix, window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// The next tab, wrapping (⌃Tab).
+    fn activate_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.activate_next(window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// The previous tab, wrapping (⌃⇧Tab).
+    fn activate_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.activate_prev(window, cx);
+        self.autosave_now(cx);
     }
 
     /// Closes the tab in front (⌘W); the last tab closes the window, as
     /// does a window with no terminal.
     fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
-            perform(WindowControl::Close, window, cx);
+            self.close_window(window, cx);
         } else {
             let ix = self.tabs.active();
-            self.tabs.close_tab(ix, window, cx);
+            self.close_tab(ix, window, cx);
         }
     }
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// Debug key (⌘⇧T): the next theme of the shared look
+    /// ([`look::cycle_theme`]). With a `Startup` global the new theme's slug
+    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`
+    /// ([`crate::data::DataPaths::save_theme`]). Returns that slug.
+    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
+        look::cycle_theme(cx);
+        let slug = look::current(cx).theme.slug.clone();
+        if let Some(startup) = cx.try_global::<Startup>() {
+            if let Err(error) = startup.data.save_theme(&slug) {
+                log::warn!("could not save the theme: {error:#}");
+            }
+        }
+        slug
     }
 
     /// What the pane head and status bar show: the override when one is
@@ -255,9 +521,9 @@ impl Render for KimboWindow {
             .id("kimbo-window")
             .key_context("KimboWindow")
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
-                perform(WindowControl::Close, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
+            )
             .on_action(cx.listener(|_, _: &MinimizeWindow, window, cx| {
                 perform(WindowControl::Minimize, window, cx)
             }))
@@ -269,17 +535,21 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
                 perform(WindowControl::ToggleFullscreen, window, cx)
             }))
-            .on_action(cx.listener(|_, _: &CycleTheme, _, cx| look::cycle_theme(cx)))
+            // Save before the app-level handler quits: a folder changed in
+            // the last 2 s is not lost. The action then bubbles up.
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.save_session_blocking(cx);
+                cx.propagate();
+            }))
+            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
+                this.cycle_theme(cx);
+            }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &NextTab, window, cx| this.tabs.activate_next(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &PrevTab, window, cx| this.tabs.activate_prev(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.activate_next(window, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.activate_prev(window, cx)))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab2, w, cx| this.activate_tab(1, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab3, w, cx| this.activate_tab(2, w, cx)))

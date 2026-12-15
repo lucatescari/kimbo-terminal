@@ -6,6 +6,7 @@ pub mod config;
 pub mod image;
 pub mod keybinds;
 pub mod kimbo;
+pub mod next_preview;
 pub mod path;
 pub mod pty;
 pub mod theme;

@@ -41,6 +41,8 @@ kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads, shared with the shipping app.
 kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
+serde_json = "1"
+toml = "1.1"
 # Wakes the UI thread from a pane's reader thread (already in gpui's tree).
 async-channel = "2"
 # The engine lock (src/pane): handed to a waiting UI thread on unlock
@@ -62,6 +64,14 @@ engine-alacritty = ["dep:alacritty_terminal"]
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
 objc2 = "0.6"
+# The app's own version, from its bundle (src/version.rs). Already in the
+# lock (gpui's tree).
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSString",
+    "NSDictionary",
+] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
 block2 = "0.6"
@@ -84,9 +94,9 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
-# Reads the bench harness's JSON result (tests/bench_cli.rs); already in
-# gpui's tree.
-serde_json = "1"
+# Content hashes of today's files in tests/data_isolation.rs (already in
+# the lock through gpui's tree, so no new package).
+sha2 = "0.11"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",

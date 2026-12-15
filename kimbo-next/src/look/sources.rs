@@ -1,56 +1,40 @@
 //! Where the look is read from: kimbo-next's own folder, then today's
-//! Kimbo folder (read only, never written), then the built-ins.
+//! Kimbo folder (read only, never written), then the built-ins. The folders
+//! come from [`DataPaths`], the one place that names them.
 
-use std::path::{Path, PathBuf};
-
-use kimbo_config::look::{list, load, read_layered, ThemeDirs};
+use kimbo_config::look::{list, load, read_layered};
 
 use super::Look;
+use crate::data::{DataPaths, CONFIG_FILE};
 
-/// `$HOME/Library/Application Support/kimbo-next` (kimbo-next's own data)
-/// and `$HOME/Library/Application Support/kimbo` (today's Kimbo, read only).
-///
-/// `None` when HOME is unset or empty: nothing is read and the app runs
-/// with the built-in look.
-///
-/// The only place 1c names a data folder. It switches to the try-kimbo-next
-/// lane's `DataPaths` once both are merged.
-pub(crate) fn data_roots() -> Option<(PathBuf, PathBuf)> {
-    data_roots_in(std::env::var_os("HOME"))
-}
-
-/// [`data_roots`] for `home`; `None` (the built-in look) when HOME is
-/// unset or empty.
-fn data_roots_in(home: Option<std::ffi::OsString>) -> Option<(PathBuf, PathBuf)> {
-    let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
-    let support = home.join("Library").join("Application Support");
-    Some((support.join("kimbo-next"), support.join("kimbo")))
-}
-
-fn read_config(root: &Path) -> Option<String> {
-    let path = root.join("config.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+/// `rel` from one of the two folders as text; a read error is logged and
+/// counts as no file.
+fn read_config(which: &str, read: std::io::Result<Option<Vec<u8>>>) -> Option<String> {
+    match read {
+        Ok(bytes) => bytes.and_then(|b| match String::from_utf8(b) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                log::warn!("{which} {CONFIG_FILE} is not UTF-8: {error}");
+                None
+            }
+        }),
         Err(error) => {
-            log::warn!("could not read {}: {error}", path.display());
+            log::warn!("could not read {which} {CONFIG_FILE}: {error}");
             None
         }
     }
 }
 
-/// The look the settings in the two folders give: each `config.toml` read
-/// (never written, never created), layered, and the configured theme
-/// looked up in `own_root/themes`, then `kimbo_root/themes`, then the
-/// built-ins (Kimbo Dark when it is nowhere). Opacity starts at 1.0.
-pub fn load_look(own_root: &Path, kimbo_root: &Path) -> Look {
-    let own = read_config(own_root);
-    let kimbo = read_config(kimbo_root);
+/// The look the settings in `data`'s two folders give: each `config.toml`
+/// read (never written, never created), layered own over today's, and the
+/// configured theme looked up in own `themes/`, then today's `themes/`,
+/// then the built-ins (Kimbo Dark when it is nowhere). Opacity starts at
+/// 1.0.
+pub fn load_look(data: &DataPaths) -> Look {
+    let own = read_config("own", data.read_own(CONFIG_FILE));
+    let kimbo = read_config("today's", data.read_legacy(CONFIG_FILE));
     let settings = read_layered(own.as_deref(), kimbo.as_deref());
-    let dirs = ThemeDirs {
-        own: own_root.join("themes"),
-        kimbo: Some(kimbo_root.join("themes")),
-    };
+    let dirs = data.theme_dirs();
     Look {
         theme: load(&settings.theme, &dirs),
         opacity: 1.0,
@@ -66,6 +50,7 @@ mod tests {
     use super::*;
     use kimbo_config::look::Origin;
     use std::fs;
+    use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
     /// A fresh, empty temporary folder for one test.
@@ -110,7 +95,7 @@ mod tests {
         let before = snapshot(&files);
         let own = root.join("kimbo-next");
 
-        let look = load_look(&own, &root.join("kimbo"));
+        let look = load_look(&DataPaths::new(root.join("kimbo"), own.clone()));
 
         assert_eq!(look.theme.slug, "ocean");
         assert_eq!(
@@ -132,32 +117,36 @@ mod tests {
     fn configured_missing_theme_is_kimbo_dark() {
         let root = temp_root("missing");
         kimbo_with(&root, "gone");
-        let look = load_look(&root.join("kimbo-next"), &root.join("kimbo"));
+        let look = load_look(&DataPaths::new(root.join("kimbo"), root.join("kimbo-next")));
         assert_eq!(look.theme.slug, "kimbo-dark");
         assert_eq!(look.theme.origin, Origin::Builtin);
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// F11: the look reads through `DataPaths`, own folder first: own
+    /// `config.toml` wins per key, and a theme in own `themes/` wins over
+    /// today's file of the same name. Today's files stay unchanged.
     #[test]
-    fn data_roots_are_the_two_application_support_folders() {
-        let (own, kimbo) =
-            data_roots_in(Some("/Users/someone".into())).expect("a HOME gives folders");
-        assert_eq!(
-            own,
-            Path::new("/Users/someone/Library/Application Support/kimbo-next")
-        );
-        assert_eq!(
-            kimbo,
-            Path::new("/Users/someone/Library/Application Support/kimbo")
-        );
-    }
+    fn load_look_reads_own_folder_first() {
+        let root = temp_root("own-first");
+        let files = kimbo_with(&root, "nord");
+        let before = snapshot(&files);
+        let own = root.join("kimbo-next");
+        fs::create_dir_all(own.join("themes")).unwrap();
+        fs::write(own.join("config.toml"), "[theme]\nname = \"ocean\"\n").unwrap();
+        let own_ocean = own.join("themes").join("ocean.json");
+        fs::write(
+            &own_ocean,
+            r##"{"name":"Own Ocean","type":"dark","colors":{"terminal.background":"#102030","terminal.foreground":"#E0E0E0"}}"##,
+        )
+        .unwrap();
 
-    /// Without a HOME there are no folders to read, so the look is the
-    /// built-in one; an empty HOME would otherwise point at folders
-    /// relative to wherever the app was started.
-    #[test]
-    fn no_home_means_no_folders() {
-        assert_eq!(data_roots_in(None), None);
-        assert_eq!(data_roots_in(Some("".into())), None);
+        let look = load_look(&DataPaths::new(root.join("kimbo"), own.clone()));
+
+        assert_eq!(look.theme.slug, "ocean", "own config.toml wins");
+        assert_eq!(look.theme.name, "Own Ocean", "own themes/ wins");
+        assert_eq!(look.theme.origin, Origin::Own(own_ocean));
+        assert_eq!(snapshot(&files), before, "today's files were changed");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

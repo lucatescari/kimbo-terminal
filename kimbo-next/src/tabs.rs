@@ -93,6 +93,8 @@ impl Hidden {
 struct Tab {
     id: TabId,
     view: Entity<TerminalView>,
+    /// The folder the tab was opened in (`None`: the launch's default).
+    opened_in: Option<PathBuf>,
     /// Set by the program (OSC 0, 2); `None` until then or when cleared.
     title: Option<String>,
     /// The shell's working folder, once known ([`Tabs::set_cwd`]).
@@ -277,6 +279,28 @@ impl Tabs {
         self.tabs[ix].hibernate_took
     }
 
+    /// The folder each tab was opened in, in tab order.
+    pub fn cwds(&self) -> Vec<Option<PathBuf>> {
+        self.tabs.iter().map(|tab| tab.opened_in.clone()).collect()
+    }
+
+    /// Tab `ix`'s shell's live folder (from the OS), `None` when it cannot
+    /// be read.
+    pub fn live_cwd(&self, ix: usize, cx: &gpui::App) -> Option<PathBuf> {
+        self.tabs.get(ix)?.view.read(cx).pane().cwd()
+    }
+
+    /// The folder each tab's session entry saves, in tab order: the
+    /// shell's live folder, else the folder the tab was opened in.
+    pub fn session_cwds(&self, cx: &gpui::App) -> Vec<Option<PathBuf>> {
+        (0..self.tabs.len())
+            .map(|ix| {
+                self.live_cwd(ix, cx)
+                    .or_else(|| self.tabs[ix].opened_in.clone())
+            })
+            .collect()
+    }
+
     /// Opens a tab after the others, in front, running the window's
     /// [`crate::TerminalLaunch`], coloured by `look`. On error (the shell
     /// could not start) nothing changes.
@@ -286,23 +310,41 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<()> {
-        let (pane, font, shell) = spawn_pane(window, look, cx)?;
+        self.new_tab_at(None, look, window, cx)
+    }
+
+    /// [`Tabs::new_tab`] in `cwd` (`None`: the launch's default folder).
+    pub fn new_tab_at(
+        &mut self,
+        cwd: Option<PathBuf>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<()> {
+        let (pane, font, shell) = spawn_pane(window, look, cwd.clone(), cx)?;
         self.shell_name = shell_name(shell.as_deref());
         let pid = pane.pid();
         // The launch folder at once, as today's app shows it; the poll
         // follows later changes.
-        let cwd = pane.start_cwd();
+        let start_cwd = pane.start_cwd();
         let view = cx.new(|cx| TerminalView::new(pane, look, &font, window, cx));
         let id = TabId(self.next_id);
         self.next_id += 1;
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            this.tabs_mut().on_terminal_event(id, event, window, cx)
+            let before = this.tabs().len();
+            this.tabs_mut().on_terminal_event(id, event, window, cx);
+            // A shell that exited closed its tab: save at once (not when it
+            // was the last tab, which closes the window instead).
+            if this.tabs().len() < before {
+                this.autosave_now(cx);
+            }
         });
         self.tabs.push(Tab {
             id,
             view,
+            opened_in: cwd,
             title: None,
-            cwd,
+            cwd: start_cwd,
             bell: false,
             shell: self.shell_name.clone(),
             pid,

@@ -1070,9 +1070,9 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
 }
 
 /// Opens a pane for a new tab from the [`TerminalLaunch`] global (or the
-/// defaults), with its cell size measured for `window`. Returns the pane,
-/// its font (the launch's, else `look`'s) and the shell the launch names
-/// (`None`: `$SHELL`).
+/// defaults), with its cell size measured for `window`, in `cwd` when given
+/// (else the launch's folder). Returns the pane, its font (the launch's,
+/// else `look`'s) and the shell the launch names (`None`: `$SHELL`).
 ///
 /// The engine gets `look`'s terminal colours before the pane starts reading
 /// the PTY, so a program that asks for them at once (OSC 10, 11) is
@@ -1080,6 +1080,7 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
 pub(crate) fn spawn_pane(
     window: &Window,
     look: &Look,
+    cwd: Option<std::path::PathBuf>,
     cx: &App,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
@@ -1095,6 +1096,9 @@ pub(crate) fn spawn_pane(
     );
     let mut options = launch.pane;
     options.cell_px = metrics.cell_px();
+    if cwd.is_some() {
+        options.cwd = cwd;
+    }
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
     engine.set_theme_colors(&EngineColors::from_tokens(look.tokens(), look.base()));
