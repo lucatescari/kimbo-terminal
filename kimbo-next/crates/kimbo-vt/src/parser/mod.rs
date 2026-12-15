@@ -254,6 +254,12 @@ pub trait Perform {
     /// The APC string was aborted (CAN, SUB or another sequence started).
     /// The payload must be discarded.
     fn apc_abort(&mut self) {}
+
+    /// Whether [`Parser::advance_until_paused`] should stop before the next
+    /// byte. Never consulted by [`Parser::advance`].
+    fn paused(&self) -> bool {
+        false
+    }
 }
 
 /// The parser. Cheap to create, `Clone`, and holds no heap memory.
@@ -478,8 +484,28 @@ impl Parser {
     /// Feed bytes. The parser keeps its state between calls, so input may be
     /// split anywhere, even inside an escape sequence or a UTF-8 character.
     pub fn advance<P: Perform>(&mut self, bytes: &[u8], sink: &mut P) {
+        self.advance_inner::<P, false>(bytes, sink);
+    }
+
+    /// Like [`Parser::advance`], but stops as soon as the sink reports
+    /// [`Perform::paused`] after a step, and returns the bytes consumed. The
+    /// parser keeps its state, so the caller feeds the rest later.
+    pub fn advance_until_paused<P: Perform>(&mut self, bytes: &[u8], sink: &mut P) -> usize {
+        self.advance_inner::<P, true>(bytes, sink)
+    }
+
+    // `PAUSE` is a constant so `advance` compiles without the check.
+    #[inline(always)]
+    fn advance_inner<P: Perform, const PAUSE: bool>(
+        &mut self,
+        bytes: &[u8],
+        sink: &mut P,
+    ) -> usize {
         let mut i = 0;
         while i < bytes.len() {
+            if PAUSE && sink.paused() {
+                return i;
+            }
             let rest = &bytes[i..];
             i += match self.state {
                 State::Ground => self.advance_ground(rest, sink),
@@ -499,6 +525,7 @@ impl Parser {
                 }
             };
         }
+        i
     }
 
     /// Ground state: print runs, controls and UTF-8. Returns the bytes

@@ -426,6 +426,13 @@ impl Perform for Core {
         self.osc.next_slice(bytes);
     }
 
+    /// An inline image waits for the app to measure it (see
+    /// `Terminal::feed_pausing`).
+    #[inline(always)]
+    fn paused(&self) -> bool {
+        self.image_hold.is_some()
+    }
+
     /// CAN and SUB cancel the string; the OSC parser never dispatches it.
     #[inline(never)]
     fn osc_end(&mut self, terminator: u8) {

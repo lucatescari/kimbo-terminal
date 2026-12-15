@@ -316,13 +316,18 @@ fn notifications_progress_and_mouse_shape() {
     assert_eq!(t.mouse_shape(), MouseShape::Text);
 }
 
-/// Kimbo's app handles OSC 1337 inline images before the engine sees
-/// output; the engine drops them like any OSC Ghostty does not act on, and
-/// prints what follows.
+/// OSCs Ghostty does not act on are dropped and what follows prints. An
+/// OSC 1337 inline image is reported (Kimbo's own) and, sized neither in
+/// cells nor measured by the app here, leaves the cursor where it was.
 #[test]
 fn unknown_and_app_handled_oscs_are_ignored() {
     let mut t = term(20, 3);
     t.feed(b"\x1b]1337;File=inline=1;size=4:AAAA\x07a");
+    let ev = events(&mut t);
+    assert!(
+        matches!(&ev[..], [Event::InlineImage(img)] if img.data == b"AAAA"),
+        "{ev:?}"
+    );
     t.feed(b"\x1b]1234;whatever\x1b\\b\x1b]3;x\x07c\x1b]133;X\x07d");
     assert_eq!(events(&mut t), []);
     assert_eq!(plain(&t), "abcd");
