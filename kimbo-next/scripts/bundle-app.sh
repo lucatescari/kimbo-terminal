@@ -37,6 +37,10 @@ cp "$BINARY" "$APP/Contents/MacOS/kimbo-next"
 chmod 755 "$APP/Contents/MacOS/kimbo-next"
 cp "$PACKAGING/KimboNext.icns" "$APP/Contents/Resources/KimboNext.icns"
 cp "$PACKAGING/Info.plist" "$APP/Contents/Info.plist"
+# The command line tool's launcher (Settings > Advanced links it).
+mkdir -p "$APP/Contents/Resources/bin"
+cp "$PACKAGING/bin/kimbo-next" "$APP/Contents/Resources/bin/kimbo-next"
+chmod 755 "$APP/Contents/Resources/bin/kimbo-next"
 
 PLIST="$APP/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"

@@ -1,0 +1,784 @@
+//! The command line tool (decision D): `kimbo-next [--new-window]
+//! [<folder>...]` opens each folder (or the current one) in a Kimbo Next
+//! tab.
+//!
+//! The bundle carries a launcher script, `Contents/Resources/bin/kimbo-next`
+//! (`packaging/bin/kimbo-next`), that runs the app binary with `--cli`.
+//! `main` sees `--cli` before gpui starts and runs [`run_cli`], which never
+//! opens a window itself: each folder becomes Task 25's link
+//! (`kimbo-next://open?path=...`, percent-encoded) handed to
+//! `/usr/bin/open -b <this bundle's id>`, so the running app (or a fresh
+//! one) opens it through its normal, checked URL path. No argument is ever
+//! shell text: `open` gets fixed argv.
+//!
+//! It never talks to or launches today's Kimbo: the bundle id is this
+//! bundle's own, and the preview build refuses today's id.
+//!
+//! [`install_cli`] puts a symlink `<link_dir>/kimbo-next` to the launcher,
+//! only when the user clicks Install in Settings > Advanced. A file there
+//! that is not our link is never replaced (today's `kimbo` CLI included).
+
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// The command's name: `kimbo-next`, or `kimbo` in the crossover build.
+pub const CLI_NAME: &str = if cfg!(feature = "crossover") {
+    "kimbo"
+} else {
+    "kimbo-next"
+};
+
+/// Where the link goes in production.
+pub const LINK_DIR: &str = "/usr/local/bin";
+
+/// This build's bundle id when the running bundle has none (`cargo run`).
+pub const BUNDLE_ID: &str = if cfg!(feature = "crossover") {
+    "com.kimbo.terminal"
+} else {
+    "com.kimbo.terminal.next"
+};
+
+/// Today's app's bundle id, which the preview build never opens.
+const TODAYS_BUNDLE_ID: &str = "com.kimbo.terminal";
+
+/// The launcher, relative to the bundle's `Contents`.
+const LAUNCHER_IN_CONTENTS: &str = "Resources/bin";
+
+fn usage() -> String {
+    format!(
+        "Usage: {CLI_NAME} [--new-window] [<folder>...]\n\
+         \n\
+         Opens each folder, or the current folder, in a new {app} tab.\n\
+         \n\
+         Options:\n\
+         \x20 --new-window   Open in a new window\n\
+         \x20 -h, --help     Show this help\n\
+         \x20 -v, --version  Show the version\n",
+        app = crate::APP_NAME
+    )
+}
+
+/// `Kimbo Next <version> (<build>)`, from the bundle (`dev` without one).
+pub fn version_line() -> String {
+    let info = crate::version::current();
+    format!(
+        "{} {} ({})",
+        crate::APP_NAME,
+        info.version,
+        info.build_id.as_deref().unwrap_or("dev")
+    )
+}
+
+/// Runs the command line tool: `args` without the program name and
+/// `--cli`; `open` hands one URL to the app.
+pub fn run_cli(
+    args: &[OsString],
+    cwd: &Path,
+    open: &mut dyn FnMut(&str) -> io::Result<()>,
+) -> ExitCode {
+    let code = run_cli_to(
+        args,
+        cwd,
+        open,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    );
+    ExitCode::from(code)
+}
+
+/// [`run_cli`] writing to `out` and `err`; returns the exit status.
+pub fn run_cli_to(
+    args: &[OsString],
+    cwd: &Path,
+    open: &mut dyn FnMut(&str) -> io::Result<()>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let mut new_window = false;
+    let mut folders: Vec<&OsStr> = Vec::new();
+    let mut only_folders = false;
+    for arg in args {
+        let text = arg.to_str();
+        if only_folders || !arg.as_bytes().starts_with(b"-") || arg.len() == 1 {
+            folders.push(arg);
+            continue;
+        }
+        match text {
+            Some("--") => only_folders = true,
+            Some("--new-window") => new_window = true,
+            Some("-h" | "--help") => {
+                let _ = out.write_all(usage().as_bytes());
+                return 0;
+            }
+            Some("-v" | "--version") => {
+                let _ = writeln!(out, "{}", version_line());
+                return 0;
+            }
+            _ => {
+                let _ = writeln!(err, "{CLI_NAME}: unknown option: {}", shown(arg));
+                let _ = err.write_all(usage().as_bytes());
+                return 2;
+            }
+        }
+    }
+    let mut dirs = Vec::new();
+    let mut failed = false;
+    if folders.is_empty() {
+        folders.push(OsStr::new("."));
+    }
+    for folder in folders {
+        match folder_at(cwd, folder) {
+            Some(dir) => dirs.push(dir),
+            None => {
+                let _ = writeln!(err, "{CLI_NAME}: not a folder: {}", shown(folder));
+                failed = true;
+            }
+        }
+    }
+    for dir in dirs {
+        if let Err(error) = open(&open_url(&dir, new_window)) {
+            let _ = writeln!(
+                err,
+                "{CLI_NAME}: could not open {}: {error}",
+                crate::APP_NAME
+            );
+            return 1;
+        }
+    }
+    if failed {
+        1
+    } else {
+        0
+    }
+}
+
+/// `arg` as typed, control characters shown as `?`.
+fn shown(arg: &OsStr) -> String {
+    arg.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// `folder` resolved against `cwd`, canonical, when it is an existing
+/// folder.
+fn folder_at(cwd: &Path, folder: &OsStr) -> Option<PathBuf> {
+    let path = cwd.join(folder);
+    let canonical = std::fs::canonicalize(path).ok()?;
+    canonical.is_dir().then_some(canonical)
+}
+
+/// A folder as Task 25's link: every byte but unreserved ASCII
+/// percent-encoded.
+pub fn open_url(dir: &Path, new_window: bool) -> String {
+    let mut url = format!("{}://open?path=", crate::os::URL_SCHEME);
+    for &b in dir.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    if new_window {
+        url.push_str("&window=new");
+    }
+    url
+}
+
+/// The bundle id to hand URLs to: the running bundle's, else this build's.
+/// The preview build refuses today's app's id.
+pub fn target_bundle_id(found: Option<&str>) -> Result<String, String> {
+    let id = found.unwrap_or(BUNDLE_ID);
+    if id == BUNDLE_ID || (cfg!(feature = "crossover") && id == TODAYS_BUNDLE_ID) {
+        Ok(id.to_string())
+    } else if id == TODAYS_BUNDLE_ID {
+        Err(format!("refusing to open today's Kimbo ({id})"))
+    } else {
+        Err(format!("unexpected bundle id {id}"))
+    }
+}
+
+/// The running bundle's `CFBundleIdentifier`, if it has one.
+pub fn running_bundle_id() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::NSBundle;
+        NSBundle::mainBundle()
+            .bundleIdentifier()
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// The production `open`: `/usr/bin/open -b <bundle id> <url>`, fixed argv.
+pub fn open_with_system(bundle_id: &str) -> impl FnMut(&str) -> io::Result<()> + '_ {
+    move |url: &str| {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("-b")
+            .arg(bundle_id)
+            .arg(url)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("open exited with {status}")))
+        }
+    }
+}
+
+// ---- install ----
+
+/// Whether the command is installed in a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliStatus {
+    /// Our link is there.
+    Installed,
+    /// Nothing is there.
+    Missing,
+    /// Something else is there; it is never replaced.
+    Foreign,
+}
+
+/// Why an install or uninstall did not happen.
+#[derive(Debug)]
+pub enum CliInstallError {
+    /// This copy has no launcher (not run from a bundle).
+    NoLauncher(PathBuf),
+    /// Another program's file is at the link's place.
+    Foreign(PathBuf),
+    /// The folder is not writable without an administrator.
+    NotWritable(PathBuf),
+    /// The administrator prompt was cancelled or failed.
+    Admin(String),
+    Io(io::Error),
+}
+
+impl std::fmt::Display for CliInstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CliInstallError::NoLauncher(p) => {
+                write!(
+                    f,
+                    "This copy has no command line launcher at {}.",
+                    p.display()
+                )
+            }
+            CliInstallError::Foreign(p) => write!(f, "Another program uses {}.", p.display()),
+            CliInstallError::NotWritable(p) => write!(f, "{} is not writable.", p.display()),
+            CliInstallError::Admin(e) => write!(f, "{e}"),
+            CliInstallError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// `<link_dir>/<CLI_NAME>`.
+pub fn link_path(link_dir: &Path) -> PathBuf {
+    link_dir.join(CLI_NAME)
+}
+
+/// What is at `<link_dir>/<CLI_NAME>`.
+pub fn cli_status(link_dir: &Path, launcher: &Path) -> CliStatus {
+    let link = link_path(link_dir);
+    match std::fs::symlink_metadata(&link) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => CliStatus::Missing,
+        Err(_) => CliStatus::Foreign,
+        Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(&link) {
+            Ok(target) if target == launcher => CliStatus::Installed,
+            _ => CliStatus::Foreign,
+        },
+        Ok(_) => CliStatus::Foreign,
+    }
+}
+
+/// Links `<link_dir>/<CLI_NAME>` to `launcher`. Already ours: done.
+/// Something else there: [`CliInstallError::Foreign`], untouched.
+pub fn install_cli(link_dir: &Path, launcher: &Path) -> Result<PathBuf, CliInstallError> {
+    if !launcher.is_file() {
+        return Err(CliInstallError::NoLauncher(launcher.to_path_buf()));
+    }
+    let link = link_path(link_dir);
+    match cli_status(link_dir, launcher) {
+        CliStatus::Installed => return Ok(link),
+        CliStatus::Foreign => return Err(CliInstallError::Foreign(link)),
+        CliStatus::Missing => {}
+    }
+    let made = std::fs::create_dir_all(link_dir)
+        .and_then(|()| std::os::unix::fs::symlink(launcher, &link));
+    match made {
+        Ok(()) => Ok(link),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(CliInstallError::NotWritable(link_dir.to_path_buf()))
+        }
+        // Appeared meanwhile: not replaced.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(CliInstallError::Foreign(link))
+        }
+        Err(error) => Err(CliInstallError::Io(error)),
+    }
+}
+
+/// [`install_cli`], and when the folder is not writable, the same link
+/// made as an administrator through `osascript` (macOS asks for the
+/// password). Blocks: run it off the UI thread.
+pub fn install_cli_as_admin(link_dir: &Path, launcher: &Path) -> Result<PathBuf, CliInstallError> {
+    match install_cli(link_dir, launcher) {
+        Err(CliInstallError::NotWritable(_)) => {
+            let link = link_path(link_dir);
+            let script = admin_script(&link, launcher).ok_or_else(|| {
+                CliInstallError::Admin("The path has a control character.".into())
+            })?;
+            run_osascript(&script)?;
+            match cli_status(link_dir, launcher) {
+                CliStatus::Installed => Ok(link),
+                _ => Err(CliInstallError::Admin("The link was not made.".into())),
+            }
+        }
+        other => other,
+    }
+}
+
+/// [`uninstall_cli`], and when the folder is not writable, the same
+/// removal as an administrator (only after checking the link is ours).
+pub fn uninstall_cli_as_admin(link_dir: &Path, launcher: &Path) -> Result<(), CliInstallError> {
+    match uninstall_cli(link_dir, launcher) {
+        Err(CliInstallError::NotWritable(_)) => {
+            let link = link_path(link_dir);
+            let script = admin_remove_script(&link).ok_or_else(|| {
+                CliInstallError::Admin("The path has a control character.".into())
+            })?;
+            run_osascript(&script)?;
+            match cli_status(link_dir, launcher) {
+                CliStatus::Missing => Ok(()),
+                _ => Err(CliInstallError::Admin("The link was not removed.".into())),
+            }
+        }
+        other => other,
+    }
+}
+
+fn run_osascript(script: &str) -> Result<(), CliInstallError> {
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .map_err(CliInstallError::Io)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(CliInstallError::Admin(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ))
+    }
+}
+
+/// Removes our link; anything else there stays.
+pub fn uninstall_cli(link_dir: &Path, launcher: &Path) -> Result<(), CliInstallError> {
+    let link = link_path(link_dir);
+    match cli_status(link_dir, launcher) {
+        CliStatus::Missing => Ok(()),
+        CliStatus::Foreign => Err(CliInstallError::Foreign(link)),
+        CliStatus::Installed => match std::fs::remove_file(&link) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                Err(CliInstallError::NotWritable(link_dir.to_path_buf()))
+            }
+            Err(error) => Err(CliInstallError::Io(error)),
+        },
+    }
+}
+
+/// Where Settings installs the command: the link folder, the launcher, and
+/// whether an unwritable folder may ask for an administrator. Production
+/// without this gpui global; tests install one with temporary folders.
+#[derive(Clone, Debug)]
+pub struct CliPaths {
+    pub link_dir: PathBuf,
+    pub launcher: PathBuf,
+    pub ask_admin: bool,
+}
+
+impl gpui::Global for CliPaths {}
+
+impl CliPaths {
+    /// `/usr/local/bin` and this bundle's launcher.
+    pub fn production() -> CliPaths {
+        let launcher = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join(LAUNCHER_IN_CONTENTS)))
+            .unwrap_or_default()
+            .join("kimbo-next");
+        CliPaths {
+            link_dir: PathBuf::from(LINK_DIR),
+            launcher,
+            ask_admin: true,
+        }
+    }
+
+    /// The global, else [`CliPaths::production`].
+    pub fn of(cx: &gpui::App) -> CliPaths {
+        cx.try_global::<CliPaths>()
+            .cloned()
+            .unwrap_or_else(CliPaths::production)
+    }
+
+    pub fn status(&self) -> CliStatus {
+        cli_status(&self.link_dir, &self.launcher)
+    }
+
+    /// Installs (asking for an administrator when allowed and needed).
+    /// Blocks: run it off the UI thread.
+    pub fn install(&self) -> Result<PathBuf, CliInstallError> {
+        if self.ask_admin {
+            install_cli_as_admin(&self.link_dir, &self.launcher)
+        } else {
+            install_cli(&self.link_dir, &self.launcher)
+        }
+    }
+
+    /// Uninstalls our link. Blocks: run it off the UI thread.
+    pub fn uninstall(&self) -> Result<(), CliInstallError> {
+        if self.ask_admin {
+            uninstall_cli_as_admin(&self.link_dir, &self.launcher)
+        } else {
+            uninstall_cli(&self.link_dir, &self.launcher)
+        }
+    }
+
+    /// What Settings shows for `status`.
+    pub fn status_text(&self, status: CliStatus) -> String {
+        let link = link_path(&self.link_dir);
+        match status {
+            CliStatus::Installed => format!("Installed at {}", link.display()),
+            CliStatus::Missing => "Not installed".to_string(),
+            CliStatus::Foreign => format!("Another program uses {}", link.display()),
+        }
+    }
+}
+
+/// The AppleScript that makes the link as an administrator (macOS asks
+/// for the password): `mkdir -p` the folder, then `ln -s` (no `-f`, so a
+/// file that appeared meanwhile is never replaced). `None` for a path with
+/// a control character.
+fn admin_script(link: &Path, launcher: &Path) -> Option<String> {
+    let dir = link.parent()?;
+    let command = format!(
+        "/bin/mkdir -p {} && /bin/ln -s {} {}",
+        sh_quote(dir)?,
+        sh_quote(launcher)?,
+        sh_quote(link)?
+    );
+    Some(as_admin(&command))
+}
+
+/// The AppleScript that removes the link as an administrator.
+fn admin_remove_script(link: &Path) -> Option<String> {
+    Some(as_admin(&format!("/bin/rm {}", sh_quote(link)?)))
+}
+
+/// `command` in `do shell script "..." with administrator privileges`,
+/// escaped for an AppleScript string.
+fn as_admin(command: &str) -> String {
+    let escaped = command.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("do shell script \"{escaped}\" with administrator privileges")
+}
+
+/// `path` in single quotes for `sh` (`'` as `'\''`). `None` for a path
+/// that is not UTF-8 or has a control character.
+fn sh_quote(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!("'{}'", text.replace('\'', "'\\''")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kimbo-next-cli-{tag}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(std::fs::canonicalize(&dir).unwrap())
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Runs the tool; returns the status, stdout, stderr and the URLs.
+    fn run(args: &[&str], cwd: &Path) -> (u8, String, String, Vec<String>) {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let mut urls = Vec::new();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_cli_to(
+            &args,
+            cwd,
+            &mut |url| {
+                urls.push(url.to_string());
+                Ok(())
+            },
+            &mut out,
+            &mut err,
+        );
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+            urls,
+        )
+    }
+
+    fn enc(p: &Path) -> String {
+        p.to_str()
+            .unwrap()
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
+    }
+
+    fn scheme() -> &'static str {
+        crate::os::URL_SCHEME
+    }
+
+    #[test]
+    fn cli_quotes_and_resolves_paths() {
+        let t = Temp::new("paths");
+        let w = t.0.join("w");
+        std::fs::create_dir_all(w.join("a b")).unwrap();
+        std::fs::create_dir_all(w.join("c%d")).unwrap();
+        let (code, _, err, urls) = run(&["a b", "../w/c%d", "/tmp/x\ny"], &w);
+        assert_eq!(code, 1, "one was not a folder");
+        assert_eq!(
+            urls,
+            [
+                format!("{}://open?path={}", scheme(), enc(&w.join("a b"))),
+                format!("{}://open?path={}", scheme(), enc(&w.join("c%d"))),
+            ]
+        );
+        assert!(urls[0].ends_with("%2Fw%2Fa%20b"), "{}", urls[0]);
+        assert!(urls[1].ends_with("%2Fw%2Fc%25d"), "{}", urls[1]);
+        assert_eq!(err, format!("{CLI_NAME}: not a folder: /tmp/x?y\n"));
+        // Every URL is one Task 25 accepts, for the same folder.
+        for (url, dir) in urls.iter().zip([w.join("a b"), w.join("c%d")]) {
+            let request = crate::os::parse_open_url(url).expect("valid link");
+            assert_eq!(request.dir, dir);
+        }
+
+        // No folder: the current one. A file is not a folder.
+        let (code, _, _, urls) = run(&[], &w);
+        assert_eq!(code, 0);
+        assert_eq!(urls, [format!("{}://open?path={}", scheme(), enc(&w))]);
+        std::fs::write(w.join("f"), "x").unwrap();
+        let (code, _, err, urls) = run(&["f"], &w);
+        assert_eq!((code, urls.len()), (1, 0));
+        assert_eq!(err, format!("{CLI_NAME}: not a folder: f\n"));
+        // After `--` a name that looks like a flag is a folder.
+        std::fs::create_dir_all(w.join("-v")).unwrap();
+        let (code, out, _, urls) = run(&["--", "-v"], &w);
+        assert_eq!((code, out.as_str()), (0, ""));
+        assert_eq!(
+            urls,
+            [format!("{}://open?path={}", scheme(), enc(&w.join("-v")))]
+        );
+    }
+
+    #[test]
+    fn version_and_help_never_open() {
+        let t = Temp::new("version");
+        for flag in ["--version", "-v"] {
+            let (code, out, err, urls) = run(&[flag], &t.0);
+            assert_eq!(code, 0);
+            assert_eq!(out, "Kimbo Next 0.0.0-dev (dev)\n");
+            assert_eq!((err.as_str(), urls.len()), ("", 0));
+        }
+        for flag in ["--help", "-h"] {
+            let (code, out, err, urls) = run(&[flag], &t.0);
+            assert_eq!(code, 0);
+            assert!(out.starts_with(&format!("Usage: {CLI_NAME} ")), "{out}");
+            assert_eq!((err.as_str(), urls.len()), ("", 0));
+        }
+        let (code, out, err, urls) = run(&["--bogus", "."], &t.0);
+        assert_eq!(code, 2);
+        assert_eq!((out.as_str(), urls.len()), ("", 0));
+        assert!(
+            err.starts_with(&format!("{CLI_NAME}: unknown option: --bogus\nUsage: ")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn new_window_flag() {
+        let t = Temp::new("window");
+        let (code, _, _, urls) = run(&["--new-window", "."], &t.0);
+        assert_eq!(code, 0);
+        assert_eq!(
+            urls,
+            [format!("{}://open?path={}&window=new", scheme(), enc(&t.0))]
+        );
+        assert!(crate::os::parse_open_url(&urls[0]).unwrap().new_window);
+    }
+
+    #[test]
+    fn a_failed_open_is_reported() {
+        let t = Temp::new("fail");
+        let args = [OsString::from(".")];
+        let mut err = Vec::new();
+        let code = run_cli_to(
+            &args,
+            &t.0,
+            &mut |_| Err(io::Error::other("no app")),
+            &mut Vec::new(),
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            format!("{CLI_NAME}: could not open Kimbo Next: no app\n")
+        );
+    }
+
+    #[test]
+    fn never_targets_todays_app() {
+        assert_eq!(target_bundle_id(None).as_deref(), Ok(BUNDLE_ID));
+        #[cfg(not(feature = "crossover"))]
+        {
+            assert_eq!(BUNDLE_ID, "com.kimbo.terminal.next");
+            assert_eq!(
+                target_bundle_id(Some("com.kimbo.terminal.next")).as_deref(),
+                Ok("com.kimbo.terminal.next")
+            );
+            assert!(target_bundle_id(Some("com.kimbo.terminal")).is_err());
+            assert!(target_bundle_id(Some("com.example.other")).is_err());
+        }
+    }
+
+    #[test]
+    fn install_links_and_refuses_foreign() {
+        let t = Temp::new("install");
+        let bin = t.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let launcher = t.0.join("Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
+
+        assert_eq!(cli_status(&bin, &launcher), CliStatus::Missing);
+        let link = install_cli(&bin, &launcher).expect("installs");
+        assert_eq!(link, bin.join(CLI_NAME));
+        assert_eq!(cli_status(&bin, &launcher), CliStatus::Installed);
+        assert_eq!(std::fs::read_link(&link).unwrap(), launcher);
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), launcher);
+        // Again: still ours, nothing changes.
+        assert!(install_cli(&bin, &launcher).is_ok());
+        uninstall_cli(&bin, &launcher).expect("uninstalls");
+        assert!(
+            std::fs::symlink_metadata(&link).is_err(),
+            "our link is gone"
+        );
+        assert_eq!(cli_status(&bin, &launcher), CliStatus::Missing);
+
+        // A regular file (today's CLI, say): Foreign, never replaced or
+        // removed.
+        std::fs::write(&link, "someone else's").unwrap();
+        assert_eq!(cli_status(&bin, &launcher), CliStatus::Foreign);
+        assert!(matches!(
+            install_cli(&bin, &launcher),
+            Err(CliInstallError::Foreign(_))
+        ));
+        assert!(matches!(
+            uninstall_cli(&bin, &launcher),
+            Err(CliInstallError::Foreign(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "someone else's");
+
+        // A link to another program: Foreign too.
+        std::fs::remove_file(&link).unwrap();
+        let other = t.0.join("other");
+        std::fs::write(&other, "x").unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        assert_eq!(cli_status(&bin, &launcher), CliStatus::Foreign);
+        assert!(install_cli(&bin, &launcher).is_err());
+        assert!(uninstall_cli(&bin, &launcher).is_err());
+        assert_eq!(std::fs::read_link(&link).unwrap(), other);
+
+        // No launcher (not run from a bundle): nothing is linked.
+        std::fs::remove_file(&link).unwrap();
+        assert!(matches!(
+            install_cli(&bin, &t.0.join("nope")),
+            Err(CliInstallError::NoLauncher(_))
+        ));
+        assert!(std::fs::symlink_metadata(&link).is_err());
+    }
+
+    #[test]
+    fn admin_command_quotes_paths() {
+        let script = admin_script(
+            Path::new("/usr/local/bin/kimbo-next"),
+            Path::new("/Apps/It's \"Kimbo\" \\ Next.app/Contents/Resources/bin/kimbo-next"),
+        )
+        .expect("a script");
+        assert_eq!(
+            script,
+            "do shell script \"/bin/mkdir -p '/usr/local/bin' && /bin/ln -s \
+             '/Apps/It'\\\\''s \\\"Kimbo\\\" \\\\ Next.app/Contents/Resources/bin/kimbo-next' \
+             '/usr/local/bin/kimbo-next'\" with administrator privileges"
+        );
+        assert!(admin_script(Path::new("/usr/local/bin/k"), Path::new("/a\nb")).is_none());
+    }
+
+    #[test]
+    fn launcher_script_runs_cli_mode() {
+        let t = Temp::new("launcher");
+        let contents = t.0.join("Fake.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::create_dir_all(contents.join(LAUNCHER_IN_CONTENTS)).unwrap();
+        let app = contents.join("MacOS/kimbo-next");
+        std::fs::write(&app, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo-next");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        std::fs::copy(&source, &launcher).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for f in [&app, &launcher] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // Run through a link in another folder, as from /usr/local/bin.
+        let bin = t.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(&launcher, bin.join("kimbo-next")).unwrap();
+        let output = std::process::Command::new(bin.join("kimbo-next"))
+            .args(["a b", "--new-window", "$(touch pwned)"])
+            .current_dir(&t.0)
+            .output()
+            .expect("runs");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "--cli\na b\n--new-window\n$(touch pwned)\n"
+        );
+        assert!(!t.0.join("pwned").exists());
+    }
+}

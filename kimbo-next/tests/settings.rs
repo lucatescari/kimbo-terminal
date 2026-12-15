@@ -97,6 +97,13 @@ fn install_full(
         launch.pane.rows = 24;
         launch.pane.command = Some(command);
         cx.set_global(launch);
+        // The command line row looks in a temporary folder, never the
+        // real /usr/local/bin.
+        cx.set_global(kimbo_next::cli::CliPaths {
+            link_dir: home.join("cli-bin"),
+            launcher: home.join("no-launcher"),
+            ask_admin: false,
+        });
     });
     home
 }
@@ -3176,6 +3183,14 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
                 "Clears your preferences and applies the defaults.".to_string()
             ),
             (
+                "Command line tool".to_string(),
+                // The description, then the status line.
+                format!(
+                    "Open folders in Kimbo Next from any terminal with {} <folder>.Not installed",
+                    kimbo_next::cli::CLI_NAME
+                )
+            ),
+            (
                 CRASH.to_string(),
                 "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.".to_string()
             ),
@@ -3183,7 +3198,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
     );
     assert_eq!(
         vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
-        ["Performance", "Cursor", "Config", "Privacy"]
+        ["Performance", "Cursor", "Config", "Command line", "Privacy"]
             .map(gpui::SharedString::from)
             .to_vec()
     );
@@ -3472,6 +3487,74 @@ async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
         all_toasts(&mut vcx, a)
     );
     sentry::Hub::main().bind_client(None);
+}
+
+/// The Command line row installs the tool as a link in the folder the
+/// seam names (a temporary one here, never /usr/local/bin), uninstalls
+/// only its own link, and hides the button when another program's file is
+/// there.
+#[gpui::test]
+async fn advanced_row_installs(cx: &mut TestAppContext) {
+    use kimbo_next::cli::{CliPaths, CLI_NAME};
+    let home = install(cx);
+    let link_dir = home.join("bin");
+    let launcher = home.join("Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
+    cx.update(|cx| {
+        cx.set_global(CliPaths {
+            link_dir: link_dir.clone(),
+            launcher: launcher.clone(),
+            ask_admin: false,
+        })
+    });
+    let link = link_dir.join(CLI_NAME);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_advanced(&mut vcx, a);
+    const ROW: &str = "Command line tool";
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW).as_deref(),
+        Some("Not installed")
+    );
+    click_on(&mut vcx, "button:Install");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while value_shown(&mut vcx, &view, ROW).as_deref() == Some("Not installed") {
+        assert!(Instant::now() < deadline, "never installed");
+        settle(&mut vcx);
+    }
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW),
+        Some(format!("Installed at {}", link.display()))
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), launcher);
+
+    click_on(&mut vcx, "button:Uninstall");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while value_shown(&mut vcx, &view, ROW).as_deref() != Some("Not installed") {
+        assert!(Instant::now() < deadline, "never uninstalled");
+        settle(&mut vcx);
+    }
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "our link is gone"
+    );
+
+    // Another program's file: named, untouched, and no button.
+    std::fs::write(&link, "today's kimbo").unwrap();
+    a.update(&mut vcx, |root, window, cx| root.close_settings(window, cx))
+        .unwrap();
+    let view = open_advanced(&mut vcx, a);
+    assert_eq!(
+        value_shown(&mut vcx, &view, ROW),
+        Some(format!("Another program uses {}", link.display()))
+    );
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("button:Install").is_none(), "no Install");
+    assert!(
+        vcx.debug_bounds("button:Uninstall").is_none(),
+        "no Uninstall"
+    );
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), "today's kimbo");
 }
 
 // ---------------------------------------------------------------------------

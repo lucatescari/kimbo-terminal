@@ -1,15 +1,20 @@
-//! Advanced: history, cursor, the config file and the reset, and the crash
+//! Advanced: history, cursor, the config file and the reset, the command
+//! line tool (`crate::cli`: installed only on a click here), and the crash
 //! report opt-in (`crate::telemetry`, read at launch, so turning it on says
 //! it takes effect after a restart; turning it off closes the client now). Scrollback and cursor apply live to every
 //! pane in every window through the settings store.
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel, SharedString,
-    Subscription, Window,
+    div, AnyElement, App, AsyncApp, Context, Entity, FocusHandle, Focusable, PromptLevel,
+    SharedString, Subscription, Window,
 };
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::{PageBody, Row, Section};
+use crate::cli::{CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
 use crate::look::widgets::{button, chips, switch, ButtonKind, NumberField, NumberFieldEvent};
 use crate::settings::model::SCROLLBACK;
@@ -24,6 +29,7 @@ const CURSOR_BLINK: &str = "Cursor blink";
 const CONFIG: &str = "Config file";
 const RESET: &str = "Reset all settings";
 const CRASH: &str = "Send anonymous crash reports";
+const CLI_ROW: &str = "Command line tool";
 /// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
@@ -140,8 +146,69 @@ fn restart_note(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The command line row: what is at the link's place, and whether an
+/// install or uninstall is running.
+struct CliRow {
+    status: CliStatus,
+    busy: bool,
+}
+
+/// Install (or Uninstall): runs off the UI thread (it may wait for the
+/// administrator prompt), then shows the new status; a failure shows an
+/// error toast in `window`.
+fn cli_action(
+    install: bool,
+    row: Rc<RefCell<CliRow>>,
+    view: gpui::WeakEntity<SettingsView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if std::mem::replace(&mut row.borrow_mut().busy, true) {
+        return;
+    }
+    let paths = CliPaths::of(cx);
+    let handle = window.window_handle().downcast::<KimboWindow>();
+    let work = cx.background_spawn(async move {
+        let result = if install {
+            paths.install().map(|_| ())
+        } else {
+            paths.uninstall()
+        };
+        (result, paths.status())
+    });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let (result, status) = work.await;
+        cx.update(|cx| {
+            {
+                let mut row = row.borrow_mut();
+                row.status = status;
+                row.busy = false;
+            }
+            let _ = view.update(cx, |_, cx| cx.notify());
+            if let Err(error) = result {
+                let message = if install {
+                    "Couldn't install the command line tool"
+                } else {
+                    "Couldn't uninstall the command line tool"
+                };
+                let toast = Toast::error(message).detail(error.to_string());
+                let shown = handle.and_then(|h| {
+                    h.update(cx, |root, _, cx| root.show_toast(toast.clone(), cx))
+                        .ok()
+                });
+                if shown.is_none() {
+                    toast::show(cx, toast);
+                }
+            }
+        })
+    })
+    .detach();
+}
+
 pub(super) struct Advanced {
     scrollback: Entity<NumberField>,
+    cli: Rc<RefCell<CliRow>>,
+    cli_focus: FocusHandle,
     blink_focus: FocusHandle,
     crash_focus: FocusHandle,
     open_focus: FocusHandle,
@@ -173,6 +240,11 @@ impl Advanced {
             ];
         Advanced {
             scrollback,
+            cli: Rc::new(RefCell::new(CliRow {
+                status: CliPaths::of(cx).status(),
+                busy: false,
+            })),
+            cli_focus: cx.focus_handle(),
             blink_focus: cx.focus_handle(),
             crash_focus: cx.focus_handle(),
             open_focus: cx.focus_handle(),
@@ -251,6 +323,28 @@ impl PageBody for Advanced {
             }
         })
         .into_any_element();
+        let paths = CliPaths::of(cx);
+        let cli_status = self.cli.borrow().status;
+        let cli_control = match cli_status {
+            CliStatus::Foreign => div().into_any_element(),
+            status => {
+                let install = status == CliStatus::Missing;
+                let row = self.cli.clone();
+                let view = cx.entity().downgrade();
+                button(
+                    "advanced-cli",
+                    if install { "Install" } else { "Uninstall" },
+                    ButtonKind::Secondary,
+                    BUTTON_HEIGHT,
+                )
+                .disabled(self.cli.borrow().busy)
+                .track_focus(&self.cli_focus)
+                .on_click(move |window, cx| {
+                    cli_action(install, row.clone(), view.clone(), window, cx)
+                })
+                .into_any_element()
+            }
+        };
         vec![
             Section {
                 label: Some("Performance".into()),
@@ -290,6 +384,23 @@ impl PageBody for Advanced {
                 ],
             },
             Section {
+                label: Some("Command line".into()),
+                body: None,
+                footer: None,
+                rows: vec![Row {
+                    title: CLI_ROW.into(),
+                    description: Some(
+                        format!(
+                            "Open folders in {} from any terminal with {CLI_NAME} <folder>.",
+                            crate::APP_NAME
+                        )
+                        .into(),
+                    ),
+                    code: Some(paths.status_text(cli_status).into()),
+                    control: cli_control,
+                }],
+            },
+            Section {
                 label: Some("Privacy".into()),
                 body: None,
                 footer: None,
@@ -314,8 +425,14 @@ impl PageBody for Advanced {
             (CURSOR_BLINK.into(), self.blink_focus.clone()),
             ("Open in editor".into(), self.open_focus.clone()),
             ("Reset…".into(), self.reset_focus.clone()),
-            (CRASH.into(), self.crash_focus.clone()),
         ]
+        .into_iter()
+        .chain(
+            (self.cli.borrow().status != CliStatus::Foreign)
+                .then(|| (CLI_ROW.into(), self.cli_focus.clone())),
+        )
+        .chain([(CRASH.into(), self.crash_focus.clone())])
+        .collect()
     }
 
     /// `Scrollback lines`: the field's text. `Config file`: the path the
@@ -324,6 +441,7 @@ impl PageBody for Advanced {
         match label {
             SCROLLBACK_LABEL => Some(self.scrollback.read(cx).text(cx)),
             CONFIG => Some(shown_path(settings::data(cx))),
+            CLI_ROW => Some(CliPaths::of(cx).status_text(self.cli.borrow().status)),
             _ => None,
         }
     }

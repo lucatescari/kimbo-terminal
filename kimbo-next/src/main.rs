@@ -1,4 +1,11 @@
 fn main() {
+    // `--cli ...`: the command line tool (`packaging/bin/kimbo-next`),
+    // before anything else and before gpui: it hands folders to the app
+    // with `/usr/bin/open` and never opens a window itself.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if raw.first().is_some_and(|a| a == "--cli") {
+        std::process::exit(cli_main(&raw[1..]));
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--self-test <out.json>`: the data isolation check (tests/data_isolation.rs),
     // only with KIMBO_NEXT_SELF_TEST=1.
@@ -30,4 +37,32 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// The command line tool: the current folder, this bundle's id, `open`.
+fn cli_main(args: &[std::ffi::OsString]) -> i32 {
+    use kimbo_next::cli;
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("{}: no current folder: {error}", cli::CLI_NAME);
+            return 1;
+        }
+    };
+    let found = cli::running_bundle_id();
+    let bundle_id = match cli::target_bundle_id(found.as_deref()) {
+        Ok(id) => id,
+        Err(error) => {
+            eprintln!("{}: {error}", cli::CLI_NAME);
+            return 1;
+        }
+    };
+    let mut open = cli::open_with_system(&bundle_id);
+    i32::from(cli::run_cli_to(
+        args,
+        &cwd,
+        &mut open,
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr().lock(),
+    ))
 }

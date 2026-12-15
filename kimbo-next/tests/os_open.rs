@@ -787,3 +787,90 @@ async fn path_checks_run_off_the_calling_task(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_count(cx, a), 2);
 }
+
+// ---- Task 26: the command line tool ----
+
+/// The tool's links go through the same checked path: Task 25 accepts
+/// them, and like every link they ask first.
+#[gpui::test]
+async fn cli_links_open_after_the_question(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("from cli %x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let mut urls = Vec::new();
+    let code = kimbo_next::cli::run_cli_to(
+        &[std::ffi::OsString::from("from cli %x")],
+        &home,
+        &mut |url| {
+            urls.push(url.to_string());
+            Ok(())
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
+    cx.update(|cx| handle_open_urls(urls, cx));
+    assert_eq!(open_all_asked(cx, a), 1);
+    assert_eq!(tab_count(cx, a), 2);
+    assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
+}
+
+/// The real binary in command line mode prints and exits; it never starts
+/// the app. `--data-dir` without a value comes last so that, were `--cli`
+/// not handled first, the app's own argument check would refuse to start.
+#[test]
+fn binary_cli_mode_never_starts_the_app() {
+    let home = Temp::new("cli-bin");
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_kimbo-next"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("CFFIXED_USER_HOME", home.path())
+            .current_dir(home.path())
+            .output()
+            .expect("runs")
+    };
+    let out = run(&["--cli", "--version", "--data-dir"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Kimbo Next 0.0.0-dev (dev)\n"
+    );
+    let out = run(&["--cli", "--bogus", "--data-dir"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("unknown option: --bogus"),
+        "{out:?}"
+    );
+}
+
+/// The bundle carries the launcher at Contents/Resources/bin, executable,
+/// byte for byte the packaged one. Builds a bundle around a stand-in
+/// binary in a temporary folder; nothing is launched.
+#[test]
+fn bundle_carries_the_launcher() {
+    let tmp = Temp::new("bundle");
+    let fake = tmp.path().join("bin");
+    std::fs::write(&fake, "not a real binary").unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::process::Command::new(root.join("scripts/bundle-app.sh"))
+        .arg(&fake)
+        .arg("1.2.3")
+        .arg("test")
+        .arg(tmp.path().join("out"))
+        .output()
+        .expect("bundle-app runs");
+    assert!(out.status.success(), "{out:?}");
+    let launcher = tmp
+        .path()
+        .join("out/Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+    assert_eq!(
+        std::fs::read(&launcher).expect("launcher in the bundle"),
+        std::fs::read(root.join("packaging/bin/kimbo-next")).unwrap()
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&launcher).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "executable: {mode:o}");
+}
