@@ -205,6 +205,9 @@ pub(crate) enum QuitPending {
     In(gpui::AnyWindowHandle),
     /// The app-level busy check runs (no Kimbo window was in front).
     App,
+    /// The quit is decided and under way: the app is ending, so nothing
+    /// asks or quits again.
+    Quitting,
 }
 
 impl gpui::Global for QuitPending {}
@@ -214,7 +217,7 @@ pub(crate) fn quit_pending(cx: &App) -> bool {
     match cx.try_global::<QuitPending>().copied().unwrap_or_default() {
         QuitPending::None => false,
         QuitPending::In(window) => cx.windows().contains(&window),
-        QuitPending::App => true,
+        QuitPending::App | QuitPending::Quitting => true,
     }
 }
 
@@ -281,7 +284,7 @@ pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut
     if cx.has_global::<QuitRequests>() {
         cx.global_mut::<QuitRequests>().0 += 1;
     }
-    set_quit_pending(cx, QuitPending::None);
+    set_quit_pending(cx, QuitPending::Quitting);
     cx.quit();
 }
 

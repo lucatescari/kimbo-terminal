@@ -779,8 +779,15 @@ async fn one_dialog_for_racing_requests(cx: &mut TestAppContext) {
     assert!(gone_within(pid, Duration::from_secs(2)));
     keys(cx, b, "tab enter");
     assert_eq!(quits(cx), 1, "quit not exactly once");
+    // The quit is under way (gpui's test platform never ends the app): a
+    // late ⌘Q, once the ended shells are gone, neither quits again nor
+    // asks.
+    std::thread::sleep(Duration::from_millis(500));
+    cx.run_until_parked();
     dispatch(cx, b, Quit);
     cx.run_until_parked();
+    assert_eq!(quits(cx), 1, "a Quit after the quit quit again");
+    assert!(!dialog_up(cx, b), "a Quit after the quit asked");
 }
 
 /// The red light on a busy window asks "Close window?"; confirming closes
