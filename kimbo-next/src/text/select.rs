@@ -70,7 +70,8 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// A selection that starts and ends at `at`. In `Cell` and `Block` mode
+    /// A selection that starts and ends at `at` (its column clamped to the
+    /// grid, as [`Self::extend`] clamps). In `Cell` and `Block` mode
     /// it covers nothing yet; in `Word` and `Line` mode the unit at `at`.
     /// `None` for a row outside history and screen.
     pub fn new(
@@ -79,6 +80,10 @@ impl Selection {
         side: Side,
         mode: SelectionMode,
     ) -> Option<Selection> {
+        let at = GridPoint {
+            col: at.col.min(engine.size().0.saturating_sub(1)),
+            ..at
+        };
         let point = SelPoint {
             at: anchor(engine, at)?,
             side,
@@ -741,5 +746,37 @@ mod tests {
                 })
             );
         }
+    }
+
+    /// Task 3 review: a press past the last column starts on the last
+    /// column, as `extend` clamps the head.
+    #[test]
+    fn new_clamps_the_column() {
+        for e in fed(10, 3, 10, "abcdefghij") {
+            let e = &*e;
+            let s = Selection::new(e, gp(0, 40), Side::Right, SelectionMode::Cell).unwrap();
+            assert_eq!(s.anchor.at.col, 9);
+            let mut s = Selection::new(e, gp(0, 40), Side::Left, SelectionMode::Cell).unwrap();
+            s.extend(e, gp(0, 8), Side::Left);
+            assert_eq!(s.text(e).as_deref(), Some("i"));
+        }
+    }
+
+    /// Task 3 review: once the anchor's row is evicted while the head's
+    /// row survives, the selection covers nothing (never a part of it).
+    #[test]
+    fn evicted_anchor_ends_the_selection() {
+        let mut e = KimboVtEngine::new(20, 3, 5);
+        e.feed(b"first\r\nsecond\r\nthird");
+        let mut s = Selection::new(&e, gp(0, 0), Side::Left, SelectionMode::Cell).unwrap();
+        s.extend(&e, gp(2, 4), Side::Right);
+        assert!(s.span(&e).is_some());
+        // Six more rows: "first" (now history) is evicted from a
+        // scrollback of 5; "third" is still there.
+        e.feed(b"\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        assert!(locate(&e, s.head.at).is_some(), "the head's row survives");
+        assert_eq!(locate(&e, s.anchor.at), None, "the anchor's row is gone");
+        assert_eq!(s.span(&e), None);
+        assert_eq!(s.text(&e), None);
     }
 }
