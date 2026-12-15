@@ -28,6 +28,9 @@ pub const DEFAULT_ROWS: u32 = 12;
 const MAX_ALLOC: u64 = 192 * 1024 * 1024;
 /// The longest name the fallback line prints.
 const MAX_NAME_CHARS: usize = 120;
+/// How many decoded bytes [`measure`] reads from the front of an image: the
+/// headers, EXIF included, sit there in every file a program sends.
+const HEAD_BYTES: usize = 64 * 1024;
 
 /// One axis of an image's requested size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,21 +190,8 @@ pub fn decode_counted(
         });
     };
     // The header first: a few bytes can promise a gigantic image.
-    let (w, h, frames) = dimensions(format, &bytes).ok_or(Refusal::DecodeFailed)?;
-    let pixels = u64::from(w) * u64::from(h) * u64::from(frames.max(1));
-    if w == 0 || h == 0 {
-        return Err(Refusal::DecodeFailed);
-    }
-    if w > MAX_SOURCE_EDGE || h > MAX_SOURCE_EDGE || pixels > MAX_DECODED_PIXELS {
-        return Err(Refusal::TooLarge);
-    }
-    let fmt = match format {
-        ImageFormat::Png => image::ImageFormat::Png,
-        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
-        ImageFormat::Gif => image::ImageFormat::Gif,
-        _ => image::ImageFormat::WebP,
-    };
-    let mut decoder = ImageReader::with_format(Cursor::new(&bytes), fmt)
+    checked_dimensions(format, &bytes)?;
+    let mut decoder = ImageReader::with_format(Cursor::new(&bytes), image_format(format))
         .into_decoder()
         .map_err(|_| Refusal::DecodeFailed)?;
     let mut limits = Limits::default();
@@ -233,6 +223,84 @@ pub fn decode_counted(
         rgba: Arc::new(RenderImage::new([Frame::new(data)])),
         px,
     })
+}
+
+/// The size in pixels [`decode`] would give `b64`, from its header only,
+/// under the same caps and with EXIF orientation applied. Cheap enough to
+/// answer an engine's image hold at once (it decodes at most
+/// [`HEAD_BYTES`]), and it does not allocate pixels. An image it measures
+/// can still fail to decode (corrupt data past the header); the app prints
+/// the fallback line then.
+pub fn measure(b64: &[u8], args: &ImageArgs) -> Result<(u32, u32), Refusal> {
+    if !args.inline {
+        return Err(Refusal::DownloadOnly);
+    }
+    // Decoded size over the cap: decode would refuse it as well. Only a
+    // body that could pass the cap needs the exact count.
+    if b64.len() / 4 * 3 > MAX_BYTES as usize {
+        let sextets = b64
+            .iter()
+            .filter(|c| !matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b'='))
+            .count();
+        if sextets * 6 / 8 > MAX_BYTES as usize {
+            return Err(Refusal::TooLarge);
+        }
+    }
+    let head = decode_base64_head(b64, HEAD_BYTES)?;
+    let Some(format) = sniff(&head) else {
+        return Err(if looks_like_other_format(&head) {
+            Refusal::Unsupported
+        } else {
+            Refusal::Invalid
+        });
+    };
+    let (w, h) = checked_dimensions(format, &head)?;
+    // EXIF orientation, read the way decode reads it. A header the decoder
+    // cannot open from the head alone is taken as not rotated.
+    let swap = ImageReader::with_format(Cursor::new(&head), image_format(format))
+        .into_decoder()
+        .ok()
+        .and_then(|mut d| d.orientation().ok())
+        .is_some_and(|o| {
+            use image::metadata::Orientation::*;
+            matches!(o, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH)
+        });
+    let (w, h) = if swap { (h, w) } else { (w, h) };
+    Ok(scaled_to_edge(w, h))
+}
+
+/// The header's size within the pixel caps (frames counted).
+fn checked_dimensions(format: ImageFormat, bytes: &[u8]) -> Result<(u32, u32), Refusal> {
+    let (w, h, frames) = dimensions(format, bytes).ok_or(Refusal::DecodeFailed)?;
+    let pixels = u64::from(w) * u64::from(h) * u64::from(frames.max(1));
+    if w == 0 || h == 0 {
+        return Err(Refusal::DecodeFailed);
+    }
+    if w > MAX_SOURCE_EDGE || h > MAX_SOURCE_EDGE || pixels > MAX_DECODED_PIXELS {
+        return Err(Refusal::TooLarge);
+    }
+    Ok((w, h))
+}
+
+fn image_format(format: ImageFormat) -> image::ImageFormat {
+    match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        _ => image::ImageFormat::WebP,
+    }
+}
+
+/// The size after decode's scale-down to [`MAX_EDGE`], rounded as
+/// `DynamicImage::resize` rounds.
+fn scaled_to_edge(w: u32, h: u32) -> (u32, u32) {
+    if w.max(h) <= MAX_EDGE {
+        return (w, h);
+    }
+    let edge = f64::from(MAX_EDGE);
+    let ratio = (edge / f64::from(w)).min(edge / f64::from(h));
+    let side = |n: u32| ((f64::from(n) * ratio).round() as u32).max(1);
+    (side(w), side(h))
 }
 
 /// Magic bytes of formats Kimbo knows but does not draw, and SVG/XML text.
@@ -297,6 +365,41 @@ fn decode_base64(input: &[u8], max: usize, read: &mut usize) -> Result<Vec<u8>, 
         }
     }
     // A lone leftover sextet is not a byte.
+    if bits >= 6 || out.is_empty() {
+        return Err(Refusal::Invalid);
+    }
+    Ok(out)
+}
+
+/// The first `max` bytes `input` decodes to (all of them when it is
+/// shorter), with decode_base64's rules for the part read.
+fn decode_base64_head(input: &[u8], max: usize) -> Result<Vec<u8>, Refusal> {
+    let mut out = Vec::with_capacity((input.len() / 4 * 3).min(max) + 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    let mut padded = false;
+    for &c in input {
+        if out.len() >= max {
+            return Ok(out);
+        }
+        if matches!(c, b' ' | b'\t' | b'\r' | b'\n') {
+            continue;
+        }
+        if c == b'=' {
+            padded = true;
+            continue;
+        }
+        let v = match b64_value(c) {
+            Some(v) if !padded => v,
+            _ => return Err(Refusal::Invalid),
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
     if bits >= 6 || out.is_empty() {
         return Err(Refusal::Invalid);
     }

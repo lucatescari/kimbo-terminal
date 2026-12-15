@@ -189,3 +189,85 @@ fn fallback_name_cannot_inject_escapes() {
     let line = fallback_line(&a, Refusal::Invalid, None);
     assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
 }
+
+/// `tiny.jpg` with an EXIF APP1 segment saying orientation 6 (rotate 90).
+fn rotated_jpeg() -> Vec<u8> {
+    let jpg = fixture("tiny.jpg");
+    // TIFF, big endian: header, one IFD entry (0x0112 SHORT 1 = 6), no next IFD.
+    let mut tiff = b"MM\0\x2a\0\0\0\x08".to_vec();
+    tiff.extend_from_slice(&[0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend_from_slice(&tiff);
+    let mut out = jpg[..2].to_vec();
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&jpg[2..]);
+    out
+}
+
+/// The header-only measure gives the size decode draws, for every fixture,
+/// an EXIF rotated JPEG and an image past the edge cap.
+#[test]
+fn measure_matches_decode() {
+    let big = {
+        let img = image::ImageBuffer::from_pixel(5000, 37, image::Rgb([9u8, 9, 9]));
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    };
+    let cases = [
+        ("tiny.png", fixture("tiny.png")),
+        ("tiny.jpg", fixture("tiny.jpg")),
+        ("tiny.gif", fixture("tiny.gif")),
+        ("tiny.webp", fixture("tiny.webp")),
+        ("rotated.jpg", rotated_jpeg()),
+        ("big.png", big),
+    ];
+    for (name, bytes) in cases {
+        let data = b64(&bytes);
+        let decoded = decode(&data, &inline()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(measure(&data, &inline()), Ok(decoded.px), "{name}");
+    }
+    // The rotation really swaps the sides (tiny.jpg is 5 x 4).
+    assert_eq!(measure(&b64(&rotated_jpeg()), &inline()), Ok((4, 5)));
+}
+
+/// Measure reads the header only: a valid header followed by megabytes of
+/// data is answered from the header, and the caps are decode's.
+#[test]
+fn measure_reads_the_header_and_keeps_the_caps() {
+    let mut png = fixture("tiny.png");
+    png.extend(std::iter::repeat_n(0u8, 6 * 1024 * 1024));
+    assert_eq!(measure(&b64(&png), &inline()), Ok((3, 2)));
+
+    let mut png = fixture("tiny.png");
+    png[16..20].copy_from_slice(&20000u32.to_be_bytes());
+    png[20..24].copy_from_slice(&20000u32.to_be_bytes());
+    assert_eq!(measure(&b64(&png), &inline()), Err(Refusal::TooLarge));
+    png[16..20].copy_from_slice(&8000u32.to_be_bytes());
+    png[20..24].copy_from_slice(&4000u32.to_be_bytes());
+    assert_eq!(measure(&b64(&png), &inline()), Err(Refusal::TooLarge));
+    png[16..20].copy_from_slice(&0u32.to_be_bytes());
+    assert_eq!(measure(&b64(&png), &inline()), Err(Refusal::DecodeFailed));
+
+    // More than MAX_BYTES of data, even behind a good header.
+    let mut huge = b64(&fixture("tiny.png"));
+    huge.resize(14 * 1024 * 1024, b'A');
+    assert_eq!(measure(&huge, &inline()), Err(Refusal::TooLarge));
+
+    assert_eq!(
+        measure(&b64(&fixture("tiny.svg")), &inline()),
+        Err(Refusal::Unsupported)
+    );
+    assert_eq!(
+        measure(&b64(b"hello, not an image"), &inline()),
+        Err(Refusal::Invalid)
+    );
+    assert_eq!(measure(b"@@@@", &inline()), Err(Refusal::Invalid));
+    assert_eq!(
+        measure(&b64(&fixture("tiny.png")), &parse_args("inline=0")),
+        Err(Refusal::DownloadOnly)
+    );
+}
