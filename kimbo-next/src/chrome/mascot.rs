@@ -1,18 +1,15 @@
-//! The Kimbo badge (spec 9, ruling 4): a static `>_<` text badge in the
-//! corner the settings name, over the pane. It replaces today's PNG
-//! mascot; moods shown as other faces come in phase 2.
+//! The Kimbo badge's place (spec 9, ruling 4): a text badge in the corner
+//! the settings name, over the pane. It replaces today's PNG mascot; the
+//! face follows the mood ([`crate::mascot::view`] draws it).
 
-use gpui::prelude::*;
-use gpui::{div, point, px, AnyElement, FontWeight, Pixels, Point, Role, Size};
-use kimbo_config::look::{Corner, MascotSettings, GEIST_MONO};
+use gpui::{point, px, Pixels, Point, Size};
+use kimbo_config::look::Corner;
 
 use crate::look::metrics::{
-    BADGE_HEIGHT, BADGE_MARGIN_BOTTOM, BADGE_MARGIN_TOP, BADGE_MARGIN_X, BADGE_RADIUS, BADGE_TEXT,
-    BADGE_WIDTH, LINE, PANE_TOP,
+    BADGE_HEIGHT, BADGE_MARGIN_BOTTOM, BADGE_MARGIN_TOP, BADGE_MARGIN_X, BADGE_WIDTH, PANE_TOP,
 };
-use crate::look::{Look, TokenKey};
 
-/// The badge's face (moods come in phase 2).
+/// The badge's resting face (the idle mood's).
 pub const FACE: &str = ">_<";
 /// What VoiceOver reads for the badge.
 pub const LABEL: &str = "Kimbo";
@@ -39,40 +36,6 @@ pub fn badge_origin(corner: Corner, window: Size<Pixels>) -> Point<Pixels> {
     let x = left.unwrap_or_else(|| f32::from(window.width) - right.unwrap_or(0.0) - BADGE_WIDTH);
     let y = top.unwrap_or_else(|| f32::from(window.height) - bottom.unwrap_or(0.0) - BADGE_HEIGHT);
     point(px(x), px(y))
-}
-
-/// The badge, positioned absolutely in the window's root; `None` when the
-/// mascot is turned off.
-pub fn badge(settings: &MascotSettings, look: &Look) -> Option<AnyElement> {
-    if !settings.enabled {
-        return None;
-    }
-    let [left, top, right, bottom] = insets(settings.corner);
-    let el = div()
-        .id("mascot-badge")
-        .debug_selector(|| "mascot-badge".into())
-        .role(Role::Image)
-        .aria_label(LABEL)
-        .absolute()
-        .when_some(left, |el, v| el.left(px(v)))
-        .when_some(top, |el, v| el.top(px(v)))
-        .when_some(right, |el, v| el.right(px(v)))
-        .when_some(bottom, |el, v| el.bottom(px(v)))
-        .w(px(BADGE_WIDTH))
-        .h(px(BADGE_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(BADGE_RADIUS))
-        .bg(look.color(TokenKey::Surface))
-        .border(px(LINE))
-        .border_color(look.color(TokenKey::LineStrong))
-        .font_family(GEIST_MONO)
-        .text_size(px(BADGE_TEXT))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(look.color(TokenKey::Fg))
-        .child(FACE);
-    Some(el.into_any_element())
 }
 
 #[cfg(test)]

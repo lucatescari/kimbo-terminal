@@ -427,6 +427,11 @@ impl Tabs {
         });
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+            // The view forwards these only with shell integration on;
+            // starts and ends need not pair up.
+            if let TerminalEvent::Engine(EngineEvent::Command(command)) = event {
+                this.on_command(*command, cx);
+            }
             if *event == TerminalEvent::PromptJumpUnavailable {
                 this.on_prompt_jump_unavailable(window, cx);
             }
@@ -899,7 +904,7 @@ impl Tabs {
                     cx.notify();
                 }
             }
-            // The mascot reacts to these (Task 16).
+            // The window sends these to its mascot (`spawn_view`).
             EngineEvent::Command(_) => {}
             // The view keeps these.
             EngineEvent::ColorsChanged

@@ -15,13 +15,13 @@ use gpui::{
 };
 use kimbo_config::look::TerminalFont;
 
-use crate::chrome::mascot::badge;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
 use crate::look::{self, Base, Look, TokenKey};
+use crate::mascot::{KimboEvent, Mascot};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
@@ -122,6 +122,8 @@ pub struct KimboWindow {
     /// query and toggles survive.
     find_bar: Option<Entity<FindBar>>,
     find_open: bool,
+    /// The window's mascot (A9).
+    mascot: Entity<Mascot>,
     /// A tab's name being edited, and the open tab menu
     /// ([`crate::chrome::tab_rename`]).
     pub(crate) tab_rename: Option<crate::chrome::tab_rename::TabRename>,
@@ -309,6 +311,9 @@ impl KimboWindow {
             }
         });
         let focus_handle = cx.focus_handle();
+        let root = cx.entity().downgrade();
+        let mascot = cx.new(|cx| Mascot::new(root, cx));
+        crate::mascot::view::register(cx, window.window_handle().window_id(), &mascot);
         let mut tabs = Tabs::new();
         let (cwds, active) = startup.unwrap_or((vec![None], 0));
         // Keys go to the terminal in front (`new_tab_at` focuses it); the
@@ -382,6 +387,7 @@ impl KimboWindow {
             look_font: look.font.clone(),
             find_bar: None,
             find_open: false,
+            mascot,
             tab_rename: None,
             tab_menu: None,
             _find_events: None,
@@ -492,6 +498,25 @@ impl KimboWindow {
         &self.tabs
     }
 
+    /// The window's mascot.
+    pub fn mascot(&self) -> &Entity<Mascot> {
+        &self.mascot
+    }
+
+    /// A command started or ended in one of this window's panes.
+    pub(crate) fn on_command(&self, command: crate::engine::CommandEvent, cx: &mut Context<Self>) {
+        let event = match command {
+            crate::engine::CommandEvent::Started => KimboEvent::CommandStart,
+            crate::engine::CommandEvent::Ended { exit } => KimboEvent::CommandEnd { exit },
+        };
+        self.mascot_event(event, cx);
+    }
+
+    /// Sends `event` to this window's mascot.
+    fn mascot_event(&self, event: KimboEvent, cx: &mut Context<Self>) {
+        self.mascot.update(cx, |m, cx| m.event(event, cx));
+    }
+
     pub(crate) fn tabs_mut(&mut self) -> &mut Tabs {
         &mut self.tabs
     }
@@ -511,7 +536,11 @@ impl KimboWindow {
             Some(s) => s.launch_dir(focused),
             None => focused,
         };
+        let before = self.tabs.len();
         self.new_tab_in(cwd, window, cx);
+        if self.tabs.len() > before {
+            self.mascot_event(KimboEvent::TabCreated, cx);
+        }
     }
 
     /// Opens a tab in front in `cwd` (`None`: the launch's default
@@ -1071,6 +1100,7 @@ impl KimboWindow {
             window.play_system_bell();
             return;
         }
+        self.mascot_event(KimboEvent::PaneSplit, cx);
         self.after_focus_change(window, cx);
     }
 
@@ -1194,7 +1224,7 @@ impl KimboWindow {
         // does not close the palette in turn.
         self.close_settings(window, cx);
         self.close_welcome(window, cx);
-        // Mascot hook: the mascot block plays "curious" here.
+        self.mascot_event(KimboEvent::PaletteOpened, cx);
         let target = self
             .tabs
             .active_view()
@@ -1217,8 +1247,11 @@ impl KimboWindow {
             PaletteEvent::OpenProject(path) => {
                 let path = path.clone();
                 this.close_palette(window, cx);
-                // Mascot hook: the mascot block plays "excited" here.
+                let before = this.tabs.len();
                 this.new_tab_in(Some(path.clone()), window, cx);
+                if this.tabs.len() > before {
+                    this.mascot_event(KimboEvent::ProjectOpened, cx);
+                }
                 settings::update(cx, |s| s.prefs.last_workspace = Some(path));
             }
             PaletteEvent::ActivateTab(id) => {
@@ -1281,7 +1314,7 @@ impl KimboWindow {
             && self.find_bar.as_ref().is_some_and(|bar| {
                 gpui::Focusable::focus_handle(bar.read(cx), cx).contains_focused(window, cx)
             });
-        // Mascot hook: the mascot block plays "curious" here.
+        self.mascot_event(KimboEvent::SettingsOpened, cx);
         let view = cx.new(|cx| SettingsView::new(page, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             SettingsEvent::Dismiss => this.close_settings(window, cx),
@@ -1627,9 +1660,23 @@ impl Render for KimboWindow {
         // The badge hides while Settings is open (Part 1 section 18). It
         // also sits over the find bar's next and close buttons, so it steps
         // aside while the bar is open in this window.
-        let mascot = (!self.find_open && self.settings.is_none())
-            .then(|| badge(&look.mascot, look))
-            .flatten();
+        let mascot_shown = !self.find_open
+            && self.settings.is_none()
+            && look.mascot.enabled
+            && !self.mascot.read(cx).hidden();
+        let mascot = if mascot_shown {
+            Some(self.mascot.clone())
+        } else {
+            self.mascot.update(cx, |m, _| m.not_drawn());
+            None
+        };
+        // The app's first window greets, after its first frame.
+        if crate::mascot::view::take_app_start(cx) {
+            let greeter = self.mascot.downgrade();
+            cx.defer(move |cx| {
+                let _ = greeter.update(cx, |m, cx| m.event(KimboEvent::AppStart, cx));
+            });
+        }
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
@@ -1637,7 +1684,9 @@ impl Render for KimboWindow {
             // Escape ends a tab drag before the terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape"
-                    && (this.tab_strip.cancel() || this.close_tab_menu(cx))
+                    && (this.tab_strip.cancel()
+                        || this.close_tab_menu(cx)
+                        || this.mascot.update(cx, |m, cx| m.close_menu(cx)))
                 {
                     cx.stop_propagation();
                     cx.notify();
