@@ -44,6 +44,21 @@ const MAX_PWD: usize = 4096;
 /// leaves room for a full [`MAX_IMAGE_OSC`] image.
 pub const MAX_IMAGE_PARTS: usize = 1 << 18;
 
+/// The most images whose rows the terminal follows for
+/// [`Event::ImagesCleared`]; older ones are forgotten (an app keeps fewer).
+pub const MAX_IMAGE_SPANS: usize = 256;
+
+/// The rows an inline image covers: its anchor row and the rows below it
+/// the cursor moved over for it (1 until its height is known).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImageSpan {
+    token: u64,
+    anchor: crate::storage::row::RowId,
+    rows: u16,
+    /// Placed on the alternate screen.
+    alt: bool,
+}
+
 /// An OSC 1337 multipart image being received.
 #[derive(Debug)]
 pub(crate) struct Multipart {
@@ -137,6 +152,7 @@ impl Terminal {
             return false;
         }
         self.core.image_hold = None;
+        self.core.set_image_rows(token, rows);
         if let Some(text) = fallback {
             // Printed by the core directly, not parsed: the parser may sit
             // inside a sequence (an ST terminator's second byte) and the
@@ -329,11 +345,69 @@ impl Core {
             col: x,
             token,
         }));
+        if self.image_spans.len() == MAX_IMAGE_SPANS {
+            self.image_spans.pop_front();
+        }
+        self.image_spans.push_back(ImageSpan {
+            token,
+            anchor,
+            rows: 1,
+            alt: self.alt_active,
+        });
         match advance {
-            ImageAdvance::Cells(rows) => self.advance_below_image(rows),
+            ImageAdvance::Cells(rows) => {
+                self.set_image_rows(token, rows);
+                self.advance_below_image(rows);
+            }
             ImageAdvance::App if self.pause_for_images => self.image_hold = Some(token),
             ImageAdvance::App | ImageAdvance::None => {}
         }
+    }
+
+    /// Image `token` is `rows` rows high (at least its anchor row).
+    fn set_image_rows(&mut self, token: u64, rows: u16) {
+        if let Some(span) = self.image_spans.iter_mut().rev().find(|s| s.token == token) {
+            span.rows = rows.max(1);
+        }
+    }
+
+    /// Active rows `ys` were cleared in full: the images with a row among
+    /// them are reported gone ([`Event::ImagesCleared`]). Costs nothing
+    /// without images.
+    pub(crate) fn clear_images_on(&mut self, ys: std::ops::Range<u16>) {
+        if self.image_spans.is_empty() || ys.is_empty() {
+            return;
+        }
+        let pages = &self.screen.pages;
+        let base = pages.scrollback_rows();
+        let (lo, hi) = (base + usize::from(ys.start), base + usize::from(ys.end));
+        let alt = self.alt_active;
+        let mut cleared = Vec::new();
+        self.image_spans.retain(|span| {
+            let Some(top) = pages.find_row(span.anchor) else {
+                // A row of the other screen is not here. One of this
+                // screen that is gone took its image along (the view drops
+                // it with its rows): forget it, so erases stay cheap.
+                return span.alt != alt;
+            };
+            if top < hi && lo < top + usize::from(span.rows) {
+                cleared.push(span.token);
+                return false;
+            }
+            true
+        });
+        if !cleared.is_empty() {
+            self.events.push(Event::ImagesCleared(cleared));
+        }
+    }
+
+    /// Every image is gone (RIS).
+    pub(crate) fn clear_all_images(&mut self) {
+        if self.image_spans.is_empty() {
+            return;
+        }
+        let cleared = self.image_spans.drain(..).map(|s| s.token).collect();
+        self.events.push(Event::ImagesCleared(cleared));
     }
 
     /// `rows` CR LFs, scrolling as needed, at most a screen's worth: the
@@ -783,5 +857,104 @@ mod tests {
         assert_eq!(t.image_hold(), None);
         assert_eq!(t.feed_pausing(b"after"), 5);
         assert_eq!(row(&t, 3), "after");
+    }
+
+    fn cleared(t: &mut Terminal) -> Vec<u64> {
+        t.drain_events()
+            .filter_map(|e| match e {
+                Event::ImagesCleared(tokens) => Some(tokens),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// A 2 row image at row 2 (token 1), the cursor then on row 4.
+    fn with_image() -> Terminal {
+        let mut t = term(20, 10);
+        t.feed(b"\r\n\r\n\x1b]1337;File=inline=1;width=4;height=2:QUJD\x07");
+        assert_eq!(images(&mut t).len(), 1);
+        assert_eq!(t.cursor().y, 4);
+        t
+    }
+
+    #[test]
+    fn clearing_an_image_row_reports_it_once() {
+        // ED 2, ED 0 above the image, ED 0 over its second row, ED 1 over
+        // it, EL 2 on its top row, EL 0 from column 0, RIS.
+        for (what, seq) in [
+            ("ED 2", &b"\x1b[2J"[..]),
+            ("ED 0 from row 1", b"\x1b[2;5H\x1b[J"),
+            ("ED 0 over its second row", b"\x1b[4;1H\x1b[J"),
+            ("ED 1 below it", b"\x1b[6;1H\x1b[1J"),
+            ("EL 2", b"\x1b[3;5H\x1b[2K"),
+            ("EL 0 from column 0", b"\x1b[4;1H\x1b[K"),
+            ("RIS", b"\x1bc"),
+        ] {
+            let mut t = with_image();
+            t.feed(seq);
+            assert_eq!(cleared(&mut t), [1], "{what}");
+            t.feed(seq);
+            assert_eq!(cleared(&mut t), [] as [u64; 0], "{what} again");
+        }
+    }
+
+    #[test]
+    fn clearing_other_rows_or_part_of_one_keeps_the_image() {
+        for (what, seq) in [
+            ("ED 0 below it", &b"\x1b[5;1H\x1b[J"[..]),
+            ("ED 1 above it", b"\x1b[2;20H\x1b[1J"),
+            ("EL 0 right of column 5", b"\x1b[3;6H\x1b[K"),
+            ("EL 1 left of column 5", b"\x1b[3;5H\x1b[1K"),
+            ("EL 2 on another row", b"\x1b[1;1H\x1b[2K"),
+            ("ED 3 (history only)", b"\x1b[3J"),
+        ] {
+            let mut t = with_image();
+            t.feed(seq);
+            assert_eq!(cleared(&mut t), [] as [u64; 0], "{what}");
+        }
+    }
+
+    #[test]
+    fn clearing_the_alternate_screen_keeps_primary_images() {
+        let mut t = with_image();
+        t.feed(b"\x1b[?1049h\x1b[2J");
+        assert_eq!(cleared(&mut t), [] as [u64; 0]);
+        t.feed(b"\x1b[?1049l\x1b[2J");
+        assert_eq!(cleared(&mut t), [1]);
+    }
+
+    /// T21 review minor: an image whose rows left the history is
+    /// forgotten at the next full-row erase (the view drops it with its
+    /// rows), so erases stay cheap. Primary images survive an erase on the
+    /// alternate screen, where their rows cannot be found either.
+    #[test]
+    fn evicted_image_spans_are_pruned() {
+        let mut t = Terminal::new(
+            20,
+            10,
+            Config {
+                scrollback_lines: 5,
+                ..Config::default()
+            },
+        );
+        t.feed(b"\x1b]1337;File=inline=1;width=4;height=2:QUJD\x07");
+        t.feed(b"\x1b]1337;File=inline=1;width=4;height=2:QUJD\x07");
+        assert_eq!(images(&mut t).len(), 2);
+        t.feed(b"\x1b[?1049h\x1b[2J");
+        assert_eq!(t.core.image_spans.len(), 2, "kept on the alternate");
+        t.feed(b"\x1b[?1049l");
+        t.feed("x\r\n".repeat(100).as_bytes());
+        t.feed(b"\x1b[2K");
+        assert_eq!(cleared(&mut t), [] as [u64; 0]);
+        assert!(t.core.image_spans.is_empty(), "both rows left the history");
+    }
+
+    #[test]
+    fn a_selective_erase_clears_the_image_too() {
+        // An image is not a protected cell.
+        let mut t = with_image();
+        t.feed(b"\x1b[?2J");
+        assert_eq!(cleared(&mut t), [1]);
     }
 }

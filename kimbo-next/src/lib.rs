@@ -22,6 +22,7 @@ pub mod self_test;
 pub mod settings;
 pub mod settings_ui;
 pub mod startup;
+pub mod tab_drag;
 pub mod tabs;
 pub mod term_view;
 pub mod text;

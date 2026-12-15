@@ -1,0 +1,461 @@
+//! Pixel tests of plan 6 on the real Metal renderer: inline images and
+//! the scrollbar.
+//!
+//! Every pane runs `/bin/sh` with an empty `ENV` and a temporary `HOME`;
+//! it hides the cursor, turns echo off and prints each line the test
+//! writes as a `printf` format, so an OSC 1337 image goes to the engine
+//! as sent. Nothing is stubbed: the frame is drawn by gpui's
+//! `MetalHeadlessRenderer` and read back (see `support`).
+//!
+//! `harness = false` as `tests/term_pixels.rs`. Pass a substring to run
+//! only matching tests: `cargo test --test parity6_pixels -- quadrant`.
+
+mod support;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use gpui::{point, px, size, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
+use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
+
+use support::{activate, assert_within, capture, headless, open, pixel, scale_factor};
+
+/// gpui samples images with a linear filter, so a 2 px image drawn 17 px
+/// wide is exact only at its texel centres. A quadrant centre lands within
+/// a fraction of a device pixel of one (the image's bounds snap to device
+/// pixels), which blends in a few levels of the neighbour: 8 levels (3 %)
+/// allows that and still tells the four colours apart.
+const FILTER_LEVELS: u8 = 8;
+
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
+/// No cursor (it would cover cell (0, 0)), no echo, then each line as a
+/// format.
+const SCRIPT: &str =
+    "stty -echo; printf '\\033[?25l'; while IFS= read -r l; do printf \"$l\"; done";
+
+const QUADRANTS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
+
+/// A 2 x 2 PNG: red, green on top; blue, white below.
+fn quadrant_png() -> Vec<u8> {
+    let mut img = image::RgbaImage::new(2, 2);
+    for (i, [r, g, b]) in QUADRANTS.iter().enumerate() {
+        img.put_pixel(i as u32 % 2, i as u32 / 2, image::Rgba([*r, *g, *b, 255]));
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .expect("png encoded");
+    out.into_inner()
+}
+
+fn b64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// The `printf` format of the quadrant image at the cursor, 2 x 1 cells,
+/// stretched to them.
+fn image_line() -> String {
+    format!(
+        "\\033]1337;File=inline=1;width=2;height=1;preserveAspectRatio=0:{}\\007\n",
+        b64(&quadrant_png())
+    )
+}
+
+fn launch(cx: &mut HeadlessAppContext, tag: &str, fixed: Option<(u16, u16)>) {
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
+    if let Some((cols, rows)) = fixed {
+        launch.pane.cols = cols;
+        launch.pane.rows = rows;
+        launch.fit_to_window = false;
+    }
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SCRIPT.into()]);
+    cx.update(|cx| cx.set_global(launch));
+}
+
+fn active_view(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+) -> Entity<TerminalView> {
+    cx.update(|cx| {
+        window
+            .read(cx)
+            .expect("window open")
+            .terminal()
+            .cloned()
+            .expect("the window has a terminal")
+    })
+}
+
+/// Draws frames until `pred` holds for `view`.
+fn wait_for(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&TerminalView) -> bool,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        cx.run_until_parked();
+        let _ = capture(cx, window);
+        if cx.update(|cx| pred(view.read(cx))) {
+            return;
+        }
+        let shown = cx.update(|cx| view.read(cx).visible_text());
+        assert!(
+            Instant::now() < deadline,
+            "never saw {what}; shown: {shown:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn ready(view: &TerminalView) -> bool {
+    !view.pane().engine().cursor().visible
+}
+
+fn send(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, line: &str) {
+    let sent = cx.update(|cx| view.update(cx, |v, cx| v.send_input(line.as_bytes(), cx)));
+    assert!(sent, "the pane took the input");
+}
+
+/// The centres of the four quadrants of `bounds`: top left, top right,
+/// bottom left, bottom right.
+fn quadrant_centres(bounds: Bounds<Pixels>) -> [gpui::Point<Pixels>; 4] {
+    let (w, h) = (bounds.size.width, bounds.size.height);
+    let at = |fx: f32, fy: f32| point(bounds.origin.x + w * fx, bounds.origin.y + h * fy);
+    [
+        at(0.25, 0.25),
+        at(0.75, 0.25),
+        at(0.25, 0.75),
+        at(0.75, 0.75),
+    ]
+}
+
+/// Of the device pixels around `at` (3 x 3), the one closest to
+/// `expected`: the pixel nearest the texel centre, whichever way the bounds
+/// snapped.
+fn nearest_pixel(
+    image: &image::RgbaImage,
+    scale: f32,
+    at: gpui::Point<Pixels>,
+    expected: [u8; 4],
+) -> [u8; 4] {
+    let (cx, cy) = (
+        (f32::from(at.x) * scale) as i64,
+        (f32::from(at.y) * scale) as i64,
+    );
+    let distance = |p: [u8; 4]| -> u32 {
+        p.iter()
+            .zip(expected)
+            .map(|(a, b)| u32::from(a.abs_diff(b)))
+            .max()
+            .unwrap_or(0)
+    };
+    let mut best = image.get_pixel(cx as u32, cy as u32).0;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let p = image.get_pixel((cx + dx) as u32, (cy + dy) as u32).0;
+            if distance(p) < distance(best) {
+                best = p;
+            }
+        }
+    }
+    best
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/// A 2 x 2 red/green/blue/white PNG at cell (0, 0), 2 x 1 cells: it covers
+/// exactly those cells and each quadrant reads back as its colour.
+fn image_pixels_land_on_their_cells() {
+    let mut cx = headless();
+    launch(&mut cx, "image-quadrants", Some((20, 5)));
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let view = active_view(&mut cx, window);
+    wait_for(&mut cx, window, &view, "the pane ready", ready);
+    send(&mut cx, &view, &image_line());
+    wait_for(&mut cx, window, &view, "the image drawn", |v| {
+        v.drawn_images().len() == 1
+    });
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let (drawn, c00, cell) = cx.update(|cx| {
+        let v = view.read(cx);
+        (
+            v.drawn_images()[0],
+            v.cell_bounds(0, 0).expect("a frame"),
+            v.cell_size(),
+        )
+    });
+    assert_eq!(
+        drawn,
+        Bounds::new(c00.origin, size(cell.width * 2.0, cell.height)),
+        "the image covers cells (0, 0) and (1, 0)"
+    );
+    let names = [
+        "top left red",
+        "top right green",
+        "bottom left blue",
+        "bottom right white",
+    ];
+    for ((at, [r, g, b]), name) in quadrant_centres(drawn).iter().zip(QUADRANTS).zip(names) {
+        let colour = [r, g, b, 255];
+        assert_within(
+            nearest_pixel(&image, scale, *at, colour),
+            colour,
+            FILTER_LEVELS,
+            name,
+        );
+    }
+}
+
+/// Two panes in one window share its atlas: an image in the focused pane
+/// leaves the other pane's pixels exactly as they were, and only the
+/// focused pane keeps it.
+fn image_in_one_pane_leaves_the_other_alone() {
+    let mut cx = headless();
+    launch(&mut cx, "image-two-panes", None);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
+    let left = active_view(&mut cx, window);
+    wait_for(&mut cx, window, &left, "the left pane ready", ready);
+    send(&mut cx, &left, "left pane text\\n\n");
+    wait_for(&mut cx, window, &left, "the left text", |v| {
+        v.visible_text()
+            .first()
+            .is_some_and(|r| r == "left pane text")
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::SplitRight), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let right = active_view(&mut cx, window);
+    assert_ne!(
+        right.entity_id(),
+        left.entity_id(),
+        "the split focused a new pane"
+    );
+    wait_for(&mut cx, window, &right, "the right pane ready", ready);
+
+    let scale = scale_factor(&mut cx, window);
+    // The left pane's grid area as drawn (its engine may not have taken
+    // the split's size yet: the resize is debounced).
+    let left_area = cx.update(|cx| {
+        let v = left.read(cx);
+        let first = v.cell_bounds(0, 0).expect("a frame");
+        Bounds::new(first.origin, v.grid_area().expect("a frame"))
+    });
+    let crop = |image: &image::RgbaImage| -> Vec<[u8; 4]> {
+        let x0 = (f32::from(left_area.origin.x) * scale) as u32;
+        let y0 = (f32::from(left_area.origin.y) * scale) as u32;
+        let x1 = (f32::from(left_area.bottom_right().x) * scale) as u32;
+        let y1 = (f32::from(left_area.bottom_right().y) * scale) as u32;
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0))
+            .collect()
+    };
+    let before = crop(&capture(&mut cx, window));
+
+    send(&mut cx, &right, &image_line());
+    wait_for(&mut cx, window, &right, "the image drawn", |v| {
+        v.drawn_images().len() == 1
+    });
+    let after_image = capture(&mut cx, window);
+    let drawn = cx.update(|cx| right.read(cx).drawn_images()[0]);
+    assert!(
+        drawn.origin.x > left_area.bottom_right().x,
+        "in the right pane"
+    );
+    assert_within(
+        pixel(&after_image, scale, quadrant_centres(drawn)[0]),
+        [255, 0, 0, 255],
+        FILTER_LEVELS,
+        "the right pane's image",
+    );
+    assert!(
+        crop(&after_image) == before,
+        "the left pane is unchanged by the right pane's image"
+    );
+    assert!(
+        cx.update(|cx| left.read(cx).images()).is_empty(),
+        "the left pane keeps no image"
+    );
+    // Drawn again, after a reshape of the left pane's rows with the image in
+    // the atlas, the left pane is still the same.
+    cx.update(|cx| left.update(cx, |v, _| v.clear_row_cache()));
+    assert!(
+        crop(&capture(&mut cx, window)) == before,
+        "the left pane is unchanged after reshaping its rows"
+    );
+}
+
+/// History to scroll into, then as [`SCRIPT`].
+const SEQ_SCRIPT: &str =
+    "stty -echo; printf '\\033[?25l'; seq 1 300; while IFS= read -r l; do printf \"$l\"; done";
+
+fn rgba(p: [u8; 4]) -> gpui::Rgba {
+    gpui::Rgba {
+        r: f32::from(p[0]) / 255.0,
+        g: f32::from(p[1]) / 255.0,
+        b: f32::from(p[2]) / 255.0,
+        a: f32::from(p[3]) / 255.0,
+    }
+}
+
+/// Task 21. In a window split in two, `scroll_lines` in the focused pane
+/// shows its thumb: once faded in, the thumb's centre is `fg` at 24 % over
+/// the pane's ground, and the pixel 1 px right of the thumb (in the 2 px
+/// inset) is the ground. The other pane's scrollbar strip stays ground.
+fn thumb_pixels() {
+    use kimbo_next::look::{Look, TokenKey};
+    let mut cx = headless();
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home("thumb"));
+    launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
+    cx.update(|cx| cx.set_global(launch));
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
+    let has_300 = |v: &TerminalView| v.visible_text().iter().any(|r| r == "300");
+    let left = active_view(&mut cx, window);
+    wait_for(&mut cx, window, &left, "seq in the left pane", has_300);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::SplitRight), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let right = active_view(&mut cx, window);
+    assert_ne!(right.entity_id(), left.entity_id(), "a new pane");
+    wait_for(&mut cx, window, &right, "seq in the right pane", has_300);
+
+    cx.update(|cx| {
+        right.update(cx, |v, cx| {
+            v.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    let _ = capture(&mut cx, window);
+    cx.advance_clock(Duration::from_millis(200));
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let bar = cx
+        .update(|cx| right.read(cx).drawn_scrollbar())
+        .expect("the thumb is drawn");
+    assert!(
+        cx.update(|cx| left.read(cx).drawn_scrollbar()).is_none(),
+        "no thumb in the other pane"
+    );
+
+    // The ground: the thumb's column, above the thumb.
+    let x = bar.thumb.center().x;
+    let ground = pixel(&image, scale, point(x, bar.track.top() + px(4.0)));
+    assert!(
+        bar.track.top() + px(4.0) < bar.thumb.top(),
+        "above the thumb"
+    );
+    let mut fg = Look::builtin_default().rgba(TokenKey::Fg);
+    fg.a *= kimbo_next::chrome::scrollbar::THUMB_ALPHA;
+    let expected = support::to_u8(support::over(fg, rgba(ground)));
+    assert_within(
+        pixel(&image, scale, bar.thumb.center()),
+        expected,
+        2,
+        "the thumb's centre: fg at 24 % over the ground",
+    );
+    assert_ne!(expected, ground, "the thumb shows against the ground");
+    assert_within(
+        pixel(
+            &image,
+            scale,
+            point(bar.thumb.right() + px(1.0), bar.thumb.center().y),
+        ),
+        ground,
+        0,
+        "1 px right of the thumb, in the inset",
+    );
+
+    // The other pane: every pixel of its thumb's column is its ground.
+    let (left_right, top, bottom) = cx.update(|cx| {
+        let v = left.read(cx);
+        let origin = v.cell_bounds(0, 0).expect("a frame").origin;
+        let area = v.grid_area().expect("a frame");
+        (
+            origin.x + area.width + px(kimbo_next::look::metrics::TERMINAL_PAD_X),
+            origin.y,
+            origin.y + area.height,
+        )
+    });
+    let column = left_right - px(5.0);
+    let left_ground = pixel(&image, scale, point(column, top + px(4.0)));
+    let mut y = top + px(4.0);
+    while y < bottom - px(4.0) {
+        assert_within(
+            pixel(&image, scale, point(column, y)),
+            left_ground,
+            0,
+            "the other pane's scrollbar strip",
+        );
+        y += px(2.0);
+    }
+}
+
+fn main() -> ExitCode {
+    let selection = support::runner::Selection::from_args();
+    let tests: [(&str, fn()); 3] = [
+        (
+            "image_pixels_land_on_their_cells",
+            image_pixels_land_on_their_cells,
+        ),
+        (
+            "image_in_one_pane_leaves_the_other_alone",
+            image_in_one_pane_leaves_the_other_alone,
+        ),
+        ("thumb_pixels", thumb_pixels),
+    ];
+    let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    let selected = selection.select(&names);
+    let mut failed = false;
+    for (name, test) in tests {
+        if !selected.contains(&name) {
+            continue;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(test)) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed = true;
+            }
+        }
+    }
+    support::remove_test_homes();
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

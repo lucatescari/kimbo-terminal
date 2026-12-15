@@ -393,7 +393,7 @@ async fn osc7_cwd_wins_over_process_cwd(cx: &mut TestAppContext) {
     write(
         &mut vcx,
         &a,
-        &format!("printf '\\033]7;file://host{}\\007'", dir.display()),
+        &format!("printf '\\033]7;file://localhost{}\\007'", dir.display()),
     );
     settle(&mut vcx);
     draw(&mut vcx);

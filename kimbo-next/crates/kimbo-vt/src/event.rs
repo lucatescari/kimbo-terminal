@@ -73,6 +73,11 @@ pub enum Event {
     /// An iTerm2 inline image (OSC 1337 `File`, or `MultipartFile` with its
     /// `FilePart`s once `FileEnd` arrives). The app decodes and draws it.
     InlineImage(InlineImage),
+    /// Rows under inline images were cleared in full (ED, EL over the
+    /// whole row, RIS, clear buffer): the images with these tokens
+    /// ([`InlineImage::token`]) are gone with them. Rows keep their ids
+    /// when cleared in place, so the app cannot tell from the ids alone.
+    ImagesCleared(Vec<u64>),
 }
 
 /// An OSC 1337 inline image as the program sent it. Nothing is decoded or

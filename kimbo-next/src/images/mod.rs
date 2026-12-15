@@ -9,6 +9,8 @@
 //! [`MAX_EDGE`]. It blocks: run it on the background executor, never on the
 //! UI thread.
 
+pub mod paint;
+
 use std::io::Cursor;
 use std::sync::Arc;
 

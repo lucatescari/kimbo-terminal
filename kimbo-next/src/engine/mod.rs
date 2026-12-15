@@ -147,6 +147,9 @@ pub enum EngineEvent {
     /// percent or `auto` holds the engine's output until the app answers
     /// with [`TerminalEngine::advance_for_image`].
     InlineImage(InlineImage),
+    /// The rows under these inline images (their tokens) were cleared in
+    /// full, in place (ED, EL, RIS): the images go (kimbo-vt only).
+    ImagesCleared(Vec<u64>),
 }
 
 /// What an engine supports beyond the common contract. The conformance
