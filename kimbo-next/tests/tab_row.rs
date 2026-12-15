@@ -176,7 +176,10 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
     assert!(list.left() >= px(8.0));
 
     // Tabs keep their order and width (they do not shrink); those past
-    // the list's right edge are cut by it.
+    // the list's right edge are cut by it. The first tab in front scrolls
+    // the list back to its start (the last tab opened, in front until
+    // now, was scrolled into view).
+    vcx.simulate_keystrokes("cmd-1");
     let mut fully_shown = 0;
     let mut previous_right = list.left();
     for ix in 0..8 {
@@ -195,7 +198,20 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
             fully_shown += 1;
         }
     }
-    assert!(fully_shown >= 1, "no tab fits in the list {list:?}");
+    // Task 19: the tabs overflow, so the strip shows its scroll arrows
+    // (30 px each), and at 600 px the list is then narrower than one tab
+    // with a 200 px name: the first tab starts at the list's left edge
+    // and is cut at its right, where it used to fit whole.
+    assert!(
+        vcx.debug_bounds("tab-scroll-left").is_some(),
+        "no left arrow"
+    );
+    assert!(
+        vcx.debug_bounds("tab-scroll-right").is_some(),
+        "no right arrow"
+    );
+    let first = bounds(&mut vcx, TAB[0]).expect("tab drawn");
+    assert_eq!(first.left(), list.left(), "the first tab starts the list");
     assert!(
         fully_shown < 8,
         "eight 80-character tabs all fit in {list:?}"

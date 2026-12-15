@@ -648,6 +648,21 @@ impl Tabs {
         }
     }
 
+    /// Moves tab `from` to index `to` (the others close up). The tab in
+    /// front stays in front wherever it ends up, and every tab keeps its
+    /// [`TabId`]. False when nothing moved.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        let len = self.tabs.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let active = self.tabs[self.active].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.index_of(active).unwrap_or(0);
+        true
+    }
+
     /// Tab `ix`'s identity. Panics when there is no such tab.
     pub fn id(&self, ix: usize) -> TabId {
         self.tabs[ix].id

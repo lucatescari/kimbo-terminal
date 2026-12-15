@@ -9,9 +9,9 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Result, SharedString, Subscription, Task,
-    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowOptions,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Result,
+    SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -26,6 +26,7 @@ use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
+use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
@@ -53,6 +54,8 @@ pub struct KimboWindow {
     /// the window to the front (set by the window's capture-phase press
     /// listener, before any element sees the press).
     activating_press: bool,
+    /// The tab row's scroll position and the tab drag in progress.
+    tab_strip: TabStrip,
     /// Base (dark or not) vibrancy was last applied with, so a theme change
     /// that flips it re-applies the window appearance.
     vibrancy_dark: bool,
@@ -288,6 +291,7 @@ impl KimboWindow {
             tabs,
             focused,
             activating_press: false,
+            tab_strip: TabStrip::new(),
             vibrancy_dark,
             focus_handle,
             pane_info_override: None,
@@ -379,6 +383,11 @@ impl KimboWindow {
     /// The terminal in front.
     pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
         self.tabs.active_view()
+    }
+
+    /// The tab row's scroll and drag state.
+    pub fn tab_strip(&self) -> &TabStrip {
+        &self.tab_strip
     }
 
     pub fn tabs(&self) -> &Tabs {
@@ -753,6 +762,106 @@ impl KimboWindow {
         self.autosave.as_ref().is_some_and(|a| a.writer.pending())
     }
 
+    /// Moves tab `from` to `to` ([`Tabs::move_tab`]) and saves the
+    /// session.
+    pub fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if self.tabs.move_tab(from, to) {
+            self.autosave_now(cx);
+            cx.notify();
+        }
+    }
+
+    /// A primary press on tab `ix` at `x`: a click or the start of a drag
+    /// ([`crate::tab_drag`]).
+    pub(crate) fn press_tab(&mut self, ix: usize, x: f32) {
+        if ix < self.tabs.len() {
+            let id = self.tabs.id(ix);
+            self.tab_strip.press(id, x);
+        }
+    }
+
+    /// The pointer moved to `x` while a tab press is held (`held`: the
+    /// primary button is still down). Returns whether the motion is the
+    /// strip's (no element under the pointer sees it). A motion with no
+    /// button held means the release was lost: the press is forgotten.
+    fn tab_motion(&mut self, x: f32, held: bool, cx: &mut Context<Self>) -> bool {
+        if !held {
+            self.tab_strip.forget();
+            cx.notify();
+            return false;
+        }
+        if self.tab_strip.motion(x) {
+            cx.notify();
+        }
+        if self.tab_strip.auto_scroll_speed() != 0.0 && !self.tab_strip.auto_scrolling() {
+            let task = cx.spawn(async move |this: WeakEntity<KimboWindow>, cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let going = this.update(cx, |this, cx| {
+                    let speed = this.tab_strip.auto_scroll_speed();
+                    if speed == 0.0 {
+                        this.tab_strip.auto_scroll_stopped();
+                        return false;
+                    }
+                    let at = this.tab_strip.scrolled();
+                    this.tab_strip.set_scrolled(at + speed);
+                    cx.notify();
+                    true
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            });
+            self.tab_strip.set_auto_scroll(task);
+        }
+        true
+    }
+
+    /// The primary button came up while a tab press was held: a click
+    /// activates the tab, a drag moves it, a cancelled drag does nothing.
+    fn tab_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab_strip.release(&self.tabs) {
+            Some(Release::Click(ix)) => self.activate_tab(ix, window, cx),
+            Some(Release::Move { from, to }) => self.move_tab(from, to, cx),
+            Some(Release::Nothing) | None => {}
+        }
+        cx.notify();
+    }
+
+    /// An overflow arrow: scrolls the tab row by one tab, over
+    /// [`crate::tab_drag::ARROW_SCROLL_DURATION`] (at once with reduce
+    /// motion).
+    pub(crate) fn scroll_tabs(&mut self, right: bool, cx: &mut Context<Self>) {
+        let Some(to) = self.tab_strip.arrow_target(right) else {
+            return;
+        };
+        if reduce_motion(cx) {
+            self.tab_strip.set_anim(None);
+            self.tab_strip.set_scrolled(to);
+            cx.notify();
+            return;
+        }
+        let from = self.tab_strip.scrolled();
+        let start = cx.background_executor().now();
+        let task = cx.spawn(async move |this: WeakEntity<KimboWindow>, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(8))
+                .await;
+            let now = cx.background_executor().now();
+            let done = this.update(cx, |this, cx| {
+                let (x, done) = ease_scroll(from, to, start, now);
+                this.tab_strip.set_scrolled(x);
+                cx.notify();
+                done
+            });
+            if !matches!(done, Ok(false)) {
+                break;
+            }
+        });
+        self.tab_strip.set_anim(Some(task));
+    }
+
     /// Brings tab `ix` to the front.
     pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate(ix, window, cx);
@@ -1094,7 +1203,8 @@ impl Render for KimboWindow {
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let root = cx.entity();
-        let row = tab_row(&self.tabs, look, &root, window, cx);
+        self.tab_strip.follow_active(&self.tabs);
+        let row = tab_row(&self.tabs, &self.tab_strip, look, &root, window, cx);
         let panes = pane_area(
             &self.tabs,
             look,
@@ -1115,6 +1225,13 @@ impl Render for KimboWindow {
             .id("kimbo-window")
             .key_context("KimboWindow")
             .track_focus(&self.focus_handle)
+            // Escape ends a tab drag before the terminal sees the key.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.tab_strip.cancel() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_file_drop_exit(cx.listener(|this, _, _, cx| {
                 this.drop_paths = None;
                 if this.drop_target.take().is_some() {
@@ -1223,6 +1340,7 @@ impl Render for KimboWindow {
             // over them.
             .child(file_drop_catcher(root.clone()))
             .child(activation_catcher(root.clone()))
+            .child(tab_drag_catcher(root.clone()))
             .child(self.title_bar.clone())
             .child(row)
             .child(panes)
@@ -1249,6 +1367,41 @@ fn activation_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
                 }
                 let first_mouse = event.first_mouse;
                 root.update(cx, |root, _| root.note_press(first_mouse));
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Owns the pointer while a tab press is held ([`crate::tab_drag`]): the
+/// motion and the primary release are caught in the capture phase, before
+/// any terminal (or other element) sees them, wherever the pointer is.
+fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moves = root.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || !moves.read(cx).tab_strip.pressed() {
+                    return;
+                }
+                let held = event.pressed_button == Some(MouseButton::Left);
+                let x = f32::from(event.position.x);
+                if moves.update(cx, |root, cx| root.tab_motion(x, held, cx)) {
+                    cx.stop_propagation();
+                }
+            });
+            let ups = root.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || event.button != MouseButton::Left
+                    || !ups.read(cx).tab_strip.pressed()
+                {
+                    return;
+                }
+                ups.update(cx, |root, cx| root.tab_release(window, cx));
+                cx.stop_propagation();
             });
         },
     )

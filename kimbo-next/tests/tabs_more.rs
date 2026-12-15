@@ -17,12 +17,14 @@ use gpui::{
     Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle,
 };
-use kimbo_next::chrome::tab_row::tab_close_selector;
+use kimbo_next::chrome::tab_row::{tab_close_selector, tab_selector};
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::panes::PaneId;
-use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+use kimbo_next::{open_main_window, KimboWindow, TabId, TerminalLaunch, TerminalView};
 
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
+const IDLE: &str = "stty -echo; exec cat >/dev/null";
 
 /// Mouse reporting on, every byte the program gets echoed (ESC as `^[`).
 const MOUSE_SCRIPT: &str =
@@ -521,4 +523,269 @@ async fn new_tab_skips_a_gone_or_remote_osc7_folder(cx: &mut TestAppContext) {
         live_name,
         "a remote host's OSC 7 folder is ignored"
     );
+}
+
+/// Every motion reported (mode 1003), every byte echoed.
+const MOTION_SCRIPT: &str =
+    "stty -icanon echo echoctl; printf '\\033[?1003hready\\n'; exec cat >/dev/null";
+
+fn tab_ids(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<TabId> {
+    handle
+        .update(vcx, |root, _, _| {
+            (0..root.tabs().len())
+                .map(|ix| root.tabs().id(ix))
+                .collect()
+        })
+        .expect("window open")
+}
+
+fn active_id(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> TabId {
+    handle
+        .update(vcx, |root, _, _| root.tabs().id(root.tabs().active()))
+        .expect("window open")
+}
+
+/// Three tabs `a b c` with `a` in front, each pane tracking every motion.
+/// Returns the window, its context and `a`'s terminal.
+async fn three_tabs(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    Entity<TerminalView>,
+) {
+    install(cx, Some(MOTION_SCRIPT));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.simulate_keystrokes("cmd-1");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(&mut vcx, handle), 3);
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let a = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &a, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    draw(&mut vcx);
+    (handle, vcx, a)
+}
+
+fn drag_to(vcx: &mut VisualTestContext, at: Point<Pixels>) {
+    vcx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    draw(vcx);
+}
+
+/// Tab `a` (first, in front) dragged right past tab `c`, by way of the
+/// terminal under the row: the order is `b c a` and `a` is still in
+/// front. While it is held the tabs it passed slide left, a frame drawn
+/// mid-drag keeps it, and the terminal it crossed gets no report. A
+/// 3 px drag on `b` moves nothing and is a click: `b` comes to the front.
+#[gpui::test]
+async fn drag_moves_the_tab(cx: &mut TestAppContext) {
+    let (handle, mut vcx, a_view) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let (a, b, c) = (before[0], before[1], before[2]);
+
+    // A 3 px drag is a click.
+    let b_at = bounds(&mut vcx, tab_selector(1)).center();
+    vcx.simulate_mouse_down(b_at, MouseButton::Left, Modifiers::none());
+    drag_to(
+        &mut vcx,
+        b_at + Point::new(Pixels::from(3.0), Pixels::from(0.0)),
+    );
+    vcx.simulate_mouse_up(
+        b_at + Point::new(Pixels::from(3.0), Pixels::from(0.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert_eq!(tab_ids(&mut vcx, handle), before, "a 3 px drag moved a tab");
+    assert_eq!(active_id(&mut vcx, handle), b, "the click activates b");
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    assert_eq!(active_id(&mut vcx, handle), a);
+
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    let tab2 = bounds(&mut vcx, tab_selector(2));
+    let grid = vcx
+        .update(|_, cx| a_view.read(cx).cell_bounds(20, 5))
+        .expect("a frame")
+        .center();
+    let row_y = tab0.center().y;
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    // Down over the terminal, then along the row past c's centre.
+    drag_to(
+        &mut vcx,
+        Point::new(tab0.center().x + Pixels::from(20.0), grid.y),
+    );
+    let past_c = Point::new(tab2.right() + Pixels::from(10.0), row_y);
+    drag_to(&mut vcx, past_c);
+    draw(&mut vcx);
+    let slid = bounds(&mut vcx, tab_selector(1));
+    assert!(
+        slid.left() < tab1.left() - Pixels::from(20.0),
+        "b did not slide while a is held: {tab1:?} then {slid:?}"
+    );
+    let held = bounds(&mut vcx, tab_selector(0));
+    assert!(
+        held.left() > tab0.left() + Pixels::from(50.0),
+        "a does not follow the pointer: {tab0:?} then {held:?}"
+    );
+    vcx.simulate_mouse_up(past_c, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(tab_ids(&mut vcx, handle), vec![b, c, a], "the new order");
+    assert_eq!(active_id(&mut vcx, handle), a, "a is still in front");
+    assert!(
+        !reported(&mut vcx, &a_view),
+        "the drag reached the terminal: {:#?}",
+        screen(&mut vcx, &a_view)
+    );
+    // Plain motion over the grid is reported, so the check can see one.
+    vcx.simulate_mouse_move(grid, None, Modifiers::none());
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !reported(&mut vcx, &a_view) {
+        assert!(Instant::now() < deadline, "plain motion was not reported");
+    }
+}
+
+/// Escape during a drag puts the tabs back; the release, over the
+/// terminal, then does nothing and is not reported.
+#[gpui::test]
+async fn escape_cancels_the_drag(cx: &mut TestAppContext) {
+    let (handle, mut vcx, a_view) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    let tab2 = bounds(&mut vcx, tab_selector(2));
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(
+        &mut vcx,
+        Point::new(tab2.right() + Pixels::from(10.0), tab0.center().y),
+    );
+    assert!(
+        bounds(&mut vcx, tab_selector(1)).left() < tab1.left(),
+        "the drag did not start"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw(&mut vcx);
+    assert_eq!(bounds(&mut vcx, tab_selector(1)), tab1, "b is back");
+    assert_eq!(bounds(&mut vcx, tab_selector(0)), tab0, "a is back");
+    let grid = vcx
+        .update(|_, cx| a_view.read(cx).cell_bounds(20, 5))
+        .expect("a frame")
+        .center();
+    drag_to(&mut vcx, grid);
+    vcx.simulate_mouse_up(grid, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        tab_ids(&mut vcx, handle),
+        before,
+        "the cancelled drag moved a tab"
+    );
+    assert_eq!(active_id(&mut vcx, handle), before[0]);
+    assert!(
+        !reported(&mut vcx, &a_view),
+        "the cancelled drag reached the terminal: {:#?}",
+        screen(&mut vcx, &a_view)
+    );
+}
+
+fn strip_scrolled(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> f32 {
+    handle
+        .update(vcx, |root, _, _| root.tab_strip().scrolled())
+        .expect("window open")
+}
+
+/// 20 tabs at 900 px do not fit: the arrows show. The right arrow scrolls
+/// by one tab, the one cut at the right (smoothly, done after 150 ms; at
+/// once with reduce motion), and ⌘9 to a tab cut at the
+/// right scrolls it fully into the strip.
+#[gpui::test]
+async fn overflow_arrows_scroll_and_reveal(cx: &mut TestAppContext) {
+    install(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    for _ in 1..20 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    draw(&mut vcx);
+    assert_eq!(
+        vcx.update(|w, _| w.viewport_size().width),
+        Pixels::from(900.0)
+    );
+    let right = bounds(&mut vcx, "tab-scroll-right".into());
+    assert!(
+        vcx.debug_bounds("tab-scroll-left").is_some(),
+        "no left arrow"
+    );
+    assert_eq!(right.size.width, Pixels::from(30.0));
+    assert_eq!(strip_scrolled(&mut vcx, handle), 0.0);
+    // One tab: the first one cut at the strip's right edge.
+    let list = bounds(&mut vcx, "tab-list".into());
+    let cut = (0..20)
+        .map(|ix| bounds(&mut vcx, tab_selector(ix)))
+        .find(|b| b.right() > list.right())
+        .expect("a tab is cut at the right");
+    let step = f32::from(cut.size.width) + 4.0;
+
+    vcx.simulate_click(right.center(), Modifiers::none());
+    vcx.executor().advance_clock(Duration::from_millis(50));
+    draw(&mut vcx);
+    let midway = strip_scrolled(&mut vcx, handle);
+    assert!(
+        midway > 0.0 && midway < step - 0.5,
+        "50 ms in, the scroll is at {midway} of {step}: not animated"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(150));
+    draw(&mut vcx);
+    let scrolled = strip_scrolled(&mut vcx, handle);
+    assert!(
+        (scrolled - step).abs() < 0.5,
+        "the right arrow scrolled {scrolled}, not one tab ({step})"
+    );
+    // With reduce motion the left arrow scrolls back at once.
+    vcx.update(|_, cx| cx.set_global(kimbo_next::tab_drag::ReduceMotion(true)));
+    let left = bounds(&mut vcx, "tab-scroll-left".into());
+    vcx.simulate_click(left.center(), Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        strip_scrolled(&mut vcx, handle),
+        0.0,
+        "reduce motion: not at once"
+    );
+    vcx.update(|_, cx| cx.set_global(kimbo_next::tab_drag::ReduceMotion(false)));
+    vcx.simulate_click(right.center(), Modifiers::none());
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut vcx);
+
+    let list = bounds(&mut vcx, "tab-list".into());
+    let ninth = bounds(&mut vcx, tab_selector(8));
+    assert!(
+        ninth.right() > list.right(),
+        "tab 9 {ninth:?} is not cut by {list:?}"
+    );
+    vcx.simulate_keystrokes("cmd-9");
+    draw(&mut vcx);
+    let list = bounds(&mut vcx, "tab-list".into());
+    let ninth = bounds(&mut vcx, tab_selector(8));
+    assert!(
+        ninth.left() >= list.left() && ninth.right() <= list.right(),
+        "tab 9 {ninth:?} is not fully inside the strip {list:?}"
+    );
+}
+
+/// Two tabs fit: no arrows.
+#[gpui::test]
+async fn no_arrows_when_tabs_fit(cx: &mut TestAppContext) {
+    install(cx, Some(IDLE));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    draw(&mut vcx);
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert!(vcx.debug_bounds("tab-scroll-left").is_none());
+    assert!(vcx.debug_bounds("tab-scroll-right").is_none());
+    assert!(vcx.debug_bounds("tab-1").is_some());
 }
