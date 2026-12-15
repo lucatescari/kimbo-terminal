@@ -7,8 +7,8 @@
 //! hierarchical context), parse to `None` here.
 
 use super::{
-    parse_int, Command, KittyColorKey, KittyColorRequest, Parser, ProgressReport, ProgressState,
-    SemanticAction, SemanticPrompt, State, Terminator,
+    image_key, parse_int, Command, ImagePart, KittyColorKey, KittyColorRequest, Parser,
+    ProgressReport, ProgressState, SemanticAction, SemanticPrompt, State, Terminator,
 };
 
 /// Turn the ended sequence into a command.
@@ -184,9 +184,48 @@ fn rxvt_extension(p: &Parser) -> Option<Command<'_>> {
     })
 }
 
-/// OSC 1337 (`iterm2.zig`): `Copy=:base64` and `CurrentDir=path`; every
-/// other key (inline images included) is not a command.
+/// OSC 1337 inline images (Kimbo's own, not in Ghostty): `File=args:data`,
+/// `MultipartFile=args`, `FilePart=data` and `FileEnd`.
+pub(super) fn inline_image(data: &[u8], too_large: bool) -> Option<Command<'_>> {
+    if data == b"FileEnd" {
+        return Some(Command::InlineImage {
+            part: ImagePart::FileEnd,
+            args: b"",
+            data: b"",
+            too_large,
+        });
+    }
+    let (part, key_len) = image_key(data)?;
+    let value = &data[key_len..];
+    let (args, data) = match part {
+        ImagePart::FilePart => (&value[..0], value),
+        _ => match value.iter().position(|&b| b == b':') {
+            Some(i) => (&value[..i], &value[i + 1..]),
+            None => (value, &value[value.len()..]),
+        },
+    };
+    // A too large image's data was dropped; what is left of a `FilePart`
+    // is only its first bytes.
+    let data = match part {
+        ImagePart::MultipartFile => &data[..0],
+        _ if too_large => &data[..0],
+        _ => data,
+    };
+    Some(Command::InlineImage {
+        part,
+        args,
+        data,
+        too_large,
+    })
+}
+
+/// OSC 1337 (`iterm2.zig`): `Copy=:base64` and `CurrentDir=path`, plus
+/// Kimbo's inline images ([`inline_image`]); every other key is not a
+/// command.
 fn iterm2(p: &Parser) -> Option<Command<'_>> {
+    if let Some(cmd) = inline_image(p.trailing(), false) {
+        return Some(cmd);
+    }
     if !p.nul_fits() {
         return None;
     }

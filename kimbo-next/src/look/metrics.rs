@@ -149,6 +149,25 @@ pub const SWITCH_HEIGHT: f32 = 20.0;
 pub const SWITCH_KNOB: f32 = 16.0;
 pub const SWITCH_INSET: f32 = 2.0;
 
+pub const SELECT_WIDTH: f32 = 210.0;
+/// The gap between a select and its listbox, below it or above it.
+pub const LISTBOX_OFFSET: f32 = 6.0;
+/// The least room a listbox keeps from the window's top and bottom edges.
+pub const LISTBOX_WINDOW_MARGIN: f32 = 16.0;
+pub const SELECT_GAP: f32 = 8.0;
+pub const SLIDER_WIDTH: f32 = 160.0;
+pub const SLIDER_VALUE_WIDTH: f32 = 36.0;
+pub const SLIDER_GAP: f32 = 12.0;
+pub const NUMBER_FIELD_WIDTH: f32 = 96.0;
+pub const COMING_SOON_HEIGHT: f32 = 20.0;
+pub const COMING_SOON_PAD_X: f32 = 8.0;
+pub const COMING_SOON_GAP: f32 = 8.0;
+/// A disabled ("coming soon") control is drawn at this opacity.
+pub const DISABLED_OPACITY: f32 = 0.55;
+pub const CHIP_GAP: f32 = 6.0;
+pub const SETTINGS_ROW_TEXT_GAP: f32 = 2.0;
+pub const SECTION_LABEL_MARGIN_BOTTOM: f32 = 4.0;
+
 pub const SLIDER_TRACK: f32 = 4.0;
 pub const SLIDER_KNOB: f32 = 16.0;
 pub const SLIDER_KNOB_RING: f32 = 1.5;
@@ -225,6 +244,13 @@ pub const TOAST_PAD_RIGHT: f32 = 8.0;
 pub const TOAST_GAP: f32 = 12.0;
 pub const TOAST_ACTION_HEIGHT: f32 = 34.0;
 pub const TOAST_ACTION_TEXT: f32 = 12.0;
+pub const TOAST_MAX_WIDTH: f32 = 480.0;
+pub const TOAST_ICON: f32 = 22.0;
+pub const TOAST_STACK_GAP: f32 = 8.0;
+/// From the window's bottom edge.
+pub const TOAST_BOTTOM: f32 = 32.0;
+/// Below the tab row's line.
+pub const TOAST_TOP_GAP: f32 = 8.0;
 
 pub const FIND_BAR_WIDTH: f32 = 372.0;
 pub const FIND_BAR_HEIGHT: f32 = 38.0;

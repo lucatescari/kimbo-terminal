@@ -142,7 +142,7 @@ pub fn init(cx: &mut App) {
 
 /// The keys no user setting changes, bound after the registry's.
 pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("cmd-1", SelectTab1, None),
         KeyBinding::new("cmd-2", SelectTab2, None),
         KeyBinding::new("cmd-3", SelectTab3, None),
@@ -188,12 +188,62 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         // handles `CloseFind` only while the bar is open; otherwise the
         // binding has no handler and Escape reaches the program.
         KeyBinding::new("escape", find_bar::CloseFind, Some(TERMINAL)),
-    ]
+    ];
+    // The settings widgets, while one has focus.
+    bindings.extend(crate::look::widgets::key_bindings());
+    // The Settings dialog (escape, tab, shift-tab), shallower than the
+    // widgets' contexts, so an open listbox or a number field takes its
+    // own Escape first.
+    bindings.extend(crate::settings_ui::key_bindings());
+    // The welcome popup (enter, escape, tab, shift-tab); a focused
+    // button's Enter is deeper and presses that button.
+    bindings.extend(crate::welcome::key_bindings());
+    bindings
+}
+
+/// How many key captures hold the keymap suspended ([`suspend`]).
+#[derive(Default)]
+struct Suspended(usize);
+
+impl Global for Suspended {}
+
+fn suspended(cx: &App) -> bool {
+    cx.try_global::<Suspended>().is_some_and(|s| s.0 > 0)
+}
+
+/// Takes every binding out of gpui's keymap, so every key reaches the
+/// focused element (a shortcut capture). The menus keep their items and
+/// shortcuts (no `set_menus`); the capture reports each key handled, so
+/// AppKit never fires a menu item for it either. Nested calls are safe:
+/// the keymap comes back at the last [`resume`]. A rebind or a reload
+/// while suspended applies at that [`resume`].
+pub fn suspend(cx: &mut App) {
+    let count = &mut cx.default_global::<Suspended>().0;
+    *count += 1;
+    if *count == 1 {
+        cx.clear_key_bindings();
+    }
+}
+
+/// Ends one [`suspend`]; the last one re-applies the live keymap.
+pub fn resume(cx: &mut App) {
+    let count = &mut cx.default_global::<Suspended>().0;
+    if *count == 0 {
+        return;
+    }
+    *count -= 1;
+    if *count == 0 {
+        apply(cx);
+    }
 }
 
 /// Rebuilds gpui's keymap from the [`Keymap`] global, then the menu bar
-/// (gpui reads the keymap when it builds each `NSMenuItem`).
+/// (gpui reads the keymap when it builds each `NSMenuItem`). Waits for
+/// [`resume`] while suspended.
 fn apply(cx: &mut App) {
+    if suspended(cx) {
+        return;
+    }
     let mut bindings = Vec::new();
     for (def, chord) in ACTIONS.iter().zip(&cx.global::<Keymap>().resolved) {
         let Some(chord) = chord else { continue };
@@ -342,5 +392,33 @@ mod tests {
         assert_eq!(at(&k, "split_vertical"), None);
         let k = Keymap::resolve(&raw(&[("new_tab", "shift-CMD-K")]));
         assert_eq!(k.overrides, raw(&[("new_tab", "cmd-shift-k")]));
+    }
+
+    #[gpui::test]
+    fn suspend_nests_and_resume_applies_what_changed(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            let chord_of_new_tab = |cx: &App| {
+                cx.key_bindings()
+                    .borrow()
+                    .bindings_for_action(&crate::NewTab)
+                    .next()
+                    .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Mac))
+            };
+            let cmd_t = chord_of_new_tab(cx);
+            assert!(cmd_t.is_some());
+            suspend(cx);
+            suspend(cx);
+            assert_eq!(chord_of_new_tab(cx), None, "suspended: no bindings");
+            resume(cx);
+            assert_eq!(chord_of_new_tab(cx), None, "one capture still holds it");
+            install(cx, &HashMap::from([("new_tab".into(), "cmd-alt-t".into())]));
+            assert_eq!(chord_of_new_tab(cx), None, "a reload waits for the resume");
+            resume(cx);
+            let moved = chord_of_new_tab(cx);
+            assert!(moved.is_some() && moved != cmd_t, "{moved:?}");
+            resume(cx);
+            assert_eq!(chord_of_new_tab(cx), moved, "an extra resume is harmless");
+        });
     }
 }

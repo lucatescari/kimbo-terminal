@@ -408,6 +408,18 @@ impl Core {
         self.screen.cursor.shape = shape;
     }
 
+    /// Back to the default cursor (`CSI 0 SP q`, DECSTR, RIS, or a new
+    /// default while the program set none), on both screens: the other
+    /// screen's cursor is copied in on a switch, so it follows too.
+    pub(crate) fn reset_cursor_style(&mut self) {
+        let (shape, blinking) = self.cursor_default;
+        self.cursor_by_program = false;
+        self.set_cursor_style(shape, blinking);
+        if let Some(other) = self.other.as_mut() {
+            other.cursor.shape = shape;
+        }
+    }
+
     // Resets.
 
     /// RIS: back to the state of a new terminal of the same size. The
@@ -422,6 +434,7 @@ impl Core {
         if let Some(alt) = self.other.take() {
             self.alt_next_id = alt.pages.next_id();
         }
+        self.clear_all_images();
         self.screen.reset();
         let was_synchronized = self.modes.get(Mode::SynchronizedOutput);
         self.modes.reset();
@@ -434,6 +447,8 @@ impl Core {
         self.previous_char = None;
         self.title.clear();
         self.cwd = None;
+        // A multipart image in progress is forgotten.
+        self.multipart = None;
         self.shell_redraws_prompt = Redraw::True;
         self.input = InputFlags::default();
         // Ghostty's handler reports the progress bar removed.
@@ -442,7 +457,7 @@ impl Core {
             progress: None,
         }));
         self.region = Region::full(self.cols(), self.rows());
-        self.set_cursor_style(CursorStyle::Block, false);
+        self.reset_cursor_style();
         // The palette goes back to its defaults; the dynamic colours (OSC 10
         // to 12) are kept, as in Ghostty.
         self.reset_palette();
@@ -471,7 +486,7 @@ impl Core {
         // A saved cursor now restores to the home position with defaults.
         self.screen.saved_cursor = None;
         self.input.modify_other_keys_2 = false;
-        self.set_cursor_style(CursorStyle::Block, false);
+        self.reset_cursor_style();
         // xterm resets the palette for DECSTR as well as RIS, as OSC 104
         // with no arguments would. Dynamic colours (OSC 10 to 12) are kept.
         self.reset_palette();

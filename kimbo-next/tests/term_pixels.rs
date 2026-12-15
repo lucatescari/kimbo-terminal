@@ -27,7 +27,9 @@ use kimbo_next::engine::conformance::row_text;
 use kimbo_next::engine::EngineCursor;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
-use support::{activate, assert_pixel, capture, headless, matches, open, scale_factor, to_u8};
+use support::{
+    activate, assert_pixel, assert_within, capture, headless, matches, open, scale_factor, to_u8,
+};
 
 /// How long a pane gets to show its output.
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
@@ -586,6 +588,9 @@ fn underline_strikethrough_and_faint_pixels() {
         "\\033[?25l\\033[4m    \\033[0m\\r\\n\\033[9m    \\033[0m\\r\\n\\033[2;4m    \\033[0m.",
         font(14.0),
     );
+    // Faint shows only with the transparent black background off (on, it
+    // drops faint as today's Kimbo does).
+    update_settings(&mut cx, window, |s| s.prefs.transparent_black_bg = false);
     let image = wait_and_capture(&mut cx, window, "the lines", |rows, _| {
         rows[2].starts_with("    .")
     });
@@ -714,6 +719,41 @@ fn bar_and_underline_cursor_shapes() {
         Bounds::new(at.origin, gpui::size(at.size.width, at.size.height - h)),
         background,
         "the cell above the underline cursor",
+    );
+}
+
+/// The cursor style from the settings (`cursor.style = "bar"`, through
+/// the settings store) draws a bar at the cell's left edge; the cell's
+/// centre stays background. No program sent DECSCUSR.
+fn bar_cursor_from_settings() {
+    let mut cx = headless();
+    let window = open_term(&mut cx, "bar-settings", 20, 4, "", font(14.0));
+    // Through a window update: the headless context's plain `update`
+    // does not run the global observers that carry the change.
+    cx.update_window(window.into(), |_, _, cx| {
+        kimbo_next::settings::update(cx, |s| {
+            s.config.cursor.style = "bar".into();
+            // Real clock: a steady cursor, so the frame always shows it.
+            s.config.cursor.blink = false;
+        })
+    })
+    .expect("window open");
+    let image = wait_and_capture(&mut cx, window, "a bar cursor", |_, cursor| {
+        cursor.shape == kimbo_next::engine::CursorShape::Bar && (cursor.x, cursor.y) == (0, 0)
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let at = cell(&mut cx, window, 0, 0);
+    let mid = at.origin.y + at.size.height / 2.0;
+    assert_pixel(
+        support::pixel(&image, scale, gpui::point(at.origin.x + px(1.0), mid)),
+        hex(theme.cursor),
+        "1 px right of the cell's left edge",
+    );
+    assert_pixel(
+        centre_pixel(&image, scale, at),
+        hex(theme.bg),
+        "the cell's centre",
     );
 }
 
@@ -1226,9 +1266,247 @@ fn hidden_tab_comes_back_pixel_identical() {
     assert!(before.as_raw() == after.as_raw());
 }
 
+/// Changes the settings inside `window`'s update, so the global observers
+/// run (the headless context's plain `update` does not flush them).
+fn update_settings(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    change: impl FnOnce(&mut kimbo_next::settings::model::Settings),
+) {
+    cx.update_window(window.into(), |_, _, cx| {
+        kimbo_next::settings::update(cx, change)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+fn family_font(family: &str) -> TerminalFont {
+    TerminalFont {
+        family: family.into(),
+        size: 14.0,
+        line_height: 1.2,
+    }
+}
+
+/// Device pixels of `bounds` that differ between `a` and `b` by more than
+/// `levels` in some channel.
+fn differing(
+    a: &RgbaImage,
+    b: &RgbaImage,
+    scale: f32,
+    bounds: Bounds<Pixels>,
+    levels: u8,
+) -> usize {
+    inner_pixels(a, scale, bounds)
+        .into_iter()
+        .filter(|(x, y, p)| {
+            let q = b.get_pixel(*x, *y).0;
+            (0..3).any(|i| p[i].abs_diff(q[i]) > levels)
+        })
+        .count()
+}
+
+/// Cells `from..=to` of row 0 as one rectangle.
+fn cells(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    from: u16,
+    to: u16,
+) -> Bounds<Pixels> {
+    let a = cell(cx, window, from, 0);
+    let b = cell(cx, window, to, 0);
+    Bounds::new(
+        a.origin,
+        gpui::size(b.origin.x + b.size.width - a.origin.x, a.size.height),
+    )
+}
+
+/// With the transparent black background (the default) and the window at
+/// half opacity, an SGR 40 cell shows what an empty cell shows; with the
+/// setting off it is the palette's opaque black.
+fn black_background_shows_the_ground() {
+    let mut cx = headless();
+    let window = open_term(
+        &mut cx,
+        "black-bg",
+        20,
+        4,
+        "\\033[?25l\\033[40m    \\033[0m",
+        font(14.0),
+    );
+    update_settings(&mut cx, window, |s| s.prefs.background_opacity = 50);
+    let image = wait_and_capture(&mut cx, window, "the black cells", |_, cursor| {
+        (cursor.x, cursor.y) == (4, 0)
+    });
+    let scale = scale_factor(&mut cx, window);
+    let empty = centre_pixel(&image, scale, cell(&mut cx, window, 10, 2));
+    let black = hex(theme().ansi[0]);
+    assert!(
+        !matches(empty, black),
+        "setup: an empty cell rgba{empty:?} must differ from palette black"
+    );
+    let probe = cell(&mut cx, window, 1, 0);
+    assert_within(
+        centre_pixel(&image, scale, probe),
+        empty,
+        2,
+        "SGR 40 cell with transparent black",
+    );
+
+    update_settings(&mut cx, window, |s| s.prefs.transparent_black_bg = false);
+    let image = capture(&mut cx, window);
+    assert_pixel(
+        centre_pixel(&image, scale, probe),
+        black,
+        "SGR 40 cell with the setting off",
+    );
+}
+
+/// The bundled JetBrainsMono Nerd Font Mono joins "->" (contextual
+/// alternates): turning ligatures off redraws the two cells as plain "-"
+/// and ">"; "a" and "b" keep their pixels.
+fn ligatures_join_and_split_live() {
+    let mut cx = headless();
+    let family = kimbo_next::look::fonts::JETBRAINS_NERD_FAMILY;
+    let window = open_term(
+        &mut cx,
+        "ligatures",
+        20,
+        4,
+        "\\033[?25la->b",
+        family_font(family),
+    );
+    let on = wait_and_capture(&mut cx, window, "a->b", |rows, _| rows[0] == "a->b");
+    let scale = scale_factor(&mut cx, window);
+    update_settings(&mut cx, window, |s| s.config.font.ligatures = false);
+    let off = capture(&mut cx, window);
+    let arrow = cells(&mut cx, window, 1, 2);
+    let changed = differing(&on, &off, scale, arrow, 40);
+    assert!(
+        changed >= 20,
+        "only {changed} pixels of \"->\" differ between ligatures on and off"
+    );
+    for col in [0, 3] {
+        let at = cell(&mut cx, window, col, 0);
+        assert_eq!(
+            differing(&on, &off, scale, at, 0),
+            0,
+            "column {col} changed with ligatures"
+        );
+    }
+}
+
+/// Geist Mono's "->" ligature is one glyph one cell wide (standard
+/// ligatures): the text after it stays on its own cells.
+fn ligature_keeps_later_cells_on_the_grid() {
+    let mut cx = headless();
+    let window = open_term(
+        &mut cx,
+        "lig-grid",
+        20,
+        4,
+        "\\033[?25la->b",
+        family_font("Geist Mono"),
+    );
+    let on = wait_and_capture(&mut cx, window, "a->b", |rows, _| rows[0] == "a->b");
+    let scale = scale_factor(&mut cx, window);
+    update_settings(&mut cx, window, |s| s.config.font.ligatures = false);
+    let off = capture(&mut cx, window);
+    let arrow = cells(&mut cx, window, 1, 2);
+    let changed = differing(&on, &off, scale, arrow, 40);
+    assert!(
+        changed >= 20,
+        "setup: Geist Mono joined \"->\" ({changed} pixels differ)"
+    );
+    for col in [0, 3] {
+        let at = cell(&mut cx, window, col, 0);
+        assert_eq!(
+            differing(&on, &off, scale, at, 0),
+            0,
+            "column {col} moved with ligatures on"
+        );
+    }
+}
+
+/// A ligature that ends its run (nothing after it, as `(HEAD -> main)`'s
+/// arrow in its own colour) is snapped like any other: Geist Mono's "->"
+/// glyph, one cell wide with its ink centred on its origin, sits over its
+/// two cells, and the blank cell before it stays blank.
+fn ligature_at_the_end_of_a_run_stays_on_its_cells() {
+    let mut cx = headless();
+    let window = open_term(
+        &mut cx,
+        "lig-end",
+        20,
+        4,
+        "\\033[?25la ->",
+        family_font("Geist Mono"),
+    );
+    let on = wait_and_capture(&mut cx, window, "a ->", |rows, _| rows[0] == "a ->");
+    let scale = scale_factor(&mut cx, window);
+    let blank = cell(&mut cx, window, 1, 0);
+    assert_eq!(
+        ink(&on, scale, blank, hex(theme().bg)),
+        0,
+        "the arrow's ink reaches into the blank cell before it"
+    );
+    update_settings(&mut cx, window, |s| s.config.font.ligatures = false);
+    let off = capture(&mut cx, window);
+    let arrow = cells(&mut cx, window, 2, 2);
+    let changed = differing(&on, &off, scale, arrow, 40);
+    assert!(
+        changed >= 20,
+        "setup: Geist Mono joined \"->\" ({changed} pixels differ)"
+    );
+}
+
+/// A font size change made in window A redraws window B's open pane: its
+/// cells grow and its glyph moves.
+fn font_change_redraws_open_panes_in_both_windows() {
+    let mut cx = headless();
+    let a = open_term(&mut cx, "font-a", 20, 4, "\\033[?25lM", font(14.0));
+    let b = open_term(&mut cx, "font-b", 20, 4, "\\033[?25lM", font(14.0));
+    let before = wait_and_capture(&mut cx, b, "M", |rows, _| rows[0] == "M");
+    let scale = scale_factor(&mut cx, b);
+    let old = cell(&mut cx, b, 0, 0);
+    let ink_before = ink(&before, scale, old, hex(theme().bg));
+    assert!(ink_before > 0, "setup: B shows M");
+    update_settings(&mut cx, a, |s| s.config.font.size = 18.0);
+    let after = capture(&mut cx, b);
+    let new = cell(&mut cx, b, 0, 0);
+    assert!(
+        new.size.width > old.size.width,
+        "B's cell stayed {:?} wide (now {:?})",
+        old.size.width,
+        new.size.width
+    );
+    let moved = differing(&before, &after, scale, old, 40);
+    assert!(moved > 0, "B's glyph did not move");
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 19] = [
+        (
+            "black_background_shows_the_ground",
+            black_background_shows_the_ground,
+        ),
+        (
+            "ligatures_join_and_split_live",
+            ligatures_join_and_split_live,
+        ),
+        (
+            "ligature_keeps_later_cells_on_the_grid",
+            ligature_keeps_later_cells_on_the_grid,
+        ),
+        (
+            "ligature_at_the_end_of_a_run_stays_on_its_cells",
+            ligature_at_the_end_of_a_run_stays_on_its_cells,
+        ),
+        (
+            "font_change_redraws_open_panes_in_both_windows",
+            font_change_redraws_open_panes_in_both_windows,
+        ),
         (
             "text_and_background_colours_are_exact",
             text_and_background_colours_are_exact,
@@ -1258,6 +1536,7 @@ fn main() -> ExitCode {
             "bar_and_underline_cursor_shapes",
             bar_and_underline_cursor_shapes,
         ),
+        ("bar_cursor_from_settings", bar_cursor_from_settings),
         (
             "program_background_colour_reaches_pixels",
             program_background_colour_reaches_pixels,

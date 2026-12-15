@@ -87,7 +87,12 @@ impl Core {
         self.screen.cursor.pending_wrap = false;
         self.screen.pages.active_row_mut(y).mark_dirty();
         let protected = self.respects_protection(selective);
+        // An image is no protected cell: a selective erase clears it too.
+        let full = range == (0..cols);
         self.erase_cells(y, range, protected);
+        if full {
+            self.clear_images_on(y..y + 1);
+        }
     }
 
     /// Ghostty's `cursorResetWrap`: the cursor's row stops wrapping onto
@@ -162,15 +167,18 @@ impl Core {
         match mode {
             0 => {
                 self.erase_line(0, selective);
-                for y in self.screen.cursor.y + 1..self.rows() {
+                let below = self.screen.cursor.y + 1..self.rows();
+                for y in below.clone() {
                     self.clear_row(y, protected);
                 }
+                self.clear_images_on(below);
             }
             1 => {
                 self.erase_line(1, selective);
                 for y in 0..self.screen.cursor.y {
                     self.clear_row(y, protected);
                 }
+                self.clear_images_on(0..self.screen.cursor.y);
             }
             2 => {
                 // At a shell prompt (Ctrl+L), the screen goes into history
@@ -183,6 +191,7 @@ impl Core {
                 for y in 0..self.rows() {
                     self.clear_row(y, protected);
                 }
+                self.clear_images_on(0..self.rows());
                 self.screen.cursor.pending_wrap = false;
             }
             3 => self.screen.pages.erase_history(),
@@ -209,6 +218,7 @@ impl Core {
         for row in 1..self.rows() {
             self.screen.pages.blank_row(row, &Style::default());
         }
+        self.clear_images_on(1..self.rows());
         self.screen.cursor.y = 0;
         self.full_damage = true;
     }

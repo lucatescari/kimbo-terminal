@@ -8,9 +8,11 @@ pub mod data;
 pub mod engine;
 pub mod file_drop;
 pub mod find_bar;
+pub mod images;
 pub mod keys;
 pub mod links;
 pub mod look;
+pub mod mascot;
 mod menus;
 pub mod palette;
 pub mod pane;
@@ -18,12 +20,18 @@ pub mod panes;
 pub mod platform;
 pub mod self_test;
 pub mod session;
+pub mod settings;
+pub mod settings_ui;
 pub mod startup;
+pub mod tab_drag;
 pub mod tabs;
 pub mod term_view;
 pub mod text;
 pub mod themes;
+pub mod toast;
+pub mod updater;
 pub mod version;
+pub mod welcome;
 mod window;
 
 use gpui::{actions, App, Application, QuitMode, TaskExt as _};
@@ -32,7 +40,9 @@ pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
-pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
+pub use window::{
+    main_window_options, open_launch_window, open_main_window, KimboWindow, AUTOSAVE_EVERY,
+};
 
 actions!(
     kimbo,
@@ -99,13 +109,13 @@ actions!(
         ToggleCommandPalette,
         /// Show or hide the projects palette (⌘O).
         ToggleProjects,
-        /// Open settings (Kimbo > Settings..., ⌘,). No handler yet: block 3.
+        /// Show or hide Settings (Kimbo > Settings..., ⌘,).
         OpenSettings,
-        /// Open settings on Appearance (palette entry). No handler yet: block 3.
+        /// Open Settings on Appearance, or switch to it (palette entry).
         OpenSettingsAppearance,
-        /// Open settings on Font (palette entry). No handler yet: block 3.
+        /// Open Settings on Font, or switch to it (palette entry).
         OpenSettingsFont,
-        /// Open settings on Keybinds (palette entry). No handler yet: block 3.
+        /// Open Settings on Keybinds, or switch to it (palette entry).
         OpenSettingsKeybinds,
         /// Show or hide the find bar of the focused pane (⌘F).
         Find,
@@ -161,6 +171,7 @@ pub fn init(cx: &mut App) {
         // Quit was dispatched to is busy here (gpui has it out for the
         // dispatch) and saved itself already.
         window::save_all_sessions(cx);
+        settings::store::flush_blocking(cx);
         if cx.has_global::<QuitRequests>() {
             cx.global_mut::<QuitRequests>().0 += 1;
         }
@@ -193,15 +204,20 @@ pub fn application() -> Application {
         .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
-/// Installs the [`startup::Startup`] global from `$HOME` (today's settings,
-/// look and tabs, read only) and makes its look the shared one
-/// ([`startup::install`]). Does nothing without `$HOME`: the built-in look
-/// stays. Call after [`init`], before opening the main window.
+/// Installs the settings store from `$HOME` ([`settings::store::install`]:
+/// the settings, look, terminal options and keymap), then the
+/// [`startup::Startup`] global (the tabs to open) and makes its look the
+/// shared one ([`startup::install`]). Without `$HOME` the store holds the
+/// defaults and saves nothing, and there is no `Startup`. Call after
+/// [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
-    let Some(data) = data::DataPaths::from_env() else {
+    let data = data::DataPaths::from_env();
+    settings::store::install(cx, data.clone());
+    let Some(data) = data else {
         return;
     };
-    startup::install(cx, startup::Startup::load(data));
+    let startup = startup::Startup::load(data, settings::current(cx));
+    startup::install(cx, startup);
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
@@ -215,16 +231,16 @@ pub fn run() {
         build.build_id.as_deref().unwrap_or("no build id")
     );
     application().run(|cx| {
-        if let Some(paths) = data::DataPaths::from_env() {
-            keys::keymap::install(cx, &keys::keymap::load_overrides(&paths));
-        }
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
+        // Edits of config.toml and ui-prefs.json apply live.
+        settings::watch::start(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);
         }
-        open_main_window(cx).detach_and_log_err(cx);
+        // The first window shows the welcome while it is on.
+        open_launch_window(cx).detach_and_log_err(cx);
         cx.activate(true);
     });
 }

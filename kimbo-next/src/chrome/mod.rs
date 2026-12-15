@@ -7,6 +7,7 @@ pub mod geometry;
 pub mod glyphs;
 pub mod mascot;
 pub mod pane_head;
+pub mod scrollbar;
 pub mod status_bar;
 pub mod tab_row;
 mod title_bar;

@@ -58,6 +58,14 @@
 //! Find (see `finding`) keeps a query, its matches on row ids and the
 //! current match; they are drawn in the same overlay, and new output
 //! re-runs the search after `FIND_REFRESH`.
+//!
+//! Inline images (OSC 1337) are measured from their header when they
+//! arrive, so the engine's hold is answered at once, and decoded on the
+//! background executor. They are held on their anchor row's id (see
+//! `images::paint`), drawn in the same overlay over their cells, hidden
+//! on the alternate screen, and dropped (with their atlas texture) when
+//! their row leaves the scrollback, past the pane's caps, or when the view
+//! goes. An image Kimbo cannot draw prints its fallback line instead.
 
 pub mod element;
 mod finding;
@@ -82,10 +90,13 @@ use gpui::{
 };
 use kimbo_config::look::TerminalFont;
 
+use crate::chrome::scrollbar::{self as bar, Fade, ScrollbarPaint};
 use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
+use crate::images::paint::{PaneImages, PlacedImage};
+use crate::images::{self, Refusal};
 use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
@@ -99,7 +110,7 @@ pub use link_hover::HoveredLink;
 pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
 
-use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha};
+use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha, RowLook};
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
@@ -116,6 +127,20 @@ pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
 /// The longest the view keeps its last frame for a synchronized output
 /// hold (Ghostty's `sync_reset_ms`).
 pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+/// A blinking cursor is drawn this long, then hidden this long
+/// (xterm.js's blink interval).
+pub const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(600);
+
+/// A fallback line as the engine is fed it: plain text, then CR LF.
+fn fallback_bytes(line: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = line
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .into_bytes();
+    out.extend_from_slice(b"\r\n");
+    out
+}
 
 /// How a new window starts its terminal: the pane options (shell, size,
 /// scrollback) and the font. Without this gpui global a window runs the
@@ -166,6 +191,29 @@ impl TerminalLaunch {
         }
     }
 }
+
+/// How every terminal draws and keeps its grid: the cursor, history,
+/// ligatures, whether ANSI black is drawn as the transparent default
+/// background, and whether prompt jumps work. One gpui global; each window pushes a change to every view
+/// it holds ([`TerminalView::set_options`]), hidden tabs too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalOptions {
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
+    pub scrollback_lines: usize,
+    pub ligatures: bool,
+    pub transparent_black: bool,
+    /// Prompt jumps (⌘⇧↑, ⌘⇧↓) work: the Kimbo page's shell integration.
+    pub shell_integration: bool,
+}
+
+impl Default for TerminalOptions {
+    fn default() -> Self {
+        crate::settings::apply::terminal_options(&crate::settings::model::Settings::defaults())
+    }
+}
+
+impl Global for TerminalOptions {}
 
 /// One row as last copied from the engine, with the row cache key its
 /// shaped copy lives under: the row's id and a generation that changes only
@@ -221,6 +269,27 @@ pub struct Frame {
     pub(crate) pointing: bool,
     /// The grid's hitbox, for the pointer style (set by the element).
     pub(crate) hitbox: Option<gpui::Hitbox>,
+    /// The scrollbar, when it shows (set by the element).
+    pub(crate) scrollbar: Option<ScrollbarPaint>,
+    /// The scrollbar's input strip, for the pointer style.
+    pub(crate) scrollbar_hitbox: Option<gpui::Hitbox>,
+}
+
+/// The auto-hiding scrollbar's state (see `chrome::scrollbar`).
+#[derive(Default)]
+struct ScrollbarState {
+    /// A scroll asked for the thumb since the last frame.
+    poked: bool,
+    /// Shown, fading in, resting or fading out.
+    fade: Option<Fade>,
+    /// Draws when the fade out starts, and that time.
+    timer: Option<(Instant, Task<()>)>,
+    /// The pointer is over the thumb.
+    hovered: bool,
+    /// The thumb is dragged: the pointer's distance below its top.
+    drag: Option<Pixels>,
+    /// As drawn in the last frame.
+    drawn: Option<ScrollbarPaint>,
 }
 
 /// What a view writes into its engine once its shell has exited (today's
@@ -277,8 +346,6 @@ pub struct TerminalView {
     grid: (u16, u16),
     /// Rows the viewport is scrolled back into history (0: at the bottom).
     offset: usize,
-    /// Kimbo's shell integration is on, so prompt jumps have marks.
-    shell_integration: bool,
     /// The offset of the rows in `rows` (kept while hidden: the offset
     /// `hidden_anchor` was drawn at).
     drawn_offset: usize,
@@ -336,6 +403,16 @@ pub struct TerminalView {
     links: link_hover::LinkState,
     /// The image hover preview (see `preview`).
     preview: preview::PreviewState,
+    /// Inline images (OSC 1337) on their rows.
+    images: PaneImages,
+    /// Where inline images were drawn in the last frame.
+    drawn_images: Vec<Bounds<Pixels>>,
+    /// The scrollbar.
+    scrollbar: ScrollbarState,
+    /// The `fg` token, the thumb's colour.
+    thumb_color: Hsla,
+    /// The alternate screen was shown at the last read (no scrollbar).
+    alt_screen: bool,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -347,12 +424,23 @@ pub struct TerminalView {
     /// clipboard held. Tests read it to check the key route without
     /// writing the user's clipboard.
     paste_dispatches: usize,
+    /// The [`TerminalOptions`] in effect for this view.
+    options: TerminalOptions,
+    /// The last frame drew the cursor, and as the hollow outline.
+    cursor_drawn: (bool, bool),
+    /// When the blinking cursor's visible phase last began: input sent
+    /// and output fed restart it (test clock in tests).
+    blink_epoch: Instant,
+    /// Draws the next blink phase, and when. Only while a blinking cursor
+    /// is drawn (focused view, active window); none otherwise.
+    blink_timer: Option<(Instant, Task<()>)>,
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
     /// Dismisses the image preview when the window goes inactive.
     _activation: Subscription,
-    /// Drops a thumbnail still shown from the atlas when the view goes.
+    /// Drops a thumbnail still shown and the inline images from the atlas
+    /// when the view goes.
     _release: Subscription,
 }
 
@@ -374,9 +462,17 @@ impl TerminalView {
             .try_global::<TerminalLaunch>()
             .is_none_or(|launch| launch.fit_to_window);
         let theme_colors = EngineColors::from_tokens(look.tokens(), look.base());
+        let options = cx
+            .try_global::<TerminalOptions>()
+            .cloned()
+            .unwrap_or_default();
         let (colors, grid, history) = {
             let mut engine = pane.engine();
             engine.set_theme_colors(&theme_colors);
+            // The pane was spawned with the launch's history limit (which
+            // the settings keep equal to `options.scrollback_lines`); the
+            // cursor default comes from the options.
+            engine.set_cursor_default(options.cursor_shape, options.cursor_blink);
             (engine.colors(), engine.size(), engine.history_len())
         };
         let metrics = CellMetrics::measure(
@@ -413,7 +509,12 @@ impl TerminalView {
                 view.preview_dismiss(cx);
             }
         });
-        let release = cx.on_release(|view, cx| view.preview_take_down(cx));
+        let release = cx.on_release(|view, cx| {
+            view.preview_take_down(cx);
+            for image in view.images.clear() {
+                cx.drop_image(image, None);
+            }
+        });
         let redraw = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while rx.recv().await.is_ok() {
                 if this.update(cx, |view, cx| view.pane_woke(cx)).is_err() {
@@ -447,9 +548,6 @@ impl TerminalView {
             frames: 0,
             grid,
             offset: 0,
-            // MERGE(plan 3): read `settings::current(cx).config.kimbo.shell_integration`
-            // here and on every settings change; until then it is off.
-            shell_integration: false,
             drawn_offset: 0,
             hidden_anchor: None,
             last_history: history,
@@ -471,15 +569,54 @@ impl TerminalView {
             overlay_rows: Vec::new(),
             links: link_hover::LinkState::default(),
             preview: preview::PreviewState::default(),
+            images: PaneImages::default(),
+            drawn_images: Vec::new(),
+            scrollbar: ScrollbarState::default(),
+            thumb_color: look.color(TokenKey::Fg),
+            alt_screen: false,
             marked: None,
             visible: true,
             exit_reported: false,
             paste_dispatches: 0,
+            options,
+            cursor_drawn: (false, false),
+            blink_epoch: cx.background_executor().now(),
+            blink_timer: None,
             _redraw: redraw,
             _focus_out: focus_out,
             _activation: activation,
             _release: release,
         }
+    }
+
+    /// The inline images this pane keeps (anchor row, column, cells),
+    /// oldest first; an image whose row left the buffer is not listed.
+    pub fn images(&self) -> Vec<(RowId, u16, (u16, u16))> {
+        if self.images.is_empty() {
+            return Vec::new();
+        }
+        let engine = self.pane.engine();
+        let alt = engine.alt_screen();
+        let mut list = self.images.list();
+        // The other screen's rows do not resolve; they are not gone.
+        list.retain(|(id, _, _)| alt || engine.row_y(*id).is_some());
+        list
+    }
+
+    /// Where inline images were drawn in the last frame.
+    pub fn drawn_images(&self) -> Vec<Bounds<Pixels>> {
+        self.drawn_images.clone()
+    }
+
+    /// Decoded image bytes the pane keeps (and reserves for decodes in
+    /// flight).
+    pub fn image_bytes(&self) -> usize {
+        self.images.bytes()
+    }
+
+    /// The scrollbar as drawn in the last frame; `None` when it was not.
+    pub fn drawn_scrollbar(&self) -> Option<ScrollbarPaint> {
+        self.scrollbar.drawn
     }
 
     pub fn pane(&self) -> &Pane {
@@ -519,6 +656,10 @@ impl TerminalView {
             .clamp(0, isize::try_from(history).unwrap_or(isize::MAX));
         let before = self.offset;
         self.offset = usize::try_from(target).unwrap_or(0);
+        if delta != 0 {
+            // Task 21: a scroll shows the scrollbar (next frame).
+            self.scrollbar.poked = true;
+        }
         if self.offset != before {
             // The rows move under the pointer: no link until it moves.
             self.clear_link_hover();
@@ -534,16 +675,17 @@ impl TerminalView {
         self.offset
     }
 
-    /// Turns the prompt jumps on or off (shell integration).
+    /// Turns the prompt jumps on or off for this view alone (a test seam;
+    /// the settings set it for every view through [`Self::set_options`]).
     pub fn set_shell_integration(&mut self, on: bool) {
-        self.shell_integration = on;
+        self.options.shell_integration = on;
     }
 
     /// ⌘⇧↑ and ⌘⇧↓: scrolls so the prompt [`pick_prompt`] names is the top
     /// row, clamped to the history. Without shell integration it only
     /// raises [`TerminalEvent::PromptJumpUnavailable`].
     pub fn jump_prompt(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if !self.shell_integration {
+        if !self.options.shell_integration {
             cx.emit(TerminalEvent::PromptJumpUnavailable);
             return;
         }
@@ -589,6 +731,11 @@ impl TerminalView {
         }
         if self.offset != 0 {
             self.scroll_to_bottom();
+            cx.notify();
+        }
+        // Typing shows a blinking cursor at once and starts its phase over.
+        self.blink_epoch = cx.background_executor().now();
+        if self.cursor.blinking {
             cx.notify();
         }
         // Typing or pasting ends the selection (xterm, today's app).
@@ -748,6 +895,7 @@ impl TerminalView {
         self.match_color = look.color(TokenKey::Match);
         self.match_current_color = look.color(TokenKey::MatchCurrent);
         self.on_match_current = on_match_current(look);
+        self.thumb_color = look.color(TokenKey::Fg);
         cx.notify();
     }
 
@@ -772,6 +920,54 @@ impl TerminalView {
         }
         self.metrics = metrics;
         self.cache.clear();
+    }
+
+    /// Takes `options` (cursor, history, ligatures, transparent black,
+    /// prompt jumps).
+    /// The engine gets a new cursor default or history limit, under one
+    /// lock, only when they changed; a ligatures or transparent black
+    /// change drops the shaped rows.
+    pub fn set_options(&mut self, options: &TerminalOptions, cx: &mut Context<Self>) {
+        if &self.options == options {
+            return;
+        }
+        let old = &self.options;
+        let cursor = (options.cursor_shape, options.cursor_blink);
+        let cursor_changed = (old.cursor_shape, old.cursor_blink) != cursor;
+        let lines_changed = old.scrollback_lines != options.scrollback_lines;
+        if cursor_changed || lines_changed {
+            let mut engine = self.pane.engine();
+            if cursor_changed {
+                engine.set_cursor_default(cursor.0, cursor.1);
+            }
+            if lines_changed {
+                engine.set_scrollback_lines(options.scrollback_lines);
+            }
+        }
+        // Rows are shaped with these two: shape them again.
+        if (old.ligatures, old.transparent_black) != (options.ligatures, options.transparent_black)
+        {
+            self.cache.clear();
+        }
+        self.options = options.clone();
+        cx.notify();
+    }
+
+    /// The last frame drew the cursor (a blinking cursor in its hidden
+    /// phase is not drawn).
+    pub fn cursor_visible(&self) -> bool {
+        self.cursor_drawn.0
+    }
+
+    /// The last frame drew the cursor as the hollow outline (an unfocused
+    /// view or an inactive window).
+    pub fn cursor_hollow(&self) -> bool {
+        self.cursor_drawn.1
+    }
+
+    /// The [`TerminalOptions`] this view holds.
+    pub fn options(&self) -> &TerminalOptions {
+        &self.options
     }
 
     /// The view is drawn (its tab is in front).
@@ -806,6 +1002,8 @@ impl TerminalView {
             self.resize_task = None;
             self.resize_pending = false;
             self.hold_timer = None;
+            self.blink_timer = None;
+            self.scrollbar = ScrollbarState::default();
             self.clear_link_hover();
             self.preview_reset(cx);
             self.discard_marked_text(cx);
@@ -814,6 +1012,8 @@ impl TerminalView {
 
     /// The pane woke the view: new output, or its shell ended.
     fn pane_woke(&mut self, cx: &mut Context<Self>) {
+        // Output starts a blinking cursor's visible phase over.
+        self.blink_epoch = cx.background_executor().now();
         self.drain_events(cx);
         cx.emit(TerminalEvent::Output);
         self.schedule_find_refresh(cx);
@@ -838,19 +1038,38 @@ impl TerminalView {
         let now = cx.background_executor().now();
         let mut events = std::mem::take(&mut self.events);
         self.pane.take_events(&mut events);
-        for event in events.drain(..) {
-            match event {
-                EngineEvent::ColorsChanged => self.colors_dirty = true,
-                EngineEvent::RenderHold(true) => {
-                    self.hold_started.get_or_insert(now);
+        // Events of output an image held back, handled in a second round.
+        let mut released = Vec::new();
+        loop {
+            for event in events.drain(..) {
+                match event {
+                    EngineEvent::ColorsChanged => self.colors_dirty = true,
+                    EngineEvent::RenderHold(true) => {
+                        self.hold_started.get_or_insert(now);
+                    }
+                    EngineEvent::RenderHold(false) => self.hold_started = None,
+                    EngineEvent::InlineImage(img) => self.inline_image(img, &mut released, cx),
+                    EngineEvent::ImagesCleared(tokens) => {
+                        // Ruling P6-3: clearing the screen removes the
+                        // images on it, as iTerm2 does.
+                        for token in tokens {
+                            if let Some(Some(image)) = self.images.take(token) {
+                                cx.drop_image(image, None);
+                            }
+                        }
+                        cx.notify();
+                    }
+                    event @ (EngineEvent::Title(_)
+                    | EngineEvent::Cwd(_)
+                    | EngineEvent::Bell
+                    | EngineEvent::Clipboard { .. }
+                    | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
                 }
-                EngineEvent::RenderHold(false) => self.hold_started = None,
-                event @ (EngineEvent::Title(_)
-                | EngineEvent::Cwd(_)
-                | EngineEvent::Bell
-                | EngineEvent::Clipboard { .. }
-                | EngineEvent::Notification { .. }) => cx.emit(TerminalEvent::Engine(event)),
             }
+            if released.is_empty() {
+                break;
+            }
+            std::mem::swap(&mut events, &mut released);
         }
         // Kept for its capacity.
         self.events = events;
@@ -892,6 +1111,7 @@ impl TerminalView {
         self.hold_timer = None;
 
         let history = engine.history_len();
+        let before = (self.offset, self.last_history);
         let resized = std::mem::take(&mut self.resized);
         if self.offset > 0 {
             self.offset = self.follow_rows(&**engine, history, resized);
@@ -900,6 +1120,12 @@ impl TerminalView {
         self.offset = self.offset.min(history);
         self.last_history = history;
         let offset = self.offset;
+        // Output that moves a scrolled back viewport (the thumb moves)
+        // shows the scrollbar; output at the bottom does not.
+        if offset > 0 && (offset, history) != before {
+            self.scrollbar.poked = true;
+        }
+        self.alt_screen = engine.alt_screen();
 
         let colors = self.colors_dirty.then(|| engine.colors());
         let damage = engine.take_damage();
@@ -927,7 +1153,17 @@ impl TerminalView {
                 fresh.push((y, row));
             }
         }
+        // Images whose row left the scrollback go (the other screen's rows
+        // do not resolve while it is shown; they are not gone).
+        let dropped = if self.images.is_empty() || engine.alt_screen() {
+            Vec::new()
+        } else {
+            self.images.retain(|id| engine.row_y(id).is_some())
+        };
         drop(engine);
+        for image in dropped {
+            cx.drop_image(image, None);
+        }
         self.drawn_offset = offset;
         self.follow_tracking(mouse_mode);
 
@@ -992,13 +1228,19 @@ impl TerminalView {
 
         let text_system = window.text_system().clone();
         let alpha = self.paint_alpha();
-        let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
+        let how = RowLook {
+            metrics: &self.metrics,
+            alpha,
+            ligatures: self.options.ligatures,
+            transparent_black: self.options.transparent_black,
+        };
+        let (colors, cache) = (&self.colors, &mut self.cache);
         let rows: Vec<Rc<ShapedRow>> = self
             .rows
             .iter()
             .map(|snap| {
                 cache.get_or_shape(snap.key, || {
-                    shape_row(&snap.row, colors, metrics, &text_system, alpha)
+                    shape_row(&snap.row, colors, &how, &text_system)
                 })
             })
             .collect();
@@ -1006,20 +1248,331 @@ impl TerminalView {
 
         let mut background = rgb_to_rgba(self.colors.background);
         background.a = self.opacity;
+        let cursor = self.cursor_paint(bounds.origin, window);
+        let cursor = self.blink(cursor, cx);
+        self.cursor_drawn = (
+            cursor.is_some(),
+            matches!(cursor, Some(CursorPaint::Hollow { .. })),
+        );
         let mut overlay = self.overlay_paint(bounds.origin);
         self.find_overlay(bounds.origin, &mut overlay, window);
         overlay.link_underlines = self.link_underlines(bounds.origin);
+        self.image_overlay(bounds.origin, &mut overlay);
         Frame {
             rows,
             cell: self.cell_size(),
             background: background.into(),
-            cursor: self.cursor_paint(bounds.origin, window),
+            cursor,
             marked: self.marked_paint(bounds.origin, window),
             overlay,
             program_mouse: self.program_tracks_mouse(),
             pointing: self.hovered_link().is_some(),
             hitbox: None,
+            scrollbar: None,
+            scrollbar_hitbox: None,
         }
+    }
+
+    /// The scrollbar for this frame, in an element at `bounds` (the pane's
+    /// terminal area, padding included): `None` when it does not show
+    /// (never poked, faded out, no history, the alternate screen). Asks
+    /// for frames while it fades and for one when the fade out starts.
+    pub(crate) fn prepare_scrollbar(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ScrollbarPaint> {
+        let now = cx.background_executor().now();
+        let sb = &mut self.scrollbar;
+        // Held by the pointer: it stays.
+        if sb.hovered || sb.drag.is_some() {
+            sb.poked = true;
+        }
+        if std::mem::take(&mut sb.poked) {
+            match &mut sb.fade {
+                Some(fade) => fade.poke(now),
+                None => sb.fade = Some(Fade::new(now)),
+            }
+        }
+        let track = Bounds::new(
+            point(
+                bounds.right() - px(bar::SCROLLBAR_INSET + bar::SCROLLBAR_WIDTH),
+                bounds.top() + px(bar::SCROLLBAR_INSET),
+            ),
+            size(
+                px(bar::SCROLLBAR_WIDTH),
+                (bounds.size.height - px(2.0 * bar::SCROLLBAR_INSET)).max(px(0.0)),
+            ),
+        );
+        let geometry = bar::thumb(
+            usize::from(self.grid.1),
+            self.last_history,
+            self.offset,
+            f32::from(track.size.height),
+            bar::SCROLLBAR_MIN_THUMB,
+        );
+        let (Some(fade), Some(geometry), false) = (sb.fade, geometry, self.alt_screen) else {
+            *sb = ScrollbarState::default();
+            return None;
+        };
+        if fade.done(now) {
+            *sb = ScrollbarState::default();
+            return None;
+        }
+        if fade.animating(now) {
+            let id = cx.entity_id();
+            window.on_next_frame(move |_, cx| cx.notify(id));
+        }
+        let hide_at = fade.hide_at();
+        if now < hide_at && sb.timer.as_ref().map(|(at, _)| *at) != Some(hide_at) {
+            let wait = hide_at - now;
+            let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
+            sb.timer = Some((hide_at, timer));
+        }
+        let thumb = Bounds::new(
+            point(track.left(), track.top() + px(geometry.top)),
+            size(px(bar::SCROLLBAR_WIDTH), px(geometry.height)),
+        );
+        let hit = Bounds::new(
+            point(bounds.right() - px(bar::SCROLLBAR_HIT_WIDTH), track.top()),
+            size(px(bar::SCROLLBAR_HIT_WIDTH), track.size.height),
+        );
+        let held = sb.hovered || sb.drag.is_some();
+        let mut color = self.thumb_color;
+        color.a *= if held {
+            bar::THUMB_HOVER_ALPHA
+        } else {
+            bar::THUMB_ALPHA
+        } * fade.alpha(now);
+        // A dimmed pane's thumb dims as its text does.
+        color.a *= self.paint_alpha();
+        let paint = ScrollbarPaint {
+            track,
+            thumb,
+            color,
+            hit,
+        };
+        self.scrollbar.drawn = Some(paint);
+        Some(paint)
+    }
+
+    /// A press on the scrollbar's strip while it shows: the primary
+    /// button grabs the thumb, or pages towards the press on the empty
+    /// track. Returns whether the press was the scrollbar's (any button on
+    /// the strip is, so none reaches the program).
+    pub(crate) fn scrollbar_down(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(paint) = self.scrollbar.drawn else {
+            return false;
+        };
+        if !paint.hit.contains(&event.position) {
+            return false;
+        }
+        if event.button == gpui::MouseButton::Left {
+            let y = event.position.y;
+            if y >= paint.thumb.top() && y < paint.thumb.bottom() {
+                self.scrollbar.drag = Some(y - paint.thumb.top());
+            } else {
+                let page = isize::try_from(self.grid.1).unwrap_or(1).max(1);
+                self.scroll_lines(if y < paint.thumb.top() { page } else { -page });
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    /// The pointer moved: drags the thumb (returns `true`, the move is the
+    /// scrollbar's), or tracks whether it is over the thumb.
+    pub(crate) fn scrollbar_move(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(paint) = self.scrollbar.drawn else {
+            return self.scrollbar.drag.is_some();
+        };
+        if let Some(grab) = self.scrollbar.drag {
+            let history = self.pane.engine().history_len();
+            let top = position.y - grab - paint.track.top();
+            let target = bar::offset_for_top(
+                f32::from(top),
+                f32::from(paint.thumb.size.height),
+                f32::from(paint.track.size.height),
+                history,
+            );
+            let delta = target as isize - self.offset as isize;
+            if delta != 0 {
+                self.scroll_lines(delta);
+                cx.notify();
+            }
+            return true;
+        }
+        let over = paint.thumb.contains(&position);
+        if over != self.scrollbar.hovered {
+            self.scrollbar.hovered = over;
+            cx.notify();
+        }
+        false
+    }
+
+    /// Whether the thumb is being dragged.
+    pub(crate) fn scrollbar_dragging(&self) -> bool {
+        self.scrollbar.drag.is_some()
+    }
+
+    /// A release ends a thumb drag; returns whether there was one.
+    pub(crate) fn scrollbar_up(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.scrollbar.drag.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// An inline image arrived. Its size comes from the header alone, so
+    /// an engine hold is answered at once, within the frame; the full
+    /// decode runs on the background executor. An image Kimbo cannot draw
+    /// prints its fallback line where it was (or, with no hold to answer,
+    /// at the cursor, as today's renderer writes it).
+    fn inline_image(
+        &mut self,
+        img: crate::engine::InlineImage,
+        released: &mut Vec<EngineEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        let args = images::parse_args(&img.args);
+        let measured = if img.too_large {
+            Err(Refusal::TooLarge)
+        } else {
+            images::measure(&img.data, &args)
+        };
+        let mut engine = self.pane.engine();
+        let held = engine.image_hold() == Some(img.token);
+        let px = match measured {
+            Ok(px) => px,
+            Err(refusal) => {
+                let line = images::fallback_line(&args, refusal, None);
+                if held {
+                    engine.advance_for_image(img.token, 0, Some(&line));
+                } else {
+                    engine.feed(fallback_bytes(&line).as_slice());
+                }
+                engine.drain_events(released);
+                return;
+            }
+        };
+        let (cols, rows) = engine.size();
+        let cell = self.cell_size();
+        let cells = images::cells_for(
+            &args,
+            px,
+            (f32::from(cell.width), f32::from(cell.height)),
+            cols,
+            rows,
+        );
+        if held {
+            engine.advance_for_image(img.token, cells.1, None);
+            engine.drain_events(released);
+        }
+        // Rows that left meanwhile free their images before this one counts.
+        let mut dropped = if engine.alt_screen() {
+            Vec::new()
+        } else {
+            self.images.retain(|id| engine.row_y(id).is_some())
+        };
+        drop(engine);
+
+        let token = img.token;
+        let preserve_aspect = args.preserve_aspect;
+        let data = img.data;
+        let reserve = data.len();
+        let decode_args = args.clone();
+        let decoding = cx
+            .background_executor()
+            .spawn(async move { images::decode(&data, &decode_args) });
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = decoding.await;
+            let _ = this.update(cx, |view, cx| view.image_decoded(token, &args, result, cx));
+        });
+        dropped.extend(self.images.place(PlacedImage {
+            token,
+            anchor: img.anchor,
+            col: img.col,
+            cells,
+            px,
+            preserve_aspect,
+            image: None,
+            decoding: Some(task),
+            reserve,
+        }));
+        for image in dropped {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// The decode of image `token` finished.
+    fn image_decoded(
+        &mut self,
+        token: u64,
+        args: &images::ImageArgs,
+        result: Result<images::DecodedImage, Refusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(decoded) => {
+                if let Err(image) = self.images.decoded(token, decoded.rgba, decoded.px) {
+                    // Dropped while it decoded.
+                    cx.drop_image(image, None);
+                    return;
+                }
+            }
+            Err(refusal) => {
+                // Measured, then refused (corrupt past its header): the
+                // fallback line goes at the cursor, as today's renderer.
+                if self.images.take(token).is_none() {
+                    return;
+                }
+                let mut engine = self.pane.engine();
+                engine.feed(fallback_bytes(&images::fallback_line(args, refusal, None)).as_slice());
+                engine.drain_events(&mut self.events);
+            }
+        }
+        if self.visible {
+            cx.notify();
+        }
+    }
+
+    /// The decoded images on screen for this frame, at their anchor rows'
+    /// current place; none on the other screen.
+    fn image_overlay(&mut self, origin: Point<Pixels>, overlay: &mut OverlayPaint) {
+        if self.images.is_empty() {
+            self.drawn_images.clear();
+            return;
+        }
+        let engine = self.pane.engine();
+        let paints = self.images.paints(
+            |id| engine.row_y(id),
+            self.drawn_offset,
+            self.grid.1,
+            origin,
+            self.cell_size(),
+        );
+        drop(engine);
+        self.drawn_images = paints.iter().map(|p| p.bounds).collect();
+        let alpha = self.paint_alpha();
+        if alpha < 1.0 {
+            let mut veil = rgb_to_rgba(self.colors.background);
+            veil.a = 1.0 - alpha;
+            overlay.image_veil = Some(veil.into());
+        }
+        overlay.images = paints;
     }
 
     /// The selection's rectangles for this frame, from its span computed
@@ -1210,6 +1763,42 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Hides a blinking cursor in its hidden phase and keeps one timer
+    /// for the next phase. Only a filled cursor (focused view, active
+    /// window) blinks; the hollow one stays steady. Without a blinking
+    /// cursor drawn there is no timer.
+    fn blink(&mut self, paint: Option<CursorPaint>, cx: &mut Context<Self>) -> Option<CursorPaint> {
+        let filled = matches!(
+            paint,
+            Some(CursorPaint::Block { .. } | CursorPaint::Rect { .. })
+        );
+        if !filled || !self.cursor.blinking {
+            self.blink_timer = None;
+            return paint;
+        }
+        let now = cx.background_executor().now();
+        let elapsed = now.saturating_duration_since(self.blink_epoch);
+        let phase = elapsed.as_nanos() / CURSOR_BLINK_INTERVAL.as_nanos();
+        // A timer still to fire is kept even when the phase moved (input
+        // or output restarted it): it draws early once and the next frame
+        // sets the timer again, so a flood spawns no task per frame.
+        if self.blink_timer.as_ref().is_none_or(|(at, _)| *at <= now) {
+            let next = self.blink_epoch
+                + CURSOR_BLINK_INTERVAL * u32::try_from(phase + 1).unwrap_or(u32::MAX);
+            let wait = next.saturating_duration_since(now);
+            let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
+            self.blink_timer = Some((next, timer));
+        }
+        if phase.is_multiple_of(2) {
+            paint
+        } else {
+            None
+        }
+    }
+
     fn cursor_paint(&self, origin: Point<Pixels>, window: &mut Window) -> Option<CursorPaint> {
         let cursor = self.cursor;
         if !cursor.visible {
@@ -1260,9 +1849,10 @@ impl TerminalView {
                         crate::engine::CellText::Char(c) => text.push(*c),
                         crate::engine::CellText::Cluster(s) => text.push_str(s),
                     }
-                    let on_cursor: Rgba = cell_colors(&cell.style, &self.colors)
-                        .bg
-                        .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
+                    let on_cursor: Rgba =
+                        cell_colors(&cell.style, &self.colors, self.options.transparent_black)
+                            .bg
+                            .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
                     let flags = cell.style.flags;
                     let run = TextRun {
                         len: text.len(),
@@ -1270,6 +1860,7 @@ impl TerminalView {
                             &self.metrics.family,
                             flags.contains(crate::engine::StyleFlags::BOLD),
                             flags.contains(crate::engine::StyleFlags::ITALIC),
+                            false,
                         ),
                         color: Rgba {
                             a: alpha,

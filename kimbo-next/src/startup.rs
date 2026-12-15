@@ -8,23 +8,23 @@
 //! built-in look, and nothing is saved.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
 
-use crate::data::DataPaths;
-use crate::look::{self, sources::load_look, Look};
-use crate::session::{SessionFile, ShapeNode};
+use crate::data::{DataPaths, OrderedWriter, SESSION_FILE};
+use crate::look::{self, Look};
+use crate::session::{self, SessionFile, ShapeNode};
+use crate::settings::apply::look_for;
+use crate::settings::model::{OpenOnLaunch, Settings};
 
 /// The window session `session_tabs` reads and `save_session` writes.
 pub const MAIN_WINDOW: &str = "main";
 
 pub struct Startup {
     pub data: DataPaths,
-    /// The look today's settings give ([`load_look`]): own `config.toml`
-    /// over today's, the theme from own `themes/`, then today's, then the
-    /// built-ins.
+    /// The look the settings give ([`look_for`]): the theme from own
+    /// `themes/`, then today's, then the built-ins.
     pub look: Look,
     /// One entry per tab: the folder it opens in (`None`: the default).
+    /// Which tabs depends on `prefs.startup` ([`Startup::load`]).
     pub tabs: Vec<Option<PathBuf>>,
     pub active: usize,
     /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
@@ -34,9 +34,19 @@ pub struct Startup {
 impl gpui::Global for Startup {}
 
 impl Startup {
-    pub fn load(data: DataPaths) -> Startup {
-        let look = load_look(&data);
-        let (tabs, active) = session_tabs(data.load_session().as_ref());
+    /// What a window opens with under `settings`: `Last` opens the saved
+    /// tabs, `Home` one tab at home, `Workspace` one tab at
+    /// `prefs.last_workspace` when it is an existing folder, else at home.
+    pub fn load(data: DataPaths, settings: &Settings) -> Startup {
+        let look = look_for(settings, Some(&data));
+        let (tabs, active) = match settings.prefs.startup {
+            OpenOnLaunch::Last => session_tabs(data.load_session().as_ref()),
+            OpenOnLaunch::Home => (vec![None], 0),
+            OpenOnLaunch::Workspace => (
+                vec![settings.prefs.last_workspace.clone().filter(|p| p.is_dir())],
+                0,
+            ),
+        };
         let home = std::env::var_os("HOME")
             .filter(|h| !h.is_empty())
             .map(PathBuf::from)
@@ -63,76 +73,45 @@ pub fn install(cx: &mut gpui::App, startup: Startup) {
     cx.set_global(startup);
 }
 
-/// Writes session snapshots off the UI thread, one at a time, newest wins:
-/// each write takes a number; a write that finds a newer one already on
-/// disk is skipped, so a slow older write never lands after a newer one,
-/// and two writes never share `DataPaths::write`'s temp file.
+/// Writes session snapshots off the UI thread, one at a time, newest wins
+/// (an [`OrderedWriter`] for `session.json`).
 #[derive(Clone)]
 pub struct SessionWriter {
-    data: DataPaths,
-    lock: Arc<parking_lot::Mutex<()>>,
-    written: Arc<AtomicU64>,
-    issued: Arc<AtomicU64>,
-    /// The last write that ran failed, and nobody has asked for a retry yet.
-    failed: Arc<AtomicBool>,
-    /// Writes that ran (not the ones skipped for a newer write).
-    ran: Arc<AtomicU64>,
+    inner: OrderedWriter,
 }
 
 impl SessionWriter {
     pub fn new(data: DataPaths) -> Self {
         SessionWriter {
-            data,
-            lock: Arc::default(),
-            written: Arc::default(),
-            issued: Arc::default(),
-            failed: Arc::default(),
-            ran: Arc::default(),
+            inner: OrderedWriter::new(data, SESSION_FILE),
         }
     }
 
     /// Takes a number for the next write (on the UI thread, in order).
     pub fn issue(&self) -> u64 {
-        self.issued.fetch_add(1, Ordering::SeqCst) + 1
+        self.inner.issue()
     }
 
     /// Writes `session` as write number `seq` unless a newer one is on disk.
     pub fn write(&self, seq: u64, session: &SessionFile) {
-        let _one_at_a_time = self.lock.lock();
-        if self.written.load(Ordering::SeqCst) >= seq {
-            return;
-        }
-        self.ran.fetch_add(1, Ordering::SeqCst);
-        match self.data.save_session(session) {
-            Ok(()) => self.failed.store(false, Ordering::SeqCst),
-            Err(error) => {
-                log::warn!("could not save the session: {error:#}");
-                self.failed.store(true, Ordering::SeqCst);
-            }
-        }
-        // `written = seq` is set even after a failure on purpose: it only
-        // orders writes (a slow older one must not land after a newer one)
-        // and keeps `pending()` from reporting a write that already ran as
-        // outstanding. Retrying a failed write is the `failed` flag's job:
-        // the caller saves the same snapshot again under a new, higher seq.
-        self.written.store(seq, Ordering::SeqCst);
+        self.inner.write(seq, &session::to_bytes(session));
     }
 
     /// How many writes ran so far, failed ones included.
     pub fn writes_run(&self) -> u64 {
-        self.ran.load(Ordering::SeqCst)
+        self.inner.writes_run()
     }
 
     /// True once after a write failed: the caller saves again on its next
     /// tick instead of treating that snapshot as saved.
     pub fn take_failed(&self) -> bool {
-        self.failed.swap(false, Ordering::SeqCst)
+        self.inner.take_failed().is_some()
     }
 
     /// Some issued write has not finished (or was skipped for a newer one
     /// still running).
     pub fn pending(&self) -> bool {
-        self.written.load(Ordering::SeqCst) < self.issued.load(Ordering::SeqCst)
+        self.inner.pending()
     }
 }
 

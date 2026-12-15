@@ -12,6 +12,7 @@ pub mod metrics;
 pub mod sources;
 pub mod text;
 pub mod ui;
+pub mod widgets;
 
 use crate::themes::{
     self,
@@ -143,6 +144,18 @@ pub fn cycle_theme(cx: &mut App) {
         None => builtin(&slug).unwrap_or_else(kimbo_dark),
     };
     set_theme(cx, theme);
+}
+
+/// Switches every window to `font` (each window pushes it to its panes).
+pub fn set_font(cx: &mut App, font: TerminalFont) {
+    cx.global_mut::<Look>().font = font;
+    cx.refresh_windows();
+}
+
+/// Shows, hides or moves the mascot in every window.
+pub fn set_mascot(cx: &mut App, mascot: MascotSettings) {
+    cx.global_mut::<Look>().mascot = mascot;
+    cx.refresh_windows();
 }
 
 /// Sets the window opacity of every window, clamped to 0..1.

@@ -1,0 +1,441 @@
+//! Inline images (OSC 1337) in a real pane on the gpui test platform.
+//!
+//! Every window runs zsh with no config (`-f`), an empty `ENV`, a temporary
+//! `HOME` and a fixed `PATH`, with today's `kimbo-init.zsh` sourced so
+//! `imgcat` is the shell function Kimbo ships. Echo is off, and each line
+//! the test writes is either `img:<path>` (runs `imgcat <path>`),
+//! `seq:<n>` (runs `seq 1 <n>`), `clear-bells:<n>` (ED 2, `<n>` bells and
+//! `done` in one printf) or a `printf` format. The assertions read
+//! what the view keeps and drew (`TerminalView::images`,
+//! `TerminalView::drawn_images`) and the engine's grid; the pixels of the
+//! same frames are covered by `tests/parity6_pixels.rs`.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use kimbo_next::engine::conformance::row_text;
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+const ROWS: u16 = 26;
+
+/// Today's shell integration for zsh, which defines `imgcat`.
+const KIMBO_INIT_ZSH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../src-tauri/resources/shell/kimbo-init.zsh"
+);
+
+const SCRIPT: &str = "source \"$KIMBO_INIT\"; stty -echo; printf 'ready\\n'; \
+    while IFS= read -r l; do case \"$l\" in \
+    img:*) imgcat \"${l#img:}\";; \
+    seq:*) seq 1 \"${l#seq:}\";; \
+    clear-bells:*) n=${l#clear-bells:}; b=${(pl:$n::\\a:)}; printf '\\033[2J%s\\033[20;1Hdone\\n' \"$b\";; \
+    *) printf \"$l\";; esac; done";
+
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Windows run [`SCRIPT`] at 80 x 26 and keep `scrollback` lines. Returns
+/// the temporary `HOME`.
+fn install(cx: &mut TestAppContext, scrollback: Option<usize>) -> std::path::PathBuf {
+    // Why: the pane's reader thread wakes the view from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-images-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.cols = 80;
+    launch.pane.rows = ROWS;
+    launch
+        .pane
+        .env
+        .push(("PATH".into(), "/usr/bin:/bin".into()));
+    launch
+        .pane
+        .env
+        .push(("KIMBO_INIT".into(), KIMBO_INIT_ZSH.into()));
+    launch.pane.command = Some(vec![
+        "/bin/zsh".into(),
+        "-f".into(),
+        "-c".into(),
+        SCRIPT.into(),
+    ]);
+    if let Some(lines) = scrollback {
+        launch.pane.scrollback_lines = lines;
+    }
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        cx.set_global(TempHome(home.clone()));
+    });
+    home
+}
+
+async fn open(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    Entity<TerminalView>,
+) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    let view = handle
+        .update(&mut vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("the window has a terminal");
+    // Input sent before `stty -echo` ran would be echoed onto the grid.
+    wait_for(&mut vcx, &view, "the shell ready", |v| {
+        v.visible_text().first().is_some_and(|r| r == "ready")
+    });
+    (handle, vcx, view)
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn send(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, line: &str) {
+    let bytes = format!("{line}\n");
+    let sent = vcx.update(|_, cx| view.update(cx, |v, cx| v.send_input(bytes.as_bytes(), cx)));
+    assert!(sent, "the pane took the input");
+}
+
+/// Draws frames until `pred` holds for the view.
+fn wait_for(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&TerminalView) -> bool,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        if vcx.update(|_, cx| pred(view.read(cx))) {
+            return;
+        }
+        let shown = vcx.update(|_, cx| view.read(cx).visible_text());
+        assert!(
+            Instant::now() < deadline,
+            "the view never showed {what}; it shows: {shown:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Every row of history and screen, as text.
+fn buffer_text(view: &TerminalView) -> Vec<String> {
+    let engine = view.pane().engine();
+    let history = engine.history_len() as isize;
+    let (_, rows) = engine.size();
+    (-history..rows as isize)
+        .map(|y| row_text(&**engine, y).unwrap_or_default())
+        .collect()
+}
+
+/// Writes a solid PNG of `w` x `h` px into `home` and returns its path.
+fn write_png(home: &std::path::Path, name: &str, w: u32, h: u32) -> String {
+    std::fs::create_dir_all(home).expect("home");
+    let path = home.join(name);
+    image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255]))
+        .save(&path)
+        .expect("png written");
+    path.display().to_string()
+}
+
+/// A PNG sized to take 4 x 2 cells at this view's cell size.
+fn png_4x2(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    home: &std::path::Path,
+) -> String {
+    let cell = vcx.update(|_, cx| view.read(cx).cell_size());
+    let w = (f32::from(cell.width) * 3.5).floor() as u32;
+    let h = (f32::from(cell.height) * 1.5).floor() as u32;
+    write_png(home, "fixture.png", w, h)
+}
+
+/// Opens a window and shows one 4 x 2 cell image through `imgcat`.
+async fn open_with_image(
+    cx: &mut TestAppContext,
+    scrollback: Option<usize>,
+) -> (VisualTestContext, Entity<TerminalView>) {
+    let home = install(cx, scrollback);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let png = png_4x2(&mut vcx, &view, &home);
+    send(&mut vcx, &view, &format!("img:{png}"));
+    wait_for(&mut vcx, &view, "the image drawn", |v| {
+        v.drawn_images().len() == 1
+    });
+    (vcx, view)
+}
+
+#[gpui::test]
+async fn imgcat_shows_and_scrolls(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    let images = vcx.update(|_, cx| view.read(cx).images());
+    assert_eq!(images.len(), 1, "one image: {images:?}");
+    let (anchor, col, cells) = images[0];
+    assert_eq!((col, cells), (0, (4, 2)), "at column 0, 4 x 2 cells");
+    let y0 = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is on screen");
+    // The output after the image lands below it, not over it.
+    send(&mut vcx, &view, "after\\n");
+    wait_for(&mut vcx, &view, "the text after the image", |v| {
+        buffer_text(v).iter().any(|r| r == "after")
+    });
+    let after_y = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        let text = buffer_text(v);
+        let history = v.pane().engine().history_len() as isize;
+        text.iter().position(|r| r == "after").unwrap() as isize - history
+    });
+    assert!(
+        after_y >= y0 + 2,
+        "text after the image starts below its 2 rows: {after_y} vs {y0}"
+    );
+
+    for i in 1..=30 {
+        send(&mut vcx, &view, &format!("line {i}\\n"));
+    }
+    wait_for(&mut vcx, &view, "line 30", |v| {
+        v.visible_text().iter().any(|r| r == "line 30")
+    });
+    let images = vcx.update(|_, cx| view.read(cx).images());
+    assert_eq!(images.len(), 1, "still one image: {images:?}");
+    assert_eq!(images[0].0, anchor, "still anchored to its row");
+    let y1 = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is in history");
+    assert!(
+        y1 < 0 && y1 < y0,
+        "the row scrolled up into history: {y0} -> {y1}"
+    );
+    assert!(
+        vcx.update(|_, cx| view.read(cx).drawn_images()).is_empty(),
+        "the image left the screen with its row"
+    );
+
+    // Scrolled back to it, the image is drawn on its row again.
+    let back = (-y1) as usize;
+    vcx.update(|_, cx| view.update(cx, |v, _| v.scroll_lines(back as isize)));
+    draw(&mut vcx);
+    let (drawn, row0) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        (v.drawn_images(), v.cell_bounds(0, 0).expect("a frame"))
+    });
+    assert_eq!(drawn.len(), 1, "drawn again when scrolled back");
+    assert_eq!(drawn[0].origin, row0.origin, "on its row's cell (0, 0)");
+}
+
+#[gpui::test]
+async fn alt_screen_hides_images(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    send(&mut vcx, &view, "\\033[?1049halt\\n");
+    wait_for(&mut vcx, &view, "the alternate screen", |v| {
+        v.pane().engine().alt_screen() && v.visible_text().iter().any(|r| r == "alt")
+    });
+    assert!(
+        vcx.update(|_, cx| view.read(cx).drawn_images()).is_empty(),
+        "no image on the alternate screen"
+    );
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).images()).len(),
+        1,
+        "the image is kept"
+    );
+    send(&mut vcx, &view, "\\033[?1049l");
+    wait_for(&mut vcx, &view, "the image again", |v| {
+        !v.pane().engine().alt_screen() && v.drawn_images().len() == 1
+    });
+}
+
+#[gpui::test]
+async fn refused_image_prints_fallback(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let svg = home.join("x.svg");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/images/tiny.svg"
+        ),
+        &svg,
+    )
+    .expect("svg copied");
+    send(&mut vcx, &view, &format!("img:{}", svg.display()));
+    send(&mut vcx, &view, "done\\n");
+    wait_for(&mut vcx, &view, "the fallback line", |v| {
+        buffer_text(v).iter().any(|r| r == "done")
+    });
+    let text = vcx.update(|_, cx| buffer_text(view.read(cx)));
+    let at = text
+        .iter()
+        .position(|r| r.starts_with("[inline image: x.svg"))
+        .unwrap_or_else(|| panic!("no fallback line in {text:#?}"));
+    assert!(
+        text[at].contains("unsupported format"),
+        "the reason: {}",
+        text[at]
+    );
+    let done = text.iter().position(|r| r == "done").unwrap();
+    assert!(done > at, "output after the image comes after its line");
+    assert!(vcx.update(|_, cx| view.read(cx).images()).is_empty());
+}
+
+#[gpui::test]
+async fn evicted_row_frees_the_image(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, Some(1000)).await;
+    assert!(vcx.update(|_, cx| view.read(cx).image_bytes()) > 0);
+    send(&mut vcx, &view, "seq:2000");
+    wait_for(&mut vcx, &view, "2000", |v| {
+        v.visible_text().iter().any(|r| r == "2000")
+    });
+    draw(&mut vcx);
+    let (images, bytes) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        (v.images(), v.image_bytes())
+    });
+    assert!(images.is_empty(), "the image left with its row: {images:?}");
+    assert_eq!(bytes, 0, "its pixels are freed");
+}
+
+/// Asserts the image is gone from the view and its pixels freed once the
+/// marker `done` is on screen.
+fn assert_image_cleared(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, what: &str) {
+    wait_for(vcx, view, "the marker after the clear", |v| {
+        v.visible_text().iter().any(|r| r == "done")
+    });
+    draw(vcx);
+    let (drawn, images, bytes) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        (v.drawn_images(), v.images(), v.image_bytes())
+    });
+    assert!(
+        drawn.is_empty(),
+        "{what}: the image is not drawn: {drawn:?}"
+    );
+    assert!(
+        images.is_empty(),
+        "{what}: the pane keeps no image: {images:?}"
+    );
+    assert_eq!(bytes, 0, "{what}: its pixels are freed");
+}
+
+/// Ruling P6-3: RIS clears the screen and the images on it.
+#[gpui::test]
+async fn full_reset_removes_images(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    send(&mut vcx, &view, "\\033cdone\\n");
+    assert_image_cleared(&mut vcx, &view, "after RIS");
+}
+
+/// Ruling P6-3: ED 2 with no shell integration clears the rows in place
+/// (they keep their ids), and the image on them goes too.
+#[gpui::test]
+async fn erase_display_removes_images(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    send(&mut vcx, &view, "\\033[2J\\033[20;1Hdone\\n");
+    assert_image_cleared(&mut vcx, &view, "after ED 2");
+}
+
+/// Ruling P6-3: EL 2 on the image's top row erases that row in full.
+#[gpui::test]
+async fn erase_line_over_the_image_removes_it(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    let anchor = vcx.update(|_, cx| view.read(cx).images()[0].0);
+    let y = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is on screen");
+    send(
+        &mut vcx,
+        &view,
+        &format!("\\033[{};1H\\033[2K\\033[20;1Hdone\\n", y + 1),
+    );
+    assert_image_cleared(&mut vcx, &view, "after EL 2");
+}
+
+/// T21 follow-up: a clear followed by more events than the pane's queue
+/// holds (2000 bells in the same burst) still reaches the view. The queue
+/// used to drop its oldest events past the cap, the clear among them, and
+/// the image stayed drawn over the cleared text.
+#[gpui::test]
+async fn clear_survives_an_event_burst(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    // One line: the tty's line limit (1024) cuts a longer input line.
+    send(&mut vcx, &view, "clear-bells:2000");
+    assert_image_cleared(&mut vcx, &view, "after ED 2 and 2000 bells");
+}
+
+/// Text erased next to the image (EL 0 right of column 10 on its row)
+/// leaves it alone.
+#[gpui::test]
+async fn partial_erase_keeps_the_image(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    let anchor = vcx.update(|_, cx| view.read(cx).images()[0].0);
+    let y = vcx
+        .update(|_, cx| view.read(cx).pane().engine().row_y(anchor))
+        .expect("the anchor row is on screen");
+    send(
+        &mut vcx,
+        &view,
+        &format!("\\033[{};11H\\033[K\\033[20;1Hdone\\n", y + 1),
+    );
+    wait_for(&mut vcx, &view, "the marker", |v| {
+        v.visible_text().iter().any(|r| r == "done")
+    });
+    draw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).drawn_images()).len(), 1);
+}
+
+/// Review minor 3: a resize keeps the image on its row, also when a long
+/// line above it reflows (70 columns wrap onto two rows at 40 and join
+/// again at 100). kimbo-vt keeps a row's id through a resize and reflow,
+/// so the image stays.
+#[gpui::test]
+async fn resize_keeps_the_image(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let png = png_4x2(&mut vcx, &view, &home);
+    send(&mut vcx, &view, &format!("{}\\n", "x".repeat(70)));
+    send(&mut vcx, &view, &format!("img:{png}"));
+    wait_for(&mut vcx, &view, "the image drawn", |v| {
+        v.drawn_images().len() == 1
+    });
+    let before = vcx.update(|_, cx| view.read(cx).images());
+    let cell = vcx.update(|_, cx| view.read(cx).metrics().cell_px());
+    for (cols, rows) in [(40, 20), (100, 30)] {
+        vcx.update(|_, cx| view.read(cx).pane().resize(cols, rows, cell));
+        draw(&mut vcx);
+        let text = vcx.update(|_, cx| buffer_text(view.read(cx)));
+        let widest = text.iter().map(|r| r.matches('x').count()).max();
+        assert_eq!(widest, Some(cols.min(70) as usize), "reflowed at {cols}");
+        let images = vcx.update(|_, cx| view.read(cx).images());
+        assert_eq!(images, before, "kept at {cols} x {rows}");
+        assert_eq!(
+            vcx.update(|_, cx| view.read(cx).drawn_images()).len(),
+            1,
+            "drawn at {cols} x {rows}"
+        );
+    }
+}

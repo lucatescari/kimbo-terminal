@@ -45,12 +45,18 @@ pub fn no_ligatures() -> FontFeatures {
     ]))
 }
 
-/// The font for a cell. Ligatures are off ([`no_ligatures`]): a terminal
-/// draws one glyph per cell, and a ligature would join cells.
-pub fn cell_font(family: &SharedString, bold: bool, italic: bool) -> Font {
+/// The font for a cell. With `ligatures` the font's own features apply
+/// (`calt` and `liga` on, as `FontFeatures::default()`): a style run is
+/// shaped as one line, so a ligature glyph spans its cells, and the row
+/// cache keeps every glyph on its cell. Without, [`no_ligatures`].
+pub fn cell_font(family: &SharedString, bold: bool, italic: bool, ligatures: bool) -> Font {
     Font {
         family: family.clone(),
-        features: no_ligatures(),
+        features: if ligatures {
+            FontFeatures::default()
+        } else {
+            no_ligatures()
+        },
         fallbacks: None,
         weight: if bold {
             // Geist Mono ships SemiBold, not Bold.
@@ -104,7 +110,7 @@ impl CellMetrics {
             1.0
         };
         let font_size = px(size);
-        let font_id = text_system.resolve_font(&cell_font(&family, false, false));
+        let font_id = text_system.resolve_font(&cell_font(&family, false, false, false));
         let cell_width = match text_system.advance(font_id, font_size, 'M') {
             Ok(advance) if advance.width > px(0.0) => advance.width,
             // A font without "M" (or a text system that measures nothing):
@@ -178,9 +184,18 @@ mod tests {
     fn bold_is_semibold_for_geist_mono_only() {
         let geist = SharedString::from("Geist Mono");
         let menlo = SharedString::from("Menlo");
-        assert_eq!(cell_font(&geist, true, false).weight, FontWeight::SEMIBOLD);
-        assert_eq!(cell_font(&menlo, true, false).weight, FontWeight::BOLD);
-        assert_eq!(cell_font(&geist, false, false).weight, FontWeight::NORMAL);
+        assert_eq!(
+            cell_font(&geist, true, false, false).weight,
+            FontWeight::SEMIBOLD
+        );
+        assert_eq!(
+            cell_font(&menlo, true, false, false).weight,
+            FontWeight::BOLD
+        );
+        assert_eq!(
+            cell_font(&geist, false, false, false).weight,
+            FontWeight::NORMAL
+        );
     }
 
     #[test]

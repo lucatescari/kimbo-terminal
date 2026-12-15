@@ -68,6 +68,16 @@ pub enum FieldTextSize {
     Desc,
 }
 
+impl FieldTextSize {
+    /// The type style that draws this size.
+    pub fn style(self) -> fn(gpui::Div) -> gpui::Div {
+        match self {
+            FieldTextSize::Input => text::input,
+            FieldTextSize::Desc => text::desc,
+        }
+    }
+}
+
 /// A one-line text field.
 pub struct QueryField {
     focus_handle: FocusHandle,
@@ -86,7 +96,8 @@ pub struct QueryField {
     /// held. Tests read it to check the key route without writing the
     /// user's clipboard.
     paste_dispatches: usize,
-    text_size: FieldTextSize,
+    /// The type style of the line (`text::input` unless set).
+    text_style: fn(gpui::Div) -> gpui::Div,
 }
 
 impl EventEmitter<QueryFieldEvent> for QueryField {}
@@ -111,13 +122,26 @@ impl QueryField {
             scroll_x: px(0.),
             is_selecting: false,
             paste_dispatches: 0,
-            text_size: FieldTextSize::Input,
+            text_style: text::input,
         }
+    }
+
+    /// Draws the line in `style` instead of `text::input` (the settings
+    /// number field uses Geist Mono 12).
+    pub fn set_text_style(&mut self, style: fn(gpui::Div) -> gpui::Div, cx: &mut Context<Self>) {
+        self.text_style = style;
+        cx.notify();
+    }
+
+    /// Makes the field a tab stop (the palette's is not; a settings field
+    /// is).
+    pub fn set_tab_stop(&mut self, tab_stop: bool) {
+        self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
     }
 
     /// The field with its text in `size` instead of `input`.
     pub fn with_text_size(mut self, size: FieldTextSize) -> Self {
-        self.text_size = size;
+        self.text_style = size.style();
         self
     }
 
@@ -744,11 +768,7 @@ impl Element for LineElement {
 impl Render for QueryField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = look::current(cx).color(TokenKey::Fg);
-        let sized = match self.text_size {
-            FieldTextSize::Input => text::input(div()),
-            FieldTextSize::Desc => text::desc(div()),
-        };
-        sized
+        (self.text_style)(div())
             .flex()
             .flex_1()
             .min_w_0()
@@ -999,8 +1019,7 @@ mod tests {
         let f = field(&host, vcx);
         let input = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);
         f.update(vcx, |f, cx| {
-            f.text_size = FieldTextSize::Desc;
-            cx.notify();
+            f.set_text_style(FieldTextSize::Desc.style(), cx);
         });
         vcx.run_until_parked();
         let desc = f.read_with(vcx, |f, _| f.last_bounds.unwrap().size.height);

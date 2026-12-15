@@ -66,6 +66,7 @@ mod unicode_tests;
 pub use cursor::{CursorState, CursorStyle};
 pub use input::PromptClickMove;
 pub use modes::{mode_from_int, Mode, Modes};
+pub use osc::MAX_IMAGE_PARTS;
 pub use palette::{Palette, Rgb};
 pub use reports::{ColorScheme, DeviceAttributes, StatusDisplay, SYNC_OUTPUT_TIMEOUT};
 
@@ -326,6 +327,36 @@ impl Terminal {
         (self.core.cols(), self.core.rows())
     }
 
+    /// The cursor shape and blink a program gets until it sends DECSCUSR,
+    /// and what `CSI 0 SP q`, DECSTR and RIS return to (Ghostty's
+    /// `cursor-style` and `cursor-style-blink`). A new terminal starts
+    /// with a steady block. A cursor the program set stays as it is.
+    pub fn set_cursor_default(&mut self, style: CursorStyle, blinking: bool) {
+        self.core.cursor_default = (style, blinking);
+        if !self.core.cursor_by_program {
+            self.core.reset_cursor_style();
+        }
+    }
+
+    /// Change how many lines of history the primary screen keeps. A
+    /// smaller limit drops the oldest history at once (the newest rows
+    /// stay); a larger one keeps what is there. The alternate screen keeps
+    /// none either way.
+    pub fn set_scrollback_lines(&mut self, lines: usize) {
+        let core = &mut self.core;
+        let primary = if core.alt_active {
+            core.other.as_mut()
+        } else {
+            Some(&mut core.screen)
+        };
+        if let Some(primary) = primary {
+            primary.pages.set_scrollback_lines(lines);
+        }
+        // Rows of history went away: redraw from scratch.
+        core.full_damage = true;
+        core.prune_links();
+    }
+
     /// The colour palette and the dynamic colours (OSC 4, 10, 11, 12).
     pub fn palette(&self) -> &Palette {
         &self.core.palette
@@ -462,6 +493,7 @@ impl Terminal {
     /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
+            + self.core.multipart.as_ref().map_or(0, |m| m.memory_bytes())
             + self.core.lock_links().memory_bytes()
             + self.core.screen.pages.memory_bytes()
             + self
@@ -493,6 +525,22 @@ pub(crate) struct Core {
     pub(crate) reports: reports::Reports,
     /// The OSC being received (see `stream`).
     pub(crate) osc: crate::osc::Parser,
+    /// The OSC 1337 multipart image being received (see `osc`).
+    pub(crate) multipart: Option<Box<osc::Multipart>>,
+    /// The token of an inline image whose height the app measures:
+    /// [`Terminal::feed_pausing`] takes no output until
+    /// [`Terminal::advance_for_image`] answers.
+    pub(crate) image_hold: Option<u64>,
+    /// The token of the last inline image raised (0 before the first).
+    /// Never reset, so a token is never reused.
+    pub(crate) last_image_token: u64,
+    /// The rows of the newest inline images (at most
+    /// [`osc::MAX_IMAGE_SPANS`]), so a full clear of one of their rows reports
+    /// them gone ([`Event::ImagesCleared`]).
+    pub(crate) image_spans: std::collections::VecDeque<osc::ImageSpan>,
+    /// Set while [`Terminal::feed_pausing`] runs: only then does an image
+    /// sized in pixels, percent or `auto` start a hold.
+    pub(crate) pause_for_images: bool,
     /// The DCS being received (see `dcs`).
     pub(crate) dcs: dcs::DcsState,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
@@ -519,6 +567,13 @@ pub(crate) struct Core {
     pub(crate) shell_redraws_prompt: Redraw,
     /// What the input encoders read besides the modes (see `input`).
     pub(crate) input: input::InputFlags,
+    /// The cursor shape and blink a program gets until it sends DECSCUSR,
+    /// and what `CSI 0 SP q`, DECSTR and RIS return to (the embedder's
+    /// setting, [`Terminal::set_cursor_default`]).
+    pub(crate) cursor_default: (CursorStyle, bool),
+    /// The program set the cursor with DECSCUSR (other than 0): a new
+    /// default leaves it alone.
+    pub(crate) cursor_by_program: bool,
     /// The OSC 8 links reads have met, by their terminal-wide ids (see
     /// `render`).
     pub(crate) links: std::sync::Mutex<crate::render::LinkTable>,
@@ -548,6 +603,11 @@ impl Core {
             pty_out: Vec::new(),
             reports: reports::Reports::new(&config),
             osc: crate::osc::Parser::new(),
+            multipart: None,
+            image_hold: None,
+            last_image_token: 0,
+            image_spans: std::collections::VecDeque::new(),
+            pause_for_images: false,
             dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),
             print_plain: true,
@@ -560,6 +620,8 @@ impl Core {
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
             input: input::InputFlags::default(),
+            cursor_default: (CursorStyle::Block, false),
+            cursor_by_program: false,
             links: Default::default(),
             #[cfg(test)]
             xtgettcap_comparisons: 0,

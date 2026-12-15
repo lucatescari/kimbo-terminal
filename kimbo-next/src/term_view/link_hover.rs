@@ -649,7 +649,11 @@ impl TerminalView {
             let mut group: Option<(usize, usize, Hsla)> = None;
             for x in usize::from(a.col)..=last {
                 let Some(c) = cells.get(x) else { break };
-                let fg: Hsla = with_alpha(cell_colors(&c.style, &self.colors).fg, alpha).into();
+                let fg: Hsla = with_alpha(
+                    cell_colors(&c.style, &self.colors, self.options.transparent_black).fg,
+                    alpha,
+                )
+                .into();
                 match group.as_mut() {
                     Some((_, end, color)) if *color == fg => *end = x,
                     _ => {

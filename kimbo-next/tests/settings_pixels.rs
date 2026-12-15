@@ -1,0 +1,949 @@
+//! Settings, the welcome popup and toasts on the real Metal renderer: where
+//! the dialog, its nav, rows and controls, the toast pill and the welcome
+//! card land and in which colours, in Kimbo Dark and Kimbo Light, at the
+//! board's size (1280 x 800) and in the smallest window (600 x 400).
+//!
+//! Positions come from the app's layout probe (`look::widgets::probe`,
+//! the headless context cannot read gpui's debug bounds) and from the
+//! metrics; every colour claim is a pixel read back from Metal. Colours
+//! are the tokens of the theme in effect, composited the way the renderer
+//! does (`support::composite`).
+//!
+//! `harness = false`, same runner as `tests/palette_pixels.rs`. Pass a
+//! substring to run only matching tests.
+
+mod support;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+
+use gpui::{
+    px, Bounds, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, WindowHandle,
+};
+use image::RgbaImage;
+use kimbo_config::look::{builtin, Color, LookTheme, Tokens};
+use kimbo_next::data::DataPaths;
+use kimbo_next::look::metrics::{
+    BOARD_HEIGHT, BOARD_WIDTH, DISABLED_OPACITY, LINE, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD,
+    SLIDER_KNOB, SLIDER_KNOB_RING, SLIDER_WIDTH, SWITCH_INSET, SWITCH_KNOB, SWITCH_WIDTH,
+    TOAST_BOTTOM, TOAST_HEIGHT, TOAST_ICON, TOAST_PAD_LEFT, TOAST_WIDTH,
+};
+use kimbo_next::look::widgets::probe;
+use kimbo_next::settings;
+use kimbo_next::settings::model::Density;
+use kimbo_next::settings_ui::{row_selector, SettingsPage, SettingsView};
+use kimbo_next::toast::Toast;
+use kimbo_next::{KimboWindow, TerminalLaunch};
+
+use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
+
+const CLEAR: [u8; 4] = [0, 0, 0, 255];
+const BOARD: Size<Pixels> = Size {
+    width: px(BOARD_WIDTH),
+    height: px(BOARD_HEIGHT),
+};
+const MIN_WINDOW: Size<Pixels> = Size {
+    width: px(600.0),
+    height: px(400.0),
+};
+/// A blank point of the content (its top padding, right of the heading).
+const CONTENT_BLANK: (f32, f32) = (700.0, 120.0);
+/// A point of the nav's left padding, beside the items.
+const NAV_BLANK: (f32, f32) = (190.0, 400.0);
+
+const SHOW_WELCOME: &str = "Show welcome on startup";
+const TRANSPARENT_BLACK: &str = "Transparent black background";
+const CONFIRM_QUIT: &str = "Confirm before quitting with active panes";
+const OPEN_ON_LAUNCH: &str = "Open on launch";
+const DEFAULT_SHELL: &str = "Default shell";
+const OPACITY: &str = "Background opacity";
+
+fn themes() -> [LookTheme; 2] {
+    [
+        builtin("kimbo-dark").expect("built in"),
+        builtin("kimbo-light").expect("built in"),
+    ]
+}
+
+fn at(x: f32, y: f32) -> Point<Pixels> {
+    gpui::point(px(x), px(y))
+}
+
+/// The pixel at logical `(x, y)` plus a quarter pixel, inside the device
+/// pixel that holds the logical point.
+fn px_at(image: &RgbaImage, scale: f32, x: f32, y: f32) -> [u8; 4] {
+    pixel(image, scale, at(x + 0.25, y + 0.25))
+}
+
+fn rect(b: Bounds<Pixels>) -> (f32, f32, f32, f32) {
+    (
+        f32::from(b.origin.x),
+        f32::from(b.origin.y),
+        f32::from(b.size.width),
+        f32::from(b.size.height),
+    )
+}
+
+fn centre_y(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.origin.y) + f32::from(b.size.height) / 2.0
+}
+
+fn left(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.origin.x)
+}
+
+fn top(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.origin.y)
+}
+
+fn bottom(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.origin.y + b.size.height)
+}
+
+fn right(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.origin.x + b.size.width)
+}
+
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    left(inner) >= left(outer)
+        && top(inner) >= top(outer)
+        && right(inner) <= right(outer)
+        && bottom(inner) <= bottom(outer)
+}
+
+/// A headless app with the settings store on a temporary `HOME`, in
+/// `theme`, panes running a quiet `cat`, the layout probe on.
+fn app_in(theme: &LookTheme, tag: &str) -> HeadlessAppContext {
+    let mut cx = headless();
+    probe::enable();
+    probe::clear();
+    let home = support::test_home(tag);
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    let slug = theme.slug.clone();
+    cx.update(|cx| {
+        settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        settings::update(cx, |s| s.config.theme.name = slug);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| kimbo_next::look::current(cx).theme.slug.clone()),
+        theme.slug,
+        "the theme in effect"
+    );
+    let mut launch = TerminalLaunch::isolated_sh(home);
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "exec cat >/dev/null".into(),
+    ]);
+    cx.update(|cx| {
+        cx.set_global(launch);
+        // The toast's slide runs on the real clock; at rest at once.
+        cx.set_reduce_motion(true);
+    });
+    cx
+}
+
+/// A window of `size`, active, with its first frame drawn.
+fn board(cx: &mut HeadlessAppContext, size: Size<Pixels>) -> WindowHandle<KimboWindow> {
+    let window = open(cx);
+    activate(cx, window);
+    support::resize(cx, window, size);
+    window
+}
+
+fn dispatch(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    action: impl gpui::Action,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(action), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+fn settings_view(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+) -> gpui::Entity<SettingsView> {
+    cx.update(|cx| {
+        window
+            .read(cx)
+            .expect("window open")
+            .settings_view()
+            .cloned()
+    })
+    .expect("Settings is open")
+}
+
+/// Opens Settings with ⌘,'s action and shows `page`.
+fn open_settings(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    page: SettingsPage,
+) {
+    dispatch(cx, window, kimbo_next::OpenSettings);
+    let view = settings_view(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.set_page(page, window, cx))
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// A fresh frame, drawn twice (a listbox is placed from the frame
+/// before), with every probed box recorded anew.
+fn frame(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+    probe::clear();
+    let _ = capture(cx, window);
+    capture(cx, window)
+}
+
+fn bounds(window: WindowHandle<KimboWindow>, name: &str) -> Bounds<Pixels> {
+    probe::bounds(window.window_id(), name).unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+fn input(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, event: PlatformInput) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(event, cx);
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// A primary click at `p`, through gpui's real input path.
+fn click(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, p: Point<Pixels>) {
+    support::move_pointer(cx, window, p);
+    input(
+        cx,
+        window,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: p,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    input(
+        cx,
+        window,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: p,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }),
+    );
+}
+
+/// One wheel step over the content at `p`: down (`dy` < 0) or up. The
+/// pointer moves there first, as a real wheel's pointer is.
+fn wheel(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    p: Point<Pixels>,
+    dy: f32,
+) {
+    support::move_pointer(cx, window, p);
+    input(
+        cx,
+        window,
+        PlatformInput::Scroll(ScrollEvent {
+            position: p,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: Default::default(),
+        }),
+    );
+}
+
+/// Scrolls the content until `name` lies inside it (inside its 32 px
+/// padding), and returns the frame that shows it.
+fn reveal(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, name: &str) -> RgbaImage {
+    let mut image = frame(cx, window);
+    for _ in 0..60 {
+        let content = bounds(window, "settings-content");
+        let target = bounds(window, name);
+        if top(target) >= top(content) + 32.0 && bottom(target) <= bottom(content) - 32.0 {
+            return image;
+        }
+        let dy = if bottom(target) > bottom(content) - 32.0 {
+            -60.0
+        } else {
+            60.0
+        };
+        wheel(cx, window, content.center(), dy);
+        image = frame(cx, window);
+    }
+    panic!("{name} never scrolled into view");
+}
+
+/// `colour` with its alpha scaled, as gpui's `opacity` draws it.
+fn dimmed(colour: Color, opacity: f32) -> Color {
+    Color {
+        a: (f32::from(colour.a) * opacity).round() as u8,
+        ..colour
+    }
+}
+
+/// The dialog's `surface` over the scrim over what was there.
+fn surface_of(t: &Tokens, before: [u8; 4]) -> [u8; 4] {
+    composite(t.surface, composite(t.scrim, before))
+}
+
+/// Each test runs for both themes; `body` gets the theme, a fresh app, its
+/// window of `size` with Settings open at `page`, and the frame before.
+fn for_themes(
+    name: &str,
+    size: Size<Pixels>,
+    page: SettingsPage,
+    mut body: impl FnMut(&LookTheme, &mut HeadlessAppContext, WindowHandle<KimboWindow>, RgbaImage),
+) {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("{name}-{slug}"));
+        let window = board(&mut cx, size);
+        let before = capture(&mut cx, window);
+        open_settings(&mut cx, window, page);
+        body(&theme, &mut cx, window, before);
+    }
+}
+
+/// The content's `surface` as drawn in `image` (checked against the
+/// tokens in `dialog_sits_where_the_board_has_it`).
+fn content_surface(image: &RgbaImage, scale: f32) -> [u8; 4] {
+    px_at(image, scale, CONTENT_BLANK.0, CONTENT_BLANK.1)
+}
+
+fn dialog_sits_where_the_board_has_it() {
+    for_themes(
+        "dialog",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, before| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let after = frame(cx, window);
+            assert_eq!(
+                rect(bounds(window, "settings-dialog")),
+                (180.0, 80.0, 920.0, 640.0),
+                "{slug}: the dialog's box"
+            );
+            let (cx0, cy0) = CONTENT_BLANK;
+            let surface = surface_of(t, px_at(&before, scale, cx0, cy0));
+            assert_within(
+                px_at(&after, scale, cx0, cy0),
+                surface,
+                1,
+                &format!("{slug}: the content's blank ({cx0}, {cy0}) is surface"),
+            );
+            let (nx, ny) = NAV_BLANK;
+            let nav_surface = surface_of(t, px_at(&before, scale, nx, ny));
+            let chrome = composite(t.chrome, nav_surface);
+            assert_within(
+                px_at(&after, scale, nx, ny),
+                chrome,
+                1,
+                &format!("{slug}: the nav ({nx}, {ny}) is chrome"),
+            );
+            assert_within(
+                px_at(&after, scale, 400.0, ny),
+                composite(t.line, chrome),
+                1,
+                &format!("{slug}: the nav's right edge at x 400 is line over chrome"),
+            );
+            assert_within(
+                px_at(&after, scale, 401.0, ny),
+                surface_of(t, px_at(&before, scale, 401.0, ny)),
+                1,
+                &format!("{slug}: x 401 is the content's surface"),
+            );
+        },
+    );
+}
+
+fn scrim_covers_the_window() {
+    for_themes(
+        "scrim",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, before| {
+            let slug = &theme.slug;
+            let scale = scale_factor(cx, window);
+            let after = frame(cx, window);
+            // (100, 700) is the board's point, but the dialog's 0 24 64
+            // shadow reaches it (80 px from the dialog) and darkens it by 2
+            // levels in Kimbo Light; (40, 700) is past the shadow.
+            for (x, y) in [(40.0, 700.0), (1200.0, 60.0)] {
+                assert_within(
+                    px_at(&after, scale, x, y),
+                    composite(theme.tokens.scrim, px_at(&before, scale, x, y)),
+                    1,
+                    &format!("{slug}: scrim over ({x}, {y})"),
+                );
+            }
+        },
+    );
+}
+
+fn current_nav_item_and_others() {
+    for_themes(
+        "nav",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, before| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let after = frame(cx, window);
+            let general = bounds(window, &SettingsPage::General.nav_selector());
+            let font = bounds(window, &SettingsPage::Font.nav_selector());
+            let x = left(general) + 4.0;
+            let chrome = |y: f32| composite(t.chrome, surface_of(t, px_at(&before, scale, x, y)));
+            let gy = centre_y(general);
+            assert_within(
+                px_at(&after, scale, x, gy),
+                composite(t.hover, chrome(gy)),
+                1,
+                &format!("{slug}: the current item (General) has the hover fill"),
+            );
+            let fy = centre_y(font);
+            assert_within(
+                px_at(&after, scale, x, fy),
+                chrome(fy),
+                1,
+                &format!("{slug}: another item (Font) shows the nav's chrome"),
+            );
+        },
+    );
+}
+
+fn switch_on_and_off_colours() {
+    for_themes(
+        "switch",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            cx.update(|cx| settings::update(cx, |s| s.prefs.transparent_black_bg = false));
+            cx.run_until_parked();
+            let on_name = format!("switch:{SHOW_WELCOME}");
+            let image = reveal(cx, window, &on_name);
+            let surface = content_surface(&image, scale);
+            let on = bounds(window, &on_name);
+            let cy = centre_y(on);
+            let accent = composite(t.accent, surface);
+            assert_within(
+                px_at(&image, scale, left(on) + 4.0, cy),
+                accent,
+                1,
+                &format!("{slug}: an on switch's track is accent"),
+            );
+            let knob_x = left(on) + SWITCH_WIDTH - SWITCH_INSET - SWITCH_KNOB / 2.0;
+            assert_within(
+                px_at(&image, scale, knob_x, cy),
+                composite(t.on_accent, accent),
+                1,
+                &format!("{slug}: an on switch's knob is on-accent, at the right"),
+            );
+            let off_name = format!("switch:{TRANSPARENT_BLACK}");
+            let image = reveal(cx, window, &off_name);
+            let off = bounds(window, &off_name);
+            let cy = centre_y(off);
+            let active = composite(t.active, surface);
+            // The off knob covers the left; the track shows at the right.
+            assert_within(
+                px_at(&image, scale, right(off) - 6.0, cy),
+                active,
+                1,
+                &format!("{slug}: an off switch's track is active"),
+            );
+            assert_within(
+                px_at(
+                    &image,
+                    scale,
+                    left(off) + SWITCH_INSET + SWITCH_KNOB / 2.0,
+                    cy,
+                ),
+                composite(t.fg_3, active),
+                1,
+                &format!("{slug}: an off switch's knob is fg-3, at the left"),
+            );
+        },
+    );
+}
+
+fn select_and_listbox_draw_above_rows() {
+    for_themes(
+        "listbox",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let closed = frame(cx, window);
+            let surface = content_surface(&closed, scale);
+            let select = bounds(window, &format!("select:{OPEN_ON_LAUNCH}"));
+            let shell = bounds(window, &format!("select:{DEFAULT_SHELL}"));
+            let shell_probe = (left(shell) + 6.0, centre_y(shell));
+            assert_within(
+                px_at(&closed, scale, shell_probe.0, shell_probe.1),
+                composite(t.raised, surface),
+                1,
+                &format!("{slug}: the Default shell select before"),
+            );
+            click(cx, window, select.center());
+            let open = frame(cx, window);
+            let list = bounds(window, &format!("listbox:{OPEN_ON_LAUNCH}"));
+            let option_top =
+                |ix: usize| top(list) + LINE + LISTBOX_PAD + ix as f32 * LISTBOX_OPTION_HEIGHT;
+            // Above the option's text line, clear of the glyphs.
+            let x = left(list) + LINE + LISTBOX_PAD + 100.0;
+            let listbox_surface = composite(t.surface, surface);
+            assert_within(
+                px_at(&open, scale, x, option_top(0) + 4.0),
+                composite(t.hover, listbox_surface),
+                1,
+                &format!("{slug}: the selected option has the hover fill"),
+            );
+            assert_within(
+                px_at(&open, scale, x, option_top(1) + 4.0),
+                listbox_surface,
+                1,
+                &format!("{slug}: an unselected option is surface"),
+            );
+            assert!(
+                shell.intersects(&list),
+                "{slug}: the listbox {list:?} lies over the Default shell select {shell:?}"
+            );
+            assert_within(
+                px_at(&open, scale, shell_probe.0, shell_probe.1),
+                listbox_surface,
+                1,
+                &format!("{slug}: the Default shell select is hidden under the listbox"),
+            );
+            // The bottom edge: the device pixel row just above the bottom.
+            assert_within(
+                pixel(&open, scale, at(x, bottom(list) - 0.5 / scale)),
+                composite(t.line_strong, listbox_surface),
+                1,
+                &format!("{slug}: the listbox's bottom edge is line-strong"),
+            );
+        },
+    );
+}
+
+fn slider_track_and_knob() {
+    for_themes(
+        "slider",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            cx.update(|cx| settings::update(cx, |s| s.prefs.background_opacity = 60));
+            cx.run_until_parked();
+            let name = format!("slider-track:{OPACITY}");
+            let image = reveal(cx, window, &name);
+            let surface = content_surface(&image, scale);
+            let track = bounds(window, &name);
+            let cy = centre_y(track);
+            let knob = left(track) + SLIDER_WIDTH * 0.6;
+            let active = composite(t.active, surface);
+            assert_within(
+                px_at(&image, scale, left(track) + 30.0, cy),
+                composite(t.accent, active),
+                1,
+                &format!("{slug}: the track left of the knob is accent"),
+            );
+            assert_within(
+                px_at(&image, scale, knob + SLIDER_KNOB / 2.0 + 10.0, cy),
+                active,
+                1,
+                &format!("{slug}: the track right of the knob is active"),
+            );
+            let knob_fill = composite(t.surface, active);
+            assert_within(
+                px_at(&image, scale, knob, cy),
+                knob_fill,
+                1,
+                &format!("{slug}: the knob's centre is surface"),
+            );
+            // Its ring: 1.5 px (3 device pixels), read at the knob's top,
+            // above the 4 px track (surface behind it). The first device row is
+            // the circle's anti-aliased edge; the second is all ring.
+            assert!(SLIDER_KNOB_RING * scale >= 2.0);
+            assert_within(
+                pixel(&image, scale, at(knob, top(track) + 1.5 / scale)),
+                composite(t.accent, knob_fill),
+                1,
+                &format!("{slug}: the knob's ring is accent"),
+            );
+        },
+    );
+}
+
+fn theme_cards_preview_their_theme() {
+    let light = builtin("kimbo-light").expect("built in");
+    for_themes(
+        "cards",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let image = reveal(cx, window, "theme-card-kimbo-light");
+            let surface = content_surface(&image, scale);
+            let card = bounds(window, "theme-card-kimbo-light");
+            // Below the preview's text, above its bottom line (112 high).
+            let (x, y) = (
+                left(card) + f32::from(card.size.width) / 2.0,
+                top(card) + 100.0,
+            );
+            assert_within(
+                px_at(&image, scale, x, y),
+                composite(light.tokens.bg, composite(t.surface, surface)),
+                1,
+                &format!("{slug}: Kimbo Light's preview is Kimbo Light's bg"),
+            );
+            let selected = format!("theme-card-{slug}");
+            let image = reveal(cx, window, &selected);
+            let card = bounds(window, &selected);
+            // Its left edge, in the name area (below the preview, clear of
+            // the corners).
+            assert_within(
+                pixel(
+                    &image,
+                    scale,
+                    at(left(card) + 0.25 / scale, top(card) + 130.0),
+                ),
+                composite(t.fg, composite(t.surface, surface)),
+                1,
+                &format!("{slug}: the selected card's ring is fg"),
+            );
+        },
+    );
+}
+
+fn coming_soon_tag_and_dimmed_control() {
+    for_themes(
+        "soon",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let name = format!("switch:{CONFIRM_QUIT}");
+            let image = reveal(cx, window, &name);
+            let surface = content_surface(&image, scale);
+            let switch = bounds(window, &name);
+            assert!(
+                cx.update(|cx| settings::current(cx).prefs.confirm_quit),
+                "the stored value is on"
+            );
+            assert_within(
+                px_at(&image, scale, left(switch) + 4.0, centre_y(switch)),
+                composite(dimmed(t.accent, DISABLED_OPACITY), surface),
+                2,
+                &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
+            );
+            let tag = bounds(window, &format!("coming-soon:{CONFIRM_QUIT}"));
+            assert_within(
+                pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
+                composite(t.line_strong, surface),
+                1,
+                &format!("{slug}: the Coming soon tag's ring is line-strong, not dimmed"),
+            );
+        },
+    );
+}
+
+fn density_moves_the_lines() {
+    for_themes(
+        "density",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let image = frame(cx, window);
+            let surface = content_surface(&image, scale);
+            let line = composite(t.line, surface);
+            let row = bounds(window, &row_selector(0));
+            let x = left(row) + 200.0;
+            let old_y = bottom(row) - 0.5;
+            assert_within(
+                px_at(&image, scale, x, old_y - 0.25),
+                line,
+                1,
+                &format!("{slug}: comfortable: the line under row 0"),
+            );
+            cx.update(|cx| settings::update(cx, |s| s.prefs.density = Density::Roomy));
+            cx.run_until_parked();
+            let image = frame(cx, window);
+            let new_row = bounds(window, &row_selector(0));
+            assert_eq!(
+                bottom(new_row) - bottom(row),
+                8.0,
+                "{slug}: roomy: row 0 ends 8 px lower"
+            );
+            assert_within(
+                px_at(&image, scale, x, old_y + 8.0 - 0.25),
+                line,
+                1,
+                &format!("{slug}: roomy: the line 8 px lower"),
+            );
+            assert_within(
+                px_at(&image, scale, x, old_y - 0.25),
+                surface,
+                1,
+                &format!("{slug}: roomy: no line at the old place"),
+            );
+        },
+    );
+}
+
+fn toast_pill_where_the_board_has_it() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let mut cx = app_in(&theme, &format!("toast-{slug}"));
+        let window = board(&mut cx, BOARD);
+        let scale = scale_factor(&mut cx, window);
+        let before = capture(&mut cx, window);
+        let id = window
+            .update(&mut cx, |root, _, cx| {
+                root.show_toast(Toast::success("Theme applied").detail("kimbo-dark"), cx)
+            })
+            .expect("window open");
+        cx.run_until_parked();
+        let image = frame(&mut cx, window);
+        let toast = bounds(window, &format!("toast-{}", id.0));
+        assert_eq!(
+            rect(toast),
+            (
+                (BOARD_WIDTH - TOAST_WIDTH) / 2.0,
+                BOARD_HEIGHT - TOAST_BOTTOM - TOAST_HEIGHT,
+                TOAST_WIDTH,
+                TOAST_HEIGHT
+            ),
+            "{slug}: the toast's box (490, 716, 300, 52)"
+        );
+        let cy = centre_y(toast);
+        // Right of the text, left of the pill's round end.
+        let (bx, by) = (right(toast) - 30.0, cy);
+        let surface = composite(t.surface, px_at(&before, scale, bx, by));
+        assert_within(
+            px_at(&image, scale, bx, by),
+            surface,
+            1,
+            &format!("{slug}: the toast's inside is surface"),
+        );
+        // The icon circle: 22 px after the 1 px edge and the 16 px pad.
+        // Its centre holds the check glyph, so the probe sits 7 px left
+        // of it, inside the circle and clear of the glyph.
+        let circle_cx = left(toast) + LINE + TOAST_PAD_LEFT + TOAST_ICON / 2.0;
+        let ground = composite(t.surface, px_at(&before, scale, circle_cx - 7.0, cy));
+        assert_within(
+            px_at(&image, scale, circle_cx - 7.0, cy),
+            composite(t.accent, ground),
+            1,
+            &format!("{slug}: the success icon's circle is accent"),
+        );
+        assert_within(
+            px_at(&image, scale, circle_cx - TOAST_ICON / 2.0 - 3.0, cy),
+            ground,
+            1,
+            &format!("{slug}: surface left of the circle"),
+        );
+    }
+}
+
+fn welcome_where_the_board_has_it() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let mut cx = app_in(&theme, &format!("welcome-{slug}"));
+        let window = board(&mut cx, BOARD);
+        let scale = scale_factor(&mut cx, window);
+        let before = capture(&mut cx, window);
+        window
+            .update(&mut cx, |root, window, cx| root.show_welcome(window, cx))
+            .expect("window open");
+        cx.run_until_parked();
+        let image = frame(&mut cx, window);
+        let card = bounds(window, "welcome");
+        assert_eq!(
+            (left(card), f32::from(card.size.width), top(card)),
+            (380.0, 520.0, 140.0),
+            "{slug}: the welcome card's x, width and top"
+        );
+        let card_surface = |x: f32, y: f32| surface_of(t, px_at(&before, scale, x, y));
+        // The logo tile: 44 px, after the 1 px edge and the 28 px pad.
+        let (lx, ly) = (
+            left(card) + LINE + 28.0 + 4.0,
+            top(card) + LINE + 28.0 + 22.0,
+        );
+        assert_within(
+            px_at(&image, scale, lx, ly),
+            composite(t.accent, card_surface(lx, ly)),
+            1,
+            &format!("{slug}: the logo tile is accent"),
+        );
+        let ok = bounds(window, "welcome-ok");
+        let (ox, oy) = (left(ok) + 6.0, centre_y(ok));
+        assert_within(
+            px_at(&image, scale, ox, oy),
+            composite(t.accent, card_surface(ox, oy)),
+            1,
+            &format!("{slug}: Got it is accent"),
+        );
+    }
+}
+
+fn settings_fit_the_min_window() {
+    for_themes(
+        "minwin",
+        MIN_WINDOW,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let _ = frame(cx, window);
+            let dialog = bounds(window, "settings-dialog");
+            assert_eq!(
+                rect(dialog),
+                (16.0, 16.0, 568.0, 368.0),
+                "{slug}: the dialog in a 600 x 400 window"
+            );
+            let close = bounds(window, "settings-close");
+            assert!(
+                inside(close, dialog),
+                "{slug}: Close {close:?} lies inside the dialog {dialog:?}"
+            );
+            let last = row_selector(8);
+            let content = bounds(window, "settings-content");
+            assert!(
+                !inside(bounds(window, &last), content),
+                "{slug}: the last row starts out of view"
+            );
+            let _ = reveal(cx, window, &last);
+            let content = bounds(window, "settings-content");
+            let row = bounds(window, &last);
+            assert!(
+                inside(row, content),
+                "{slug}: after scrolling, the last row {row:?} lies inside the content {content:?}"
+            );
+        },
+    );
+}
+
+fn theme_switch_recolours_open_settings_in_both_windows() {
+    let [dark, light] = themes();
+    let mut cx = app_in(&dark, "switch-both");
+    let a = board(&mut cx, BOARD);
+    let b = board(&mut cx, BOARD);
+    open_settings(&mut cx, a, SettingsPage::Appearance);
+    open_settings(&mut cx, b, SettingsPage::Appearance);
+    activate(&mut cx, a);
+    let scale = scale_factor(&mut cx, b);
+    let _ = reveal(&mut cx, a, "theme-card-kimbo-light");
+    let card = bounds(a, "theme-card-kimbo-light");
+    click(&mut cx, a, card.center());
+    assert_eq!(
+        cx.update(|cx| kimbo_next::look::current(cx).theme.slug.clone()),
+        "kimbo-light",
+        "the click picked Kimbo Light"
+    );
+    let image = frame(&mut cx, b);
+    let t = &light.tokens;
+    let ground = composite(t.bg, CLEAR);
+    let surface = composite(t.surface, composite(t.scrim, ground));
+    let (x, y) = CONTENT_BLANK;
+    assert_within(
+        px_at(&image, scale, x, y),
+        surface,
+        1,
+        "light: B's content after the switch",
+    );
+    let (nx, ny) = NAV_BLANK;
+    assert_within(
+        px_at(&image, scale, nx, ny),
+        composite(t.chrome, surface),
+        1,
+        "light: B's nav after the switch",
+    );
+}
+
+fn main() -> ExitCode {
+    let selection = support::runner::Selection::from_args();
+    let tests: [(&str, fn()); 13] = [
+        (
+            "dialog_sits_where_the_board_has_it",
+            dialog_sits_where_the_board_has_it,
+        ),
+        ("scrim_covers_the_window", scrim_covers_the_window),
+        ("current_nav_item_and_others", current_nav_item_and_others),
+        ("switch_on_and_off_colours", switch_on_and_off_colours),
+        (
+            "select_and_listbox_draw_above_rows",
+            select_and_listbox_draw_above_rows,
+        ),
+        ("slider_track_and_knob", slider_track_and_knob),
+        (
+            "theme_cards_preview_their_theme",
+            theme_cards_preview_their_theme,
+        ),
+        (
+            "coming_soon_tag_and_dimmed_control",
+            coming_soon_tag_and_dimmed_control,
+        ),
+        ("density_moves_the_lines", density_moves_the_lines),
+        (
+            "toast_pill_where_the_board_has_it",
+            toast_pill_where_the_board_has_it,
+        ),
+        (
+            "welcome_where_the_board_has_it",
+            welcome_where_the_board_has_it,
+        ),
+        ("settings_fit_the_min_window", settings_fit_the_min_window),
+        (
+            "theme_switch_recolours_open_settings_in_both_windows",
+            theme_switch_recolours_open_settings_in_both_windows,
+        ),
+    ];
+    let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    let selected = selection.select(&names);
+    let mut failed = false;
+    for (name, test) in tests {
+        if !selected.contains(&name) {
+            continue;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(test)) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed = true;
+            }
+        }
+    }
+    support::remove_test_homes();
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

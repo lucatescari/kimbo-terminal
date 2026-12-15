@@ -511,15 +511,26 @@ fn dimmed_rows_draw_in_fg3() {
         let before = capture(&mut cx, window);
         open_palette(&mut cx, window);
         let scale = scale_factor(&mut cx, window);
-        type_text(&mut cx, window, "settings");
+        type_text(&mut cx, window, "copy");
+        let first = cx.update(|cx| {
+            let palette = window
+                .read(cx)
+                .expect("window open")
+                .palette()
+                .expect("open");
+            palette.read(cx).labels().first().map(|l| l.to_string())
+        });
+        assert_eq!(first.as_deref(), Some("Copy selection"), "{slug}: row 0");
         let surface = surface_of(t, pixel(&before, scale, at(860.0, 121.0)));
         let hover = composite(t.hover, surface);
-        // Row 0 is "Open settings" (selected, so `hover` behind its label).
+        // Row 0 is "Copy selection" (selected, so `hover` behind its label).
+        // Its handler applies only while text is selected, so with nothing
+        // selected it is unavailable.
         // Its label starts after the 12 px padding, 16 px icon and 12 px gap.
         let x0 = 320.0 + EDGE + PALETTE_LIST_PAD + LIST_ROW_PAD_X + 16.0 + 12.0;
         let label = (x0, x0 + 90.0);
         let rows = (ROW0_FILTERED + 10.0, ROW0_FILTERED + 30.0);
-        let dimmed = capture(&mut cx, window);
+        let dimmed = settled(&mut cx, window);
         assert_within(
             pixel(&dimmed, scale, at(x0 + 400.0, ROW0_FILTERED + 20.0)),
             hover,
@@ -533,7 +544,7 @@ fn dimmed_rows_draw_in_fg3() {
             &format!("{slug}: no handler, the label is fg-3"),
         );
         cx.update(|cx| {
-            cx.on_action(|_: &kimbo_next::OpenSettings, _| {});
+            cx.on_action(|_: &kimbo_next::Copy, _| {});
         });
         let live = settled(&mut cx, window);
         assert_within(

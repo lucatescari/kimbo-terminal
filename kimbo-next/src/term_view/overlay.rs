@@ -5,11 +5,12 @@
 
 use gpui::{point, size, Bounds, Hsla, Pixels, Point, ShapedLine};
 
+use crate::images::paint::ImagePaint;
 use crate::text::select::Span;
 
 /// The overlay of one frame. Paint order (spike 1c): cell backgrounds,
 /// `matches`, `current`, the text, `current_glyphs` (clipped to
-/// `current`), the selection, the cursor.
+/// `current`), `images`, link underlines, the selection, the cursor.
 #[derive(Clone, Debug, Default)]
 pub struct OverlayPaint {
     /// One rectangle per drawn row of the selection, in window coordinates.
@@ -32,6 +33,12 @@ pub struct OverlayPaint {
     /// The hovered link's underline: 1 px rectangles in each cell's
     /// resolved foreground, painted over the text.
     pub link_underlines: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Inline images on screen, painted over the text and under the
+    /// hovered link's underline, the selection and the cursor.
+    pub images: Vec<ImagePaint>,
+    /// A dimmed pane's veil over its images: the default background at
+    /// `1 - alpha`, so an image dims as the text does.
+    pub image_veil: Option<Hsla>,
 }
 
 impl OverlayPaint {
@@ -40,6 +47,7 @@ impl OverlayPaint {
             && self.matches.is_empty()
             && self.current.is_empty()
             && self.link_underlines.is_empty()
+            && self.images.is_empty()
     }
 }
 

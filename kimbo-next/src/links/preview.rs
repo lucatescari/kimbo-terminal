@@ -167,7 +167,7 @@ pub fn place(link: Bounds<Pixels>, size: Size<Pixels>, window: Size<Pixels>) -> 
 }
 
 /// The image's width, height and frame count from its header.
-fn dimensions(format: ImageFormat, b: &[u8]) -> Option<(u32, u32, u32)> {
+pub(crate) fn dimensions(format: ImageFormat, b: &[u8]) -> Option<(u32, u32, u32)> {
     match format {
         ImageFormat::Png => {
             if b.get(12..16)? != b"IHDR" {

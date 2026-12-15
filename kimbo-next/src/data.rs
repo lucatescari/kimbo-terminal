@@ -14,6 +14,8 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use kimbo_config::look::ThemeDirs;
@@ -25,6 +27,13 @@ pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
+
+/// Which folder a file was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Own,
+    Legacy,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -117,10 +126,24 @@ impl DataPaths {
 
     /// The file from `own` if it exists, else from `legacy`, else `None`.
     pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        match self.read_own(rel)? {
-            Some(b) => Ok(Some(b)),
-            None => self.read_legacy(rel),
+        Ok(self.read_with_source(rel)?.map(|(b, _)| b))
+    }
+
+    /// [`DataPaths::read`], also naming the folder the bytes came from.
+    pub fn read_with_source(&self, rel: &str) -> io::Result<Option<(Vec<u8>, Source)>> {
+        if let Some(b) = self.read_own(rel)? {
+            return Ok(Some((b, Source::Own)));
         }
+        Ok(self.read_legacy(rel)?.map(|b| (b, Source::Legacy)))
+    }
+
+    /// `own/rel` as a path. Only inside Kimbo Next's own folder: a name
+    /// with `..`, a leading `/` or an empty part gives `None`. Never
+    /// legacy. Callers that touch the file system through it also refuse
+    /// symlinked folders on the way ([`DataPaths::list_own`],
+    /// [`DataPaths::remove_own`]).
+    pub fn own_path(&self, rel: &str) -> Option<PathBuf> {
+        valid_rel(rel).then(|| self.own.join(rel))
     }
 
     /// The file from `own` only (`None`: not there). For settings that
@@ -141,6 +164,21 @@ impl DataPaths {
             own: self.own.join(THEMES_DIR),
             kimbo: Some(self.legacy.join(THEMES_DIR)),
         }
+    }
+
+    /// Creates the own folder when it is missing (the settings watcher
+    /// needs it to exist), with [`DataPaths::write`]'s check that it does
+    /// not resolve into `legacy`.
+    pub fn ensure_own_dir(&self) -> Result<()> {
+        let legacy = canonical_or_ancestor(&self.legacy);
+        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
+            bail!("own data dir resolves into the legacy data dir");
+        }
+        fs::create_dir_all(&self.own).context("could not create the data dir")?;
+        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
+            bail!("own data dir resolves into the legacy data dir");
+        }
+        Ok(())
     }
 
     /// Writes `bytes` to `own/rel` through a temp file and a rename.
@@ -187,16 +225,6 @@ impl DataPaths {
         result
     }
 
-    // MERGE(plan 3): plan 3 also adds own_path; keep one
-    /// `own/rel` as a path. Only inside Kimbo Next's own folder: a name
-    /// with `..`, a leading `/` or an empty part is refused. Never legacy.
-    pub fn own_path(&self, rel: &str) -> io::Result<PathBuf> {
-        if !valid_rel(rel) {
-            return Err(invalid(rel));
-        }
-        Ok(self.own.join(rel))
-    }
-
     /// Refuses when a folder on the way to `own/rel` (the last part
     /// included when `include_last`) is a symlink, or resolves outside
     /// the own folder.
@@ -234,7 +262,7 @@ impl DataPaths {
     /// The file names (not folders) directly inside `own/dir`; empty when
     /// the folder is not there. Own folder only.
     pub fn list_own(&self, dir: &str) -> io::Result<Vec<String>> {
-        let path = self.own_path(dir)?;
+        let path = self.own_path(dir).ok_or_else(|| invalid(dir))?;
         self.refuse_symlinked(dir, true)?;
         let entries = match fs::read_dir(path) {
             Ok(e) => e,
@@ -257,7 +285,7 @@ impl DataPaths {
     /// Deletes the file `own/rel` (already gone is fine). Own folder only;
     /// today's folder is never touched.
     pub fn remove_own(&self, rel: &str) -> io::Result<()> {
-        let path = self.own_path(rel)?;
+        let path = self.own_path(rel).ok_or_else(|| invalid(rel))?;
         self.refuse_symlinked(rel, false)?;
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
@@ -307,20 +335,6 @@ impl DataPaths {
         })
     }
 
-    /// Saves `slug` as the theme in `own/config.toml`. The file keeps its
-    /// own keys and takes today's other settings along, except today's old
-    /// font defaults, which still count as never chosen
-    /// ([`kimbo_config::look::own_config_with_theme`]). Today's file is
-    /// only read.
-    pub fn save_theme(&self, slug: &str) -> Result<()> {
-        let text = |bytes: Option<Vec<u8>>| bytes.and_then(|b| String::from_utf8(b).ok());
-        let own = text(self.read_own(CONFIG_FILE)?);
-        let legacy = text(self.read_legacy(CONFIG_FILE)?);
-        let config =
-            kimbo_config::look::own_config_with_theme(own.as_deref(), legacy.as_deref(), slug);
-        self.write(CONFIG_FILE, config.as_bytes())
-    }
-
     pub fn save_config(&self, config: &AppConfig) -> Result<()> {
         self.write(CONFIG_FILE, toml::to_string_pretty(config)?.as_bytes())
     }
@@ -334,6 +348,93 @@ impl DataPaths {
     /// Writes the session to own `session.json` only.
     pub fn save_session(&self, session: &SessionFile) -> Result<()> {
         self.write(SESSION_FILE, &session::to_bytes(session))
+    }
+}
+
+/// Writes one file of the own folder off the UI thread, one write at a
+/// time, newest wins: each write takes a number on the UI thread; a write
+/// that finds a newer one already on disk is skipped, so a slow older write
+/// never lands after a newer one, and two writes never share
+/// [`DataPaths::write`]'s temp file.
+#[derive(Clone)]
+pub struct OrderedWriter {
+    data: DataPaths,
+    rel: &'static str,
+    lock: Arc<parking_lot::Mutex<()>>,
+    written: Arc<AtomicU64>,
+    issued: Arc<AtomicU64>,
+    /// The error of the last write that ran, until someone takes it.
+    failed: Arc<parking_lot::Mutex<Option<String>>>,
+    /// Writes that ran (not the ones skipped for a newer write).
+    ran: Arc<AtomicU64>,
+}
+
+impl OrderedWriter {
+    pub fn new(data: DataPaths, rel: &'static str) -> Self {
+        OrderedWriter {
+            data,
+            rel,
+            lock: Arc::default(),
+            written: Arc::default(),
+            issued: Arc::default(),
+            failed: Arc::default(),
+            ran: Arc::default(),
+        }
+    }
+
+    pub fn data(&self) -> &DataPaths {
+        &self.data
+    }
+
+    /// Takes a number for the next write (on the UI thread, in order).
+    pub fn issue(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Writes `bytes` as write number `seq` unless a newer one is on disk.
+    /// Returns how this write went (`None`: skipped for a newer one); the
+    /// error is also kept for [`OrderedWriter::take_failed`].
+    pub fn write(&self, seq: u64, bytes: &[u8]) -> Option<Result<(), String>> {
+        let _one_at_a_time = self.lock.lock();
+        if self.written.load(Ordering::SeqCst) >= seq {
+            return None;
+        }
+        self.ran.fetch_add(1, Ordering::SeqCst);
+        let outcome = self
+            .data
+            .write(self.rel, bytes)
+            .map_err(|error| format!("{error:#}"));
+        match &outcome {
+            Ok(()) => *self.failed.lock() = None,
+            Err(error) => {
+                log::warn!("could not save {}: {error}", self.rel);
+                *self.failed.lock() = Some(error.clone());
+            }
+        }
+        // `written = seq` is set even after a failure on purpose: it only
+        // orders writes (a slow older one must not land after a newer one)
+        // and keeps `pending()` from reporting a write that already ran as
+        // outstanding. Retrying a failed write is the caller's job: it
+        // writes again under a new, higher seq.
+        self.written.store(seq, Ordering::SeqCst);
+        Some(outcome)
+    }
+
+    /// How many writes ran so far, failed ones included.
+    pub fn writes_run(&self) -> u64 {
+        self.ran.load(Ordering::SeqCst)
+    }
+
+    /// The error of the last write, once: the caller writes again instead
+    /// of treating those bytes as saved.
+    pub fn take_failed(&self) -> Option<String> {
+        self.failed.lock().take()
+    }
+
+    /// Some issued write has not finished (or was skipped for a newer one
+    /// still running).
+    pub fn pending(&self) -> bool {
+        self.written.load(Ordering::SeqCst) < self.issued.load(Ordering::SeqCst)
     }
 }
 
@@ -375,7 +476,7 @@ mod tests {
         let (_t, p, legacy, own) = setup("ownapi");
         fs::write(legacy.join("keep.txt"), "L").unwrap();
         for bad in ["", "../x", "/etc/x", "a/../b"] {
-            assert!(p.own_path(bad).is_err(), "{bad:?}");
+            assert!(p.own_path(bad).is_none(), "{bad:?}");
             assert!(p.remove_own(bad).is_err(), "{bad:?}");
             assert!(p.list_own(bad).is_err(), "{bad:?}");
         }
@@ -401,6 +502,27 @@ mod tests {
         assert!(p.list_own("sessions").is_err());
         assert!(p.remove_own("sessions/x.ksb").is_err());
         assert_eq!(fs::read(outside.join("x.ksb")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn read_with_source_names_the_folder() {
+        let (_t, p, legacy, own) = setup("source");
+        assert!(p.read_with_source("a.txt").unwrap().is_none());
+        fs::write(legacy.join("a.txt"), b"L").unwrap();
+        assert_eq!(
+            p.read_with_source("a.txt").unwrap(),
+            Some((b"L".to_vec(), Source::Legacy))
+        );
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("a.txt"), b"O").unwrap();
+        assert_eq!(
+            p.read_with_source("a.txt").unwrap(),
+            Some((b"O".to_vec(), Source::Own))
+        );
+        let e = p.read_with_source("../x").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(p.own_path("a.txt"), Some(own.join("a.txt")));
+        assert_eq!(p.own_path("../x"), None);
     }
 
     #[test]
@@ -472,49 +594,6 @@ mod tests {
         assert_eq!(p.load_config().theme.name, "kimbo-light");
     }
 
-    /// The theme switch lands in own `config.toml` only. Today's chosen
-    /// settings come along, today's old font defaults do not (they still
-    /// read as never chosen, so the look keeps Geist Mono), and own keys
-    /// win over today's.
-    #[test]
-    fn save_theme_writes_only_own_and_keeps_old_defaults_unchosen() {
-        use kimbo_config::look::read_layered;
-        let (_t, p, legacy, own) = setup("savetheme");
-        let orig = "[theme]\nname = \"legacy-theme\"\n\n[font]\nfamily = \"JetBrains Mono\"\nsize = 17.0\nline_height = 1.2\n\n[kimbo]\ncorner = \"top_left\"\n";
-        fs::write(legacy.join("config.toml"), orig).unwrap();
-        p.save_theme("kimbo-light").unwrap();
-
-        assert_eq!(
-            fs::read_to_string(legacy.join("config.toml")).unwrap(),
-            orig
-        );
-        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
-        let parsed: AppConfig = toml::from_str(&own_text).unwrap();
-        assert_eq!(parsed.theme.name, "kimbo-light");
-        assert_eq!(parsed.font.size, 17.0, "a chosen value came along");
-        let look = read_layered(Some(&own_text), Some(orig));
-        assert_eq!(look.theme, "kimbo-light");
-        assert_eq!(
-            look.font.family, "Geist Mono",
-            "an old default stays unchosen"
-        );
-        assert_eq!(look.font.size, 17.0);
-        assert_eq!(look.font.line_height, 1.6, "an old default stays unchosen");
-        assert_eq!(look.mascot.corner, kimbo_config::look::Corner::TopLeft);
-
-        // A second switch keeps what own already holds.
-        fs::write(own.join("config.toml"), "[font]\nsize = 20.0\n").unwrap();
-        p.save_theme("ocean").unwrap();
-        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
-        let look = read_layered(Some(&own_text), Some(orig));
-        assert_eq!(look.theme, "ocean");
-        assert_eq!(look.font.size, 20.0, "own keys win over today's");
-        assert_eq!(
-            fs::read_to_string(legacy.join("config.toml")).unwrap(),
-            orig
-        );
-    }
-
     #[test]
     fn from_home_var_is_the_two_application_support_folders() {
         let p =
@@ -563,6 +642,19 @@ mod tests {
         let p = DataPaths::new(legacy.clone(), link);
         assert!(p.write("config.toml", b"x").is_err());
         assert!(!legacy.join("config.toml").exists());
+    }
+
+    #[test]
+    fn ensure_own_dir_creates_own_only() {
+        let (t, p, legacy, own) = setup("ensure");
+        assert!(!own.exists());
+        p.ensure_own_dir().unwrap();
+        assert!(own.is_dir());
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
+        let inside = DataPaths::new(legacy.clone(), legacy.join("next"));
+        assert!(inside.ensure_own_dir().is_err());
+        assert!(!legacy.join("next").exists());
+        drop(t);
     }
 
     #[test]

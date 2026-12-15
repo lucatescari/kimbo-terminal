@@ -46,6 +46,23 @@ impl ProjectSource {
     pub fn scan(&self) -> Vec<Project> {
         list_projects(&self.paths.load_config(), &self.home)
     }
+
+    /// Scans with `config` (the settings store's, so a change not yet
+    /// saved counts), else with the config on disk ([`Self::scan`]).
+    /// Reads the disk: call it off the UI thread.
+    pub fn scan_with(&self, config: Option<&AppConfig>) -> Vec<Project> {
+        match config {
+            Some(config) => list_projects(config, &self.home),
+            None => self.scan(),
+        }
+    }
+
+    /// The config to scan with: the settings store's when one is
+    /// installed (read on the UI thread, passed to [`Self::scan_with`]).
+    pub fn config_from(cx: &gpui::App) -> Option<AppConfig> {
+        crate::settings::store::is_installed(cx)
+            .then(|| crate::settings::current(cx).config.clone())
+    }
 }
 
 /// `path` with a leading `~` (alone or followed by `/`) replaced by `home`.

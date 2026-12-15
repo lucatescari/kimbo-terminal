@@ -16,9 +16,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, px, Bounds, Entity, ExternalPaths, FileDropEvent, InputEvent as _, Pixels, Point,
-    TestAppContext, VisualTestContext, WindowHandle,
+    point, px, Bounds, Entity, ExternalPaths, FileDropEvent, Focusable as _, InputEvent as _,
+    Pixels, Point, TestAppContext, VisualTestContext, WindowHandle,
 };
+use kimbo_next::palette::model::PaletteMode;
 use kimbo_next::panes::PaneId;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -380,4 +381,104 @@ async fn drop_quotes_hostile_names(cx: &mut TestAppContext) {
             "{side_effect} exists: a dropped name ran"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Drops under a dialog: Settings, the welcome popup and the palette hold
+// the keys; a Finder drop must not reach a terminal under them.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+enum Dialog {
+    Settings,
+    Welcome,
+    Palette,
+}
+
+fn open_dialog(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, dialog: Dialog) {
+    handle
+        .update(vcx, |root, window, cx| match dialog {
+            Dialog::Settings => root.open_settings(None, window, cx),
+            Dialog::Welcome => root.show_welcome(window, cx),
+            Dialog::Palette => root.open_palette(PaletteMode::Commands, window, cx),
+        })
+        .expect("window open");
+    draw(vcx);
+}
+
+/// The dialog is still open and holds the keys.
+fn dialog_has_keys(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    dialog: Dialog,
+) -> bool {
+    handle
+        .update(vcx, |root, window, cx| {
+            let focus = match dialog {
+                Dialog::Settings => root.settings_view().map(|v| v.focus_handle(cx)),
+                Dialog::Welcome => root.welcome().map(|v| v.focus_handle(cx)),
+                Dialog::Palette => root.palette().map(|v| v.focus_handle(cx)),
+            };
+            focus.is_some_and(|f| f.contains_focused(window, cx))
+        })
+        .expect("window open")
+}
+
+/// Two recording panes, P focused, `dialog` open: a drag over Q shows no
+/// hint and the drop pastes nowhere and moves no focus.
+async fn drop_under(cx: &mut TestAppContext, dialog: Dialog) {
+    let (handle, mut vcx, [(p, p_in), (q, q_in)]) = two_recording_panes(cx, "").await;
+    handle
+        .update(&mut vcx, |root, window, cx| root.focus_pane(p, window, cx))
+        .expect("window open");
+    let at = pane_bounds(&mut vcx, q).center();
+    open_dialog(&mut vcx, handle, dialog);
+    assert!(
+        dialog_has_keys(&mut vcx, handle, dialog),
+        "{dialog:?} opened"
+    );
+
+    enter(&mut vcx, at, &["/tmp/a"]);
+    send(&mut vcx, FileDropEvent::Pending { position: at });
+    assert_eq!(
+        target(&mut vcx, handle),
+        None,
+        "no drop target under {dialog:?}"
+    );
+    assert_eq!(
+        hint(&mut vcx, handle),
+        None,
+        "no drop hint under {dialog:?}"
+    );
+    submit(&mut vcx, at);
+    std::thread::sleep(Duration::from_millis(300));
+    draw(&mut vcx);
+    for (name, file) in [("P", &p_in), ("Q", &q_in)] {
+        let got = std::fs::read(file).unwrap_or_default();
+        assert!(
+            got.is_empty(),
+            "{name} got {:?} under {dialog:?}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+    assert_eq!(active(&mut vcx, handle), p, "the focused pane stays P");
+    assert!(
+        dialog_has_keys(&mut vcx, handle, dialog),
+        "{dialog:?} is still open with the keys"
+    );
+}
+
+#[gpui::test]
+async fn drop_under_settings_reaches_no_terminal(cx: &mut TestAppContext) {
+    drop_under(cx, Dialog::Settings).await;
+}
+
+#[gpui::test]
+async fn drop_under_welcome_reaches_no_terminal(cx: &mut TestAppContext) {
+    drop_under(cx, Dialog::Welcome).await;
+}
+
+#[gpui::test]
+async fn drop_under_palette_reaches_no_terminal(cx: &mut TestAppContext) {
+    drop_under(cx, Dialog::Palette).await;
 }

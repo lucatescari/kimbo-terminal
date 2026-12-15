@@ -204,8 +204,22 @@ impl Ctx<'_> {
             })
             // A press anywhere in the pane focuses it first; the press then
             // reaches the terminal as before (selection, mouse reporting).
+            // The click that brought the window to the front only focuses
+            // (today's xterm did the same): it is not reported to the
+            // program and starts no selection.
+            // Under an open dialog the press is not the pane's: the
+            // dialog keeps the keys.
             .capture_any_mouse_down(move |_, window, cx| {
-                root.update(cx, |root, cx| root.focus_pane(id, window, cx));
+                let activating = root.update(cx, |root, cx| {
+                    if root.dialog_open() {
+                        return false;
+                    }
+                    root.focus_pane(id, window, cx);
+                    root.activating_press()
+                });
+                if activating {
+                    cx.stop_propagation();
+                }
             })
             .size_full()
             .min_w_0()

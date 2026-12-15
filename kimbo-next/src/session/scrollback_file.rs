@@ -142,7 +142,7 @@ pub fn read(data: &DataPaths, name: &str) -> Option<Vec<u8>> {
     if name.contains('/') || name.contains("..") {
         return None;
     }
-    let path = data.own_path(&rel(name)).ok()?;
+    let path = data.own_path(&rel(name))?;
     // Open first and judge the handle: a symlink to a device or a FIFO
     // reports no useful length and would read without end.
     let file = fs::OpenOptions::new()

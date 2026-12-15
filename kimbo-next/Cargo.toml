@@ -53,6 +53,9 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
+# Config hot reload (src/settings/watch.rs). The same version kimbo-config
+# already brings into this lockfile, so no new package.
+notify = "9"
 # Find (plan 4 task 6) and link detection (task 9).
 regex = "1"
 url = "2"
@@ -63,6 +66,16 @@ lz4_flex = { version = "0.14", default-features = false, features = ["std", "saf
 # Already in the lock through gpui's tree.
 unicode-segmentation = "1"
 raw-window-handle = "0.6"
+# Inline image decoding (src/images). Already in the lock through gpui's
+# tree; same four formats as the link preview, nothing else.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The updater (src/updater). ureq and base64 are already in the lock
+# (kimbo-config's update check, ureq's own tree); sha2 moves here from the
+# dev dependencies; minisign-verify is the one new package (no deps).
+ureq = "3"
+base64 = "0.22"
+sha2 = "0.11"
+minisign-verify = "0.3"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
 # 1b can measure both engines. Build with `--features engine-alacritty` and
@@ -117,9 +130,6 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
-# Content hashes of today's files in tests/data_isolation.rs (already in
-# the lock through gpui's tree, so no new package).
-sha2 = "0.11"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -155,6 +165,12 @@ name = "term_pixels"
 path = "tests/term_pixels.rs"
 harness = false
 
+# Plan 6 pixels (inline images): same runner pattern as term_pixels.
+[[test]]
+name = "parity6_pixels"
+path = "tests/parity6_pixels.rs"
+harness = false
+
 # Bundled fonts and the terminal font: same runner pattern as term_pixels.
 [[test]]
 name = "look_pixels"
@@ -178,6 +194,11 @@ harness = false
 [[test]]
 name = "palette_pixels"
 path = "tests/palette_pixels.rs"
+harness = false
+
+[[test]]
+name = "settings_pixels"
+path = "tests/settings_pixels.rs"
 harness = false
 
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
@@ -214,6 +235,14 @@ harness = false
 [[test]]
 name = "blur_probe"
 path = "tests/blur_probe.rs"
+harness = false
+
+# OS integration (first click on a background window, Task 20): asks a
+# real window's views what AppKit asks, in-process, so a real gpui
+# `Application` on the main thread, as vibrancy.
+[[test]]
+name = "os_appkit"
+path = "tests/os_appkit.rs"
 harness = false
 
 # The engines run optimized in debug and test builds. The pane tests time
@@ -258,4 +287,12 @@ harness = false
 [[test]]
 name = "text_appkit"
 path = "tests/text_appkit.rs"
+harness = false
+
+# Settings through AppKit: ⌘, and Escape, the shortcut capture against the
+# real menu bar's key equivalents, typing into Settings. NSEvents handed to
+# `-[NSApplication sendEvent:]` in-process, as keys_appkit.
+[[test]]
+name = "settings_appkit"
+path = "tests/settings_appkit.rs"
 harness = false
