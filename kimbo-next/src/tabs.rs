@@ -758,6 +758,8 @@ impl Tabs {
                 log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
             }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
+            // For the find bar (Task 8); the tab has nothing to do.
+            TerminalEvent::FindUpdated => {}
         }
     }
 

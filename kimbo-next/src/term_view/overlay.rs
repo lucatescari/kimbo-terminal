@@ -1,25 +1,39 @@
-//! What a view paints over its shaped rows: the selection (later the find
-//! matches and the hovered link). Built in `prepare_frame` only when there
-//! is something to draw, so a view with no selection does no work for it;
-//! the row cache and the PTY pump never see it.
+//! What a view paints with its shaped rows: the selection and the find
+//! matches (later the hovered link). Built in `prepare_frame` only when
+//! there is something to draw, so a view with no selection and no find
+//! does no work for it; the row cache and the PTY pump never see it.
 
-use gpui::{point, size, Bounds, Hsla, Pixels, Point};
+use gpui::{point, size, Bounds, Hsla, Pixels, Point, ShapedLine};
 
 use crate::text::select::Span;
 
-/// The overlay of one frame. The selection is painted after the text and
-/// before the cursor (spike 1c: `selection` over the selected cells).
+/// The overlay of one frame. Paint order (spike 1c): cell backgrounds,
+/// `matches`, `current`, the text, `current_glyphs` (clipped to
+/// `current`), the selection, the cursor.
 #[derive(Clone, Debug, Default)]
 pub struct OverlayPaint {
     /// One rectangle per drawn row of the selection, in window coordinates.
     pub selection: Vec<Bounds<Pixels>>,
     /// The `selection` token, with a dimmed pane's alpha applied.
     pub selection_color: Hsla,
+    /// One rectangle per drawn row of every find match on screen but the
+    /// current one, painted under the text with radius `MATCH_RADIUS`.
+    pub matches: Vec<Bounds<Pixels>>,
+    /// The current match's rectangles, one per drawn row.
+    pub current: Vec<Bounds<Pixels>>,
+    /// The current match's characters, per row, shaped in
+    /// `on-match-current` (as the block cursor's glyph), drawn over the
+    /// text clipped to `current`.
+    pub current_glyphs: Vec<(Point<Pixels>, ShapedLine)>,
+    /// The `match` token, with a dimmed pane's alpha applied.
+    pub match_color: Hsla,
+    /// The `match-current` token, with a dimmed pane's alpha applied.
+    pub current_color: Hsla,
 }
 
 impl OverlayPaint {
     pub fn is_empty(&self) -> bool {
-        self.selection.is_empty()
+        self.selection.is_empty() && self.matches.is_empty() && self.current.is_empty()
     }
 }
 

@@ -1,6 +1,8 @@
 //! The terminal's text overlays on the real Metal renderer (plan 4): the
 //! selection is painted in the `selection` token over the selected cells,
-//! and an unfocused pane dims it like the rest of its colours. Every check
+//! and an unfocused pane dims it like the rest of its colours; find
+//! matches are painted in `match` under the text, the current match in
+//! `match-current` with its text redrawn in `on-match-current`. Every check
 //! reads back pixels; nothing is stubbed. Both built-in themes.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
@@ -20,6 +22,8 @@ use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
 use kimbo_config::look::{builtin, Color, LookTheme};
 use kimbo_next::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH, UNFOCUSED_PANE_OPACITY};
 use kimbo_next::look::{self, Look};
+use kimbo_next::term_view::FindStep;
+use kimbo_next::text::search::FindQuery;
 use kimbo_next::text::select::SelectionMode;
 use kimbo_next::text::GridPoint;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
@@ -142,6 +146,26 @@ fn cell(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, col: u16) -> B
         .expect("a frame was drawn")
 }
 
+fn cell_at(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    col: u16,
+    row: u16,
+) -> Bounds<Pixels> {
+    cx.update(|cx| view.read(cx).cell_bounds(col, row))
+        .expect("a frame was drawn")
+}
+
+fn find(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, text: &str) {
+    let query = FindQuery {
+        text: text.into(),
+        ..FindQuery::default()
+    };
+    let status =
+        cx.update(|cx| view.update(cx, |view, cx| view.find(&query, FindStep::Restart, cx)));
+    assert!(status.total > 0, "{text:?} was found");
+}
+
 fn select(
     cx: &mut HeadlessAppContext,
     view: &Entity<TerminalView>,
@@ -244,9 +268,83 @@ fn dimmed_pane_dims_its_selection() {
     }
 }
 
+/// Rows "a  b", "a  b", searched for "a  b": the oldest match is the
+/// current one, so a blank in it is `match-current`; a blank in the other
+/// match is `match` over `bg`. Ruling P4-9 selects the current match too;
+/// the selection colour does not cover it.
+fn match_and_current_match_colours() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("match-{slug}"), "\\033[?25la  b\\na  b");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = pane_views(&mut cx, window)[0].clone();
+        wait_for(&mut cx, window, std::slice::from_ref(&view), "a  b");
+        let scale = scale_factor(&mut cx, window);
+
+        find(&mut cx, &view, "a  b");
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 0).center()),
+            composite(t.find_match_current, bg),
+            1,
+            &format!("{slug}: a blank in the current match"),
+        );
+        assert_within(
+            pixel(&image, scale, cell_at(&mut cx, &view, 1, 1).center()),
+            composite(t.find_match, bg),
+            1,
+            &format!("{slug}: a blank in the other match"),
+        );
+        assert_within(
+            pixel(&image, scale, cell_at(&mut cx, &view, 6, 1).center()),
+            bg,
+            0,
+            &format!("{slug}: a cell past the matches"),
+        );
+    }
+}
+
+/// "x█x" with the block in the default foreground: before the find
+/// the block's centre is `fg`; in the current match it is redrawn in
+/// `on-match-current`.
+fn current_match_text_is_inverted() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("inv-{slug}"), "\\033[?25lx\u{2588}x");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = pane_views(&mut cx, window)[0].clone();
+        wait_for(&mut cx, window, std::slice::from_ref(&view), "x\u{2588}x");
+        let scale = scale_factor(&mut cx, window);
+
+        let before = capture(&mut cx, window);
+        let probe = cell_at(&mut cx, &view, 1, 0).center();
+        assert_within(
+            pixel(&before, scale, probe),
+            composite(t.fg, bg),
+            1,
+            &format!("{slug}: the block before the find"),
+        );
+
+        find(&mut cx, &view, "x\u{2588}x");
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, probe),
+            composite(t.on_find_match_current, bg),
+            1,
+            &format!("{slug}: the block in the current match"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 2] = [
+    let tests: [(&str, fn()); 4] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -254,6 +352,14 @@ fn main() -> ExitCode {
         (
             "dimmed_pane_dims_its_selection",
             dimmed_pane_dims_its_selection,
+        ),
+        (
+            "match_and_current_match_colours",
+            match_and_current_match_colours,
+        ),
+        (
+            "current_match_text_is_inverted",
+            current_match_text_is_inverted,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

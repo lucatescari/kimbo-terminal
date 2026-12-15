@@ -50,8 +50,13 @@
 //! ids, so it stays on its text as output scrolls it, and is drawn as an
 //! overlay over the shaped rows (see `overlay`): the row cache never
 //! changes for it, and a view with no selection does no work for it.
+//!
+//! Find (see `finding`) keeps a query, its matches on row ids and the
+//! current match; they are drawn in the same overlay, and new output
+//! re-runs the search after `FIND_REFRESH`.
 
 pub mod element;
+mod finding;
 pub mod font;
 pub mod ime;
 pub mod input;
@@ -81,6 +86,7 @@ use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
 
 pub use element::TerminalElement;
+pub use finding::{FindStatus, FindStep, FIND_REFRESH};
 pub use font::{CellMetrics, FALLBACK_FAMILY};
 pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
@@ -222,6 +228,9 @@ pub enum TerminalEvent {
     Engine(EngineEvent),
     /// The shell exited and all its output was fed (raised once).
     Exited(Option<i32>),
+    /// The find results changed without a `find` call: the search ran
+    /// again after output, or after the buffer was cleared.
+    FindUpdated,
 }
 
 /// A pane's grid as a gpui view.
@@ -299,6 +308,14 @@ pub struct TerminalView {
     overlay_rows: Vec<u16>,
     /// The `selection` token.
     selection_color: Hsla,
+    /// The find (see `finding`): `None` without a query.
+    find: Option<finding::FindState>,
+    /// The screen rows a find match was drawn on in the last frame.
+    overlay_match_rows: Vec<u16>,
+    /// The `match`, `match-current` and `on-match-current` tokens.
+    match_color: Hsla,
+    match_current_color: Hsla,
+    on_match_current: crate::engine::Rgb,
     /// Text an input method is composing (see `ime`).
     marked: Option<ime::Marked>,
     /// Drawn in a window (the tab in front). A hidden view keeps no
@@ -381,6 +398,11 @@ impl TerminalView {
             opacity: look.opacity.clamp(0.0, 1.0),
             outline: look.color(TokenKey::Fg3),
             selection_color: look.color(TokenKey::Selection),
+            find: None,
+            overlay_match_rows: Vec::new(),
+            match_color: look.color(TokenKey::Match),
+            match_current_color: look.color(TokenKey::MatchCurrent),
+            on_match_current: on_match_current(look),
             dimmed: false,
             rows: Vec::new(),
             cursor: EngineCursor::default(),
@@ -636,6 +658,9 @@ impl TerminalView {
         self.opacity = look.opacity.clamp(0.0, 1.0);
         self.outline = look.color(TokenKey::Fg3);
         self.selection_color = look.color(TokenKey::Selection);
+        self.match_color = look.color(TokenKey::Match);
+        self.match_current_color = look.color(TokenKey::MatchCurrent);
+        self.on_match_current = on_match_current(look);
         cx.notify();
     }
 
@@ -702,6 +727,7 @@ impl TerminalView {
     fn pane_woke(&mut self, cx: &mut Context<Self>) {
         self.drain_events(cx);
         cx.emit(TerminalEvent::Output);
+        self.schedule_find_refresh(cx);
         if !self.exit_reported {
             if let PaneState::Exited(code) = self.pane.state() {
                 self.exit_reported = true;
@@ -890,7 +916,8 @@ impl TerminalView {
 
         let mut background = rgb_to_rgba(self.colors.background);
         background.a = self.opacity;
-        let overlay = self.overlay_paint(bounds.origin);
+        let mut overlay = self.overlay_paint(bounds.origin);
+        self.find_overlay(bounds.origin, &mut overlay, window);
         Frame {
             rows,
             cell: self.cell_size(),
@@ -927,6 +954,20 @@ impl TerminalView {
             self.overlay_rows.clear();
             return OverlayPaint::default();
         };
+        if self
+            .find
+            .as_ref()
+            .and_then(|f| f.current_match())
+            .is_some_and(|m| self.selection_is_match(m))
+        {
+            // Ruling P4-9 selects the current match; it shows in
+            // `match-current`, not under the selection colour.
+            self.overlay_rows.clear();
+            return OverlayPaint {
+                selection_color: self.selection_color,
+                ..OverlayPaint::default()
+            };
+        }
         let (cols, rows) = self.grid;
         let (rects, screen_rows) = overlay::selection_rects(
             &span,
@@ -942,6 +983,7 @@ impl TerminalView {
         OverlayPaint {
             selection: rects,
             selection_color: color,
+            ..OverlayPaint::default()
         }
     }
 
@@ -1205,6 +1247,13 @@ impl Render for TerminalView {
             .flex_col()
             .child(TerminalElement::new(cx.entity()))
     }
+}
+
+/// The `on-match-current` token as an engine colour (the current match's
+/// text is shaped through the row cache with it as the foreground).
+fn on_match_current(look: &Look) -> crate::engine::Rgb {
+    let c = look.tokens().on_find_match_current;
+    crate::engine::Rgb::new(c.r, c.g, c.b)
 }
 
 /// The grid `content` holds: whole cells, at least one of each.

@@ -4,7 +4,8 @@
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
-//! the element, with the selection over the text and under the cursor,
+//! the element, with find matches under the text, the current match's
+//! text redrawn over it, the selection over the text and under the cursor,
 //! and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
@@ -17,7 +18,7 @@ use gpui::{
 
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
-use crate::look::metrics::{TERMINAL_PAD_TOP, TERMINAL_PAD_X};
+use crate::look::metrics::{MATCH_RADIUS, TERMINAL_PAD_TOP, TERMINAL_PAD_X};
 
 /// Where the grid goes in an element at `bounds`: inside the terminal
 /// padding (none at the bottom), never negative.
@@ -191,6 +192,16 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         }
     }
 
+    // Find matches under the text (spike 1c: `match`, then the current
+    // match in `match-current`), radius `MATCH_RADIUS`.
+    let radius = px(MATCH_RADIUS);
+    for bounds in &frame.overlay.matches {
+        window.paint_quad(fill(*bounds, frame.overlay.match_color).corner_radii(radius));
+    }
+    for bounds in &frame.overlay.current {
+        window.paint_quad(fill(*bounds, frame.overlay.current_color).corner_radii(radius));
+    }
+
     for (y, row) in frame.rows.iter().enumerate() {
         for segment in &row.text {
             let at = cell_origin(segment.col, y);
@@ -208,6 +219,22 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
                     .paint(at, ch, TextAlign::Left, None, window, cx);
             }
         }
+    }
+
+    // The current match's text again, in `on-match-current`, inside its
+    // rectangles.
+    for (at, line) in &frame.overlay.current_glyphs {
+        let Some(clip) = frame
+            .overlay
+            .current
+            .iter()
+            .find(|b| b.origin.y <= at.y && at.y < b.origin.y + b.size.height)
+        else {
+            continue;
+        };
+        window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
+            let _ = line.paint(*at, ch, TextAlign::Left, None, window, cx);
+        });
     }
 
     // The selection, over the text and under the cursor (spike 1c).
