@@ -1,0 +1,9 @@
+//! The saved session: windows, tabs, split trees and scrollback references.
+//! [`model`] holds the format (v2) and reads today's v1.
+
+pub mod model;
+
+pub use model::{
+    parse, to_bytes, SavedBounds, SessionFile, ShapeNode, TabEntry, WindowEntry, MAX_SESSION_JSON,
+    SESSION_VERSION,
+};

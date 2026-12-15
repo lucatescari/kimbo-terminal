@@ -11,10 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use kimbo_config::bridge::BridgeSession;
-
 use crate::data::DataPaths;
 use crate::look::{self, sources::load_look, Look};
+use crate::session::{SessionFile, ShapeNode};
 
 /// The window session `session_tabs` reads and `save_session` writes.
 pub const MAIN_WINDOW: &str = "main";
@@ -98,7 +97,7 @@ impl SessionWriter {
     }
 
     /// Writes `session` as write number `seq` unless a newer one is on disk.
-    pub fn write(&self, seq: u64, session: &BridgeSession) {
+    pub fn write(&self, seq: u64, session: &SessionFile) {
         let _one_at_a_time = self.lock.lock();
         if self.written.load(Ordering::SeqCst) >= seq {
             return;
@@ -153,11 +152,12 @@ pub fn remap_active(opened: &[bool], active: usize) -> usize {
 /// the first window by key. A tab whose folder is empty or no longer an
 /// existing directory opens at the default (`None`). Never empty; the
 /// active index is clamped to the last tab.
-pub fn session_tabs(session: Option<&BridgeSession>) -> (Vec<Option<PathBuf>>, usize) {
+pub fn session_tabs(session: Option<&SessionFile>) -> (Vec<Option<PathBuf>>, usize) {
     let window = session.and_then(|s| {
         s.windows
-            .get(MAIN_WINDOW)
-            .or_else(|| s.windows.values().next())
+            .iter()
+            .find(|w| w.key == MAIN_WINDOW)
+            .or_else(|| s.windows.first())
     });
     let Some(window) = window else {
         return (vec![None], 0);
@@ -166,22 +166,30 @@ pub fn session_tabs(session: Option<&BridgeSession>) -> (Vec<Option<PathBuf>>, u
         .tabs
         .iter()
         .map(|t| {
-            let p = PathBuf::from(&t.cwd);
-            (!t.cwd.is_empty() && p.is_dir()).then_some(p)
+            let cwd = match t.tree.leaves().first() {
+                Some(ShapeNode::Leaf { cwd: Some(c), .. }) => c.as_str(),
+                _ => return None,
+            };
+            let p = match cwd.strip_prefix("~/") {
+                Some(rest) => {
+                    PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?).join(rest)
+                }
+                None => PathBuf::from(cwd),
+            };
+            p.is_dir().then_some(p)
         })
         .collect();
     if tabs.is_empty() {
         tabs.push(None);
     }
-    let active = window.active_index.min(tabs.len() - 1);
+    let active = window.active_tab.min(tabs.len() - 1);
     (tabs, active)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kimbo_config::bridge::{TabSession, WindowSession};
-    use std::collections::BTreeMap;
+    use crate::session::{TabEntry, WindowEntry};
 
     struct TempDir(PathBuf);
     impl Drop for TempDir {
@@ -196,27 +204,34 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
-    fn window(cwds: &[&str], active_index: usize) -> WindowSession {
-        WindowSession {
+    fn window(cwds: &[&str], active_index: usize) -> WindowEntry {
+        WindowEntry {
+            key: String::new(),
+            bounds: None,
+            active_tab: active_index,
             tabs: cwds
                 .iter()
-                .map(|c| TabSession {
-                    cwd: (*c).into(),
-                    name: "t".into(),
+                .map(|c| TabEntry {
+                    name: Some("t".into()),
                     user_name: None,
+                    title_override: None,
+                    focused_leaf: 0,
+                    tree: ShapeNode::leaf((!c.is_empty()).then(|| (*c).to_string())),
                 })
                 .collect(),
-            active_index,
-            saved_at: 0,
         }
     }
-    fn session(windows: Vec<(&str, WindowSession)>) -> BridgeSession {
-        BridgeSession {
-            version: 1,
+    fn session(windows: Vec<(&str, WindowEntry)>) -> SessionFile {
+        SessionFile {
+            version: 2,
             windows: windows
                 .into_iter()
-                .map(|(k, w)| (k.to_string(), w))
-                .collect::<BTreeMap<_, _>>(),
+                .map(|(k, mut w)| {
+                    w.key = k.to_string();
+                    w
+                })
+                .collect(),
+            saved_at: 0,
         }
     }
 

@@ -16,9 +16,10 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use kimbo_config::bridge::BridgeSession;
 use kimbo_config::look::ThemeDirs;
 use kimbo_config::{AppConfig, JsonTheme};
+
+use crate::session::{self, SessionFile};
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
@@ -234,13 +235,15 @@ impl DataPaths {
         self.write(CONFIG_FILE, toml::to_string_pretty(config)?.as_bytes())
     }
 
-    pub fn load_session(&self) -> Option<BridgeSession> {
-        let bytes = self.read(SESSION_FILE).ok()??;
-        serde_json::from_slice(&bytes).ok()
+    /// The saved session: own `session.json`, else today's (v1, read
+    /// only), sanitised ([`session::parse`]).
+    pub fn load_session(&self) -> Option<SessionFile> {
+        session::parse(&self.read(SESSION_FILE).ok()??)
     }
 
-    pub fn save_session(&self, session: &BridgeSession) -> Result<()> {
-        self.write(SESSION_FILE, &serde_json::to_vec_pretty(session)?)
+    /// Writes the session to own `session.json` only.
+    pub fn save_session(&self, session: &SessionFile) -> Result<()> {
+        self.write(SESSION_FILE, &session::to_bytes(session))
     }
 }
 
@@ -418,9 +421,10 @@ mod tests {
     #[test]
     fn save_session_round_trips_under_own() {
         let (_t, p, legacy, own) = setup("session");
-        let s = BridgeSession {
-            version: 1,
-            windows: Default::default(),
+        let s = SessionFile {
+            version: 2,
+            windows: Vec::new(),
+            saved_at: 0,
         };
         p.save_session(&s).unwrap();
         assert!(own.join("session.json").exists());

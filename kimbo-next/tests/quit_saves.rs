@@ -96,9 +96,9 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
     assert_eq!(quits(&vcx), 1, "the app handler ran after the window's");
     let saved = std::fs::read_to_string(own.join("session.json"))
         .expect("Quit wrote session.json before returning");
-    let session: kimbo_config::bridge::BridgeSession =
-        serde_json::from_str(&saved).expect("valid session");
-    assert_eq!(session.windows["main"].tabs.len(), 2);
+    let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
+    assert_eq!(session.windows[0].key, "main");
+    assert_eq!(session.windows[0].tabs.len(), 2);
     assert!(
         !root.join("legacy").exists(),
         "today's folder is never created"
@@ -116,9 +116,9 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
 
 fn saved_tabs(own: &Path) -> usize {
     let saved = std::fs::read_to_string(own.join("session.json")).expect("session.json written");
-    let session: kimbo_config::bridge::BridgeSession =
-        serde_json::from_str(&saved).expect("valid session");
-    session.windows["main"].tabs.len()
+    let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
+    // v2 drops a window with no tab, so a saved session with none has no windows.
+    session.windows.iter().map(|w| w.tabs.len()).sum()
 }
 
 fn closes(handle: WindowHandle<KimboWindow>, vcx: &VisualTestContext) -> usize {

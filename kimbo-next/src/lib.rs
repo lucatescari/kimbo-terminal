@@ -17,6 +17,7 @@ pub mod pane;
 pub mod panes;
 pub mod platform;
 pub mod self_test;
+pub mod session;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;

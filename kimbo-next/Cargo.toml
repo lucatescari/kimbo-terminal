@@ -44,6 +44,7 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 # shipping app (src/palette/projects.rs).
 kimbo-workspace = { path = "../crates/kimbo-workspace" }
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"
 # Wakes the UI thread from a pane's reader thread (already in gpui's tree).

@@ -353,17 +353,27 @@ fn preview_session_leaves_todays_files_untouched() {
     // The saved session: the third tab (its shell exited) was closed, the first
     // tab was brought to the front (active 0, not the saved 1), the first
     // tab's live folder is where it moved to, and the HOME tab kept HOME.
-    let saved: BridgeSession =
-        serde_json::from_slice(&fs::read(own.join("session.json")).expect("own session.json"))
+    let saved =
+        kimbo_next::session::parse(&fs::read(own.join("session.json")).expect("own session.json"))
             .expect("own session parses");
-    let main = &saved.windows["main"];
-    let cwds: Vec<PathBuf> = main.tabs.iter().map(|t| PathBuf::from(&t.cwd)).collect();
+    let main = &saved.windows[0];
+    assert_eq!(main.key, "main");
+    let cwds: Vec<PathBuf> = main
+        .tabs
+        .iter()
+        .map(|t| match t.tree.leaves()[0] {
+            kimbo_next::session::ShapeNode::Leaf { cwd, .. } => {
+                PathBuf::from(cwd.as_deref().unwrap_or_default())
+            }
+            _ => unreachable!(),
+        })
+        .collect();
     assert_eq!(
         cwds.len(),
         3,
         "the closed tab is gone from the saved session: {cwds:?}"
     );
-    assert_eq!(main.active_index, 0, "the tab switch was saved");
+    assert_eq!(main.active_tab, 0, "the tab switch was saved");
     assert_eq!(cwds[0], moved, "the first tab's live folder was saved");
     assert_eq!(
         cwds[1..],

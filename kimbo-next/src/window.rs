@@ -637,7 +637,7 @@ impl KimboWindow {
         &mut self,
         force: bool,
         cx: &App,
-    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
+    ) -> Option<(SessionWriter, u64, crate::session::SessionFile)> {
         let shape = self.session_shape(cx)?;
         self.next_save_of(shape, force)
     }
@@ -648,7 +648,7 @@ impl KimboWindow {
         &mut self,
         shape: SessionShape,
         force: bool,
-    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
+    ) -> Option<(SessionWriter, u64, crate::session::SessionFile)> {
         let autosave = self.autosave.as_mut()?;
         if autosave.closed {
             return None;
@@ -662,22 +662,28 @@ impl KimboWindow {
         autosave.last = Some(shape.clone());
         let writer = autosave.writer.clone();
         let seq = writer.issue();
-        let (tabs, active_index) = shape;
+        let (tabs, active_tab) = shape;
         let saved_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        let session = kimbo_config::bridge::BridgeSession {
-            version: 1,
-            windows: [(
-                MAIN_WINDOW.to_string(),
-                kimbo_config::bridge::WindowSession {
-                    tabs,
-                    active_index,
-                    saved_at,
-                },
-            )]
-            .into_iter()
-            .collect(),
+        let session = crate::session::SessionFile {
+            version: crate::session::SESSION_VERSION,
+            windows: vec![crate::session::WindowEntry {
+                key: MAIN_WINDOW.to_string(),
+                bounds: None,
+                active_tab,
+                tabs: tabs
+                    .into_iter()
+                    .map(|t| crate::session::TabEntry {
+                        name: Some(t.name),
+                        user_name: t.user_name,
+                        title_override: None,
+                        focused_leaf: 0,
+                        tree: crate::session::ShapeNode::leaf((!t.cwd.is_empty()).then_some(t.cwd)),
+                    })
+                    .collect(),
+            }],
+            saved_at,
         };
         Some((writer, seq, session))
     }

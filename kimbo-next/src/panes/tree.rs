@@ -42,7 +42,8 @@ impl SplitId {
 
 /// `Right`: side by side (today's "vertical"). `Down`: stacked (today's
 /// "horizontal").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SplitDirection {
     Right,
     Down,
