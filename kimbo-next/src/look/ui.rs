@@ -1,0 +1,110 @@
+//! The shared components 1c builds (spec 10.4): key cap, icon, icon button
+//! and the floating layer's edge and shadow. The other components of 10.4
+//! are only metrics until phase 2.
+
+use gpui::prelude::*;
+use gpui::{
+    div, point, px, svg, App, BoxShadow, Div, ElementId, Hsla, Pixels, Role, SharedString,
+    Stateful, Window,
+};
+
+use super::metrics::{
+    ICON_SIZE, KEY_CAP_HEIGHT, KEY_CAP_MIN_WIDTH, KEY_CAP_PAD_X, LINE, RADIUS_KBD, SHADOW_BLUR,
+    SHADOW_OFFSET_Y, SHADOW_RING_ALPHA,
+};
+use super::{current, text, Icon, Look, TokenKey};
+
+/// A key cap (`⌘K`): `raised`, 1 px `line`, `mono_meta` in `fg-2`. Reads
+/// the current [`Look`] when drawn.
+#[derive(IntoElement)]
+pub struct KeyCap {
+    label: SharedString,
+}
+
+pub fn key_cap(label: impl Into<SharedString>) -> KeyCap {
+    KeyCap {
+        label: label.into(),
+    }
+}
+
+impl RenderOnce for KeyCap {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = current(cx);
+        text::mono_meta(div())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(px(KEY_CAP_MIN_WIDTH))
+            .h(px(KEY_CAP_HEIGHT))
+            .px(px(KEY_CAP_PAD_X))
+            .rounded(px(RADIUS_KBD))
+            .bg(look.color(TokenKey::Raised))
+            .border(px(LINE))
+            .border_color(look.color(TokenKey::Line))
+            .text_color(look.color(TokenKey::Fg2))
+            .child(self.label)
+    }
+}
+
+/// `icon` drawn `size` square in `color`.
+pub fn icon(icon: Icon, size: Pixels, color: Hsla) -> impl IntoElement {
+    svg()
+        .path(icon.path())
+        .flex_none()
+        .size(size)
+        .text_color(color)
+}
+
+/// A square icon button, `size` wide, corner radius `radius`, a 16 px icon
+/// in `fg-2`; hover `hover`, pressed `active`. Labelled for VoiceOver.
+pub fn icon_button(
+    look: &Look,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    size: f32,
+    radius: f32,
+    aria_label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let hover = look.color(TokenKey::Hover);
+    let active = look.color(TokenKey::Active);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(aria_label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(radius))
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(active))
+        .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg2)))
+}
+
+/// The edge and shadow of a floating layer (dialogs, popovers, find bar,
+/// toast): 1 px `line-strong`, a ring in `fg` at 4 %, and `0 24px 64px` in
+/// `shadow`.
+pub fn floating_layer<E: Styled>(look: &Look, el: E) -> E {
+    let mut ring = look.color(TokenKey::Fg);
+    ring.a *= SHADOW_RING_ALPHA;
+    el.border(px(LINE))
+        .border_color(look.color(TokenKey::LineStrong))
+        .shadow(vec![
+            BoxShadow {
+                color: ring,
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(LINE),
+                inset: false,
+            },
+            BoxShadow {
+                color: look.color(TokenKey::Shadow),
+                offset: point(px(0.0), px(SHADOW_OFFSET_Y)),
+                blur_radius: px(SHADOW_BLUR),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ])
+}

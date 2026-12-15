@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use gpui::{px, AsyncApp, WindowHandle};
-use kimbo_config::JsonTheme;
+use kimbo_config::look::builtin;
 use kimbo_next::chrome::{bar_background, TITLE_BAR_HEIGHT};
 use kimbo_next::{open_main_window, KimboWindow};
 use objc2_app_kit::{
@@ -255,12 +255,12 @@ async fn opacity_zero_shows_desktop_through_bar(cx: &mut AsyncApp) -> TestResult
         .update(cx, |root, _, cx| root.set_opacity(1.0, cx))
         .map_err(closed)?;
     let theme = window
-        .update(cx, |root, _, _| root.theme().clone())
+        .update(cx, |_, _, cx| kimbo_next::look::current(cx).clone())
         .map_err(closed)?;
     let solid = bar_pixel(window, cx).await?;
-    let expected = to_u8(bar_background(&theme, 1.0));
+    let expected = to_u8(bar_background(&theme));
     close(window, cx);
-    if !support::matches(solid, bar_background(&theme, 1.0)) {
+    if !support::matches(solid, bar_background(&theme)) {
         return Err(format!(
             "opacity 1: bar pixel at (300, 18) is rgba{solid:?}, expected the theme's \
              bar rgba{expected:?}"
@@ -289,11 +289,9 @@ async fn window_appearance_follows_theme_type(cx: &mut AsyncApp) -> TestResult {
         ));
     }
 
-    let light_theme = JsonTheme::builtin("kimbo-light")
-        .expect("builtin theme")
-        .resolve();
+    let light_theme = builtin("kimbo-light").expect("builtin theme");
     window
-        .update(cx, |root, _, cx| root.set_theme(light_theme, cx))
+        .update(cx, |_, _, cx| kimbo_next::look::set_theme(cx, light_theme))
         .map_err(closed)?;
     window
         .update(cx, |_, window, _| window.refresh())

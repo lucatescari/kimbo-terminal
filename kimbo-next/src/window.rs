@@ -3,13 +3,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, Bounds, Entity, FocusHandle, Hsla, Result, Rgba, Subscription, Task,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    div, px, size, App, Bounds, Entity, FocusHandle, Result, Subscription, Task, TitlebarOptions,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
-use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
 use crate::chrome::TitleBar;
 use crate::controls::{perform, WindowControl};
+use crate::look::{self, Base, Look, TokenKey};
 use crate::tabs::Tabs;
 use crate::term_view::TerminalView;
 use crate::{
@@ -20,16 +20,10 @@ use crate::{
 
 /// Title the window reports to the OS (Mission Control, Window menu).
 const WINDOW_TITLE: &str = "Kimbo";
-/// Theme for the spike.
-const DEFAULT_THEME: &str = "kimbo-dark";
 
-fn builtin_theme(name: &str) -> JsonResolvedTheme {
-    JsonTheme::builtin(name)
-        .unwrap_or_else(|| panic!("built-in theme {name} is missing"))
-        .resolve()
-}
-
-/// Root view of every Kimbo window.
+/// Root view of every Kimbo window. Its colours come from the shared
+/// [`Look`] global, which it observes: a theme or opacity change made
+/// anywhere reaches every window.
 pub struct KimboWindow {
     title_bar: Entity<TitleBar>,
     /// The terminals; the one in front is drawn under the title bar. Empty
@@ -37,17 +31,16 @@ pub struct KimboWindow {
     /// the content area stays empty).
     tabs: Tabs,
     focused: bool,
-    theme: JsonResolvedTheme,
-    opacity: f32,
-    /// Theme type (dark or not) vibrancy was last applied with, so a theme
-    /// change that flips it re-applies the window appearance.
+    /// Base (dark or not) vibrancy was last applied with, so a theme change
+    /// that flips it re-applies the window appearance.
     vibrancy_dark: bool,
     focus_handle: FocusHandle,
     _activation: Subscription,
+    _look: Subscription,
 }
 
-fn is_dark(theme: &JsonResolvedTheme) -> bool {
-    theme.theme_type != "light"
+fn is_dark(look: &Look) -> bool {
+    look.base() == Base::Dark
 }
 
 /// Applies behind-window vibrancy. The Tauri app re-applies it on every
@@ -68,16 +61,16 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
 
 impl KimboWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let theme = builtin_theme(DEFAULT_THEME);
-        let opacity = 1.0;
+        look::init(cx);
+        let look = look::current(cx).clone();
         let focused = window.is_window_active();
-        let title_bar = cx.new(|_| TitleBar::new(theme.clone(), opacity, focused));
-        let vibrancy_dark = is_dark(&theme);
+        let title_bar = cx.new(|_| TitleBar::new(&look, focused));
+        let vibrancy_dark = is_dark(&look);
         refresh_vibrancy(window, vibrancy_dark);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.focused = window.is_window_active();
             if this.focused {
-                this.vibrancy_dark = is_dark(&this.theme);
+                this.vibrancy_dark = is_dark(look::current(cx));
                 refresh_vibrancy(window, this.vibrancy_dark);
             }
             let focused = this.focused;
@@ -85,11 +78,13 @@ impl KimboWindow {
                 .update(cx, |bar, cx| bar.set_focused(focused, cx));
             cx.notify();
         });
+        let look_changed =
+            cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
         // Keys go to the terminal in front (`new_tab` focuses it); the
         // window's own handle has focus only when there is none.
-        if let Err(error) = tabs.new_tab(&theme, opacity, window, cx) {
+        if let Err(error) = tabs.new_tab(&look, window, cx) {
             log::error!("could not start the terminal: {error:#}");
             window.focus(&focus_handle, cx);
         }
@@ -97,12 +92,25 @@ impl KimboWindow {
             title_bar,
             tabs,
             focused,
-            theme,
-            opacity,
             vibrancy_dark,
             focus_handle,
             _activation: activation,
+            _look: look_changed,
         }
+    }
+
+    /// Pushes the current look to the title bar and every tab (hidden ones
+    /// too), and re-applies vibrancy when the base flipped.
+    fn apply_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let look = look::current(cx).clone();
+        self.title_bar.update(cx, |bar, cx| bar.set_look(&look, cx));
+        self.tabs
+            .for_each_view(cx, |terminal, cx| terminal.set_look(&look, cx));
+        if is_dark(&look) != self.vibrancy_dark {
+            self.vibrancy_dark = is_dark(&look);
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
+        cx.notify();
     }
 
     pub fn title_bar(&self) -> &Entity<TitleBar> {
@@ -125,7 +133,8 @@ impl KimboWindow {
     /// Opens a tab in front (⌘T). A shell that cannot start is logged and
     /// no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.tabs.new_tab(&self.theme, self.opacity, window, cx) {
+        let look = look::current(cx).clone();
+        if let Err(error) = self.tabs.new_tab(&look, window, cx) {
             log::error!("could not open a tab: {error:#}");
             window.play_system_bell();
         }
@@ -152,69 +161,22 @@ impl KimboWindow {
         }
     }
 
-    pub fn theme(&self) -> &JsonResolvedTheme {
-        &self.theme
-    }
-
     pub fn is_focused(&self) -> bool {
         self.focused
     }
 
-    pub fn opacity(&self) -> f32 {
-        self.opacity
-    }
-
-    /// Recolours the window in place, no restart.
-    pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
-        self.title_bar
-            .update(cx, |bar, cx| bar.set_theme(theme.clone(), cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_theme(&theme, cx));
-        self.theme = theme;
-        cx.notify();
-    }
-
+    /// Sets the window opacity of every window (the look is shared):
+    /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
-        let opacity = opacity.clamp(0.0, 1.0);
-        self.opacity = opacity;
-        self.title_bar
-            .update(cx, |bar, cx| bar.set_opacity(opacity, cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_opacity(opacity, cx));
-        cx.notify();
-    }
-
-    /// Debug key (⌘⇧T): next built-in theme. Only `BUILTIN_JSON_NAMES` with
-    /// `JsonTheme::builtin`, so nothing reads the live Kimbo's data dir.
-    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
-        let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
-        let current = names
-            .iter()
-            .position(|n| builtin_theme(n).name == self.theme.name);
-        let next = current.map_or(0, |i| (i + 1) % names.len());
-        self.set_theme(builtin_theme(names[next]), cx);
-    }
-
-    fn content_background(&self) -> Hsla {
-        let (r, g, b) = kimbo_config::theme::parse_hex(&self.theme.background).unwrap_or((0, 0, 0));
-        Rgba {
-            r: f32::from(r) / 255.0,
-            g: f32::from(g) / 255.0,
-            b: f32::from(b) / 255.0,
-            a: self.opacity,
-        }
-        .into()
+        look::set_opacity(cx, opacity);
     }
 }
 
 impl Render for KimboWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // `set_theme` has no `Window`; a theme that flips dark and light
-        // re-applies the window appearance on the next frame.
-        if is_dark(&self.theme) != self.vibrancy_dark {
-            self.vibrancy_dark = is_dark(&self.theme);
-            refresh_vibrancy(window, self.vibrancy_dark);
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look::current(cx);
+        let strip = self.tabs.strip(look, &cx.entity());
+        let content_background = look.color(TokenKey::Bg);
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
@@ -233,7 +195,7 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
                 perform(WindowControl::ToggleFullscreen, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| this.cycle_theme(cx)))
+            .on_action(cx.listener(|_, _: &CycleTheme, _, cx| look::cycle_theme(cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
@@ -262,7 +224,7 @@ impl Render for KimboWindow {
                     .relative()
                     .flex_none()
                     .child(self.title_bar.clone())
-                    .children(self.tabs.strip(&self.theme, &cx.entity())),
+                    .children(strip),
             )
             .child(match self.tabs.active_view() {
                 // The terminal paints its own background (the engine's,
@@ -273,7 +235,7 @@ impl Render for KimboWindow {
                     .flex()
                     .flex_col()
                     .child(terminal.clone()),
-                None => div().flex_1().bg(self.content_background()),
+                None => div().flex_1().bg(content_background),
             })
     }
 }

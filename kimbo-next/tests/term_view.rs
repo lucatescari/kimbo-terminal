@@ -493,16 +493,14 @@ async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppCont
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let theme = kimbo_config::JsonTheme::builtin("kimbo-dark")
-        .expect("builtin theme")
-        .resolve();
-    let font = launch.font.clone().unwrap_or_default();
+    let look = kimbo_next::look::Look::builtin_default();
+    let font = launch.font.clone().unwrap_or_else(|| look.font.clone());
     // Subscribed as the view is made, as a tab subscribes, so no event
     // the view raises on its first wake is missed.
     let exits = Rc::new(RefCell::new(Vec::new()));
     let seen = exits.clone();
     let (_host, vcx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| TerminalView::new(pane, &theme, &font, window, cx));
+        let view = cx.new(|cx| TerminalView::new(pane, &look, &font, window, cx));
         let subscription = cx.subscribe(&view, move |_, _, event: &TerminalEvent, _| {
             if let TerminalEvent::Exited(code) = event {
                 seen.borrow_mut().push(*code);

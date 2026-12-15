@@ -172,74 +172,29 @@ pub struct EngineColors {
 }
 
 impl EngineColors {
-    /// The terminal colours of a resolved theme. A hex value that does not
-    /// parse falls back to the built-in dark theme's colour for that slot,
-    /// so a broken theme still gives a readable terminal.
-    pub fn from_theme(theme: &kimbo_config::JsonResolvedTheme) -> Self {
-        let fallback = Self::builtin_dark();
-        Self::parse(theme, &fallback)
-    }
-
-    fn builtin_dark() -> Self {
-        let theme = kimbo_config::JsonTheme::builtin("kimbo-dark")
-            .expect("kimbo-dark is a built-in theme")
-            .resolve();
-        // The built-in theme's own hex values parse; plain black and white
-        // stand in should that ever change.
-        let black = Rgb::new(0, 0, 0);
-        let white = Rgb::new(0xff, 0xff, 0xff);
-        let base = EngineColors {
-            foreground: white,
-            background: black,
-            cursor: white,
-            ansi: [white; 16],
-            dark: true,
-        };
-        Self::parse(&theme, &base)
-    }
-
-    fn parse(theme: &kimbo_config::JsonResolvedTheme, fallback: &EngineColors) -> Self {
-        let hex = |s: &str, or: Rgb| {
-            kimbo_config::theme::parse_hex(s)
-                .map(|(r, g, b)| Rgb::new(r, g, b))
-                .unwrap_or(or)
-        };
-        let names = [
-            &theme.ansi_black,
-            &theme.ansi_red,
-            &theme.ansi_green,
-            &theme.ansi_yellow,
-            &theme.ansi_blue,
-            &theme.ansi_magenta,
-            &theme.ansi_cyan,
-            &theme.ansi_white,
-            &theme.ansi_bright_black,
-            &theme.ansi_bright_red,
-            &theme.ansi_bright_green,
-            &theme.ansi_bright_yellow,
-            &theme.ansi_bright_blue,
-            &theme.ansi_bright_magenta,
-            &theme.ansi_bright_cyan,
-            &theme.ansi_bright_white,
-        ];
-        let mut ansi = fallback.ansi;
-        for (slot, name) in ansi.iter_mut().zip(names) {
-            *slot = hex(name, *slot);
-        }
+    /// The terminal colours of a theme's tokens: `fg`, `bg` (opaque: the
+    /// view applies the window opacity), `cursor` and ANSI 0 to 15; dark
+    /// when `base` is dark.
+    pub fn from_tokens(
+        tokens: &kimbo_config::look::Tokens,
+        base: kimbo_config::look::Base,
+    ) -> Self {
+        let rgb = |c: kimbo_config::look::Color| Rgb::new(c.r, c.g, c.b);
         EngineColors {
-            foreground: hex(&theme.foreground, fallback.foreground),
-            background: hex(&theme.background, fallback.background),
-            cursor: hex(&theme.cursor, fallback.cursor),
-            ansi,
-            dark: !theme.theme_type.eq_ignore_ascii_case("light"),
+            foreground: rgb(tokens.fg),
+            background: rgb(tokens.bg),
+            cursor: rgb(tokens.cursor),
+            ansi: tokens.ansi.map(rgb),
+            dark: base == kimbo_config::look::Base::Dark,
         }
     }
 }
 
 impl Default for EngineColors {
-    /// The built-in `kimbo-dark` theme.
+    /// The built-in Kimbo Dark tokens.
     fn default() -> Self {
-        Self::builtin_dark()
+        let theme = kimbo_config::look::builtin("kimbo-dark").expect("kimbo-dark is built in");
+        Self::from_tokens(&theme.tokens, theme.base)
     }
 }
 

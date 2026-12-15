@@ -53,7 +53,7 @@ actions!(
         ToggleFullscreen,
         /// Quit the app (Kimbo > Quit Kimbo, ⌘Q).
         Quit,
-        /// Debug: switch to the next built-in theme.
+        /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
         Paste
@@ -69,8 +69,13 @@ actions!(
 /// fall through to macOS defaults. ⌘W is Close Tab (File menu), which
 /// closes the window with its last tab; Window > Close (CloseWindow) has no
 /// key of its own.
+///
+/// Installs the built-in [`look::Look`] unless one is set already, so tests
+/// and `--bench` never read the user's files; [`run`] installs the user's
+/// look first.
 pub fn init(cx: &mut App) {
     look::fonts::register(cx);
+    look::init(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-t", NewTab, None),
@@ -106,12 +111,18 @@ pub fn init(cx: &mut App) {
 /// `QuitMode::Explicit`, which would leave a running app with no window and
 /// no way back to one after the red light.
 pub fn application() -> Application {
-    gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed)
+    gpui_platform::application()
+        .with_assets(look::KimboAssets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
+/// The look comes from kimbo-next's folder and today's Kimbo folder (read
+/// only).
 pub fn run() {
     application().run(|cx| {
+        let (own, kimbo) = look::sources::data_roots();
+        look::install(cx, look::sources::load_look(&own, &kimbo));
         init(cx);
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);

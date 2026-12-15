@@ -9,7 +9,6 @@ use gpui::{
     canvas, div, px, rgba, Action, App, ClickEvent, Context, MouseButton, MouseDownEvent, Rgba,
     Role, Window,
 };
-use kimbo_config::JsonResolvedTheme;
 
 use super::colors::{bar_background, brighten, light_color, mix, theme_foreground};
 use super::geometry::{
@@ -18,6 +17,7 @@ use super::geometry::{
 };
 use super::glyphs::{glyph_color, glyph_path};
 use crate::controls::{perform, WindowControl};
+use crate::look::Look;
 use crate::{CloseWindow, MinimizeWindow, ZoomWindow};
 
 /// Glyph fade on group hover (`transition: opacity 0.12s`).
@@ -117,9 +117,10 @@ fn light_action(light: TrafficLight) -> Box<dyn Action> {
 }
 
 pub struct TitleBar {
-    theme: JsonResolvedTheme,
+    /// The bar colour (`chrome` at the window opacity), from the last look.
+    background: Rgba,
+    /// The look's `fg`, for unfocused lights.
     theme_fg: Rgba,
-    opacity: f32,
     focused: bool,
     group_hovered: bool,
     hovered_light: Option<TrafficLight>,
@@ -128,11 +129,10 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
-    pub fn new(theme: JsonResolvedTheme, opacity: f32, focused: bool) -> Self {
+    pub fn new(look: &Look, focused: bool) -> Self {
         Self {
-            theme_fg: theme_foreground(&theme),
-            theme,
-            opacity,
+            background: bar_background(look),
+            theme_fg: theme_foreground(look),
             focused,
             group_hovered: false,
             hovered_light: None,
@@ -141,14 +141,11 @@ impl TitleBar {
         }
     }
 
-    pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
-        self.theme_fg = theme_foreground(&theme);
-        self.theme = theme;
-        cx.notify();
-    }
-
-    pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
-        self.opacity = opacity;
+    /// Takes the bar and light colours from `look` (the window pushes
+    /// every change of the shared look here).
+    pub fn set_look(&mut self, look: &Look, cx: &mut Context<Self>) {
+        self.background = bar_background(look);
+        self.theme_fg = theme_foreground(look);
         cx.notify();
     }
 
@@ -165,10 +162,6 @@ impl TitleBar {
             self.hovered_light = None;
         }
         self.retarget(cx);
-    }
-
-    pub fn theme(&self) -> &JsonResolvedTheme {
-        &self.theme
     }
 
     pub fn is_focused(&self) -> bool {
@@ -191,9 +184,9 @@ impl TitleBar {
         self.glyph_fade.value_at(cx.background_executor().now())
     }
 
-    /// Bar background: the theme's title bar colour at the window opacity.
+    /// Bar background: the look's `chrome` at the window opacity.
     pub fn background(&self) -> Rgba {
-        bar_background(&self.theme, self.opacity)
+        self.background
     }
 
     /// The colour `light` settles on in the current state.

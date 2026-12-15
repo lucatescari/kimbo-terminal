@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, Rgba, WindowHandle};
 use image::RgbaImage;
 use kimbo_config::look::TerminalFont;
-use kimbo_config::{JsonResolvedTheme, JsonTheme};
+use kimbo_config::look::{Color, Tokens};
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::engine::EngineCursor;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
@@ -32,15 +32,14 @@ use support::{activate, assert_pixel, capture, headless, matches, open, scale_fa
 /// How long a pane gets to show its output.
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
 
-/// The theme every window opens with.
-fn theme() -> JsonResolvedTheme {
-    JsonTheme::builtin("kimbo-dark")
-        .expect("builtin theme")
-        .resolve()
+/// The tokens every window opens with (the built-in look `headless`
+/// installs).
+fn theme() -> Tokens {
+    kimbo_next::look::Look::builtin_default().tokens().clone()
 }
 
-fn hex(value: &str) -> Rgba {
-    let (r, g, b) = kimbo_config::theme::parse_hex(value).expect("theme hex");
+fn hex(c: Color) -> Rgba {
+    let (r, g, b) = (c.r, c.g, c.b);
     Rgba {
         r: f32::from(r) / 255.0,
         g: f32::from(g) / 255.0,
@@ -216,7 +215,7 @@ fn ink(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>, background: Rgba) 
 // Tests
 // ---------------------------------------------------------------------------
 
-/// Two cells with SGR 41 read back as the theme's `ansi_red`, edge to edge;
+/// Two cells with SGR 41 read back as the theme's ANSI red, edge to edge;
 /// the cell after them keeps the theme background.
 fn text_and_background_colours_are_exact() {
     let mut cx = headless();
@@ -225,8 +224,8 @@ fn text_and_background_colours_are_exact() {
     let image = wait_and_capture(&mut cx, window, "two red cells", |_, cursor| cursor.x == 2);
     let scale = scale_factor(&mut cx, window);
     let theme = theme();
-    let red = hex(&theme.ansi_red);
-    let background = hex(&theme.background);
+    let red = hex(theme.ansi[1]);
+    let background = hex(theme.bg);
     assert!(
         !matches(to_u8(red), background),
         "red differs from the background"
@@ -259,8 +258,8 @@ fn cursor_block_covers_its_cell() {
 
     let scale = scale_factor(&mut cx, window);
     let theme = theme();
-    let cursor_colour = hex(&theme.cursor);
-    let background = hex(&theme.background);
+    let cursor_colour = hex(theme.cursor);
+    let background = hex(theme.bg);
     assert!(!matches(to_u8(cursor_colour), background));
 
     let at = cell(&mut cx, window, 0, 1);
@@ -328,7 +327,7 @@ fn wide_glyph_at_right_edge_draws_two_cells() {
     );
 
     let scale = scale_factor(&mut cx, window);
-    let background = hex(&theme().background);
+    let background = hex(theme().bg);
 
     let col9 = cell(&mut cx, window, 9, 0);
     assert_cell_is(&image, scale, col9, background, "row 0, column 9 (spacer)");
@@ -551,7 +550,7 @@ fn concealed_text_stays_hidden_under_the_cursor() {
     });
     let scale = scale_factor(&mut cx, window);
     let theme = theme();
-    let background = hex(&theme.background);
+    let background = hex(theme.bg);
     for col in 0..2 {
         let bounds = cell(&mut cx, window, col, 0);
         assert_cell_is(
@@ -567,7 +566,7 @@ fn concealed_text_stays_hidden_under_the_cursor() {
         &image,
         scale,
         under_cursor,
-        hex(&theme.cursor),
+        hex(theme.cursor),
         "block cursor on a concealed X",
     );
 }
@@ -591,8 +590,8 @@ fn underline_strikethrough_and_faint_pixels() {
     });
     let scale = scale_factor(&mut cx, window);
     let theme = theme();
-    let fg = hex(&theme.foreground);
-    let background = hex(&theme.background);
+    let fg = hex(theme.fg);
+    let background = hex(theme.bg);
     let faint = support::over(Rgba { a: 0.5, ..fg }, background);
     assert!(!matches(support::to_u8(faint), fg) && !matches(support::to_u8(faint), background));
 
@@ -670,8 +669,8 @@ fn bar_and_underline_cursor_shapes() {
     });
     let scale = scale_factor(&mut cx, window);
     let theme = theme();
-    let cursor_colour = hex(&theme.cursor);
-    let background = hex(&theme.background);
+    let cursor_colour = hex(theme.cursor);
+    let background = hex(theme.bg);
     let at = cell(&mut cx, window, 0, 0);
     let w = px(BAR_CURSOR_WIDTH);
     assert_cell_is(
@@ -724,7 +723,7 @@ fn program_background_colour_reaches_pixels() {
     let window = open_term(&mut cx, "osc11", 20, 4, "\\033[?25lok", font(14.0));
     let before = wait_and_capture(&mut cx, window, "ok", |rows, _| rows[0].starts_with("ok"));
     let scale = scale_factor(&mut cx, window);
-    let theme_bg = hex(&theme().background);
+    let theme_bg = hex(theme().bg);
     let probe = cell(&mut cx, window, 10, 2);
     assert_cell_is(&before, scale, probe, theme_bg, "before OSC 11");
 
@@ -857,7 +856,7 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
     std::fs::write(support::test_home("resize").join("clean"), b"").expect("marker file");
     assert_eq!(screen(&mut cx, window)[0], format!("{rows0} {cols0}"));
     let scale = scale_factor(&mut cx, window);
-    let background = hex(&theme().background);
+    let background = hex(theme().bg);
     let last_row = cell(&mut cx, window, 0, rows0 - 1);
     assert!(
         ink(&before, scale, last_row, background) > 0,

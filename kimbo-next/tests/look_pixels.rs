@@ -1,7 +1,8 @@
-//! Tests of the bundled fonts and the terminal font on the real Metal
-//! renderer. Nothing is stubbed: fonts are registered by `kimbo_next::init`
-//! and the frames are drawn by gpui's `MetalHeadlessRenderer` with Apple's
-//! text system.
+//! Tests of the look on the real Metal renderer: the bundled fonts, the
+//! terminal font, and terminal colours that follow the shared `Look`.
+//! Nothing is stubbed: fonts are registered by `kimbo_next::init` and the
+//! frames are drawn by gpui's `MetalHeadlessRenderer` with Apple's text
+//! system.
 //!
 //! `harness = false`, same runner as `tests/term_pixels.rs`. Pass a
 //! substring to run only matching tests.
@@ -17,12 +18,13 @@ use gpui::{
     SharedString, WindowHandle,
 };
 use image::RgbaImage;
-use kimbo_config::look::TerminalFont;
+use kimbo_config::look::{builtin, parse, resolve, LookTheme, Origin, TerminalFont};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
+use kimbo_next::look::{self, Look};
 use kimbo_next::term_view::font::cell_font;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
-use support::{activate, capture, headless, open, scale_factor};
+use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
 
 const SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do printf \"$l\"; done";
 
@@ -97,7 +99,16 @@ fn wait_for_text(
 }
 
 fn cell(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, col: u16) -> Bounds<Pixels> {
-    cx.update(|cx| view.read(cx).cell_bounds(col, 0))
+    cell_at(cx, view, col, 0)
+}
+
+fn cell_at(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    col: u16,
+    row: u16,
+) -> Bounds<Pixels> {
+    cx.update(|cx| view.read(cx).cell_bounds(col, row))
         .expect("a frame was drawn")
 }
 
@@ -272,9 +283,171 @@ fn nerd_glyph_in_jetbrains_nerd_family() {
     assert_branch_glyph_stays_in_cell("nerd-own-family", Some(font));
 }
 
+// ---------------------------------------------------------------------------
+// Terminal colours from tokens (spec 11 P2, terminal part).
+// ---------------------------------------------------------------------------
+
+const ANSI_BLOCKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ansi-blocks.sh");
+
+/// A today's-format theme file from the repo, ported through the resolver.
+fn ported(slug: &str, bytes: &[u8]) -> LookTheme {
+    let sparse = parse(bytes).expect("repo legacy theme parses");
+    LookTheme {
+        slug: format!("{slug}-ported"),
+        name: sparse.name.clone(),
+        base: sparse.base,
+        author: sparse.author.clone(),
+        version: sparse.version.clone(),
+        origin: Origin::KimboLegacy(slug.into()),
+        tokens: resolve(&sparse),
+    }
+}
+
+/// Makes every window `cx` opens next run the ANSI block fixture on a fixed
+/// 20 x 4 grid.
+fn launch_blocks(cx: &mut HeadlessAppContext, tag: &str) {
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
+    launch.pane.cols = 20;
+    launch.pane.rows = 4;
+    launch.pane.command = Some(vec!["/bin/sh".into(), ANSI_BLOCKS.into()]);
+    launch.fit_to_window = false;
+    cx.update(|cx| cx.set_global(launch));
+}
+
+fn blocks_shown(rows: &[String]) -> bool {
+    let full = "\u{2588}".repeat(16);
+    rows.len() >= 2 && rows[0].starts_with(&full) && rows[1].starts_with(&full)
+}
+
+fn centre_pixel(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    image: &RgbaImage,
+    scale: f32,
+    col: u16,
+    row: u16,
+) -> [u8; 4] {
+    let bounds = cell_at(cx, view, col, row);
+    pixel(image, scale, bounds.center())
+}
+
+/// Checks the 16 blocks (both cells of each) and a ground cell far from
+/// the text against `theme`'s tokens, composited over the opaque black
+/// clear.
+fn assert_blocks_and_ground(
+    cx: &mut HeadlessAppContext,
+    view: &Entity<TerminalView>,
+    image: &RgbaImage,
+    scale: f32,
+    theme: &LookTheme,
+    what: &str,
+) {
+    let clear = [0, 0, 0, 255];
+    let tokens = &theme.tokens;
+    for (i, colour) in tokens.ansi.iter().enumerate() {
+        let row = (i / 8) as u16;
+        let first = (i % 8) as u16 * 2;
+        for col in [first, first + 1] {
+            assert_within(
+                centre_pixel(cx, view, image, scale, col, row),
+                composite(*colour, clear),
+                1,
+                &format!("{what}: ANSI {i} block, cell ({col}, {row})"),
+            );
+        }
+    }
+    assert_within(
+        centre_pixel(cx, view, image, scale, 18, 2),
+        composite(tokens.bg, clear),
+        1,
+        &format!("{what}: terminal ground at cell (18, 2)"),
+    );
+}
+
+fn terminal_colours_follow_tokens_for_four_themes() {
+    let themes = [
+        builtin("kimbo-dark").expect("built in"),
+        builtin("kimbo-light").expect("built in"),
+        ported(
+            "kimbo-dark",
+            include_bytes!("../../crates/kimbo-config/src/themes/kimbo-dark.json"),
+        ),
+        ported(
+            "kimbo-light",
+            include_bytes!("../../crates/kimbo-config/src/themes/kimbo-light.json"),
+        ),
+    ];
+    for theme in themes {
+        let mut cx = headless();
+        cx.update(|cx| {
+            look::install(
+                cx,
+                Look {
+                    theme: theme.clone(),
+                    ..Look::builtin_default()
+                },
+            )
+        });
+        launch_blocks(&mut cx, &format!("blocks-{}", theme.slug));
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        let view = view(&mut cx, window);
+        let image = wait_for_text(&mut cx, window, &view, "the ANSI blocks", blocks_shown);
+        let scale = scale_factor(&mut cx, window);
+        assert_blocks_and_ground(&mut cx, &view, &image, scale, &theme, &theme.slug);
+        let cursor = cx.update(|cx| view.read(cx).pane().engine().cursor());
+        assert_eq!((cursor.x, cursor.y), (0, 3), "the fixture parks the cursor");
+        assert_within(
+            centre_pixel(&mut cx, &view, &image, scale, 0, 3),
+            composite(theme.tokens.cursor, [0, 0, 0, 255]),
+            1,
+            &format!("{}: cursor block at (0, 3)", theme.slug),
+        );
+    }
+}
+
+/// Rule 3 (the `Look` is shared state): two windows, the theme switched
+/// once from window A's side, and window B, which nobody touched since it
+/// opened, shows the new terminal colours too.
+fn theme_switch_reaches_the_untouched_window() {
+    let mut cx = headless();
+    launch_blocks(&mut cx, "switch");
+    let a = open(&mut cx);
+    let b = open(&mut cx);
+    activate(&mut cx, a);
+    let view_a = view(&mut cx, a);
+    let view_b = view(&mut cx, b);
+    let dark = builtin("kimbo-dark").expect("built in");
+    let _ = wait_for_text(&mut cx, a, &view_a, "the ANSI blocks in A", blocks_shown);
+    let before_b = wait_for_text(&mut cx, b, &view_b, "the ANSI blocks in B", blocks_shown);
+    let scale = scale_factor(&mut cx, b);
+    assert_blocks_and_ground(&mut cx, &view_b, &before_b, scale, &dark, "B before");
+
+    let light = builtin("kimbo-light").expect("built in");
+    cx.update(|cx| look::set_theme(cx, light.clone()));
+    cx.run_until_parked();
+
+    let clear = [0, 0, 0, 255];
+    for (name, window, view) in [("B", b, &view_b), ("A", a, &view_a)] {
+        let image = capture(&mut cx, window);
+        assert_within(
+            centre_pixel(&mut cx, view, &image, scale, 18, 2),
+            composite(light.tokens.bg, clear),
+            1,
+            &format!("window {name}: terminal ground after the switch"),
+        );
+        assert_within(
+            centre_pixel(&mut cx, view, &image, scale, 2, 0),
+            composite(light.tokens.ansi[1], clear),
+            1,
+            &format!("window {name}: ANSI red block after the switch"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 8] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -292,6 +465,14 @@ fn main() -> ExitCode {
         (
             "nerd_glyph_in_jetbrains_nerd_family",
             nerd_glyph_in_jetbrains_nerd_family,
+        ),
+        (
+            "terminal_colours_follow_tokens_for_four_themes",
+            terminal_colours_follow_tokens_for_four_themes,
+        ),
+        (
+            "theme_switch_reaches_the_untouched_window",
+            theme_switch_reaches_the_untouched_window,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

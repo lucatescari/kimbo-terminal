@@ -32,18 +32,17 @@
 
 use std::time::{Duration, Instant};
 
+use crate::chrome::{light_group_bounds, theme_foreground, TITLE_BAR_HEIGHT};
+use crate::controls::{perform, WindowControl};
+use crate::engine::{ClipboardKind, EngineEvent};
+use crate::look::Look;
+use crate::term_view::{spawn_pane, TerminalEvent, TerminalView};
+use crate::KimboWindow;
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, AsyncApp, ClipboardItem, Context, Entity, Hsla, MouseButton,
     MouseDownEvent, Rgba, Subscription, Task, WeakEntity, Window,
 };
-use kimbo_config::JsonResolvedTheme;
-
-use crate::chrome::{light_group_bounds, theme_foreground, TITLE_BAR_HEIGHT};
-use crate::controls::{perform, WindowControl};
-use crate::engine::{ClipboardKind, EngineEvent};
-use crate::term_view::{spawn_pane, TerminalEvent, TerminalView};
-use crate::KimboWindow;
 
 /// A hidden tab is hibernated once it has been hidden this long...
 pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
@@ -169,22 +168,17 @@ impl Tabs {
     }
 
     /// Opens a tab after the others, in front, running the window's
-    /// [`crate::TerminalLaunch`]. On error (the shell could not start)
-    /// nothing changes.
+    /// [`crate::TerminalLaunch`], coloured by `look`. On error (the shell
+    /// could not start) nothing changes.
     pub fn new_tab(
         &mut self,
-        theme: &JsonResolvedTheme,
-        opacity: f32,
+        look: &Look,
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<()> {
-        let (pane, font, shell) = spawn_pane(window, theme, cx)?;
+        let (pane, font, shell) = spawn_pane(window, look, cx)?;
         self.shell_name = shell_name(shell.as_deref());
-        let view = cx.new(|cx| {
-            let mut view = TerminalView::new(pane, theme, &font, window, cx);
-            view.set_opacity(opacity, cx);
-            view
-        });
+        let view = cx.new(|cx| TerminalView::new(pane, look, &font, window, cx));
         let id = TabId(self.next_id);
         self.next_id += 1;
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
@@ -428,17 +422,13 @@ impl Tabs {
     }
 
     /// The tab strip: one text label per tab, the one in front in the
-    /// theme's foreground, the others dimmed. A press on a label brings
+    /// look's `fg`, the others dimmed. A press on a label brings
     /// its tab to the front. Shown only with two tabs or more.
-    pub fn strip(
-        &self,
-        theme: &JsonResolvedTheme,
-        window_entity: &Entity<KimboWindow>,
-    ) -> Option<AnyElement> {
+    pub fn strip(&self, look: &Look, window_entity: &Entity<KimboWindow>) -> Option<AnyElement> {
         if self.tabs.len() < 2 {
             return None;
         }
-        let fg: Rgba = theme_foreground(theme);
+        let fg: Rgba = theme_foreground(look);
         let dim = Rgba {
             a: fg.a * INACTIVE_LABEL_ALPHA,
             ..fg

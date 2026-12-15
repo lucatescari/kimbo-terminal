@@ -1,0 +1,207 @@
+//! Every size of spec sections 9 and 10, in logical px, from the boards'
+//! CSS. Only some are drawn in 1c; the others are here so phase 2 screens
+//! use the same numbers.
+//!
+//! Vertical layout, measured on board-00 and board-05 at x = 900: the
+//! title bar fills rows 0..44 and its 1 px `line` is row 44, so the tab row
+//! starts at y 45, its line is row 89 and the pane starts at y 90. The
+//! status bar's line is at `window_height - 29`, the bar the 28 rows below
+//! it. Spec 11 says "y = 44, 88"; the boards say 44 and 89.
+
+// ---- 10.1 Shape: corner radii ---------------------------------------------
+
+pub const RADIUS_KBD: f32 = 6.0;
+pub const RADIUS_SM: f32 = 8.0;
+pub const RADIUS_ROW_TIGHT: f32 = 10.0;
+pub const RADIUS_ROW: f32 = 12.0;
+pub const RADIUS_POPOVER: f32 = 14.0;
+pub const RADIUS_CARD: f32 = 16.0;
+pub const RADIUS_DIALOG: f32 = 24.0;
+/// `pill`: fully rounded (half the height of anything Kimbo draws).
+pub const RADIUS_PILL: f32 = 9999.0;
+
+// ---- 10.3 Lines and elevation ---------------------------------------------
+
+/// `line` and `line-strong` hairlines: 1 logical px.
+pub const LINE: f32 = 1.0;
+/// Floating layers: a ring in `fg` at this alpha...
+pub const SHADOW_RING_ALPHA: f32 = 0.04;
+/// ...plus `0 24px 64px` in `shadow`.
+pub const SHADOW_OFFSET_Y: f32 = 24.0;
+pub const SHADOW_BLUR: f32 = 64.0;
+
+// ---- Window ----------------------------------------------------------------
+
+pub const WINDOW_WIDTH: f32 = 900.0;
+pub const WINDOW_HEIGHT: f32 = 600.0;
+/// The size tests that compare with the boards open.
+pub const BOARD_WIDTH: f32 = 1280.0;
+pub const BOARD_HEIGHT: f32 = 800.0;
+
+// ---- 9 Title bar -----------------------------------------------------------
+
+pub const TITLE_BAR_HEIGHT: f32 = 44.0;
+/// The title bar's bottom line.
+pub const TITLE_BAR_LINE_Y: f32 = TITLE_BAR_HEIGHT;
+pub const TITLE_BAR_PAD_LEFT: f32 = 16.0;
+pub const TITLE_BAR_PAD_RIGHT: f32 = 12.0;
+pub const LIGHT_SIZE: f32 = 12.0;
+pub const LIGHT_GAP: f32 = 8.0;
+/// The first light's left edge (so 16, 36, 56).
+pub const LIGHT_FIRST_X: f32 = 16.0;
+pub const LIGHT_CENTRE_Y: f32 = 22.0;
+pub const TITLE_TEXT_GAP: f32 = 8.0;
+pub const TITLE_BUTTON: f32 = 32.0;
+pub const TITLE_BUTTON_GAP: f32 = 2.0;
+
+// ---- 9 Tab row -------------------------------------------------------------
+
+pub const TAB_ROW_TOP: f32 = TITLE_BAR_LINE_Y + LINE;
+pub const TAB_ROW_HEIGHT: f32 = 44.0;
+/// The tab row's bottom line.
+pub const TAB_ROW_LINE_Y: f32 = TAB_ROW_TOP + TAB_ROW_HEIGHT;
+pub const TAB_ROW_PAD_X: f32 = 8.0;
+pub const TAB_GAP: f32 = 4.0;
+pub const TAB_HEIGHT: f32 = 30.0;
+pub const TAB_INDEX_GAP: f32 = 8.0;
+pub const TAB_PAD_LEFT: f32 = 12.0;
+pub const TAB_ACTIVE_PAD_RIGHT: f32 = 8.0;
+pub const TAB_INACTIVE_PAD_RIGHT: f32 = 14.0;
+pub const TAB_CLOSE: f32 = 18.0;
+pub const TAB_CLOSE_ICON: f32 = 12.0;
+pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
+pub const ACTIVITY_DOT: f32 = 6.0;
+pub const NEW_TAB_BUTTON: f32 = 30.0;
+pub const RUN_PILL_WIDTH: f32 = 260.0;
+pub const RUN_PILL_HEIGHT: f32 = 30.0;
+pub const RUN_PILL_PAD_LEFT: f32 = 12.0;
+pub const RUN_PILL_PAD_RIGHT: f32 = 6.0;
+pub const RUN_PILL_GAP: f32 = 10.0;
+
+// ---- 9 Pane ----------------------------------------------------------------
+
+pub const PANE_TOP: f32 = TAB_ROW_LINE_Y + LINE;
+pub const PANE_HEAD_HEIGHT: f32 = 30.0;
+pub const PANE_HEAD_PAD_X: f32 = 14.0;
+pub const PANE_HEAD_GAP: f32 = 8.0;
+pub const PANE_DOT: f32 = 6.0;
+pub const TERMINAL_PAD_TOP: f32 = 2.0;
+pub const TERMINAL_PAD_X: f32 = 14.0;
+/// Phase 2 splits: unfocused panes are drawn at this opacity.
+pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
+
+// ---- 9 Status bar ----------------------------------------------------------
+
+pub const STATUS_BAR_HEIGHT: f32 = 28.0;
+/// The status bar's top line is this far above the window's bottom edge.
+pub const STATUS_LINE_FROM_BOTTOM: f32 = STATUS_BAR_HEIGHT + LINE;
+pub const STATUS_PAD_X: f32 = 14.0;
+
+// ---- 9 Mascot badge --------------------------------------------------------
+
+pub const BADGE_WIDTH: f32 = 48.0;
+pub const BADGE_HEIGHT: f32 = 38.0;
+pub const BADGE_RADIUS: f32 = RADIUS_ROW_TIGHT;
+pub const BADGE_TEXT: f32 = 13.0;
+/// From the window's right (or left) edge.
+pub const BADGE_MARGIN_X: f32 = 16.0;
+/// From the window's bottom edge: 12 above the status bar.
+pub const BADGE_MARGIN_BOTTOM: f32 = 40.0;
+/// From the pane's top, for the top corners.
+pub const BADGE_MARGIN_TOP: f32 = 12.0;
+
+// ---- 10.4 Components -------------------------------------------------------
+
+pub const ICON_SIZE: f32 = 16.0;
+pub const ICON_STROKE: f32 = 1.5;
+pub const ICON_BUTTON_TITLE_BAR: f32 = 32.0;
+pub const ICON_BUTTON_TAB_ROW: f32 = 30.0;
+pub const ICON_BUTTON_FIND_BAR: f32 = 28.0;
+
+pub const KEY_CAP_MIN_WIDTH: f32 = 20.0;
+pub const KEY_CAP_HEIGHT: f32 = 20.0;
+pub const KEY_CAP_HEIGHT_IN_CHIP: f32 = 18.0;
+pub const KEY_CAP_PAD_X: f32 = 5.0;
+
+/// Primary button heights and their horizontal paddings, small to large.
+pub const BUTTON_HEIGHTS: [f32; 3] = [30.0, 32.0, 36.0];
+pub const BUTTON_PADS_X: [f32; 3] = [14.0, 16.0, 20.0];
+
+pub const CHIP_HEIGHT: f32 = 30.0;
+pub const CHIP_PAD_X: f32 = 14.0;
+
+pub const SELECT_HEIGHT: f32 = 34.0;
+pub const SELECT_PAD_LEFT: f32 = 14.0;
+pub const SELECT_PAD_RIGHT: f32 = 10.0;
+
+pub const LISTBOX_PAD: f32 = 4.0;
+pub const LISTBOX_OPTION_HEIGHT: f32 = 32.0;
+
+pub const SWITCH_WIDTH: f32 = 36.0;
+pub const SWITCH_HEIGHT: f32 = 20.0;
+pub const SWITCH_KNOB: f32 = 16.0;
+pub const SWITCH_INSET: f32 = 2.0;
+
+pub const SLIDER_TRACK: f32 = 4.0;
+pub const SLIDER_KNOB: f32 = 16.0;
+pub const SLIDER_KNOB_RING: f32 = 1.5;
+
+pub const SETTINGS_ROW_PAD_Y: f32 = 14.0;
+pub const SETTINGS_ROW_GAP: f32 = 24.0;
+
+pub const LIST_ROW_HEIGHT: f32 = 40.0;
+pub const LIST_ROW_PAD_X: f32 = 12.0;
+pub const LIST_ROW_GAP: f32 = 12.0;
+
+pub const NAV_ITEM_HEIGHT: f32 = 36.0;
+pub const NAV_ITEM_PAD_X: f32 = 10.0;
+pub const NAV_ITEM_GAP: f32 = 10.0;
+
+pub const CARD_SELECTED_RING: f32 = 1.5;
+
+pub const PALETTE_WIDTH: f32 = 640.0;
+pub const PALETTE_TOP: f32 = 112.0;
+pub const SETTINGS_WIDTH: f32 = 920.0;
+pub const SETTINGS_HEIGHT: f32 = 640.0;
+pub const SETTINGS_NAV_WIDTH: f32 = 220.0;
+pub const WELCOME_WIDTH: f32 = 520.0;
+pub const WELCOME_PAD: f32 = 28.0;
+pub const WELCOME_GAP: f32 = 16.0;
+
+pub const TOAST_WIDTH: f32 = 300.0;
+pub const TOAST_HEIGHT: f32 = 52.0;
+pub const TOAST_PAD_LEFT: f32 = 16.0;
+pub const TOAST_PAD_RIGHT: f32 = 8.0;
+pub const TOAST_GAP: f32 = 12.0;
+pub const TOAST_ACTION_HEIGHT: f32 = 34.0;
+pub const TOAST_ACTION_TEXT: f32 = 12.0;
+
+pub const FIND_BAR_WIDTH: f32 = 372.0;
+pub const FIND_BAR_HEIGHT: f32 = 38.0;
+/// From the pane's bottom and right edges.
+pub const FIND_BAR_BOTTOM: f32 = 16.0;
+pub const FIND_BAR_RIGHT: f32 = 12.0;
+pub const FIND_BAR_PAD_LEFT: f32 = 14.0;
+pub const FIND_BAR_PAD_RIGHT: f32 = 5.0;
+pub const FIND_BAR_GAP: f32 = 6.0;
+pub const FIND_TOGGLE_HEIGHT: f32 = 24.0;
+pub const FIND_SEPARATOR_HEIGHT: f32 = 16.0;
+
+/// The y of the status bar's top line in a window `window_height` tall.
+pub fn status_line_y(window_height: f32) -> f32 {
+    window_height - STATUS_LINE_FROM_BOTTOM
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_match_the_boards() {
+        assert_eq!(TITLE_BAR_LINE_Y, 44.0);
+        assert_eq!(TAB_ROW_TOP, 45.0);
+        assert_eq!(TAB_ROW_LINE_Y, 89.0);
+        assert_eq!(PANE_TOP, 90.0);
+        assert_eq!(status_line_y(BOARD_HEIGHT), 771.0);
+    }
+}

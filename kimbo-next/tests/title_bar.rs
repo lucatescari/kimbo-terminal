@@ -15,27 +15,27 @@ use gpui::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kimbo_config::JsonTheme;
+use kimbo_config::look::{builtin, BUILTIN_SLUGS};
 use kimbo_next::chrome::{
     bar_background, brighten, glyph_selector, light_bounds, light_color, TrafficLight, GLYPH_FADE,
     HOVER_BRIGHTNESS, LIGHT_HOVER_FADE,
 };
+use kimbo_next::look::{self, Look, TokenKey};
 use kimbo_next::{
     main_window_options, open_main_window, KimboWindow, WindowControl, WindowControls,
 };
 
-fn theme(name: &str) -> kimbo_config::JsonResolvedTheme {
-    JsonTheme::builtin(name).expect("builtin theme").resolve()
+/// The look with built-in theme `name` at window opacity `opacity`.
+fn theme(name: &str, opacity: f32) -> Look {
+    Look {
+        theme: builtin(name).expect("builtin theme"),
+        opacity,
+        ..Look::builtin_default()
+    }
 }
 
 fn fg_of(name: &str) -> Rgba {
-    let (r, g, b) = kimbo_config::theme::parse_hex(&theme(name).foreground).expect("fg hex");
-    Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: 1.0,
-    }
+    theme(name, 1.0).rgba(TokenKey::Fg)
 }
 
 fn centre(light: TrafficLight) -> Point<Pixels> {
@@ -303,29 +303,27 @@ async fn deactivation_switches_to_unfocused(cx: &mut TestAppContext) {
 async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let dark = theme("kimbo-dark");
-    let light = theme("kimbo-light");
+    let dark = theme("kimbo-dark", 1.0);
+    let light = theme("kimbo-light", 0.8);
     assert_eq!(
         bar(&mut vcx, handle, |b| b.background()),
-        bar_background(&dark, 1.0)
+        bar_background(&dark)
     );
 
     handle
         .update(&mut vcx, |root, _, cx| {
             root.set_opacity(0.8, cx);
-            root.set_theme(light.clone(), cx);
+            look::set_theme(cx, light.theme.clone());
         })
         .unwrap();
     vcx.run_until_parked();
 
     assert_eq!(
         bar(&mut vcx, handle, |b| b.background()),
-        bar_background(&light, 0.8)
+        bar_background(&light)
     );
-    let name = handle
-        .update(&mut vcx, |root, _, _| root.theme().name.clone())
-        .unwrap();
-    assert_eq!(name, light.name);
+    let name = vcx.update(|_, cx| look::current(cx).theme.name.clone());
+    assert_eq!(name, light.theme.name);
 
     vcx.deactivate_window();
     assert_eq!(
@@ -339,12 +337,12 @@ async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
 async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
+    let names = BUILTIN_SLUGS;
     let current = |vcx: &mut VisualTestContext| {
         handle
             .update(vcx, |root, _, cx| {
                 (
-                    root.theme().name.clone(),
+                    look::current(cx).theme.name.clone(),
                     root.title_bar().read(cx).background(),
                 )
             })
@@ -353,15 +351,15 @@ async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
     let (first, _) = current(&mut vcx);
     let start = names
         .iter()
-        .position(|n| theme(n).name == first)
+        .position(|n| theme(n, 1.0).theme.name == first)
         .expect("starts on a builtin theme");
     assert_eq!(names[start], "kimbo-dark");
     for step in 1..=names.len() {
         vcx.simulate_keystrokes("cmd-shift-t");
-        let expected = theme(names[(start + step) % names.len()]);
+        let expected = theme(names[(start + step) % names.len()], 1.0);
         let (name, bg) = current(&mut vcx);
-        assert_eq!(name, expected.name);
-        assert_eq!(bg, bar_background(&expected, 1.0));
+        assert_eq!(name, expected.theme.name);
+        assert_eq!(bg, bar_background(&expected));
     }
 }
 
@@ -379,15 +377,17 @@ async fn two_windows_keep_separate_state(cx: &mut TestAppContext) {
     assert_eq!(calls(&vcx_b, b.into()), vec![WindowControl::Close]);
     assert_eq!(calls(&vcx_a, a.into()), vec![], "a recorded b's click");
 
-    b.update(&mut vcx_b, |root, _, cx| {
-        root.set_theme(theme("kimbo-light"), cx)
+    // The theme is shared (one `Look` for the app): a change made from
+    // b's side reaches a, which nobody touched.
+    b.update(&mut vcx_b, |_, _, cx| {
+        look::set_theme(cx, builtin("kimbo-light").expect("builtin theme"))
     })
     .unwrap();
     vcx_b.run_until_parked();
     assert_eq!(
         bar(&mut vcx_a, a, |t| t.background()),
-        bar_background(&theme("kimbo-dark"), 1.0),
-        "a theme change on b leaked into a"
+        bar_background(&theme("kimbo-light", 1.0)),
+        "a theme change on b did not reach a"
     );
 }
 

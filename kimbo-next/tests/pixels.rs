@@ -24,11 +24,12 @@ use gpui::{
     px, size, AsyncApp, KeyDownEvent, Keystroke, Modifiers, MouseMoveEvent, PlatformInput, Size,
     WindowHandle,
 };
-use kimbo_config::JsonTheme;
+use kimbo_config::look::builtin;
 use kimbo_next::chrome::glyphs::{glyph_color, glyph_shape, GlyphShape, GLYPH_STROKE_WIDTH};
 use kimbo_next::chrome::{
     bar_background, light_bounds, TrafficLight, GLYPH_FADE, TITLE_BAR_HEIGHT,
 };
+use kimbo_next::look::{self, Look};
 use kimbo_next::{open_main_window, KimboWindow};
 
 use support::{
@@ -343,18 +344,17 @@ fn theme_cycle_recolours_bar_pixels() {
     assert_pixel(pixel(&dark, scale, at), bar_colour(), "kimbo-dark bar");
 
     press_keys(&mut cx, window, "cmd-shift-t");
-    let name = cx
-        .update(|cx| window.read(cx).map(|root| root.theme().name.clone()))
-        .expect("window open");
-    let light = JsonTheme::builtin("kimbo-light")
-        .expect("builtin theme")
-        .resolve();
+    let name = cx.update(|cx| look::current(cx).theme.name.clone());
+    let light = Look {
+        theme: builtin("kimbo-light").expect("builtin theme"),
+        ..Look::builtin_default()
+    };
     assert_eq!(
-        name, light.name,
+        name, light.theme.name,
         "cmd-shift-t moves kimbo-dark to kimbo-light"
     );
 
-    let expected = support::over(bar_background(&light, 1.0), support::clear_colour());
+    let expected = support::over(bar_background(&light), support::clear_colour());
     assert!(
         !support::matches(support::to_u8(expected), bar_colour()),
         "the two themes' bars must differ for this test to mean anything"
