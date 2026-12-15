@@ -340,9 +340,23 @@ impl DataPaths {
     }
 
     /// The saved session: own `session.json`, else today's (v1, read
-    /// only), sanitised ([`session::parse`]).
+    /// only), sanitised ([`session::parse`]). Which folder it came from is
+    /// logged, so a restore from today's file is visible.
     pub fn load_session(&self) -> Option<SessionFile> {
-        session::parse(&self.read(SESSION_FILE).ok()??)
+        let (bytes, source) = match self.read_with_source(SESSION_FILE) {
+            Ok(found) => found?,
+            Err(error) => {
+                log::warn!("could not read {SESSION_FILE}: {error}");
+                return None;
+            }
+        };
+        let parsed = session::parse(&bytes);
+        match (&parsed, source) {
+            (Some(_), Source::Legacy) => log::info!("session restored from today's Kimbo"),
+            (None, _) => log::warn!("{source:?} {SESSION_FILE} is not a session, ignored"),
+            _ => {}
+        }
+        parsed
     }
 
     /// Writes the session to own `session.json` only.
