@@ -9,6 +9,7 @@ pub mod engine;
 pub mod look;
 mod menus;
 pub mod pane;
+pub mod panes;
 pub mod platform;
 pub mod self_test;
 pub mod startup;
