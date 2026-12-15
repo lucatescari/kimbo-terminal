@@ -3,6 +3,7 @@
 //! never survives a failure or a cancel.
 
 use super::manifest::Release;
+use super::verify::Unverified;
 use super::{UpdateError, ALLOWED_HOSTS, MAX_SIZE};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -167,22 +168,23 @@ pub fn download(
     dest_dir: &Path,
     on_progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
-) -> Result<PathBuf, UpdateError> {
+) -> Result<Unverified, UpdateError> {
     download_with(release, dest_dir, on_progress, cancel, &Net::github())
 }
 
 /// Stream `release.url` to `<dest_dir>/<file>.part`, hashing as it goes,
-/// abort past the manifest's size or 1 GB, and rename to `<file>` on
-/// success. Older files in `dest_dir` are removed first. Any failure or a
-/// cancel deletes the part. The result still has to pass
-/// [`super::verify::verify`] before it is installed.
+/// abort past the manifest's size or 1 GB, and rename to
+/// `<file>.unverified` on success: a name nothing would take for an
+/// installable file. Only [`super::verify::verify`] turns it into `<file>`.
+/// Older files in `dest_dir` are removed first. Any failure or a cancel
+/// deletes the part.
 pub fn download_with(
     release: &Release,
     dest_dir: &Path,
     on_progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
     net: &Net,
-) -> Result<PathBuf, UpdateError> {
+) -> Result<Unverified, UpdateError> {
     let name = release
         .file_name()
         .ok_or_else(|| UpdateError::Manifest(format!("no file name in {:?}", release.url)))?
@@ -191,7 +193,7 @@ pub fn download_with(
     std::fs::create_dir_all(dest_dir).map_err(disk)?;
     clear_dir(dest_dir);
     let part = dest_dir.join(format!("{name}.part"));
-    let done = dest_dir.join(&name);
+    let done = dest_dir.join(format!("{name}.unverified"));
 
     let agent = agent(net, None);
     let mut resp = get(&agent, &release.url, net).map_err(UpdateError::Network)?;
@@ -207,7 +209,18 @@ pub fn download_with(
     let total = release.size.or(length);
 
     let mut guard = PartGuard(None);
-    let mut file = std::fs::File::create(&part).map_err(disk)?;
+    // Whatever sits at the part's path goes first (clear_dir leaves links
+    // alone), and the part is created new: a planted symlink is never
+    // followed.
+    match std::fs::remove_file(&part) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(disk(e)),
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .map_err(disk)?;
     guard.0 = Some(part.clone());
     let mut reader = resp.body_mut().as_reader();
     let mut hasher = Sha256::new();
@@ -260,5 +273,5 @@ pub fn download_with(
     drop(file);
     std::fs::rename(&part, &done).map_err(disk)?;
     guard.0 = None;
-    Ok(done)
+    Ok(Unverified::new(done))
 }

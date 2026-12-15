@@ -1,9 +1,13 @@
 //! Checking a downloaded artifact before anything is installed: sha256 when
 //! the manifest has one, the minisign signature always, then the Apple code
 //! signature. Any failure deletes the file.
+//!
+//! The types carry the state: [`super::download::download`] gives an
+//! [`Unverified`] file (named `<file>.unverified`), and only [`verify`]
+//! makes a [`Verified`] one, under the published name.
 
 use super::manifest::{ArtifactKind, Release};
-use super::UpdateError;
+use super::{UpdateError, UPDATER_PUBKEY};
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -20,22 +24,65 @@ impl Drop for FileGuard {
     }
 }
 
-/// Verify `path` against `release`. The file is read back from disk, so
-/// what is checked is what will be installed. `pubkey_b64` is base64 of the
-/// minisign public key file ([`super::UPDATER_PUBKEY`] in production).
-/// `apple_check` is [`apple_check_production`] in the app; tests pass their
-/// own. On any failure the file is deleted.
-pub fn verify(
-    path: &Path,
+/// A downloaded artifact nothing has checked yet. Only the download makes
+/// one; only [`verify`] consumes it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unverified(PathBuf);
+
+impl Unverified {
+    pub(super) fn new(path: PathBuf) -> Unverified {
+        Unverified(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// An artifact that passed every check, under its published name. Only
+/// [`verify`] (and the tests' [`verify_with`]) makes one.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Verified(PathBuf);
+
+impl Verified {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Verify `file` against `release` with the release key
+/// ([`UPDATER_PUBKEY`]) and the Developer ID check
+/// ([`apple_check_production`]). Shells out: never on the UI thread.
+pub fn verify(file: Unverified, release: &Release) -> Result<Verified, UpdateError> {
+    verify_with(file, release, UPDATER_PUBKEY, apple_check_production)
+}
+
+/// [`verify`] with the key and the Apple check given. For tests only (their
+/// fixtures are signed with a test key and are not Apple signed); the app
+/// calls [`verify`].
+///
+/// The file is read back from disk, so what is checked is what will be
+/// installed. `pubkey_b64` is base64 of the minisign public key file. Every
+/// check runs on the `.unverified` file; only when all pass is it renamed
+/// to the release's file name. On any failure the file is deleted.
+#[doc(hidden)]
+pub fn verify_with(
+    file: Unverified,
     release: &Release,
     pubkey_b64: &str,
     apple_check: fn(&Path) -> Result<(), String>,
-) -> Result<(), UpdateError> {
-    let mut guard = FileGuard(Some(path.to_path_buf()));
-    check_file(path, release, pubkey_b64).map_err(UpdateError::Verify)?;
-    apple_check(path).map_err(UpdateError::Verify)?;
+) -> Result<Verified, UpdateError> {
+    let path = file.0;
+    let mut guard = FileGuard(Some(path.clone()));
+    check_file(&path, release, pubkey_b64).map_err(UpdateError::Verify)?;
+    apple_check(&path).map_err(UpdateError::Verify)?;
+    let name = release
+        .file_name()
+        .ok_or_else(|| UpdateError::Manifest(format!("no file name in {:?}", release.url)))?;
+    let done = path.with_file_name(name);
+    std::fs::rename(&path, &done).map_err(|e| UpdateError::Disk(e.to_string()))?;
     guard.0 = None;
-    Ok(())
+    Ok(Verified(done))
 }
 
 fn check_file(path: &Path, release: &Release, pubkey_b64: &str) -> Result<(), String> {
@@ -181,13 +228,13 @@ mod tests {
         }
     }
 
-    fn copy_to_temp(tag: &str) -> PathBuf {
+    fn copy_to_temp(tag: &str) -> Unverified {
         let dir =
             std::env::temp_dir().join(format!("kimbo-next-verify-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("Kimbo-Next_0.1.4_aarch64.dmg");
+        let path = dir.join("Kimbo-Next_0.1.4_aarch64.dmg.unverified");
         std::fs::copy(fixture("payload.bin"), &path).unwrap();
-        path
+        Unverified::new(path)
     }
 
     fn pubkey() -> String {
@@ -197,20 +244,27 @@ mod tests {
     const SHA: &str = "514e6fe771e0d52bd4cf993547ae46ec24d9804655b410161dd55a38eb03133e";
 
     #[test]
-    fn good_file_verifies_and_stays() {
-        let path = copy_to_temp("good");
-        let r = verify(&path, &release("payload.sig", Some(SHA)), &pubkey(), |_| {
+    fn good_file_verifies_and_gets_its_name() {
+        let file = copy_to_temp("good");
+        let unverified = file.path().to_path_buf();
+        let r = verify_with(file, &release("payload.sig", Some(SHA)), &pubkey(), |_| {
             Ok(())
         });
-        assert_eq!(r, Ok(()));
-        assert!(path.exists());
+        let verified = r.expect("verifies");
+        assert_eq!(
+            verified.path(),
+            unverified.with_file_name("Kimbo-Next_0.1.4_aarch64.dmg")
+        );
+        assert!(verified.path().exists());
+        assert!(!unverified.exists());
     }
 
     #[test]
     fn wrong_sha_deletes_even_with_a_good_signature() {
-        let path = copy_to_temp("sha");
-        let r = verify(
-            &path,
+        let file = copy_to_temp("sha");
+        let path = file.path().to_path_buf();
+        let r = verify_with(
+            file,
             &release("payload.sig", Some(&"0".repeat(64))),
             &pubkey(),
             |_| Ok(()),
@@ -220,24 +274,23 @@ mod tests {
     }
 
     #[test]
-    fn release_key_does_not_verify_test_signatures() {
-        let path = copy_to_temp("relkey");
-        let r = verify(
-            &path,
-            &release("payload.sig", None),
-            super::super::UPDATER_PUBKEY,
-            |_| Ok(()),
-        );
+    fn production_verify_uses_the_release_key() {
+        // The production entry point: the release key refuses a test
+        // signature (before the Apple check would run).
+        let file = copy_to_temp("relkey");
+        let path = file.path().to_path_buf();
+        let r = verify(file, &release("payload.sig", None));
         assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
         assert!(!path.exists());
     }
 
     #[test]
     fn signature_for_another_name_is_refused() {
-        let path = copy_to_temp("name");
+        let file = copy_to_temp("name");
+        let path = file.path().to_path_buf();
         let mut rel = release("payload.sig", None);
         rel.url = rel.url.replace("0.1.4", "0.1.5");
-        let r = verify(&path, &rel, &pubkey(), |_| Ok(()));
+        let r = verify_with(file, &rel, &pubkey(), |_| Ok(()));
         assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
         assert!(!path.exists());
     }

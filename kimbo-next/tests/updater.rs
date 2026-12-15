@@ -5,7 +5,7 @@
 
 use kimbo_next::updater::download::{download_with, fetch_manifest_with, Net, Progress};
 use kimbo_next::updater::manifest::{ArtifactKind, Release};
-use kimbo_next::updater::verify::verify;
+use kimbo_next::updater::verify::{verify_with, Verified};
 use kimbo_next::updater::UpdateError;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DMG: &str = "Kimbo-Next_0.1.4_aarch64.dmg";
+const UNVERIFIED: &str = "Kimbo-Next_0.1.4_aarch64.dmg.unverified";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -60,6 +61,8 @@ enum Mode {
     Extra,
     /// 302 to the same payload on `localhost`, a host outside the allowlist.
     RedirectOutside,
+    /// No Content-Length, and the body runs past the manifest's size.
+    NoLengthExtra,
 }
 
 struct Server {
@@ -162,6 +165,11 @@ fn handle(mut stream: TcpStream, mode: Mode, port: u16) {
             let _ = stream.write_all(&body[..body.len() / 2]);
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+        Mode::NoLengthExtra => {
+            body.extend_from_slice(&[0u8; 100_000]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(&body);
+        }
         Mode::RedirectOutside => respond(
             &mut stream,
             "302 Found",
@@ -206,10 +214,9 @@ fn fetch_and_verify(
     dir: &Path,
     progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
-) -> Result<PathBuf, UpdateError> {
-    let path = download_with(release, dir, progress, cancel, &local_net())?;
-    verify(&path, release, &test_pubkey(), ok_check)?;
-    Ok(path)
+) -> Result<Verified, UpdateError> {
+    let file = download_with(release, dir, progress, cancel, &local_net())?;
+    verify_with(file, release, &test_pubkey(), ok_check)
 }
 
 #[test]
@@ -221,9 +228,19 @@ fn good_download_verifies() {
     let release = server.release();
     let mut events: Vec<Progress> = Vec::new();
     let cancel = AtomicBool::new(false);
-    let path = fetch_and_verify(&release, &dir, &mut |p| events.push(p), &cancel)
-        .expect("a good download verifies");
-
+    let file = download_with(
+        &release,
+        &dir,
+        &mut |p| events.push(p),
+        &cancel,
+        &local_net(),
+    )
+    .expect("a good download");
+    // Until verified it sits under a name nothing would install.
+    assert_eq!(file.path(), dir.join(UNVERIFIED));
+    assert_eq!(files_in(&dir), vec![UNVERIFIED.to_string()]);
+    let verified = verify_with(file, &release, &test_pubkey(), ok_check).expect("it verifies");
+    let path = verified.path().to_path_buf();
     assert_eq!(path, dir.join(DMG));
     assert_eq!(std::fs::read(&path).unwrap(), payload(), "bytes on disk");
     assert_eq!(files_in(&dir), vec![DMG.to_string()]);
@@ -281,8 +298,8 @@ fn tampered_and_truncated_downloads_never_install() {
     // The Apple check failing deletes the verified file too.
     let server = Server::start(Mode::Good);
     let release = server.release();
-    let path = download_with(&release, &dir, &mut |_| {}, &cancel, &local_net()).unwrap();
-    let r = verify(&path, &release, &test_pubkey(), |_| Err("team".into()));
+    let file = download_with(&release, &dir, &mut |_| {}, &cancel, &local_net()).unwrap();
+    let r = verify_with(file, &release, &test_pubkey(), |_| Err("team".into()));
     assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
     assert_eq!(files_in(&dir), Vec::<String>::new());
     let _ = std::fs::remove_dir_all(&dir);
@@ -329,4 +346,45 @@ fn redirect_outside_allowlist_is_refused() {
     let r = fetch_manifest_with(&server.url("next.json"), &Net::github());
     assert!(r.is_err(), "{r:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A body past the manifest's size with no Content-Length is cut off while
+/// streaming, with the size error, and leaves nothing behind.
+#[test]
+fn streaming_size_cap_stops_a_body_with_no_length() {
+    let server = Server::start(Mode::NoLengthExtra);
+    let dir = temp_dir("nolength");
+    let cancel = AtomicBool::new(false);
+    let release = server.release();
+    let size = release.size.unwrap();
+    let r = download_with(&release, &dir, &mut |_| {}, &cancel, &local_net()).map(|_| ());
+    assert_eq!(
+        r,
+        Err(UpdateError::Verify(format!(
+            "the download is larger than {size} bytes"
+        )))
+    );
+    assert_eq!(files_in(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A symlink planted at the partial file's path is replaced, never followed:
+/// the file it points at keeps its bytes.
+#[test]
+fn planted_part_symlink_is_not_followed() {
+    let server = Server::start(Mode::Good);
+    let dir = temp_dir("symlink");
+    let outside = temp_dir("symlink-victim");
+    let victim = outside.join("victim");
+    std::fs::write(&victim, b"keep me").unwrap();
+    std::os::unix::fs::symlink(&victim, dir.join(format!("{DMG}.part"))).unwrap();
+    let cancel = AtomicBool::new(false);
+    let release = server.release();
+    let verified = fetch_and_verify(&release, &dir, &mut |_| {}, &cancel).expect("downloads");
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+    let meta = std::fs::symlink_metadata(verified.path()).unwrap();
+    assert!(meta.file_type().is_file(), "a real file, not a link");
+    assert_eq!(std::fs::read(verified.path()).unwrap(), payload());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
 }
