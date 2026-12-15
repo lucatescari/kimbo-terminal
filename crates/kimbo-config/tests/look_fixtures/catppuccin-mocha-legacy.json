@@ -1,0 +1,33 @@
+{
+  "name": "Catppuccin Mocha",
+  "type": "dark",
+  "author": "Catppuccin",
+  "version": "1.0.0",
+  "colors": {
+    "terminal.background": "#1e1e2e",
+    "terminal.foreground": "#cdd6f4",
+    "terminal.cursor": "#f5e0dc",
+    "terminal.selectionBackground": "#585b70",
+    "terminal.ansiBlack": "#45475a",
+    "terminal.ansiRed": "#f38ba8",
+    "terminal.ansiGreen": "#a6e3a1",
+    "terminal.ansiYellow": "#f9e2af",
+    "terminal.ansiBlue": "#89b4fa",
+    "terminal.ansiMagenta": "#f5c2e7",
+    "terminal.ansiCyan": "#94e2d5",
+    "terminal.ansiWhite": "#bac2de",
+    "terminal.ansiBrightBlack": "#585b70",
+    "terminal.ansiBrightRed": "#f38ba8",
+    "terminal.ansiBrightGreen": "#a6e3a1",
+    "terminal.ansiBrightYellow": "#f9e2af",
+    "terminal.ansiBrightBlue": "#89b4fa",
+    "terminal.ansiBrightMagenta": "#f5c2e7",
+    "terminal.ansiBrightCyan": "#94e2d5",
+    "terminal.ansiBrightWhite": "#a6adc8",
+    "titleBar.background": "#181825",
+    "panel.activeBorder": "#89b4fa",
+    "panel.border": "#313244",
+    "tab.activeBackground": "#1e1e2e",
+    "tab.inactiveForeground": "#6c7086"
+  }
+}

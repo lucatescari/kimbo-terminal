@@ -11,22 +11,19 @@
 //! socket, the Claude settings hooks). Never touch `~/.kimbo`, `~/.claude`
 //! or `~/Library/WebKit/com.kimbo.terminal` from here.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use kimbo_config::bridge::BridgeSession;
-use kimbo_config::{AppConfig, JsonResolvedTheme, JsonTheme};
+use kimbo_config::look::ThemeDirs;
+use kimbo_config::{AppConfig, JsonTheme};
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
-pub const FALLBACK_THEME: &str = "kimbo-dark";
-
-const BUILTIN_THEMES: [&str; 2] = ["kimbo-dark", "kimbo-light"];
 
 #[derive(Clone, Debug)]
 pub struct DataPaths {
@@ -41,15 +38,23 @@ fn valid_rel(rel: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn valid_theme_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains("..")
-}
-
 fn invalid(rel: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         format!("bad relative path {rel:?}"),
     )
+}
+
+/// `root/rel` (`None`: not there).
+fn read_in(root: &Path, rel: &str) -> io::Result<Option<Vec<u8>>> {
+    if !valid_rel(rel) {
+        return Err(invalid(rel));
+    }
+    match fs::read(root.join(rel)) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Canonical form of `p`, or of its nearest existing ancestor with the
@@ -83,7 +88,14 @@ impl DataPaths {
 
     /// From `$HOME`; never from a platform config-dir lookup.
     pub fn from_env() -> Option<Self> {
-        let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+        Self::from_home_var(std::env::var_os("HOME"))
+    }
+
+    /// [`DataPaths::from_home`] for a `HOME` value; `None` when it is unset
+    /// or empty (an empty HOME would point at folders relative to wherever
+    /// the app was started).
+    pub fn from_home_var(home: Option<std::ffi::OsString>) -> Option<Self> {
+        let home = home.filter(|h| !h.is_empty())?;
         Some(Self::from_home(Path::new(&home)))
     }
 
@@ -97,17 +109,30 @@ impl DataPaths {
 
     /// The file from `own` if it exists, else from `legacy`, else `None`.
     pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        if !valid_rel(rel) {
-            return Err(invalid(rel));
+        match self.read_own(rel)? {
+            Some(b) => Ok(Some(b)),
+            None => self.read_legacy(rel),
         }
-        for root in [&self.own, &self.legacy] {
-            match fs::read(root.join(rel)) {
-                Ok(b) => return Ok(Some(b)),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
+    }
+
+    /// The file from `own` only (`None`: not there). For settings that
+    /// layer the two folders key by key.
+    pub fn read_own(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
+        read_in(&self.own, rel)
+    }
+
+    /// The file from `legacy` only (`None`: not there). Read only.
+    pub fn read_legacy(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
+        read_in(&self.legacy, rel)
+    }
+
+    /// Where the look's theme files are: `own/themes` first, then
+    /// `legacy/themes` (read only).
+    pub fn theme_dirs(&self) -> ThemeDirs {
+        ThemeDirs {
+            own: self.own.join(THEMES_DIR),
+            kimbo: Some(self.legacy.join(THEMES_DIR)),
         }
-        Ok(None)
     }
 
     /// Writes `bytes` to `own/rel` through a temp file and a rename.
@@ -150,81 +175,27 @@ impl DataPaths {
         result
     }
 
-    /// Built-ins first, then the sorted union of both `themes/*.json` stems.
-    pub fn theme_names(&self) -> Vec<String> {
-        let mut found = BTreeSet::new();
-        for root in [&self.own, &self.legacy] {
-            let Ok(entries) = fs::read_dir(root.join(THEMES_DIR)) else {
-                continue;
-            };
-            for e in entries.flatten() {
-                let path = e.path();
-                if path.extension().and_then(|x| x.to_str()) != Some("json") {
-                    continue;
-                }
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if !BUILTIN_THEMES.contains(&stem)
-                        && !stem.starts_with('.')
-                        && valid_theme_name(stem)
-                    {
-                        found.insert(stem.to_string());
-                    }
-                }
-            }
-        }
-        BUILTIN_THEMES
-            .iter()
-            .map(|s| s.to_string())
-            .chain(found)
-            .collect()
-    }
-
-    /// Own file, then legacy file, then a built-in.
-    pub fn load_theme(&self, name: &str) -> Option<JsonTheme> {
-        if !valid_theme_name(name) {
-            return None;
-        }
-        let rel = format!("{THEMES_DIR}/{name}.json");
-        for root in [&self.own, &self.legacy] {
-            if let Ok(bytes) = fs::read(root.join(&rel)) {
-                if let Ok(t) = serde_json::from_slice::<JsonTheme>(&bytes) {
-                    return Some(t);
-                }
-            }
-        }
-        JsonTheme::builtin(name)
-    }
-
-    pub fn theme_for(&self, config: &AppConfig) -> JsonResolvedTheme {
-        self.load_theme(&config.theme.name)
-            .or_else(|| JsonTheme::builtin(FALLBACK_THEME))
-            .expect("the fallback theme is built in")
-            .resolve()
-    }
-
     /// Validates `src` as a theme and copies its bytes to `own/themes`.
     /// Returns the theme's name (the sanitized file stem).
     pub fn import_theme(&self, src: &Path) -> Result<String> {
         let bytes = fs::read(src).with_context(|| format!("could not read {}", src.display()))?;
         serde_json::from_slice::<JsonTheme>(&bytes).context("not a valid theme file")?;
         let raw = src.file_stem().and_then(|s| s.to_str()).unwrap_or("theme");
-        let mut stem: String = raw
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        // Collapse dot runs so the stem never holds "..", which
-        // `load_theme` rejects.
-        while stem.contains("..") {
-            stem = stem.replace("..", ".");
+        // A slug the theme loader lists (`kimbo_config::look::list`):
+        // letters, digits, `-` and `_`. Anything else (dots, spaces,
+        // separators) becomes `-`, and runs of `-` collapse to one.
+        let mut stem = String::new();
+        for c in raw.chars() {
+            let c = if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            };
+            if !(c == '-' && (stem.is_empty() || stem.ends_with('-'))) {
+                stem.push(c);
+            }
         }
-        stem = stem.trim_start_matches('.').to_string();
-        if stem.is_empty() {
+        if stem.trim_end_matches('-').is_empty() {
             stem = "theme".into();
         }
         self.write(&format!("{THEMES_DIR}/{stem}.json"), &bytes)?;
@@ -243,6 +214,20 @@ impl DataPaths {
             log::warn!("config.toml unreadable, using defaults: {e}");
             AppConfig::default()
         })
+    }
+
+    /// Saves `slug` as the theme in `own/config.toml`. The file keeps its
+    /// own keys and takes today's other settings along, except today's old
+    /// font defaults, which still count as never chosen
+    /// ([`kimbo_config::look::own_config_with_theme`]). Today's file is
+    /// only read.
+    pub fn save_theme(&self, slug: &str) -> Result<()> {
+        let text = |bytes: Option<Vec<u8>>| bytes.and_then(|b| String::from_utf8(b).ok());
+        let own = text(self.read_own(CONFIG_FILE)?);
+        let legacy = text(self.read_legacy(CONFIG_FILE)?);
+        let config =
+            kimbo_config::look::own_config_with_theme(own.as_deref(), legacy.as_deref(), slug);
+        self.write(CONFIG_FILE, config.as_bytes())
     }
 
     pub fn save_config(&self, config: &AppConfig) -> Result<()> {
@@ -328,33 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn theme_union_own_wins_on_clash() {
-        let (_t, p, legacy, own) = setup("union");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        fs::create_dir_all(own.join("themes")).unwrap();
-        fs::write(legacy.join("themes/a.json"), theme_json("A-legacy")).unwrap();
-        fs::write(legacy.join("themes/b.json"), theme_json("B-legacy")).unwrap();
-        fs::write(own.join("themes/b.json"), theme_json("B-own")).unwrap();
-        let names = p.theme_names();
-        assert_eq!(names.iter().filter(|n| *n == "b").count(), 1);
-        assert!(names.contains(&"a".into()) && names.contains(&"kimbo-dark".into()));
-        assert_eq!(p.load_theme("b").unwrap().name, "B-own");
-        assert_eq!(p.load_theme("a").unwrap().name, "A-legacy");
-        assert!(p.load_theme("../a").is_none());
-    }
-
-    #[test]
-    fn unknown_theme_falls_back_to_kimbo_dark() {
-        let (_t, p, _l, _o) = setup("fallback");
-        let mut config = AppConfig::default();
-        config.theme.name = "does-not-exist".into();
-        assert_eq!(
-            p.theme_for(&config).name,
-            JsonTheme::builtin("kimbo-dark").unwrap().resolve().name
-        );
-    }
-
-    #[test]
     fn corrupt_legacy_files_give_defaults_and_stay_untouched() {
         let (_t, p, legacy, own) = setup("corrupt");
         fs::write(legacy.join("config.toml"), "not toml [[[").unwrap();
@@ -386,6 +344,75 @@ mod tests {
             orig
         );
         assert_eq!(p.load_config().theme.name, "kimbo-light");
+    }
+
+    /// The theme switch lands in own `config.toml` only. Today's chosen
+    /// settings come along, today's old font defaults do not (they still
+    /// read as never chosen, so the look keeps Geist Mono), and own keys
+    /// win over today's.
+    #[test]
+    fn save_theme_writes_only_own_and_keeps_old_defaults_unchosen() {
+        use kimbo_config::look::read_layered;
+        let (_t, p, legacy, own) = setup("savetheme");
+        let orig = "[theme]\nname = \"legacy-theme\"\n\n[font]\nfamily = \"JetBrains Mono\"\nsize = 17.0\nline_height = 1.2\n\n[kimbo]\ncorner = \"top_left\"\n";
+        fs::write(legacy.join("config.toml"), orig).unwrap();
+        p.save_theme("kimbo-light").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(legacy.join("config.toml")).unwrap(),
+            orig
+        );
+        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
+        let parsed: AppConfig = toml::from_str(&own_text).unwrap();
+        assert_eq!(parsed.theme.name, "kimbo-light");
+        assert_eq!(parsed.font.size, 17.0, "a chosen value came along");
+        let look = read_layered(Some(&own_text), Some(orig));
+        assert_eq!(look.theme, "kimbo-light");
+        assert_eq!(
+            look.font.family, "Geist Mono",
+            "an old default stays unchosen"
+        );
+        assert_eq!(look.font.size, 17.0);
+        assert_eq!(look.font.line_height, 1.6, "an old default stays unchosen");
+        assert_eq!(look.mascot.corner, kimbo_config::look::Corner::TopLeft);
+
+        // A second switch keeps what own already holds.
+        fs::write(own.join("config.toml"), "[font]\nsize = 20.0\n").unwrap();
+        p.save_theme("ocean").unwrap();
+        let own_text = fs::read_to_string(own.join("config.toml")).unwrap();
+        let look = read_layered(Some(&own_text), Some(orig));
+        assert_eq!(look.theme, "ocean");
+        assert_eq!(look.font.size, 20.0, "own keys win over today's");
+        assert_eq!(
+            fs::read_to_string(legacy.join("config.toml")).unwrap(),
+            orig
+        );
+    }
+
+    #[test]
+    fn from_home_var_is_the_two_application_support_folders() {
+        let p =
+            DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives folders");
+        assert_eq!(
+            p.own(),
+            Path::new("/Users/someone/Library/Application Support/kimbo-next")
+        );
+        assert_eq!(
+            p.legacy(),
+            Path::new("/Users/someone/Library/Application Support/kimbo")
+        );
+        let dirs = p.theme_dirs();
+        assert_eq!(dirs.own, p.own().join("themes"));
+        assert_eq!(dirs.kimbo, Some(p.legacy().join("themes")));
+    }
+
+    /// Without a HOME there are no folders to read, so the look is the
+    /// built-in one; an empty HOME would otherwise point at folders
+    /// relative to wherever the app was started.
+    #[test]
+    fn no_home_means_no_folders() {
+        assert!(DataPaths::from_home_var(None).is_none());
+        assert!(DataPaths::from_home_var(Some("".into())).is_none());
     }
 
     #[test]
@@ -433,35 +460,20 @@ mod tests {
     }
 
     #[test]
-    fn theme_names_skip_names_load_theme_rejects() {
-        let (_t, p, legacy, _o) = setup("badnames");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        for f in ["ok.json", "a..b.json", "back\\slash.json"] {
-            fs::write(legacy.join("themes").join(f), theme_json("X")).unwrap();
-        }
-        let names = p.theme_names();
-        assert!(names.contains(&"ok".into()));
-        for n in &names {
-            assert!(
-                p.load_theme(n).is_some(),
-                "{n:?} is listed but does not load"
-            );
-        }
-        assert!(!names.iter().any(|n| n.contains("..") || n.contains('\\')));
-    }
-
-    #[test]
-    fn import_theme_never_makes_a_dot_dot_stem() {
+    fn import_theme_makes_a_slug_the_theme_loader_lists() {
         let (t, p, _l, own) = setup("dotdot");
         let dir = t.0.join("in");
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("my...theme..x.json");
         fs::write(&src, theme_json("Dots")).unwrap();
         let stem = p.import_theme(&src).unwrap();
-        assert_eq!(stem, "my.theme.x");
-        assert!(own.join("themes/my.theme.x.json").exists());
-        assert!(p.theme_names().contains(&stem));
-        assert!(p.load_theme(&stem).is_some());
+        assert_eq!(stem, "my-theme-x");
+        assert!(own.join("themes/my-theme-x.json").exists());
+        let dirs = p.theme_dirs();
+        assert!(kimbo_config::look::list(&dirs)
+            .iter()
+            .any(|e| e.slug == stem));
+        assert_eq!(kimbo_config::look::load(&stem, &dirs).name, "Dots");
     }
 
     #[test]

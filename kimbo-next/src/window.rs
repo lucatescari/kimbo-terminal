@@ -6,16 +6,19 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Hsla, Result, Rgba, Subscription,
+    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Result, SharedString, Subscription,
     Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use kimbo_config::{JsonResolvedTheme, JsonTheme};
 
-use crate::chrome::TitleBar;
+use crate::chrome::mascot::badge;
+use crate::chrome::pane_head::pane_head;
+use crate::chrome::status_bar::{home, status_bar_with, status_strings};
+use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
+use crate::look::{self, Base, Look, TokenKey};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
-use crate::tabs::Tabs;
+use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
     CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
@@ -25,32 +28,33 @@ use crate::{
 
 /// Title the window reports to the OS (Mission Control, Window menu).
 const WINDOW_TITLE: &str = crate::APP_NAME;
-/// Theme for the spike.
-const DEFAULT_THEME: &str = "kimbo-dark";
 
-fn builtin_theme(name: &str) -> JsonResolvedTheme {
-    JsonTheme::builtin(name)
-        .unwrap_or_else(|| panic!("built-in theme {name} is missing"))
-        .resolve()
-}
-
-/// Root view of every Kimbo window.
+/// Root view of every Kimbo window. Its colours come from the shared
+/// [`Look`] global, which it observes: a theme or opacity change made
+/// anywhere reaches every window.
 pub struct KimboWindow {
     title_bar: Entity<TitleBar>,
-    /// The terminals; the one in front is drawn under the title bar. Empty
+    /// The terminals; the one in front is drawn under the tab row. Empty
     /// when the first shell could not be started (the error is logged and
     /// the content area stays empty).
     tabs: Tabs,
     focused: bool,
-    theme: JsonResolvedTheme,
-    opacity: f32,
-    /// Theme type (dark or not) vibrancy was last applied with, so a theme
-    /// change that flips it re-applies the window appearance.
+    /// Base (dark or not) vibrancy was last applied with, so a theme change
+    /// that flips it re-applies the window appearance.
     vibrancy_dark: bool,
     focus_handle: FocusHandle,
+    /// Test seam: shown by the pane head and status bar instead of the
+    /// live values ([`Self::override_pane_info`]).
+    pane_info_override: Option<PaneInfo>,
+    /// The status bar's left and right text in the last frame. For tests:
+    /// read through [`Self::status_text`], since the headless renderer has
+    /// no text or debug bounds to read them back from.
+    status_shown: Option<(String, String)>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
     _activation: Subscription,
+    _look: Subscription,
+    _cwd_poll: Task<()>,
 }
 
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
@@ -71,8 +75,8 @@ struct Autosave {
     _timer: Task<()>,
 }
 
-fn is_dark(theme: &JsonResolvedTheme) -> bool {
-    theme.theme_type != "light"
+fn is_dark(look: &Look) -> bool {
+    look.base() == Base::Dark
 }
 
 /// Applies behind-window vibrancy. The Tauri app re-applies it on every
@@ -91,34 +95,81 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
     let _ = (window, dark);
 }
 
+/// `KIMBO_NEXT_BLUR_PROBE=1` at start: the spike 1c blur probe
+/// (`platform::scrim_probe`) over every window this process opens.
+fn blur_probe_requested() -> bool {
+    std::env::var_os("KIMBO_NEXT_BLUR_PROBE").is_some_and(|v| v == "1")
+}
+
+/// Attaches the blur probe with a 400 x 240 hole in the centre, tinted with
+/// the theme's `scrim`, and sets its blur radius once AppKit has built the
+/// backdrop layer (a display pass later).
+fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWindow>) {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::platform::scrim_probe;
+        let viewport = window.viewport_size();
+        let hole = size(px(400.0), px(240.0));
+        let origin = gpui::point(
+            (viewport.width - hole.width) / 2.0,
+            (viewport.height - hole.height) / 2.0,
+        );
+        let tint = look.rgba(TokenKey::Scrim);
+        if let Err(error) = scrim_probe::attach(window, Bounds::new(origin, hole), tint) {
+            log::warn!("blur probe not attached: {error:#}");
+            return;
+        }
+        cx.spawn_in(
+            window,
+            async move |_: WeakEntity<KimboWindow>, cx: &mut gpui::AsyncWindowContext| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = cx.update(|window, _| {
+                    let set = scrim_probe::set_blur_radius(window, scrim_probe::RADIUS);
+                    log::info!("blur probe radius set on {set} backdrop layer(s)");
+                });
+            },
+        )
+        .detach();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (look, window, cx);
+}
+
 impl KimboWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // With a `Startup` global (the app), today's theme and tabs; without
-        // one (tests, the bench), one tab in kimbo-dark.
+        look::init(cx);
+        let look = look::current(cx).clone();
+        // With a `Startup` global (the app), today's tabs (its look is the
+        // `Look` global, see `startup::install`); without one (tests, the
+        // bench), one tab.
         let startup = cx.try_global::<Startup>().map(|s| {
             let dirs: Vec<Option<PathBuf>> =
                 s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-            (s.theme.clone(), dirs, s.active)
+            (dirs, s.active)
         });
-        let theme = startup
-            .as_ref()
-            .map_or_else(|| builtin_theme(DEFAULT_THEME), |s| s.0.clone());
-        let opacity = 1.0;
         let focused = window.is_window_active();
-        let title_bar = cx.new(|_| TitleBar::new(theme.clone(), opacity, focused));
-        let vibrancy_dark = is_dark(&theme);
+        let title_bar = cx.new(|_| TitleBar::new(&look, focused));
+        let vibrancy_dark = is_dark(&look);
         refresh_vibrancy(window, vibrancy_dark);
-        let activation = cx.observe_window_activation(window, |this, window, cx| {
-            this.focused = window.is_window_active();
-            if this.focused {
-                this.vibrancy_dark = is_dark(&this.theme);
-                refresh_vibrancy(window, this.vibrancy_dark);
+        let blur_probe = blur_probe_requested();
+        if blur_probe {
+            attach_blur_probe(&look, window, cx);
+        }
+        let activation = cx.observe_window_activation(window, move |this, window, cx| {
+            let focused = window.is_window_active();
+            this.set_window_focused(focused, window, cx);
+            #[cfg(target_os = "macos")]
+            if blur_probe {
+                crate::platform::scrim_probe::set_blur_radius(
+                    window,
+                    crate::platform::scrim_probe::RADIUS,
+                );
             }
-            let focused = this.focused;
-            this.title_bar
-                .update(cx, |bar, cx| bar.set_focused(focused, cx));
-            cx.notify();
         });
+        let look_changed =
+            cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
         // A close the OS starts (not through Kimbo's own lights or menus)
         // saves the session too.
         let this_window = cx.entity().downgrade();
@@ -131,12 +182,12 @@ impl KimboWindow {
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
-        let (cwds, active) = startup.map_or((vec![None], 0), |s| (s.1, s.2));
+        let (cwds, active) = startup.unwrap_or((vec![None], 0));
         // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.
         let mut opened = Vec::with_capacity(cwds.len());
         for cwd in cwds {
-            let result = tabs.new_tab_at(cwd, &theme, opacity, window, cx);
+            let result = tabs.new_tab_at(cwd, &look, window, cx);
             if let Err(error) = &result {
                 log::error!("could not start the terminal: {error:#}");
             }
@@ -171,12 +222,14 @@ impl KimboWindow {
             title_bar,
             tabs,
             focused,
-            theme,
-            opacity,
             vibrancy_dark,
             focus_handle,
+            pane_info_override: None,
+            status_shown: None,
             autosave: None,
             _activation: activation,
+            _look: look_changed,
+            _cwd_poll: Tabs::start_cwd_poll(cx),
         };
         // The restored state is the baseline: opening writes nothing; the
         // first change does.
@@ -185,6 +238,44 @@ impl KimboWindow {
             this.autosave = Some(autosave);
         }
         this
+    }
+
+    /// Pushes the current look to the title bar and every tab (hidden ones
+    /// too), and re-applies vibrancy when the base flipped.
+    fn apply_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let look = look::current(cx).clone();
+        self.title_bar.update(cx, |bar, cx| bar.set_look(&look, cx));
+        self.tabs
+            .for_each_view(cx, |terminal, cx| terminal.set_look(&look, cx));
+        if is_dark(&look) != self.vibrancy_dark {
+            self.vibrancy_dark = is_dark(&look);
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
+        cx.notify();
+    }
+
+    /// The window became key (`true`) or stopped being key: what the
+    /// activation observer runs. Re-applies vibrancy on activation, and
+    /// tells the title bar. Losing focus also drops the tab hover:
+    /// minimizing hides the window with the pointer still on a tab and no
+    /// mouse-leave event, so the tab would come back hovered.
+    pub fn set_window_focused(
+        &mut self,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focused = focused;
+        if !focused {
+            self.tabs.clear_hover();
+        }
+        if focused {
+            self.vibrancy_dark = is_dark(look::current(cx));
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
+        self.title_bar
+            .update(cx, |bar, cx| bar.set_focused(focused, cx));
+        cx.notify();
     }
 
     pub fn title_bar(&self) -> &Entity<TitleBar> {
@@ -213,10 +304,8 @@ impl KimboWindow {
             let front = self.tabs.live_cwd(self.tabs.active(), cx);
             s.launch_dir(front)
         });
-        if let Err(error) = self
-            .tabs
-            .new_tab_at(cwd, &self.theme, self.opacity, window, cx)
-        {
+        let look = look::current(cx).clone();
+        if let Err(error) = self.tabs.new_tab_at(cwd, &look, window, cx) {
             log::error!("could not open a tab: {error:#}");
             window.play_system_bell();
             return;
@@ -407,80 +496,80 @@ impl KimboWindow {
         }
     }
 
-    pub fn theme(&self) -> &JsonResolvedTheme {
-        &self.theme
-    }
-
     pub fn is_focused(&self) -> bool {
         self.focused
     }
 
-    pub fn opacity(&self) -> f32 {
-        self.opacity
-    }
-
-    /// Recolours the window in place, no restart.
-    pub fn set_theme(&mut self, theme: JsonResolvedTheme, cx: &mut Context<Self>) {
-        self.title_bar
-            .update(cx, |bar, cx| bar.set_theme(theme.clone(), cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_theme(&theme, cx));
-        self.theme = theme;
-        cx.notify();
-    }
-
-    pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
-        let opacity = opacity.clamp(0.0, 1.0);
-        self.opacity = opacity;
-        self.title_bar
-            .update(cx, |bar, cx| bar.set_opacity(opacity, cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_opacity(opacity, cx));
-        cx.notify();
-    }
-
-    /// Debug key (⌘⇧T): next built-in theme. Only `BUILTIN_JSON_NAMES` with
-    /// `JsonTheme::builtin`. With a `Startup` global the new theme's key
-    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`.
-    /// Returns that key.
-    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> &'static str {
-        let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
-        let current = names
-            .iter()
-            .position(|n| builtin_theme(n).name == self.theme.name);
-        let next = current.map_or(0, |i| (i + 1) % names.len());
-        let key = names[next];
-        self.set_theme(builtin_theme(key), cx);
-        if cx.has_global::<Startup>() {
-            let startup = cx.global_mut::<Startup>();
-            startup.config.theme.name = key.to_string();
-            if let Err(error) = startup.data.save_config(&startup.config) {
+    /// Debug key (⌘⇧T): the next theme of the shared look
+    /// ([`look::cycle_theme`]). With a `Startup` global the new theme's slug
+    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`
+    /// ([`crate::data::DataPaths::save_theme`]). Returns that slug.
+    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
+        look::cycle_theme(cx);
+        let slug = look::current(cx).theme.slug.clone();
+        if let Some(startup) = cx.try_global::<Startup>() {
+            if let Err(error) = startup.data.save_theme(&slug) {
                 log::warn!("could not save the theme: {error:#}");
             }
         }
-        key
+        slug
     }
 
-    fn content_background(&self) -> Hsla {
-        let (r, g, b) = kimbo_config::theme::parse_hex(&self.theme.background).unwrap_or((0, 0, 0));
-        Rgba {
-            r: f32::from(r) / 255.0,
-            g: f32::from(g) / 255.0,
-            b: f32::from(b) / 255.0,
-            a: self.opacity,
+    /// What the pane head and status bar show: the override when one is
+    /// set, else the tab in front's; `None` with no terminal.
+    pub fn pane_info(&self) -> Option<PaneInfo> {
+        if let Some(info) = &self.pane_info_override {
+            return Some(info.clone());
         }
-        .into()
+        (!self.tabs.is_empty()).then(|| self.tabs.pane_info(self.tabs.active()))
+    }
+
+    /// Test seam: the pane head and status bar show `info` instead of the
+    /// live values (`None`: the live values again).
+    #[doc(hidden)]
+    pub fn override_pane_info(&mut self, info: Option<PaneInfo>, cx: &mut Context<Self>) {
+        self.pane_info_override = info;
+        cx.notify();
+    }
+
+    /// The status bar's left and right text as last drawn (after the
+    /// right text was cut to fit); `None` before the first frame or with
+    /// no terminal.
+    pub fn status_text(&self) -> Option<&(String, String)> {
+        self.status_shown.as_ref()
+    }
+
+    /// Sets the window opacity of every window (the look is shared):
+    /// [`look::set_opacity`].
+    pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        look::set_opacity(cx, opacity);
     }
 }
 
 impl Render for KimboWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // `set_theme` has no `Window`; a theme that flips dark and light
-        // re-applies the window appearance on the next frame.
-        if is_dark(&self.theme) != self.vibrancy_dark {
-            self.vibrancy_dark = is_dark(&self.theme);
-            refresh_vibrancy(window, self.vibrancy_dark);
-        }
+        // The title shows the active tab's name. The bar is rendered after
+        // this view in the same frame, so storing the name is enough.
+        let name: SharedString = if self.tabs.is_empty() {
+            SharedString::default()
+        } else {
+            self.tabs.label(self.tabs.active()).into()
+        };
+        self.title_bar.update(cx, |bar, _| bar.store_title(name));
+        let info = self.pane_info();
+        let width = window.viewport_size().width;
+        self.status_shown = info
+            .as_ref()
+            .map(|info| status_strings(info, width, home().as_deref()));
+        let look = look::current(cx);
+        let row = tab_row(&self.tabs, look, &cx.entity(), window);
+        let content_background = look.color(TokenKey::Bg);
+        // With one pane per tab, the pane is focused when its window is.
+        let head = info
+            .as_ref()
+            .map(|info| pane_head(info, self.focused, look));
+        let status = status_bar_with(self.status_shown.as_ref(), look);
+        let mascot = badge(&look.mascot, look);
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
@@ -523,28 +612,29 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|this, _: &SelectTab7, w, cx| this.activate_tab(6, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab8, w, cx| this.activate_tab(7, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab9, w, cx| this.activate_tab(8, w, cx)))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
-            // The tab strip lies over the bar, right of the lights.
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(self.title_bar.clone())
-                    .children(self.tabs.strip(&self.theme, &cx.entity())),
-            )
+            // Title bar, tab row, the pane (its head, then the terminal in
+            // front), the status bar; the badge floats over them.
+            .child(self.title_bar.clone())
+            .child(row)
             .child(match self.tabs.active_view() {
                 // The terminal paints its own background (the engine's,
-                // which a program may change), at the window opacity.
+                // which a program may change), at the window opacity, over
+                // its padding too.
                 Some(terminal) => div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .children(head)
                     .child(terminal.clone()),
-                None => div().flex_1().bg(self.content_background()),
+                None => div().flex_1().bg(content_background),
             })
+            .child(status)
+            .children(mascot)
     }
 }
 

@@ -47,17 +47,17 @@ pub mod runner;
 
 use std::sync::Arc;
 
-use gpui::{AnyWindowHandle, HeadlessAppContext, Pixels, Point, Rgba, Size, WindowHandle};
+use gpui::{
+    AnyWindowHandle, HeadlessAppContext, Modifiers, MouseMoveEvent, Pixels, PlatformInput, Point,
+    Rgba, Size, WindowHandle,
+};
 use image::RgbaImage;
-use kimbo_config::JsonTheme;
 use kimbo_next::chrome::{bar_background, light_color, theme_foreground, TrafficLight};
+use kimbo_next::look::{Look, TokenKey};
 use kimbo_next::{open_main_window, KimboWindow};
 
 /// Allowed difference per channel, 0..255.
 pub const TOLERANCE: u8 = 2;
-
-/// Theme every window opens with.
-const THEME: &str = "kimbo-dark";
 
 /// The directory holding this process's temporary shell `HOME`s.
 fn test_home_root() -> std::path::PathBuf {
@@ -99,12 +99,17 @@ pub fn headless() -> HeadlessAppContext {
     let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
-        Arc::new(()),
+        Arc::new(kimbo_next::look::KimboAssets),
         gpui_platform::current_headless_renderer,
     );
     cx.update(|cx| {
         kimbo_next::init(cx);
         isolate_shell(cx, "headless");
+        assert_eq!(
+            *kimbo_next::look::current(cx),
+            Look::builtin_default(),
+            "init installs the built-in look, never the user's"
+        );
     });
     cx
 }
@@ -152,14 +157,14 @@ pub fn resize(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, si
     assert_eq!(viewport, size, "the window laid out at the new size");
 }
 
-pub fn scale_factor(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> f32 {
+pub fn scale_factor<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) -> f32 {
     cx.update_window(window.into(), |_, window, _| window.scale_factor())
         .expect("window open")
 }
 
 /// Draws a fresh frame of `window` and reads it back from Metal, at the
 /// window's scale factor (2.0 on the test platform).
-pub fn capture(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+pub fn capture<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) -> RgbaImage {
     cx.update_window(window.into(), |_, window, _| window.refresh())
         .expect("window open");
     cx.run_until_parked();
@@ -241,41 +246,100 @@ pub fn assert_pixel(actual: [u8; 4], expected: Rgba, what: &str) {
     );
 }
 
-fn theme() -> kimbo_config::JsonResolvedTheme {
-    JsonTheme::builtin(THEME).expect("builtin theme").resolve()
+/// The `Look` every window opens with: what [`headless`] installs (it
+/// checks that `init` installed exactly this). The helpers below have no
+/// app context, so they read this rather than the global; a test that
+/// changes the look computes its own expectations.
+fn installed_look() -> Look {
+    Look::builtin_default()
 }
 
 pub fn theme_fg() -> Rgba {
-    theme_foreground(&theme())
+    theme_foreground(&installed_look())
 }
 
 /// The bar as it reads back: `bar_background` at opacity 1.0 over the clear.
 pub fn bar_colour() -> Rgba {
-    over(bar_background(&theme(), 1.0), clear_colour())
+    over(bar_background(&installed_look()), clear_colour())
 }
 
-/// The content area under the bar: the theme background, opaque.
+/// The content area under the bar: the `bg` token, opaque.
 pub fn content_colour() -> Rgba {
-    let (r, g, b) = kimbo_config::theme::parse_hex(&theme().background).expect("background hex");
+    over(installed_look().rgba(TokenKey::Bg), clear_colour())
+}
+
+/// 8-bit sRGB source-over of `top` on an opaque `under`, rounded per
+/// channel the way CSS composites: `round(t*a/255 + u*(255-a)/255)`.
+pub fn composite(top: kimbo_config::look::Color, under: [u8; 4]) -> [u8; 4] {
+    let a = f64::from(top.a);
+    let mix = |t: u8, u: u8| {
+        (f64::from(t) * a / 255.0 + f64::from(u) * (255.0 - a) / 255.0).round() as u8
+    };
+    [
+        mix(top.r, under[0]),
+        mix(top.g, under[1]),
+        mix(top.b, under[2]),
+        255,
+    ]
+}
+
+/// Panics unless every RGB channel of `actual` is within `levels` of
+/// `expected`.
+pub fn assert_within(actual: [u8; 4], expected: [u8; 4], levels: u8, what: &str) {
+    let ok = (0..3).all(|i| actual[i].abs_diff(expected[i]) <= levels);
+    assert!(
+        ok,
+        "{what}: got rgb{:?}, expected rgb{:?} (±{levels})",
+        &actual[..3],
+        &expected[..3]
+    );
+}
+
+/// A focused light's centre at rest (pointer away from the lights): the
+/// `active` grey over the bar. The 1 px ring does not reach the centre.
+pub fn focused_light(light: TrafficLight) -> Rgba {
     over(
-        Rgba {
-            r: f32::from(r) / 255.0,
-            g: f32::from(g) / 255.0,
-            b: f32::from(b) / 255.0,
-            a: 1.0,
-        },
-        clear_colour(),
+        light_color(light, true, false, &installed_look()),
+        bar_colour(),
     )
 }
 
-/// A focused light's centre: the light colour over the bar.
-pub fn focused_light(light: TrafficLight) -> Rgba {
-    over(light_color(light, true, theme_fg()), bar_colour())
+/// A focused light's centre while the pointer is over the light group:
+/// its macOS colour over the bar.
+pub fn hovered_light(light: TrafficLight) -> Rgba {
+    over(
+        light_color(light, true, true, &installed_look()),
+        bar_colour(),
+    )
 }
 
 /// An unfocused light's centre: foreground at alpha 0.12 over the bar.
-pub fn unfocused_light(fg: Rgba) -> Rgba {
-    over(light_color(TrafficLight::Close, false, fg), bar_colour())
+pub fn unfocused_light() -> Rgba {
+    over(
+        light_color(TrafficLight::Close, false, false, &installed_look()),
+        bar_colour(),
+    )
+}
+
+/// Sends a pointer move to `window` through gpui's real input path
+/// (`Window::dispatch_event`, the same entry the platform uses).
+pub fn move_pointer<V: 'static>(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<V>,
+    at: Point<Pixels>,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+    })
+    .expect("window open");
+    cx.run_until_parked();
 }
 
 /// Checks that `light` is drawn exactly where `light_bounds` puts it: its

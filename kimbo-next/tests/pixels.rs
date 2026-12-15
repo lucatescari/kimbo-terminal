@@ -1,8 +1,9 @@
 //! Pixel tests of the self-drawn title bar on the real Metal renderer, plus
 //! fullscreen and resize robustness.
 //!
-//! No renderer is stubbed. The first six tests (light colours, bar height,
-//! resize, two windows, hover glyphs, theme recolour) draw through gpui's
+//! No renderer is stubbed. The first seven tests (light colours, bar
+//! height, resize, two windows, hover glyphs, theme recolour, startup from
+//! today's data) draw through gpui's
 //! `MetalHeadlessRenderer` (`support::headless`) and read the frame back; the
 //! last one opens a real `NSWindow` through a real gpui `Application`, enters
 //! and leaves native fullscreen, and asks AppKit about its own buttons.
@@ -20,39 +21,78 @@ use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    px, size, AsyncApp, KeyDownEvent, Keystroke, Modifiers, MouseMoveEvent, PlatformInput, Size,
-    WindowHandle,
-};
-use kimbo_config::JsonTheme;
+use gpui::{px, size, AsyncApp, KeyDownEvent, Keystroke, PlatformInput, Size, WindowHandle};
+use kimbo_config::look::builtin;
 use kimbo_next::chrome::glyphs::{glyph_color, glyph_shape, GlyphShape, GLYPH_STROKE_WIDTH};
 use kimbo_next::chrome::{
-    bar_background, light_bounds, TrafficLight, GLYPH_FADE, TITLE_BAR_HEIGHT,
+    bar_background, light_bounds, light_group_bounds, TrafficLight, GLYPH_FADE, TITLE_BAR_HEIGHT,
 };
+use kimbo_next::look::metrics::{LIGHT_CENTRE_Y, TAB_ROW_TOP, TITLE_BAR_LINE_Y};
+use kimbo_next::look::{self, Look};
 use kimbo_next::{open_main_window, KimboWindow};
 
 use support::{
-    activate, assert_light_at, assert_pixel, bar_colour, capture, content_colour, focused_light,
-    headless, open, pixel, resize, scale_factor, theme_fg, unfocused_light,
+    activate, assert_light_at, assert_pixel, assert_within, bar_colour, capture, composite,
+    focused_light, headless, hovered_light, move_pointer, open, pixel, resize, scale_factor,
+    unfocused_light,
 };
 
-/// Every light's centre pixel has the light's colour (focused window), and
-/// the light sits exactly in its `light_bounds` (edge probes).
+/// Every light sits exactly in its `light_bounds` (edge probes). At rest
+/// (pointer away from the lights) each is the `active` grey with a 1 px
+/// `line-strong` ring; with the pointer over the group (in the gap between
+/// two lights, so no light is brightened) each has its macOS colour.
 fn light_centres_have_exact_colours() {
     let mut cx = headless();
     let window = open(&mut cx);
     activate(&mut cx, window);
-    let image = capture(&mut cx, window);
     let scale = scale_factor(&mut cx, window);
     assert_eq!(scale, 2.0, "pixel tests run at scale factor 2.0");
 
+    move_pointer(&mut cx, window, gpui::point(px(300.0), px(LIGHT_CENTRE_Y)));
+    let image = capture(&mut cx, window);
+    let look = Look::builtin_default();
+    let chrome = support::to_u8(bar_colour());
+    let active = composite(look.tokens().active, chrome);
+    let ring = composite(look.tokens().line_strong, active);
     for light in TrafficLight::ALL {
-        assert_light_at(&image, scale, light, focused_light(light), "focused window");
+        assert_light_at(&image, scale, light, focused_light(light), "at rest");
+        assert_within(
+            pixel(&image, scale, light_bounds(light).center()),
+            active,
+            1,
+            &format!("{light:?} centre at rest is the active token"),
+        );
+        // The ring at the top of the light, where its edge is level.
+        let b = light_bounds(light);
+        let top = gpui::point(b.center().x, b.origin.y + px(0.25));
+        assert_within(
+            pixel(&image, scale, top),
+            ring,
+            1,
+            &format!("{light:?} ring at rest is line-strong over active"),
+        );
+    }
+
+    let gap = gpui::point(
+        light_bounds(TrafficLight::Close).right() + px(4.0),
+        px(LIGHT_CENTRE_Y),
+    );
+    assert!(light_group_bounds().contains(&gap));
+    move_pointer(&mut cx, window, gap);
+    let image = capture(&mut cx, window);
+    for light in TrafficLight::ALL {
+        assert_pixel(
+            pixel(&image, scale, light_bounds(light).center()),
+            hovered_light(light),
+            &format!("{light:?} centre with the group hovered"),
+        );
     }
 }
 
-/// The bar covers rows 0..36 (logical) and the content starts at row 36.
-fn bar_is_36px_tall() {
+/// The bar covers rows 0..44 (logical) in `chrome`, row 44 is its 1 px
+/// `line` (composited over `chrome`, as the boards draw it), and row 45
+/// is the tab row's `chrome`.
+fn bar_is_44px_tall_with_hairline() {
     let mut cx = headless();
     let window = open(&mut cx);
     activate(&mut cx, window);
@@ -60,22 +100,31 @@ fn bar_is_36px_tall() {
     let scale = scale_factor(&mut cx, window);
 
     let bar = bar_colour();
-    let content = content_colour();
-    // Away from the lights, on both sides of the bar's bottom edge.
+    let chrome = support::to_u8(bar);
+    let line = composite(Look::builtin_default().tokens().line, chrome);
+    assert_ne!(line, chrome, "the line must differ from chrome to be seen");
+    // Away from the lights, the title and the buttons.
     for x in [200.0, 600.0] {
-        let last_bar_row = gpui::point(px(x), px(TITLE_BAR_HEIGHT - 1.0));
-        let first_content_row = gpui::point(px(x), px(TITLE_BAR_HEIGHT));
-        assert_pixel(
-            pixel(&image, scale, last_bar_row),
-            bar,
-            &format!("x {x}, y 35 (last bar row)"),
+        for y in [0.0, 22.0, TITLE_BAR_HEIGHT - 1.0] {
+            assert_pixel(
+                pixel(&image, scale, gpui::point(px(x), px(y))),
+                bar,
+                &format!("x {x}, y {y} (bar)"),
+            );
+        }
+        let hairline = pixel(&image, scale, gpui::point(px(x), px(TITLE_BAR_LINE_Y)));
+        assert_within(
+            hairline,
+            line,
+            1,
+            &format!("x {x}, y {TITLE_BAR_LINE_Y} (the bar's line)"),
         );
-        let below = pixel(&image, scale, first_content_row);
-        assert!(
-            !support::matches(below, bar),
-            "x {x}, y 36 still has the bar colour {below:?}; the bar is taller than 36 px"
+        assert_within(
+            pixel(&image, scale, gpui::point(px(x), px(TAB_ROW_TOP))),
+            chrome,
+            1,
+            &format!("x {x}, y {TAB_ROW_TOP} (the tab row's chrome)"),
         );
-        assert_pixel(below, content, &format!("x {x}, y 36 (first content row)"));
     }
 }
 
@@ -123,7 +172,6 @@ fn two_windows_keep_independent_focus_state() {
     let b = open(&mut cx);
     assert_ne!(a, b);
 
-    let fg = theme_fg();
     let check = |cx: &mut gpui::HeadlessAppContext,
                  window: WindowHandle<KimboWindow>,
                  focused: bool,
@@ -134,7 +182,7 @@ fn two_windows_keep_independent_focus_state() {
             let expected = if focused {
                 focused_light(light)
             } else {
-                unfocused_light(fg)
+                unfocused_light()
             };
             assert_pixel(
                 pixel(&image, scale, light_bounds(light).center()),
@@ -150,7 +198,7 @@ fn two_windows_keep_independent_focus_state() {
     // Sanity: the two expectations really differ, so the test can tell them apart.
     assert!(!support::matches(
         support::to_u8(focused_light(TrafficLight::Close)),
-        unfocused_light(fg)
+        unfocused_light()
     ));
 
     activate(&mut cx, a);
@@ -166,27 +214,6 @@ fn two_windows_keep_independent_focus_state() {
 // ---------------------------------------------------------------------------
 // Glyphs and theme recolour, in pixels.
 // ---------------------------------------------------------------------------
-
-/// Sends a pointer move to `window` through gpui's real input path
-/// (`Window::dispatch_event`, the same entry the platform uses).
-fn move_pointer(
-    cx: &mut gpui::HeadlessAppContext,
-    window: WindowHandle<KimboWindow>,
-    at: gpui::Point<gpui::Pixels>,
-) {
-    cx.update_window(window.into(), |_, window, cx| {
-        window.dispatch_event(
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: at,
-                pressed_button: None,
-                modifiers: Modifiers::none(),
-            }),
-            cx,
-        );
-    })
-    .expect("window open");
-    cx.run_until_parked();
-}
 
 /// Sends a key press to `window` through gpui's real keyboard path, so the
 /// keymap and key dispatch run as for a typed key.
@@ -283,8 +310,9 @@ fn glyph_probe(light: TrafficLight, scale: f32) -> gpui::Point<gpui::Pixels> {
 /// With the pointer over the light group (in the gap between two lights, so
 /// no light is brightened), after the 120 ms fade each light's glyph is
 /// painted: a pixel on the close ×, the minimize − and a zoom triangle has
-/// the glyph colour rgba(0, 0, 0, 0.55) composited over the light. Before
-/// the hover the same pixels are the plain light colour.
+/// the glyph colour rgba(0, 0, 0, 0.55) composited over the light's macOS
+/// colour. Before the hover the same pixels are the plain grey of a light
+/// at rest.
 fn glyphs_paint_over_lights_on_hover() {
     let mut cx = headless();
     let window = open(&mut cx);
@@ -295,8 +323,8 @@ fn glyphs_paint_over_lights_on_hover() {
         .map(|l| (*l, glyph_probe(*l, scale)))
         .collect();
 
-    // The pointer starts on the bar, away from the lights.
-    move_pointer(&mut cx, window, gpui::point(px(400.0), px(18.0)));
+    // The pointer starts on the bar, away from the lights and the title.
+    move_pointer(&mut cx, window, gpui::point(px(300.0), px(18.0)));
     let before = capture(&mut cx, window);
     for (light, at) in &probes {
         assert_pixel(
@@ -309,17 +337,17 @@ fn glyphs_paint_over_lights_on_hover() {
     // Between close and minimize: inside the group, on no light.
     let gap = gpui::point(
         light_bounds(TrafficLight::Close).right() + px(4.0),
-        px(TITLE_BAR_HEIGHT / 2.0),
+        px(LIGHT_CENTRE_Y),
     );
     move_pointer(&mut cx, window, gap);
     cx.advance_clock(GLYPH_FADE + Duration::from_millis(30));
     let after = capture(&mut cx, window);
     for (light, at) in &probes {
-        let expected = support::over(glyph_color(), focused_light(*light));
+        let expected = support::over(glyph_color(), hovered_light(*light));
         // Sanity: the two expectations differ by far more than the tolerance.
         assert!(!support::matches(
             support::to_u8(expected),
-            focused_light(*light)
+            hovered_light(*light)
         ));
         assert_pixel(
             pixel(&after, scale, *at),
@@ -330,7 +358,7 @@ fn glyphs_paint_over_lights_on_hover() {
 }
 
 /// ⌘⇧T (typed through gpui's keyboard path) switches kimbo-dark to
-/// kimbo-light, and the next frame draws the bar at x = 300, y = 18 in the
+/// kimbo-light, and the next frame draws the bar at x = 300, y = 22 in the
 /// light theme's bar colour, without reopening the window.
 fn theme_cycle_recolours_bar_pixels() {
     let mut cx = headless();
@@ -343,18 +371,17 @@ fn theme_cycle_recolours_bar_pixels() {
     assert_pixel(pixel(&dark, scale, at), bar_colour(), "kimbo-dark bar");
 
     press_keys(&mut cx, window, "cmd-shift-t");
-    let name = cx
-        .update(|cx| window.read(cx).map(|root| root.theme().name.clone()))
-        .expect("window open");
-    let light = JsonTheme::builtin("kimbo-light")
-        .expect("builtin theme")
-        .resolve();
+    let name = cx.update(|cx| look::current(cx).theme.name.clone());
+    let light = Look {
+        theme: builtin("kimbo-light").expect("builtin theme"),
+        ..Look::builtin_default()
+    };
     assert_eq!(
-        name, light.name,
+        name, light.theme.name,
         "cmd-shift-t moves kimbo-dark to kimbo-light"
     );
 
-    let expected = support::over(bar_background(&light, 1.0), support::clear_colour());
+    let expected = support::over(bar_background(&light), support::clear_colour());
     assert!(
         !support::matches(support::to_u8(expected), bar_colour()),
         "the two themes' bars must differ for this test to mean anything"
@@ -363,7 +390,7 @@ fn theme_cycle_recolours_bar_pixels() {
     assert_pixel(
         pixel(&recoloured, scale, at),
         expected,
-        "bar at (300, 18) after cmd-shift-t",
+        "bar at (300, 22) after cmd-shift-t",
     );
 }
 
@@ -371,10 +398,16 @@ fn theme_cycle_recolours_bar_pixels() {
 /// config naming a custom theme and a session with three tabs) draws its
 /// bar in that theme's colour, opens the three tabs, and writes nothing:
 /// the `own` folder does not exist after opening.
+///
+/// The bar is probed at x 300 in the middle of the 1c bar (y 22 of 44),
+/// away from the lights and the title. Its colour is the theme file's
+/// `titleBar.background`, which the 1c look reads as the `chrome` token.
 fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
     use kimbo_config::bridge::{BridgeSession, TabSession, WindowSession};
+    use kimbo_config::JsonTheme;
     use kimbo_next::data::DataPaths;
-    use kimbo_next::startup::Startup;
+    use kimbo_next::look::metrics::TITLE_BAR_HEIGHT;
+    use kimbo_next::startup::{self, Startup};
 
     let root = support::test_home("startup-legacy");
     let legacy = root.join("legacy");
@@ -428,7 +461,7 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
 
     let mut cx = headless();
     let startup = Startup::load(DataPaths::new(legacy.clone(), own.clone()));
-    cx.update(|cx| cx.set_global(startup));
+    cx.update(|cx| startup::install(cx, startup));
     let window = open(&mut cx);
     activate(&mut cx, window);
     let window_tabs_len = cx
@@ -438,10 +471,8 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
 
     let image = capture(&mut cx, window);
     let scale = scale_factor(&mut cx, window);
-    let expected = support::over(
-        bar_background(&fixture.resolve(), 1.0),
-        support::clear_colour(),
-    );
+    // `#aa2233`, the fixture's `titleBar.background`, opaque.
+    let expected = support::over(gpui::rgb(0xaa2233), support::clear_colour());
     assert!(
         !support::matches(support::to_u8(expected), bar_colour()),
         "fixture bar must differ from kimbo-dark"
@@ -475,18 +506,18 @@ const APP_TEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Limit for a single fullscreen transition.
 const TRANSITION_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Where the brief puts each light's left edge, in logical px.
+/// Where the design puts each light's left edge, in logical px.
 const LIGHT_LEFTS: [(TrafficLight, f32); 3] = [
-    (TrafficLight::Close, 12.0),
-    (TrafficLight::Minimize, 32.0),
-    (TrafficLight::Zoom, 52.0),
+    (TrafficLight::Close, 16.0),
+    (TrafficLight::Minimize, 36.0),
+    (TrafficLight::Zoom, 56.0),
 ];
 
 const FULLSCREEN_TEST: &str = "native_buttons_hidden_after_fullscreen_round_trip";
 
 /// Opens the main window in a real gpui app, toggles native fullscreen on and
 /// off, and checks that AppKit's own traffic lights stay hidden and Kimbo's
-/// lights are still drawn at x = 12, 32 and 52. Never returns: ends the process
+/// lights are still drawn at x = 16, 36 and 56. Never returns: ends the process
 /// with the test result, failing it as well when `earlier_failed`.
 fn native_buttons_hidden_after_fullscreen_round_trip(earlier_failed: bool) -> ! {
     std::thread::spawn(|| {
@@ -649,7 +680,10 @@ fn main() -> ExitCode {
             "light_centres_have_exact_colours",
             light_centres_have_exact_colours,
         ),
-        ("bar_is_36px_tall", bar_is_36px_tall),
+        (
+            "bar_is_44px_tall_with_hairline",
+            bar_is_44px_tall_with_hairline,
+        ),
         ("lights_survive_resize", lights_survive_resize),
         (
             "two_windows_keep_independent_focus_state",

@@ -1,6 +1,8 @@
 //! `TerminalElement`: the gpui element that paints a [`TerminalView`]'s
-//! grid. Prepaint asks the view for a [`Frame`] (rows shaped through the
-//! row cache); paint draws the default background, the background runs,
+//! grid. The grid sits inside the element's padding (spec 9: 2 px top,
+//! 14 px left and right; [`grid_bounds`]), and the default background
+//! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
+//! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
 //! the element, and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
@@ -13,6 +15,21 @@ use gpui::{
 
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
+use crate::look::metrics::{TERMINAL_PAD_TOP, TERMINAL_PAD_X};
+
+/// Where the grid goes in an element at `bounds`: inside the terminal
+/// padding (none at the bottom), never negative.
+pub fn grid_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let origin = point(
+        bounds.origin.x + px(TERMINAL_PAD_X),
+        bounds.origin.y + px(TERMINAL_PAD_TOP),
+    );
+    let size = gpui::size(
+        (bounds.size.width - px(2.0 * TERMINAL_PAD_X)).max(px(0.0)),
+        (bounds.size.height - px(TERMINAL_PAD_TOP)).max(px(0.0)),
+    );
+    Bounds::new(origin, size)
+}
 
 pub struct TerminalElement {
     view: Entity<TerminalView>,
@@ -62,8 +79,9 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.view
-            .update(cx, |view, cx| view.prepare_frame(bounds, window, cx))
+        self.view.update(cx, |view, cx| {
+            view.prepare_frame(grid_bounds(bounds), window, cx)
+        })
     }
 
     fn paint(
@@ -77,8 +95,13 @@ impl Element for TerminalElement {
         cx: &mut App,
     ) {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            paint_frame(bounds, frame, window, cx)
+            // The default background fills the padding as well.
+            window.paint_quad(fill(bounds, frame.background));
+            paint_frame(grid_bounds(bounds), frame, window, cx)
         });
+        // The grid's own box: input outside it (the padding) is not the
+        // program's.
+        let bounds = grid_bounds(bounds);
         // IME and dead keys reach the view through this, while it has focus.
         let focus = self.view.read(cx).focus_handle().clone();
         window.handle_input(
@@ -135,8 +158,6 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     let ch = frame.cell.height;
     let cell_origin =
         |col: u16, row: usize| point(origin.x + cw * f32::from(col), origin.y + ch * row as f32);
-
-    window.paint_quad(fill(bounds, frame.background));
 
     // Every background first, so a glyph that overhangs its cell (italics)
     // is not covered by the next row's background.

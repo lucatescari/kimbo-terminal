@@ -1,0 +1,273 @@
+//! The tab row under the title bar (spec 9): pill tabs with their index,
+//! name, activity dot and close button, the new tab button and the
+//! "Run a command" pill. Drawn from the window's [`Tabs`] every frame; the
+//! only state it keeps (which tab is hovered) lives in `Tabs`.
+//!
+//! A press on empty row space moves the window and a double-click runs the
+//! title bar setting, as on the title bar. Every control stops the press so
+//! it never starts a move.
+
+use gpui::prelude::*;
+use gpui::{
+    div, px, AnyElement, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
+    Window,
+};
+use kimbo_config::look::{GEIST, GEIST_MONO};
+
+use super::{drag_press, hairline};
+use crate::look::metrics::{
+    ACTIVITY_DOT, ICON_SIZE, LINE, NEW_TAB_BUTTON, RUN_PILL_GAP, RUN_PILL_HEIGHT,
+    RUN_PILL_PAD_LEFT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
+    TAB_CLOSE_ICON, TAB_GAP, TAB_HEIGHT, TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP,
+    TAB_LABEL_MAX_WIDTH, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X,
+};
+use crate::look::ui::{icon, key_cap};
+use crate::look::{text, Icon, Look, TokenKey};
+use crate::tabs::Tabs;
+use crate::{KimboWindow, NewTab};
+
+/// The text of the command pill.
+pub const RUN_COMMAND_TEXT: &str = "Run a command";
+/// The key cap in the command pill.
+pub const RUN_COMMAND_KEY: &str = "⌘K";
+
+/// Test lookup key of tab `ix` (`VisualTestContext::debug_bounds`).
+pub fn tab_selector(ix: usize) -> String {
+    format!("tab-{ix}")
+}
+
+/// Test lookup key of tab `ix`'s name.
+pub fn tab_label_selector(ix: usize) -> String {
+    format!("tab-label-{ix}")
+}
+
+/// Test lookup key of tab `ix`'s close button.
+pub fn tab_close_selector(ix: usize) -> String {
+    format!("tab-close-{ix}")
+}
+
+/// A ring drawn over its parent: like CSS `box-shadow: inset 0 0 0 1px`, it
+/// takes no layout space, so padding is measured from the outer edge.
+fn ring(colour: gpui::Hsla) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded_full()
+        .border(px(LINE))
+        .border_color(colour)
+}
+
+/// Stops a press from reaching the row (which would move the window).
+fn stop_press(el: Stateful<Div>) -> Stateful<Div> {
+    el.on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+        cx.stop_propagation()
+    })
+}
+
+fn tab(
+    tabs: &Tabs,
+    ix: usize,
+    look: &Look,
+    root: &Entity<KimboWindow>,
+    window: &Window,
+) -> Stateful<Div> {
+    let active = ix == tabs.active();
+    let hovered = tabs.is_hovered(ix);
+    // Parity: no close button when there is only one tab.
+    let show_close = tabs.len() > 1 && (active || hovered);
+    let label_colour = if active {
+        look.color(TokenKey::Fg)
+    } else {
+        look.color(TokenKey::Fg2)
+    };
+    let fg3 = look.color(TokenKey::Fg3);
+    let close_hover = look.color(TokenKey::Active);
+    let index = (ix + 1).to_string();
+    let index_width = text::shaped_width(window, &index, GEIST_MONO, 11.0, FontWeight::NORMAL);
+    let label = tabs.label(ix);
+    let label_width = text::shaped_width(window, &label, GEIST, 13.0, FontWeight::NORMAL)
+        .min(px(TAB_LABEL_MAX_WIDTH));
+
+    let on_hover = root.downgrade();
+    let on_press = root.downgrade();
+    let on_close = root.downgrade();
+    div()
+        .id(("tab", ix))
+        .debug_selector(move || tab_selector(ix))
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(TAB_INDEX_GAP))
+        .h(px(TAB_HEIGHT))
+        .pl(px(TAB_PAD_LEFT))
+        .pr(px(if show_close {
+            TAB_ACTIVE_PAD_RIGHT
+        } else {
+            TAB_INACTIVE_PAD_RIGHT
+        }))
+        .rounded_full()
+        .when(active || hovered, |el| el.bg(look.color(TokenKey::Hover)))
+        .on_hover(move |hovered: &bool, _, cx| {
+            let _ = on_hover.update(cx, |this, cx| {
+                if this.tabs_mut().set_hovered(ix, *hovered) {
+                    cx.notify();
+                }
+            });
+        })
+        // A press on a tab selects it and does not move the window.
+        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            let _ = on_press.update(cx, |this, cx| this.activate_tab(ix, window, cx));
+        })
+        // Both texts at their shaped widths (`text::exact_width`).
+        .child(text::exact_width(
+            text::mono_meta(div())
+                .whitespace_nowrap()
+                .text_color(fg3)
+                .child(index),
+            index_width,
+        ))
+        .child(
+            text::exact_width(
+                text::desc(div())
+                    .max_w(px(TAB_LABEL_MAX_WIDTH))
+                    .truncate()
+                    .text_color(label_colour)
+                    .child(label),
+                label_width,
+            )
+            .debug_selector(move || tab_label_selector(ix)),
+        )
+        .when(tabs.has_activity(ix), |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .size(px(ACTIVITY_DOT))
+                    .rounded_full()
+                    .bg(look.color(TokenKey::Fg)),
+            )
+        })
+        .when(show_close, |el| {
+            el.child(
+                stop_press(
+                    div()
+                        .id(("tab-close", ix))
+                        .debug_selector(move || tab_close_selector(ix)),
+                )
+                .role(Role::Button)
+                .aria_label("Close tab")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(TAB_CLOSE))
+                .rounded_full()
+                .hover(move |style| style.bg(close_hover))
+                .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
+                .on_click(move |_, window, cx| {
+                    let _ = on_close.update(cx, |this, cx| this.close_tab(ix, window, cx));
+                }),
+            )
+        })
+        .when(active, |el| el.child(ring(look.color(TokenKey::Line))))
+}
+
+fn new_tab_button(look: &Look) -> Stateful<Div> {
+    let hover = look.color(TokenKey::Hover);
+    stop_press(div().id("new-tab").debug_selector(|| "new-tab".into()))
+        .role(Role::Button)
+        .aria_label("New tab")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(NEW_TAB_BUTTON))
+        .rounded_full()
+        .hover(move |style| style.bg(hover))
+        .child(icon(Icon::Plus, px(ICON_SIZE), look.color(TokenKey::Fg3)))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTab), cx))
+}
+
+/// The command pill. It opens nothing until the palette exists (phase 2).
+fn run_pill(look: &Look) -> Stateful<Div> {
+    let fg2 = look.color(TokenKey::Fg2);
+    stop_press(
+        div()
+            .id("run-command")
+            .debug_selector(|| "run-command".into()),
+    )
+    .role(Role::Button)
+    .aria_label(RUN_COMMAND_TEXT)
+    .relative()
+    .flex()
+    .flex_none()
+    .flex_row()
+    .items_center()
+    .gap(px(RUN_PILL_GAP))
+    .w(px(RUN_PILL_WIDTH))
+    .h(px(RUN_PILL_HEIGHT))
+    .pl(px(RUN_PILL_PAD_LEFT))
+    .pr(px(RUN_PILL_PAD_RIGHT))
+    .rounded_full()
+    .bg(look.color(TokenKey::Surface))
+    .child(icon(Icon::Search, px(ICON_SIZE), fg2))
+    .child(
+        text::desc(div())
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(fg2)
+            .child(RUN_COMMAND_TEXT),
+    )
+    .child(key_cap(RUN_COMMAND_KEY))
+    .child(ring(look.color(TokenKey::LineStrong)))
+}
+
+/// The tab row and its bottom line, for `root`'s `tabs`.
+pub fn tab_row(
+    tabs: &Tabs,
+    look: &Look,
+    root: &Entity<KimboWindow>,
+    window: &Window,
+) -> AnyElement {
+    let tab_list = div()
+        .id("tab-list")
+        .debug_selector(|| "tab-list".into())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(TAB_GAP))
+        .min_w_0()
+        .overflow_hidden()
+        .children((0..tabs.len()).map(|ix| tab(tabs, ix, look, root, window)));
+    div()
+        .flex_none()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id("tab-row")
+                .debug_selector(|| "tab-row".into())
+                .w_full()
+                .h(px(TAB_ROW_HEIGHT))
+                .px(px(TAB_ROW_PAD_X))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(TAB_GAP))
+                .overflow_hidden()
+                .bg(look.color(TokenKey::Chrome))
+                .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
+                    drag_press(event.click_count, window, cx)
+                })
+                .child(tab_list)
+                .child(new_tab_button(look))
+                .child(div().flex_1())
+                .child(run_pill(look)),
+        )
+        .child(hairline(look))
+        .into_any_element()
+}

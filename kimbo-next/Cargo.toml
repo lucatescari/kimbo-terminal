@@ -63,7 +63,9 @@ engine-alacritty = ["dep:alacritty_terminal"]
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 window-vibrancy = "0.8"
-objc2 = "0.6"
+# `exception`: the blur probe (src/platform/scrim_probe.rs) catches an
+# Objective-C exception from a private key path instead of aborting.
+objc2 = { version = "0.6", features = ["exception"] }
 # The app's own version, from its bundle (src/version.rs). Already in the
 # lock (gpui's tree).
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -71,6 +73,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSBundle",
     "NSString",
     "NSDictionary",
+    "NSGeometry",
+    "NSValue",
+    "NSArray",
 ] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
@@ -79,9 +84,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2",
     "NSAppearance",
+    "NSBezierPath",
+    "NSColor",
     "NSEvent",
+    "NSImage",
     "NSResponder",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
 ] }
 
@@ -132,6 +141,12 @@ name = "term_pixels"
 path = "tests/term_pixels.rs"
 harness = false
 
+# Bundled fonts and the terminal font: same runner pattern as term_pixels.
+[[test]]
+name = "look_pixels"
+path = "tests/look_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]
@@ -160,6 +175,14 @@ name = "accessibility"
 path = "tests/accessibility.rs"
 harness = false
 
+# The blur probe (KIMBO_NEXT_BLUR_PROBE): a real window's view tree, hit
+# tests and in-process key events, so a real gpui `Application` on the
+# main thread, as in vibrancy.
+[[test]]
+name = "blur_probe"
+path = "tests/blur_probe.rs"
+harness = false
+
 # The engines run optimized in debug and test builds. The pane tests time
 # how long the UI waits for the engine during a flood; an unoptimized
 # engine is about ten times slower and makes those bounds measure the build
@@ -169,3 +192,11 @@ opt-level = 3
 
 [profile.dev.package.alacritty_terminal]
 opt-level = 3
+
+# Compares a 1280 x 800 window with measures taken from the design boards
+# (kimbo-dark and kimbo-light). Real Metal frames, own runner, as
+# look_pixels. `-- --regen` rewrites the measures from the board PNGs.
+[[test]]
+name = "look_boards"
+path = "tests/look_boards.rs"
+harness = false

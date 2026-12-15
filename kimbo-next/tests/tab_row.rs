@@ -1,0 +1,407 @@
+//! The tab row's layout under the gpui test platform: which controls are
+//! laid out and where, read through `VisualTestContext::debug_bounds` (the
+//! bounds of the last drawn frame, by the fixed `debug_selector` names of
+//! `chrome::tab_row`). What the row looks like is checked in pixels in
+//! `tests/look_pixels.rs`.
+//!
+//! Every tab runs a real pane: `/bin/sh` with an empty `ENV` and a
+//! temporary `HOME`.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{px, size, Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
+use kimbo_next::look::metrics::TAB_LABEL_MAX_WIDTH;
+use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
+
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Windows and tabs opened from now on run `/bin/sh -c script arg`.
+fn install(cx: &mut TestAppContext, script: &str, arg: &str) {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-tab-row-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        script.into(),
+        arg.into(),
+    ]);
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        cx.set_global(TempHome(home));
+    });
+}
+
+async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    (handle, vcx)
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn bounds(vcx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+    draw(vcx);
+    vcx.debug_bounds(selector)
+}
+
+const TAB: [&str; 8] = [
+    "tab-0", "tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-6", "tab-7",
+];
+const TAB_LABEL: [&str; 8] = [
+    "tab-label-0",
+    "tab-label-1",
+    "tab-label-2",
+    "tab-label-3",
+    "tab-label-4",
+    "tab-label-5",
+    "tab-label-6",
+    "tab-label-7",
+];
+const TAB_CLOSE: [&str; 2] = ["tab-close-0", "tab-close-1"];
+
+const IDLE: &str = "stty -echo; exec cat >/dev/null";
+
+/// Parity: one tab has no close button. With two, the tab in front has
+/// one and the other (not hovered) has none.
+#[gpui::test]
+async fn single_tab_has_no_close_button(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    assert!(bounds(&mut vcx, TAB[0]).is_some(), "the tab is drawn");
+    assert_eq!(
+        bounds(&mut vcx, TAB_CLOSE[0]),
+        None,
+        "a single tab has a close button"
+    );
+
+    vcx.simulate_keystrokes("cmd-t");
+    let active = handle
+        .update(&mut vcx, |root, _, _| root.tabs().active())
+        .unwrap();
+    assert_eq!(active, 1);
+    let close = bounds(&mut vcx, TAB_CLOSE[1]).expect("the tab in front has a close button");
+    let tab = bounds(&mut vcx, TAB[1]).expect("tab 1 drawn");
+    assert!(
+        tab.contains(&close.origin) && tab.contains(&close.bottom_right()),
+        "the close button {close:?} lies inside its tab {tab:?}"
+    );
+    assert_eq!(close.size, size(px(18.0), px(18.0)));
+    assert_eq!(
+        bounds(&mut vcx, TAB_CLOSE[0]),
+        None,
+        "the tab behind has a close button while not hovered"
+    );
+}
+
+/// Review Focus 5: at the minimum window size (600 x 400) with eight tabs
+/// whose titles are 80 characters, the title ends before the Split pane
+/// button, every name is cut at 200 px, and the tab list ends before the
+/// new tab button and the command pill: a tab that does not fit starts
+/// inside the list and is cut by it (no tab is laid out under the pill
+/// except past the list's clipping edge).
+#[gpui::test]
+async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
+    let title = format!("{:x<80}", "long-title-");
+    assert_eq!(title.len(), 80);
+    install(
+        cx,
+        "stty -echo; printf '\\033]0;%s\\007' \"$0\"; exec cat >/dev/null",
+        &title,
+    );
+    let (handle, mut vcx) = open(cx).await;
+    for _ in 1..8 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_resize(size(px(600.0), px(400.0)));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        draw(&mut vcx);
+        let labels: Vec<String> = handle
+            .update(&mut vcx, |root, _, _| {
+                (0..root.tabs().len())
+                    .map(|ix| root.tabs().label(ix))
+                    .collect()
+            })
+            .unwrap();
+        if labels.len() == 8 && labels.iter().all(|l| *l == title) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "labels: {labels:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let split = bounds(&mut vcx, "split-pane").expect("Split pane button drawn");
+    let title_box = bounds(&mut vcx, "title").expect("title drawn");
+    assert!(
+        title_box.right() <= split.left(),
+        "the title {title_box:?} runs into the Split pane button {split:?}"
+    );
+
+    let pill = bounds(&mut vcx, "run-command").expect("command pill drawn");
+    let new_tab = bounds(&mut vcx, "new-tab").expect("new tab button drawn");
+    let list = bounds(&mut vcx, "tab-list").expect("tab list drawn");
+    assert_eq!(pill.right(), px(600.0 - 8.0), "the pill keeps its place");
+    assert_eq!(pill.size, size(px(260.0), px(30.0)));
+    assert!(
+        list.right() <= new_tab.left() && new_tab.right() <= pill.left(),
+        "list {list:?}, new tab {new_tab:?}, pill {pill:?} overlap"
+    );
+    assert!(list.left() >= px(8.0));
+
+    // Tabs keep their order and width (they do not shrink); those past
+    // the list's right edge are cut by it.
+    let mut fully_shown = 0;
+    let mut previous_right = list.left();
+    for ix in 0..8 {
+        let tab = bounds(&mut vcx, TAB[ix]).expect("tab drawn");
+        let label = bounds(&mut vcx, TAB_LABEL[ix]).expect("label drawn");
+        assert!(
+            label.size.width <= px(TAB_LABEL_MAX_WIDTH),
+            "tab {ix}'s name is {label:?} wide"
+        );
+        assert!(
+            tab.left() >= previous_right,
+            "tab {ix} {tab:?} overlaps the tab before it (ends at {previous_right:?})"
+        );
+        previous_right = tab.right();
+        if tab.right() <= list.right() {
+            fully_shown += 1;
+        }
+    }
+    assert!(fully_shown >= 1, "no tab fits in the list {list:?}");
+    assert!(
+        fully_shown < 8,
+        "eight 80-character tabs all fit in {list:?}"
+    );
+}
+
+/// The title bar shows the active tab's name after `kimbo /`, and follows
+/// it when the tab in front changes or its program sets a title: the
+/// title's laid-out width grows with the longer name in the same frame.
+#[gpui::test]
+async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
+    install(
+        cx,
+        "stty -echo; while IFS= read -r l; do printf \"$l\"; done",
+        "",
+    );
+    let (handle, mut vcx) = open(cx).await;
+    let shown = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, cx| {
+                root.title_bar().read(cx).title().to_string()
+            })
+            .unwrap()
+    };
+    draw(&mut vcx);
+    // No title set: the tab is named after its launch folder, read when it
+    // opened (the shell inherits this test process's folder).
+    let launch_folder = std::env::current_dir().expect("a current folder");
+    let folder_name = launch_folder
+        .file_name()
+        .expect("not the root")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(shown(&mut vcx), folder_name);
+    let short = bounds(&mut vcx, "title").expect("title drawn");
+
+    vcx.simulate_keystrokes("cmd-t");
+    let second = handle
+        .update(&mut vcx, |root, _, _| root.tabs().view(1).clone())
+        .unwrap();
+    let wrote = vcx.update(|_, cx| {
+        second
+            .read(cx)
+            .pane()
+            .write(b"\\033]0;a-much-longer-tab-name\\007\n")
+    });
+    assert!(wrote);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown(&mut vcx) != "a-much-longer-tab-name" {
+        assert!(Instant::now() < deadline, "title: {}", shown(&mut vcx));
+        std::thread::sleep(Duration::from_millis(20));
+        draw(&mut vcx);
+    }
+    let long = bounds(&mut vcx, "title").expect("title drawn");
+    assert!(
+        long.size.width > short.size.width + px(50.0),
+        "the title did not grow with the name: {short:?} then {long:?}"
+    );
+    // The boards centre the title in the bar's padded box (16 px left,
+    // 12 px right): 16 + (900 - 28) / 2 = 452. Its parts keep their shaped
+    // (fractional) widths, and gpui snaps each edge to the device pixel
+    // grid (0.5 px at scale 2), so the centre may sit 0.25 px off.
+    let centre = f32::from(long.center().x);
+    assert!(
+        (centre - 452.0).abs() <= 0.25,
+        "the title is centred at x {centre}, not 452 (between the bar's paddings)"
+    );
+
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    assert_eq!(
+        shown(&mut vcx),
+        folder_name,
+        "the title follows the tab in front"
+    );
+    assert_eq!(bounds(&mut vcx, "title").expect("title drawn"), short);
+}
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle.update(vcx, |root, _, _| root.tabs().len()).unwrap()
+}
+
+fn active_tab(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .unwrap()
+}
+
+/// The centre of the control `selector` in the last frame.
+fn centre_of(vcx: &mut VisualTestContext, selector: &'static str) -> gpui::Point<Pixels> {
+    bounds(vcx, selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"))
+        .center()
+}
+
+/// Clicking the close button of the tab in front (of two) closes that tab.
+#[gpui::test]
+async fn clicking_tab_close_closes_the_tab(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(active_tab(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, TAB_CLOSE[1]);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        tab_count(&mut vcx, handle),
+        1,
+        "the close button closed no tab"
+    );
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1, "the window stays");
+}
+
+/// Clicking the new tab button opens a tab in front.
+#[gpui::test]
+async fn clicking_new_tab_opens_a_tab(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, "new-tab");
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        tab_count(&mut vcx, handle),
+        2,
+        "the new tab button opened nothing"
+    );
+    assert_eq!(active_tab(&mut vcx, handle), 1, "the new tab is in front");
+}
+
+/// Clicking the pill of a tab behind brings it to the front.
+#[gpui::test]
+async fn clicking_an_inactive_tab_activates_it(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(active_tab(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        active_tab(&mut vcx, handle),
+        0,
+        "the click did not select tab 1"
+    );
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+}
+
+/// The pointer over a tab behind gives it its close button; the pointer
+/// leaving takes it away again.
+#[gpui::test]
+async fn hovering_an_inactive_tab_shows_its_close_button(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (_handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    assert!(
+        bounds(&mut vcx, TAB_CLOSE[0]).is_some(),
+        "the hovered tab behind has no close button"
+    );
+    vcx.simulate_mouse_move(
+        gpui::point(px(300.0), px(200.0)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    assert_eq!(
+        bounds(&mut vcx, TAB_CLOSE[0]),
+        None,
+        "the close button stayed"
+    );
+}
+
+/// Losing focus drops the tab hover, as the title bar drops its light
+/// hover: minimizing hides the window with the pointer still on a tab and
+/// no mouse-leave event, so the tab would come back hovered.
+///
+/// The deactivation goes through `KimboWindow::set_window_focused(false)`,
+/// the call the window's activation observer makes, with no frame in
+/// between. A full `deactivate_window` cannot show the bug on the test
+/// platform: its pointer is always at (0, 0), so gpui re-hit-tests it off
+/// the tab on every activation change and clears the hover by itself.
+#[gpui::test]
+async fn losing_focus_clears_tab_hover(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    let hovered = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().is_hovered(0))
+            .unwrap()
+    };
+    assert!(hovered(&mut vcx));
+
+    let still = handle
+        .update(&mut vcx, |root, window, cx| {
+            root.set_window_focused(false, window, cx);
+            root.tabs().is_hovered(0)
+        })
+        .unwrap();
+    assert!(!still, "the tab hover survived losing focus");
+    // Through the platform as well: deactivated, then shown again.
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(!hovered(&mut vcx));
+    assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
+}

@@ -15,27 +15,29 @@ use gpui::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kimbo_config::JsonTheme;
+use kimbo_config::look::{builtin, BUILTIN_SLUGS};
 use kimbo_next::chrome::{
     bar_background, brighten, glyph_selector, light_bounds, light_color, TrafficLight, GLYPH_FADE,
     HOVER_BRIGHTNESS, LIGHT_HOVER_FADE,
 };
+use kimbo_next::look::metrics::{PANE_TOP, TAB_ROW_HEIGHT, TAB_ROW_TOP};
+use kimbo_next::look::{self, Look};
 use kimbo_next::{
     main_window_options, open_main_window, KimboWindow, WindowControl, WindowControls,
 };
 
-fn theme(name: &str) -> kimbo_config::JsonResolvedTheme {
-    JsonTheme::builtin(name).expect("builtin theme").resolve()
+/// The look with built-in theme `name` at window opacity `opacity`.
+fn theme(name: &str, opacity: f32) -> Look {
+    Look {
+        theme: builtin(name).expect("builtin theme"),
+        opacity,
+        ..Look::builtin_default()
+    }
 }
 
-fn fg_of(name: &str) -> Rgba {
-    let (r, g, b) = kimbo_config::theme::parse_hex(&theme(name).foreground).expect("fg hex");
-    Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: 1.0,
-    }
+/// The colour `light_color` gives `light` in built-in theme `name`.
+fn light_in(name: &str, light: TrafficLight, focused: bool, hovered_group: bool) -> Rgba {
+    light_color(light, focused, hovered_group, &theme(name, 1.0))
 }
 
 fn centre(light: TrafficLight) -> Point<Pixels> {
@@ -175,7 +177,7 @@ async fn clicking_light_does_not_start_drag(cx: &mut TestAppContext) {
     let (handle, mut vcx) = open(cx).await;
     // The gap between two lights belongs to the light group, as in the Tauri
     // app, so it must not start a drag either.
-    let gap = point(px(28.0), px(18.0));
+    let gap = point(px(32.0), px(22.0));
     vcx.simulate_click(gap, Modifiers::none());
     assert_eq!(calls(&vcx, handle.into()), vec![]);
     for light in TrafficLight::ALL {
@@ -201,12 +203,14 @@ async fn mouse_down_on_bar_starts_drag(cx: &mut TestAppContext) {
     assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::StartMove]);
 }
 
+/// Below the title bar and the tab row is the terminal: a press there
+/// does not move the window.
 #[gpui::test]
-async fn mouse_down_below_bar_does_not_start_drag(cx: &mut TestAppContext) {
+async fn mouse_down_below_the_chrome_rows_does_not_start_drag(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     vcx.simulate_mouse_down(
-        point(px(200.0), px(37.0)),
+        point(px(200.0), px(PANE_TOP + 1.0)),
         MouseButton::Left,
         Modifiers::none(),
     );
@@ -251,31 +255,39 @@ async fn hovering_group_shows_glyphs(cx: &mut TestAppContext) {
 async fn hovering_a_light_brightens_only_that_light(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let fg = fg_of("kimbo-dark");
     hover(&mut vcx, centre(TrafficLight::Close));
     let fills: Vec<Rgba> = TrafficLight::ALL
         .iter()
         .map(|l| bar(&mut vcx, handle, |b| b.light_fill(*l)))
         .collect();
+    // The pointer is in the group, so every light has its macOS colour.
     assert_eq!(
         fills[0],
-        brighten(light_color(TrafficLight::Close, true, fg), HOVER_BRIGHTNESS)
+        brighten(
+            light_in("kimbo-dark", TrafficLight::Close, true, true),
+            HOVER_BRIGHTNESS
+        )
     );
-    assert_eq!(fills[1], light_color(TrafficLight::Minimize, true, fg));
-    assert_eq!(fills[2], light_color(TrafficLight::Zoom, true, fg));
+    assert_eq!(
+        fills[1],
+        light_in("kimbo-dark", TrafficLight::Minimize, true, true)
+    );
+    assert_eq!(
+        fills[2],
+        light_in("kimbo-dark", TrafficLight::Zoom, true, true)
+    );
 }
 
 #[gpui::test]
 async fn deactivation_switches_to_unfocused(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let fg = fg_of("kimbo-dark");
     hover(&mut vcx, centre(TrafficLight::Zoom));
     assert!(bar(&mut vcx, handle, |b| b.is_focused()));
     assert!(bar(&mut vcx, handle, |b| b.glyphs_visible()));
     assert_eq!(
         bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Close)),
-        light_color(TrafficLight::Close, true, fg)
+        light_in("kimbo-dark", TrafficLight::Close, true, true)
     );
 
     vcx.deactivate_window();
@@ -287,11 +299,11 @@ async fn deactivation_switches_to_unfocused(cx: &mut TestAppContext) {
     );
     assert_eq!(
         bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Close)),
-        light_color(TrafficLight::Close, false, fg)
+        light_in("kimbo-dark", TrafficLight::Close, false, false)
     );
     assert_eq!(
         bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Minimize)),
-        light_color(TrafficLight::Minimize, false, fg)
+        light_in("kimbo-dark", TrafficLight::Minimize, false, false)
     );
 
     vcx.update(|window, _| window.activate_window());
@@ -303,34 +315,32 @@ async fn deactivation_switches_to_unfocused(cx: &mut TestAppContext) {
 async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let dark = theme("kimbo-dark");
-    let light = theme("kimbo-light");
+    let dark = theme("kimbo-dark", 1.0);
+    let light = theme("kimbo-light", 0.8);
     assert_eq!(
         bar(&mut vcx, handle, |b| b.background()),
-        bar_background(&dark, 1.0)
+        bar_background(&dark)
     );
 
     handle
         .update(&mut vcx, |root, _, cx| {
             root.set_opacity(0.8, cx);
-            root.set_theme(light.clone(), cx);
+            look::set_theme(cx, light.theme.clone());
         })
         .unwrap();
     vcx.run_until_parked();
 
     assert_eq!(
         bar(&mut vcx, handle, |b| b.background()),
-        bar_background(&light, 0.8)
+        bar_background(&light)
     );
-    let name = handle
-        .update(&mut vcx, |root, _, _| root.theme().name.clone())
-        .unwrap();
-    assert_eq!(name, light.name);
+    let name = vcx.update(|_, cx| look::current(cx).theme.name.clone());
+    assert_eq!(name, light.theme.name);
 
     vcx.deactivate_window();
     assert_eq!(
         bar(&mut vcx, handle, |b| b.light_fill(TrafficLight::Zoom)),
-        light_color(TrafficLight::Zoom, false, fg_of("kimbo-light")),
+        light_in("kimbo-light", TrafficLight::Zoom, false, false),
         "unfocused lights follow the new theme's foreground"
     );
 }
@@ -339,12 +349,12 @@ async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
 async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let names = kimbo_config::theme::BUILTIN_JSON_NAMES;
+    let names = BUILTIN_SLUGS;
     let current = |vcx: &mut VisualTestContext| {
         handle
             .update(vcx, |root, _, cx| {
                 (
-                    root.theme().name.clone(),
+                    look::current(cx).theme.name.clone(),
                     root.title_bar().read(cx).background(),
                 )
             })
@@ -353,20 +363,20 @@ async fn cmd_shift_t_cycles_builtin_themes(cx: &mut TestAppContext) {
     let (first, _) = current(&mut vcx);
     let start = names
         .iter()
-        .position(|n| theme(n).name == first)
+        .position(|n| theme(n, 1.0).theme.name == first)
         .expect("starts on a builtin theme");
     assert_eq!(names[start], "kimbo-dark");
     for step in 1..=names.len() {
         vcx.simulate_keystrokes("cmd-shift-t");
-        let expected = theme(names[(start + step) % names.len()]);
+        let expected = theme(names[(start + step) % names.len()], 1.0);
         let (name, bg) = current(&mut vcx);
-        assert_eq!(name, expected.name);
-        assert_eq!(bg, bar_background(&expected, 1.0));
+        assert_eq!(name, expected.theme.name);
+        assert_eq!(bg, bar_background(&expected));
     }
 }
 
 #[gpui::test]
-async fn two_windows_keep_separate_state(cx: &mut TestAppContext) {
+async fn two_windows_keep_separate_focus_and_share_the_theme(cx: &mut TestAppContext) {
     install(cx);
     let (a, mut vcx_a) = open(cx).await;
     let (b, mut vcx_b) = open(cx).await;
@@ -379,16 +389,71 @@ async fn two_windows_keep_separate_state(cx: &mut TestAppContext) {
     assert_eq!(calls(&vcx_b, b.into()), vec![WindowControl::Close]);
     assert_eq!(calls(&vcx_a, a.into()), vec![], "a recorded b's click");
 
-    b.update(&mut vcx_b, |root, _, cx| {
-        root.set_theme(theme("kimbo-light"), cx)
+    // The theme is shared (one `Look` for the app): a change made from
+    // b's side reaches a, which nobody touched.
+    b.update(&mut vcx_b, |_, _, cx| {
+        look::set_theme(cx, builtin("kimbo-light").expect("builtin theme"))
     })
     .unwrap();
     vcx_b.run_until_parked();
     assert_eq!(
         bar(&mut vcx_a, a, |t| t.background()),
-        bar_background(&theme("kimbo-dark"), 1.0),
-        "a theme change on b leaked into a"
+        bar_background(&theme("kimbo-light", 1.0)),
+        "a theme change on b did not reach a"
     );
+}
+
+/// A point in the tab row's empty space: right of the new tab button,
+/// left of the command pill, at the row's vertical centre.
+fn empty_tab_row_space() -> Point<Pixels> {
+    point(px(300.0), px(TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0))
+}
+
+#[gpui::test]
+async fn mouse_down_on_empty_tab_row_starts_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_mouse_down(empty_tab_row_space(), MouseButton::Left, Modifiers::none());
+    assert_eq!(calls(&vcx, handle.into()), vec![WindowControl::StartMove]);
+}
+
+#[gpui::test]
+async fn double_click_on_empty_tab_row_calls_titlebar_double_click_once(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    double_click(&mut vcx, empty_tab_row_space());
+    assert_eq!(
+        calls(&vcx, handle.into()),
+        vec![WindowControl::StartMove, WindowControl::TitlebarDoubleClick]
+    );
+}
+
+/// The Split pane and Settings buttons, the tab, the new tab button and
+/// the command pill are controls: a press on them never moves the window.
+/// The two title bar buttons do nothing yet (phase 2).
+#[gpui::test]
+async fn presses_on_chrome_controls_do_not_move_the_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let width = vcx.update(|window, _| window.viewport_size().width);
+    let centre_y = px(TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0);
+    let points = [
+        // Settings, then Split pane: 32 px buttons, 12 px from the right.
+        point(width - px(12.0 + 16.0), px(22.0)),
+        point(width - px(12.0 + 32.0 + 2.0 + 16.0), px(22.0)),
+        // The first tab, 4 px into its pill.
+        point(px(8.0 + 4.0), centre_y),
+        // The command pill, 4 px into it from the left.
+        point(width - px(8.0 + 260.0 - 4.0), centre_y),
+    ];
+    for at in points {
+        vcx.simulate_click(at, Modifiers::none());
+    }
+    assert_eq!(calls(&vcx, handle.into()), vec![]);
+    let tabs = handle
+        .update(&mut vcx, |root, _, _| root.tabs().len())
+        .unwrap();
+    assert_eq!(tabs, 1, "no control opened a tab");
 }
 
 #[gpui::test]
@@ -451,8 +516,7 @@ async fn glyphs_fade_in_over_120ms_and_reverse_without_a_jump(cx: &mut TestAppCo
 async fn light_brightens_over_100ms(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let fg = fg_of("kimbo-dark");
-    let base = light_color(TrafficLight::Zoom, true, fg);
+    let base = light_in("kimbo-dark", TrafficLight::Zoom, true, true);
     let lit = brighten(base, HOVER_BRIGHTNESS);
     let now = |vcx: &mut VisualTestContext| {
         handle
@@ -744,7 +808,6 @@ async fn window_menu_items_reach_the_window_controls(cx: &mut TestAppContext) {
 async fn losing_focus_clears_hover(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let fg = fg_of("kimbo-dark");
     hover(&mut vcx, centre(TrafficLight::Minimize));
     cx.executor().advance_clock(GLYPH_FADE);
     assert_eq!(
@@ -769,7 +832,7 @@ async fn losing_focus_clears_hover(cx: &mut TestAppContext) {
     assert!(!glyphs);
     assert_eq!(
         fill,
-        light_color(TrafficLight::Minimize, false, fg),
+        light_in("kimbo-dark", TrafficLight::Minimize, false, false),
         "the unfocused minimize light is still brightened"
     );
 
@@ -789,10 +852,12 @@ async fn losing_focus_clears_hover(cx: &mut TestAppContext) {
                 .light_fill_now(TrafficLight::Minimize, cx)
         })
         .unwrap();
+    // Focus came back with no pointer event: the group is not hovered,
+    // so the light is the grey at rest, not brightened.
     assert_eq!(
         drawn,
-        light_color(TrafficLight::Minimize, true, fg),
-        "the minimize light came back brightened"
+        light_in("kimbo-dark", TrafficLight::Minimize, true, false),
+        "the minimize light came back brightened or coloured"
     );
     assert!(
         near(glyph_opacity(&mut vcx, handle), 0.0),
@@ -806,7 +871,6 @@ async fn losing_focus_clears_hover(cx: &mut TestAppContext) {
 async fn hover_does_not_survive_deactivation(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let fg = fg_of("kimbo-dark");
     hover(&mut vcx, centre(TrafficLight::Close));
     cx.executor().advance_clock(GLYPH_FADE);
     assert_eq!(
@@ -831,8 +895,8 @@ async fn hover_does_not_survive_deactivation(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(
         drawn,
-        light_color(TrafficLight::Close, true, fg),
-        "the close light came back brightened"
+        light_in("kimbo-dark", TrafficLight::Close, true, false),
+        "the close light came back brightened or coloured"
     );
     assert!(
         near(glyph_opacity(&mut vcx, handle), 0.0),

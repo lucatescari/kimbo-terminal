@@ -1,27 +1,30 @@
-//! What a window starts from: today's settings, theme and tabs, read
+//! What a window starts from: today's settings, look and tabs, read
 //! through [`DataPaths`] (own folder first, then today's Kimbo, read only).
 //!
-//! `run()` installs a [`Startup`] global; `KimboWindow::new` opens one tab
-//! per saved tab and saves its own changes through the same `DataPaths`.
-//! Without the global (tests, the bench) a window opens as before: one tab,
-//! kimbo-dark, and nothing is saved.
+//! `run()` installs a [`Startup`] global ([`install`], which also makes its
+//! [`Look`] the shared one); `KimboWindow::new` opens one tab per saved tab
+//! and saves its own changes through the same `DataPaths`. Without the
+//! global (tests, the bench) a window opens as before: one tab, the
+//! built-in look, and nothing is saved.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use kimbo_config::bridge::BridgeSession;
-use kimbo_config::{AppConfig, JsonResolvedTheme};
 
 use crate::data::DataPaths;
+use crate::look::{self, sources::load_look, Look};
 
 /// The window session `session_tabs` reads and `save_session` writes.
 pub const MAIN_WINDOW: &str = "main";
 
 pub struct Startup {
     pub data: DataPaths,
-    pub config: AppConfig,
-    pub theme: JsonResolvedTheme,
+    /// The look today's settings give ([`load_look`]): own `config.toml`
+    /// over today's, the theme from own `themes/`, then today's, then the
+    /// built-ins.
+    pub look: Look,
     /// One entry per tab: the folder it opens in (`None`: the default).
     pub tabs: Vec<Option<PathBuf>>,
     pub active: usize,
@@ -33,8 +36,7 @@ impl gpui::Global for Startup {}
 
 impl Startup {
     pub fn load(data: DataPaths) -> Startup {
-        let config = data.load_config();
-        let theme = data.theme_for(&config);
+        let look = load_look(&data);
         let (tabs, active) = session_tabs(data.load_session().as_ref());
         let home = std::env::var_os("HOME")
             .filter(|h| !h.is_empty())
@@ -42,8 +44,7 @@ impl Startup {
             .filter(|h| h.is_dir());
         Startup {
             data,
-            config,
-            theme,
+            look,
             tabs,
             active,
             home,
@@ -54,6 +55,13 @@ impl Startup {
     pub fn launch_dir(&self, cwd: Option<PathBuf>) -> Option<PathBuf> {
         cwd.or_else(|| self.home.clone())
     }
+}
+
+/// Sets `startup` as the [`Startup`] global and its look as the shared
+/// [`Look`] (every window redraws). Call before opening the main window.
+pub fn install(cx: &mut gpui::App, startup: Startup) {
+    look::install(cx, startup.look.clone());
+    cx.set_global(startup);
 }
 
 /// Writes session snapshots off the UI thread, one at a time, newest wins:

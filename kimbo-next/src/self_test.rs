@@ -10,7 +10,7 @@
 //! Steps, all within [`TIMEOUT`] (exit code 3 when it runs out):
 //! 1. For each tab: bring it to the front, wait for its first frame, ask
 //!    the shell for its folder as the tab title (OSC 2), wait for the label.
-//! 2. Switch the theme through `cycle_theme` (saves `config.toml`).
+//! 2. Switch the theme through `cycle_theme` (saves own `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file.
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
@@ -183,9 +183,12 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
             let font = root
                 .terminal()
                 .map_or(0.0, |view| view.read(cx).font().size);
+            // The theme's `chrome` token is its title bar colour
+            // (`titleBar.background` in today's format).
+            let look = crate::look::current(cx);
             (
-                root.theme().name.clone(),
-                root.theme().titlebar_bg.clone(),
+                look.theme.name.clone(),
+                look.tokens().chrome.to_hex().to_ascii_lowercase(),
                 font,
             )
         })?;
@@ -252,8 +255,8 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         tab_titles,
         startup_theme,
         startup_titlebar_bg,
-        font_size,
-        theme_after: theme_after.to_string(),
+        font_size: f64::from(font_size),
+        theme_after,
         imported_theme,
         tabs_after,
         version: crate::version::current().version,

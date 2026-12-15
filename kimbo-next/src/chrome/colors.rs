@@ -1,15 +1,22 @@
 //! Title bar and traffic light colours.
 
-use gpui::{rgb, Rgba};
+use gpui::{rgb, rgba, Rgba};
 
 use super::geometry::TrafficLight;
+use crate::look::{Look, TokenKey};
 
-pub fn light_color(light: TrafficLight, focused: bool, theme_fg: Rgba) -> Rgba {
+/// A light's fill. Unfocused: the look's `fg` at 12 %. Focused: the
+/// `active` token at rest (the boards' grey) and the macOS colours while
+/// the pointer is over the light group (spec ruling 1).
+pub fn light_color(light: TrafficLight, focused: bool, hovered_group: bool, look: &Look) -> Rgba {
     if !focused {
         return Rgba {
             a: 0.12,
-            ..theme_fg
+            ..look.rgba(TokenKey::Fg)
         };
+    }
+    if !hovered_group {
+        return look.rgba(TokenKey::Active);
     }
     match light {
         TrafficLight::Close => rgb(0xff5f57),
@@ -18,28 +25,26 @@ pub fn light_color(light: TrafficLight, focused: bool, theme_fg: Rgba) -> Rgba {
     }
 }
 
-pub fn bar_background(theme: &kimbo_config::JsonResolvedTheme, opacity: f32) -> Rgba {
-    // An unparsable hex falls back to black, so a broken theme still gives a
-    // visible bar instead of a panic.
-    let (r, g, b) = kimbo_config::theme::parse_hex(&theme.titlebar_bg).unwrap_or((0, 0, 0));
-    Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: opacity.clamp(0.0, 1.0),
+/// The 1 px inner ring of a focused light: `line-strong` around the grey
+/// at rest, and the macOS rim (black at 20 %) around the coloured lights.
+/// Unfocused lights have none.
+pub fn light_ring(focused: bool, hovered_group: bool, look: &Look) -> Option<Rgba> {
+    match (focused, hovered_group) {
+        (false, _) => None,
+        (true, false) => Some(look.rgba(TokenKey::LineStrong)),
+        (true, true) => Some(rgba(0x00000033)),
     }
 }
 
-/// The theme's foreground colour, used for unfocused lights. An unparsable
-/// hex falls back to white so unfocused lights stay visible on dark bars.
-pub fn theme_foreground(theme: &kimbo_config::JsonResolvedTheme) -> Rgba {
-    let (r, g, b) = kimbo_config::theme::parse_hex(&theme.foreground).unwrap_or((255, 255, 255));
-    Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: 1.0,
-    }
+/// The bar: the look's `chrome` token, its alpha multiplied by the window
+/// opacity.
+pub fn bar_background(look: &Look) -> Rgba {
+    look.rgba(TokenKey::Chrome)
+}
+
+/// The look's `fg` token.
+pub fn theme_foreground(look: &Look) -> Rgba {
+    look.rgba(TokenKey::Fg)
 }
 
 /// Straight per-channel blend from `a` (t = 0) to `b` (t = 1).
@@ -66,10 +71,15 @@ pub fn brighten(c: Rgba, factor: f32) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kimbo_config::JsonTheme;
+    use crate::look::Color;
+    use kimbo_config::look::builtin;
 
-    fn theme(name: &str) -> kimbo_config::JsonResolvedTheme {
-        JsonTheme::builtin(name).expect("builtin theme").resolve()
+    fn look(slug: &str, opacity: f32) -> Look {
+        Look {
+            theme: builtin(slug).expect("builtin theme"),
+            opacity,
+            ..Look::builtin_default()
+        }
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -77,51 +87,82 @@ mod tests {
     }
 
     #[test]
-    fn focused_colours_are_exact() {
-        let fg = rgb(0xffffff);
-        assert_eq!(light_color(TrafficLight::Close, true, fg), rgb(0xff5f57));
-        assert_eq!(light_color(TrafficLight::Minimize, true, fg), rgb(0xfebc2e));
-        assert_eq!(light_color(TrafficLight::Zoom, true, fg), rgb(0x28c840));
-    }
-
-    #[test]
-    fn unfocused_is_fg_at_12_percent() {
-        let fg = rgb(0xc0d0e0);
-        for l in TrafficLight::ALL {
-            let c = light_color(l, false, fg);
-            assert_eq!((c.r, c.g, c.b), (fg.r, fg.g, fg.b));
-            assert!(close(c.a, 0.12), "alpha {}", c.a);
+    fn focused_at_rest_is_the_active_token() {
+        for slug in ["kimbo-dark", "kimbo-light"] {
+            let l = look(slug, 1.0);
+            for light in TrafficLight::ALL {
+                assert_eq!(
+                    light_color(light, true, false, &l),
+                    l.rgba(TokenKey::Active),
+                    "{slug} {light:?}"
+                );
+            }
         }
     }
 
     #[test]
+    fn focused_with_group_hovered_has_the_macos_colours() {
+        let l = look("kimbo-dark", 1.0);
+        assert_eq!(
+            light_color(TrafficLight::Close, true, true, &l),
+            rgb(0xff5f57)
+        );
+        assert_eq!(
+            light_color(TrafficLight::Minimize, true, true, &l),
+            rgb(0xfebc2e)
+        );
+        assert_eq!(
+            light_color(TrafficLight::Zoom, true, true, &l),
+            rgb(0x28c840)
+        );
+    }
+
+    #[test]
+    fn unfocused_is_fg_at_12_percent() {
+        let mut l = look("kimbo-dark", 1.0);
+        l.theme.tokens.fg = Color::opaque(0xc0, 0xd0, 0xe0);
+        let fg = rgb(0xc0d0e0);
+        for light in TrafficLight::ALL {
+            for hovered in [false, true] {
+                let c = light_color(light, false, hovered, &l);
+                assert_eq!((c.r, c.g, c.b), (fg.r, fg.g, fg.b));
+                assert!(close(c.a, 0.12), "alpha {}", c.a);
+            }
+        }
+    }
+
+    #[test]
+    fn ring_is_line_strong_only_at_rest_and_focused() {
+        let l = look("kimbo-dark", 1.0);
+        assert_eq!(
+            light_ring(true, false, &l),
+            Some(l.rgba(TokenKey::LineStrong))
+        );
+        assert_eq!(light_ring(true, true, &l), Some(rgba(0x00000033)));
+        assert_eq!(light_ring(false, false, &l), None);
+        assert_eq!(light_ring(false, true, &l), None);
+    }
+
+    #[test]
     fn bar_background_multiplies_alpha() {
-        let t = theme("kimbo-dark");
-        let full = bar_background(&t, 1.0);
-        assert_eq!(full, rgb(0x141414));
-        assert!(close(bar_background(&t, 0.5).a, 0.5));
-        assert!(close(bar_background(&t, 2.0).a, 1.0));
-        assert!(close(bar_background(&t, -1.0).a, 0.0));
-        let light = bar_background(&theme("kimbo-light"), 1.0);
+        let full = bar_background(&look("kimbo-dark", 1.0));
+        assert_eq!(full, rgb(0x161616));
+        assert!(close(bar_background(&look("kimbo-dark", 0.5)).a, 0.5));
+        assert!(close(bar_background(&look("kimbo-dark", 2.0)).a, 1.0));
+        assert!(close(bar_background(&look("kimbo-dark", -1.0)).a, 0.0));
+        let light = bar_background(&look("kimbo-light", 1.0));
         assert!(light.r > 0.5, "light theme bar should be light");
     }
 
     #[test]
-    fn bar_background_bad_hex_falls_back_to_black() {
-        let mut t = theme("kimbo-dark");
-        t.titlebar_bg = "not-a-colour".into();
-        let c = bar_background(&t, 0.5);
-        assert_eq!((c.r, c.g, c.b), (0.0, 0.0, 0.0));
-        assert!(close(c.a, 0.5));
-    }
-
-    #[test]
-    fn theme_foreground_parses_hex() {
-        let mut t = theme("kimbo-dark");
-        t.foreground = "#336699".into();
-        assert_eq!(theme_foreground(&t), rgb(0x336699));
-        t.foreground = "nope".into();
-        assert_eq!(theme_foreground(&t), rgb(0xffffff));
+    fn theme_foreground_is_the_fg_token() {
+        let mut l = look("kimbo-dark", 0.5);
+        l.theme.tokens.fg = Color::opaque(0x33, 0x66, 0x99);
+        assert_eq!(
+            theme_foreground(&l),
+            rgb(0x336699),
+            "opacity leaves fg alone"
+        );
     }
 
     #[test]

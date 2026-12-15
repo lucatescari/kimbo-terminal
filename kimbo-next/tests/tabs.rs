@@ -129,6 +129,12 @@ fn label(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usi
         .expect("window open")
 }
 
+fn activity(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> bool {
+    handle
+        .update(vcx, |root, _, _| root.tabs().has_activity(ix))
+        .expect("window open")
+}
+
 fn hibernated(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> bool {
     handle
         .update(vcx, |root, _, _| root.tabs().is_hibernated(ix))
@@ -500,15 +506,25 @@ async fn tab_shortcuts_switch_tabs(cx: &mut TestAppContext) {
 }
 
 /// A tab is labelled with the title its program sets (OSC 0/2), and with
-/// the shell's name until then. A bell in a hidden tab marks its label
-/// until the tab is shown.
+/// the shell's name until then. A bell in a hidden tab gives it activity
+/// (drawn as a dot after the label, never in the label's text) until the
+/// tab is shown.
 #[gpui::test]
 async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
     let first = tab_view(&mut vcx, handle, 0);
     wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
-    assert_eq!(label(&mut vcx, handle, 0), "sh", "the shell's name");
+    // No title yet: the label is the launch folder's name, read when the
+    // tab opened (the shell inherits this test process's folder).
+    let launch_folder = std::env::current_dir().expect("a current folder");
+    let folder_name = launch_folder
+        .file_name()
+        .expect("not the root")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(label(&mut vcx, handle, 0), folder_name, "the launch folder");
+    assert!(!activity(&mut vcx, handle, 0));
 
     write(&mut vcx, &first, "\\033]0;build\\007");
     wait_engine(&mut vcx, &first, "the title", |_| true);
@@ -527,16 +543,21 @@ async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
     wait_engine(&mut vcx, &first, "rang", |rows| rows[1] == "rang");
     assert_eq!(
         label(&mut vcx, handle, 0),
-        "• build",
-        "a hidden bell marks it"
+        "build",
+        "the label stays the name; the bell is not in its text"
     );
-    assert_eq!(label(&mut vcx, handle, 1), "sh");
+    assert!(
+        activity(&mut vcx, handle, 0),
+        "a hidden bell gives activity"
+    );
+    assert_eq!(label(&mut vcx, handle, 1), folder_name);
+    assert!(!activity(&mut vcx, handle, 1));
 
     vcx.simulate_keystrokes("cmd-1");
-    assert_eq!(
-        label(&mut vcx, handle, 0),
-        "build",
-        "showing clears the mark"
+    assert_eq!(label(&mut vcx, handle, 0), "build");
+    assert!(
+        !activity(&mut vcx, handle, 0),
+        "showing the tab clears its activity"
     );
 }
 

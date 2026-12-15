@@ -168,6 +168,9 @@ pub struct Pane {
     wake_tx: UnixStream,
     reader: Option<JoinHandle<()>>,
     pid: u32,
+    /// The folder the shell was started in, resolved; `None` when it
+    /// inherits the app's or the folder does not exist.
+    start_cwd: Option<PathBuf>,
 }
 
 /// Tells whether a pane's reader thread has ended, also after the pane is
@@ -186,6 +189,11 @@ impl Pane {
     /// options' size and cell size before it sees any output.
     pub fn spawn(mut engine: Box<dyn TerminalEngine>, opts: PaneOptions) -> anyhow::Result<Pane> {
         engine.resize(opts.cols, opts.rows, opts.cell_px);
+        let start_cwd = opts
+            .cwd
+            .as_ref()
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .filter(|dir| dir.is_dir());
         let pty = PtySession::with_options(PtyOptions {
             shell: opts.shell,
             working_directory: opts.cwd,
@@ -225,6 +233,7 @@ impl Pane {
             wake_tx,
             reader: Some(reader),
             pid,
+            start_cwd,
         })
     }
 
@@ -332,12 +341,22 @@ impl Pane {
         self.pid
     }
 
-    /// The shell's live working directory, from the OS (`proc_pidinfo` on
-    /// macOS, as today's Kimbo asks it). `None` when the shell is gone or
-    /// the OS does not say. The PTY lock is only held for non-blocking
-    /// writes, so this does not wait on a busy program.
-    pub fn shell_cwd(&self) -> Option<PathBuf> {
+    /// The shell's working folder, asked of the OS (`proc_pidinfo` on
+    /// macOS); `None` once it has exited or when the OS does not say. A
+    /// program that changes folder without the shell (OSC 7 only) is not
+    /// seen. Takes the PTY lock briefly: writers hold it only for a
+    /// non-blocking write.
+    pub fn cwd(&self) -> Option<PathBuf> {
         lock(&self.pty).cwd()
+    }
+
+    /// The shell's folder right after [`Pane::spawn`]. The child changes to
+    /// its launch folder after `forkpty` returns, so asking the OS at once
+    /// can still give the app's own folder: this is the launch folder when
+    /// one was given (and exists), else [`Pane::cwd`], which is then the
+    /// folder the shell inherits.
+    pub fn start_cwd(&self) -> Option<PathBuf> {
+        self.start_cwd.clone().or_else(|| self.cwd())
     }
 }
 

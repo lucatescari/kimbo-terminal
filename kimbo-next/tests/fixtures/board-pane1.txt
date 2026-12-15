@@ -1,0 +1,22 @@
+\e[37m~/demo-app\e[0m \e[90mmain\e[0m ❯ ls; git log --graph --oneline --decorate --all
+Cargo.toml    package.json  README.md     \e[34;1msrc\e[0m           tsconfig.json
+docs.md       \e[34;1mpublic\e[0m        \e[34;1mscripts\e[0m       \e[34;1mtests\e[0m         vite.config.ts
+* \e[33md59d2ed\e[0m \e[33m(\e[0m\e[36;1mHEAD\e[0m\e[33m -> \e[0m\e[32;1mmain\e[0m\e[33m)\e[0m fix: debounce store writes
+* \e[33m0ecd6b2\e[0m feat: dark mode toggle
+\e[31m|\e[0m * \e[33m31ac0e6\e[0m \e[33m(\e[0m\e[32;1mfeat\e[0m\e[32;1m/search\e[0m\e[33m)\e[0m feat(search): fuzzy matcher
+\e[31m|/\e[0m
+* \e[33mab84f07\e[0m \e[33m(tag: \e[0m\e[33;1mv0.4.0\e[0m\e[33m)\e[0m perf: lazy-load settings route
+*   \e[33mace4e94\e[0m Merge branch 'feat/dashboard'
+\e[32m|\\e[0m
+\e[32m|\e[0m * \e[33mb438b08\e[0m \e[33m(\e[0m\e[32;1mfeat\e[0m\e[32;1m/dashboard\e[0m\e[33m)\e[0m feat(ui): usage chart
+\e[32m|\e[0m * \e[33m8083113\e[0m feat(ui): dashboard cards
+* \e[32m|\e[0m \e[33md6b41e0\e[0m docs: update README badges
+\e[32m|/\e[0m
+*   \e[33mfbc058b\e[0m Merge branch 'feat/auth'
+\e[35m|\\e[0m
+\e[35m|\e[0m * \e[33m8d0e22b\e[0m \e[33m(\e[0m\e[32;1mfeat\e[0m\e[32;1m/auth\e[0m\e[33m)\e[0m test(auth): cover expiry edge cases
+\e[35m|\e[0m * \e[33mfee2e52\e[0m feat(auth): session tokens
+\e[35m|/\e[0m
+* \e[33m483a414\e[0m feat: app shell and router
+* \e[33me2094aa\e[0m chore: initial scaffold
+\e[37m~/demo-app\e[0m \e[90mmain\e[0m ❯ 

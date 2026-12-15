@@ -6,6 +6,7 @@ pub mod chrome;
 mod controls;
 pub mod data;
 pub mod engine;
+pub mod look;
 mod menus;
 pub mod pane;
 pub mod platform;
@@ -20,7 +21,7 @@ use gpui::{actions, App, Application, KeyBinding, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
-pub use tabs::Tabs;
+pub use tabs::{PaneInfo, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
 pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
 
@@ -56,7 +57,7 @@ actions!(
         ToggleFullscreen,
         /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
         Quit,
-        /// Debug: switch to the next built-in theme.
+        /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
         Paste
@@ -79,7 +80,13 @@ impl gpui::Global for QuitRequests {}
 /// fall through to macOS defaults. ⌘W is Close Tab (File menu), which
 /// closes the window with its last tab; Window > Close (CloseWindow) has no
 /// key of its own.
+///
+/// Installs the built-in [`look::Look`] unless one is set already, so tests
+/// and `--bench` never read the user's files; [`run`] then installs the
+/// user's look through [`install_startup`].
 pub fn init(cx: &mut App) {
+    look::fonts::register(cx);
+    look::init(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-t", NewTab, None),
@@ -122,28 +129,25 @@ pub fn init(cx: &mut App) {
 /// `QuitMode::Explicit`, which would leave a running app with no window and
 /// no way back to one after the red light.
 pub fn application() -> Application {
-    gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed)
+    gpui_platform::application()
+        .with_assets(look::KimboAssets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
 /// Installs the [`startup::Startup`] global from `$HOME` (today's settings,
-/// theme and tabs, read only) and a [`TerminalLaunch`] with its font, unless
-/// one is already set. Does nothing without `$HOME`. Call before opening
-/// the main window.
+/// look and tabs, read only) and makes its look the shared one
+/// ([`startup::install`]). Does nothing without `$HOME`: the built-in look
+/// stays. Call after [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
     let Some(data) = data::DataPaths::from_env() else {
         return;
     };
-    let startup = startup::Startup::load(data);
-    if !cx.has_global::<TerminalLaunch>() {
-        cx.set_global(TerminalLaunch {
-            font: startup.config.font.clone(),
-            ..Default::default()
-        });
-    }
-    cx.set_global(startup);
+    startup::install(cx, startup::Startup::load(data));
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
+/// The look and tabs come from kimbo-next's folder and today's Kimbo folder
+/// (read only), through [`data::DataPaths`].
 pub fn run() {
     let build = version::current();
     log::info!(
