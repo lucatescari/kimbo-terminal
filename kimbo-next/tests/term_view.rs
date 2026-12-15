@@ -1193,14 +1193,19 @@ async fn command_events_of_zsh(
 async fn real_shell_with_kimbo_init_reports_exit(cx: &mut TestAppContext) {
     use kimbo_next::engine::{CommandEvent, EngineEvent};
     let events = command_events_of_zsh(cx, "on", true).await;
-    assert_eq!(
-        events.first(),
-        Some(&EngineEvent::Command(CommandEvent::Started)),
-        "{events:?}"
-    );
+    // The hooks' own marks may arrive around the clear, so `false`'s
+    // start need not be first: it must come before its end.
+    let started = events
+        .iter()
+        .position(|e| *e == EngineEvent::Command(CommandEvent::Started));
+    let ended = events
+        .iter()
+        .position(|e| *e == EngineEvent::Command(CommandEvent::Ended { exit: Some(1) }));
+    assert!(started.is_some(), "a command started: {events:?}");
+    assert!(ended.is_some(), "`false` ended with exit 1: {events:?}");
     assert!(
-        events.contains(&EngineEvent::Command(CommandEvent::Ended { exit: Some(1) })),
-        "`false` ended with exit 1: {events:?}"
+        started < ended,
+        "the start comes before the end: {events:?}"
     );
 }
 

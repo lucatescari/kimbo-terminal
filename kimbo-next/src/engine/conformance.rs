@@ -682,13 +682,19 @@ pub fn prompt_starts_follow_osc133(make: &MakeEngine) {
 }
 
 /// OSC 133 `C` and `D` raise [`EngineEvent::Command`]: `C` starts a
-/// command, `D;<code>` ends it, a bare `D` ends it without a code (engines
-/// with `prompt_marks`; the others raise none).
+/// command, `D;<code>` ends it, a bare `D` or a code that is not an `i32`
+/// ends it without a code (engines with `prompt_marks`; the others raise
+/// none).
 pub fn osc133_c_and_d_raise_command_events(make: &MakeEngine) {
     let mut e = make(80, 5);
     e.feed(b"\x1b]133;C\x1b\\");
     e.feed(b"\x1b]133;D;2\x1b\\");
     e.feed(b"\x1b]133;C\x07\x1b]133;D\x07");
+    // Edge exit values: not a number and out of range give no code, a
+    // negative one is kept.
+    e.feed(b"\x1b]133;D;abc\x07");
+    e.feed(b"\x1b]133;D;99999999999\x07");
+    e.feed(b"\x1b]133;D;-1\x07");
     let got = drained(&mut *e);
     if !e.capabilities().prompt_marks {
         assert!(got.is_empty(), "no prompt marks, no command events");
@@ -702,6 +708,9 @@ pub fn osc133_c_and_d_raise_command_events(make: &MakeEngine) {
             EngineEvent::Command(CommandEvent::Ended { exit: Some(2) }),
             EngineEvent::Command(CommandEvent::Started),
             EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: None }),
+            EngineEvent::Command(CommandEvent::Ended { exit: Some(-1) }),
         ]
     );
 }

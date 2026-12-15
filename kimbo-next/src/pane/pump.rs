@@ -230,7 +230,9 @@ fn queue_events(shared: &Shared, events: &mut Vec<EngineEvent>) {
 }
 
 /// Append `events` to `queue`: the newest clipboard write of a kind
-/// replaces the older ones, and past `max` the oldest events are dropped.
+/// replaces the older ones, and past `max` the oldest events are dropped,
+/// command events (OSC 133 marks, a shell can send a flood of them) before
+/// any other kind.
 /// Image clears are never dropped: every clear in the queue and the batch
 /// becomes one `ImagesCleared` with all their tokens, last in the queue and
 /// outside the count cap. Last is safe because a token names one image and
@@ -242,7 +244,10 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
     // Walk the batch newest first, keeping at most `max` events and only
     // the newest clipboard write of each kind.
     let mut seen: Vec<ClipboardKind> = Vec::new();
-    let mut kept: Vec<EngineEvent> = Vec::with_capacity(events.len().min(max));
+    let mut kept: Vec<EngineEvent> = Vec::with_capacity(events.len().min(2 * max));
+    // Command and other events are each kept up to `max`; the trim below
+    // drops the commands first.
+    let (mut commands, mut others) = (0usize, 0usize);
     let mut cleared: Vec<u64> = Vec::new();
     // Clears already queued, oldest first (the queue holds at most one).
     if queue
@@ -265,7 +270,12 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
             cleared.append(&mut tokens);
             continue;
         }
-        if kept.len() == max {
+        let count = if matches!(ev, EngineEvent::Command(_)) {
+            &mut commands
+        } else {
+            &mut others
+        };
+        if *count == max {
             continue;
         }
         if let EngineEvent::Clipboard { kind, .. } = &ev {
@@ -274,9 +284,10 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
             }
             seen.push(*kind);
         }
+        *count += 1;
         kept.push(ev);
     }
-    if kept.len() == max {
+    if others == max {
         // The batch alone fills the queue.
         queue.clear();
     } else if !seen.is_empty() {
@@ -285,7 +296,18 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
         );
     }
     queue.extend(kept.into_iter().rev());
-    let excess = queue.len().saturating_sub(max);
+    let mut excess = queue.len().saturating_sub(max);
+    if excess > 0 {
+        // The oldest command events go first.
+        queue.retain(|e| {
+            if excess > 0 && matches!(e, EngineEvent::Command(_)) {
+                excess -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
     queue.drain(..excess);
     if !cleared.is_empty() {
         cleared[first_new_clear..].reverse();
@@ -467,6 +489,56 @@ mod tests {
         );
         assert_eq!(queue.len(), MAX_QUEUED_EVENTS + 1, "outside the count cap");
         assert_eq!(queue[MAX_QUEUED_EVENTS - 1], EngineEvent::Title("t".into()));
+    }
+
+    /// T15 follow-up: a flood of OSC 133 command marks cannot push out a
+    /// bell, a notification or a title, queued before it or in the same
+    /// batch: past the cap, command events go first.
+    #[test]
+    fn command_flood_keeps_other_events() {
+        use crate::engine::CommandEvent;
+        let flood = |n: usize| {
+            (0..n).map(|i| {
+                EngineEvent::Command(if i % 2 == 0 {
+                    CommandEvent::Started
+                } else {
+                    CommandEvent::Ended { exit: Some(0) }
+                })
+            })
+        };
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(EngineEvent::Title("t".into()));
+        let mut batch = vec![EngineEvent::Bell];
+        batch.extend(flood(MAX_QUEUED_EVENTS * 3));
+        batch.push(EngineEvent::Notification {
+            title: "n".into(),
+            body: String::new(),
+        });
+        batch.extend(flood(MAX_QUEUED_EVENTS * 3));
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        assert_eq!(queue.len(), MAX_QUEUED_EVENTS);
+        let others: Vec<_> = queue
+            .iter()
+            .filter(|e| !matches!(e, EngineEvent::Command(_)))
+            .cloned()
+            .collect();
+        assert_eq!(
+            others,
+            [
+                EngineEvent::Title("t".into()),
+                EngineEvent::Bell,
+                EngineEvent::Notification {
+                    title: "n".into(),
+                    body: String::new(),
+                },
+            ],
+            "the bell, the notification and the title stay, in order"
+        );
+        // The commands kept are the newest.
+        assert_eq!(
+            queue.back(),
+            Some(&EngineEvent::Command(CommandEvent::Ended { exit: Some(0) }))
+        );
     }
 
     /// Images past the byte cap lose their data, oldest first, and keep
