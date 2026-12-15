@@ -1,6 +1,7 @@
 //! The saved session: windows, tabs, split trees and scrollback references.
 //! [`model`] holds the format (v2) and reads today's v1.
 
+pub mod ansi;
 pub mod model;
 
 pub use model::{

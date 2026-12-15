@@ -53,6 +53,8 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     clear_buffer_at_top_is_a_noop(make);
     clear_buffer_on_alternate_screen(make);
     clear_buffer_ends_cleared_row_ids(make);
+    serialised_history_replays_identically(make);
+    alt_screen_saves_history_only(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -799,4 +801,81 @@ pub fn clear_buffer_ends_cleared_row_ids(make: &MakeEngine) {
     e.clear_buffer();
     assert_eq!(e.row_y(oldest), None, "a cleared history row");
     assert_eq!(e.row_y(above), None, "a cleared row above the cursor");
+}
+
+/// What the user sees of a cell, for comparing two engines: blank cells
+/// are spaces, links are their URIs (ids differ between engines).
+fn seen_row(
+    e: &dyn TerminalEngine,
+    y: isize,
+) -> Vec<(String, super::Style, CellWidth, Option<String>)> {
+    let mut row = RenderRow::default();
+    assert!(e.read_row(y, &mut row), "row {y} reads");
+    row.cells
+        .iter()
+        .map(|c| {
+            let text = match &c.text {
+                CellText::Empty => " ".to_owned(),
+                CellText::Char(ch) => ch.to_string(),
+                CellText::Cluster(g) => g.to_string(),
+            };
+            (
+                text,
+                c.style,
+                c.width,
+                c.hyperlink.and_then(|id| e.hyperlink_uri(id)),
+            )
+        })
+        .collect()
+}
+
+/// Replaying a pane's serialised history and screen into a second engine
+/// of the same size gives the same text, styles, widths and links on every
+/// row but the cursor's.
+pub fn serialised_history_replays_identically(make: &MakeEngine) {
+    let mut a = make(40, 6);
+    a.feed(b"\x1b[31mred\x1b[0m \x1b[1mbold\x1b[0m \x1b[38;2;10;200;30mtrue\x1b[0m\r\n");
+    a.feed("\x1b[4:3m\x1b[58;2;250;10;10mcurly\x1b[0m \u{65e5}\u{672c} \u{1f468}\u{200d}\u{1f469} e\u{301}\r\n".as_bytes());
+    a.feed(b"\x1b]8;;https://a.example/x\x1b\\link\x1b]8;;\x1b\\ \x1b[48;5;22mon green\x1b[0m\r\n");
+    a.feed("w".repeat(100).as_bytes());
+    a.feed(b"\r\n");
+    for i in 0..26 {
+        a.feed(format!("filler {i}\r\n").as_bytes());
+    }
+    assert!(a.history_len() > 20, "the rows reach history");
+    let out = crate::session::ansi::serialise(&*a, crate::session::ansi::MAX_PANE_BYTES);
+    let mut b = make(40, 6);
+    b.feed(&out);
+    let cursor_y = a.cursor().y as isize;
+    for y in -(a.history_len() as isize)..6 {
+        if y == cursor_y {
+            continue;
+        }
+        assert_eq!(
+            seen_row(&*b, y),
+            seen_row(&*a, y),
+            "row {y} after the replay"
+        );
+    }
+    assert_eq!(b.history_len(), a.history_len(), "same history length");
+}
+
+/// On the alternate screen the main screen is hidden: nothing of the
+/// full-screen program is saved.
+pub fn alt_screen_saves_history_only(make: &MakeEngine) {
+    let mut e = make(40, 6);
+    for i in 1..=10 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    let main = String::from_utf8(crate::session::ansi::serialise(&*e, 1 << 20)).unwrap();
+    assert!(
+        main.contains("line 1\x1b") && main.contains("line 10"),
+        "main: {main:?}"
+    );
+    e.feed(b"\x1b[?1049h\x1b[Hvim stuff");
+    let alt = String::from_utf8(crate::session::ansi::serialise(&*e, 1 << 20)).unwrap();
+    assert!(
+        !alt.contains("vim stuff"),
+        "the alternate screen is not saved"
+    );
 }
