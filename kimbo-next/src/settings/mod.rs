@@ -1,3 +1,8 @@
-//! Settings: the model read from today's files (and kimbo-next's own).
+//! Settings: the model read from today's files (and kimbo-next's own), the
+//! store that saves them to the own folder, and applying them live.
 
+pub mod apply;
 pub mod model;
+pub mod store;
+
+pub use store::{current, data, update};

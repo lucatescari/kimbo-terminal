@@ -10,6 +10,7 @@ use gpui::{
     SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
+use kimbo_config::look::TerminalFont;
 
 use crate::chrome::mascot::badge;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
@@ -20,9 +21,10 @@ use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
+use crate::settings::{self, store::SettingsStore};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
-use crate::term_view::TerminalView;
+use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
@@ -69,8 +71,15 @@ pub struct KimboWindow {
     palette_events: Option<Subscription>,
     /// The window's toasts, drawn last.
     toasts: ToastState,
+    /// The look's font last pushed to the panes: a look change that keeps
+    /// it (theme, opacity) leaves the panes' fonts alone.
+    look_font: TerminalFont,
     _activation: Subscription,
     _look: Subscription,
+    /// Redraws on a settings change (density, toast position, Settings).
+    _settings: Subscription,
+    /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
+    _options: Subscription,
     _cwd_poll: Task<()>,
 }
 
@@ -203,6 +212,12 @@ impl KimboWindow {
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
+        let settings_changed = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
+        let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
+            let options = cx.global::<TerminalOptions>().clone();
+            this.tabs
+                .for_each_view(cx, |terminal, cx| terminal.set_options(&options, cx));
+        });
         // A close the OS starts (not through Kimbo's own lights or menus)
         // saves the session too.
         let this_window = cx.entity().downgrade();
@@ -265,9 +280,16 @@ impl KimboWindow {
             autosave: None,
             palette: None,
             palette_events: None,
-            toasts: ToastState::new(),
+            toasts: {
+                let mut toasts = ToastState::new();
+                toasts.position = settings::apply::toast_position_of(settings::current(cx));
+                toasts
+            },
+            look_font: look.font.clone(),
             _activation: activation,
             _look: look_changed,
+            _settings: settings_changed,
+            _options: options_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
         };
         // The restored state is the baseline: opening writes nothing; the
@@ -284,8 +306,14 @@ impl KimboWindow {
     fn apply_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let look = look::current(cx).clone();
         self.title_bar.update(cx, |bar, cx| bar.set_look(&look, cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_look(&look, cx));
+        let font = (look.font != self.look_font).then(|| look.font.clone());
+        self.tabs.for_each_view(cx, |terminal, cx| {
+            terminal.set_look(&look, cx);
+            if let Some(font) = &font {
+                terminal.set_font(font, window, cx);
+            }
+        });
+        self.look_font = look.font.clone();
         if is_dark(&look) != self.vibrancy_dark {
             self.vibrancy_dark = is_dark(&look);
             refresh_vibrancy(window, self.vibrancy_dark);
@@ -665,18 +693,14 @@ impl KimboWindow {
         self.focused
     }
 
-    /// Debug key (⌘⇧T): the next theme of the shared look
-    /// ([`look::cycle_theme`]). With a `Startup` global the new theme's slug
-    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`
-    /// ([`crate::data::DataPaths::save_theme`]). Returns that slug.
+    /// Debug key: the next theme of the shared look
+    /// ([`look::cycle_theme`]), saved through the settings store (Kimbo
+    /// Next's own `config.toml`). Returns the new theme's slug.
     pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
         look::cycle_theme(cx);
         let slug = look::current(cx).theme.slug.clone();
-        if let Some(startup) = cx.try_global::<Startup>() {
-            if let Err(error) = startup.data.save_theme(&slug) {
-                log::warn!("could not save the theme: {error:#}");
-            }
-        }
+        let name = slug.clone();
+        settings::update(cx, |s| s.config.theme.name = name);
         slug
     }
 
@@ -800,7 +824,8 @@ impl KimboWindow {
                 let path = path.clone();
                 this.close_palette(window, cx);
                 // Mascot hook: the mascot block plays "excited" here.
-                this.new_tab_in(Some(path), window, cx);
+                this.new_tab_in(Some(path.clone()), window, cx);
+                settings::update(cx, |s| s.prefs.last_workspace = Some(path));
             }
             PaletteEvent::ActivateTab(id) => {
                 // By identity: a tab may have closed since the palette
@@ -899,6 +924,7 @@ impl Render for KimboWindow {
             // the last 2 s is not lost. The action then bubbles up.
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.save_session_blocking(cx);
+                settings::store::flush_blocking(cx);
                 cx.propagate();
             }))
             // ⌘N with this window in front: the new one cascades from it.

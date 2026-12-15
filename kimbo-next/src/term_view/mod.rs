@@ -145,6 +145,27 @@ impl TerminalLaunch {
     }
 }
 
+/// How every terminal draws and keeps its grid: the cursor, history,
+/// ligatures and whether ANSI black is drawn as the transparent default
+/// background. One gpui global; each window pushes a change to every view
+/// it holds ([`TerminalView::set_options`]), hidden tabs too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalOptions {
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
+    pub scrollback_lines: usize,
+    pub ligatures: bool,
+    pub transparent_black: bool,
+}
+
+impl Default for TerminalOptions {
+    fn default() -> Self {
+        crate::settings::apply::terminal_options(&crate::settings::model::Settings::defaults())
+    }
+}
+
+impl Global for TerminalOptions {}
+
 /// One row as last copied from the engine, with the row cache key its
 /// shaped copy lives under: the row's id and a generation that changes only
 /// when the cells change. A re-read row whose cells did not change keeps
@@ -288,6 +309,8 @@ pub struct TerminalView {
     /// clipboard held. Tests read it to check the key route without
     /// writing the user's clipboard.
     paste_dispatches: usize,
+    /// The [`TerminalOptions`] in effect for this view.
+    options: TerminalOptions,
     _redraw: Task<()>,
     /// Drops marked text when the view loses focus (see `ime`).
     _focus_out: Subscription,
@@ -392,6 +415,10 @@ impl TerminalView {
             visible: true,
             exit_reported: false,
             paste_dispatches: 0,
+            options: cx
+                .try_global::<TerminalOptions>()
+                .cloned()
+                .unwrap_or_default(),
             _redraw: redraw,
             _focus_out: focus_out,
         }
@@ -648,6 +675,19 @@ impl TerminalView {
         }
         self.metrics = metrics;
         self.cache.clear();
+    }
+
+    /// Takes `options` (cursor, history, ligatures, transparent black).
+    pub fn set_options(&mut self, options: &TerminalOptions, cx: &mut Context<Self>) {
+        if &self.options != options {
+            self.options = options.clone();
+            cx.notify();
+        }
+    }
+
+    /// The [`TerminalOptions`] this view holds.
+    pub fn options(&self) -> &TerminalOptions {
+        &self.options
     }
 
     /// The view is drawn (its tab is in front).

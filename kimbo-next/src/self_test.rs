@@ -10,7 +10,8 @@
 //! Steps, all within [`TIMEOUT`] (exit code 3 when it runs out):
 //! 1. For each tab: bring it to the front, wait for its first frame, ask
 //!    the shell for its folder as the tab title (OSC 2), wait for the label.
-//! 2. Switch the theme through `cycle_theme` (saves own `config.toml`).
+//! 2. Switch the theme through `cycle_theme` (the settings store saves own
+//!    `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file.
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
@@ -258,6 +259,11 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     // The close and the switch saved through the autosave; wait for those
     // writes (off the UI thread) to land before reporting and quitting.
     while window.read_with(cx, |root, _| root.saves_pending())? {
+        cx.background_executor().timer(POLL).await;
+    }
+    // The theme switch saved through the settings store, also off the UI
+    // thread.
+    while cx.update(|cx| crate::settings::store::saves_pending(cx)) {
         cx.background_executor().timer(POLL).await;
     }
 

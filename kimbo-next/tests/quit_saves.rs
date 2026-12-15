@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
+use kimbo_next::settings::model::Settings;
 use kimbo_next::startup::Startup;
 use kimbo_next::{
     open_main_window, CloseTab, CloseWindow, KimboWindow, NewTab, NewWindow, Quit, QuitRequests,
@@ -43,10 +44,10 @@ fn install(cx: &mut TestAppContext, root: &Path, own: &Path) {
         cx.set_global(QuitRequests::default());
         kimbo_next::init(cx);
         cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(root.join("home")));
-        cx.set_global(Startup::load(DataPaths::new(
-            root.join("legacy"),
-            own.to_path_buf(),
-        )));
+        cx.set_global(Startup::load(
+            DataPaths::new(root.join("legacy"), own.to_path_buf()),
+            &Settings::defaults(),
+        ));
         cx.set_global(TempRoot(root.to_path_buf()));
     });
 }
@@ -186,7 +187,10 @@ async fn closing_the_last_tab_saves_a_session_without_it(cx: &mut TestAppContext
     vcx.run_until_parked();
     assert_eq!(saved_tabs(&own), 0, "no autosave wrote the tab back");
 
-    let next = Startup::load(DataPaths::new(root.join("legacy"), own.clone()));
+    let next = Startup::load(
+        DataPaths::new(root.join("legacy"), own.clone()),
+        &Settings::defaults(),
+    );
     assert_eq!(next.tabs, vec![None], "the next start opens one fresh tab");
     assert!(!root.join("legacy").exists());
 }

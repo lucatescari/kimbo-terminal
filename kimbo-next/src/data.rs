@@ -14,6 +14,8 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use kimbo_config::bridge::BridgeSession;
@@ -258,6 +260,93 @@ impl DataPaths {
 
     pub fn save_session(&self, session: &BridgeSession) -> Result<()> {
         self.write(SESSION_FILE, &serde_json::to_vec_pretty(session)?)
+    }
+}
+
+/// Writes one file of the own folder off the UI thread, one write at a
+/// time, newest wins: each write takes a number on the UI thread; a write
+/// that finds a newer one already on disk is skipped, so a slow older write
+/// never lands after a newer one, and two writes never share
+/// [`DataPaths::write`]'s temp file.
+#[derive(Clone)]
+pub struct OrderedWriter {
+    data: DataPaths,
+    rel: &'static str,
+    lock: Arc<parking_lot::Mutex<()>>,
+    written: Arc<AtomicU64>,
+    issued: Arc<AtomicU64>,
+    /// The error of the last write that ran, until someone takes it.
+    failed: Arc<parking_lot::Mutex<Option<String>>>,
+    /// Writes that ran (not the ones skipped for a newer write).
+    ran: Arc<AtomicU64>,
+}
+
+impl OrderedWriter {
+    pub fn new(data: DataPaths, rel: &'static str) -> Self {
+        OrderedWriter {
+            data,
+            rel,
+            lock: Arc::default(),
+            written: Arc::default(),
+            issued: Arc::default(),
+            failed: Arc::default(),
+            ran: Arc::default(),
+        }
+    }
+
+    pub fn data(&self) -> &DataPaths {
+        &self.data
+    }
+
+    /// Takes a number for the next write (on the UI thread, in order).
+    pub fn issue(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Writes `bytes` as write number `seq` unless a newer one is on disk.
+    /// Returns how this write went (`None`: skipped for a newer one); the
+    /// error is also kept for [`OrderedWriter::take_failed`].
+    pub fn write(&self, seq: u64, bytes: &[u8]) -> Option<Result<(), String>> {
+        let _one_at_a_time = self.lock.lock();
+        if self.written.load(Ordering::SeqCst) >= seq {
+            return None;
+        }
+        self.ran.fetch_add(1, Ordering::SeqCst);
+        let outcome = self
+            .data
+            .write(self.rel, bytes)
+            .map_err(|error| format!("{error:#}"));
+        match &outcome {
+            Ok(()) => *self.failed.lock() = None,
+            Err(error) => {
+                log::warn!("could not save {}: {error}", self.rel);
+                *self.failed.lock() = Some(error.clone());
+            }
+        }
+        // `written = seq` is set even after a failure on purpose: it only
+        // orders writes (a slow older one must not land after a newer one)
+        // and keeps `pending()` from reporting a write that already ran as
+        // outstanding. Retrying a failed write is the caller's job: it
+        // writes again under a new, higher seq.
+        self.written.store(seq, Ordering::SeqCst);
+        Some(outcome)
+    }
+
+    /// How many writes ran so far, failed ones included.
+    pub fn writes_run(&self) -> u64 {
+        self.ran.load(Ordering::SeqCst)
+    }
+
+    /// The error of the last write, once: the caller writes again instead
+    /// of treating those bytes as saved.
+    pub fn take_failed(&self) -> Option<String> {
+        self.failed.lock().take()
+    }
+
+    /// Some issued write has not finished (or was skipped for a newer one
+    /// still running).
+    pub fn pending(&self) -> bool {
+        self.written.load(Ordering::SeqCst) < self.issued.load(Ordering::SeqCst)
     }
 }
 

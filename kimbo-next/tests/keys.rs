@@ -22,6 +22,7 @@ use kimbo_next::data::DataPaths;
 use kimbo_next::keys::keymap::{self, RebindError};
 use kimbo_next::keys::Chord;
 use kimbo_next::look;
+use kimbo_next::settings::model::Settings;
 use kimbo_next::startup::Startup;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
@@ -859,7 +860,7 @@ fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
 async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
     let home = install(cx);
     cx.update(|cx| {
-        let mut startup = Startup::load(DataPaths::from_home(&home));
+        let mut startup = Startup::load(DataPaths::from_home(&home), &Settings::defaults());
         startup.tabs = vec![Some(home.clone()); 3];
         startup.active = 0;
         startup.home = Some(home.clone());

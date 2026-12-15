@@ -159,6 +159,7 @@ pub fn init(cx: &mut App) {
         // Quit was dispatched to is busy here (gpui has it out for the
         // dispatch) and saved itself already.
         window::save_all_sessions(cx);
+        settings::store::flush_blocking(cx);
         if cx.has_global::<QuitRequests>() {
             cx.global_mut::<QuitRequests>().0 += 1;
         }
@@ -191,15 +192,20 @@ pub fn application() -> Application {
         .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
-/// Installs the [`startup::Startup`] global from `$HOME` (today's settings,
-/// look and tabs, read only) and makes its look the shared one
-/// ([`startup::install`]). Does nothing without `$HOME`: the built-in look
-/// stays. Call after [`init`], before opening the main window.
+/// Installs the settings store from `$HOME` ([`settings::store::install`]:
+/// the settings, look, terminal options and keymap), then the
+/// [`startup::Startup`] global (the tabs to open) and makes its look the
+/// shared one ([`startup::install`]). Without `$HOME` the store holds the
+/// defaults and saves nothing, and there is no `Startup`. Call after
+/// [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
-    let Some(data) = data::DataPaths::from_env() else {
+    let data = data::DataPaths::from_env();
+    settings::store::install(cx, data.clone());
+    let Some(data) = data else {
         return;
     };
-    startup::install(cx, startup::Startup::load(data));
+    let startup = startup::Startup::load(data, settings::current(cx));
+    startup::install(cx, startup);
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
@@ -213,9 +219,6 @@ pub fn run() {
         build.build_id.as_deref().unwrap_or("no build id")
     );
     application().run(|cx| {
-        if let Some(paths) = data::DataPaths::from_env() {
-            keys::keymap::install(cx, &keys::keymap::load_overrides(&paths));
-        }
         init(cx);
         install_startup(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
