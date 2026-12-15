@@ -25,6 +25,13 @@ pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
 
+/// Which folder a file was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Own,
+    Legacy,
+}
+
 #[derive(Clone, Debug)]
 pub struct DataPaths {
     legacy: PathBuf,
@@ -109,10 +116,20 @@ impl DataPaths {
 
     /// The file from `own` if it exists, else from `legacy`, else `None`.
     pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        match self.read_own(rel)? {
-            Some(b) => Ok(Some(b)),
-            None => self.read_legacy(rel),
+        Ok(self.read_with_source(rel)?.map(|(b, _)| b))
+    }
+
+    /// [`DataPaths::read`], also naming the folder the bytes came from.
+    pub fn read_with_source(&self, rel: &str) -> io::Result<Option<(Vec<u8>, Source)>> {
+        if let Some(b) = self.read_own(rel)? {
+            return Ok(Some((b, Source::Own)));
         }
+        Ok(self.read_legacy(rel)?.map(|b| (b, Source::Legacy)))
+    }
+
+    /// Where `rel` lives under `own` (`None` for an invalid `rel`).
+    pub fn own_path(&self, rel: &str) -> Option<PathBuf> {
+        valid_rel(rel).then(|| self.own.join(rel))
     }
 
     /// The file from `own` only (`None`: not there). For settings that
@@ -275,6 +292,27 @@ mod tests {
         let mut t = JsonTheme::builtin("kimbo-dark").unwrap();
         t.name = name.into();
         serde_json::to_string(&t).unwrap()
+    }
+
+    #[test]
+    fn read_with_source_names_the_folder() {
+        let (_t, p, legacy, own) = setup("source");
+        assert!(p.read_with_source("a.txt").unwrap().is_none());
+        fs::write(legacy.join("a.txt"), b"L").unwrap();
+        assert_eq!(
+            p.read_with_source("a.txt").unwrap(),
+            Some((b"L".to_vec(), Source::Legacy))
+        );
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("a.txt"), b"O").unwrap();
+        assert_eq!(
+            p.read_with_source("a.txt").unwrap(),
+            Some((b"O".to_vec(), Source::Own))
+        );
+        let e = p.read_with_source("../x").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(p.own_path("a.txt"), Some(own.join("a.txt")));
+        assert_eq!(p.own_path("../x"), None);
     }
 
     #[test]
