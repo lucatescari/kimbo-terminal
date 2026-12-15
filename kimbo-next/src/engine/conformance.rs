@@ -47,6 +47,8 @@ pub fn conformance_suite(make: impl Fn(u16, u16) -> Box<dyn TerminalEngine> + 's
     row_ids_stop_on_screen_switch(make);
     hyperlink_uri_names_osc8_cells(make);
     prompt_starts_follow_osc133(make);
+    prompt_starts_follow_rows_into_history(make);
+    primary_row_ids_resolve_after_alt_screen(make);
 }
 
 fn skipped(check: &str, cap: &str) {
@@ -670,4 +672,42 @@ pub fn prompt_starts_follow_osc133(make: &MakeEngine) {
         assert!(e.prompt_starts().is_empty(), "no prompt marks, no starts");
         skipped("prompt_starts_follow_osc133", "prompt_marks");
     }
+}
+
+/// Prompt starts that scrolled into history come back as negative rows,
+/// through the same row identity as `row_y` (engines with `prompt_marks`).
+pub fn prompt_starts_follow_rows_into_history(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"\x1b]133;A\x07$ a\r\n");
+    for _ in 0..10 {
+        e.feed(b"x\r\n");
+    }
+    e.feed(b"\x1b]133;A\x07$ b");
+    if !e.capabilities().prompt_marks {
+        assert!(e.prompt_starts().is_empty(), "no prompt marks, no starts");
+        skipped("prompt_starts_follow_rows_into_history", "prompt_marks");
+        return;
+    }
+    assert_eq!(e.history_len(), 7, "lines 0 to 11 on a 5-row screen");
+    assert_eq!(e.prompt_starts(), vec![-7, 4]);
+    assert_eq!(row_text(&*e, -7).as_deref(), Some("$ a"));
+    assert_eq!(row_text(&*e, 4).as_deref(), Some("$ b"));
+}
+
+/// A primary row's id stops resolving on the alternate screen and resolves
+/// to the same row again after leaving it (engines with `row_ids`; the
+/// others may end their ids at the switch).
+pub fn primary_row_ids_resolve_after_alt_screen(make: &MakeEngine) {
+    let mut e = make(80, 5);
+    e.feed(b"one\r\nprimary");
+    let id = e.row_id_at(1).expect("row 1 has an id");
+    e.feed(b"\x1b[?1049halt screen text");
+    assert_eq!(e.row_y(id), None, "a primary row is not on this screen");
+    e.feed(b"\x1b[?1049l");
+    if !e.capabilities().row_ids {
+        skipped("primary_row_ids_resolve_after_alt_screen", "row_ids");
+        return;
+    }
+    assert_eq!(e.row_y(id), Some(1), "the primary row is back");
+    assert_eq!(row_text(&*e, 1).as_deref(), Some("primary"));
 }

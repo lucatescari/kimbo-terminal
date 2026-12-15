@@ -16,7 +16,7 @@
 //! engine, which costs redraws but never shows a stale row.
 //!
 //! [`row_id_at`] (what selection and find hold on to) names a row by its
-//! place instead: `RowId(epoch << 32 | (history + y))`. The epoch grows at
+//! place instead: `RowId(epoch << ROW_BITS | (history + y))`. The epoch grows at
 //! every change that can move rows: a feed after which alacritty reports
 //! full damage (it does for every scroll, a screen switch and a clear) or
 //! the history size changed, a synchronized update ending with the same
@@ -25,9 +25,19 @@
 //! change instead of following the row into history (decision 24): a
 //! selection or find match on it ends there. Clearing the buffer reaches
 //! the engine as output and moves the epoch through the same checks.
+//! alacritty's full damage stays set until [`take_damage`] resets it, so an
+//! id taken after a scroll stops resolving at the next feed even when that
+//! feed moved no rows, until the app takes the damage: this fails safe
+//! (the id ends early, it never names another row).
+//!
+//! The epoch is a `u64` and takes the top `EPOCH_BITS` (40) of the id, the row
+//! index the low `ROW_BITS` (24). Ids never repeat: once the epoch has used
+//! every value the id can hold, or a row index does not fit, `row_id_at`
+//! gives `None` instead of an id an old one could equal.
 //!
 //! [`row_id_at`]: TerminalEngine::row_id_at
 //! [`row_y`]: TerminalEngine::row_y
+//! [`take_damage`]: TerminalEngine::take_damage
 //!
 //! # Link ids
 //!
@@ -72,6 +82,12 @@ use super::{
     EngineResolvedColors, KeyInput, LegacyKeyModes, MouseFormat, MouseInput, MouseTracking,
     RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags, TerminalEngine, Underline,
 };
+
+/// Bits of a row id that hold the row index (history plus screen row): 16
+/// million rows, far beyond any scrollback.
+const ROW_BITS: u32 = 24;
+/// Bits of a row id that hold the epoch.
+const EPOCH_BITS: u32 = 64 - ROW_BITS;
 
 /// The link table is pruned only once it holds at least this many links.
 pub const MIN_LINK_PRUNE: usize = 1024;
@@ -126,7 +142,7 @@ struct Core {
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     /// The row id epoch (see the module docs).
-    epoch: u32,
+    epoch: u64,
     /// The history size and screen at the last epoch check.
     seen_history: usize,
     seen_alt: bool,
@@ -159,7 +175,7 @@ impl Core {
     }
 
     fn new_epoch(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
+        self.epoch = self.epoch.saturating_add(1);
         self.seen_history = self.term.grid().history_size();
         self.seen_alt = self.term.mode().contains(TermMode::ALT_SCREEN);
     }
@@ -537,25 +553,27 @@ impl TerminalEngine for AlacrittyEngine {
         if y < -history || y >= grid.screen_lines() as isize {
             return None;
         }
-        Some(RowId(
-            u64::from(core.epoch) << 32 | (history + y) as u32 as u64,
-        ))
+        let index = (history + y) as u64;
+        if core.epoch >> EPOCH_BITS != 0 || index >> ROW_BITS != 0 {
+            return None;
+        }
+        Some(RowId(core.epoch << ROW_BITS | index))
     }
 
     fn row_y(&self, id: RowId) -> Option<isize> {
         self.core.borrow_mut().settle();
         let core = self.core.borrow();
-        if (id.0 >> 32) as u32 != core.epoch {
+        if id.0 >> ROW_BITS != core.epoch {
             return None;
         }
         let grid = core.term.grid();
         let history = grid.history_size() as isize;
-        let y = (id.0 & u64::from(u32::MAX)) as isize - history;
+        let y = (id.0 & ((1 << ROW_BITS) - 1)) as isize - history;
         (y < grid.screen_lines() as isize).then_some(y)
     }
 
     fn hyperlink_uri(&self, id: u32) -> Option<String> {
-        // A reverse scan: links are looked up on a hover or click, not per
+        // A linear search by id: links are looked up on a hover or click, not per
         // frame, and the table is pruned (see the module docs).
         let links = self.links.borrow();
         links
@@ -753,5 +771,29 @@ mod tests {
         assert_eq!(e.row_y(id), Some(-1));
         e.resize(30, 3, (8, 16));
         assert_eq!(e.row_y(id), None, "a resize ends the epoch");
+    }
+
+    /// An id of an old epoch never resolves again, past 2^32 epochs too,
+    /// and the engine stops giving ids once every epoch is used.
+    #[test]
+    fn row_id_epochs_never_repeat() {
+        let mut e = AlacrittyEngine::new(20, 3, 100);
+        e.feed(b"one");
+        let first = e.row_id_at(0).expect("row 0 has an id");
+        // 2^32 epochs later: a 32-bit epoch would be back at `first`'s.
+        let base = e.core.borrow().epoch;
+        e.core.borrow_mut().epoch = base + u64::from(u32::MAX);
+        e.core.borrow_mut().new_epoch();
+        assert_eq!(e.row_y(first), None, "that epoch ended long ago");
+        let id = e.row_id_at(0).expect("row 0 has an id");
+        assert_ne!(id, first);
+        assert_eq!(e.row_y(id), Some(0));
+        // The last epoch an id can hold, then one more.
+        e.core.borrow_mut().epoch = (1 << EPOCH_BITS) - 1;
+        let last = e.row_id_at(0).expect("the last epoch still gives ids");
+        assert_eq!(e.row_y(last), Some(0));
+        e.core.borrow_mut().new_epoch();
+        assert_eq!(e.row_y(last), None);
+        assert_eq!(e.row_id_at(0), None, "no epoch left: no ids");
     }
 }
