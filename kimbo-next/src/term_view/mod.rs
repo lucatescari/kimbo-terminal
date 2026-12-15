@@ -171,8 +171,8 @@ impl TerminalLaunch {
 }
 
 /// How every terminal draws and keeps its grid: the cursor, history,
-/// ligatures and whether ANSI black is drawn as the transparent default
-/// background. One gpui global; each window pushes a change to every view
+/// ligatures, whether ANSI black is drawn as the transparent default
+/// background, and whether prompt jumps work. One gpui global; each window pushes a change to every view
 /// it holds ([`TerminalView::set_options`]), hidden tabs too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalOptions {
@@ -181,6 +181,8 @@ pub struct TerminalOptions {
     pub scrollback_lines: usize,
     pub ligatures: bool,
     pub transparent_black: bool,
+    /// Prompt jumps (⌘⇧↑, ⌘⇧↓) work: the Kimbo page's shell integration.
+    pub shell_integration: bool,
 }
 
 impl Default for TerminalOptions {
@@ -301,8 +303,6 @@ pub struct TerminalView {
     grid: (u16, u16),
     /// Rows the viewport is scrolled back into history (0: at the bottom).
     offset: usize,
-    /// Kimbo's shell integration is on, so prompt jumps have marks.
-    shell_integration: bool,
     /// The offset of the rows in `rows` (kept while hidden: the offset
     /// `hidden_anchor` was drawn at).
     drawn_offset: usize,
@@ -489,9 +489,6 @@ impl TerminalView {
             frames: 0,
             grid,
             offset: 0,
-            // MERGE(plan 3): read `settings::current(cx).config.kimbo.shell_integration`
-            // here and on every settings change; until then it is off.
-            shell_integration: false,
             drawn_offset: 0,
             hidden_anchor: None,
             last_history: history,
@@ -580,16 +577,17 @@ impl TerminalView {
         self.offset
     }
 
-    /// Turns the prompt jumps on or off (shell integration).
+    /// Turns the prompt jumps on or off for this view alone (a test seam;
+    /// the settings set it for every view through [`Self::set_options`]).
     pub fn set_shell_integration(&mut self, on: bool) {
-        self.shell_integration = on;
+        self.options.shell_integration = on;
     }
 
     /// ⌘⇧↑ and ⌘⇧↓: scrolls so the prompt [`pick_prompt`] names is the top
     /// row, clamped to the history. Without shell integration it only
     /// raises [`TerminalEvent::PromptJumpUnavailable`].
     pub fn jump_prompt(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if !self.shell_integration {
+        if !self.options.shell_integration {
             cx.emit(TerminalEvent::PromptJumpUnavailable);
             return;
         }
@@ -825,7 +823,8 @@ impl TerminalView {
         self.cache.clear();
     }
 
-    /// Takes `options` (cursor, history, ligatures, transparent black).
+    /// Takes `options` (cursor, history, ligatures, transparent black,
+    /// prompt jumps).
     /// The engine gets a new cursor default or history limit, under one
     /// lock, only when they changed; a ligatures or transparent black
     /// change drops the shaped rows.

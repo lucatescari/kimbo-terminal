@@ -81,6 +81,7 @@ pub fn terminal_options(settings: &Settings) -> TerminalOptions {
         scrollback_lines: settings.config.scrollback.lines,
         ligatures: settings.config.font.ligatures,
         transparent_black: settings.prefs.transparent_black_bg,
+        shell_integration: settings.config.kimbo.shell_integration,
     }
 }
 

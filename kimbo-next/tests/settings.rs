@@ -2966,3 +2966,96 @@ async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
         "no tab stop on the page"
     );
 }
+
+// Prompt jumps follow the Kimbo page's shell integration (plan 4's hooks).
+
+/// Five prompt marks (OSC 133;A) each followed by 40 lines.
+fn prompt_blocks_command() -> Vec<String> {
+    let blocks: String = (0..5)
+        .map(|i| format!("\\033]133;A\\007$ cmd{i}\\r\\n{}", "x\\r\\n".repeat(40)))
+        .collect();
+    vec!["/bin/sh".into(), "-c".into(), PRINTF_SCRIPT.into(), blocks]
+}
+
+fn wait_blocks(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
+    wait_shown(vcx, view, "the last block", |r| {
+        r.iter().filter(|r| *r == "x").count() >= 20
+    });
+}
+
+fn top_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    draw(vcx);
+    shown(vcx, view).remove(0)
+}
+
+fn all_toasts(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Vec<kimbo_next::toast::ToastInfo> {
+    handle
+        .update(vcx, |root, _, _| root.toasts())
+        .expect("window open")
+}
+
+/// With shell integration off, ⌘⇧↑ moves nothing and shows today's hint;
+/// a click on it opens Settings at the Kimbo page.
+#[gpui::test]
+async fn prompt_jump_without_integration_shows_the_hint(cx: &mut TestAppContext) {
+    install_command(cx, prompt_blocks_command());
+    let (a, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, a);
+    wait_blocks(&mut vcx, &view);
+    let before = shown(&mut vcx, &view);
+    assert!(all_toasts(&mut vcx, a).is_empty(), "setup: no toast");
+    vcx.simulate_keystrokes("cmd-shift-up");
+    draw(&mut vcx);
+    assert_eq!(shown(&mut vcx, &view), before, "the viewport did not move");
+    let toasts = all_toasts(&mut vcx, a);
+    assert_eq!(toasts.len(), 1, "one toast: {toasts:?}");
+    let toast = &toasts[0];
+    assert_eq!(toast.kind, kimbo_next::toast::ToastKind::Info);
+    assert_eq!(toast.message, "Jump-to-prompt needs shell integration");
+    assert_eq!(
+        toast.detail.as_deref(),
+        Some("Enable Kimbo shell integration in Settings to use prompt jumps.")
+    );
+    let shown_toast = bounds(&mut vcx, &format!("toast-{}", toast.id.0));
+    assert!(settings(&mut vcx, a).is_none(), "setup: Settings closed");
+    vcx.simulate_click(shown_toast.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert_eq!(page(&mut vcx, a), SettingsPage::Kimbo, "Settings at Kimbo");
+}
+
+/// Turning shell integration on applies to every window at once: ⌘⇧↑ in
+/// the other window jumps to the last prompt and shows no hint.
+#[gpui::test]
+async fn prompt_jump_follows_the_integration_setting(cx: &mut TestAppContext) {
+    install_command(cx, prompt_blocks_command());
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    let view_a = front_view(&mut vcx_a, a);
+    let view_b = front_view(&mut vcx_b, b);
+    wait_blocks(&mut vcx_a, &view_a);
+    wait_blocks(&mut vcx_b, &view_b);
+    vcx_a.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.kimbo.shell_integration = true)
+    });
+    draw(&mut vcx_a);
+    vcx_b.update(|window, _| window.activate_window());
+    vcx_b.run_until_parked();
+    vcx_b.simulate_keystrokes("cmd-shift-up");
+    assert_eq!(top_row(&mut vcx_b, &view_b), "$ cmd4", "B jumped");
+    vcx_b.simulate_keystrokes("cmd-shift-up");
+    assert_eq!(top_row(&mut vcx_b, &view_b), "$ cmd3", "and again");
+    assert!(all_toasts(&mut vcx_b, b).is_empty(), "no hint in B");
+    assert!(all_toasts(&mut vcx_a, a).is_empty(), "no hint in A");
+
+    // Off again: the next press only hints.
+    vcx_a.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.kimbo.shell_integration = false)
+    });
+    draw(&mut vcx_b);
+    vcx_b.simulate_keystrokes("cmd-shift-down");
+    assert_eq!(top_row(&mut vcx_b, &view_b), "$ cmd3", "no jump when off");
+    assert_eq!(all_toasts(&mut vcx_b, b).len(), 1, "the hint in B");
+}

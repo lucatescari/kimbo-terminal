@@ -733,6 +733,94 @@ async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
     assert_eq!(count(&mut vcx, &bar), "1/3");
 }
 
+/// A press on the find bar is a press in its pane (the bar is a child of
+/// the leaf, whose capture runs `focus_pane`): the bar's pane stays the
+/// focused one, the bar keeps its target and the field keeps (or takes)
+/// the keys, never the terminal. The other pane is untouched.
+#[gpui::test]
+async fn click_on_the_find_bar_keeps_its_pane_and_the_keys(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, "ready\\n", ROWS, true);
+    let (handle, mut vcx, p) = open(cx).await;
+    wait_row(&mut vcx, &p, "ready");
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let views = pane_views(&mut vcx, handle);
+    assert_eq!(views.len(), 2);
+    let q = views[1].clone();
+    wait_row(&mut vcx, &q, "ready");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let bar = open_bar(&mut vcx, handle);
+    assert!(target_is(&mut vcx, &bar, &q), "setup: the split focused Q");
+    let active = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().active_view().cloned())
+            .expect("window open")
+            .expect("a pane")
+    };
+
+    let next = bounds_of(&mut vcx, "find-next".into());
+    click(&mut vcx, next.center());
+    assert!(active(&mut vcx) == q, "Q stays the focused pane");
+    assert!(target_is(&mut vcx, &bar, &q));
+    assert!(field_focused(&mut vcx, &bar), "the field keeps the keys");
+    assert!(!view_focused(&mut vcx, &p), "P has no keys");
+
+    // From the terminal: a press on the field gives it the keys back,
+    // still on Q.
+    vcx.update(|window, cx| {
+        let focus = q.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    });
+    draw(&mut vcx);
+    assert!(
+        !field_focused(&mut vcx, &bar),
+        "setup: Q's terminal has the keys"
+    );
+    let field = bounds_of(&mut vcx, "find-field".into());
+    click(&mut vcx, field.center());
+    assert!(active(&mut vcx) == q, "Q is still the focused pane");
+    assert!(target_is(&mut vcx, &bar, &q));
+    assert!(field_focused(&mut vcx, &bar), "the field took the keys");
+    vcx.simulate_input("ready");
+    assert_eq!(field_text(&mut vcx, &bar), "ready");
+    assert!(!view_focused(&mut vcx, &p), "P still has no keys");
+}
+
+/// A regular expression that does not compile shows the bar's invalid
+/// state (today's `No matches`, with the status flagged), highlights
+/// nothing, and steps and edits go on without a crash; a pattern that
+/// compiles again counts again.
+#[gpui::test]
+async fn invalid_regex_shows_no_matches_and_recovers(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    vcx.simulate_keystrokes("cmd-f");
+    draw(&mut vcx);
+    let bar = open_bar(&mut vcx, handle);
+    let regex = bounds_of(&mut vcx, "find-regex".into());
+    click(&mut vcx, regex.center());
+    assert!(vcx.update(|_, cx| bar.read(cx).query(cx).regex), "regex on");
+    vcx.simulate_input("needle (");
+    assert_eq!(count(&mut vcx, &bar), "No matches");
+    assert!(
+        vcx.update(|_, cx| bar.read(cx).status().bad_pattern),
+        "the bar knows the pattern is invalid"
+    );
+    assert!(status(&mut vcx, &view).bad_pattern, "and so does the pane");
+    assert!(match_rows(&mut vcx, &view).is_empty(), "no highlights");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_keystrokes("shift-enter");
+    assert_eq!(count(&mut vcx, &bar), "No matches", "steps do nothing");
+    assert_eq!(offset(&mut vcx, &view), 0);
+    vcx.simulate_keystrokes("backspace backspace");
+    assert_eq!(field_text(&mut vcx, &bar), "needle");
+    assert_eq!(count(&mut vcx, &bar), "1/3", "a valid pattern counts again");
+    assert!(!status(&mut vcx, &view).bad_pattern);
+    assert_eq!(match_rows(&mut vcx, &view), vec![1, 3, 5]);
+}
+
 #[gpui::test]
 async fn palette_find_row_opens_the_bar(cx: &mut TestAppContext) {
     install(cx, NEEDLE_LINES);
@@ -908,18 +996,29 @@ async fn prompt_jump_without_integration_hints_once(cx: &mut TestAppContext) {
     let before = shown(&mut vcx, &p);
     let hints = |vcx: &mut VisualTestContext| {
         handle
-            .update(vcx, |root, _, _| root.prompt_hint_count())
+            .update(vcx, |root, _, _| root.toasts())
             .expect("window open")
+            .into_iter()
+            .map(|t| (t.message, t.detail))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(hints(&mut vcx), 0);
+    let hint = (
+        "Jump-to-prompt needs shell integration".to_string(),
+        Some("Enable Kimbo shell integration in Settings to use prompt jumps.".to_string()),
+    );
+    assert_eq!(hints(&mut vcx), vec![]);
     vcx.simulate_keystrokes("cmd-shift-up");
     draw(&mut vcx);
-    assert_eq!(hints(&mut vcx), 1, "the first press raises the hint");
+    assert_eq!(
+        hints(&mut vcx),
+        vec![hint.clone()],
+        "the first press shows the hint"
+    );
     vcx.simulate_keystrokes("cmd-shift-up");
     draw(&mut vcx);
-    assert_eq!(hints(&mut vcx), 1, "the second press does not");
+    assert_eq!(hints(&mut vcx), vec![hint], "the second press does not");
     assert_eq!(offset(&mut vcx, &p), 0, "the viewport did not move");
     assert_eq!(shown(&mut vcx, &p), before);
-    // MERGE(plan 3): the hint becomes a toast; then also assert its message
-    // and detail, and that a click opens Settings at the Kimbo page.
+    // Its click opening Settings at the Kimbo page is tested in
+    // tests/settings.rs (prompt_jump_without_integration_shows_the_hint).
 }

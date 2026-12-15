@@ -7,10 +7,6 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-/// The most chars of a wrapped run read around the pointer (as the addon's
-/// `_getWindowedLineStrings`).
-pub const URL_WINDOW: usize = 2048;
-
 fn url_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -91,10 +87,5 @@ mod tests {
             found("é http://a.b/x and https://c.d"),
             ["http://a.b/x", "https://c.d"]
         );
-    }
-
-    #[test]
-    fn window_is_2048() {
-        assert_eq!(URL_WINDOW, 2048);
     }
 }

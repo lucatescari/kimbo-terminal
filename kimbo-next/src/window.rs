@@ -109,9 +109,6 @@ pub struct KimboWindow {
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// How many times [`Self::prompt_hint`] ran (test seam until the toast
-    /// lands with plan 3).
-    prompt_hints: usize,
     _activation: Subscription,
     _look: Subscription,
     /// Redraws on a settings change (density, toast position, Settings).
@@ -360,7 +357,6 @@ impl KimboWindow {
             find_open: false,
             _find_events: None,
             find_leaf_box: Rc::default(),
-            prompt_hints: 0,
             _activation: activation,
             _look: look_changed,
             _settings: settings_changed,
@@ -1107,18 +1103,24 @@ impl KimboWindow {
         self.prompt_hint(window, cx);
     }
 
-    /// The hint for a prompt jump without shell integration.
-    // MERGE(plan 3): replace the body with `Toast::info("Jump-to-prompt
-    // needs shell integration").detail("Enable Kimbo shell integration in
-    // Settings to use prompt jumps.")`, 4 s, `on_click` calling
-    // `open_settings(Some(SettingsPage::Kimbo))`, shown with `show_toast`.
-    fn prompt_hint(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.prompt_hints += 1;
-    }
-
-    /// How many times the prompt hint was raised (test seam).
-    pub fn prompt_hint_count(&self) -> usize {
-        self.prompt_hints
+    /// The hint for a prompt jump without shell integration (today's
+    /// toast); a click opens Settings at the Kimbo page.
+    fn prompt_hint(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let toast = Toast::info("Jump-to-prompt needs shell integration")
+            .detail("Enable Kimbo shell integration in Settings to use prompt jumps.")
+            .duration(Duration::from_secs(4))
+            .on_click(move |window, cx| {
+                // The click runs inside this window's own listener: open
+                // Settings once that update ends.
+                let this = this.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                    });
+                });
+            });
+        self.show_toast(toast, cx);
     }
 
     /// The find bar is open.
