@@ -196,18 +196,30 @@ pub fn init(cx: &mut App) {
 
 /// A quit is being asked (its busy check runs or its dialog shows): every
 /// other close and quit request, in any window, is dropped meanwhile.
-#[derive(Default)]
-struct QuitPending(bool);
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub(crate) enum QuitPending {
+    #[default]
+    None,
+    /// The busy check or the question runs in this window. It ends with
+    /// the window, however the window goes.
+    In(gpui::AnyWindowHandle),
+    /// The app-level busy check runs (no Kimbo window was in front).
+    App,
+}
 
 impl gpui::Global for QuitPending {}
 
-/// A quit question is up or its busy check runs.
+/// A quit question is up or its busy check runs (in a window still open).
 pub(crate) fn quit_pending(cx: &App) -> bool {
-    cx.try_global::<QuitPending>().is_some_and(|p| p.0)
+    match cx.try_global::<QuitPending>().copied().unwrap_or_default() {
+        QuitPending::None => false,
+        QuitPending::In(window) => cx.windows().contains(&window),
+        QuitPending::App => true,
+    }
 }
 
-pub(crate) fn set_quit_pending(cx: &mut App, pending: bool) {
-    cx.set_global(QuitPending(pending));
+pub(crate) fn set_quit_pending(cx: &mut App, pending: QuitPending) {
+    cx.set_global(pending);
 }
 
 /// Quit with no Kimbo window in front: asks first in the window in front
@@ -233,11 +245,11 @@ fn request_quit_app(cx: &mut App) {
         Ok(busy) if busy.is_empty() => quit_saving(cx),
         Ok(busy) => window::ask_quit_in_front(busy, cx),
         Err(check) => {
-            set_quit_pending(cx, true);
+            set_quit_pending(cx, QuitPending::App);
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                 let busy = check.await;
                 cx.update(|cx| {
-                    set_quit_pending(cx, false);
+                    set_quit_pending(cx, QuitPending::None);
                     if busy.is_empty() {
                         quit_saving(cx);
                     } else {
@@ -269,7 +281,7 @@ pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut
     if cx.has_global::<QuitRequests>() {
         cx.global_mut::<QuitRequests>().0 += 1;
     }
-    set_quit_pending(cx, false);
+    set_quit_pending(cx, QuitPending::None);
     cx.quit();
 }
 

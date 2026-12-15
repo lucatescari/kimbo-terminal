@@ -953,3 +953,26 @@ async fn close_over_palette_stays_and_confirms(cx: &mut TestAppContext) {
     assert!(!dialog_up(cx, b));
     assert_eq!(pane_count(cx, b), 1, "confirming did not close the pane");
 }
+
+/// A quit asked in window A, then A goes by a path that skips the
+/// question (removed outright): the pending quit goes with it, so ⌘Q in
+/// window B still works (B is idle: it quits).
+#[gpui::test]
+async fn quit_pending_ends_with_its_window(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    activate(cx, a);
+    start_sleep(cx, a, &home, "a");
+    dispatch(cx, a, Quit);
+    assert!(dialog_up(cx, a), "Quit did not ask in A");
+    a.update(cx, |_, window, _| window.remove_window())
+        .expect("window open");
+    cx.run_until_parked();
+    assert!(a.update(cx, |_, _, _| ()).is_err(), "A is still open");
+    activate(cx, b);
+    dispatch(cx, b, Quit);
+    assert!(
+        quits(cx) == 1 || dialog_up(cx, b),
+        "Quit in B was dropped: quits {}, no question",
+        quits(cx)
+    );
+}

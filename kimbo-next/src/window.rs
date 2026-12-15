@@ -46,6 +46,7 @@ use crate::tabs::{PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
+use crate::QuitPending;
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
@@ -1378,20 +1379,19 @@ impl KimboWindow {
             Ok(busy) if busy.is_empty() => self.quit_now(cx),
             Ok(busy) => self.ask_quit(busy, window, cx),
             Err(check) => {
-                crate::set_quit_pending(cx, true);
+                // Held by this window: if it goes before the check
+                // answers, the pending quit goes with it.
+                crate::set_quit_pending(cx, QuitPending::In(window.window_handle()));
                 cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
                     let busy = check.await;
-                    let asked = this.update_in(cx, |this, window, cx| {
-                        crate::set_quit_pending(cx, false);
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        crate::set_quit_pending(cx, QuitPending::None);
                         if busy.is_empty() {
                             this.quit_now(cx);
                         } else {
                             this.ask_quit(busy, window, cx);
                         }
                     });
-                    if asked.is_err() {
-                        let _ = cx.update(|_, cx| crate::set_quit_pending(cx, false));
-                    }
                 })
                 .detach();
             }
@@ -1399,14 +1399,16 @@ impl KimboWindow {
     }
 
     /// Asks the quit question for `busy` over this window. While it shows,
-    /// every close and quit request in any window is dropped.
+    /// every close and quit request in any window is dropped. The window
+    /// holds the pending quit: if it goes without an answer (a path that
+    /// skips the question), Quit works again in the others.
     pub(crate) fn ask_quit(
         &mut self,
         busy: Vec<BusyPane>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::set_quit_pending(cx, true);
+        crate::set_quit_pending(cx, QuitPending::In(window.window_handle()));
         let shown = self.confirm_close(
             copy_for(ConfirmKind::Quit, &busy),
             |event, this, _, cx| {
@@ -1420,14 +1422,14 @@ impl KimboWindow {
                 if confirmed {
                     this.quit_now(cx);
                 } else {
-                    crate::set_quit_pending(cx, false);
+                    crate::set_quit_pending(cx, QuitPending::None);
                 }
             },
             window,
             cx,
         );
         if !shown {
-            crate::set_quit_pending(cx, false);
+            crate::set_quit_pending(cx, QuitPending::None);
         }
     }
 
