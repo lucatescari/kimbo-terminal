@@ -228,3 +228,12 @@ harness = false
 name = "pane_appkit"
 path = "tests/pane_appkit.rs"
 harness = false
+
+# Shortcuts, menus and the palette's query field through AppKit: NSEvents
+# handed to `-[NSApplication sendEvent:]` in-process, the real NSMenu and
+# Dock menu, NSTextInputClient calls. A real gpui `Application` on the
+# main thread, as pane_appkit.
+[[test]]
+name = "keys_appkit"
+path = "tests/keys_appkit.rs"
+harness = false
