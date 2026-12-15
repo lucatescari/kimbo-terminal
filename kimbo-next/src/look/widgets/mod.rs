@@ -34,9 +34,12 @@ use super::metrics::{
 use super::ui::icon;
 use super::{current, text, Icon, TokenKey};
 use crate::settings::model::Density;
+use kimbo_config::look::GEIST_MONO;
 
 /// The key context every widget has, for Tab and Shift-Tab.
 pub const WIDGET_CONTEXT: &str = "KimboWidget";
+/// The size of a row description's code part (Geist Mono).
+const CODE_SIZE: f32 = 12.0;
 pub const SWITCH_CONTEXT: &str = "Switch";
 pub const BUTTON_CONTEXT: &str = "Button";
 pub const CHIPS_CONTEXT: &str = "Chips";
@@ -163,6 +166,7 @@ impl RenderOnce for Switch {
             (TokenKey::Active, TokenKey::Fg3, SWITCH_INSET)
         };
         let label = self.aria_label.clone();
+        let knob_label = self.aria_label.clone();
         let mut el = div()
             .id(self.id)
             .debug_selector(move || format!("switch:{label}"))
@@ -184,6 +188,7 @@ impl RenderOnce for Switch {
                     .absolute()
                     .top(px(SWITCH_INSET))
                     .left(px(knob_left))
+                    .debug_selector(move || format!("switch-knob:{knob_label}"))
                     .size(px(SWITCH_KNOB))
                     .rounded(px(RADIUS_PILL))
                     .bg(look.color(knob)),
@@ -521,32 +526,33 @@ pub fn settings_row(
     last: bool,
     density: Density,
 ) -> Div {
-    // No `cx` here: the colours come from children that read the look
-    // when they are drawn.
-    row_with(
-        title.into(),
-        description,
-        control.into_any_element(),
-        last,
-        density,
-    )
+    settings_row_code(title, description, None, control, last, density)
 }
 
-fn row_with(
-    title: SharedString,
+/// [`settings_row`] with `code` after the description, in Geist Mono 12
+/// (`fg-2`): a path such as the detected shell.
+pub fn settings_row_code(
+    title: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: gpui::AnyElement,
+    code: Option<SharedString>,
+    control: impl IntoElement,
     last: bool,
     density: Density,
 ) -> Div {
+    // No `cx` here: the colours come from children that read the look
+    // when they are drawn.
     let pad = density_row_pad(density);
     div()
         .flex()
         .items_center()
         .gap(px(SETTINGS_ROW_GAP))
         .py(px(pad))
-        .child(RowText { title, description })
-        .child(div().flex_none().child(control))
+        .child(RowText {
+            title: title.into(),
+            description,
+            code,
+        })
+        .child(div().flex_none().child(control.into_any_element()))
         .when(!last, |el| el.child(RowLine))
         .relative()
 }
@@ -556,6 +562,7 @@ fn row_with(
 struct RowText {
     title: SharedString,
     description: Option<SharedString>,
+    code: Option<SharedString>,
 }
 
 impl RenderOnce for RowText {
@@ -572,11 +579,22 @@ impl RenderOnce for RowText {
                     .text_color(look.color(TokenKey::Fg))
                     .child(self.title),
             )
-            .when_some(self.description, |el, d| {
+            .when(self.description.is_some() || self.code.is_some(), |el| {
                 el.child(
                     text::desc(div())
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
                         .text_color(look.color(TokenKey::Fg2))
-                        .child(d),
+                        .when_some(self.description, |el, d| el.child(d))
+                        .when_some(self.code, |el, c| {
+                            el.child(
+                                div()
+                                    .font_family(GEIST_MONO)
+                                    .text_size(px(CODE_SIZE))
+                                    .child(c),
+                            )
+                        }),
                 )
             })
     }
@@ -685,12 +703,22 @@ impl RenderOnce for NavFace {
 /// (pass the control disabled too, so it is no tab stop either). Debug
 /// selector `coming-soon`.
 pub fn coming_soon<E: IntoElement>(control: E) -> Div {
+    coming_soon_with(None, control)
+}
+
+/// [`coming_soon`] for the row titled `label`: the tag's debug selector
+/// is `coming-soon:<label>`.
+pub fn coming_soon_for<E: IntoElement>(label: impl Into<SharedString>, control: E) -> Div {
+    coming_soon_with(Some(label.into()), control)
+}
+
+fn coming_soon_with<E: IntoElement>(label: Option<SharedString>, control: E) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(COMING_SOON_GAP))
-        .child(ComingSoonTag)
+        .child(ComingSoonTag(label))
         .child(
             div()
                 .flex_none()
@@ -702,14 +730,18 @@ pub fn coming_soon<E: IntoElement>(control: E) -> Div {
 }
 
 #[derive(IntoElement)]
-struct ComingSoonTag;
+struct ComingSoonTag(Option<SharedString>);
 
 impl RenderOnce for ComingSoonTag {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = current(cx);
+        let selector = match &self.0 {
+            Some(label) => format!("coming-soon:{label}"),
+            None => "coming-soon".into(),
+        };
         text::label(div())
             .id("coming-soon")
-            .debug_selector(|| "coming-soon".into())
+            .debug_selector(move || selector)
             .flex()
             .flex_none()
             .items_center()

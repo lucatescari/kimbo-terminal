@@ -104,6 +104,16 @@ impl Slider {
         self.value
     }
 
+    /// A drag is running.
+    pub fn dragging(&self) -> bool {
+        self.drag_from.is_some()
+    }
+
+    /// The value text it shows.
+    pub fn shown(&self) -> String {
+        (self.format)(self.value)
+    }
+
     /// Shows `value` (no event).
     pub fn set_value(&mut self, value: f64, cx: &mut Context<Self>) {
         self.value = self.snap(value);

@@ -35,7 +35,7 @@ use crate::look::metrics::{
     LINE, RADIUS_DIALOG, RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV_WIDTH, SETTINGS_WIDTH,
 };
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::widgets::{self, nav_item, section_label, settings_row};
+use crate::look::widgets::{self, nav_item, section_label, settings_row_code};
 use crate::look::{self, text, Icon, TokenKey};
 use crate::settings::{self, store::SettingsStore};
 use pages::PageBody;
@@ -203,6 +203,8 @@ pub fn row_selector(ix: usize) -> String {
 pub enum SettingsEvent {
     /// Close the dialog.
     Dismiss,
+    /// Show the welcome popup over the dialog.
+    ShowWelcome,
 }
 
 /// The Settings dialog of one window.
@@ -224,6 +226,8 @@ pub struct SettingsView {
     /// The heading as last drawn (for tests: the headless renderer has no
     /// text to read back).
     heading_shown: SharedString,
+    /// The rows as last drawn: title and description (code included).
+    rows_shown: Vec<(SharedString, Option<SharedString>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -267,6 +271,7 @@ impl SettingsView {
             scrim_press: None,
             overlay: None,
             heading_shown: SharedString::default(),
+            rows_shown: Vec::new(),
             _subscriptions: vec![focus_out, store],
         }
     }
@@ -301,6 +306,17 @@ impl SettingsView {
     /// The page heading as last drawn.
     pub fn heading_shown(&self) -> SharedString {
         self.heading_shown.clone()
+    }
+
+    /// The page's rows as last drawn: title and description (with the
+    /// code after it).
+    pub fn rows_shown(&self) -> &[(SharedString, Option<SharedString>)] {
+        &self.rows_shown
+    }
+
+    /// The text the page control labelled `label` shows.
+    pub fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
+        self.body.value_shown(label, cx)
     }
 
     /// The Close button has the keys.
@@ -477,6 +493,17 @@ impl SettingsView {
         self.heading_shown = title.into();
         let mut row_ix = 0;
         let sections = self.body.sections(cx);
+        self.rows_shown = sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .map(|r| {
+                let description = match (&r.description, &r.code) {
+                    (Some(d), Some(c)) => Some(format!("{d}{c}").into()),
+                    (d, c) => d.clone().or_else(|| c.clone()),
+                };
+                (r.title.clone(), description)
+            })
+            .collect();
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             text::heading(div())
@@ -511,9 +538,10 @@ impl SettingsView {
                 let ix = row_ix;
                 row_ix += 1;
                 el = el.child(
-                    settings_row(
+                    settings_row_code(
                         row.title,
                         row.description,
+                        row.code,
                         row.control,
                         r + 1 == count,
                         density,

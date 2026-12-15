@@ -43,7 +43,16 @@ impl Drop for TempHome {
 }
 
 fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
-    install_command(
+    install_with(cx, |_| {})
+}
+
+/// As [`install`], with `prep` run on the `HOME` before the store loads
+/// (to write today's files).
+fn install_with(
+    cx: &mut TestAppContext,
+    prep: impl FnOnce(&std::path::Path),
+) -> std::path::PathBuf {
+    install_full(
         cx,
         vec![
             "/bin/sh".into(),
@@ -51,12 +60,21 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
             PRINTF_SCRIPT.into(),
             "ready\\n".into(),
         ],
+        prep,
     )
 }
 
 /// The look, keymap and settings store on a temporary `HOME`, panes
 /// running `command`; returns the `HOME`.
 fn install_command(cx: &mut TestAppContext, command: Vec<String>) -> std::path::PathBuf {
+    install_full(cx, command, |_| {})
+}
+
+fn install_full(
+    cx: &mut TestAppContext,
+    command: Vec<String>,
+    prep: impl FnOnce(&std::path::Path),
+) -> std::path::PathBuf {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
     cx.executor().allow_parking();
@@ -68,6 +86,7 @@ fn install_command(cx: &mut TestAppContext, command: Vec<String>) -> std::path::
     ));
     std::fs::create_dir_all(&home).expect("temp HOME");
     let home = home.canonicalize().expect("temp HOME resolves");
+    prep(&home);
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
@@ -1006,4 +1025,291 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     let rows = shown(&mut vcx, &term);
     assert!(!has(&rows, "zzz"), "the terminal got nothing: {rows:#?}");
     typed_reaches_terminal(&mut vcx, handle, "back");
+}
+
+// ---------------------------------------------------------------------------
+// The General page
+// ---------------------------------------------------------------------------
+
+const GENERAL_ROWS: [&str; 9] = [
+    "Open on launch",
+    "Default shell",
+    "Confirm before quitting with active panes",
+    "Show welcome on startup",
+    "Preview welcome popup",
+    "Background opacity",
+    "Transparent black background",
+    "Flash on bell",
+    "Play sound on bell",
+];
+
+/// Settings open at General in the board's window size.
+fn open_general(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::General), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+/// The rows the page drew: title and description.
+fn rows_shown(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> Vec<(String, String)> {
+    vcx.update(|_, cx| {
+        view.read(cx)
+            .rows_shown()
+            .iter()
+            .map(|(t, d)| {
+                (
+                    t.to_string(),
+                    d.clone().map(|d| d.to_string()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    })
+}
+
+fn description_of(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, title: &str) -> String {
+    draw(vcx);
+    rows_shown(vcx, view)
+        .into_iter()
+        .find(|(t, _)| t == title)
+        .unwrap_or_else(|| panic!("no row {title}"))
+        .1
+}
+
+/// The text the control labelled `label` shows.
+fn value_shown(
+    vcx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+    label: &str,
+) -> Option<String> {
+    vcx.update(|_, cx| view.read(cx).value_shown(label, cx))
+}
+
+/// Scrolls the page until the element `name` lies inside the content's
+/// visible area, and returns its bounds.
+fn reveal(vcx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {
+    for _ in 0..20 {
+        let b = bounds(vcx, name);
+        let c = bounds(vcx, "settings-content");
+        if b.top() >= c.top() && b.bottom() <= c.bottom() {
+            return b;
+        }
+        let lines = if b.bottom() > c.bottom() { -1.0 } else { 1.0 };
+        wheel(vcx, c.center(), lines);
+    }
+    panic!("{name} never scrolled into view");
+}
+
+fn click_on(vcx: &mut VisualTestContext, name: &str) {
+    let b = reveal(vcx, name);
+    vcx.simulate_click(b.center(), Modifiers::none());
+    settle(vcx);
+}
+
+/// The switch labelled `label` is drawn off: its knob sits 2 px from the
+/// track's left edge (18 when on).
+fn switch_off(vcx: &mut VisualTestContext, label: &str) -> bool {
+    let track = bounds(vcx, &format!("switch:{label}"));
+    let knob = bounds(vcx, &format!("switch-knob:{label}"));
+    let inset = f32::from(knob.left() - track.left());
+    match inset {
+        x if (x - 2.0).abs() < 0.01 => true,
+        x if (x - 18.0).abs() < 0.01 => false,
+        x => panic!("{label}: the knob sits {x} px in"),
+    }
+}
+
+/// The own ui-prefs.json as written.
+fn own_prefs(home: &std::path::Path) -> serde_json::Value {
+    let path = home.join("Library/Application Support/kimbo-next/ui-prefs.json");
+    let text = std::fs::read_to_string(path).expect("own ui-prefs.json");
+    serde_json::from_str(&text).expect("own ui-prefs.json parses")
+}
+
+fn current_settings(vcx: &mut VisualTestContext) -> kimbo_next::settings::model::Settings {
+    vcx.update(|_, cx| kimbo_next::settings::current(cx).clone())
+}
+
+#[gpui::test]
+async fn general_page_lists_todays_rows(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.general.default_shell = "/bin/zsh".into())
+    });
+    let view = open_general(&mut vcx, handle);
+    let titles: Vec<String> = rows_shown(&mut vcx, &view)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(titles, GENERAL_ROWS);
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Background opacity").as_deref(),
+        Some("100%")
+    );
+    assert_eq!(
+        description_of(&mut vcx, &view, "Default shell"),
+        "Detected at /bin/zsh"
+    );
+    for n in 0..GENERAL_ROWS.len() {
+        bounds(&mut vcx, &format!("settings-row-{n}"));
+    }
+}
+
+#[gpui::test]
+async fn general_controls_save_and_apply(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view = open_general(&mut vcx_a, a);
+
+    // Open on launch: Home directory.
+    click_on(&mut vcx_a, "select:Open on launch");
+    vcx_a.simulate_keystrokes("down enter");
+    settle(&mut vcx_a);
+    assert_eq!(
+        current_settings(&mut vcx_a).prefs.startup,
+        kimbo_next::settings::model::OpenOnLaunch::Home
+    );
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_prefs(&home)["startup"], "home");
+
+    // Default shell: bash.
+    vcx_a.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.general.default_shell = "/bin/zsh".into())
+    });
+    settle(&mut vcx_a);
+    click_on(&mut vcx_a, "select:Default shell");
+    vcx_a.simulate_keystrokes("down enter");
+    settle(&mut vcx_a);
+    assert_eq!(
+        current_settings(&mut vcx_a).config.general.default_shell,
+        "/bin/bash"
+    );
+    assert_eq!(
+        description_of(&mut vcx_a, &view, "Default shell"),
+        "Detected at /bin/bash"
+    );
+
+    // Show welcome on startup: off, saved.
+    assert!(!switch_off(&mut vcx_a, "Show welcome on startup"));
+    click_on(&mut vcx_a, "switch:Show welcome on startup");
+    assert!(switch_off(&mut vcx_a, "Show welcome on startup"));
+    wait_saved(&mut vcx_a);
+    assert!(!own_config(&home).welcome.show_on_startup, "saved to disk");
+
+    // Transparent black background: off, live in both windows.
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        let term = front_view(vcx, h);
+        assert!(vcx.update(|_, cx| term.read(cx).options().transparent_black));
+    }
+    click_on(&mut vcx_a, "switch:Transparent black background");
+    assert!(switch_off(&mut vcx_a, "Transparent black background"));
+    for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        draw(vcx);
+        let term = front_view(vcx, h);
+        assert!(
+            !vcx.update(|_, cx| term.read(cx).options().transparent_black),
+            "the pane takes it"
+        );
+    }
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_prefs(&home)["transparentBlackBg"], false);
+}
+
+#[gpui::test]
+async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = open_general(&mut vcx, handle);
+    let track = reveal(&mut vcx, "slider-track:Background opacity");
+    let y = track.center().y;
+    let saves = saves_run(&mut vcx);
+    vcx.simulate_mouse_down(
+        point(track.right(), y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    let at = point(track.left() + track.size.width * 0.4, y);
+    vcx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    draw(&mut vcx);
+    let opacity = vcx.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert!(
+        (opacity - 0.4).abs() < 1e-6,
+        "live while dragging: {opacity}"
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Background opacity").as_deref(),
+        Some("40%")
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    vcx.run_until_parked();
+    assert_eq!(saves_run(&mut vcx), saves, "nothing saved while dragging");
+    assert_eq!(current_settings(&mut vcx).prefs.background_opacity, 100);
+
+    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(&mut vcx);
+    wait_saved(&mut vcx);
+    assert_eq!(current_settings(&mut vcx).prefs.background_opacity, 40);
+    assert_eq!(own_prefs(&home)["backgroundOpacity"], 40);
+    assert_eq!(saves_run(&mut vcx), saves + 1, "one write");
+    let opacity = vcx.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert!((opacity - 0.4).abs() < 1e-6);
+}
+
+#[gpui::test]
+async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) {
+    install_with(cx, |home| {
+        let today = home.join("Library/Application Support/kimbo");
+        std::fs::create_dir_all(&today).unwrap();
+        std::fs::write(today.join("ui-prefs.json"), r#"{"confirmQuit": false}"#).unwrap();
+    });
+    let (handle, mut vcx) = open(cx).await;
+    assert!(!current_settings(&mut vcx).prefs.confirm_quit);
+    open_general(&mut vcx, handle);
+    const CONFIRM: &str = "Confirm before quitting with active panes";
+    assert!(switch_off(&mut vcx, CONFIRM), "shows today's value");
+    let row = bounds(&mut vcx, "settings-row-2");
+    let tag = bounds(&mut vcx, &format!("coming-soon:{CONFIRM}"));
+    assert!(
+        row.contains(&tag.center()),
+        "the tag sits in the row: {tag:?} in {row:?}"
+    );
+    // The bell rows show theirs (on and off by default) with the tag.
+    assert!(!switch_off(&mut vcx, "Flash on bell"));
+    assert!(switch_off(&mut vcx, "Play sound on bell"));
+    bounds(&mut vcx, "coming-soon:Flash on bell");
+    bounds(&mut vcx, "coming-soon:Play sound on bell");
+
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, &format!("switch:{CONFIRM}"));
+    click_on(&mut vcx, "switch:Play sound on bell");
+    assert!(switch_off(&mut vcx, CONFIRM), "still off");
+    assert!(switch_off(&mut vcx, "Play sound on bell"));
+    assert!(!current_settings(&mut vcx).prefs.confirm_quit);
+    assert!(!current_settings(&mut vcx).prefs.bell_sound);
+    assert_eq!(saves_run(&mut vcx), saves, "no save");
+}
+
+#[gpui::test]
+async fn show_welcome_opens_the_popup_over_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    open_general(&mut vcx, handle);
+    click_on(&mut vcx, "button:Show welcome");
+    assert!(welcome(&mut vcx, handle).is_some(), "the welcome is shown");
+    assert!(settings(&mut vcx, handle).is_some(), "Settings stays open");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_none());
+    assert!(settings(&mut vcx, handle).is_some());
 }

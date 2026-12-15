@@ -12,6 +12,8 @@ use super::{SettingsPage, SettingsView};
 pub struct Row {
     pub title: SharedString,
     pub description: Option<SharedString>,
+    /// Shown after the description in Geist Mono 12 (a path).
+    pub code: Option<SharedString>,
     pub control: AnyElement,
 }
 
@@ -34,6 +36,12 @@ pub trait PageBody {
     /// The page's focusable controls with their labels, in Tab order.
     fn controls(&self, _cx: &App) -> Vec<(SharedString, FocusHandle)> {
         Vec::new()
+    }
+
+    /// The text the control labelled `label` shows (a test seam: the
+    /// headless renderer has no text to read back).
+    fn value_shown(&self, _label: &str, _cx: &App) -> Option<String> {
+        None
     }
 }
 

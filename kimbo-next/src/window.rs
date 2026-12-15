@@ -927,6 +927,7 @@ impl KimboWindow {
         let view = cx.new(|cx| SettingsView::new(page, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             SettingsEvent::Dismiss => this.close_settings(window, cx),
+            SettingsEvent::ShowWelcome => this.show_welcome(window, cx),
         });
         self.settings = Some(view);
         self.settings_events = Some(events);
