@@ -186,6 +186,29 @@ impl PaneTree {
         self.root.contains(id)
     }
 
+    /// The tree as the session saves it: directions and ratios kept, each
+    /// leaf as `leaf` gives it.
+    pub fn shape(
+        &self,
+        leaf: impl Fn(PaneId) -> crate::session::ShapeNode,
+    ) -> crate::session::ShapeNode {
+        fn walk(
+            n: &Node,
+            leaf: &dyn Fn(PaneId) -> crate::session::ShapeNode,
+        ) -> crate::session::ShapeNode {
+            match n {
+                Node::Leaf(id) => leaf(*id),
+                Node::Split(s) => crate::session::ShapeNode::Split {
+                    direction: s.direction,
+                    ratio: s.ratio,
+                    first: Box::new(walk(&s.first, leaf)),
+                    second: Box::new(walk(&s.second, leaf)),
+                },
+            }
+        }
+        walk(&self.root, &leaf)
+    }
+
     /// The panes in tree order (first child before second).
     pub fn leaves(&self) -> Vec<PaneId> {
         let mut out = Vec::new();

@@ -110,6 +110,12 @@ struct Tab {
     title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
+    /// The name the user gave the tab; it wins over every other label.
+    /// Carried through sessions (the rename UI comes later).
+    user_name: Option<String>,
+    /// A fixed title that wins over the programs' titles. Carried through
+    /// sessions.
+    title_override: Option<String>,
     /// A bell rang while the tab was hidden.
     bell: bool,
     /// `Some` while the tab is behind another.
@@ -180,13 +186,19 @@ impl Tabs {
         &self.tabs[ix].panes
     }
 
-    /// The name tab `ix` shows: the latest title a program in any of its
-    /// panes set, else the basename of its focused pane's cwd, else the
-    /// shell's name. (User names come in phase 2.)
+    /// The name tab `ix` shows: the user's name for it, else its title
+    /// (the title override, else the latest title a program in any of its
+    /// panes set), else the basename of its focused pane's cwd, else the
+    /// shell's name.
     pub fn label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
-        if let Some(title) = &tab.title {
-            return title.clone();
+        if let Some(name) = tab
+            .user_name
+            .as_ref()
+            .or(tab.title_override.as_ref())
+            .or(tab.title.as_ref())
+        {
+            return name.clone();
         }
         let panes = &tab.panes;
         let focused = panes.active();
@@ -197,6 +209,62 @@ impl Tabs {
             };
         }
         self.shell_name.clone()
+    }
+
+    /// The name the user gave tab `ix`, if any.
+    pub fn user_name(&self, ix: usize) -> Option<&str> {
+        self.tabs.get(ix)?.user_name.as_deref()
+    }
+
+    /// Tab `ix`'s title override, if any.
+    pub fn title_override(&self, ix: usize) -> Option<&str> {
+        self.tabs.get(ix)?.title_override.as_deref()
+    }
+
+    /// Sets tab `ix`'s user name and title override (a restored session).
+    pub fn set_names(
+        &mut self,
+        ix: usize,
+        user_name: Option<String>,
+        title_override: Option<String>,
+    ) {
+        if let Some(tab) = self.tabs.get_mut(ix) {
+            tab.user_name = user_name;
+            tab.title_override = title_override;
+        }
+    }
+
+    /// Tab `ix` as the session saves it (scrollback names left out: the
+    /// session book fills them in), and a handle on each pane's engine in
+    /// leaf order.
+    pub fn session_tab(
+        &self,
+        ix: usize,
+        cx: &gpui::App,
+    ) -> (
+        crate::session::TabEntry,
+        Vec<(PaneId, crate::pane::PaneHandle)>,
+    ) {
+        let tab = &self.tabs[ix];
+        let mut tree = tab.panes.shape(|_| None, cx);
+        if let Some(dir) = &tab.opened_in {
+            tree.fill_missing_cwd(&dir.display().to_string());
+        }
+        let ids = tab.panes.ids();
+        let focused_leaf = ids
+            .iter()
+            .position(|id| *id == tab.panes.active())
+            .unwrap_or(0);
+        (
+            crate::session::TabEntry {
+                name: Some(self.label(ix)),
+                user_name: tab.user_name.clone(),
+                title_override: tab.title_override.clone(),
+                focused_leaf,
+                tree,
+            },
+            tab.panes.handles(cx),
+        )
     }
 
     /// Tab `ix` rang the bell while hidden and has not been shown since.
@@ -362,6 +430,8 @@ impl Tabs {
             panes: PaneGroup::new(pane_id, slot),
             title: None,
             opened_in: cwd,
+            user_name: None,
+            title_override: None,
             bell: false,
             hidden: None,
             hibernate_took: None,

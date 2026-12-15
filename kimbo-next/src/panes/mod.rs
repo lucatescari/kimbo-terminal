@@ -99,6 +99,39 @@ impl PaneGroup {
             .or_else(|| slot.polled.clone().filter(exists))
     }
 
+    /// The tab's layout as the session saves it: each leaf with its
+    /// shell's live folder (else the last one known) and the scrollback
+    /// file `scrollback_for` names.
+    pub fn shape(
+        &self,
+        scrollback_for: impl Fn(PaneId) -> Option<String>,
+        cx: &App,
+    ) -> crate::session::ShapeNode {
+        self.tree.shape(|id| crate::session::ShapeNode::Leaf {
+            cwd: self.panes.get(&id).and_then(|slot| {
+                slot.view
+                    .read(cx)
+                    .pane()
+                    .cwd()
+                    .or_else(|| self.known_cwd(id).cloned())
+                    .map(|p| p.display().to_string())
+            }),
+            scrollback: scrollback_for(id),
+        })
+    }
+
+    /// The panes with a handle on each engine, in tree order.
+    pub fn handles(&self, cx: &App) -> Vec<(PaneId, crate::pane::PaneHandle)> {
+        self.tree
+            .leaves()
+            .into_iter()
+            .filter_map(|id| {
+                let slot = self.panes.get(&id)?;
+                Some((id, slot.view.read(cx).pane().handle()))
+            })
+            .collect()
+    }
+
     /// The folder the head and tab label show for `id` without asking the
     /// OS: the OSC 7 value, else the last one read.
     pub fn known_cwd(&self, id: PaneId) -> Option<&PathBuf> {

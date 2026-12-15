@@ -145,6 +145,9 @@ struct Shared {
     engine: parking_lot::Mutex<Box<dyn TerminalEngine>>,
     state: Mutex<PaneState>,
     bytes_fed: AtomicU64,
+    /// Bumped by the reader once per chunk of output fed, under the engine
+    /// lock ([`PaneHandle::output_seq`]).
+    output_seq: AtomicU64,
     waker: Mutex<Option<Waker>>,
     events: Mutex<VecDeque<EngineEvent>>,
     /// Set by `Drop`: the reader stops at its next wakeup.
@@ -169,7 +172,7 @@ pub struct Pane {
     pty: Arc<Mutex<PtySession>>,
     /// Kills the shell without the PTY lock, which a writer may hold.
     killer: PtyKiller,
-    wake_tx: UnixStream,
+    wake_tx: Arc<UnixStream>,
     reader: Option<JoinHandle<()>>,
     pid: u32,
     /// The folder the shell was started in, resolved; `None` when it
@@ -217,6 +220,7 @@ impl Pane {
             engine: parking_lot::Mutex::new(engine),
             state: Mutex::new(PaneState::Running),
             bytes_fed: AtomicU64::new(0),
+            output_seq: AtomicU64::new(0),
             waker: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             stop: AtomicBool::new(false),
@@ -234,7 +238,7 @@ impl Pane {
             shared,
             pty,
             killer,
-            wake_tx,
+            wake_tx: Arc::new(wake_tx),
             reader: Some(reader),
             pid,
             start_cwd,
@@ -269,7 +273,7 @@ impl Pane {
             Queued::Written => true,
             Queued::Pending => {
                 // The reader may be asleep polling for output only.
-                let _ = (&self.wake_tx).write(&[1]);
+                let _ = (&*self.wake_tx).write(&[1]);
                 true
             }
         }
@@ -340,6 +344,17 @@ impl Pane {
         ReaderProbe(self.shared.reader_done.clone())
     }
 
+    /// A handle on the pane's engine and output counter that other threads
+    /// may hold (the session saver serialises through it). It keeps the
+    /// engine alive after the pane is gone.
+    pub fn handle(&self) -> PaneHandle {
+        PaneHandle {
+            shared: self.shared.clone(),
+            pty: self.pty.clone(),
+            wake_tx: self.wake_tx.clone(),
+        }
+    }
+
     /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid
@@ -361,6 +376,36 @@ impl Pane {
     /// folder the shell inherits.
     pub fn start_cwd(&self) -> Option<PathBuf> {
         self.start_cwd.clone().or_else(|| self.cwd())
+    }
+}
+
+/// A pane's engine and output counter, shareable across threads
+/// ([`Pane::handle`]).
+#[derive(Clone)]
+pub struct PaneHandle {
+    shared: Arc<Shared>,
+    pty: Arc<Mutex<PtySession>>,
+    wake_tx: Arc<UnixStream>,
+}
+
+impl PaneHandle {
+    /// Bumped by the reader on every chunk of output it feeds: a pane whose
+    /// number did not change since its last saved file has nothing new.
+    pub fn output_seq(&self) -> u64 {
+        self.shared.output_seq.load(Ordering::SeqCst)
+    }
+
+    /// Runs `f` with the engine locked, for one call only. Replies the
+    /// engine made meanwhile go to the program, as [`EngineGuard`] does.
+    pub fn with_engine<R>(&self, f: impl FnOnce(&dyn TerminalEngine) -> R) -> R {
+        let mut engine = self.shared.engine.lock();
+        let out = f(&**engine);
+        let queued = queue_engine_replies(&self.shared, &self.pty, &mut **engine);
+        parking_lot::MutexGuard::unlock_fair(engine);
+        if matches!(queued, Queued::Pending) {
+            let _ = (&*self.wake_tx).write(&[1]);
+        }
+        out
     }
 }
 
@@ -400,7 +445,7 @@ impl Drop for EngineGuard<'_> {
         drop(engine);
         if matches!(queued, Queued::Pending) {
             // The reader may be asleep polling for output only.
-            let _ = (&self.pane.wake_tx).write(&[1]);
+            let _ = (&*self.pane.wake_tx).write(&[1]);
         }
     }
 }
@@ -528,7 +573,7 @@ impl Drop for Pane {
     /// for the PTY lock.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        let _ = (&self.wake_tx).write(&[1]);
+        let _ = (&*self.wake_tx).write(&[1]);
         self.killer.kill_tree();
         let Some(reader) = self.reader.take() else {
             return;

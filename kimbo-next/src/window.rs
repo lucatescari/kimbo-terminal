@@ -26,6 +26,8 @@ use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
+use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
+use crate::session::WindowEntry;
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
@@ -145,14 +147,13 @@ impl gpui::Global for PromptHintShown {}
 /// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 
-/// The window's tabs as last saved: folders, labels, and the tab in front.
-type SessionShape = (Vec<kimbo_config::bridge::TabSession>, usize);
-
-/// The change-detecting session autosave: a snapshot is written only when
-/// it differs from the last one, off the UI thread.
+/// The change-detecting session autosave: the window's entry goes into the
+/// [`SessionBook`] and `session.json` is written (by the [`SessionSaver`],
+/// off the UI thread) only when it differs from the last one.
 struct Autosave {
+    /// The saver's `session.json` writer (shared), for the write counters.
     writer: SessionWriter,
-    last: Option<SessionShape>,
+    last: Option<WindowEntry>,
     /// The window is closing and its final session is written: no later
     /// autosave may overwrite it (a closed last tab must stay closed).
     closed: bool,
@@ -260,6 +261,9 @@ impl KimboWindow {
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
+            if focused && this.autosave.is_some() {
+                SessionBook::set_focused(cx, MAIN_WINDOW);
+            }
             if focused {
                 this.refocus_dialog(window, cx);
             }
@@ -291,8 +295,8 @@ impl KimboWindow {
         let this_window = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this_window.update(cx, |this, cx| {
-                let shape = this.session_shape(cx);
-                this.save_final_session(shape);
+                let entry = this.book_window(cx);
+                this.save_final_session(entry, cx);
             });
             true
         });
@@ -328,6 +332,7 @@ impl KimboWindow {
             .filter(|_| opening == Opening::Session)
             .map(|s| s.data.clone())
             .map(|data| {
+                SessionSaver::ensure(cx, data);
                 let timer = cx.spawn(
                     async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
                         cx.background_executor().timer(AUTOSAVE_EVERY).await;
@@ -337,7 +342,7 @@ impl KimboWindow {
                     },
                 );
                 Autosave {
-                    writer: SessionWriter::new(data),
+                    writer: SessionSaver::writer(cx).expect("installed above"),
                     last: None,
                     closed: false,
                     _timer: timer,
@@ -394,9 +399,12 @@ impl KimboWindow {
         }
         // The restored state is the baseline: opening writes nothing; the
         // first change does.
-        if let Some(mut autosave) = autosave {
-            autosave.last = this.session_shape(cx);
+        if let Some(autosave) = autosave {
             this.autosave = Some(autosave);
+            if let Some(entry) = this.book_window(cx) {
+                this.record(entry, true, cx);
+            }
+            SessionBook::set_focused(cx, MAIN_WINDOW);
         }
         this
     }
@@ -535,7 +543,16 @@ impl KimboWindow {
         }
         let closes_window = self.tabs.len() == 1;
         if closes_window {
-            self.save_final_session(Some((Vec::new(), 0)));
+            let empty = BookWindow {
+                entry: WindowEntry {
+                    key: MAIN_WINDOW.to_string(),
+                    bounds: None,
+                    active_tab: 0,
+                    tabs: Vec::new(),
+                },
+                panes: Vec::new(),
+            };
+            self.save_final_session(Some(empty), cx);
         }
         self.tabs.close_tab(ix, window, cx);
         if !closes_window {
@@ -756,30 +773,52 @@ impl KimboWindow {
     /// Closes the window (red light, Window > Close) after saving the
     /// session, as Quit does.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shape = self.session_shape(cx);
-        self.save_final_session(shape);
+        let entry = self.book_window(cx);
+        self.save_final_session(entry, cx);
         perform(WindowControl::Close, window, cx);
     }
 
-    /// The tabs as the session saves them: each tab's folder (see
-    /// [`Tabs::session_cwds`]), its label, and the tab in front. `None`
-    /// with no tab.
-    fn session_shape(&self, cx: &App) -> Option<SessionShape> {
+    /// The window as the session saves it: every tab's split tree (each
+    /// pane's folder), labels and names, the tab in front, and a handle on
+    /// each pane's engine for the scrollback. `None` with no tab.
+    fn book_window(&self, cx: &App) -> Option<BookWindow> {
         if self.tabs.is_empty() {
             return None;
         }
-        let tabs = self
-            .tabs
-            .session_cwds(cx)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, cwd)| kimbo_config::bridge::TabSession {
-                cwd: cwd.map(|p| p.display().to_string()).unwrap_or_default(),
-                name: self.tabs.label(ix),
-                user_name: None,
-            })
-            .collect();
-        Some((tabs, self.tabs.active()))
+        let (tabs, panes) = (0..self.tabs.len())
+            .map(|ix| self.tabs.session_tab(ix, cx))
+            .unzip();
+        Some(BookWindow {
+            entry: WindowEntry {
+                key: MAIN_WINDOW.to_string(),
+                bounds: None,
+                active_tab: self.tabs.active(),
+                tabs,
+            },
+            panes,
+        })
+    }
+
+    /// Puts `window` in the [`SessionBook`] when it differs from the last
+    /// entry recorded (or `force`), or a write failed since. False when
+    /// nothing changed, the window keeps no session, or its final session
+    /// is written.
+    fn record(&mut self, window: BookWindow, force: bool, cx: &mut App) -> bool {
+        let Some(autosave) = self.autosave.as_mut() else {
+            return false;
+        };
+        if autosave.closed {
+            return false;
+        }
+        if autosave.writer.take_failed() {
+            autosave.last = None;
+        }
+        if !force && autosave.last.as_ref() == Some(&window.entry) {
+            return false;
+        }
+        autosave.last = Some(window.entry.clone());
+        SessionBook::set_window(cx, window);
+        true
     }
 
     /// Saves the session to Kimbo Next's own `session.json` (through
@@ -788,91 +827,31 @@ impl KimboWindow {
     /// thread. Returns the write, or `None` when nothing changed, there is
     /// no tab, or no `Startup` global.
     pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
-        let (writer, seq, session) = self.next_save(false, cx)?;
-        Some(
-            cx.background_executor()
-                .spawn(async move { writer.write(seq, &session) }),
-        )
-    }
-
-    /// The write the session owes, if any: takes its number and records the
-    /// snapshot as saved. A snapshot whose write failed is owed again;
-    /// `force` writes even an unchanged one.
-    fn next_save(
-        &mut self,
-        force: bool,
-        cx: &App,
-    ) -> Option<(SessionWriter, u64, crate::session::SessionFile)> {
-        let shape = self.session_shape(cx)?;
-        self.next_save_of(shape, force)
-    }
-
-    /// [`KimboWindow::next_save`] for a given snapshot. Nothing once the
-    /// window's final session is written.
-    fn next_save_of(
-        &mut self,
-        shape: SessionShape,
-        force: bool,
-    ) -> Option<(SessionWriter, u64, crate::session::SessionFile)> {
-        let autosave = self.autosave.as_mut()?;
-        if autosave.closed {
+        let entry = self.book_window(cx)?;
+        if !self.record(entry, false, cx) {
             return None;
         }
-        if autosave.writer.take_failed() {
-            autosave.last = None;
-        }
-        if !force && autosave.last.as_ref() == Some(&shape) {
-            return None;
-        }
-        autosave.last = Some(shape.clone());
-        let writer = autosave.writer.clone();
-        let seq = writer.issue();
-        let (tabs, active_tab) = shape;
-        let saved_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let session = crate::session::SessionFile {
-            version: crate::session::SESSION_VERSION,
-            windows: vec![crate::session::WindowEntry {
-                key: MAIN_WINDOW.to_string(),
-                bounds: None,
-                active_tab,
-                tabs: tabs
-                    .into_iter()
-                    .map(|t| crate::session::TabEntry {
-                        name: Some(t.name),
-                        user_name: t.user_name,
-                        title_override: None,
-                        focused_leaf: 0,
-                        tree: crate::session::ShapeNode::leaf((!t.cwd.is_empty()).then_some(t.cwd)),
-                    })
-                    .collect(),
-            }],
-            saved_at,
-        };
-        Some((writer, seq, session))
+        SessionSaver::save_shape(cx)
     }
 
-    /// Saves the session now, on this thread (Quit): whatever changed since
-    /// the last save, including the live folders of the last 2 s. A write
-    /// still running finishes first (the writer's lock); the newest wins.
+    /// Quit: puts the window as it is now in the [`SessionBook`] (the live
+    /// folders of the last 2 s included). The app's Quit handler then
+    /// saves the book once, scrollback included.
     pub(crate) fn save_session_blocking(&mut self, cx: &mut Context<Self>) {
-        // A write queued but not yet run counts as not saved: this one
-        // (the newest) lands first and the queued one is then skipped.
-        let queued = self.saves_pending();
-        if let Some((writer, seq, session)) = self.next_save(queued, cx) {
-            writer.write(seq, &session);
+        if let Some(entry) = self.book_window(cx) {
+            self.record(entry, true, cx);
         }
     }
 
-    /// The window is closing: writes `shape` now, on this thread (`None`
-    /// writes nothing, a window with no terminal), and stops the autosave
-    /// so nothing written later replaces it.
-    fn save_final_session(&mut self, shape: Option<SessionShape>) {
-        if let Some(shape) = shape {
-            let queued = self.saves_pending();
-            if let Some((writer, seq, session)) = self.next_save_of(shape, queued) {
-                writer.write(seq, &session);
+    /// The window is closing: puts `window` in the book and saves it now
+    /// with the changed panes' scrollback (waiting at most
+    /// [`crate::session::book::QUIT_BUDGET`]; `None` saves nothing, a
+    /// window with no terminal), and stops the autosave so nothing written
+    /// later replaces it.
+    fn save_final_session(&mut self, window: Option<BookWindow>, cx: &mut Context<Self>) {
+        if let Some(window) = window {
+            if self.record(window, true, cx) {
+                SessionSaver::save_scrollback(cx, SaveReason::WindowClosed);
             }
         }
         if let Some(autosave) = self.autosave.as_mut() {
@@ -1072,6 +1051,7 @@ impl KimboWindow {
             return;
         }
         self.after_focus_change(window, cx);
+        self.autosave_now(cx);
     }
 
     pub fn is_focused(&self) -> bool {

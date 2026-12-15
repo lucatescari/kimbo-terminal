@@ -93,8 +93,12 @@ impl SessionWriter {
     }
 
     /// Writes `session` as write number `seq` unless a newer one is on disk.
-    pub fn write(&self, seq: u64, session: &SessionFile) {
-        self.inner.write(seq, &session::to_bytes(session));
+    /// True when this write ran and landed.
+    pub fn write(&self, seq: u64, session: &SessionFile) -> bool {
+        matches!(
+            self.inner.write(seq, &session::to_bytes(session)),
+            Some(Ok(()))
+        )
     }
 
     /// How many writes ran so far, failed ones included.

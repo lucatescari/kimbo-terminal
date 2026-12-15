@@ -2,6 +2,7 @@
 //! [`model`] holds the format (v2) and reads today's v1.
 
 pub mod ansi;
+pub mod book;
 pub mod model;
 pub mod scrollback_file;
 

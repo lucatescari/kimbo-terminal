@@ -125,6 +125,32 @@ impl ShapeNode {
         out
     }
 
+    /// Gives every leaf without a folder `cwd`.
+    pub fn fill_missing_cwd(&mut self, dir: &str) {
+        match self {
+            ShapeNode::Leaf { cwd, .. } => {
+                if cwd.is_none() {
+                    *cwd = Some(dir.to_string());
+                }
+            }
+            ShapeNode::Split { first, second, .. } => {
+                first.fill_missing_cwd(dir);
+                second.fill_missing_cwd(dir);
+            }
+        }
+    }
+
+    /// Sets the leaves' scrollback names, in leaf order.
+    pub fn set_scrollback(&mut self, names: &mut impl Iterator<Item = Option<String>>) {
+        match self {
+            ShapeNode::Leaf { scrollback, .. } => *scrollback = names.next().flatten(),
+            ShapeNode::Split { first, second, .. } => {
+                first.set_scrollback(names);
+                second.set_scrollback(names);
+            }
+        }
+    }
+
     /// The scrollback file names the leaves refer to.
     pub fn scrollback_names(&self) -> impl Iterator<Item = &str> {
         self.leaves().into_iter().filter_map(|l| match l {

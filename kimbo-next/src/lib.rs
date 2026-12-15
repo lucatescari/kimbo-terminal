@@ -172,6 +172,9 @@ pub fn init(cx: &mut App) {
         // Quit was dispatched to is busy here (gpui has it out for the
         // dispatch) and saved itself already.
         window::save_all_sessions(cx);
+        // One save of the whole book, scrollback included (at most
+        // `QUIT_BUDGET`).
+        session::book::SessionSaver::save_scrollback(cx, session::book::SaveReason::Quit);
         settings::store::flush_blocking(cx);
         if cx.has_global::<QuitRequests>() {
             cx.global_mut::<QuitRequests>().0 += 1;
