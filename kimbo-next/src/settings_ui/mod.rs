@@ -36,7 +36,7 @@ use crate::look::metrics::{
     LINE, RADIUS_DIALOG, RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV_WIDTH, SETTINGS_WIDTH,
 };
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::widgets::{self, nav_item, section_label, settings_row_code};
+use crate::look::widgets::{self, nav_item, section_label, settings_row_code, Probe};
 use crate::look::{self, text, Icon, TokenKey};
 use crate::settings::{self, store::SettingsStore};
 use pages::PageBody;
@@ -439,7 +439,11 @@ impl SettingsView {
                 // `nav_item`'s `Role::Tab`, not `Link`: AccessKit's macOS
                 // adapter drops `selected` on links, and VoiceOver must
                 // hear which page is current.
-                .debug_selector(move || selector.clone())
+                .debug_selector({
+                    let selector = selector.clone();
+                    move || selector.clone()
+                })
+                .probe(selector.clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.set_page(page, window, cx)))
                 .into_any_element()
             })
@@ -447,6 +451,7 @@ impl SettingsView {
         let close = div()
             .id("settings-close")
             .debug_selector(|| "settings-close".into())
+            .probe("settings-close")
             .role(Role::Button)
             .aria_label("Close")
             .track_focus(&self.close_focus)
@@ -478,6 +483,7 @@ impl SettingsView {
         div()
             .id("settings-nav")
             .debug_selector(|| "settings-nav".into())
+            .probe("settings-nav")
             .role(Role::Navigation)
             .aria_label("Settings sections")
             // After the page's controls in the Tab order; itself no stop.
@@ -601,7 +607,8 @@ impl SettingsView {
                         r + 1 == count,
                         density,
                     )
-                    .debug_selector(move || row_selector(ix)),
+                    .debug_selector(move || row_selector(ix))
+                    .probe(row_selector(ix)),
                 );
             }
             if let Some(footer) = section.footer {
@@ -612,6 +619,7 @@ impl SettingsView {
         div()
             .id("settings-content")
             .debug_selector(|| "settings-content".into())
+            .probe_scrolling("settings-content", &self.content_scroll)
             // First in the Tab order.
             .tab_group()
             .flex()
@@ -677,6 +685,7 @@ impl Render for SettingsView {
             div()
                 .id("settings-dialog")
                 .debug_selector(|| "settings-dialog".into())
+                .probe_bordered("settings-dialog", LINE)
                 .role(Role::Dialog)
                 .aria_label("Settings")
                 .key_context(KEY_CONTEXT)

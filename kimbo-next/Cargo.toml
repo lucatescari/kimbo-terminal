@@ -179,6 +179,11 @@ name = "palette_pixels"
 path = "tests/palette_pixels.rs"
 harness = false
 
+[[test]]
+name = "settings_pixels"
+path = "tests/settings_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]

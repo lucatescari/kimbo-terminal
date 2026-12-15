@@ -13,6 +13,7 @@ use crate::look::metrics::{
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
 };
 use crate::look::ui::{floating_layer, icon};
+use crate::look::widgets::Probe;
 use crate::look::{self, text, Icon, TokenKey};
 use crate::window::KimboWindow;
 
@@ -79,6 +80,7 @@ pub(crate) fn toast_layer(
                 div()
                     .id(ElementId::NamedInteger("toast".into(), id.0))
                     .debug_selector(move || format!("toast-{}", id.0))
+                    .probe_bordered(format!("toast-{}", id.0), LINE)
                     .role(Role::Status)
                     .aria_label(SharedString::from(label))
                     .occlude()

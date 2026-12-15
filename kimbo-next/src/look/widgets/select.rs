@@ -18,7 +18,7 @@ use gpui::{
     Role, SharedString, Subscription, Window,
 };
 
-use super::{context, swallow_mouse, FocusNext, FocusPrev};
+use super::{context, swallow_mouse, FocusNext, FocusPrev, Probe};
 use crate::look::metrics::{
     ICON_SIZE, LINE, LISTBOX_OFFSET, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD, LISTBOX_WINDOW_MARGIN,
     RADIUS_POPOVER, RADIUS_ROW_TIGHT, SELECT_GAP, SELECT_HEIGHT, SELECT_PAD_LEFT, SELECT_PAD_RIGHT,
@@ -216,7 +216,11 @@ impl Select {
             &look,
             div()
                 .id("listbox")
-                .debug_selector(move || format!("listbox:{label}"))
+                .debug_selector({
+                    let label = label.clone();
+                    move || format!("listbox:{label}")
+                })
+                .probe_bordered(format!("listbox:{label}"), LINE)
                 .role(Role::ListBox)
                 .aria_label(self.aria_label.clone())
                 .occlude()
@@ -311,7 +315,11 @@ impl Render for Select {
         let open = self.open;
         let mut select = text::desc(div())
             .id("select")
-            .debug_selector(move || format!("select:{aria}"))
+            .debug_selector({
+                let aria = aria.clone();
+                move || format!("select:{aria}")
+            })
+            .probe_bordered(format!("select:{aria}"), LINE)
             .role(Role::ComboBox)
             .aria_label(self.aria_label.clone())
             .aria_expanded(open)

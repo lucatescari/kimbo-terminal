@@ -25,7 +25,7 @@ use gpui::{
 use crate::keys::keymap;
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::widgets::{self, button, ButtonKind};
+use crate::look::widgets::{self, button, ButtonKind, Probe};
 use crate::look::{self, text, TokenKey};
 
 /// The key context of the popup's bindings
@@ -309,13 +309,19 @@ impl Render for WelcomeView {
             .gap(px(BUTTONS_GAP))
             .pt(px(BUTTONS_PAD_TOP))
             .child(div().debug_selector(|| "welcome-never".into()).child(never))
-            .child(div().debug_selector(|| "welcome-ok".into()).child(ok));
+            .child(
+                div()
+                    .debug_selector(|| "welcome-ok".into())
+                    .probe("welcome-ok")
+                    .child(ok),
+            );
 
         let card = floating_layer(
             &look,
             div()
                 .id("welcome")
                 .debug_selector(|| "welcome".into())
+                .probe_bordered("welcome", LINE)
                 .role(Role::Dialog)
                 .aria_label(TITLE)
                 .key_context(KEY_CONTEXT)

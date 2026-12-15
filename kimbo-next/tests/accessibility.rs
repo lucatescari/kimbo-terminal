@@ -36,12 +36,14 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 5] = [
+const TESTS: [&str; 7] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
     "settings_are_exposed_to_voiceover",
     "find_bar_is_exposed_to_voiceover",
+    "settings_controls_are_exposed_to_voiceover",
+    "toasts_are_status_nodes",
 ];
 
 type TestResult = Result<(), String>;
@@ -480,6 +482,207 @@ async fn find_bar_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
+/// A number attribute (`accessibilityMinValue`, `accessibilityMaxValue`)
+/// as text, empty when there is none.
+fn number(object: &AnyObject, max: bool) -> String {
+    // SAFETY: both getters return an optional object; every object
+    // answers `description` with an NSString.
+    unsafe {
+        let value: Option<Retained<AnyObject>> = if max {
+            msg_send![object, accessibilityMaxValue]
+        } else {
+            msg_send![object, accessibilityMinValue]
+        };
+        value
+            .map(|v| {
+                let d: Retained<NSString> = msg_send![&*v, description];
+                d.to_string()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn dump(tree: &[(Node, Retained<AnyObject>)]) -> String {
+    tree.iter()
+        .map(|(n, e)| format!("{}:{:?}={:?}", n.role, n.label, value(e)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Shows `page` in the window's open Settings.
+fn show_page(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    page: kimbo_next::settings_ui::SettingsPage,
+) -> TestResult {
+    window
+        .update(cx, |root, window, cx| {
+            if let Some(view) = root.settings_view().cloned() {
+                view.update(cx, |v, cx| v.set_page(page, window, cx));
+            }
+        })
+        .map_err(|e| format!("window closed: {e}"))
+}
+
+/// The General page exposes its switches (labelled with their row titles,
+/// with their on or off state), the opacity slider with its value and
+/// range, and the two selects as combo boxes. Appearance exposes the
+/// theme cards as the radio group "Theme" with the current theme
+/// selected, and the density chips as the radio group "Density". After
+/// ⌘, closes the dialog, no settings node is left.
+async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::settings_ui::SettingsPage;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    show_page(cx, window, SettingsPage::General)?;
+    // The defaults: every switch on but the bell sound.
+    let switches = [
+        ("Confirm before quitting with active panes", "1"),
+        ("Show welcome on startup", "1"),
+        ("Transparent black background", "1"),
+        ("Flash on bell", "1"),
+        ("Play sound on bell", "0"),
+    ];
+    let general = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, HEADING_ROLE, "General")
+            && switches.iter().all(|(l, _)| has(tree, SWITCH_ROLE, l))
+            && has(tree, SLIDER_ROLE, "Background opacity")
+    };
+    let tree = tree_when(cx, window, &view, general).await;
+    if !general(&tree) {
+        return Err(format!(
+            "no General page with its switches and slider: {}",
+            dump(&tree)
+        ));
+    }
+    for (label, state) in switches {
+        let switch = find(&tree, SWITCH_ROLE, label).expect("checked above");
+        if value(switch) != state {
+            return Err(format!(
+                "the {label} switch reads {:?}, not {state:?}",
+                value(switch)
+            ));
+        }
+    }
+    let slider = find(&tree, SLIDER_ROLE, "Background opacity").expect("checked above");
+    // The value is the slider's value text (as the row shows it, and as
+    // today's `aria-valuetext`); the range is numeric.
+    let reading = (value(slider), number(slider, false), number(slider, true));
+    if reading != ("100%".into(), "0".into(), "100".into()) {
+        return Err(format!(
+            "the opacity slider reads value, min, max {reading:?}, not (100%, 0, 100)"
+        ));
+    }
+    for label in ["Open on launch", "Default shell"] {
+        find(&tree, COMBO_ROLE, label)
+            .ok_or_else(|| format!("no {label} combo box: {}", dump(&tree)))?;
+    }
+    let launch = find(&tree, COMBO_ROLE, "Open on launch").expect("checked above");
+    if value(launch) != "Restore last session" {
+        return Err(format!(
+            "Open on launch reads {:?}, not \"Restore last session\"",
+            value(launch)
+        ));
+    }
+
+    show_page(cx, window, SettingsPage::Appearance)?;
+    let groups = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, RADIO_GROUP_ROLE, "Theme") && has(tree, RADIO_GROUP_ROLE, "Density")
+    };
+    let tree = tree_when(cx, window, &view, groups).await;
+    let picked = |label: &str| -> Result<Vec<String>, String> {
+        let group = find(&tree, RADIO_GROUP_ROLE, label)
+            .ok_or_else(|| format!("no {label} radio group: {}", dump(&tree)))?;
+        let inside = walk(group);
+        let buttons: Vec<_> = inside.iter().filter(|(n, _)| n.role == LINK_ROLE).collect();
+        if buttons.is_empty() {
+            return Err(format!(
+                "the {label} group has no radio buttons: {}",
+                dump(&inside)
+            ));
+        }
+        Ok(buttons
+            .iter()
+            .filter(|(_, e)| selected(e) || value(e) == "1")
+            .map(|(n, _)| n.label.clone())
+            .collect())
+    };
+    let theme = picked("Theme")?;
+    if theme != ["Kimbo Dark"] {
+        return Err(format!("selected theme cards {theme:?}, not [Kimbo Dark]"));
+    }
+    let density = picked("Density")?;
+    if density != ["Comfortable"] {
+        return Err(format!(
+            "selected density chips {density:?}, not [Comfortable]"
+        ));
+    }
+
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let gone = |tree: &[(Node, Retained<AnyObject>)]| {
+        !tree.iter().any(|(n, _)| {
+            (n.role == DIALOG_ROLE && n.label == "Settings")
+                || n.label == "Settings sections"
+                || n.role == RADIO_GROUP_ROLE
+                || n.role == SWITCH_ROLE
+        })
+    };
+    let tree = tree_when(cx, window, &view, gone).await;
+    if !gone(&tree) {
+        return Err(format!("settings nodes remain after ⌘,: {}", dump(&tree)));
+    }
+    Ok(())
+}
+
+/// A toast with a detail is a status node VoiceOver reads as
+/// `<message>. <detail>`.
+async fn toasts_are_status_nodes(cx: &mut AsyncApp) -> TestResult {
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |root, _, cx| {
+            root.show_toast(
+                kimbo_next::toast::Toast::success("Theme applied")
+                    .detail("kimbo-dark")
+                    .sticky(),
+                cx,
+            );
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let label = "Theme applied. kimbo-dark";
+    let shown = |tree: &[(Node, Retained<AnyObject>)]| has(tree, STATUS_ROLE, label);
+    let tree = tree_when(cx, window, &view, shown).await;
+    if shown(&tree) {
+        Ok(())
+    } else {
+        Err(format!("no status node {label:?}: {}", dump(&tree)))
+    }
+}
+
+/// How AccessKit's macOS adapter maps the settings controls' roles.
+const SWITCH_ROLE: &str = "AXCheckBox";
+const SLIDER_ROLE: &str = "AXSlider";
+/// A `Role::ComboBox` that takes no typing: macOS calls it a pop-up
+/// button, as it does a native `<select>`.
+const COMBO_ROLE: &str = "AXPopUpButton";
+const RADIO_GROUP_ROLE: &str = "AXRadioGroup";
+const STATUS_ROLE: &str = "AXGroup";
+
 /// How AccessKit's macOS adapter maps the find bar's roles.
 const SEARCH_ROLE: &str = "AXGroup";
 const TOGGLE_ROLE: &str = "AXCheckBox";
@@ -505,6 +708,10 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "split_button_press_adds_a_divider" => split_button_press_adds_a_divider(cx).await,
         "settings_are_exposed_to_voiceover" => settings_are_exposed_to_voiceover(cx).await,
         "find_bar_is_exposed_to_voiceover" => find_bar_is_exposed_to_voiceover(cx).await,
+        "settings_controls_are_exposed_to_voiceover" => {
+            settings_controls_are_exposed_to_voiceover(cx).await
+        }
+        "toasts_are_status_nodes" => toasts_are_status_nodes(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

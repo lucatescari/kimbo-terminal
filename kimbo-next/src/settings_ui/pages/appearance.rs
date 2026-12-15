@@ -17,7 +17,7 @@ use kimbo_config::look::{builtin, LookTheme, GEIST_MONO};
 use super::{PageBody, Row, Section};
 use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::widgets::{
-    chips, context, swallow_mouse, tab_moves, Press, Select, SelectEvent, BUTTON_CONTEXT,
+    chips, context, swallow_mouse, tab_moves, Press, Probe, Select, SelectEvent, BUTTON_CONTEXT,
 };
 use crate::look::{self, text, Color, Look, TokenKey};
 use crate::settings::model::Density;
@@ -251,7 +251,11 @@ fn card(theme: &LookTheme, selected: bool, focus: &FocusHandle, look: &Look) -> 
     }
     let el = div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector)
+        .debug_selector({
+            let selector = selector.clone();
+            move || selector
+        })
+        .probe(selector)
         .role(Role::RadioButton)
         .aria_label(SharedString::from(theme.name.clone()))
         .aria_selected(selected)

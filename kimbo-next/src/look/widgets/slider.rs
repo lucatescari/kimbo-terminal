@@ -17,7 +17,7 @@ use gpui::{
 };
 use kimbo_config::look::GEIST_MONO;
 
-use super::{context, swallow_mouse, tab_moves};
+use super::{context, swallow_mouse, tab_moves, Probe};
 use crate::look::metrics::{
     RADIUS_PILL, SLIDER_GAP, SLIDER_KNOB, SLIDER_KNOB_RING, SLIDER_TRACK, SLIDER_VALUE_WIDTH,
     SLIDER_WIDTH,
@@ -221,7 +221,11 @@ impl Render for Slider {
             );
         let track = div()
             .id("slider-track")
-            .debug_selector(move || format!("slider-track:{track_label}"))
+            .debug_selector({
+                let track_label = track_label.clone();
+                move || format!("slider-track:{track_label}")
+            })
+            .probe(format!("slider-track:{track_label}"))
             .relative()
             .flex_none()
             .w(px(SLIDER_WIDTH))

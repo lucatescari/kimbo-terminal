@@ -10,6 +10,7 @@
 //! window, not on a hitbox, so an occluding hitbox alone is not enough).
 
 pub mod number;
+pub mod probe;
 pub mod select;
 pub mod slider;
 
@@ -22,6 +23,7 @@ use gpui::{
 };
 
 pub use number::{NumberField, NumberFieldEvent};
+pub use probe::Probe;
 pub use select::{Select, SelectEvent};
 pub use slider::{Slider, SliderEvent};
 
@@ -178,7 +180,11 @@ impl RenderOnce for Switch {
         let knob_label = self.aria_label.clone();
         let mut el = div()
             .id(self.id)
-            .debug_selector(move || format!("switch:{label}"))
+            .debug_selector({
+                let label = label.clone();
+                move || format!("switch:{label}")
+            })
+            .probe(format!("switch:{label}"))
             .role(Role::Switch)
             .aria_label(self.aria_label)
             .aria_toggled(if self.on {
@@ -764,7 +770,11 @@ impl RenderOnce for ComingSoonTag {
         };
         text::label(div())
             .id("coming-soon")
-            .debug_selector(move || selector)
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector
+            })
+            .probe_bordered(selector, LINE)
             .flex()
             .flex_none()
             .items_center()
