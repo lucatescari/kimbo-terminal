@@ -204,8 +204,11 @@ pub(super) fn inline_image(data: &[u8], too_large: bool) -> Option<Command<'_>> 
             None => (value, &value[value.len()..]),
         },
     };
+    // A too large image's data was dropped; what is left of a `FilePart`
+    // is only its first bytes.
     let data = match part {
         ImagePart::MultipartFile => &data[..0],
+        _ if too_large => &data[..0],
         _ => data,
     };
     Some(Command::InlineImage {

@@ -26,7 +26,7 @@
 use crate::event::{ClipboardTarget, Event, InlineImage, MouseShape, PromptEvent, PromptStart};
 use crate::osc::{
     decode_base64, Command, ImagePart, KittyColorKey, KittyColorRequest, KittySpecial,
-    PromptOption, SemanticAction, SemanticPrompt, Terminator, MAX_IMAGE_OSC,
+    PromptOption, SemanticAction, SemanticPrompt, Terminator, MAX_BUF, MAX_IMAGE_OSC,
 };
 use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
@@ -255,6 +255,8 @@ impl Core {
                 self.raise_image(text(args), data, too_large);
             }
             ImagePart::MultipartFile => {
+                // Arguments are short; a start only holds MAX_BUF of them.
+                let args = &args[..args.len().min(MAX_BUF)];
                 self.multipart = Some(Box::new(Multipart {
                     args: text(args),
                     data: Vec::new(),
@@ -683,6 +685,18 @@ mod tests {
         // Nothing of the payload reached the grid; the text after it did.
         assert_eq!(row(&t, 0), "next");
         assert!(t.memory_bytes() < 8 * 1024 * 1024, "the capture was freed");
+    }
+
+    #[test]
+    fn multipart_args_are_capped() {
+        let mut t = term(20, 10);
+        let mut seq = b"\x1b]1337;MultipartFile=inline=1;name=".to_vec();
+        seq.extend(std::iter::repeat_n(b'n', 3 * crate::osc::MAX_BUF));
+        seq.extend_from_slice(b"\x07\x1b]1337;FileEnd\x07");
+        t.feed(&seq);
+        let got = images(&mut t);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].args.len(), crate::osc::MAX_BUF);
     }
 
     #[test]

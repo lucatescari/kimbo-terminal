@@ -592,6 +592,23 @@ fn osc1337_image_past_the_limit_is_too_large() {
     }
 }
 
+/// A `FilePart` past MAX_IMAGE_OSC reports no data at all.
+#[test]
+fn osc1337_file_part_past_the_limit_has_no_data() {
+    let mut p = Parser::new();
+    p.next_slice(b"1337;FilePart=");
+    p.next_slice(&vec![b'A'; kimbo_vt::osc::MAX_IMAGE_OSC + 1]);
+    match p.end(Some(BEL)) {
+        Some(Command::InlineImage {
+            data, too_large, ..
+        }) => {
+            assert!(data.is_empty(), "{} bytes", data.len());
+            assert!(too_large);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 // Ghostty: iterm2.zig "OSC: 1337: test Copy with non-empty value that is valid base64".
 #[test]
 fn osc1337_copy() {

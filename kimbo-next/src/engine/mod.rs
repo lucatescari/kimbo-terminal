@@ -27,7 +27,7 @@ pub use keys::{
     encode_key_legacy, encode_key_with, encode_paste_with, KeyCode, KeyInput, KeyMods,
     LegacyKeyModes, OptionAsAlt, CTRL_BRACKET_BYTES, SHIFT_ENTER_BYTES,
 };
-pub use kimbo::KimboVtEngine;
+pub use kimbo::{KimboVtEngine, IMAGE_HOLD_TIMEOUT, MAX_IMAGE_HOLD};
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};
 pub use kimbo_vt::{
     CellText, CellWidth, Color, InlineImage, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags,
@@ -375,4 +375,9 @@ pub trait TerminalEngine: Send {
     /// within a frame of the event (`rows` 0 if it cannot draw the image);
     /// an id the engine does not wait on is ignored.
     fn advance_for_image(&mut self, id: RowId, rows: u16);
+    /// Release a hold that has waited [`IMAGE_HOLD_TIMEOUT`] or more by
+    /// `now`, with 0 rows. Returns when the hold in effect afterwards (if
+    /// any) expires. The pane's reader calls it, so a hidden pane whose
+    /// view never answers still answers the program's queries.
+    fn expire_image_hold(&mut self, now: std::time::Instant) -> Option<std::time::Instant>;
 }
