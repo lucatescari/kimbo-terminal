@@ -853,8 +853,8 @@ impl TerminalView {
                     // so output never waits on an answer that never comes.
                     EngineEvent::InlineImage(img) => {
                         let mut engine = self.pane.engine();
-                        if engine.image_hold() == Some(img.anchor) {
-                            engine.advance_for_image(img.anchor, 0);
+                        if engine.image_hold() == Some(img.token) {
+                            engine.advance_for_image(img.token, 0);
                             engine.drain_events(&mut released);
                         }
                     }

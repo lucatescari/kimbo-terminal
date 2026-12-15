@@ -31,7 +31,6 @@ use crate::osc::{
 use crate::storage::cell::{CellContent, SemanticContent};
 use crate::storage::page::{Hyperlink, HyperlinkId};
 use crate::storage::row::PromptKind;
-use crate::storage::row::RowId;
 
 use super::{Core, PromptClick, Terminal};
 
@@ -120,18 +119,18 @@ impl Terminal {
         used
     }
 
-    /// The anchor row of the inline image [`Terminal::feed_pausing`] waits
-    /// on, if any.
-    pub fn image_hold(&self) -> Option<RowId> {
+    /// The token ([`InlineImage::token`]) of the inline image
+    /// [`Terminal::feed_pausing`] waits on, if any.
+    pub fn image_hold(&self) -> Option<u64> {
         self.core.image_hold
     }
 
-    /// The app measured the image anchored at `id`: it is `rows` cells
-    /// high. The cursor moves below it (`rows` CR LFs, at most a screen)
-    /// and the hold ends. Returns `false`, doing nothing, when no image
-    /// with that anchor is waiting.
-    pub fn advance_for_image(&mut self, id: RowId, rows: u16) -> bool {
-        if self.core.image_hold != Some(id) {
+    /// The app measured the image whose token is `token`: it is `rows`
+    /// cells high. The cursor moves below it (`rows` CR LFs, at most a
+    /// screen) and the hold ends. Returns `false`, doing nothing, when no
+    /// image with that token is waiting.
+    pub fn advance_for_image(&mut self, token: u64, rows: u16) -> bool {
+        if self.core.image_hold != Some(token) {
             return false;
         }
         self.core.image_hold = None;
@@ -301,6 +300,8 @@ impl Core {
     fn raise_image(&mut self, args: String, data: Vec<u8>, too_large: bool) {
         let (x, y) = (self.screen.cursor.x, self.screen.cursor.y);
         let anchor = self.active_row(y).meta().id;
+        self.last_image_token += 1;
+        let token = self.last_image_token;
         let advance = if too_large {
             ImageAdvance::None
         } else {
@@ -312,10 +313,11 @@ impl Core {
             too_large,
             anchor,
             col: x,
+            token,
         }));
         match advance {
             ImageAdvance::Cells(rows) => self.advance_below_image(rows),
-            ImageAdvance::App if self.pause_for_images => self.image_hold = Some(anchor),
+            ImageAdvance::App if self.pause_for_images => self.image_hold = Some(token),
             ImageAdvance::App | ImageAdvance::None => {}
         }
     }
@@ -610,6 +612,7 @@ mod tests {
                 too_large: false,
                 anchor,
                 col: 2,
+                token: 1,
             }]
         );
         let c = t.cursor();
@@ -734,14 +737,15 @@ mod tests {
         let input = b"\x1b]1337;File=inline=1;width=100px;height=40px:AAAA\x07after";
         let used = t.feed_pausing(input);
         assert_eq!(&input[used..], b"after", "stopped right after the image");
-        let anchor = t.image_hold().expect("waiting for the app");
+        let token = t.image_hold().expect("waiting for the app");
+        assert_eq!(images(&mut t)[0].token, token);
         assert_eq!(
             t.feed_pausing(b"x"),
             0,
             "nothing more until the app answers"
         );
-        assert!(!t.advance_for_image(t.row_id_at(5).unwrap(), 3), "wrong id");
-        assert!(t.advance_for_image(anchor, 3));
+        assert!(!t.advance_for_image(token + 1, 3), "wrong id");
+        assert!(t.advance_for_image(token, 3));
         assert_eq!(t.image_hold(), None);
         assert_eq!(t.feed_pausing(b"after"), 5);
         assert_eq!(row(&t, 3), "after");

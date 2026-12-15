@@ -295,10 +295,10 @@ fn pixel_image_waits_for_the_app() {
     e.feed(b"\x1b]1337;File=inline=1;width=100px;height=50px:AAAA\x07below");
     let got = images(&mut e);
     assert_eq!(got.len(), 1);
-    assert_eq!(e.image_hold(), Some(got[0].anchor));
+    assert_eq!(e.image_hold(), Some(got[0].token));
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
     e.feed(b" more");
-    e.advance_for_image(got[0].anchor, 3);
+    e.advance_for_image(got[0].token, 3);
     assert_eq!(e.image_hold(), None);
     assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
     assert_eq!(
@@ -358,4 +358,31 @@ fn image_hold_expires_without_an_answer() {
     assert!(e.take_pty_output().is_empty());
     assert_eq!(e.expire_image_hold(deadline), None);
     assert_eq!(e.take_pty_output(), b"\x1b[1;1R");
+}
+
+/// Two images on one row: a late answer for the first must not release the
+/// second's hold.
+#[test]
+fn two_images_on_one_row_keep_their_own_holds() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    let img: &[u8] = b"\x1b]1337;File=inline=1;width=10px;height=10px:AAAA\x07";
+    let mut stream = img.repeat(2);
+    stream.extend_from_slice(b"after");
+    e.feed(&stream);
+    let first = images(&mut e);
+    assert_eq!(first.len(), 1);
+    // Drawn 0 rows high, so the second image starts on the same row.
+    e.advance_for_image(first[0].token, 0);
+    let second = images(&mut e);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].anchor, first[0].anchor, "same row");
+    assert_ne!(second[0].token, first[0].token);
+    assert!(e.image_hold().is_some(), "the second image holds");
+    // A stale answer for the first image.
+    e.advance_for_image(first[0].token, 0);
+    assert!(e.image_hold().is_some(), "still waiting for the second");
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    e.advance_for_image(second[0].token, 0);
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "after");
 }

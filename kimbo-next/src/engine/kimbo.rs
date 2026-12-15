@@ -386,11 +386,11 @@ impl TerminalEngine for KimboVtEngine {
         self.drain_terminal();
     }
 
-    fn image_hold(&self) -> Option<RowId> {
+    fn image_hold(&self) -> Option<u64> {
         self.term.image_hold()
     }
 
-    fn advance_for_image(&mut self, id: RowId, rows: u16) {
+    fn advance_for_image(&mut self, id: u64, rows: u16) {
         if !self.term.advance_for_image(id, rows) {
             return;
         }

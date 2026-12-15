@@ -310,6 +310,7 @@ mod tests {
             too_large: false,
             anchor: RowId(0),
             col: 0,
+            token: 0,
         })
     }
 
@@ -327,6 +328,7 @@ mod tests {
             too_large: false,
             anchor: RowId(0),
             col: 0,
+            token: 0,
         })
     }
 

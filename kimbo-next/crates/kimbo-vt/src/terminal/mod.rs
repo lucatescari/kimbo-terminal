@@ -497,10 +497,13 @@ pub(crate) struct Core {
     pub(crate) osc: crate::osc::Parser,
     /// The OSC 1337 multipart image being received (see `osc`).
     pub(crate) multipart: Option<Box<osc::Multipart>>,
-    /// The anchor of an inline image whose height the app measures:
+    /// The token of an inline image whose height the app measures:
     /// [`Terminal::feed_pausing`] takes no output until
     /// [`Terminal::advance_for_image`] answers.
-    pub(crate) image_hold: Option<RowId>,
+    pub(crate) image_hold: Option<u64>,
+    /// The token of the last inline image raised (0 before the first).
+    /// Never reset, so a token is never reused.
+    pub(crate) last_image_token: u64,
     /// Set while [`Terminal::feed_pausing`] runs: only then does an image
     /// sized in pixels, percent or `auto` start a hold.
     pub(crate) pause_for_images: bool,
@@ -561,6 +564,7 @@ impl Core {
             osc: crate::osc::Parser::new(),
             multipart: None,
             image_hold: None,
+            last_image_token: 0,
             pause_for_images: false,
             dcs: dcs::DcsState::default(),
             region: Region::full(cols, rows),

@@ -94,6 +94,10 @@ pub struct InlineImage {
     pub anchor: RowId,
     /// The cursor's column then: the image's left column.
     pub col: u16,
+    /// This image's number, counting up from 1 per terminal: the id
+    /// [`crate::Terminal::advance_for_image`] answers a hold with. Unlike
+    /// the anchor, two images never share it (several can sit on one row).
+    pub token: u64,
 }
 
 /// Which clipboard an OSC 52 names: `s` the selection, `p` the primary,

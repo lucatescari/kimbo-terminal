@@ -784,11 +784,11 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     // alacritty_terminal ignores OSC 1337 inline images: nothing waits.
-    fn image_hold(&self) -> Option<RowId> {
+    fn image_hold(&self) -> Option<u64> {
         None
     }
 
-    fn advance_for_image(&mut self, _id: RowId, _rows: u16) {}
+    fn advance_for_image(&mut self, _id: u64, _rows: u16) {}
 
     fn expire_image_hold(&mut self, _now: Instant) -> Option<Instant> {
         None
