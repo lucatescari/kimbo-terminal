@@ -18,6 +18,7 @@ pub use derive::{
 pub use format::{parse, Format, ParseWarning, SparseTheme, LEGACY_KEY_MAP, LEGACY_UNUSED_KEYS};
 pub use settings::{
     read_layered, Corner, LookSettings, MascotSettings, TerminalFont, GEIST, GEIST_MONO,
+    JETBRAINS_MONO,
 };
 pub use store::{builtin, list, load, LookTheme, Origin, ThemeDirs, ThemeEntry, BUILTIN_SLUGS};
 pub use tokens::{Base, TokenKey, Tokens};

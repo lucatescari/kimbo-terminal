@@ -7,11 +7,9 @@ use std::sync::Arc;
 
 use gpui::{App, Global};
 
-/// The Nerd Font symbols-only face: the fallback for Private Use Area glyphs
-/// (prompt icons, powerline) when the terminal family does not carry them.
-pub const SYMBOLS_FAMILY: &str = "Symbols Nerd Font Mono";
-/// JetBrains Mono patched with Nerd Font glyphs, the bundled stand-in for a
-/// saved `JetBrains Mono` that is not installed.
+/// JetBrains Mono patched with Nerd Font glyphs: the bundled stand-in for a
+/// saved `JetBrains Mono` that is not installed, and the fallback for Private
+/// Use Area glyphs (prompt icons, powerline).
 pub const JETBRAINS_NERD_FAMILY: &str = "JetBrainsMono Nerd Font Mono";
 
 macro_rules! font {
@@ -31,7 +29,6 @@ fn bundled() -> Vec<Cow<'static, [u8]>> {
         font!("GeistMono-Italic.ttf"),
         font!("GeistMono-SemiBoldItalic.ttf"),
         font!("JetBrainsMonoNerdFontMono-Regular.ttf"),
-        font!("SymbolsNerdFontMono-Regular.ttf"),
     ]
 }
 

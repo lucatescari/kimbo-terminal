@@ -21,10 +21,5 @@ binary). Each licence text sits next to its font.
 
 - Upstream: JetBrains Mono (https://github.com/JetBrains/JetBrainsMono) patched by Nerd Fonts (https://github.com/ryanoasis/nerd-fonts), as bundled by the Tauri app (`src-ui/public/fonts/`).
 - File: JetBrainsMonoNerdFontMono-Regular.ttf, SHA-256 `f01031f40e48dc29e1112e6b0b0450a2c6cd097f3f35cfff05c55cb311f8034c`
+- Also the fallback for Private Use Area glyphs (Nerd Font icons).
 - Licence: SIL Open Font License 1.1, full text in `assets/fonts/JetBrainsMonoNerdFont-OFL.txt` (SHA-256 `30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad`).
-
-## Symbols Nerd Font Mono
-
-- Upstream: https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip (Nerd Fonts v3.5.1, zip SHA-256 `fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`)
-- File: SymbolsNerdFontMono-Regular.ttf, SHA-256 `fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749`
-- Licence: MIT for the Nerd Fonts patcher (`assets/fonts/SymbolsNerdFont-LICENSE.txt`, SHA-256 `84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847`), plus the licences of each glyph source listed in `assets/fonts/SymbolsNerdFont-README.md`.

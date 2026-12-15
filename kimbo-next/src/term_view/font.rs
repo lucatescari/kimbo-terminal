@@ -6,7 +6,7 @@
 //! on the pixel grid at any scale factor.
 
 use gpui::{px, Font, FontFeatures, FontStyle, FontWeight, Pixels, SharedString, Size, TextSystem};
-use kimbo_config::look::{TerminalFont, GEIST_MONO};
+use kimbo_config::look::{TerminalFont, GEIST_MONO, JETBRAINS_MONO};
 
 use crate::look::fonts::JETBRAINS_NERD_FAMILY;
 
@@ -21,7 +21,7 @@ pub fn choose_family(available: &[String], wanted: &str) -> SharedString {
     let has = |family: &str| available.iter().any(|name| name == family);
     if !wanted.is_empty() && has(wanted) {
         SharedString::from(wanted.to_string())
-    } else if wanted == "JetBrains Mono" && has(JETBRAINS_NERD_FAMILY) {
+    } else if wanted == JETBRAINS_MONO && has(JETBRAINS_NERD_FAMILY) {
         SharedString::from(JETBRAINS_NERD_FAMILY)
     } else {
         SharedString::from(FALLBACK_FAMILY)

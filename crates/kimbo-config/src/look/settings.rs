@@ -63,7 +63,9 @@ pub struct LookSettings {
     pub mascot: MascotSettings,
 }
 
-const OLD_FAMILY: &str = "JetBrains Mono";
+/// The family the Tauri app defaulted to.
+pub const JETBRAINS_MONO: &str = "JetBrains Mono";
+const OLD_FAMILY: &str = JETBRAINS_MONO;
 const OLD_SIZE: f64 = 14.0;
 const OLD_LINE_HEIGHT: f64 = 1.2;
 

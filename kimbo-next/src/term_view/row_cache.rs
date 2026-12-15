@@ -26,7 +26,7 @@ use crate::engine::{
     CellText, CellWidth, Color, EngineResolvedColors, RenderCell, RenderRow, Rgb, RowId, Style,
     StyleFlags, Underline,
 };
-use crate::look::fonts::{JETBRAINS_NERD_FAMILY, SYMBOLS_FAMILY};
+use crate::look::fonts::JETBRAINS_NERD_FAMILY;
 
 /// Foreground alpha of faint (SGR 2) text.
 pub const FAINT_ALPHA: f32 = 0.5;
@@ -296,33 +296,19 @@ fn hsla(c: Rgba) -> Hsla {
 }
 
 /// The font for a Private Use Area glyph and its advance at `size`: the
-/// first of the symbols families that really has the glyph. gpui's macOS
-/// text system refuses a font without an `m` glyph, which is what the
-/// symbols-only Nerd Font is, so it resolves to a stand-in and has none of
-/// the glyphs; the bundled JetBrainsMono Nerd Font carries them and takes
-/// over. With neither, the symbols family is returned and the system
-/// draws its own fallback.
+/// bundled JetBrainsMono Nerd Font, which carries the icons. It bundles
+/// Regular only, so the weight and slant are fixed. (gpui's macOS text
+/// system refuses a font without an `m` glyph, which rules out the
+/// symbols-only Nerd Font.)
 fn symbol_font(
     text_system: &WindowTextSystem,
-    run: &Run,
     glyph: char,
     size: Pixels,
 ) -> (gpui::Font, Option<Pixels>) {
-    let mut first = None;
-    for family in [SYMBOLS_FAMILY, JETBRAINS_NERD_FAMILY] {
-        let font = cell_font(
-            &SharedString::from(family),
-            run.attrs.bold,
-            run.attrs.italic,
-        );
-        let id = text_system.resolve_font(&font);
-        let advance = text_system.advance(id, size, glyph).ok().map(|s| s.width);
-        if advance.is_some() {
-            return (font, advance);
-        }
-        first.get_or_insert(font);
-    }
-    (first.expect("two candidates"), None)
+    let font = cell_font(&SharedString::from(JETBRAINS_NERD_FAMILY), false, false);
+    let id = text_system.resolve_font(&font);
+    let advance = text_system.advance(id, size, glyph).ok().map(|s| s.width);
+    (font, advance)
 }
 
 fn shape_run(
@@ -342,7 +328,7 @@ fn shape_run(
     let mut font_size = metrics.font_size;
     let font = if run.attrs.symbol {
         let first = text.chars().next().unwrap_or(' ');
-        let (font, advance) = symbol_font(text_system, run, first, font_size);
+        let (font, advance) = symbol_font(text_system, first, font_size);
         // A symbols family can be wider than a terminal cell: scale it so
         // one glyph advances one cell and stays in it.
         let cell = if wide {

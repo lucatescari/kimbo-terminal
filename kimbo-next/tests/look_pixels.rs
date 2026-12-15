@@ -17,7 +17,8 @@ use gpui::{
     SharedString, WindowHandle,
 };
 use image::RgbaImage;
-use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY, SYMBOLS_FAMILY};
+use kimbo_config::look::TerminalFont;
+use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo_next::term_view::font::cell_font;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
@@ -43,6 +44,16 @@ fn open_term(
     tag: &str,
     format: &str,
 ) -> (WindowHandle<KimboWindow>, Entity<TerminalView>) {
+    open_term_in(cx, tag, format, None)
+}
+
+/// As [`open_term`], with the launch's font set to `font`.
+fn open_term_in(
+    cx: &mut HeadlessAppContext,
+    tag: &str,
+    format: &str,
+    font: Option<TerminalFont>,
+) -> (WindowHandle<KimboWindow>, Entity<TerminalView>) {
     let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
     launch.pane.cols = 20;
     launch.pane.rows = 4;
@@ -53,7 +64,7 @@ fn open_term(
         format.into(),
     ]);
     launch.fit_to_window = false;
-    assert!(launch.font.is_none(), "the launch default is no font");
+    launch.font = font;
     cx.update(|cx| cx.set_global(launch));
     let window = open(cx);
     activate(cx, window);
@@ -141,7 +152,7 @@ fn text_font(family: &str, weight: FontWeight) -> Font {
 fn fonts_are_registered() {
     let mut cx = headless();
     let families = cx.update(|cx| installed_families(cx));
-    for wanted in ["Geist", "Geist Mono", JETBRAINS_NERD_FAMILY, SYMBOLS_FAMILY] {
+    for wanted in ["Geist", "Geist Mono", JETBRAINS_NERD_FAMILY] {
         assert!(
             families.iter().any(|f| f == wanted),
             "{wanted} is not installed; families: {families:?}"
@@ -222,10 +233,12 @@ fn bold_cell_draws_heavier_ink() {
     );
 }
 
-fn nerd_glyph_draws_inside_its_cell() {
+/// Draws U+E0A0 (powerline branch) in `font` and checks it has ink in its
+/// own cell and none in the next one.
+fn assert_branch_glyph_stays_in_cell(tag: &str, font: Option<TerminalFont>) {
     let mut cx = headless();
-    // U+E0A0 (powerline branch) as octal UTF-8 bytes: sh's printf has no \u.
-    let (window, view) = open_term(&mut cx, "nerd", "\\033[?25l\\356\\202\\240");
+    // As octal UTF-8 bytes: sh's printf has no \u.
+    let (window, view) = open_term_in(&mut cx, tag, "\\033[?25l\\356\\202\\240", font);
     let image = wait_for_text(&mut cx, window, &view, "the branch glyph", |rows| {
         rows.first().is_some_and(|r| r.starts_with('\u{e0a0}'))
     });
@@ -239,14 +252,29 @@ fn nerd_glyph_draws_inside_its_cell() {
         .0;
     let own = strong_ink(&image, scale, cell(&mut cx, &view, 0), bg);
     let next = strong_ink(&image, scale, cell(&mut cx, &view, 1), bg);
-    println!("ink in its cell: {own}, in the next cell: {next}");
+    println!("{tag}: ink in its cell: {own}, in the next cell: {next}");
     assert!(own >= 20, "the glyph drew only {own} strong pixels");
     assert_eq!(next, 0, "the glyph spilled {next} pixels into column 1");
 }
 
+fn nerd_glyph_draws_inside_its_cell() {
+    assert_branch_glyph_stays_in_cell("nerd", None);
+}
+
+/// The user's family is the Nerd Font itself: the glyph comes from the main
+/// run, not a symbol run, and still sits in its cell.
+fn nerd_glyph_in_jetbrains_nerd_family() {
+    let font = TerminalFont {
+        family: JETBRAINS_NERD_FAMILY.to_string(),
+        size: 12.5,
+        line_height: 1.6,
+    };
+    assert_branch_glyph_stays_in_cell("nerd-own-family", Some(font));
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -260,6 +288,10 @@ fn main() -> ExitCode {
         (
             "nerd_glyph_draws_inside_its_cell",
             nerd_glyph_draws_inside_its_cell,
+        ),
+        (
+            "nerd_glyph_in_jetbrains_nerd_family",
+            nerd_glyph_in_jetbrains_nerd_family,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
