@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
-    VisualTestContext, WindowHandle,
+    point, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, WindowHandle,
 };
 use kimbo_next::chrome::tab_row::{tab_close_selector, tab_selector};
 use kimbo_next::engine::conformance::row_text;
@@ -788,4 +788,191 @@ async fn no_arrows_when_tabs_fit(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("tab-scroll-left").is_none());
     assert!(vcx.debug_bounds("tab-scroll-right").is_none());
     assert!(vcx.debug_bounds("tab-1").is_some());
+}
+
+/// Task 19 review: a frame drawn mid-drag with a different set of tabs
+/// keeps the drag. `a` is held past `b`, ⌘T opens `d` (which comes to the
+/// front, so `a` loses its close button and narrows), the pointer moves on
+/// past `c`'s centre, and the release puts `a` between `c` and `d`.
+#[gpui::test]
+async fn drag_survives_a_new_tab(cx: &mut TestAppContext) {
+    let (handle, mut vcx, _) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let (a, b, c) = (before[0], before[1], before[2]);
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    let tab2 = bounds(&mut vcx, tab_selector(2));
+    let row_y = tab0.center().y;
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, Point::new(tab1.center().x, row_y));
+    vcx.simulate_keystrokes("cmd-t");
+    draw(&mut vcx);
+    draw(&mut vcx);
+    let mid = tab_ids(&mut vcx, handle);
+    assert_eq!(mid.len(), 4, "⌘T opened a tab mid-drag: {mid:?}");
+    let d = mid[3];
+    let past_c = Point::new(tab2.center().x + Pixels::from(10.0), row_y);
+    drag_to(&mut vcx, past_c);
+    vcx.simulate_mouse_up(past_c, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        tab_ids(&mut vcx, handle),
+        vec![b, c, a, d],
+        "the dragged tab moved by id"
+    );
+    assert_eq!(active_id(&mut vcx, handle), d, "the new tab stays in front");
+}
+
+/// Every motion reported; a line typed in makes it set a title (OSC 0).
+const TITLE_SCRIPT: &str = "stty -icanon echo echoctl; printf '\\033[?1003hready\\n'; \
+     read x; printf '\\033]0;a longer title\\007'; exec cat >/dev/null";
+
+/// Task 19 review: `a` is held, its program sets a longer title (OSC 0)
+/// so it widens mid-drag, the pointer moves on past the last tab, and the
+/// release puts `a` last.
+#[gpui::test]
+async fn drag_survives_a_title_change(cx: &mut TestAppContext) {
+    install(cx, Some(TITLE_SCRIPT));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.simulate_keystrokes("cmd-1");
+    vcx.run_until_parked();
+    let pane = ids(&mut vcx, handle, 0)[0];
+    let a_view = view(&mut vcx, handle, 0, pane);
+    wait_screen(&mut vcx, &a_view, "ready", |rows| {
+        rows.iter().any(|r| r == "ready")
+    });
+    let before = tab_ids(&mut vcx, handle);
+    let (a, b, c) = (before[0], before[1], before[2]);
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let tab1 = bounds(&mut vcx, tab_selector(1));
+    let tab2 = bounds(&mut vcx, tab_selector(2));
+    let row_y = tab0.center().y;
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, Point::new(tab1.center().x, row_y));
+    vcx.simulate_keystrokes("enter");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(&mut vcx);
+        let label = handle
+            .update(&mut vcx, |root, _, _| root.tabs().label(0))
+            .expect("window open");
+        if label == "a longer title" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the title never changed: {label}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let wide = bounds(&mut vcx, tab_selector(0));
+    assert!(
+        wide.size.width > tab0.size.width + Pixels::from(10.0),
+        "the title did not widen the tab: {tab0:?} then {wide:?}"
+    );
+    let past_end = Point::new(tab2.right() + Pixels::from(120.0), row_y);
+    drag_to(&mut vcx, past_end);
+    vcx.simulate_mouse_up(past_end, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(tab_ids(&mut vcx, handle), vec![b, c, a], "a went last");
+    assert_eq!(active_id(&mut vcx, handle), a);
+}
+
+/// 20 tabs at 900 px with the first in front.
+async fn twenty_tabs(
+    cx: &mut TestAppContext,
+    script: &str,
+) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    install(cx, Some(script));
+    let (handle, mut vcx) = open(cx).await;
+    for _ in 1..20 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 20);
+    (handle, vcx)
+}
+
+/// Runs the test clock forward in 16 ms steps (each step fires the timers
+/// due by then, so a 16 ms loop runs once per step).
+fn run_clock(vcx: &mut VisualTestContext, total: Duration) {
+    let step = Duration::from_millis(16);
+    let mut gone = Duration::ZERO;
+    while gone < total {
+        vcx.executor().advance_clock(step);
+        vcx.run_until_parked();
+        gone += step;
+    }
+    draw(vcx);
+}
+
+/// Task 19 review: a drag held in the right 40 px of an overflowing strip
+/// scrolls it, and the drop index counts that scroll: the first tab lands
+/// past every tab whose centre is left of the pointer plus the scroll.
+#[gpui::test]
+async fn auto_scroll_during_a_drag_moves_the_drop(cx: &mut TestAppContext) {
+    let (handle, mut vcx) = twenty_tabs(cx, IDLE).await;
+    let before = tab_ids(&mut vcx, handle);
+    let list = bounds(&mut vcx, "tab-list".into());
+    let centres: Vec<f32> = (0..20)
+        .map(|ix| f32::from(bounds(&mut vcx, tab_selector(ix)).center().x))
+        .collect();
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let at = Point::new(list.right() - Pixels::from(5.0), tab0.center().y);
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, at);
+    assert_eq!(strip_scrolled(&mut vcx, handle), 0.0);
+    run_clock(&mut vcx, Duration::from_millis(200));
+    let scrolled = strip_scrolled(&mut vcx, handle);
+    assert!(scrolled > 20.0, "the held drag did not scroll: {scrolled}");
+    let px = f32::from(at.x);
+    let landing = |shift: f32| {
+        centres[1..]
+            .iter()
+            .filter(|&&c| c < centres[0] + (px - centres[0]) + shift)
+            .count()
+    };
+    let expected = landing(scrolled);
+    assert_ne!(
+        expected,
+        landing(0.0),
+        "the scroll is too small to tell the two drop indexes apart"
+    );
+    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    let after = tab_ids(&mut vcx, handle);
+    assert_eq!(
+        after.iter().position(|&id| id == before[0]),
+        Some(expected),
+        "the drop did not count the scroll ({scrolled} px)"
+    );
+}
+
+/// Task 19 review: a sideways wheel over the tab list scrolls it.
+#[gpui::test]
+async fn horizontal_wheel_scrolls_the_tab_list(cx: &mut TestAppContext) {
+    let (handle, mut vcx) = twenty_tabs(cx, IDLE).await;
+    let list = bounds(&mut vcx, "tab-list".into());
+    assert_eq!(strip_scrolled(&mut vcx, handle), 0.0);
+    sideways_wheel(&mut vcx, list.center(), -60.0);
+    let scrolled = strip_scrolled(&mut vcx, handle);
+    assert!(
+        (scrolled - 60.0).abs() < 0.5,
+        "the wheel scrolled the list {scrolled} px, not 60"
+    );
+}
+
+fn sideways_wheel(vcx: &mut VisualTestContext, at: Point<Pixels>, dx: f32) {
+    vcx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(Pixels::from(dx), Pixels::from(0.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(vcx);
 }
