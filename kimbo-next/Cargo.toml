@@ -41,6 +41,8 @@ kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads, shared with the shipping app.
 kimbo-terminal = { path = "../crates/kimbo-terminal" }
 anyhow = "1"
+serde_json = "1"
+toml = "1.1"
 # Wakes the UI thread from a pane's reader thread (already in gpui's tree).
 async-channel = "2"
 # The engine lock (src/pane): handed to a waiting UI thread on unlock
@@ -84,9 +86,6 @@ gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 # are the versions gpui_platform_macos already uses, so no second tree.
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 image = { version = "0.25", default-features = false }
-# Reads the bench harness's JSON result (tests/bench_cli.rs); already in
-# gpui's tree.
-serde_json = "1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",

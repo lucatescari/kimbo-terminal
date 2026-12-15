@@ -4,6 +4,7 @@
 pub mod bench;
 pub mod chrome;
 mod controls;
+pub mod data;
 pub mod engine;
 mod menus;
 pub mod pane;
