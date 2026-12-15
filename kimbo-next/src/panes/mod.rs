@@ -14,7 +14,7 @@ use gpui::{App, Entity, Subscription};
 
 use crate::term_view::TerminalView;
 
-pub use cwd::{local_osc7_path, osc7_path};
+pub use cwd::local_osc7_path;
 pub use tree::{
     dragged_ratio, predicted_grid, Node, PaneId, PaneTree, Split, SplitDirection, SplitId,
 };

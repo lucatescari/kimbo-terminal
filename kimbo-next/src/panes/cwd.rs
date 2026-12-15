@@ -5,7 +5,7 @@ use std::path::PathBuf;
 /// The path in an OSC 7 value (`file://host/path`). Only `file://` URLs
 /// count; the host is ignored; the path must start with `/` and is
 /// percent-decoded (bytes first, then lossy UTF-8).
-pub fn osc7_path(value: &str) -> Option<PathBuf> {
+fn osc7_path(value: &str) -> Option<PathBuf> {
     let rest = value.strip_prefix("file://")?;
     let path = &rest[rest.find('/')?..];
     let bytes = path.as_bytes();
