@@ -5,11 +5,15 @@
 #
 # Also, outside unit test modules (a top-level `#[cfg(test)] mod name {`
 # block):
-# - deleting, renaming or creating files (`std::fs::remove_file`,
-#   `std::fs::remove_dir`, `fs::rename`, `File::create`) only in src/data.rs
-#   (`DataPaths::write` and `DataPaths::remove_own`). Exempt: src/updater/
-#   (its own download cache, ~/Library/Caches/com.kimbo.terminal.next) and
-#   src/bench.rs (the `--bench` result file the caller names).
+# - writing, deleting, renaming, copying or creating files and folders
+#   (`fs::write`, `fs::remove_file`, `fs::remove_dir(_all)`, `fs::rename`,
+#   `fs::copy`, `fs::create_dir(_all)`, `fs::hard_link`,
+#   `fs::set_permissions`, `File::create`, and an `OpenOptions::new()` chain
+#   with `.write(true`, `.create(true` or `.append(true`, across lines) only
+#   in src/data.rs (`DataPaths::write` and `DataPaths::remove_own`).
+#   Exempt: src/updater/ (its own download cache,
+#   ~/Library/Caches/com.kimbo.terminal.next), src/bench.rs (the `--bench`
+#   result file the caller names) and the single lines in EXEMPT_LINES below.
 # - the network (`ureq::`) only in src/themes/catalog.rs. Exempt:
 #   src/updater/ (the update feed and download).
 set -euo pipefail
@@ -25,15 +29,38 @@ if grep -rnE --include='*.rs' "$PATTERN" "$DIR"; then
   exit 1
 fi
 
-FS_PATTERN='std::fs::remove_file|std::fs::remove_dir|fs::rename|File::create'
+FS_PATTERN='(^|[^A-Za-z0-9_])fs::(write|remove_file|remove_dir(_all)?|rename|copy|create_dir(_all)?|hard_link|set_permissions)([^A-Za-z0-9_]|$)|File::create'
+# An OpenOptions chain that can write, matched over the lines up to the
+# end of the statement.
+OO_START='OpenOptions::new[(][)]'
+OO_WRITE='[.](write|create|append)[(]true'
 NET_PATTERN='ureq::'
+
+# Named single-line exemptions, `file|ERE matched against the line`:
+# - self_test.rs: `--self-test` writes its JSON report to the `--out` path
+#   the caller names (like bench.rs), never into a Kimbo data folder.
+# - term_view/mod.rs: `TerminalLaunch::isolated_sh` creates the temp HOME
+#   its caller (a test or the benchmark) passes in.
+EXEMPT_LINES=(
+  'self_test.rs|std::fs::write\(&args\.out, bytes\)'
+  'term_view/mod.rs|std::fs::create_dir_all\(&home\)'
+)
 
 # Prints `file:line:text` for each line of `file` that matches `pattern`,
 # leaving out unit test modules: a top-level `#[cfg(test)]` followed by a
 # `mod name {` line, up to its closing `}` at the start of a line.
 production_hits() {
-  awk -v pat="$2" -v file="$1" '
+  awk -v pat="$2" -v file="$1" -v oo_start="${3:-}" -v oo_write="${4:-}" '
     skipping { if ($0 ~ /^}/) { skipping = 0 } ; next }
+    oo != "" {
+      oo_text = oo_text " " $0
+      if (oo_text ~ oo_write) { print file ":" oo ":" oo_first; oo = "" }
+      else if ($0 ~ /[;{]/ || NR - oo > 12) { oo = "" }
+    }
+    oo_start != "" && $0 ~ oo_start {
+      if ($0 ~ oo_write) { print file ":" NR ":" $0 }
+      else if ($0 !~ /;/) { oo = NR; oo_first = $0; oo_text = $0 }
+    }
     held != "" {
       if ($0 ~ /^(pub(\([a-z]+\))? )?mod [A-Za-z_0-9]+ *\{/) { held = ""; skipping = 1; next }
       if (held_text ~ pat) { print file ":" held ":" held_text }
@@ -53,7 +80,12 @@ while IFS= read -r -d '' file; do
   case "$rel" in
     data.rs | bench.rs) ;;
     *)
-      hits=$(production_hits "$file" "$FS_PATTERN")
+      hits=$(production_hits "$file" "$FS_PATTERN" "$OO_START" "$OO_WRITE")
+      for entry in "${EXEMPT_LINES[@]}"; do
+        if [ "$rel" = "${entry%%|*}" ]; then
+          hits=$(printf '%s\n' "$hits" | grep -vE "${entry#*|}" || true)
+        fi
+      done
       if [ -n "$hits" ]; then
         echo "$hits"
         found=1
