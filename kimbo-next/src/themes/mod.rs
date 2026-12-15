@@ -4,6 +4,7 @@
 
 pub mod builtin;
 pub mod catalog;
+pub mod filter;
 pub mod library;
 pub mod preview;
 
