@@ -62,8 +62,8 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        // Fill whatever the parent gives (the content area under the title
-        // bar).
+        // Fill whatever the parent gives (the pane area between the tab row
+        // and the status bar).
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = relative(1.).into();

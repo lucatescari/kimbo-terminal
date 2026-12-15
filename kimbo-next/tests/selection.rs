@@ -397,6 +397,49 @@ async fn drag_past_top_edge_scrolls_history(cx: &mut TestAppContext) {
     assert!(has_selection(&mut vcx, &view), "the selection stays");
 }
 
+/// A drag past the bottom edge scrolls toward the bottom, and an Option
+/// (block) drag keeps its column while it does.
+#[gpui::test]
+async fn drag_past_bottom_edge_scrolls_down_block_keeps_column(cx: &mut TestAppContext) {
+    install_with(
+        cx,
+        "stty -echo; seq 1 300; while IFS= read -r l; do printf \"$l\"; done",
+        "",
+        80,
+        None,
+        false,
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "seq's last line", |rows| {
+        rows.get(usize::from(ROWS) - 2).map(String::as_str) == Some("300")
+    });
+    wheel(&mut vcx, &view, 30.0);
+    let start = vcx.update(|_, cx| view.read(cx).viewport_offset());
+    assert!(start > 0, "the wheel went back into history");
+
+    let from = at(&mut vcx, &view, 1, 5, CENTRE);
+    let last = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(0, ROWS - 1))
+        .expect("a frame was drawn");
+    let below = point(from.x, last.origin.y + last.size.height + px(30.0));
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::alt());
+    vcx.simulate_mouse_move(below, MouseButton::Left, Modifiers::alt());
+    draw(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut vcx);
+    let offset = vcx.update(|_, cx| view.read(cx).viewport_offset());
+    assert!(
+        offset < start,
+        "the drag scrolled down: {start} to {offset}"
+    );
+    let (anchor_col, head_col) = vcx.update(|_, cx| {
+        let s = view.read(cx).selection().cloned().expect("a selection");
+        (s.anchor.at.col, s.head.at.col)
+    });
+    assert_eq!(head_col, anchor_col, "the block keeps its column");
+    vcx.simulate_mouse_up(below, MouseButton::Left, Modifiers::alt());
+}
+
 /// Scrolling keeps the selection; typing clears it.
 #[gpui::test]
 async fn typing_clears_scrolling_keeps(cx: &mut TestAppContext) {

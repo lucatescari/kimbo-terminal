@@ -225,7 +225,8 @@ impl TerminalView {
         } else {
             (fy.floor() as u16, 0.0)
         };
-        let y = (row as isize) - isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let drawn = isize::try_from(self.drawn_offset).unwrap_or(isize::MAX);
+        let y = (row as isize) - drawn;
         Some((GridPoint { y, col }, side, past))
     }
 
@@ -353,6 +354,7 @@ impl TerminalView {
         if !self.select_state.dragging || scroll == 0 {
             return;
         }
+        let (offset_before, selection_before) = (self.offset, self.selection.clone());
         self.scroll_lines(scroll);
         let (cols, rows) = self.grid;
         let offset = isize::try_from(self.offset).unwrap_or(isize::MAX);
@@ -379,7 +381,10 @@ impl TerminalView {
         if let Some(selection) = self.selection.as_mut() {
             selection.extend(&**self.pane.engine(), GridPoint { y, col }, side);
         }
-        cx.notify();
+        // Held at the history limit or the bottom, nothing moved: no redraw.
+        if self.offset != offset_before || self.selection != selection_before {
+            cx.notify();
+        }
     }
 
     /// The left button came up: the drag ends, and a selection that covers
