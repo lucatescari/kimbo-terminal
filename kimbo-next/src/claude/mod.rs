@@ -18,6 +18,9 @@ use std::sync::LazyLock;
 
 use gpui::{App, Global};
 
+pub mod account;
+pub mod hud;
+pub mod limits;
 pub mod pricing;
 pub mod probe;
 
