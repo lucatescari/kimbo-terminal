@@ -39,7 +39,8 @@
 //! output holds it handles itself; titles, working directories, bells,
 //! clipboard writes and notifications it re-emits as
 //! [`TerminalEvent::Engine`] for its tab, with [`TerminalEvent::Output`]
-//! after new output and [`TerminalEvent::Exited`] once the shell has ended.
+//! after new output and [`TerminalEvent::Exited`] once the shell has ended
+//! (having written [`PROCESS_EXITED`] under its output).
 //!
 //! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
 //! keeps no shaped rows and no copy of the grid, and draws from scratch
@@ -189,6 +190,10 @@ pub struct Frame {
     /// Text an input method is composing, drawn over the cursor.
     pub(crate) marked: Option<ime::MarkedPaint>,
 }
+
+/// What a view writes into its engine once its shell has exited (today's
+/// app writes the same).
+pub const PROCESS_EXITED: &[u8] = b"\r\n[Process exited]\r\n";
 
 /// What a view tells its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -636,6 +641,10 @@ impl TerminalView {
         if !self.exit_reported {
             if let PaneState::Exited(code) = self.pane.state() {
                 self.exit_reported = true;
+                // As today's app (`terminal.ts`): the pane stays, with this
+                // line under the shell's last output. All of that output
+                // was fed before the state became `Exited`.
+                self.pane.engine().feed(PROCESS_EXITED);
                 cx.emit(TerminalEvent::Exited(code));
             }
         }

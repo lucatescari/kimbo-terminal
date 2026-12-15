@@ -17,14 +17,14 @@ use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
 use crate::panes::render::pane_area;
-use crate::panes::SplitDirection;
+use crate::panes::{PaneId, SplitDirection};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
+    ClosePane, CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -59,7 +59,7 @@ pub struct KimboWindow {
 }
 
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
-/// opens, closes, switches and shell exits also save at once.
+/// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 
 /// The window's tabs as last saved: folders, labels, and the tab in front.
@@ -330,6 +330,46 @@ impl KimboWindow {
         }
     }
 
+    /// Closes pane `pane` of tab `tab` ([`Tabs::close_pane`]). A tab's
+    /// last pane closes the tab through [`KimboWindow::close_tab`], so the
+    /// last tab saves the session without it before the window closes.
+    pub fn close_pane(
+        &mut self,
+        tab: usize,
+        pane: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if tab >= self.tabs.len() {
+            return;
+        }
+        let panes = self.tabs.panes(tab);
+        if panes.slot(pane).is_none() {
+            return;
+        }
+        if panes.len() == 1 {
+            self.close_tab(tab, window, cx);
+            return;
+        }
+        self.tabs.close_pane(tab, pane, window, cx);
+        // The tab's saved folder follows its focused pane, which may have
+        // changed.
+        self.autosave_now(cx);
+    }
+
+    /// Closes the focused pane of the tab in front: the one entry point of
+    /// ⌘W, File > Close Pane and (later) the palette. A window with no
+    /// terminal closes.
+    pub fn request_close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            self.close_window(window, cx);
+            return;
+        }
+        let tab = self.tabs.active();
+        let pane = self.tabs.panes(tab).active();
+        self.close_pane(tab, pane, window, cx);
+    }
+
     /// Closes the window (red light, Window > Close) after saving the
     /// session, as Quit does.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -486,8 +526,8 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
-    /// Closes the tab in front (⌘W); the last tab closes the window, as
-    /// does a window with no terminal.
+    /// Closes the tab in front with all its panes (⌘⇧W); the last tab
+    /// closes the window, as does a window with no terminal.
     fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
             self.close_window(window, cx);
@@ -619,6 +659,9 @@ impl Render for KimboWindow {
                 this.cycle_theme(cx);
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
             )

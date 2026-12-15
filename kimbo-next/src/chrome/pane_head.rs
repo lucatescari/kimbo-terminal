@@ -17,8 +17,11 @@ pub fn pane_name(info: &PaneInfo) -> String {
     format!("pty{}", info.number)
 }
 
-/// The head of the pane `info` describes.
-pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
+/// The head of the pane `info` describes. `keyed`: it carries the test
+/// lookup keys `pane-head`, `pane-head-dot`, `pane-head-name` and
+/// `pane-head-cwd` (the tab's focused pane only, so a lookup finds that
+/// one; each head is also keyed `pane-head-<id>` by its leaf).
+pub fn pane_head(info: &PaneInfo, focused: bool, keyed: bool, look: &Look) -> AnyElement {
     let fg3 = look.color(TokenKey::Fg3);
     let text_colour = if focused {
         look.color(TokenKey::Fg2)
@@ -27,7 +30,7 @@ pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
     };
     let cwd = info.cwd.as_ref().map(|cwd| tilde(cwd, home().as_deref()));
     text::mono_meta(div())
-        .debug_selector(|| "pane-head".into())
+        .when(keyed, |el| el.debug_selector(|| "pane-head".into()))
         .flex_none()
         .w_full()
         .h(px(PANE_HEAD_HEIGHT))
@@ -41,7 +44,7 @@ pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
         .when(focused, |el| {
             el.child(
                 div()
-                    .debug_selector(|| "pane-head-dot".into())
+                    .when(keyed, |el| el.debug_selector(|| "pane-head-dot".into()))
                     .flex_none()
                     .size(px(PANE_DOT))
                     .rounded_full()
@@ -50,7 +53,7 @@ pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
         })
         .child(
             div()
-                .debug_selector(|| "pane-head-name".into())
+                .when(keyed, |el| el.debug_selector(|| "pane-head-name".into()))
                 .flex_none()
                 .text_color(text_colour)
                 .child(pane_name(info)),
@@ -59,7 +62,7 @@ pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
             el.child(div().flex_none().text_color(fg3).child(SEPARATOR))
                 .child(
                     div()
-                        .debug_selector(|| "pane-head-cwd".into())
+                        .when(keyed, |el| el.debug_selector(|| "pane-head-cwd".into()))
                         .min_w_0()
                         .truncate()
                         .text_color(text_colour)

@@ -5,7 +5,9 @@
 //! least [`MIN_PANE`]. Each leaf is the pane head over the terminal.
 //!
 //! Test lookup keys (`VisualTestContext::debug_bounds`): `pane-<id>` on
-//! each leaf, `pane-divider-<split id>` on each divider.
+//! each leaf, `pane-head-<id>` on each leaf's head, `pane-divider-<split
+//! id>` on each divider. The unnumbered `pane-head*` keys are on the
+//! focused pane's head only.
 
 use gpui::prelude::*;
 use gpui::{div, px, relative, AnyElement, App, Div, Entity};
@@ -77,9 +79,19 @@ impl Ctx<'_> {
             Some(info) if focused_pane => Some(info.clone()),
             _ => self.tabs.pane_info_for(self.ix, id),
         };
-        let head = info
-            .as_ref()
-            .map(|info| pane_head(info, self.window_active && focused_pane, self.look));
+        let head_key = format!("pane-head-{}", id.0);
+        let head = info.as_ref().map(|info| {
+            div()
+                .debug_selector(move || head_key)
+                .flex_none()
+                .w_full()
+                .child(pane_head(
+                    info,
+                    self.window_active && focused_pane,
+                    focused_pane,
+                    self.look,
+                ))
+        });
         let name = format!("pane-{}", id.0);
         div()
             .debug_selector(move || name)

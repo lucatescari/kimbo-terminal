@@ -29,9 +29,9 @@
 //! cwd, else the shell's name), an OSC 7 folder is kept for its pane, a bell in a
 //! hidden tab gives it activity (a dot in the tab row) until it is shown, an OSC 52 clipboard write goes to the
 //! system clipboard (reads are answered empty by the engine, ruling P6), a
-//! notification is logged, and a shell that exited in a tab's only pane
-//! closes its tab (and the window with its last tab, as the Tauri app
-//! does).
+//! notification is logged. A shell that exited leaves its pane open with
+//! "[Process exited]" under its output (the view writes it, as today's
+//! app does, ruling P1-6); the pane closes only when the user closes it.
 //!
 //! Each pane's working folder is read from its shell when the pane opens
 //! and whenever its tab comes to the front, and the window's cwd poll reads
@@ -346,7 +346,8 @@ impl Tabs {
         let id = TabId(self.next_id);
         self.next_id += 1;
         let pane_id = PaneId::next();
-        let slot = self.make_slot(id, pane_id, pane, &font, look, window, cx);
+        let shell = self.shell_name.clone();
+        let slot = Self::make_slot(id, pane_id, pane, shell, &font, look, window, cx);
         self.tabs.push(Tab {
             id,
             panes: PaneGroup::new(pane_id, slot),
@@ -367,13 +368,13 @@ impl Tabs {
     }
 
     /// The view and head data for a pane just spawned as `pane_id` in tab
-    /// `tab`, subscribed to its events.
+    /// `tab`, running `shell` (its basename), subscribed to its events.
     #[allow(clippy::too_many_arguments)]
     fn make_slot(
-        &self,
         tab: TabId,
         pane_id: PaneId,
         pane: Pane,
+        shell: String,
         font: &TerminalFont,
         look: &Look,
         window: &mut Window,
@@ -384,19 +385,12 @@ impl Tabs {
         // follows later changes.
         let start_cwd = pane.start_cwd();
         let view = cx.new(|cx| TerminalView::new(pane, look, font, window, cx));
-        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            let before = this.tabs().len();
-            this.tabs_mut()
-                .on_terminal_event(tab, pane_id, event, window, cx);
-            // A shell that exited closed its tab: save at once (not when it
-            // was the last tab, which closes the window instead).
-            if this.tabs().len() < before {
-                this.autosave_now(cx);
-            }
+        let events = cx.subscribe(&view, move |this, _, event, cx| {
+            this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
         });
         PaneSlot {
             view,
-            shell: self.shell_name.clone(),
+            shell,
             pid,
             title: None,
             osc7: None,
@@ -431,9 +425,10 @@ impl Tabs {
                 .map(|area| predicted_grid(area, view.cell_size(), direction))
         };
         let look = look::current(cx).clone();
-        let (pane, font, _) = spawn_pane_with(window, &look, cx, cwd, grid)?;
+        let (pane, font, shell) = spawn_pane_with(window, &look, cx, cwd, grid)?;
         let new = PaneId::next();
-        let slot = self.make_slot(tab_id, new, pane, &font, &look, window, cx);
+        let shell = shell_name(shell.as_deref());
+        let slot = Self::make_slot(tab_id, new, pane, shell, &font, &look, window, cx);
         let panes = &mut self.tabs[ix].panes;
         if !panes.split(target, direction, new, SplitId::next(), slot) {
             anyhow::bail!("the focused pane is not in its tab");
@@ -443,7 +438,50 @@ impl Tabs {
         Ok(new)
     }
 
-    /// Closes tab `ix` (its shell ends). The last tab closes the window
+    /// Closes pane `pane` of tab `tab`. In a split, the tree and the focus
+    /// change first: its sibling takes its place and, when it was focused,
+    /// the first leaf of that sibling takes the focus (and the keys, when
+    /// the tab is in front). Its view is dropped last, which ends its
+    /// shell's process tree, so a slow teardown cannot leave a half closed
+    /// pane. A tab's last pane closes the tab ([`Tabs::close_tab`]).
+    /// Nothing happens for an unknown tab or pane.
+    pub fn close_pane(
+        &mut self,
+        tab: usize,
+        pane: PaneId,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let Some(group) = self.tabs.get_mut(tab).map(|t| &mut t.panes) else {
+            return;
+        };
+        if group.slot(pane).is_none() {
+            return;
+        }
+        if group.len() == 1 {
+            self.close_tab(tab, window, cx);
+            return;
+        }
+        let was_focused = group.active() == pane;
+        let Some(slot) = group.remove(pane) else {
+            return;
+        };
+        if was_focused && tab == self.active {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+        drop(slot);
+    }
+
+    /// [`Tabs::close_pane`] of the focused pane of the tab in front.
+    pub fn close_active_pane(&mut self, window: &mut Window, cx: &mut Context<KimboWindow>) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            let pane = tab.panes.active();
+            self.close_pane(self.active, pane, window, cx);
+        }
+    }
+
+    /// Closes tab `ix` (its shells end). The last tab closes the window
     /// instead, through the same route as the red light.
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<KimboWindow>) {
         if ix >= self.tabs.len() {
@@ -623,7 +661,6 @@ impl Tabs {
         id: TabId,
         pane: PaneId,
         event: &TerminalEvent,
-        window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) {
         let Some(ix) = self.index_of(id) else {
@@ -638,13 +675,11 @@ impl Tabs {
                     self.arm(id, cx);
                 }
             }
+            // Ruling P1-6, as today's app: the pane stays, showing
+            // "[Process exited]" (its view wrote it), until the user
+            // closes it.
             TerminalEvent::Exited(code) => {
                 log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
-                // A split pane whose shell exited stays as it is for now;
-                // closing panes comes with close pane.
-                if self.tabs[ix].panes.len() == 1 {
-                    self.close_tab(ix, window, cx);
-                }
             }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
         }

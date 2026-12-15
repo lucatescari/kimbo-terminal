@@ -531,3 +531,424 @@ async fn title_bar_split_button_splits_right(cx: &mut TestAppContext) {
     let (a, b) = (pane_bounds(&mut vcx, all[0]), pane_bounds(&mut vcx, all[1]));
     assert!(a.right() <= b.left(), "new pane {b:?} right of {a:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Close pane, close tab, shell exit, hibernation of every pane
+// ---------------------------------------------------------------------------
+
+/// Like [`SCRIPT`], but the shell ends on a line "bye". The pane runs
+/// `sh -c "SCRIPT; exec sh -l"`: the script ends that outer shell itself,
+/// so the PTY closes once the script exits.
+const EXIT_SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do \
+                           [ \"$l\" = bye ] && { kill -KILL $PPID; exit 0; }; printf \"$l\"; done";
+
+/// What today's app writes into a pane whose shell exited.
+const EXITED: &str = "[Process exited]";
+
+fn exit_launch(cx: &mut gpui::App) {
+    let mut launch = TerminalLaunch::isolated_sh(home(cx));
+    launch.pane.cols = 80;
+    launch.pane.rows = 24;
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        EXIT_SCRIPT.into(),
+        "ready\\n".into(),
+    ]);
+    cx.set_global(launch);
+}
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+fn front(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .expect("window open")
+}
+
+fn ids_in(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    tab: usize,
+) -> Vec<PaneId> {
+    handle
+        .update(vcx, |root, _, _| root.tabs().panes(tab).ids())
+        .expect("window open")
+}
+
+fn active_in(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, tab: usize) -> PaneId {
+    handle
+        .update(vcx, |root, _, _| root.tabs().panes(tab).active())
+        .expect("window open")
+}
+
+fn view_in(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    tab: usize,
+    id: PaneId,
+) -> Entity<TerminalView> {
+    handle
+        .update(vcx, |root, _, _| {
+            root.tabs()
+                .panes(tab)
+                .view(id)
+                .expect("pane exists")
+                .clone()
+        })
+        .expect("window open")
+}
+
+/// Waits up to 2 s for the process `pid` to be gone.
+fn wait_dead(vcx: &mut VisualTestContext, pid: u32, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while alive(pid) {
+        assert!(Instant::now() < deadline, "{what}'s shell {pid} still runs");
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+/// Builds `[A | [B / C]]` in tab 0 (⌘D, ⌘⇧D), C focused, every pane showing
+/// "ready".
+fn three_panes(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> (PaneId, PaneId, PaneId) {
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-shift-d");
+    vcx.run_until_parked();
+    let all = ids(vcx, handle);
+    assert_eq!(all.len(), 3, "three panes: {all:?}");
+    for id in &all {
+        let v = view(vcx, handle, *id);
+        wait_shown(vcx, &v, "ready", |r| has(r, "ready"));
+    }
+    assert_eq!(active(vcx, handle), all[2]);
+    (all[0], all[1], all[2])
+}
+
+#[gpui::test]
+async fn cmd_w_closes_focused_pane_and_kills_its_shell(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    let right_before = {
+        let (b, c) = (pane_bounds(&mut vcx, b), pane_bounds(&mut vcx, c));
+        (b.top(), c.bottom(), b.left())
+    };
+    let pids: Vec<u32> = [a, b, c]
+        .iter()
+        .map(|id| {
+            let v = view(&mut vcx, handle, *id);
+            pid(&mut vcx, &v)
+        })
+        .collect();
+
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(ids(&mut vcx, handle), vec![a, b], "C closed");
+    assert_eq!(active(&mut vcx, handle), b, "the promoted sibling B");
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    let bb = pane_bounds(&mut vcx, b);
+    assert_eq!(bb.left(), right_before.2, "B keeps the right half");
+    assert!(
+        close(bb.top(), right_before.0) && close(bb.bottom(), right_before.1),
+        "B spans the right half's full height: {bb:?}, was {right_before:?}"
+    );
+    wait_dead(&mut vcx, pids[2], "C");
+    assert!(alive(pids[0]) && alive(pids[1]), "A's and B's shells run");
+    // Keys reach B.
+    let bv = view(&mut vcx, handle, b);
+    assert!(vcx.update(|window, cx| bv.read(cx).focus_handle().is_focused(window)));
+    write(&mut vcx, &bv, "b-alive\\n");
+    wait_shown(&mut vcx, &bv, "b-alive", |r| has_wrapped(r, "b-alive"));
+}
+
+#[gpui::test]
+async fn closed_pane_sibling_fills_its_slot(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let a = active(&mut vcx, handle);
+    let area = pane_bounds(&mut vcx, a);
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let b = active(&mut vcx, handle);
+    assert_ne!(a, b);
+    assert!(pane_bounds(&mut vcx, a).size.width < area.size.width);
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(active(&mut vcx, handle), a);
+    assert_eq!(ids(&mut vcx, handle), vec![a]);
+    let after = pane_bounds(&mut vcx, a);
+    assert!(
+        close(after.size.width, area.size.width),
+        "A fills the pane area again: {after:?} vs {area:?}"
+    );
+}
+
+#[gpui::test]
+async fn closing_an_unfocused_pane_keeps_focus(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.close_pane(0, a, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(ids(&mut vcx, handle), vec![b, c]);
+    assert_eq!(active(&mut vcx, handle), c, "focus stays on C");
+    let cv = view(&mut vcx, handle, c);
+    assert!(vcx.update(|window, cx| cv.read(cx).focus_handle().is_focused(window)));
+}
+
+#[gpui::test]
+async fn one_cmd_w_closes_exactly_one_pane(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    three_panes(&mut vcx, handle);
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(ids(&mut vcx, handle).len(), 2, "one press, one pane");
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+}
+
+#[gpui::test]
+async fn cmd_w_on_single_pane_closes_tab_then_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(&mut vcx, handle), 1, "⌘W closed the tab");
+    assert_eq!(
+        vcx.update(|_, cx| cx.windows().len()),
+        1,
+        "the window stays"
+    );
+    vcx.simulate_keystrokes("cmd-w");
+    assert!(
+        cx.update(|cx| cx.windows().is_empty()),
+        "⌘W on the last pane of the last tab closes the window"
+    );
+}
+
+#[gpui::test]
+async fn cmd_shift_w_closes_tab_with_all_its_panes(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    let pids: Vec<u32> = [a, b, c]
+        .iter()
+        .map(|id| {
+            let v = view(&mut vcx, handle, *id);
+            pid(&mut vcx, &v)
+        })
+        .collect();
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let other = active_in(&mut vcx, handle, 1);
+    let ov = view_in(&mut vcx, handle, 1, other);
+    let other_pid = pid(&mut vcx, &ov);
+    drop(ov);
+    vcx.simulate_keystrokes("cmd-1");
+    vcx.run_until_parked();
+    assert_eq!(front(&mut vcx, handle), 0);
+
+    vcx.simulate_keystrokes("cmd-shift-w");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(&mut vcx, handle), 1, "one tab left");
+    assert_eq!(
+        ids_in(&mut vcx, handle, 0),
+        vec![other],
+        "the second tab is left"
+    );
+    for (pid, name) in pids.iter().zip(["A", "B", "C"]) {
+        wait_dead(&mut vcx, *pid, name);
+    }
+    assert!(alive(other_pid), "the other tab's shell runs");
+}
+
+/// Ruling P1-6: a shell that exits leaves its pane open with
+/// "[Process exited]" (today's app); focus stays where it was, and the pane
+/// closes only when the user closes it. A tab whose every shell exited
+/// stays too, until closed.
+#[gpui::test]
+async fn exit_in_unfocused_pane_keeps_focus(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open_with(cx, exit_launch).await;
+    let a = active(&mut vcx, handle);
+    let av = view(&mut vcx, handle, a);
+    wait_shown(&mut vcx, &av, "ready", |r| has(r, "ready"));
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let b = active(&mut vcx, handle);
+    let bv = view(&mut vcx, handle, b);
+    wait_shown(&mut vcx, &bv, "ready", |r| has(r, "ready"));
+
+    write(&mut vcx, &av, "bye");
+    wait_shown(&mut vcx, &av, EXITED, |r| has_wrapped(r, EXITED));
+    settle(&mut vcx);
+    assert_eq!(ids(&mut vcx, handle), vec![a, b], "the exited pane stays");
+    assert_eq!(active(&mut vcx, handle), b, "focus stays on B");
+    assert!(vcx.update(|window, cx| bv.read(cx).focus_handle().is_focused(window)));
+    assert!(!has_wrapped(&shown(&mut vcx, &bv), EXITED), "only A exited");
+    write(&mut vcx, &bv, "b-alive\\n");
+    wait_shown(&mut vcx, &bv, "b-alive", |r| has_wrapped(r, "b-alive"));
+
+    // A second tab [C | D], then hidden behind the first.
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let c = active_in(&mut vcx, handle, 1);
+    let cv = view_in(&mut vcx, handle, 1, c);
+    wait_shown(&mut vcx, &cv, "ready", |r| has(r, "ready"));
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let d = active_in(&mut vcx, handle, 1);
+    let dv = view_in(&mut vcx, handle, 1, d);
+    wait_shown(&mut vcx, &dv, "ready", |r| has(r, "ready"));
+    vcx.simulate_keystrokes("cmd-1");
+    vcx.run_until_parked();
+    assert_eq!(front(&mut vcx, handle), 0);
+
+    write(&mut vcx, &cv, "bye");
+    wait_engine(&mut vcx, &cv, EXITED, |r| has_wrapped(r, EXITED));
+    settle(&mut vcx);
+    assert_eq!(ids_in(&mut vcx, handle, 1), vec![c, d], "hidden: C stays");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(front(&mut vcx, handle), 0, "the tab in front is unchanged");
+    assert_eq!(ids(&mut vcx, handle), vec![a, b]);
+    assert_eq!(active(&mut vcx, handle), b);
+
+    // Every shell of the hidden tab has exited: it stays until closed.
+    write(&mut vcx, &dv, "bye");
+    wait_engine(&mut vcx, &dv, EXITED, |r| has_wrapped(r, EXITED));
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 2, "the exited tab stays");
+    assert_eq!(ids_in(&mut vcx, handle, 1), vec![c, d]);
+    assert_eq!(front(&mut vcx, handle), 0);
+
+    // Shown again, both panes show the exit; the user closes them.
+    vcx.simulate_keystrokes("cmd-2");
+    vcx.run_until_parked();
+    wait_shown(&mut vcx, &cv, EXITED, |r| has_wrapped(r, EXITED));
+    wait_shown(&mut vcx, &dv, EXITED, |r| has_wrapped(r, EXITED));
+    drop((cv, dv));
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(ids_in(&mut vcx, handle, 1), vec![c], "⌘W closed exited D");
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(&mut vcx, handle), 1, "⌘W closed the exited tab");
+}
+
+#[gpui::test]
+async fn hidden_tab_panes_all_drop_rows_and_hibernate(cx: &mut TestAppContext) {
+    use kimbo_next::tabs::{HIBERNATE_HIDDEN_FOR, HIBERNATE_IDLE_FOR};
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let a = active(&mut vcx, handle);
+    let av = view(&mut vcx, handle, a);
+    wait_shown(&mut vcx, &av, "ready", |r| has(r, "ready"));
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let b = active(&mut vcx, handle);
+    let bv = view(&mut vcx, handle, b);
+    wait_shown(&mut vcx, &bv, "ready", |r| has(r, "ready"));
+    let cache = |vcx: &mut VisualTestContext, v: &Entity<TerminalView>| {
+        vcx.update(|_, cx| v.read(cx).row_cache().len())
+    };
+    assert!(cache(&mut vcx, &av) > 0 && cache(&mut vcx, &bv) > 0);
+    let hibernated = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().is_hibernated(0))
+            .unwrap()
+    };
+
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    assert_eq!(cache(&mut vcx, &av), 0, "hidden: A has no rows");
+    assert_eq!(cache(&mut vcx, &bv), 0, "hidden: B has no rows");
+    vcx.executor().advance_clock(HIBERNATE_HIDDEN_FOR);
+    vcx.run_until_parked();
+    assert!(hibernated(&mut vcx), "hibernated after 5 s hidden");
+
+    // Output into B alone re-arms the tab's idle timer.
+    write(&mut vcx, &bv, "b-more\\n");
+    wait_engine(&mut vcx, &bv, "b-more", |r| has_wrapped(r, "b-more"));
+    settle(&mut vcx);
+    assert!(!hibernated(&mut vcx), "B's output wakes the tab");
+    vcx.executor()
+        .advance_clock(HIBERNATE_IDLE_FOR - Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert!(!hibernated(&mut vcx), "not before 2 s quiet");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert!(hibernated(&mut vcx), "hibernated 2 s after B's output");
+
+    vcx.simulate_keystrokes("cmd-1");
+    vcx.run_until_parked();
+    wait_shown(&mut vcx, &av, "ready in A", |r| has(r, "ready"));
+    wait_shown(&mut vcx, &bv, "b-more in B", |r| has_wrapped(r, "b-more"));
+}
+
+/// Review of Task 2: a split runs the shell the launch names at that time,
+/// and its head says so (not the first tab's shell name).
+#[gpui::test]
+async fn split_pane_head_names_its_own_shell(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open_with(cx, shell_launch).await;
+    let a = active(&mut vcx, handle);
+    vcx.update(|_, cx| {
+        let mut launch = TerminalLaunch::isolated_sh(home(cx));
+        launch.pane.shell = Some("/bin/bash".into());
+        cx.set_global(launch);
+    });
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let b = active(&mut vcx, handle);
+    assert_ne!(a, b, "split happened");
+    let shells = handle
+        .update(&mut vcx, |root, _, _| {
+            let tabs = root.tabs();
+            (
+                tabs.pane_info_for(0, a).unwrap().shell,
+                tabs.pane_info_for(0, b).unwrap().shell,
+            )
+        })
+        .unwrap();
+    assert_eq!(shells, ("sh".to_string(), "bash".to_string()));
+}
+
+/// Review of Task 2: each pane head has its own lookup key
+/// (`pane-head-<id>`), on top of its own pane.
+#[gpui::test]
+async fn each_pane_head_has_its_own_selector(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let a = active(&mut vcx, handle);
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let b = active(&mut vcx, handle);
+    for id in [a, b] {
+        let pane = pane_bounds(&mut vcx, id);
+        let head = vcx
+            .debug_bounds(selector(format!("pane-head-{}", id.0)))
+            .unwrap_or_else(|| panic!("pane-head-{} was not drawn", id.0));
+        assert_eq!(head.top(), pane.top(), "head {id:?} at its pane's top");
+        assert_eq!(head.left(), pane.left(), "head {id:?} at its pane's left");
+        assert!(
+            close(head.size.width, pane.size.width),
+            "head {id:?} spans its pane"
+        );
+    }
+}

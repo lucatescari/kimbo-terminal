@@ -146,4 +146,20 @@ impl PaneGroup {
         self.active = new;
         true
     }
+
+    /// Takes pane `id` out of the tree: its sibling takes its place, and
+    /// when `id` was focused the first leaf of that sibling takes the
+    /// focus. Returns the removed slot, which the caller drops last (that
+    /// ends the pane's shell). `None` (nothing changed) for the last pane
+    /// or an unknown one.
+    pub(crate) fn remove(&mut self, id: PaneId) -> Option<PaneSlot> {
+        if !self.panes.contains_key(&id) {
+            return None;
+        }
+        let promoted = self.tree.remove(id)?;
+        if self.active == id {
+            self.active = promoted;
+        }
+        self.panes.remove(&id)
+    }
 }
