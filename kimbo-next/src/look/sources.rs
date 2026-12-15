@@ -10,14 +10,21 @@ use super::Look;
 /// `$HOME/Library/Application Support/kimbo-next` (kimbo-next's own data)
 /// and `$HOME/Library/Application Support/kimbo` (today's Kimbo, read only).
 ///
+/// `None` when HOME is unset or empty: nothing is read and the app runs
+/// with the built-in look.
+///
 /// The only place 1c names a data folder. It switches to the try-kimbo-next
 /// lane's `DataPaths` once both are merged.
-pub(crate) fn data_roots() -> (PathBuf, PathBuf) {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+pub(crate) fn data_roots() -> Option<(PathBuf, PathBuf)> {
+    data_roots_in(std::env::var_os("HOME"))
+}
+
+/// [`data_roots`] for `home`; `None` (the built-in look) when HOME is
+/// unset or empty.
+fn data_roots_in(home: Option<std::ffi::OsString>) -> Option<(PathBuf, PathBuf)> {
+    let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
     let support = home.join("Library").join("Application Support");
-    (support.join("kimbo-next"), support.join("kimbo"))
+    Some((support.join("kimbo-next"), support.join("kimbo")))
 }
 
 fn read_config(root: &Path) -> Option<String> {
@@ -133,8 +140,24 @@ mod tests {
 
     #[test]
     fn data_roots_are_the_two_application_support_folders() {
-        let (own, kimbo) = data_roots();
-        assert!(own.ends_with("Library/Application Support/kimbo-next"));
-        assert!(kimbo.ends_with("Library/Application Support/kimbo"));
+        let (own, kimbo) =
+            data_roots_in(Some("/Users/someone".into())).expect("a HOME gives folders");
+        assert_eq!(
+            own,
+            Path::new("/Users/someone/Library/Application Support/kimbo-next")
+        );
+        assert_eq!(
+            kimbo,
+            Path::new("/Users/someone/Library/Application Support/kimbo")
+        );
+    }
+
+    /// Without a HOME there are no folders to read, so the look is the
+    /// built-in one; an empty HOME would otherwise point at folders
+    /// relative to wherever the app was started.
+    #[test]
+    fn no_home_means_no_folders() {
+        assert_eq!(data_roots_in(None), None);
+        assert_eq!(data_roots_in(Some("".into())), None);
     }
 }

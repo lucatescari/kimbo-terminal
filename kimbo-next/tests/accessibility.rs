@@ -1,4 +1,5 @@
-//! VoiceOver names for the window controls and the terminal.
+//! VoiceOver names for the window controls, the title bar buttons and the
+//! terminal.
 //!
 //! Each test opens real windows through a real gpui `Application` and
 //! reads the accessibility tree the way the system does: it asks the
@@ -149,13 +150,15 @@ async fn window_controls_and_terminal_are_labelled(cx: &mut AsyncApp) -> TestRes
         has(tree, "AXButton", "Close")
             && has(tree, "AXButton", "Minimize")
             && has(tree, "AXButton", "Zoom")
+            && has(tree, "AXButton", "Split pane")
+            && has(tree, "AXButton", "Settings")
             && has(tree, "AXTextArea", "Terminal")
     };
     let tree = tree_when(cx, second, &view, wanted).await;
     let seen: Vec<&Node> = tree.iter().map(|(n, _)| n).collect();
     if !wanted(&tree) {
         return Err(format!(
-            "the accessibility tree lacks Close/Minimize/Zoom buttons or a Terminal element; it holds {seen:?}"
+            "the accessibility tree lacks Close/Minimize/Zoom/Split pane/Settings buttons or a Terminal element; it holds {seen:?}"
         ));
     }
 

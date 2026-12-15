@@ -1,5 +1,8 @@
 //! Tests of the look on the real Metal renderer: the bundled fonts, the
-//! terminal font, and terminal colours that follow the shared `Look`.
+//! terminal font, terminal colours that follow the shared `Look`, and the
+//! title bar and tab row against the tokens. Coordinates come from
+//! `look::metrics` (the headless context has no debug bounds; the layout
+//! itself is checked in `tests/tab_row.rs`).
 //! Nothing is stubbed: fonts are registered by `kimbo_next::init` and the
 //! frames are drawn by gpui's `MetalHeadlessRenderer` with Apple's text
 //! system.
@@ -19,8 +22,16 @@ use gpui::{
 };
 use image::RgbaImage;
 use kimbo_config::look::{builtin, parse, resolve, LookTheme, Origin, TerminalFont};
+use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
-use kimbo_next::look::{self, Look};
+use kimbo_next::look::metrics::{
+    ACTIVITY_DOT, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE, KEY_CAP_HEIGHT, LINE, RADIUS_KBD,
+    RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_GAP, TAB_HEIGHT,
+    TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y, TAB_ROW_PAD_X, TAB_ROW_TOP,
+    TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
+};
+use kimbo_next::look::ui::floating_layer;
+use kimbo_next::look::{self, Look, TokenKey};
 use kimbo_next::term_view::font::cell_font;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
@@ -445,9 +456,681 @@ fn theme_switch_reaches_the_untouched_window() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Title bar and tab row against tokens (spec 11 P2, chrome part; P3).
+// ---------------------------------------------------------------------------
+
+/// Kimbo Dark, Kimbo Light and the two repo legacy themes, ported.
+fn four_themes() -> [LookTheme; 4] {
+    [
+        builtin("kimbo-dark").expect("built in"),
+        builtin("kimbo-light").expect("built in"),
+        ported(
+            "kimbo-dark",
+            include_bytes!("../../crates/kimbo-config/src/themes/kimbo-dark.json"),
+        ),
+        ported(
+            "kimbo-light",
+            include_bytes!("../../crates/kimbo-config/src/themes/kimbo-light.json"),
+        ),
+    ]
+}
+
+const CLEAR: [u8; 4] = [0, 0, 0, 255];
+const BOARD: gpui::Size<Pixels> = gpui::Size {
+    width: px(BOARD_WIDTH),
+    height: px(BOARD_HEIGHT),
+};
+
+/// A headless app in `theme`, every pane running `/bin/sh -c script arg`.
+fn app_in(theme: &LookTheme, tag: &str, script: &str, arg: &str) -> HeadlessAppContext {
+    let mut cx = headless();
+    cx.update(|cx| {
+        look::install(
+            cx,
+            Look {
+                theme: theme.clone(),
+                ..Look::builtin_default()
+            },
+        )
+    });
+    let mut launch = TerminalLaunch::isolated_sh(support::test_home(tag));
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        script.into(),
+        arg.into(),
+    ]);
+    cx.update(|cx| cx.set_global(launch));
+    cx
+}
+
+fn dispatch(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    action: impl gpui::Action,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(action), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+fn tab_count(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> usize {
+    cx.update(|cx| window.read(cx).expect("window open").tabs().len())
+}
+
+/// Logical point `(x, y)`.
+fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
+    gpui::point(px(x), px(y))
+}
+
+/// The shaped width of `text` in `family` at `size`, `weight`, as the
+/// window's text system lays it out.
+fn shaped_width(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    text: &str,
+    family: &str,
+    size: f32,
+    weight: FontWeight,
+) -> f32 {
+    let mut font = gpui::font(SharedString::from(family.to_string()));
+    font.weight = weight;
+    let run = gpui::TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let text = SharedString::from(text.to_string());
+    cx.update_window(window.into(), |_, window, _| {
+        f32::from(
+            window
+                .text_system()
+                .layout_line(text, px(size), &[run], None)
+                .width,
+        )
+    })
+    .expect("window open")
+}
+
+/// The pill of the "Run a command" button, from the metrics: right-aligned
+/// in the row's 8 px padding, vertically centred in the row.
+fn run_pill_bounds(window_width: f32) -> Bounds<Pixels> {
+    let top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - RUN_PILL_HEIGHT) / 2.0;
+    Bounds::new(
+        at(window_width - TAB_ROW_PAD_X - RUN_PILL_WIDTH, top),
+        gpui::size(px(RUN_PILL_WIDTH), px(RUN_PILL_HEIGHT)),
+    )
+}
+
+/// Window 1280 x 800, two tabs, the first in front: the grounds and lines
+/// of both rows, the active tab's fill and ring, the command pill's fill
+/// and ring, and a light at rest, each within 1 level of its token (over
+/// what lies beneath it).
+fn title_and_tab_rows_match_tokens() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("rows-{slug}"), "exec cat >/dev/null", "");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::NewTab);
+        dispatch(&mut cx, window, kimbo_next::SelectTab1);
+        assert_eq!(tab_count(&mut cx, window), 2);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let t = &theme.tokens;
+        let chrome = composite(t.chrome, CLEAR);
+        let line = composite(t.line, chrome);
+        let hover = composite(t.hover, chrome);
+        let surface = composite(t.surface, chrome);
+        let row_centre = TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0;
+        let pill_top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - TAB_HEIGHT) / 2.0;
+        let first_tab_left = TAB_ROW_PAD_X;
+        let run = run_pill_bounds(BOARD_WIDTH);
+        let run_left = f32::from(run.origin.x);
+        let samples = [
+            ("title bar ground (640, 6)", at(640.0, 6.0), chrome),
+            (
+                "title bar line (900, 44)",
+                at(900.0, TITLE_BAR_LINE_Y),
+                line,
+            ),
+            ("tab row ground (900, 60)", at(900.0, 60.0), chrome),
+            ("tab row line (900, 89)", at(900.0, TAB_ROW_LINE_Y), line),
+            (
+                "active tab fill, 4 px inside its left edge",
+                at(first_tab_left + 4.0, row_centre),
+                hover,
+            ),
+            // The ring along the pill's straight top edge, right of its
+            // rounded end and above the text.
+            (
+                "active tab ring, 1 px inside its top edge",
+                at(first_tab_left + TAB_HEIGHT / 2.0 + 4.0, pill_top + 0.25),
+                composite(t.line, hover),
+            ),
+            (
+                "command pill fill, 4 px inside its left edge",
+                at(run_left + 4.0, row_centre),
+                surface,
+            ),
+            (
+                "command pill ring, 1 px inside its top edge",
+                at(
+                    run_left + RUN_PILL_HEIGHT / 2.0 + 4.0,
+                    f32::from(run.origin.y) + 0.25,
+                ),
+                composite(t.line_strong, surface),
+            ),
+            (
+                "close light centre at rest",
+                light_bounds(TrafficLight::Close).center(),
+                composite(t.active, chrome),
+            ),
+        ];
+        for (what, point, expected) in samples {
+            assert_within(
+                pixel(&image, scale, point),
+                expected,
+                1,
+                &format!("{slug}: {what}"),
+            );
+        }
+    }
+}
+
+/// The components drawn first in this task, on the real renderer: the
+/// `⌘K` key cap (`raised` fill, 1 px `line`) in the command pill, and the
+/// Split pane icon button (16 px icon in `fg-2`; `hover` fill under the
+/// pointer).
+fn key_cap_and_icon_button_match_tokens() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("parts-{slug}"), "exec cat >/dev/null", "");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        let scale = scale_factor(&mut cx, window);
+        let t = &theme.tokens;
+        let chrome = composite(t.chrome, CLEAR);
+        let surface = composite(t.surface, chrome);
+        let raised = composite(t.raised, surface);
+
+        // The key cap: right-aligned in the pill's 6 px right padding,
+        // KEY_CAP_HEIGHT tall, centred.
+        let run = run_pill_bounds(BOARD_WIDTH);
+        let cap_right = f32::from(run.origin.x + run.size.width) - RUN_PILL_PAD_RIGHT;
+        let cap_top = f32::from(run.center().y) - KEY_CAP_HEIGHT / 2.0;
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(
+                &image,
+                scale,
+                at(cap_right - LINE - 2.0, f32::from(run.center().y)),
+            ),
+            raised,
+            1,
+            &format!("{slug}: key cap fill, in its right padding"),
+        );
+        assert_within(
+            pixel(
+                &image,
+                scale,
+                at(cap_right - RADIUS_KBD - 1.0, cap_top + 0.25),
+            ),
+            composite(t.line, raised),
+            1,
+            &format!("{slug}: key cap ring, 1 px inside its top edge"),
+        );
+
+        // The Split pane button: 32 px, 12 px right padding, 2 px gap
+        // before Settings, centred in the bar.
+        let left = BOARD_WIDTH - TITLE_BAR_PAD_RIGHT - 2.0 * TITLE_BUTTON - TITLE_BUTTON_GAP;
+        let top = (TITLE_BAR_HEIGHT - TITLE_BUTTON) / 2.0;
+        let pad = at(left + 3.0, top + TITLE_BUTTON / 2.0);
+        assert_within(
+            pixel(&image, scale, pad),
+            chrome,
+            1,
+            &format!("{slug}: Split pane button at rest"),
+        );
+        let fg2 = composite(t.fg_2, chrome);
+        let icon = Bounds::new(
+            at(
+                left + (TITLE_BUTTON - ICON_SIZE) / 2.0,
+                top + (TITLE_BUTTON - ICON_SIZE) / 2.0,
+            ),
+            gpui::size(px(ICON_SIZE), px(ICON_SIZE)),
+        );
+        let in_fg2 = inner(&image, scale, icon)
+            .into_iter()
+            .filter(|p| (0..3).all(|i| p[i].abs_diff(fg2[i]) <= 2))
+            .count();
+        assert!(
+            in_fg2 >= 4,
+            "{slug}: the Split pane icon has only {in_fg2} pixels in fg-2"
+        );
+
+        support::move_pointer(&mut cx, window, at(left + TITLE_BUTTON / 2.0, 22.0));
+        let hovered = capture(&mut cx, window);
+        assert_within(
+            pixel(&hovered, scale, pad),
+            composite(t.hover, chrome),
+            1,
+            &format!("{slug}: Split pane button under the pointer"),
+        );
+    }
+}
+
+/// A view that draws one floating layer: a `surface` box with
+/// `ui::floating_layer`'s edge and shadow, on the `bg` ground.
+struct FloatingProbe;
+
+const PROBE_BOX: (f32, f32, f32, f32) = (100.0, 100.0, 200.0, 100.0);
+
+impl gpui::Render for FloatingProbe {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{div, ParentElement, Styled};
+        let look = look::current(cx);
+        let (x, y, w, h) = PROBE_BOX;
+        div()
+            .size_full()
+            .relative()
+            .bg(look.color(TokenKey::Bg))
+            .child(floating_layer(
+                look,
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(RADIUS_POPOVER))
+                    .bg(look.color(TokenKey::Surface)),
+            ))
+    }
+}
+
+/// `ui::floating_layer` on the real renderer: the edge is `line-strong`
+/// over the layer's fill, a ring in `fg` at 4 % lies just outside it, and
+/// the shadow falls below the layer (24 px down), not above it.
+fn floating_layer_draws_edge_ring_and_shadow() {
+    for slug in ["kimbo-dark", "kimbo-light"] {
+        let theme = builtin(slug).expect("built in");
+        let mut cx = app_in(
+            &theme,
+            &format!("floating-{slug}"),
+            "exec cat >/dev/null",
+            "",
+        );
+        let window = cx
+            .open_window(gpui::size(px(400.0), px(320.0)), |_, cx| {
+                gpui::AppContext::new(cx, |_| FloatingProbe)
+            })
+            .expect("probe window opens");
+        cx.run_until_parked();
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let surface = composite(t.surface, bg);
+        let (x, y, w, h) = PROBE_BOX;
+        let cx_ = x + w / 2.0;
+        assert_within(
+            pixel(&image, scale, at(cx_, y + 0.25)),
+            composite(t.line_strong, surface),
+            1,
+            &format!("{slug}: edge, 1 px inside the top"),
+        );
+        assert_within(
+            pixel(&image, scale, at(cx_, y + h / 2.0)),
+            surface,
+            1,
+            &format!("{slug}: fill"),
+        );
+        // The ring (1 px outside the edge) against the shadowed ground
+        // 2 px further out: fg at 4 % shows as a step towards fg.
+        let ring = pixel(&image, scale, at(cx_, y - 0.75));
+        let beyond = pixel(&image, scale, at(cx_, y - 2.75));
+        let fg = [t.fg.r, t.fg.g, t.fg.b];
+        let towards_fg = (0..3).all(|i| ring[i].abs_diff(fg[i]) + 2 <= beyond[i].abs_diff(fg[i]));
+        assert!(
+            towards_fg,
+            "{slug}: no ring outside the edge: ring {ring:?}, beyond {beyond:?}"
+        );
+        // The shadow: darker than the ground 10 px below the layer, and
+        // darker there than 10 px above it.
+        let below = pixel(&image, scale, at(cx_, y + h + 10.0));
+        let above = pixel(&image, scale, at(cx_, y - 10.0));
+        let darkness = |p: [u8; 4]| i32::from(bg[0]) - i32::from(p[0]);
+        assert!(
+            darkness(below) >= 3,
+            "{slug}: no shadow below the layer: {below:?} on ground {bg:?}"
+        );
+        assert!(
+            darkness(below) > darkness(above),
+            "{slug}: the shadow is not offset down: below {below:?}, above {above:?}"
+        );
+    }
+}
+
+/// Draws `kimbo` three times on the `chrome` ground in `fg`, 13 px as the
+/// title draws it, at the same x: in Geist SemiBold, in the system font
+/// SemiBold and in Geist Regular, one per 40 px band.
+struct TitleFontProbe {
+    x: f32,
+}
+
+const PROBE_FACES: [(&str, FontWeight); 3] = [
+    ("Geist", FontWeight::SEMIBOLD),
+    (".SystemUIFont", FontWeight::SEMIBOLD),
+    ("Geist", FontWeight::NORMAL),
+];
+
+impl gpui::Render for TitleFontProbe {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{div, ParentElement, Styled};
+        let look = look::current(cx);
+        let fg = look.color(TokenKey::Fg);
+        div()
+            .size_full()
+            .relative()
+            .bg(look.color(TokenKey::Chrome))
+            .children(PROBE_FACES.iter().enumerate().map(|(i, (family, weight))| {
+                kimbo_next::look::text::desc(div())
+                    .absolute()
+                    .left(px(self.x))
+                    .top(px(TITLE_TOP + 40.0 * i as f32))
+                    .font_family(SharedString::from(family.to_string()))
+                    .font_weight(*weight)
+                    .text_color(fg)
+                    .child(TITLE_APP)
+            }))
+    }
+}
+
+/// Where the title's 18 px line starts: centred in the bar.
+const TITLE_TOP: f32 = (TITLE_BAR_HEIGHT - 18.0) / 2.0;
+
+/// The first run of ink (pixels more than 40 levels from `ground`) in the
+/// device box `x0..x1` by `y0..y1`, ended by a gap wider than 4 px: its
+/// left column, top row, right column and bottom row.
+fn first_ink(
+    image: &RgbaImage,
+    (x0, x1): (u32, u32),
+    (y0, y1): (u32, u32),
+    ground: [u8; 4],
+    scale: f32,
+) -> (u32, u32, u32, u32) {
+    let is_ink = |x: u32, y: u32| {
+        let p = image.get_pixel(x, y).0;
+        (0..3).any(|i| p[i].abs_diff(ground[i]) > 40)
+    };
+    let columns: Vec<u32> = (x0..x1)
+        .filter(|&x| (y0..y1).any(|y| is_ink(x, y)))
+        .collect();
+    assert!(!columns.is_empty(), "no ink in {x0}..{x1} x {y0}..{y1}");
+    let gap = (4.0 * scale) as u32;
+    let mut right = columns[0];
+    for &x in &columns[1..] {
+        if x - right > gap {
+            break;
+        }
+        right = x;
+    }
+    let left = columns[0];
+    let rows: Vec<u32> = (y0..y1)
+        .filter(|&y| (left..=right).any(|x| is_ink(x, y)))
+        .collect();
+    (left, rows[0], right, *rows.last().unwrap())
+}
+
+/// The device pixels of `image` in the `w` x `h` box at `(x, y)`.
+fn crop(image: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> Vec<[u8; 4]> {
+    let mut out = Vec::new();
+    for dy in 0..h {
+        for dx in 0..w {
+            out.push(image.get_pixel(x + dx, y + dy).0);
+        }
+    }
+    out
+}
+
+/// Pixels of `a` and `b` that differ by more than 8 levels on a channel.
+fn differing(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
+    a.iter()
+        .zip(b)
+        .filter(|(p, q)| (0..3).any(|i| p[i].abs_diff(q[i]) > 8))
+        .count()
+}
+
+/// P3: the title's `kimbo` is drawn in Geist SemiBold 13 px.
+///
+/// Its ink, found by scanning the title band for pixels more than 40
+/// levels from `chrome`, is as wide as Geist SemiBold shapes it (within
+/// 1 px). Widths cannot tell Geist from the system font here (SemiBold
+/// `kimbo` is 38.4 px in one and 38.7 px in the other), so the second
+/// check compares pixels: the title's `kimbo` matches `kimbo` drawn in
+/// Geist SemiBold at the same subpixel position, and does not match it in
+/// the system font or in Geist Regular.
+fn title_text_is_geist_semibold() {
+    let theme = builtin("kimbo-dark").expect("built in");
+    let mut cx = app_in(&theme, "title-font", "exec cat >/dev/null", "");
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, BOARD);
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let chrome = composite(theme.tokens.chrome, CLEAR);
+
+    // The title band: its 18 px line, between the title's insets.
+    let band = (
+        (TITLE_TOP * scale) as u32,
+        ((TITLE_TOP + 18.0) * scale) as u32,
+    );
+    let span = (
+        (TITLE_INSET * scale) as u32,
+        ((BOARD_WIDTH - TITLE_INSET) * scale) as u32,
+    );
+    let (left, top, right, bottom) = first_ink(&image, span, band, chrome, scale);
+    let ink_width = (right - left + 1) as f32 / scale;
+    let geist = shaped_width(
+        &mut cx,
+        window,
+        TITLE_APP,
+        "Geist",
+        13.0,
+        FontWeight::SEMIBOLD,
+    );
+    println!("kimbo ink {ink_width} px; Geist SemiBold shapes it {geist} px");
+    assert!(
+        (ink_width - geist).abs() <= 1.0,
+        "ink {ink_width} px is not Geist SemiBold's {geist} px"
+    );
+
+    // The same word drawn by a probe in each face, at the title's x plus
+    // a whole number of logical pixels, so that the glyphs land on the
+    // same subpixel offsets. Each word's ink is compared with the title's,
+    // aligned on the ink's top-left corner.
+    let ink_x = left as f32 / scale;
+    let probe_x = ink_x - 400.0;
+    let probe = cx
+        .open_window(gpui::size(px(400.0), px(140.0)), move |_, cx| {
+            gpui::AppContext::new(cx, |_| TitleFontProbe { x: probe_x })
+        })
+        .expect("probe window opens");
+    cx.run_until_parked();
+    let drawn = capture(&mut cx, probe);
+    let (w, h) = (right - left + 1, bottom - top + 1);
+    let title = crop(&image, left, top, w, h);
+    let faces: Vec<usize> = (0..PROBE_FACES.len())
+        .map(|i| {
+            let line_top = TITLE_TOP + 40.0 * i as f32;
+            let band = (
+                (line_top * scale) as u32,
+                ((line_top + 18.0) * scale) as u32,
+            );
+            let span = (0, (400.0 * scale) as u32);
+            let (l, t, r, b) = first_ink(&drawn, span, band, chrome, scale);
+            let reference = crop(&drawn, l, t, w.max(r - l + 1), h.max(b - t + 1));
+            let reference: Vec<[u8; 4]> = reference
+                .chunks(w.max(r - l + 1) as usize)
+                .take(h as usize)
+                .flat_map(|row| row[..w as usize].to_vec())
+                .collect();
+            let size_differs = (r - l + 1, b - t + 1) != (w, h);
+            differing(&title, &reference) + if size_differs { title.len() } else { 0 }
+        })
+        .collect();
+    println!(
+        "pixels unlike the title: Geist SemiBold {}, system SemiBold {}, Geist Regular {}",
+        faces[0], faces[1], faces[2]
+    );
+    assert_eq!(faces[0], 0, "the title is not drawn like Geist SemiBold");
+    assert!(faces[1] > 20, "the title is drawn like the system font");
+    assert!(faces[2] > 20, "the title is drawn like Geist Regular");
+}
+
+/// Two tabs; the hidden one rings the bell. Its label keeps its name (no
+/// `•` in the text) and a 6 px disc in `fg` is drawn after the label.
+fn activity_dot_replaces_bell_mark() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(
+            &theme,
+            &format!("dot-{slug}"),
+            "stty -echo; while IFS= read -r l; do printf \"$l\"; done",
+            "",
+        );
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::NewTab);
+        let first = cx.update(|cx| window.read(cx).expect("open").tabs().view(0).clone());
+        let wrote = cx.update(|cx| first.read(cx).pane().write(b"\\007\n"));
+        assert!(wrote, "the hidden pane took the input");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !cx.update(|cx| window.read(cx).expect("open").tabs().has_activity(0)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{slug}: the bell never gave tab 1 activity"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        let label = cx.update(|cx| window.read(cx).expect("open").tabs().label(0));
+        assert!(
+            !label.contains('•'),
+            "{slug}: the label {label:?} has a bullet"
+        );
+
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        // Tab 1 (behind, not hovered): its index, the name, then the dot,
+        // 8 px apart, from 12 px inside the tab.
+        let index = shaped_width(&mut cx, window, "1", "Geist Mono", 11.0, FontWeight::NORMAL);
+        let name = shaped_width(&mut cx, window, &label, "Geist", 13.0, FontWeight::NORMAL);
+        let x = TAB_ROW_PAD_X
+            + TAB_PAD_LEFT
+            + index
+            + TAB_INDEX_GAP
+            + name
+            + TAB_INDEX_GAP
+            + ACTIVITY_DOT / 2.0;
+        let chrome = composite(theme.tokens.chrome, CLEAR);
+        assert_within(
+            pixel(&image, scale, at(x, TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0)),
+            composite(theme.tokens.fg, chrome),
+            1,
+            &format!("{slug}: the activity dot's centre ({x}, 67)"),
+        );
+        // A 6 px disc, not a bar or the label: one diameter right and left
+        // of its centre is the ground (a diameter leaves room for the
+        // layout's rounding of the text widths).
+        for dx in [-ACTIVITY_DOT, ACTIVITY_DOT] {
+            assert_within(
+                pixel(
+                    &image,
+                    scale,
+                    at(x + dx, TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0),
+                ),
+                chrome,
+                1,
+                &format!("{slug}: {dx} px from the activity dot's centre"),
+            );
+        }
+    }
+}
+
+/// Review Focus 5, pixels: at 600 x 400 with eight tabs whose titles are
+/// 80 characters, the command pill (and the 4 px gap before it) looks
+/// exactly as it does with one short tab: no tab ink reaches it.
+fn narrow_window_clips_tabs_and_title() {
+    let theme = builtin("kimbo-dark").expect("built in");
+    let narrow = gpui::size(px(600.0), px(400.0));
+    let title = format!("{:x<80}", "long-title-");
+    let script = "stty -echo; printf '\\033]0;%s\\007' \"$0\"; exec cat >/dev/null";
+
+    let capture_row = |tabs: usize, arg: &str, tag: &str| {
+        let mut cx = app_in(&theme, tag, script, arg);
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, narrow);
+        for _ in 1..tabs {
+            dispatch(&mut cx, window, kimbo_next::NewTab);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let labels: Vec<String> = cx.update(|cx| {
+                let tabs = window.read(cx).expect("open").tabs();
+                (0..tabs.len()).map(|ix| tabs.label(ix)).collect()
+            });
+            if labels.len() == tabs && labels.iter().all(|l| l == arg) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "labels: {labels:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        (image, scale)
+    };
+    let (reference, scale) = capture_row(1, "short", "narrow-one");
+    let (crowded, _) = capture_row(8, &title, "narrow-eight");
+
+    let pill = run_pill_bounds(600.0);
+    let region = Bounds::new(
+        at(f32::from(pill.origin.x) - TAB_GAP, TAB_ROW_TOP),
+        gpui::size(pill.size.width + px(TAB_GAP), px(TAB_ROW_HEIGHT)),
+    );
+    let a = inner(&reference, scale, region);
+    let b = inner(&crowded, scale, region);
+    let differing = a
+        .iter()
+        .zip(&b)
+        .filter(|(p, q)| (0..3).any(|i| p[i].abs_diff(q[i]) > 1))
+        .count();
+    assert_eq!(
+        differing, 0,
+        "{differing} pixels of the command pill changed with eight long tabs"
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 14] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -473,6 +1156,27 @@ fn main() -> ExitCode {
         (
             "theme_switch_reaches_the_untouched_window",
             theme_switch_reaches_the_untouched_window,
+        ),
+        (
+            "title_and_tab_rows_match_tokens",
+            title_and_tab_rows_match_tokens,
+        ),
+        (
+            "key_cap_and_icon_button_match_tokens",
+            key_cap_and_icon_button_match_tokens,
+        ),
+        (
+            "floating_layer_draws_edge_ring_and_shadow",
+            floating_layer_draws_edge_ring_and_shadow,
+        ),
+        ("title_text_is_geist_semibold", title_text_is_geist_semibold),
+        (
+            "activity_dot_replaces_bell_mark",
+            activity_dot_replaces_bell_mark,
+        ),
+        (
+            "narrow_window_clips_tabs_and_title",
+            narrow_window_clips_tabs_and_title,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

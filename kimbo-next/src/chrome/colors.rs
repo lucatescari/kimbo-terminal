@@ -1,21 +1,38 @@
 //! Title bar and traffic light colours.
 
-use gpui::{rgb, Rgba};
+use gpui::{rgb, rgba, Rgba};
 
 use super::geometry::TrafficLight;
 use crate::look::{Look, TokenKey};
 
-pub fn light_color(light: TrafficLight, focused: bool, theme_fg: Rgba) -> Rgba {
+/// A light's fill. Unfocused: the look's `fg` at 12 %. Focused: the
+/// `active` token at rest (the boards' grey) and the macOS colours while
+/// the pointer is over the light group (spec ruling 1).
+pub fn light_color(light: TrafficLight, focused: bool, hovered_group: bool, look: &Look) -> Rgba {
     if !focused {
         return Rgba {
             a: 0.12,
-            ..theme_fg
+            ..look.rgba(TokenKey::Fg)
         };
+    }
+    if !hovered_group {
+        return look.rgba(TokenKey::Active);
     }
     match light {
         TrafficLight::Close => rgb(0xff5f57),
         TrafficLight::Minimize => rgb(0xfebc2e),
         TrafficLight::Zoom => rgb(0x28c840),
+    }
+}
+
+/// The 1 px inner ring of a focused light: `line-strong` around the grey
+/// at rest, and the macOS rim (black at 20 %) around the coloured lights.
+/// Unfocused lights have none.
+pub fn light_ring(focused: bool, hovered_group: bool, look: &Look) -> Option<Rgba> {
+    match (focused, hovered_group) {
+        (false, _) => None,
+        (true, false) => Some(look.rgba(TokenKey::LineStrong)),
+        (true, true) => Some(rgba(0x00000033)),
     }
 }
 
@@ -25,7 +42,7 @@ pub fn bar_background(look: &Look) -> Rgba {
     look.rgba(TokenKey::Chrome)
 }
 
-/// The look's `fg` token, used for unfocused lights and tab labels.
+/// The look's `fg` token.
 pub fn theme_foreground(look: &Look) -> Rgba {
     look.rgba(TokenKey::Fg)
 }
@@ -70,21 +87,60 @@ mod tests {
     }
 
     #[test]
-    fn focused_colours_are_exact() {
-        let fg = rgb(0xffffff);
-        assert_eq!(light_color(TrafficLight::Close, true, fg), rgb(0xff5f57));
-        assert_eq!(light_color(TrafficLight::Minimize, true, fg), rgb(0xfebc2e));
-        assert_eq!(light_color(TrafficLight::Zoom, true, fg), rgb(0x28c840));
+    fn focused_at_rest_is_the_active_token() {
+        for slug in ["kimbo-dark", "kimbo-light"] {
+            let l = look(slug, 1.0);
+            for light in TrafficLight::ALL {
+                assert_eq!(
+                    light_color(light, true, false, &l),
+                    l.rgba(TokenKey::Active),
+                    "{slug} {light:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn focused_with_group_hovered_has_the_macos_colours() {
+        let l = look("kimbo-dark", 1.0);
+        assert_eq!(
+            light_color(TrafficLight::Close, true, true, &l),
+            rgb(0xff5f57)
+        );
+        assert_eq!(
+            light_color(TrafficLight::Minimize, true, true, &l),
+            rgb(0xfebc2e)
+        );
+        assert_eq!(
+            light_color(TrafficLight::Zoom, true, true, &l),
+            rgb(0x28c840)
+        );
     }
 
     #[test]
     fn unfocused_is_fg_at_12_percent() {
+        let mut l = look("kimbo-dark", 1.0);
+        l.theme.tokens.fg = Color::opaque(0xc0, 0xd0, 0xe0);
         let fg = rgb(0xc0d0e0);
-        for l in TrafficLight::ALL {
-            let c = light_color(l, false, fg);
-            assert_eq!((c.r, c.g, c.b), (fg.r, fg.g, fg.b));
-            assert!(close(c.a, 0.12), "alpha {}", c.a);
+        for light in TrafficLight::ALL {
+            for hovered in [false, true] {
+                let c = light_color(light, false, hovered, &l);
+                assert_eq!((c.r, c.g, c.b), (fg.r, fg.g, fg.b));
+                assert!(close(c.a, 0.12), "alpha {}", c.a);
+            }
         }
+    }
+
+    #[test]
+    fn ring_is_line_strong_only_at_rest_and_focused() {
+        let l = look("kimbo-dark", 1.0);
+        assert_eq!(
+            light_ring(true, false, &l),
+            Some(l.rgba(TokenKey::LineStrong))
+        );
+        assert_eq!(light_ring(true, true, &l), Some(rgba(0x00000033)));
+        assert_eq!(light_ring(false, false, &l), None);
+        assert_eq!(light_ring(false, true, &l), None);
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //!
 //! [`Tabs`] belongs to its [`KimboWindow`]: each tab is one
 //! [`TerminalView`] (one pane), and only the tab in front is drawn. The
-//! window renders the active tab's view under the title bar and a plain
-//! text tab strip in the title bar ([`Tabs::strip`]) when there is more
-//! than one tab (the strip's styling is spike 1c).
+//! window renders the active tab's view under the tab row
+//! ([`crate::chrome::tab_row`]), which reads the labels, activity and
+//! hover state kept here.
 //!
 //! Hibernation tier 1, what keeps memory low with many tabs:
 //!
@@ -22,41 +22,29 @@
 //!
 //! Events: the view is the only consumer of its pane's events (see
 //! `term_view`); the tab handles what it re-emits. A title labels the tab
-//! (the shell's name until a program sets one), a bell in a hidden tab
-//! marks its label until it is shown, an OSC 52 clipboard write goes to the
+//! (else the basename of its cwd, else the shell's name), a bell in a
+//! hidden tab gives it activity (a dot in the tab row) until it is shown, an OSC 52 clipboard write goes to the
 //! system clipboard (reads are answered empty by the engine, ruling P6), a
 //! notification is logged, and a shell that exited closes its tab (and the
 //! window with its last tab, as the Tauri app does).
 //!
 //! The timers run on gpui's executor clock, which tests advance.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::chrome::{light_group_bounds, theme_foreground, TITLE_BAR_HEIGHT};
 use crate::controls::{perform, WindowControl};
 use crate::engine::{ClipboardKind, EngineEvent};
 use crate::look::Look;
 use crate::term_view::{spawn_pane, TerminalEvent, TerminalView};
 use crate::KimboWindow;
 use gpui::prelude::*;
-use gpui::{
-    div, px, AnyElement, AsyncApp, ClipboardItem, Context, Entity, Hsla, MouseButton,
-    MouseDownEvent, Rgba, Subscription, Task, WeakEntity, Window,
-};
+use gpui::{AsyncApp, ClipboardItem, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 /// A hidden tab is hibernated once it has been hidden this long...
 pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
 /// ...and has had no output for this long.
 pub const HIBERNATE_IDLE_FOR: Duration = Duration::from_secs(2);
-/// Shown before the label of a hidden tab that rang the bell.
-pub const BELL_MARK: &str = "• ";
-/// Space between the traffic lights and the first tab label, and between
-/// two tab labels.
-const STRIP_GAP: f32 = 16.0;
-/// Text size of the tab strip.
-const STRIP_TEXT_SIZE: f32 = 12.0;
-/// Opacity of a label behind the tab in front.
-const INACTIVE_LABEL_ALPHA: f32 = 0.55;
 
 /// A tab's identity for the life of its window (indices move when a tab
 /// before it closes).
@@ -85,6 +73,8 @@ struct Tab {
     view: Entity<TerminalView>,
     /// Set by the program (OSC 0, 2); `None` until then or when cleared.
     title: Option<String>,
+    /// The shell's working folder, once known ([`Tabs::set_cwd`]).
+    cwd: Option<PathBuf>,
     /// A bell rang while the tab was hidden.
     bell: bool,
     /// `Some` while the tab is behind another.
@@ -101,8 +91,11 @@ pub struct Tabs {
     tabs: Vec<Tab>,
     active: usize,
     next_id: u64,
-    /// The label of a tab whose program set no title.
+    /// The label of a tab whose program set no title and whose cwd is
+    /// not known.
     shell_name: String,
+    /// The tab under the pointer in the tab row.
+    hovered: Option<TabId>,
 }
 
 impl Default for Tabs {
@@ -118,6 +111,7 @@ impl Tabs {
             active: 0,
             next_id: 0,
             shell_name: String::from("shell"),
+            hovered: None,
         }
     }
 
@@ -144,16 +138,54 @@ impl Tabs {
         self.tabs.get(self.active).map(|tab| &tab.view)
     }
 
-    /// The label tab `ix` shows: the program's title or the shell's name,
-    /// after [`BELL_MARK`] when a bell rang while it was hidden.
+    /// The name tab `ix` shows: the program's title, else the basename of
+    /// its cwd, else the shell's name. (User names come in phase 2.)
     pub fn label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
-        let name = tab.title.as_deref().unwrap_or(&self.shell_name);
-        if tab.bell {
-            format!("{BELL_MARK}{name}")
-        } else {
-            name.to_owned()
+        if let Some(title) = &tab.title {
+            return title.clone();
         }
+        if let Some(cwd) = &tab.cwd {
+            return match cwd.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => cwd.display().to_string(),
+            };
+        }
+        self.shell_name.clone()
+    }
+
+    /// Tab `ix` rang the bell while hidden and has not been shown since.
+    pub fn has_activity(&self, ix: usize) -> bool {
+        self.tabs[ix].bell
+    }
+
+    /// Records tab `ix`'s working folder, which labels it when its program
+    /// set no title. The caller redraws.
+    pub fn set_cwd(&mut self, ix: usize, cwd: PathBuf) {
+        if let Some(tab) = self.tabs.get_mut(ix) {
+            tab.cwd = Some(cwd);
+        }
+    }
+
+    /// Whether the pointer is over tab `ix` in the tab row.
+    pub fn is_hovered(&self, ix: usize) -> bool {
+        self.tabs
+            .get(ix)
+            .is_some_and(|tab| self.hovered == Some(tab.id))
+    }
+
+    /// The pointer entered (`true`) or left tab `ix` in the tab row.
+    pub(crate) fn set_hovered(&mut self, ix: usize, hovered: bool) -> bool {
+        let Some(id) = self.tabs.get(ix).map(|tab| tab.id) else {
+            return false;
+        };
+        let before = self.hovered;
+        if hovered {
+            self.hovered = Some(id);
+        } else if self.hovered == Some(id) {
+            self.hovered = None;
+        }
+        before != self.hovered
     }
 
     /// Tab `ix` is hidden and was hibernated after its last output.
@@ -188,6 +220,7 @@ impl Tabs {
             id,
             view,
             title: None,
+            cwd: None,
             bell: false,
             hidden: None,
             hibernate_took: None,
@@ -414,54 +447,12 @@ impl Tabs {
             EngineEvent::Notification { title, body } => {
                 log::info!("notification from tab {}: {title}: {body}", tab.id.0);
             }
-            // Not used yet (spike 1c: tab and window titles from the path).
+            // Not used: the cwd that labels a tab is polled from the
+            // shell's process ([`Tabs::set_cwd`]).
             EngineEvent::Cwd(_) => {}
             // The view keeps these.
             EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => {}
         }
-    }
-
-    /// The tab strip: one text label per tab, the one in front in the
-    /// look's `fg`, the others dimmed. A press on a label brings
-    /// its tab to the front. Shown only with two tabs or more.
-    pub fn strip(&self, look: &Look, window_entity: &Entity<KimboWindow>) -> Option<AnyElement> {
-        if self.tabs.len() < 2 {
-            return None;
-        }
-        let fg: Rgba = theme_foreground(look);
-        let dim = Rgba {
-            a: fg.a * INACTIVE_LABEL_ALPHA,
-            ..fg
-        };
-        let labels = (0..self.tabs.len()).map(|ix| {
-            let color: Hsla = if ix == self.active { fg } else { dim }.into();
-            let root = window_entity.downgrade();
-            div()
-                .id(("tab", ix))
-                .text_color(color)
-                .child(self.label(ix))
-                // The bar under the strip starts a window drag on a press;
-                // a press on a label only selects its tab.
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    let _ = root.update(cx, |this, cx| this.activate_tab(ix, window, cx));
-                })
-        });
-        Some(
-            div()
-                .id("tab-strip")
-                .absolute()
-                .top(px(0.0))
-                .left(light_group_bounds().right() + px(STRIP_GAP))
-                .h(px(TITLE_BAR_HEIGHT))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(STRIP_GAP))
-                .text_size(px(STRIP_TEXT_SIZE))
-                .children(labels)
-                .into_any_element(),
-        )
     }
 }
 
@@ -477,4 +468,68 @@ fn shell_name(shell: Option<&str>) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or(shell)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{open_main_window, TerminalLaunch};
+    use gpui::{TestAppContext, VisualTestContext};
+    use std::path::PathBuf;
+
+    /// F12: the label is the program's title, else the basename of the
+    /// cwd (`set_cwd`, which Task 6's poll calls), else the shell's name.
+    #[gpui::test]
+    async fn label_prefers_title_then_cwd_basename_then_shell(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home =
+            std::env::temp_dir().join(format!("kimbo-next-unit-tabs-label-{}", std::process::id()));
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_global(TerminalLaunch::isolated_sh(home.clone()));
+        });
+        let handle = cx
+            .update(open_main_window)
+            .await
+            .expect("main window opens");
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.run_until_parked();
+
+        let label = |vcx: &mut VisualTestContext| {
+            handle
+                .update(vcx, |root, _, _| root.tabs().label(0))
+                .expect("window open")
+        };
+        assert_eq!(label(&mut vcx), "sh", "no title, no cwd: the shell");
+
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut()
+                    .set_cwd(0, PathBuf::from("/Users/someone/demo-app"))
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "demo-app", "the cwd's basename");
+
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().set_cwd(0, PathBuf::from("/"))
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "/", "the root folder has no basename");
+
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().tabs[0].title = Some("vim".into());
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "vim", "a title wins over the cwd");
+
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().tabs[0].title = None;
+                root.tabs_mut().set_cwd(0, PathBuf::from("/tmp/project"));
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "project", "the cwd again once cleared");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

@@ -1,24 +1,38 @@
-//! The self-drawn 36 px title bar: three traffic lights, drag, double-click,
-//! hover and focus state. Parity source: `src-ui/style.css` (`#title-bar`,
-//! `.tl-btn`) and `src-ui/title-bar.ts` in the Tauri app.
+//! The self-drawn 44 px title bar (spec 9): three traffic lights (grey at
+//! rest, the macOS colours while the pointer is over them), the window
+//! title centred on the window, and two icon buttons. Drag, double-click,
+//! hover and focus behaviour are kept from 1a; parity source for those:
+//! `src-ui/title-bar.ts` in the Tauri app.
 
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, rgba, Action, App, ClickEvent, Context, MouseButton, MouseDownEvent, Rgba,
-    Role, Window,
+    canvas, div, px, Action, App, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent,
+    Rgba, Role, SharedString, Window,
 };
 
-use super::colors::{bar_background, brighten, light_color, mix, theme_foreground};
+use super::colors::{bar_background, brighten, light_color, light_ring, mix};
 use super::geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHT_DIAMETER,
     TITLE_BAR_HEIGHT,
 };
 use super::glyphs::{glyph_color, glyph_path};
-use crate::controls::{perform, WindowControl};
-use crate::look::Look;
+use super::{drag_press, hairline};
+use crate::look::metrics::{
+    LINE, RADIUS_SM, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP, TITLE_TEXT_GAP,
+};
+use crate::look::ui::icon_button;
+use crate::look::{text, Icon, Look, TokenKey};
 use crate::{CloseWindow, MinimizeWindow, ZoomWindow};
+
+/// The title's left and right inset: the width the buttons and the bar's
+/// right padding take, on both sides, so the title stays centred on the
+/// window and is cut with an ellipsis before it reaches the buttons.
+pub const TITLE_INSET: f32 = TITLE_BAR_PAD_RIGHT + 2.0 * TITLE_BUTTON + TITLE_BUTTON_GAP;
+/// The app's name at the start of the title (spec 9: a literal, not the
+/// bundle name).
+pub const TITLE_APP: &str = "kimbo";
 
 /// Glyph fade on group hover (`transition: opacity 0.12s`).
 pub const GLYPH_FADE: Duration = Duration::from_millis(120);
@@ -117,10 +131,10 @@ fn light_action(light: TrafficLight) -> Box<dyn Action> {
 }
 
 pub struct TitleBar {
-    /// The bar colour (`chrome` at the window opacity), from the last look.
-    background: Rgba,
-    /// The look's `fg`, for unfocused lights.
-    theme_fg: Rgba,
+    /// The look the bar was last given (the window pushes every change).
+    look: Look,
+    /// The active tab's name, shown after `kimbo /`.
+    title: SharedString,
     focused: bool,
     group_hovered: bool,
     hovered_light: Option<TrafficLight>,
@@ -131,8 +145,8 @@ pub struct TitleBar {
 impl TitleBar {
     pub fn new(look: &Look, focused: bool) -> Self {
         Self {
-            background: bar_background(look),
-            theme_fg: theme_foreground(look),
+            look: look.clone(),
+            title: SharedString::default(),
             focused,
             group_hovered: false,
             hovered_light: None,
@@ -144,9 +158,30 @@ impl TitleBar {
     /// Takes the bar and light colours from `look` (the window pushes
     /// every change of the shared look here).
     pub fn set_look(&mut self, look: &Look, cx: &mut Context<Self>) {
-        self.background = bar_background(look);
-        self.theme_fg = theme_foreground(look);
+        self.look = look.clone();
         cx.notify();
+    }
+
+    /// Shows `name` (the active tab's name) after `kimbo /`.
+    pub fn set_title(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        if self.store_title(name) {
+            cx.notify();
+        }
+    }
+
+    /// Stores the title without asking for a frame: the window calls this
+    /// while it renders, just before the bar itself is rendered.
+    pub(crate) fn store_title(&mut self, name: SharedString) -> bool {
+        if self.title == name {
+            return false;
+        }
+        self.title = name;
+        true
+    }
+
+    /// The active tab's name as the bar shows it.
+    pub fn title(&self) -> &SharedString {
+        &self.title
     }
 
     /// Losing focus also drops the hover state. Minimizing hides the window
@@ -172,9 +207,9 @@ impl TitleBar {
         self.hovered_light
     }
 
-    /// Whether glyphs are shown (or fading in): pointer over the light group
-    /// and the window focused. Unfocused windows hide them, as in the Tauri
-    /// app.
+    /// Whether the pointer is over the light group (and the window
+    /// focused): the lights take their macOS colours and show glyphs.
+    /// Unfocused windows hide them, as in the Tauri app.
     pub fn glyphs_visible(&self) -> bool {
         self.focused && self.group_hovered
     }
@@ -186,12 +221,12 @@ impl TitleBar {
 
     /// Bar background: the look's `chrome` at the window opacity.
     pub fn background(&self) -> Rgba {
-        self.background
+        bar_background(&self.look)
     }
 
     /// The colour `light` settles on in the current state.
     pub fn light_fill(&self, light: TrafficLight) -> Rgba {
-        let base = light_color(light, self.focused, self.theme_fg);
+        let base = self.light_base(light);
         if self.hovered_light == Some(light) {
             brighten(base, HOVER_BRIGHTNESS)
         } else {
@@ -199,13 +234,22 @@ impl TitleBar {
         }
     }
 
+    /// The inner ring every light has in the current state.
+    pub fn light_ring(&self) -> Option<Rgba> {
+        light_ring(self.focused, self.glyphs_visible(), &self.look)
+    }
+
     /// The colour `light` is drawn with now, mid-fade included.
     pub fn light_fill_now(&self, light: TrafficLight, cx: &App) -> Rgba {
         self.light_fill_at(light, cx.background_executor().now())
     }
 
+    fn light_base(&self, light: TrafficLight) -> Rgba {
+        light_color(light, self.focused, self.glyphs_visible(), &self.look)
+    }
+
     fn light_fill_at(&self, light: TrafficLight, now: Instant) -> Rgba {
-        let base = light_color(light, self.focused, self.theme_fg);
+        let base = self.light_base(light);
         let t = self.light_fades[light_index(light)].value_at(now);
         mix(base, brighten(base, HOVER_BRIGHTNESS), t)
     }
@@ -239,25 +283,15 @@ impl TitleBar {
         cx.notify();
     }
 
-    /// Mouse-down on the bar outside the light group.
-    ///
-    /// Drag versus double-click: the first press (`click_count == 1`) starts
-    /// a native window move. AppKit's drag loop returns at once when the
-    /// mouse does not move, so a click still registers. The second press of
-    /// a double-click (`click_count == 2`) runs the user's title bar
-    /// double-click setting and does not start another move, which is what
-    /// a native title bar does and what Tauri's drag region did
-    /// (`detail === 2` toggles, otherwise `startDragging`). Later presses of
-    /// a triple-click do nothing.
+    /// Mouse-down on the bar outside the light group and the buttons (they
+    /// stop the press). See [`drag_press`]: the first press moves the
+    /// window, the second of a double-click runs the user's double-click
+    /// setting.
     fn bar_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
         if light_group_bounds().contains(&event.position) {
             return;
         }
-        match event.click_count {
-            1 => perform(WindowControl::StartMove, window, cx),
-            2 => perform(WindowControl::TitlebarDoubleClick, window, cx),
-            _ => {}
-        }
+        drag_press(event.click_count, window, cx);
     }
 }
 
@@ -269,10 +303,15 @@ impl Render for TitleBar {
         }
         let group = light_group_bounds();
         let glyph_opacity = self.glyph_fade.value_at(now);
+        // The 1 px `line-strong` ring of the grey lights; the 0.5 px macOS
+        // rim of the coloured ones (1a's `box-shadow: inset 0 0 0 0.5px`).
+        let ring = self.light_ring().map(|colour| {
+            let width = if self.glyphs_visible() { 0.5 } else { LINE };
+            (colour, width)
+        });
 
         let lights = TrafficLight::ALL.map(|light| {
             let bounds = light_bounds(light);
-            let focused = self.focused;
             div()
                 .id(light_id(light))
                 .role(Role::Button)
@@ -293,18 +332,17 @@ impl Render for TitleBar {
                         window.dispatch_action(light_action(light), cx);
                     }
                 })
-                // The focused rim (CSS `box-shadow: inset 0 0 0 0.5px
-                // rgba(0, 0, 0, 0.2)`) is an absolute overlay, not a border
-                // on the light: a gpui border is part of taffy layout and
-                // would inset the glyph box below, shifting every glyph.
-                .when(focused, |el| {
+                // The ring is an absolute overlay, not a border on the
+                // light: a gpui border is part of taffy layout and would
+                // inset the glyph box below, shifting every glyph.
+                .when_some(ring, |el, (colour, width)| {
                     el.child(
                         div()
                             .absolute()
                             .inset_0()
                             .rounded_full()
-                            .border(px(0.5))
-                            .border_color(rgba(0x00000033)),
+                            .border(px(width))
+                            .border_color(colour),
                     )
                 })
                 .child(
@@ -330,31 +368,103 @@ impl Render for TitleBar {
                 )
         });
 
-        div()
-            .id("title-bar")
-            .relative()
-            .flex_none()
-            .w_full()
-            .h(px(TITLE_BAR_HEIGHT))
-            .bg(self.background())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.bar_mouse_down(event, window, cx)
-                }),
+        let look = &self.look;
+        let title = div()
+            .id("title")
+            .debug_selector(|| "title".into())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(TITLE_TEXT_GAP))
+            .max_w_full()
+            .overflow_hidden()
+            .child(
+                text::desc(div())
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(look.color(TokenKey::Fg))
+                    .child(TITLE_APP),
             )
             .child(
-                div()
-                    .id("traffic-lights")
-                    .absolute()
-                    .left(group.origin.x)
-                    .top(group.origin.y)
-                    .w(group.size.width)
-                    .h(group.size.height)
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        this.set_group_hovered(*hovered, cx)
-                    }))
-                    .children(lights),
+                text::desc(div())
+                    .flex_none()
+                    .text_color(look.color(TokenKey::Fg3))
+                    .child("/"),
             )
+            .child(
+                text::desc(div())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(look.color(TokenKey::Fg2))
+                    .child(self.title.clone()),
+            );
+
+        // Drawn and labelled; they do nothing until phase 2 (spec 9).
+        let button = |id: &'static str, glyph: Icon, label: &'static str| {
+            icon_button(look, id, glyph, TITLE_BUTTON, RADIUS_SM, label)
+                .debug_selector(move || id.into())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, _| {})
+        };
+
+        div()
+            .id("title-bar-rows")
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("title-bar")
+                    .relative()
+                    .w_full()
+                    .h(px(TITLE_BAR_HEIGHT))
+                    .bg(self.background())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.bar_mouse_down(event, window, cx)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(TITLE_INSET))
+                            .right(px(TITLE_INSET))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("traffic-lights")
+                            .absolute()
+                            .left(group.origin.x)
+                            .top(group.origin.y)
+                            .w(group.size.width)
+                            .h(group.size.height)
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                this.set_group_hovered(*hovered, cx)
+                            }))
+                            .children(lights),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right(px(TITLE_BAR_PAD_RIGHT))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(TITLE_BUTTON_GAP))
+                            .child(button("split-pane", Icon::Split, "Split pane"))
+                            .child(button("settings", Icon::Settings, "Settings")),
+                    ),
+            )
+            .child(hairline(look))
     }
 }

@@ -3,11 +3,11 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, Bounds, Entity, FocusHandle, Result, Subscription, Task, TitlebarOptions,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    div, px, size, App, Bounds, Entity, FocusHandle, Result, SharedString, Subscription, Task,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
-use crate::chrome::TitleBar;
+use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
 use crate::tabs::Tabs;
@@ -26,7 +26,7 @@ const WINDOW_TITLE: &str = "Kimbo";
 /// anywhere reaches every window.
 pub struct KimboWindow {
     title_bar: Entity<TitleBar>,
-    /// The terminals; the one in front is drawn under the title bar. Empty
+    /// The terminals; the one in front is drawn under the tab row. Empty
     /// when the first shell could not be started (the error is logged and
     /// the content area stays empty).
     tabs: Tabs,
@@ -174,8 +174,16 @@ impl KimboWindow {
 
 impl Render for KimboWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The title shows the active tab's name. The bar is rendered after
+        // this view in the same frame, so storing the name is enough.
+        let name: SharedString = if self.tabs.is_empty() {
+            SharedString::default()
+        } else {
+            self.tabs.label(self.tabs.active()).into()
+        };
+        self.title_bar.update(cx, |bar, _| bar.store_title(name));
         let look = look::current(cx);
-        let strip = self.tabs.strip(look, &cx.entity());
+        let row = tab_row(&self.tabs, look, &cx.entity());
         let content_background = look.color(TokenKey::Bg);
         div()
             .id("kimbo-window")
@@ -218,14 +226,9 @@ impl Render for KimboWindow {
             .size_full()
             .flex()
             .flex_col()
-            // The tab strip lies over the bar, right of the lights.
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(self.title_bar.clone())
-                    .children(strip),
-            )
+            // Title bar, tab row, then the terminal in front.
+            .child(self.title_bar.clone())
+            .child(row)
             .child(match self.tabs.active_view() {
                 // The terminal paints its own background (the engine's,
                 // which a program may change), at the window opacity.

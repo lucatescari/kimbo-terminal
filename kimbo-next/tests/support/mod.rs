@@ -47,7 +47,10 @@ pub mod runner;
 
 use std::sync::Arc;
 
-use gpui::{AnyWindowHandle, HeadlessAppContext, Pixels, Point, Rgba, Size, WindowHandle};
+use gpui::{
+    AnyWindowHandle, HeadlessAppContext, Modifiers, MouseMoveEvent, Pixels, PlatformInput, Point,
+    Rgba, Size, WindowHandle,
+};
 use image::RgbaImage;
 use kimbo_next::chrome::{bar_background, light_color, theme_foreground, TrafficLight};
 use kimbo_next::look::{Look, TokenKey};
@@ -154,14 +157,14 @@ pub fn resize(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, si
     assert_eq!(viewport, size, "the window laid out at the new size");
 }
 
-pub fn scale_factor(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> f32 {
+pub fn scale_factor<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) -> f32 {
     cx.update_window(window.into(), |_, window, _| window.scale_factor())
         .expect("window open")
 }
 
 /// Draws a fresh frame of `window` and reads it back from Metal, at the
 /// window's scale factor (2.0 on the test platform).
-pub fn capture(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+pub fn capture<V: 'static>(cx: &mut HeadlessAppContext, window: WindowHandle<V>) -> RgbaImage {
     cx.update_window(window.into(), |_, window, _| window.refresh())
         .expect("window open");
     cx.run_until_parked();
@@ -292,14 +295,51 @@ pub fn assert_within(actual: [u8; 4], expected: [u8; 4], levels: u8, what: &str)
     );
 }
 
-/// A focused light's centre: the light colour over the bar.
+/// A focused light's centre at rest (pointer away from the lights): the
+/// `active` grey over the bar. The 1 px ring does not reach the centre.
 pub fn focused_light(light: TrafficLight) -> Rgba {
-    over(light_color(light, true, theme_fg()), bar_colour())
+    over(
+        light_color(light, true, false, &installed_look()),
+        bar_colour(),
+    )
+}
+
+/// A focused light's centre while the pointer is over the light group:
+/// its macOS colour over the bar.
+pub fn hovered_light(light: TrafficLight) -> Rgba {
+    over(
+        light_color(light, true, true, &installed_look()),
+        bar_colour(),
+    )
 }
 
 /// An unfocused light's centre: foreground at alpha 0.12 over the bar.
-pub fn unfocused_light(fg: Rgba) -> Rgba {
-    over(light_color(TrafficLight::Close, false, fg), bar_colour())
+pub fn unfocused_light() -> Rgba {
+    over(
+        light_color(TrafficLight::Close, false, false, &installed_look()),
+        bar_colour(),
+    )
+}
+
+/// Sends a pointer move to `window` through gpui's real input path
+/// (`Window::dispatch_event`, the same entry the platform uses).
+pub fn move_pointer<V: 'static>(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<V>,
+    at: Point<Pixels>,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+    })
+    .expect("window open");
+    cx.run_until_parked();
 }
 
 /// Checks that `light` is drawn exactly where `light_bounds` puts it: its

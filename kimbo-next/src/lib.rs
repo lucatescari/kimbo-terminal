@@ -121,8 +121,11 @@ pub fn application() -> Application {
 /// only).
 pub fn run() {
     application().run(|cx| {
-        let (own, kimbo) = look::sources::data_roots();
-        look::install(cx, look::sources::load_look(&own, &kimbo));
+        let look = match look::sources::data_roots() {
+            Some((own, kimbo)) => look::sources::load_look(&own, &kimbo),
+            None => look::Look::builtin_default(),
+        };
+        look::install(cx, look);
         init(cx);
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);

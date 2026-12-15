@@ -1,14 +1,54 @@
-//! Title bar chrome: geometry and colour logic, glyph paths and the
-//! `TitleBar` view.
+//! The window chrome of spec 9: the title bar and the tab row, their
+//! geometry and colour logic, and the traffic light glyph paths.
 
 pub mod colors;
 pub mod geometry;
 pub mod glyphs;
+pub mod tab_row;
 mod title_bar;
 
-pub use colors::{bar_background, brighten, light_color, mix, theme_foreground};
+use gpui::prelude::*;
+use gpui::{div, px, App, Div, Window};
+
+pub use colors::{bar_background, brighten, light_color, light_ring, mix, theme_foreground};
 pub use geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHTS_LEFT, LIGHT_DIAMETER,
-    LIGHT_GAP, TITLE_BAR_HEIGHT,
+    LIGHT_GAP, TAB_ROW_HEIGHT, TAB_ROW_TOP, TITLE_BAR_HEIGHT,
 };
-pub use title_bar::{glyph_selector, TitleBar, GLYPH_FADE, LIGHT_HOVER_FADE};
+pub use tab_row::tab_row;
+pub use title_bar::{
+    glyph_selector, TitleBar, GLYPH_FADE, LIGHT_HOVER_FADE, TITLE_APP, TITLE_INSET,
+};
+
+use crate::controls::{perform, WindowControl};
+use crate::look::metrics::LINE;
+use crate::look::{Look, TokenKey};
+
+/// A press on empty title bar or tab row space.
+///
+/// Drag versus double-click: the first press (`click_count == 1`) starts
+/// a native window move. AppKit's drag loop returns at once when the
+/// mouse does not move, so a click still registers. The second press of
+/// a double-click (`click_count == 2`) runs the user's title bar
+/// double-click setting and does not start another move, which is what
+/// a native title bar does and what Tauri's drag region did
+/// (`detail === 2` toggles, otherwise `startDragging`). Later presses of
+/// a triple-click do nothing.
+pub(crate) fn drag_press(click_count: usize, window: &mut Window, cx: &mut App) {
+    match click_count {
+        1 => perform(WindowControl::StartMove, window, cx),
+        2 => perform(WindowControl::TitlebarDoubleClick, window, cx),
+        _ => {}
+    }
+}
+
+/// The 1 px `line` under a chrome row: `line` over `chrome`, as the boards
+/// composite it.
+pub(crate) fn hairline(look: &Look) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(LINE))
+        .bg(look.color(TokenKey::Chrome))
+        .child(div().size_full().bg(look.color(TokenKey::Line)))
+}
