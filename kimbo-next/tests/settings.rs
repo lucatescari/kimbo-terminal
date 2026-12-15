@@ -1093,15 +1093,22 @@ fn value_shown(
 }
 
 /// Scrolls the page until the element `name` lies inside the content's
-/// visible area, and returns its bounds.
+/// visible area, and returns its bounds. The content clips its children
+/// to the area inside its 32 px vertical padding, so that is the visible
+/// area.
 fn reveal(vcx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {
-    for _ in 0..20 {
+    const PAD_Y: f32 = 32.0;
+    for _ in 0..100 {
         let b = bounds(vcx, name);
         let c = bounds(vcx, "settings-content");
-        if b.top() >= c.top() && b.bottom() <= c.bottom() {
+        if b.top() >= c.top() + px(PAD_Y) && b.bottom() <= c.bottom() - px(PAD_Y) {
             return b;
         }
-        let lines = if b.bottom() > c.bottom() { -1.0 } else { 1.0 };
+        let lines = if b.bottom() > c.bottom() - px(PAD_Y) {
+            -1.0
+        } else {
+            1.0
+        };
         wheel(vcx, c.center(), lines);
     }
     panic!("{name} never scrolled into view");
@@ -1859,4 +1866,397 @@ async fn tab_reaches_a_switch_and_space_toggles_it(cx: &mut TestAppContext) {
         Some("Enable ligatures"),
         "the page knows its switch has the keys"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The Keybinds page and key capture
+// ---------------------------------------------------------------------------
+
+const PROMPT: &str = "Press keys…";
+
+/// Settings open at Keybinds in the board's window size.
+fn open_keybinds(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    board_size(vcx);
+    handle
+        .update(vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::Keybinds), window, cx)
+        })
+        .unwrap();
+    draw(vcx);
+    open_settings(vcx, handle)
+}
+
+/// What the row of `id` shows at the right: its caps, or the prompt.
+fn caps(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, id: &str) -> String {
+    draw(vcx);
+    value_shown(vcx, view, &format!("keybind-{id}"))
+        .unwrap_or_else(|| panic!("row {id} was not drawn"))
+}
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+fn toast_messages(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<String> {
+    handle
+        .update(vcx, |root, _, _| {
+            root.toasts()
+                .into_iter()
+                .map(|t| {
+                    assert_eq!(t.kind, kimbo_next::toast::ToastKind::Info, "{}", t.message);
+                    t.message
+                })
+                .collect()
+        })
+        .expect("window open")
+}
+
+fn last_toast(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<String> {
+    toast_messages(vcx, handle).pop()
+}
+
+/// The shortcut the menu `menu` shows on its item `title`, as gpui builds
+/// each menu item: the first binding of the item's action.
+fn menu_shortcut(vcx: &mut VisualTestContext, menu: &str, title: &str) -> Option<String> {
+    vcx.update(|_, cx| {
+        let menus = cx.get_menus().expect("the test platform keeps the menus");
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let menu = menus
+            .into_iter()
+            .find(|m| m.name.as_ref() == menu)
+            .unwrap_or_else(|| panic!("no {menu} menu"));
+        menu.items.iter().find_map(|item| match item {
+            gpui::OwnedMenuItem::Action { name, action, .. } if name == title => {
+                keymap.bindings_for_action(action.as_ref()).next().map(|b| {
+                    b.keystrokes()
+                        .iter()
+                        .map(|k| k.unparse(gpui::OperatingSystem::Mac))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+            }
+            _ => None,
+        })
+    })
+}
+
+fn mac(chord: &'static str) -> String {
+    gpui::Keystroke::parse(chord)
+        .unwrap()
+        .unparse(gpui::OperatingSystem::Mac)
+}
+
+/// Clicks the row of `id`, starting a capture on it.
+fn capture(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, id: &str) {
+    click_on(vcx, &format!("keybind-{id}"));
+    assert_eq!(caps(vcx, view, id), PROMPT, "{id} captures");
+}
+
+fn press(vcx: &mut VisualTestContext, keys: &str) {
+    vcx.simulate_keystrokes(keys);
+    settle(vcx);
+}
+
+#[gpui::test]
+async fn keybinds_lists_every_action_with_its_chord(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_keybinds(&mut vcx, a);
+    assert_eq!(view.read_with(&vcx, |v, _| v.heading_shown()), "Keybinds");
+    let sections: Vec<String> = view.read_with(&vcx, |v, _| {
+        v.sections_shown().iter().map(|s| s.to_string()).collect()
+    });
+    assert_eq!(
+        sections,
+        ["Application", "Tabs", "Panes", "Navigation", "Editing"]
+    );
+    let order = [
+        "new_window",
+        "quit",
+        "new_tab",
+        "reopen_tab",
+        "close_tab",
+        "next_tab",
+        "prev_tab",
+        "split_vertical",
+        "split_horizontal",
+        "close_pane",
+        "focus_up",
+        "focus_down",
+        "focus_left",
+        "focus_right",
+        "command_palette",
+        "projects",
+        "settings",
+        "jump_prev_prompt",
+        "jump_next_prompt",
+        "find",
+        "clear",
+    ];
+    assert_eq!(order.len(), kimbo_next::keys::ACTIONS.len());
+    let mut last_top = None;
+    for id in order {
+        let top = bounds(&mut vcx, &format!("keybind-{id}")).top();
+        if let Some(prev) = last_top {
+            assert!(top > prev, "{id} is drawn below the row before it");
+        }
+        last_top = Some(top);
+    }
+    assert_eq!(caps(&mut vcx, &view, "split_vertical"), "⌘ D");
+    assert_eq!(caps(&mut vcx, &view, "clear"), "⌘ L");
+    assert_eq!(caps(&mut vcx, &view, "jump_prev_prompt"), "⌘ ⇧ ↑");
+    bounds(&mut vcx, "keybind-split_vertical-key-0");
+    bounds(&mut vcx, "keybind-split_vertical-key-1");
+    assert!(
+        vcx.debug_bounds("keybind-split_vertical-key-2").is_none(),
+        "two caps for ⌘D"
+    );
+    bounds(&mut vcx, "button:Reset to defaults");
+}
+
+#[gpui::test]
+async fn capture_rebinds_and_saves(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let view = open_keybinds(&mut vcx_a, a);
+    capture(&mut vcx_a, &view, "new_tab");
+    press(&mut vcx_a, "cmd-alt-n");
+    assert_eq!(caps(&mut vcx_a, &view, "new_tab"), "⌘ ⌥ N");
+    assert!(settings(&mut vcx_a, a).is_some(), "Settings stays open");
+    assert_eq!(tab_count(&mut vcx_a, a), 1, "the chord opened nothing");
+    wait_saved(&mut vcx_a);
+    let saved = own_config(&home).keybindings.bindings;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved.get("new_tab").map(String::as_str), Some("cmd-alt-n"));
+
+    // B, untouched, has the new chord.
+    vcx_b.update(|window, _| window.activate_window());
+    vcx_b.run_until_parked();
+    assert_eq!(tab_count(&mut vcx_b, b), 1);
+    press(&mut vcx_b, "cmd-alt-n");
+    assert_eq!(tab_count(&mut vcx_b, b), 2, "⌘⌥N opens a tab in B");
+    press(&mut vcx_b, "cmd-t");
+    assert_eq!(tab_count(&mut vcx_b, b), 2, "⌘T no longer does");
+    assert_eq!(
+        menu_shortcut(&mut vcx_b, "File", "New Tab"),
+        Some(mac("cmd-alt-n"))
+    );
+}
+
+#[gpui::test]
+async fn capture_refusals_show_todays_toasts(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_keybinds(&mut vcx, a);
+    wait_saved(&mut vcx);
+    let saves = saves_run(&mut vcx);
+
+    capture(&mut vcx, &view, "new_tab");
+    press(&mut vcx, "ctrl-x");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("Shortcuts must include ⌘")
+    );
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T", "unchanged");
+
+    capture(&mut vcx, &view, "new_tab");
+    press(&mut vcx, "cmd-d");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("⌘D is already bound to Split right")
+    );
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
+    assert_eq!(caps(&mut vcx, &view, "split_vertical"), "⌘ D");
+
+    capture(&mut vcx, &view, "new_tab");
+    press(&mut vcx, "cmd-m");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("⌘M is already bound to Minimize")
+    );
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
+    assert_eq!(tab_count(&mut vcx, a), 1);
+    wait_saved(&mut vcx);
+    assert_eq!(saves_run(&mut vcx), saves, "nothing saved");
+}
+
+#[gpui::test]
+async fn capture_ignores_key_repeats(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    // The repeat of a held Enter (as when the capture was started with
+    // Enter held) is no chord: no toast, still capturing.
+    vcx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    settle(&mut vcx);
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), PROMPT);
+    assert!(toast_messages(&mut vcx, a).is_empty());
+    press(&mut vcx, "cmd-alt-n");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ ⌥ N");
+}
+
+#[gpui::test]
+async fn escape_cancels_capture_not_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    press(&mut vcx, "escape");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
+    assert!(settings(&mut vcx, a).is_some(), "Settings still open");
+    assert!(toast_messages(&mut vcx, a).is_empty());
+    // The row has the keys again: Space captures, Escape cancels.
+    press(&mut vcx, "space");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), PROMPT);
+    press(&mut vcx, "escape");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
+    press(&mut vcx, "escape");
+    assert!(settings(&mut vcx, a).is_none(), "the next Escape closes");
+}
+
+#[gpui::test]
+async fn capture_swallows_command_keys(cx: &mut TestAppContext) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kimbo-next-test-settings-cap-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("in");
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("stty raw -echo; cat > '{}'", file.display()),
+        ],
+    );
+    cx.update(|cx| cx.set_global(kimbo_next::QuitRequests::default()));
+    let (a, mut vcx) = open(cx).await;
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "cat never started");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let view = open_keybinds(&mut vcx, a);
+
+    capture(&mut vcx, &view, "close_pane");
+    press(&mut vcx, "cmd-t");
+    assert_eq!(tab_count(&mut vcx, a), 1, "⌘T opened no tab");
+    assert_eq!(caps(&mut vcx, &view, "close_pane"), "⌘ W");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("⌘T is already bound to New tab")
+    );
+
+    capture(&mut vcx, &view, "close_pane");
+    press(&mut vcx, "cmd-q");
+    let quits = vcx.update(|_, cx| cx.global::<kimbo_next::QuitRequests>().0);
+    assert_eq!(quits, 0, "⌘Q did not quit");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("⌘Q is already bound to Quit")
+    );
+
+    capture(&mut vcx, &view, "close_pane");
+    press(&mut vcx, "cmd-,");
+    assert!(settings(&mut vcx, a).is_some(), "⌘, did not close Settings");
+    assert_eq!(
+        last_toast(&mut vcx, a).as_deref(),
+        Some("⌘, is already bound to Settings")
+    );
+    assert_eq!(caps(&mut vcx, &view, "close_pane"), "⌘ W");
+
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = std::fs::read(&file).unwrap();
+    assert!(got.is_empty(), "the terminal received {got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+async fn capture_ends_when_settings_close(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+
+    // Settings closes (⌘, from the menu: the action, not the key).
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx));
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, a).is_none(), "Settings closed");
+    press(&mut vcx, "cmd-t");
+    assert_eq!(tab_count(&mut vcx, a), 2, "⌘T opens a tab after a close");
+
+    // The page changes.
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    click_on(&mut vcx, "settings-nav-general");
+    assert_eq!(page(&mut vcx, a), SettingsPage::General);
+    press(&mut vcx, "cmd-t");
+    assert_eq!(
+        tab_count(&mut vcx, a),
+        3,
+        "⌘T opens a tab after a page change"
+    );
+
+    // The window stops being key.
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    vcx.deactivate_window();
+    settle(&mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    settle(&mut vcx);
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T", "the capture ended");
+    press(&mut vcx, "cmd-t");
+    assert_eq!(
+        tab_count(&mut vcx, a),
+        4,
+        "⌘T opens a tab after reactivation"
+    );
+}
+
+#[gpui::test]
+async fn reset_restores_every_shortcut(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_keybinds(&mut vcx, a);
+    capture(&mut vcx, &view, "new_tab");
+    press(&mut vcx, "cmd-alt-n");
+    capture(&mut vcx, &view, "clear");
+    press(&mut vcx, "cmd-alt-l");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ ⌥ N");
+    assert_eq!(caps(&mut vcx, &view, "clear"), "⌘ ⌥ L");
+    wait_saved(&mut vcx);
+    assert_eq!(own_config(&home).keybindings.bindings.len(), 2);
+
+    click_on(&mut vcx, "button:Reset to defaults");
+    assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
+    assert_eq!(caps(&mut vcx, &view, "clear"), "⌘ L");
+    wait_saved(&mut vcx);
+    let text =
+        std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/config.toml"))
+            .unwrap();
+    assert!(own_config(&home).keybindings.bindings.is_empty(), "{text}");
+    press(&mut vcx, "cmd-t");
+    assert_eq!(tab_count(&mut vcx, a), 2, "⌘T opens a tab again");
 }

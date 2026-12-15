@@ -74,8 +74,9 @@ const KEY_RETURN: u16 = 36;
 const KEY_ESCAPE: u16 = 53;
 const KEY_UP: u16 = 126;
 const KEY_DOWN: u16 = 125;
+const KEY_TAB: u16 = 48;
 
-const TESTS: [&str; 11] = [
+const TESTS: [&str; 12] = [
     "cmd_k_toggles_and_typed_command_runs",
     "cmd_o_and_escape_through_appkit",
     "cmd_l_and_brackets_through_appkit",
@@ -87,6 +88,7 @@ const TESTS: [&str; 11] = [
     "about_opens_the_standard_panel",
     "ime_composition_fills_the_query",
     "cmd_v_dispatches_paste_once",
+    "keybind_capture_takes_command_keys_through_appkit",
 ];
 
 type TestResult = Result<(), String>;
@@ -891,6 +893,72 @@ async fn cmd_v_dispatches_paste_once(cx: &mut AsyncApp) -> TestResult {
     )
 }
 
+/// What the Keybinds row of `id` shows at the right (caps or the prompt).
+fn keybind_shown(win: &Win, cx: &mut AsyncApp, id: &str) -> Result<String, String> {
+    win.window
+        .update(cx, |root, window, cx| {
+            window.refresh();
+            let view = root.settings_view().ok_or("Settings closed")?;
+            view.read(cx)
+                .value_shown(&format!("keybind-{id}"), cx)
+                .ok_or_else(|| format!("row {id} not drawn"))
+        })
+        .map_err(closed)?
+}
+
+/// A shortcut capture on the Keybinds page takes ⌘ keys through the real
+/// AppKit route: ⌘T opens no tab (neither the keymap nor File > New Tab's
+/// key equivalent fires) and reaches no program; ⌘⌥N rebinds New Window,
+/// which the real File > New Window item then shows.
+async fn keybind_capture_takes_command_keys_through_appkit(cx: &mut AsyncApp) -> TestResult {
+    let win = Win::open(cx, "keybind_capture_takes_command_keys_through_appkit").await?;
+    win.window
+        .update(cx, |root, window, cx| {
+            root.open_settings(
+                Some(kimbo_next::settings_ui::SettingsPage::Keybinds),
+                window,
+                cx,
+            )
+        })
+        .map_err(closed)?;
+    wait(cx, SETTLE_MS).await;
+    // The first Tab lands on the first row (New window); Return captures.
+    win.press(KEY_TAB, "\t", 0);
+    wait(cx, SETTLE_MS).await;
+    win.press(KEY_RETURN, "\r", 0);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "Press keys…".to_string(),
+        "New window captures after Tab, Return",
+    )?;
+    win.press(KEY_T, "t", CMD);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(win.tab_count(cx)?, 1, "tabs after ⌘T while capturing")?;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "⌘ N".to_string(),
+        "⌘T was refused (taken by New tab)",
+    )?;
+    win.press(KEY_RETURN, "\r", 0);
+    wait(cx, SETTLE_MS).await;
+    win.press(KEY_N, "n", CMD | ALT);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "⌘ ⌥ N".to_string(),
+        "New window after ⌘⌥N",
+    )?;
+    expect_eq(kimbo_windows(cx).len(), 1, "⌘⌥N opened no window")?;
+    let item = menu_item(Some("File"), "New Window")?;
+    expect_eq(
+        (item.key.as_str(), item.mask),
+        ("n", CMD | ALT),
+        "File > New Window after the capture",
+    )?;
+    win.probe.expect_all_empty(cx, "Tab, Return, ⌘T, ⌘⌥N").await
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "cmd_k_toggles_and_typed_command_runs" => cmd_k_toggles_and_typed_command_runs(cx).await,
@@ -906,6 +974,9 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "about_opens_the_standard_panel" => about_opens_the_standard_panel(cx).await,
         "ime_composition_fills_the_query" => ime_composition_fills_the_query(cx).await,
         "cmd_v_dispatches_paste_once" => cmd_v_dispatches_paste_once(cx).await,
+        "keybind_capture_takes_command_keys_through_appkit" => {
+            keybind_capture_takes_command_keys_through_appkit(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }

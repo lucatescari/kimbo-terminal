@@ -5,6 +5,7 @@
 mod appearance;
 mod font;
 mod general;
+mod keybinds;
 
 pub use font::font_choices;
 
@@ -74,6 +75,7 @@ pub fn build(
         SettingsPage::General => Box::new(general::General::new(window, cx)),
         SettingsPage::Appearance => Box::new(appearance::Appearance::new(window, cx)),
         SettingsPage::Font => Box::new(font::Font::new(window, cx)),
+        SettingsPage::Keybinds => Box::new(keybinds::Keybinds::new(window, cx)),
         _ => Box::new(Header),
     }
 }

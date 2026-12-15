@@ -20,6 +20,7 @@
 //! window instead (today's backdrop drags the window). Nothing beneath
 //! sees a press, a move or the wheel.
 
+pub mod capture;
 pub mod pages;
 
 use gpui::prelude::*;
@@ -228,6 +229,8 @@ pub struct SettingsView {
     heading_shown: SharedString,
     /// The rows as last drawn: title and description (code included).
     rows_shown: Vec<(SharedString, Option<SharedString>)>,
+    /// The section labels as last drawn.
+    sections_shown: Vec<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -272,6 +275,7 @@ impl SettingsView {
             overlay: None,
             heading_shown: SharedString::default(),
             rows_shown: Vec::new(),
+            sections_shown: Vec::new(),
             _subscriptions: vec![focus_out, store],
         }
     }
@@ -282,8 +286,8 @@ impl SettingsView {
 
     /// Shows `page` from its top. The dialog keeps the keys.
     pub fn set_page(&mut self, page: SettingsPage, window: &mut Window, cx: &mut Context<Self>) {
-        // Key capture hook (Task 13): switching pages ends a capture.
         if page != self.page {
+            // Ends any preview, and a running key capture (Keybinds).
             self.body.leave(cx);
             self.page = page;
             self.body = pages::build(page, window, cx);
@@ -318,6 +322,11 @@ impl SettingsView {
     /// code after it).
     pub fn rows_shown(&self) -> &[(SharedString, Option<SharedString>)] {
         &self.rows_shown
+    }
+
+    /// The page's section labels as last drawn.
+    pub fn sections_shown(&self) -> &[SharedString] {
+        &self.sections_shown
     }
 
     /// The text the page control labelled `label` shows.
@@ -510,6 +519,7 @@ impl SettingsView {
                 (r.title.clone(), description)
             })
             .collect();
+        self.sections_shown = sections.iter().filter_map(|s| s.label.clone()).collect();
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             text::heading(div())
