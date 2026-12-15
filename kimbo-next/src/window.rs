@@ -3098,7 +3098,8 @@ pub(crate) fn kill_all_panes(cx: &mut App) {
 }
 
 /// Asks the quit question for `busy` in the window in front (else the
-/// first Kimbo window). With no window to ask in, quits.
+/// first Kimbo window), and brings that window (and the app) to the
+/// front so the question is seen. With no window to ask in, quits.
 pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
     let windows = cx.window_stack().unwrap_or_else(|| cx.windows());
     let front = cx
@@ -3107,8 +3108,14 @@ pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
         .chain(windows)
         .find_map(|w| w.downcast::<KimboWindow>());
     let asked = front.map(|w| {
-        w.update(cx, |root, window, cx| root.ask_quit(busy, window, cx))
-            .is_ok()
+        w.update(cx, |root, window, cx| {
+            root.ask_quit(busy, window, cx);
+            if root.confirm.is_some() {
+                cx.activate(true);
+                window.activate_window();
+            }
+        })
+        .is_ok()
     });
     if asked != Some(true) {
         crate::quit_saving(cx);

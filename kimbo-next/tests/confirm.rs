@@ -1042,3 +1042,33 @@ async fn window_shortcuts_wait_behind_the_question(cx: &mut TestAppContext) {
     keys(cx, b, "cmd-d");
     assert_eq!(pane_count(cx, b), 3, "the harness never sends ⌘D");
 }
+
+/// Quit with no Kimbo window in front (the app-level handler) on a busy
+/// pane: the question shows in a window, and that window comes to the
+/// front, so the user sees it.
+#[gpui::test]
+async fn app_quit_brings_the_question_to_the_front(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    activate(cx, a);
+    start_sleep(cx, a, &home, "a");
+    activate(cx, b);
+    let mut vcx = visual(cx, b);
+    vcx.deactivate_window();
+    assert_eq!(
+        cx.update(|cx| cx.active_window()),
+        None,
+        "a window in front"
+    );
+    cx.update(|cx| cx.dispatch_action(&Quit));
+    cx.run_until_parked();
+    let asked = [a, b]
+        .into_iter()
+        .find(|w| dialog_up(cx, *w))
+        .expect("the app-level Quit did not ask");
+    assert_eq!(quits(cx), 0, "quit before the answer");
+    assert_eq!(
+        cx.update(|cx| cx.active_window()),
+        Some(asked.into()),
+        "the window with the question is not in front"
+    );
+}
