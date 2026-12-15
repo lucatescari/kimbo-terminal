@@ -279,3 +279,18 @@ fn c_suffix_is_auto() {
     let a = parse_args("inline=1;width=10c;height=3c");
     assert_eq!((a.width, a.height), (Dim::Auto, Dim::Auto));
 }
+
+/// Bidi and format controls in the name cannot reorder the line the
+/// terminal shows (a name like "gnp.exe" flipped to look like "exe.png").
+#[test]
+fn fallback_name_drops_bidi_controls() {
+    let name = "a\u{200E}b\u{200F}c\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}d\u{2066}\u{2067}\u{2068}\u{2069}e";
+    let a = parse_args(&format!(
+        "name={}",
+        String::from_utf8(b64(name.as_bytes())).unwrap()
+    ));
+    assert_eq!(
+        fallback_line(&a, Refusal::Invalid, None),
+        "[inline image: abcde, auto, unknown size, too large or invalid]"
+    );
+}

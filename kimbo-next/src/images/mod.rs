@@ -462,14 +462,15 @@ pub fn cells_for(
 /// `[inline image: <name>, <geometry>, <size>, <reason>]`, today's text.
 /// `bytes` is the data's size when the sequence carried it; the `size`
 /// argument wins. The name came from the program, so control characters
-/// (an escape sequence inside the name) are dropped.
+/// (an escape sequence inside the name) and bidi controls (which could
+/// reorder what the line shows) are dropped.
 pub fn fallback_line(args: &ImageArgs, refusal: Refusal, bytes: Option<u64>) -> String {
     let name: String = args
         .name
         .as_deref()
         .unwrap_or("")
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|&c| !c.is_control() && !is_bidi_control(c))
         .take(MAX_NAME_CHARS)
         .collect();
     let name = if name.is_empty() { "image" } else { &name };
@@ -491,6 +492,12 @@ pub fn fallback_line(args: &ImageArgs, refusal: Refusal, bytes: Option<u64>) -> 
         "[inline image: {name}, {geometry}, {size}, {}]",
         refusal.reason()
     )
+}
+
+/// The bidi marks, embeddings, overrides and isolates (U+200E, U+200F,
+/// U+202A to U+202E, U+2066 to U+2069).
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
