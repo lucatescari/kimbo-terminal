@@ -28,6 +28,10 @@
 //! notification is logged, and a shell that exited closes its tab (and the
 //! window with its last tab, as the Tauri app does).
 //!
+//! The window's cwd poll reads the working folder of the tab in front from
+//! its shell every [`CWD_POLL`] (hidden tabs are not read); the folder
+//! labels the tab and fills the pane head and status bar ([`PaneInfo`]).
+//!
 //! The timers run on gpui's executor clock, which tests advance.
 
 use std::path::PathBuf;
@@ -39,12 +43,29 @@ use crate::look::Look;
 use crate::term_view::{spawn_pane, TerminalEvent, TerminalView};
 use crate::KimboWindow;
 use gpui::prelude::*;
-use gpui::{AsyncApp, ClipboardItem, Context, Entity, Subscription, Task, WeakEntity, Window};
+use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 /// A hidden tab is hibernated once it has been hidden this long...
 pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
 /// ...and has had no output for this long.
 pub const HIBERNATE_IDLE_FOR: Duration = Duration::from_secs(2);
+/// How often the working folder of the tab in front is read from its
+/// shell (spec 9: every 2 s, parity with today's app).
+pub const CWD_POLL: Duration = Duration::from_secs(2);
+
+/// What the pane head and the status bar show about a pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneInfo {
+    /// The tab's creation order in its window, from 1 (`pty<N>`). It
+    /// stays when tabs before it close.
+    pub number: u32,
+    /// The basename of the program the pane started (`zsh`).
+    pub shell: String,
+    /// The shell's OS process id.
+    pub pid: u32,
+    /// The shell's working folder, once the poll has read it.
+    pub cwd: Option<PathBuf>,
+}
 
 /// A tab's identity for the life of its window (indices move when a tab
 /// before it closes).
@@ -77,6 +98,10 @@ struct Tab {
     cwd: Option<PathBuf>,
     /// A bell rang while the tab was hidden.
     bell: bool,
+    /// The basename of the program the pane started.
+    shell: String,
+    /// The shell's OS process id.
+    pid: u32,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
     /// Wall time of the last `hibernate()` call, which runs on the UI
@@ -167,6 +192,53 @@ impl Tabs {
         }
     }
 
+    /// What the pane head and status bar show for tab `ix`. Panics when
+    /// there is no such tab.
+    pub fn pane_info(&self, ix: usize) -> PaneInfo {
+        let tab = &self.tabs[ix];
+        PaneInfo {
+            number: u32::try_from(tab.id.0 + 1).unwrap_or(u32::MAX),
+            shell: tab.shell.clone(),
+            pid: tab.pid,
+            cwd: tab.cwd.clone(),
+        }
+    }
+
+    /// Reads the working folder of the tab in front from its shell and
+    /// stores it. Hidden tabs are not read. Returns whether it changed.
+    pub(crate) fn poll_cwd(&mut self, cx: &App) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        let Some(cwd) = tab.view.read(cx).pane().cwd() else {
+            return false;
+        };
+        if tab.cwd.as_ref() == Some(&cwd) {
+            return false;
+        }
+        tab.cwd = Some(cwd);
+        true
+    }
+
+    /// The window's cwd poll: every [`CWD_POLL`] on the executor's clock,
+    /// [`Self::poll_cwd`], redrawing only on a change. Ends with the
+    /// window.
+    pub(crate) fn start_cwd_poll(cx: &mut Context<KimboWindow>) -> Task<()> {
+        cx.spawn(
+            async move |this: WeakEntity<KimboWindow>, cx: &mut AsyncApp| loop {
+                cx.background_executor().timer(CWD_POLL).await;
+                let polled = this.update(cx, |this, cx| {
+                    if this.tabs_mut().poll_cwd(cx) {
+                        cx.notify();
+                    }
+                });
+                if polled.is_err() {
+                    break;
+                }
+            },
+        )
+    }
+
     /// Whether the pointer is over tab `ix` in the tab row.
     pub fn is_hovered(&self, ix: usize) -> bool {
         self.tabs
@@ -215,6 +287,7 @@ impl Tabs {
     ) -> anyhow::Result<()> {
         let (pane, font, shell) = spawn_pane(window, look, cx)?;
         self.shell_name = shell_name(shell.as_deref());
+        let pid = pane.pid();
         let view = cx.new(|cx| TerminalView::new(pane, look, &font, window, cx));
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -227,6 +300,8 @@ impl Tabs {
             title: None,
             cwd: None,
             bell: false,
+            shell: self.shell_name.clone(),
+            pid,
             hidden: None,
             hibernate_took: None,
             _events: events,

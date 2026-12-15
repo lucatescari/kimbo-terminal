@@ -331,6 +331,15 @@ impl Pane {
     pub fn pid(&self) -> u32 {
         self.pid
     }
+
+    /// The shell's working folder, asked of the OS (`proc_pidinfo` on
+    /// macOS); `None` once it has exited or when the OS does not say. A
+    /// program that changes folder without the shell (OSC 7 only) is not
+    /// seen. Takes the PTY lock briefly: writers hold it only for a
+    /// non-blocking write.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        lock(&self.pty).cwd()
+    }
 }
 
 /// The locked engine ([`Pane::engine`]). Dropping it sends the replies the

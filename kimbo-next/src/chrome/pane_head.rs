@@ -1,0 +1,70 @@
+//! The pane head (spec 9): a 30 px strip over the terminal, padding 0 14,
+//! gap 8, Geist Mono 11, on `bg`. A focused pane shows a 6 px `fg` dot,
+//! then `pty<N>` and the cwd with `~` in `fg-2`, separated by a `fg-3` `·`.
+//! An unfocused pane has no dot and is all `fg-3`. With one pane per tab
+//! in 1c, the pane is focused when its window is.
+
+use gpui::prelude::*;
+use gpui::{div, px, AnyElement};
+
+use super::status_bar::{home, tilde, SEPARATOR};
+use crate::look::metrics::{PANE_DOT, PANE_HEAD_GAP, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X};
+use crate::look::{text, Look, TokenKey};
+use crate::tabs::PaneInfo;
+
+/// The pane's name in the head: `pty<N>`.
+pub fn pane_name(info: &PaneInfo) -> String {
+    format!("pty{}", info.number)
+}
+
+/// The head of the pane `info` describes.
+pub fn pane_head(info: &PaneInfo, focused: bool, look: &Look) -> AnyElement {
+    let fg3 = look.color(TokenKey::Fg3);
+    let text_colour = if focused {
+        look.color(TokenKey::Fg2)
+    } else {
+        fg3
+    };
+    let cwd = info.cwd.as_ref().map(|cwd| tilde(cwd, home().as_deref()));
+    text::mono_meta(div())
+        .debug_selector(|| "pane-head".into())
+        .flex_none()
+        .w_full()
+        .h(px(PANE_HEAD_HEIGHT))
+        .px(px(PANE_HEAD_PAD_X))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(PANE_HEAD_GAP))
+        .overflow_hidden()
+        .bg(look.color(TokenKey::Bg))
+        .when(focused, |el| {
+            el.child(
+                div()
+                    .debug_selector(|| "pane-head-dot".into())
+                    .flex_none()
+                    .size(px(PANE_DOT))
+                    .rounded_full()
+                    .bg(look.color(TokenKey::Fg)),
+            )
+        })
+        .child(
+            div()
+                .debug_selector(|| "pane-head-name".into())
+                .flex_none()
+                .text_color(text_colour)
+                .child(pane_name(info)),
+        )
+        .when_some(cwd, |el, cwd| {
+            el.child(div().flex_none().text_color(fg3).child(SEPARATOR))
+                .child(
+                    div()
+                        .debug_selector(|| "pane-head-cwd".into())
+                        .min_w_0()
+                        .truncate()
+                        .text_color(text_colour)
+                        .child(cwd),
+                )
+        })
+        .into_any_element()
+}

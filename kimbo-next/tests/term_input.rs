@@ -36,9 +36,10 @@ const OUTPUT_WAIT: Duration = Duration::from_secs(10);
 /// The 256 KiB paste gets longer: the program sleeps a second first.
 const PASTE_WAIT: Duration = Duration::from_secs(30);
 const COLS: u16 = 80;
-/// 24 rows of 20 px fit under the title bar and the tab row (90 px) in the
-/// 600 px window, so every row can be clicked.
-const ROWS: u16 = 24;
+/// 22 rows of 20 px fit between the pane head (its grid starts at y 122)
+/// and the status bar (its line at y 571) in the 600 px window, so every
+/// row can be clicked.
+const ROWS: u16 = 22;
 
 /// Deletes a test's temporary `HOME` when the test's app is dropped.
 struct TempHome(std::path::PathBuf);
@@ -60,7 +61,7 @@ fn hex_script(setup: &str) -> String {
     )
 }
 
-/// Windows opened from now on run `script` in an 80 x 24 pane that keeps
+/// Windows opened from now on run `script` in an 80 x 22 pane that keeps
 /// its size.
 fn install(cx: &mut TestAppContext, script: &str) {
     // Why: the pane's reader thread wakes the view from outside the test
@@ -674,8 +675,8 @@ async fn typing_scrolls_to_the_bottom_and_mouse_reports_do_not(cx: &mut TestAppC
     // Row 0 shows a history row: a click there is not the program's.
     let history_row = cell_center(&mut vcx, &view, 0, 0);
     vcx.simulate_click(history_row, Modifiers::none());
-    // The last row shows screen row 13 (24 rows, 10 back): reported as
-    // row 14 (1-based), its real number on the program's screen.
+    // The last row shows screen row 11 (22 rows, 10 back): reported as
+    // row 12 (1-based), its real number on the program's screen.
     let screen_row = cell_center(&mut vcx, &view, 0, ROWS - 1);
     vcx.simulate_click(screen_row, Modifiers::none());
     draw(&mut vcx);
@@ -687,7 +688,7 @@ async fn typing_scrolls_to_the_bottom_and_mouse_reports_do_not(cx: &mut TestAppC
     });
     let tail = rows.last().unwrap();
     assert!(
-        tail.ends_with(&hex(b"\x1b[<0;1;14M\x1b[<0;1;14ma")),
+        tail.ends_with(&hex(b"\x1b[<0;1;12M\x1b[<0;1;12ma")),
         "only the screen row click, with its screen row: {tail}"
     );
     assert!(
@@ -709,18 +710,19 @@ async fn cmd_keys_are_not_sent_to_the_program(cx: &mut TestAppContext) {
     expect_nothing_more(&mut vcx, &view, b"a");
 }
 
-/// The grid starts right under the title bar and the tab row (and their
-/// lines) at the window's left edge: a click at an absolute window
-/// position (not taken from the view's own cell bounds) lands on the cell
-/// it should.
+/// The grid starts under the title bar, the tab row (and their lines) and
+/// the pane head, inside the terminal padding (2 px top, 14 px left): a
+/// click at an absolute window position (not taken from the view's own
+/// cell bounds) lands on the cell it should.
 #[gpui::test]
 async fn mouse_cells_are_measured_from_under_the_chrome_rows(cx: &mut TestAppContext) {
     install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
     let (_handle, mut vcx, view) = open_hex(cx).await;
     let cell = vcx.update(|_, cx| view.read(cx).cell_size());
-    let top = kimbo_next::look::metrics::PANE_TOP;
+    use kimbo_next::look::metrics::{PANE_HEAD_HEIGHT, PANE_TOP, TERMINAL_PAD_TOP, TERMINAL_PAD_X};
+    let top = PANE_TOP + PANE_HEAD_HEIGHT + TERMINAL_PAD_TOP;
     let at = point(
-        cell.width * 3.0 + gpui::px(1.0),
+        gpui::px(TERMINAL_PAD_X) + cell.width * 3.0 + gpui::px(1.0),
         gpui::px(top) + cell.height * 2.0 + gpui::px(1.0),
     );
     vcx.simulate_click(at, Modifiers::none());

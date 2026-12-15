@@ -1,5 +1,5 @@
-//! VoiceOver names for the window controls, the title bar buttons and the
-//! terminal.
+//! VoiceOver names for the window controls, the title bar buttons, the
+//! terminal and the Kimbo badge.
 //!
 //! Each test opens real windows through a real gpui `Application` and
 //! reads the accessibility tree the way the system does: it asks the
@@ -153,14 +153,33 @@ async fn window_controls_and_terminal_are_labelled(cx: &mut AsyncApp) -> TestRes
             && has(tree, "AXButton", "Split pane")
             && has(tree, "AXButton", "Settings")
             && has(tree, "AXTextArea", "Terminal")
+            && has(tree, "AXImage", "Kimbo")
     };
     let tree = tree_when(cx, second, &view, wanted).await;
     let seen: Vec<&Node> = tree.iter().map(|(n, _)| n).collect();
     if !wanted(&tree) {
         return Err(format!(
-            "the accessibility tree lacks Close/Minimize/Zoom/Split pane/Settings buttons or a Terminal element; it holds {seen:?}"
+            "the accessibility tree lacks Close/Minimize/Zoom/Split pane/Settings buttons, a Terminal element or the Kimbo image; it holds {seen:?}"
         ));
     }
+
+    // The badge turned off in the settings: its node goes too.
+    cx.update(|cx| {
+        let mut look = kimbo_next::look::current(cx).clone();
+        look.mascot.enabled = false;
+        kimbo_next::look::install(cx, look);
+    });
+    let no_badge = |tree: &[(Node, Retained<AnyObject>)]| {
+        !has(tree, "AXImage", "Kimbo") && has(tree, "AXTextArea", "Terminal")
+    };
+    let hidden = tree_when(cx, second, &view, no_badge).await;
+    if !no_badge(&hidden) {
+        let seen: Vec<&Node> = hidden.iter().map(|(n, _)| n).collect();
+        return Err(format!(
+            "with the mascot disabled the Kimbo image is still in the tree: {seen:?}"
+        ));
+    }
+    let tree = tree_when(cx, second, &view, |tree| has(tree, "AXButton", "Close")).await;
 
     let (_, close) = tree
         .iter()

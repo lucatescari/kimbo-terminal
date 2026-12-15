@@ -290,10 +290,11 @@ fn cursor_block_covers_its_cell() {
         background,
         "inactive window: the hollow cursor's centre",
     );
+    // The outline is `fg-3` (spec 9), not the cursor colour.
     let edge = gpui::point(at.origin.x + px(0.5), at.center().y);
     assert_pixel(
         support::pixel(&image, scale, edge),
-        cursor_colour,
+        hex(theme.fg_3),
         "inactive window: the hollow cursor's left edge",
     );
 }
@@ -763,17 +764,21 @@ fn advance(cx: &mut HeadlessAppContext, by: Duration) {
     cx.run_until_parked();
 }
 
-/// The grid the window's content area holds: whole cells right of and
-/// below the grid's origin, as the user sees them.
+/// The grid the window's content area holds: whole cells right of the
+/// grid's origin up to the right padding, and below it down to the status
+/// bar's line, as the user sees them.
 fn fitted_grid(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> (u16, u16) {
+    use kimbo_next::look::metrics::{status_line_y, TERMINAL_PAD_X};
     let view = view(cx, window);
     let origin = cell(cx, window, 0, 0).origin;
     let cell_size = cx.update(|cx| view.read(cx).cell_size());
     let viewport = cx
         .update_window(window.into(), |_, window, _| window.viewport_size())
         .expect("window open");
-    let cols = ((viewport.width - origin.x) / cell_size.width).floor() as u16;
-    let rows = ((viewport.height - origin.y) / cell_size.height).floor() as u16;
+    let right = viewport.width - px(TERMINAL_PAD_X);
+    let bottom = px(status_line_y(f32::from(viewport.height)));
+    let cols = ((right - origin.x) / cell_size.width).floor() as u16;
+    let rows = ((bottom - origin.y) / cell_size.height).floor() as u16;
     (cols, rows)
 }
 
@@ -826,6 +831,13 @@ while :; do sleep 0.1; done"#;
 fn resize_during_alt_screen_redraws_and_resizes_pty() {
     use gpui::size;
     let mut cx = headless();
+    // The badge floats over the terminal's bottom right corner, which the
+    // checks below expect to be terminal ground: it is turned off here.
+    cx.update(|cx| {
+        let mut look = kimbo_next::look::current(cx).clone();
+        look.mascot.enabled = false;
+        kimbo_next::look::install(cx, look);
+    });
     launch_script(&mut cx, "resize", 20, 6, WINCH_SCRIPT);
     let window = open(&mut cx);
     activate(&mut cx, window);
@@ -906,15 +918,19 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
         );
     }
     // Everything else is background: the rest of the new grid, and the
-    // strip right of and below it, where the old grid's rows were.
+    // strip right of and below it (down to the status bar's line), where
+    // the old grid's rows were.
     let viewport = cx
         .update_window(window.into(), |_, window, _| window.viewport_size())
         .expect("window open");
+    let status_line = px(kimbo_next::look::metrics::status_line_y(f32::from(
+        viewport.height,
+    )));
     let origin = cell(&mut cx, window, 0, 0).origin;
     let third = cell(&mut cx, window, 0, 2).origin;
     let rest = Bounds::new(
         third,
-        gpui::size(viewport.width - origin.x, viewport.height - third.y),
+        gpui::size(viewport.width - origin.x, status_line - third.y),
     );
     assert_cell_is(&after, scale, rest, background, "rows 2 and below");
     let text_end = cell(&mut cx, window, 12, 0).origin;
@@ -1044,6 +1060,10 @@ fn synchronized_output_holds_last_frame_then_times_out() {
     let window = open(&mut cx);
     activate(&mut cx, window);
     assert_fitted_on_open(&mut cx, window);
+    // The cwd poll runs on the test clock the holds below move: its first
+    // read (which labels the tab and fills the status bar) comes before
+    // the reference frame, so later reads change nothing on screen.
+    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     let before = wait_and_capture(&mut cx, window, "old", |rows, _| rows[0] == "old");
     let first = hold_then_time_out(&mut cx, window, &before, "old", "new");
     hold_then_time_out(&mut cx, window, &first, "new", "two");
@@ -1104,7 +1124,12 @@ fn hidden_tab_comes_back_pixel_identical() {
             .expect("window open");
         cx.run_until_parked();
     };
+    // The cwd poll reads the tab in front (the new one now, then the
+    // first) and labels it by its folder: both are read before the first
+    // capture, so the clock moved for hibernation below changes no label.
+    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     select(&mut cx, 0);
+    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     cx.update(|cx| {
         first.update(cx, |view, cx| {
             view.scroll_lines(100);

@@ -21,18 +21,26 @@ use gpui::{
     SharedString, WindowHandle,
 };
 use image::RgbaImage;
-use kimbo_config::look::{builtin, parse, resolve, LookTheme, Origin, TerminalFont};
+use kimbo_config::look::{
+    builtin, parse, resolve, Corner, LookTheme, MascotSettings, Origin, TerminalFont,
+};
+use kimbo_next::chrome::mascot::badge_origin;
+use kimbo_next::chrome::status_bar::MONO_META_ADVANCE;
 use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo_next::look::metrics::{
-    ACTIVITY_DOT, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE, KEY_CAP_HEIGHT, LINE, RADIUS_KBD,
-    RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_GAP, TAB_HEIGHT,
-    TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y, TAB_ROW_PAD_X, TAB_ROW_TOP,
-    TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
+    status_line_y, ACTIVITY_DOT, BADGE_HEIGHT, BADGE_WIDTH, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE,
+    KEY_CAP_HEIGHT, LINE, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP, RADIUS_KBD,
+    RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, STATUS_BAR_HEIGHT,
+    STATUS_PAD_X, TAB_GAP, TAB_HEIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y,
+    TAB_ROW_PAD_X, TAB_ROW_TOP, TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT,
+    TITLE_BUTTON, TITLE_BUTTON_GAP,
 };
 use kimbo_next::look::ui::floating_layer;
 use kimbo_next::look::{self, Look, TokenKey};
+use kimbo_next::tabs::CWD_POLL;
 use kimbo_next::term_view::font::cell_font;
+use kimbo_next::PaneInfo;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
 
 use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
@@ -1177,9 +1185,335 @@ fn hovered_inactive_tab_takes_the_hover_fill() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Pane head, status bar and the badge against tokens (spec 11 P2, rest).
+// ---------------------------------------------------------------------------
+
+/// The HOME this process runs with, what the status bar shortens to `~`.
+fn app_home() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME is set for the tests"))
+}
+
+fn set_pane_info(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, info: PaneInfo) {
+    cx.update(|cx| {
+        window
+            .update(cx, |root, _, cx| root.override_pane_info(Some(info), cx))
+            .expect("window open")
+    });
+    cx.run_until_parked();
+}
+
+fn demo_info() -> PaneInfo {
+    PaneInfo {
+        number: 1,
+        shell: "zsh".into(),
+        pid: 4242,
+        cwd: Some(app_home().join("demo-app")),
+    }
+}
+
+/// The badge's box in a window `window` wide and tall, in its configured
+/// corner.
+fn badge_box(corner: Corner, window: gpui::Size<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(
+        badge_origin(corner, window),
+        gpui::size(px(BADGE_WIDTH), px(BADGE_HEIGHT)),
+    )
+}
+
+/// 1280 x 800, the pane head showing a focused pane: every sample within
+/// 1 level of its token over what lies beneath it.
+fn pane_status_and_badge_match_tokens() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("pane-{slug}"), "exec cat >/dev/null", "");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        set_pane_info(&mut cx, window, demo_info());
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let chrome = composite(t.chrome, CLEAR);
+        let surface = composite(t.surface, bg);
+        let head_centre = PANE_TOP + PANE_HEAD_HEIGHT / 2.0;
+        let status_line = status_line_y(BOARD_HEIGHT);
+        let badge = badge_box(Corner::BottomRight, BOARD);
+        let (bx, by) = (f32::from(badge.origin.x), f32::from(badge.origin.y));
+        let badge_mid = by + BADGE_HEIGHT / 2.0;
+        let samples = [
+            ("pane head ground (900, 100)", at(900.0, 100.0), bg),
+            (
+                "focused head dot centre",
+                at(PANE_HEAD_PAD_X + PANE_DOT / 2.0, head_centre),
+                composite(t.fg, bg),
+            ),
+            (
+                "1 px right of the dot",
+                at(PANE_HEAD_PAD_X + PANE_DOT + 1.0, head_centre),
+                bg,
+            ),
+            (
+                "status bar line (640, 771)",
+                at(640.0, status_line),
+                composite(t.line, chrome),
+            ),
+            (
+                "row above the status bar line (640, 770)",
+                at(640.0, status_line - 1.0),
+                bg,
+            ),
+            ("status bar ground (640, 790)", at(640.0, 790.0), chrome),
+            (
+                "badge fill, 4 px inside its left edge",
+                at(bx + 4.0, badge_mid),
+                surface,
+            ),
+            (
+                "badge ring, its left edge",
+                at(bx + 0.25, badge_mid),
+                composite(t.line_strong, surface),
+            ),
+            ("1 px left of the badge", at(bx - 0.75, badge_mid), bg),
+            (
+                "1 px right of the badge",
+                at(bx + BADGE_WIDTH + 0.25, badge_mid),
+                bg,
+            ),
+            (
+                "1 px above the badge",
+                at(bx + BADGE_WIDTH / 2.0, by - 0.75),
+                bg,
+            ),
+            (
+                "1 px below the badge",
+                at(bx + BADGE_WIDTH / 2.0, by + BADGE_HEIGHT + 0.25),
+                bg,
+            ),
+            (
+                "terminal ground, top padding (900, 121)",
+                at(900.0, PANE_TOP + PANE_HEAD_HEIGHT + 1.0),
+                bg,
+            ),
+            ("terminal ground (900, 400)", at(900.0, 400.0), bg),
+        ];
+        for (what, point, expected) in samples {
+            assert_within(
+                pixel(&image, scale, point),
+                expected,
+                1,
+                &format!("{slug}: {what}"),
+            );
+        }
+        // The badge holds the `>_<` ink in `fg`, centred.
+        let glyphs = Bounds::new(
+            at(bx + 8.0, by + 8.0),
+            gpui::size(px(BADGE_WIDTH - 16.0), px(BADGE_HEIGHT - 16.0)),
+        );
+        assert!(
+            strong_ink(&image, scale, glyphs, surface) > 20,
+            "{slug}: no >_< ink in the badge"
+        );
+    }
+}
+
+/// The status bar of a live pane: the shell's name on the left, and on the
+/// right the real OS pid at once and, after one cwd poll, the shell's real
+/// folder.
+fn status_bar_shows_live_pid_and_shell() {
+    let theme = builtin("kimbo-dark").expect("built in");
+    let tag = "status-live";
+    let mut cx = app_in(&theme, tag, "exec cat >/dev/null", "");
+    let folder = support::test_home(tag).join("work-folder");
+    std::fs::create_dir_all(&folder).expect("folder created");
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.cwd = Some(folder.clone());
+        cx.set_global(launch);
+    });
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, BOARD);
+    let view = view(&mut cx, window);
+    let pid = cx.update(|cx| view.read(cx).pane().pid());
+    let shown = |cx: &mut HeadlessAppContext| {
+        capture(cx, window);
+        cx.update(|cx| window.read(cx).expect("open").status_text().cloned())
+            .expect("the status bar was drawn")
+    };
+    let (left, right) = shown(&mut cx);
+    assert_eq!(left, "sh", "the left text is the shell's name");
+    assert_eq!(right, format!("pid {pid}"), "no cwd read yet: only the pid");
+
+    // One poll reads the folder from the shell process.
+    cx.advance_clock(CWD_POLL);
+    cx.run_until_parked();
+    let (_, right) = shown(&mut cx);
+    assert!(
+        right.starts_with(&format!("pid {pid} · ")) && right.ends_with("/work-folder"),
+        "the right text has the real pid and folder: {right:?}"
+    );
+
+    // Both texts are drawn: ink at both ends of the bar.
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let chrome = composite(theme.tokens.chrome, CLEAR);
+    let top = status_line_y(BOARD_HEIGHT) + 1.0;
+    let left_box = Bounds::new(
+        at(STATUS_PAD_X, top),
+        gpui::size(px(40.0), px(STATUS_BAR_HEIGHT)),
+    );
+    let right_box = Bounds::new(
+        at(BOARD_WIDTH - STATUS_PAD_X - 40.0, top),
+        gpui::size(px(40.0), px(STATUS_BAR_HEIGHT)),
+    );
+    assert!(
+        strong_ink(&image, scale, left_box, chrome) > 10,
+        "no shell name ink"
+    );
+    assert!(
+        strong_ink(&image, scale, right_box, chrome) > 10,
+        "no pid/cwd ink"
+    );
+
+    // The cut uses this advance: Geist Mono 11's real one.
+    let advance = shaped_width(
+        &mut cx,
+        window,
+        "MMMMMMMMMM",
+        "Geist Mono",
+        11.0,
+        FontWeight::NORMAL,
+    ) / 10.0;
+    assert!(
+        (advance - MONO_META_ADVANCE).abs() < 0.01,
+        "Geist Mono 11 advance is {advance}, the cut assumes {MONO_META_ADVANCE}"
+    );
+}
+
+/// With `[kimbo] enabled = false` nothing of the badge is drawn: its box is
+/// terminal ground.
+fn badge_hidden_when_disabled() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(
+            &theme,
+            &format!("nobadge-{slug}"),
+            "exec cat >/dev/null",
+            "",
+        );
+        cx.update(|cx| {
+            let mut look = look::current(cx).clone();
+            look.mascot = MascotSettings {
+                enabled: false,
+                corner: Corner::BottomRight,
+            };
+            look::install(cx, look);
+        });
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let bg = composite(theme.tokens.bg, CLEAR);
+        let changed = inner(&image, scale, badge_box(Corner::BottomRight, BOARD))
+            .into_iter()
+            .filter(|p| (0..3).any(|i| p[i].abs_diff(bg[i]) > 1))
+            .count();
+        assert_eq!(
+            changed, 0,
+            "{slug}: {changed} pixels drawn in the hidden badge's box"
+        );
+    }
+}
+
+/// The badge sits in the corner the settings name.
+fn badge_follows_the_corner_setting() {
+    let theme = builtin("kimbo-dark").expect("built in");
+    let mut cx = app_in(&theme, "corners", "exec cat >/dev/null", "");
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, BOARD);
+    let scale = scale_factor(&mut cx, window);
+    let bg = composite(theme.tokens.bg, CLEAR);
+    let surface = composite(theme.tokens.surface, bg);
+    let corners = [
+        Corner::BottomRight,
+        Corner::BottomLeft,
+        Corner::TopRight,
+        Corner::TopLeft,
+    ];
+    for corner in corners {
+        cx.update(|cx| {
+            let mut look = look::current(cx).clone();
+            look.mascot = MascotSettings {
+                enabled: true,
+                corner,
+            };
+            look::install(cx, look);
+        });
+        let image = capture(&mut cx, window);
+        for other in corners {
+            let b = badge_box(other, BOARD);
+            let probe = at(
+                f32::from(b.origin.x) + 4.0,
+                f32::from(b.origin.y) + BADGE_HEIGHT / 2.0,
+            );
+            let expected = if other == corner { surface } else { bg };
+            assert_within(
+                pixel(&image, scale, probe),
+                expected,
+                1,
+                &format!("badge set to {corner:?}: the {other:?} corner"),
+            );
+        }
+    }
+}
+
+/// A window that is not active draws its block cursor as a 1 px `fg-3`
+/// outline over the ground.
+fn unfocused_cursor_is_fg3_outline() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(
+            &theme,
+            &format!("outline-{slug}"),
+            "exec cat >/dev/null",
+            "",
+        );
+        let a = open(&mut cx);
+        activate(&mut cx, a);
+        let b = open(&mut cx);
+        activate(&mut cx, b);
+        let view = view(&mut cx, a);
+        let image = capture(&mut cx, a);
+        let scale = scale_factor(&mut cx, a);
+        let cursor = cx.update(|cx| view.read(cx).pane().engine().cursor());
+        let cell = cell_at(&mut cx, &view, cursor.x, cursor.y);
+        let bg = composite(theme.tokens.bg, CLEAR);
+        assert_within(
+            pixel(
+                &image,
+                scale,
+                gpui::point(cell.origin.x + px(0.25), cell.center().y),
+            ),
+            composite(theme.tokens.fg_3, bg),
+            1,
+            &format!("{slug}: the unfocused cursor's left edge"),
+        );
+        assert_within(
+            pixel(&image, scale, cell.center()),
+            bg,
+            1,
+            &format!("{slug}: the unfocused cursor's centre"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 15] = [
+    let tests: [(&str, fn()); 20] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -1230,6 +1564,23 @@ fn main() -> ExitCode {
         (
             "hovered_inactive_tab_takes_the_hover_fill",
             hovered_inactive_tab_takes_the_hover_fill,
+        ),
+        (
+            "pane_status_and_badge_match_tokens",
+            pane_status_and_badge_match_tokens,
+        ),
+        (
+            "status_bar_shows_live_pid_and_shell",
+            status_bar_shows_live_pid_and_shell,
+        ),
+        ("badge_hidden_when_disabled", badge_hidden_when_disabled),
+        (
+            "badge_follows_the_corner_setting",
+            badge_follows_the_corner_setting,
+        ),
+        (
+            "unfocused_cursor_is_fg3_outline",
+            unfocused_cursor_is_fg3_outline,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

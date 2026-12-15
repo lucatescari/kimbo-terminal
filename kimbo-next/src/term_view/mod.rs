@@ -68,7 +68,7 @@ use crate::engine::{
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
 use crate::look::fonts::installed_families;
-use crate::look::Look;
+use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
 
 pub use element::TerminalElement;
@@ -83,7 +83,8 @@ pub const KEY_CONTEXT: &str = "Terminal";
 pub const BAR_CURSOR_WIDTH: f32 = 2.0;
 /// Height of the underline cursor, in logical pixels.
 pub const UNDERLINE_CURSOR_HEIGHT: f32 = 2.0;
-/// Border of the hollow block cursor (inactive window), in logical pixels.
+/// Border of the hollow block cursor (inactive window, in `fg-3`), in
+/// logical pixels.
 pub const HOLLOW_CURSOR_BORDER: f32 = 1.0;
 /// How long the content size must stay the same before the pane is
 /// resized to it (a window drag resizes the PTY once, at the end).
@@ -216,6 +217,8 @@ pub struct TerminalView {
     /// synchronized output hold defers the read).
     colors_dirty: bool,
     opacity: f32,
+    /// The block cursor's outline while the window is not active: `fg-3`.
+    outline: Hsla,
     rows: Vec<SnapRow>,
     cursor: EngineCursor,
     next_generation: u64,
@@ -341,6 +344,7 @@ impl TerminalView {
             theme_colors,
             colors_dirty: false,
             opacity: look.opacity.clamp(0.0, 1.0),
+            outline: look.color(TokenKey::Fg3),
             rows: Vec::new(),
             cursor: EngineCursor::default(),
             next_generation: 0,
@@ -546,6 +550,7 @@ impl TerminalView {
             self.cache.clear();
         }
         self.opacity = look.opacity.clamp(0.0, 1.0);
+        self.outline = look.color(TokenKey::Fg3);
         cx.notify();
     }
 
@@ -951,7 +956,10 @@ impl TerminalView {
         let bounds = Bounds::new(top_left, size(width, cell_size.height));
         let color: Hsla = rgb_to_rgba(self.colors.cursor).into();
         if !window.is_window_active() {
-            return Some(CursorPaint::Hollow { bounds, color });
+            return Some(CursorPaint::Hollow {
+                bounds,
+                color: self.outline,
+            });
         }
         Some(match cursor.shape {
             CursorShape::Block => {

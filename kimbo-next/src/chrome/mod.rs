@@ -1,9 +1,13 @@
-//! The window chrome of spec 9: the title bar and the tab row, their
-//! geometry and colour logic, and the traffic light glyph paths.
+//! The window chrome of spec 9: the title bar, the tab row, the pane head,
+//! the status bar and the Kimbo badge, their geometry and colour logic, and
+//! the traffic light glyph paths.
 
 pub mod colors;
 pub mod geometry;
 pub mod glyphs;
+pub mod mascot;
+pub mod pane_head;
+pub mod status_bar;
 pub mod tab_row;
 mod title_bar;
 

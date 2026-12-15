@@ -7,10 +7,13 @@ use gpui::{
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 
+use crate::chrome::mascot::badge;
+use crate::chrome::pane_head::pane_head;
+use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
-use crate::tabs::Tabs;
+use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
     CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, SelectTab1,
@@ -35,8 +38,14 @@ pub struct KimboWindow {
     /// that flips it re-applies the window appearance.
     vibrancy_dark: bool,
     focus_handle: FocusHandle,
+    /// Test seam: shown by the pane head and status bar instead of the
+    /// live values ([`Self::override_pane_info`]).
+    pane_info_override: Option<PaneInfo>,
+    /// The status bar's left and right text in the last frame.
+    status_shown: Option<(String, String)>,
     _activation: Subscription,
     _look: Subscription,
+    _cwd_poll: Task<()>,
 }
 
 fn is_dark(look: &Look) -> bool {
@@ -87,8 +96,11 @@ impl KimboWindow {
             focused,
             vibrancy_dark,
             focus_handle,
+            pane_info_override: None,
+            status_shown: None,
             _activation: activation,
             _look: look_changed,
+            _cwd_poll: Tabs::start_cwd_poll(cx),
         }
     }
 
@@ -182,6 +194,30 @@ impl KimboWindow {
         self.focused
     }
 
+    /// What the pane head and status bar show: the override when one is
+    /// set, else the tab in front's; `None` with no terminal.
+    pub fn pane_info(&self) -> Option<PaneInfo> {
+        if let Some(info) = &self.pane_info_override {
+            return Some(info.clone());
+        }
+        (!self.tabs.is_empty()).then(|| self.tabs.pane_info(self.tabs.active()))
+    }
+
+    /// Test seam: the pane head and status bar show `info` instead of the
+    /// live values (`None`: the live values again).
+    #[doc(hidden)]
+    pub fn override_pane_info(&mut self, info: Option<PaneInfo>, cx: &mut Context<Self>) {
+        self.pane_info_override = info;
+        cx.notify();
+    }
+
+    /// The status bar's left and right text as last drawn (after the
+    /// right text was cut to fit); `None` before the first frame or with
+    /// no terminal.
+    pub fn status_text(&self) -> Option<&(String, String)> {
+        self.status_shown.as_ref()
+    }
+
     /// Sets the window opacity of every window (the look is shared):
     /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
@@ -190,7 +226,7 @@ impl KimboWindow {
 }
 
 impl Render for KimboWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
         let name: SharedString = if self.tabs.is_empty() {
@@ -199,9 +235,20 @@ impl Render for KimboWindow {
             self.tabs.label(self.tabs.active()).into()
         };
         self.title_bar.update(cx, |bar, _| bar.store_title(name));
+        let info = self.pane_info();
+        let width = window.viewport_size().width;
+        self.status_shown = info
+            .as_ref()
+            .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let row = tab_row(&self.tabs, look, &cx.entity());
         let content_background = look.color(TokenKey::Bg);
+        // With one pane per tab, the pane is focused when its window is.
+        let head = info
+            .as_ref()
+            .map(|info| pane_head(info, self.focused, look));
+        let status = status_bar_with(self.status_shown.as_ref(), look);
+        let mascot = badge(&look.mascot, look);
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
@@ -240,23 +287,29 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|this, _: &SelectTab7, w, cx| this.activate_tab(6, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab8, w, cx| this.activate_tab(7, w, cx)))
             .on_action(cx.listener(|this, _: &SelectTab9, w, cx| this.activate_tab(8, w, cx)))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
-            // Title bar, tab row, then the terminal in front.
+            // Title bar, tab row, the pane (its head, then the terminal in
+            // front), the status bar; the badge floats over them.
             .child(self.title_bar.clone())
             .child(row)
             .child(match self.tabs.active_view() {
                 // The terminal paints its own background (the engine's,
-                // which a program may change), at the window opacity.
+                // which a program may change), at the window opacity, over
+                // its padding too.
                 Some(terminal) => div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .children(head)
                     .child(terminal.clone()),
                 None => div().flex_1().bg(content_background),
             })
+            .child(status)
+            .children(mascot)
     }
 }
 
