@@ -49,6 +49,9 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
+# Find (plan 4 task 6) and link detection (task 9).
+regex = "1"
+url = "2"
 raw-window-handle = "0.6"
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike

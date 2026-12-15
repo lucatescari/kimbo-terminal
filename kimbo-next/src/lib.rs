@@ -15,6 +15,7 @@ pub mod self_test;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod text;
 pub mod version;
 mod window;
 
