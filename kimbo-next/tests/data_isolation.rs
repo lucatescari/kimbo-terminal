@@ -338,6 +338,10 @@ fn preview_session_leaves_todays_files_untouched() {
     assert_eq!(result["imported_theme"], "imported");
     assert_eq!(result["tabs_after"], 4);
     assert_eq!(result["tabs_final"], 3);
+    assert_eq!(
+        result["exited_tab_stayed"], true,
+        "a tab whose shell exited stays open until closed (ruling P1-6)"
+    );
     let moved = canon(&h.join("work"));
     assert_eq!(result["moved_title"], moved.display().to_string());
     assert_eq!(
@@ -346,7 +350,7 @@ fn preview_session_leaves_todays_files_untouched() {
         "⌘T opens in the front tab's live folder"
     );
 
-    // The saved session: the third tab's shell exited (gone), the first
+    // The saved session: the third tab (its shell exited) was closed, the first
     // tab was brought to the front (active 0, not the saved 1), the first
     // tab's live folder is where it moved to, and the HOME tab kept HOME.
     let saved: BridgeSession =
@@ -357,7 +361,7 @@ fn preview_session_leaves_todays_files_untouched() {
     assert_eq!(
         cwds.len(),
         3,
-        "the exited tab is gone from the saved session: {cwds:?}"
+        "the closed tab is gone from the saved session: {cwds:?}"
     );
     assert_eq!(main.active_index, 0, "the tab switch was saved");
     assert_eq!(cwds[0], moved, "the first tab's live folder was saved");

@@ -582,9 +582,12 @@ async fn osc52_writes_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("hidden"));
 }
 
-/// A tab whose shell exits closes; the window closes with its last tab.
+/// Ruling P1-6, as today's app: a tab whose shell exits stays open with
+/// "[Process exited]" written under the shell's last output, hidden or in
+/// front, until the user closes it (⌘W, which closes the window with the
+/// last tab).
 #[gpui::test]
-async fn exited_shell_closes_its_tab(cx: &mut TestAppContext) {
+async fn exited_shell_keeps_its_tab_until_closed(cx: &mut TestAppContext) {
     install(cx);
     // The pane runs `sh -c "SCRIPT; exec sh -l"`: the script ends that
     // outer shell itself, so the PTY closes once the script exits.
@@ -596,29 +599,33 @@ async fn exited_shell_closes_its_tab(cx: &mut TestAppContext) {
     let second = tab_view(&mut vcx, handle, 1);
     wait_shown(&mut vcx, &second, "second", |rows| rows[0] == "second");
 
-    // The hidden tab's shell exits.
+    // The hidden tab's shell exits: the tab stays, its screen says so.
     write(&mut vcx, &first, "bye");
-    drop(first);
-    let deadline = Instant::now() + OUTPUT_WAIT;
-    while tab_count(&mut vcx, handle) != 1 {
-        assert!(Instant::now() < deadline, "the exited tab stayed open");
-        settle(&mut vcx);
-    }
-    assert_eq!(
-        tab_view(&mut vcx, handle, 0).entity_id(),
-        second.entity_id(),
-        "the running tab is left"
-    );
-    assert_eq!(active(&mut vcx, handle), 0);
+    wait_engine(&mut vcx, &first, "[Process exited]", |rows| {
+        rows.iter().any(|r| r == "[Process exited]")
+    });
+    assert!(vcx.update(|_, cx| first.read(cx).pane().reader_finished()));
+    assert_eq!(tab_count(&mut vcx, handle), 2, "the exited tab stays open");
+    assert_eq!(active(&mut vcx, handle), 1, "the tab in front is unchanged");
 
+    // The front tab's shell exits: it stays and shows it.
     write(&mut vcx, &second, "bye");
-    drop(second);
-    let deadline = Instant::now() + OUTPUT_WAIT;
-    while !cx.update(|cx| cx.windows().is_empty()) {
-        assert!(Instant::now() < deadline, "the window stayed open");
-        std::thread::sleep(Duration::from_millis(20));
-        cx.run_until_parked();
-    }
+    let rows = wait_shown(&mut vcx, &second, "[Process exited]", |rows| {
+        rows.iter().any(|r| r == "[Process exited]")
+    });
+    assert_eq!(rows[0], "second", "the shell's output is kept: {rows:#?}");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1, "the window stays");
+
+    // The user closes them.
+    drop((first, second));
+    vcx.simulate_keystrokes("cmd-w");
+    assert_eq!(tab_count(&mut vcx, handle), 1, "⌘W closed the exited tab");
+    vcx.simulate_keystrokes("cmd-w");
+    assert!(
+        cx.update(|cx| cx.windows().is_empty()),
+        "⌘W on the last tab closes the window"
+    );
 }
 
 /// Window > Close and the red light (CloseWindow) close the whole window,

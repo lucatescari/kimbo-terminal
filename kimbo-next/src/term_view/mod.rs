@@ -39,7 +39,8 @@
 //! output holds it handles itself; titles, working directories, bells,
 //! clipboard writes and notifications it re-emits as
 //! [`TerminalEvent::Engine`] for its tab, with [`TerminalEvent::Output`]
-//! after new output and [`TerminalEvent::Exited`] once the shell has ended.
+//! after new output and [`TerminalEvent::Exited`] once the shell has ended
+//! (having written [`PROCESS_EXITED`] under its output).
 //!
 //! A view in a hidden tab is not drawn ([`TerminalView::set_visible`]): it
 //! keeps no shaped rows and no copy of the grid, and draws from scratch
@@ -68,6 +69,7 @@ use crate::engine::{
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
 use crate::look::fonts::installed_families;
+use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
 
@@ -75,7 +77,7 @@ pub use element::TerminalElement;
 pub use font::{CellMetrics, FALLBACK_FAMILY};
 pub use row_cache::{RowCache, ShapedRow};
 
-use row_cache::{cell_colors, rgb_to_rgba, shape_row};
+use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha};
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
@@ -190,6 +192,10 @@ pub struct Frame {
     pub(crate) marked: Option<ime::MarkedPaint>,
 }
 
+/// What a view writes into its engine once its shell has exited (today's
+/// app writes the same).
+pub const PROCESS_EXITED: &[u8] = b"\r\n[Process exited]\r\n";
+
 /// What a view tells its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalEvent {
@@ -217,8 +223,12 @@ pub struct TerminalView {
     /// synchronized output hold defers the read).
     colors_dirty: bool,
     opacity: f32,
-    /// The block cursor's outline while the window is not active: `fg-3`.
+    /// The block cursor's outline while the window is not active or the
+    /// view is not focused: `fg-3`.
     outline: Hsla,
+    /// An unfocused pane: every colour but the default ground is drawn at
+    /// [`UNFOCUSED_PANE_OPACITY`] (see [`TerminalView::set_dimmed`]).
+    dimmed: bool,
     rows: Vec<SnapRow>,
     cursor: EngineCursor,
     next_generation: u64,
@@ -242,6 +252,9 @@ pub struct TerminalView {
     last_history: usize,
     /// Wheel movement not yet a whole row, in rows.
     scroll_accum: f32,
+    /// The size of the grid area (the element less its padding) in the
+    /// last frame.
+    grid_area: Option<Size<Pixels>>,
     /// The grid size the content bounds hold, last computed.
     resize_target: Option<(u16, u16)>,
     /// Resizes the pane to `resize_target` once it has settled.
@@ -345,6 +358,7 @@ impl TerminalView {
             colors_dirty: false,
             opacity: look.opacity.clamp(0.0, 1.0),
             outline: look.color(TokenKey::Fg3),
+            dimmed: false,
             rows: Vec::new(),
             cursor: EngineCursor::default(),
             next_generation: 0,
@@ -358,6 +372,7 @@ impl TerminalView {
             hidden_anchor: None,
             last_history: history,
             scroll_accum: 0.0,
+            grid_area: None,
             resize_target: None,
             resize_task: None,
             resize_pending: false,
@@ -503,6 +518,35 @@ impl TerminalView {
             .collect()
     }
 
+    /// Draws the view as an unfocused pane (`dimmed`) or at full colour.
+    /// While dimmed, glyphs, non-default cell backgrounds, the cursor and
+    /// marked text have their alpha multiplied by
+    /// [`UNFOCUSED_PANE_OPACITY`]; the default ground stays `bg` at the
+    /// window opacity, so every pane shares one ground. Shaped rows carry
+    /// their colours, so a change drops them once.
+    pub fn set_dimmed(&mut self, dimmed: bool, cx: &mut Context<Self>) {
+        if self.dimmed == dimmed {
+            return;
+        }
+        self.dimmed = dimmed;
+        self.cache.clear();
+        cx.notify();
+    }
+
+    /// Drawn as an unfocused pane (see [`TerminalView::set_dimmed`]).
+    pub fn is_dimmed(&self) -> bool {
+        self.dimmed
+    }
+
+    /// The factor every colour but the default ground is drawn at.
+    pub(crate) fn paint_alpha(&self) -> f32 {
+        if self.dimmed {
+            UNFOCUSED_PANE_OPACITY
+        } else {
+            1.0
+        }
+    }
+
     /// Drops every shaped row; the next frame shapes the screen again.
     pub fn clear_row_cache(&mut self) {
         self.cache.clear();
@@ -511,6 +555,18 @@ impl TerminalView {
     /// The colours cells were last resolved with.
     pub fn colors(&self) -> &EngineResolvedColors {
         &self.colors
+    }
+
+    /// The size of the area the grid was laid out in in the last frame
+    /// (`None` before the first).
+    pub fn grid_area(&self) -> Option<Size<Pixels>> {
+        self.grid_area
+    }
+
+    /// The grid follows the view's bounds (off: the pane keeps the launch
+    /// size, see [`TerminalLaunch::fit_to_window`]).
+    pub fn fits_bounds(&self) -> bool {
+        self.fit_to_window
     }
 
     /// Frames drawn so far.
@@ -620,6 +676,10 @@ impl TerminalView {
         if !self.exit_reported {
             if let PaneState::Exited(code) = self.pane.state() {
                 self.exit_reported = true;
+                // As today's app (`terminal.ts`): the pane stays, with this
+                // line under the shell's last output. All of that output
+                // was fed before the state became `Exited`.
+                self.pane.engine().feed(PROCESS_EXITED);
                 cx.emit(TerminalEvent::Exited(code));
             }
         }
@@ -775,6 +835,7 @@ impl TerminalView {
     ) -> Frame {
         self.frames += 1;
         self.grid_origin = Some(bounds.origin);
+        self.grid_area = Some(bounds.size);
         if window.scale_factor() != self.metrics.scale {
             self.remeasure(window, cx);
         }
@@ -783,13 +844,14 @@ impl TerminalView {
         self.sync(cx);
 
         let text_system = window.text_system().clone();
+        let alpha = self.paint_alpha();
         let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
         let rows: Vec<Rc<ShapedRow>> = self
             .rows
             .iter()
             .map(|snap| {
                 cache.get_or_shape(snap.key, || {
-                    shape_row(&snap.row, colors, metrics, &text_system)
+                    shape_row(&snap.row, colors, metrics, &text_system, alpha)
                 })
             })
             .collect();
@@ -954,11 +1016,14 @@ impl TerminalView {
             origin.y + cell_size.height * row as f32,
         );
         let bounds = Bounds::new(top_left, size(width, cell_size.height));
-        let color: Hsla = rgb_to_rgba(self.colors.cursor).into();
-        if !window.is_window_active() {
+        let alpha = self.paint_alpha();
+        let color: Hsla = with_alpha(rgb_to_rgba(self.colors.cursor), alpha).into();
+        if !window.is_window_active() || !self.focus_handle.is_focused(window) {
+            let mut outline = self.outline;
+            outline.a *= alpha;
             return Some(CursorPaint::Hollow {
                 bounds,
-                color: self.outline,
+                color: outline,
             });
         }
         Some(match cursor.shape {
@@ -991,7 +1056,7 @@ impl TerminalView {
                             flags.contains(crate::engine::StyleFlags::ITALIC),
                         ),
                         color: Rgba {
-                            a: 1.0,
+                            a: alpha,
                             ..on_cursor
                         }
                         .into(),
@@ -1069,7 +1134,7 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
     )
 }
 
-/// Opens a pane for a new tab from the [`TerminalLaunch`] global (or the
+/// Opens a pane for a new tab or split from the [`TerminalLaunch`] global (or the
 /// defaults), with its cell size measured for `window`, in `cwd` when given
 /// (else the launch's folder). Returns the pane, its font (the launch's,
 /// else `look`'s) and the shell the launch names (`None`: `$SHELL`).
@@ -1077,11 +1142,16 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
 /// The engine gets `look`'s terminal colours before the pane starts reading
 /// the PTY, so a program that asks for them at once (OSC 10, 11) is
 /// answered with the theme's, not the engine's defaults.
-pub(crate) fn spawn_pane(
+///
+/// `grid` is the size the pane starts at (`None`: the launch's). A split
+/// passes the grid its half will hold, so the shell starts at that size
+/// rather than being resized on the first frame.
+pub(crate) fn spawn_pane_with(
     window: &Window,
     look: &Look,
-    cwd: Option<std::path::PathBuf>,
     cx: &App,
+    cwd: Option<std::path::PathBuf>,
+    grid: Option<(u16, u16)>,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
@@ -1098,6 +1168,10 @@ pub(crate) fn spawn_pane(
     options.cell_px = metrics.cell_px();
     if cwd.is_some() {
         options.cwd = cwd;
+    }
+    if let Some((cols, rows)) = grid {
+        options.cols = cols.max(1);
+        options.rows = rows.max(1);
     }
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());

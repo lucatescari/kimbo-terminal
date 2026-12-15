@@ -16,9 +16,10 @@
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
 //! 6. Bring the first tab to the front and press ⌘T (the `NewTab`
 //!    action): the new tab reports its folder, then closes.
-//! 7. End the third tab's shell (`exit`), wait for the tab to close, then
-//!    bring the first tab to the front. Both are saved by the session
-//!    autosave; the self-test waits for those writes before it reports.
+//! 7. End the third tab's shell (`exit`): its tab stays open (ruling
+//!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs), then
+//!    bring the first tab to the front. Both save the session; the
+//!    self-test waits for those writes before it reports.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -95,6 +96,8 @@ struct Report {
     moved_title: String,
     new_tab_title: String,
     tabs_final: usize,
+    /// The third tab was still open after its shell exited.
+    exited_tab_stayed: bool,
     version: String,
 }
 
@@ -111,6 +114,7 @@ impl Report {
             "moved_title": self.moved_title,
             "new_tab_title": self.new_tab_title,
             "tabs_final": self.tabs_final,
+            "exited_tab_stayed": self.exited_tab_stayed,
             "version": self.version,
         })
     }
@@ -234,15 +238,24 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     window.update(cx, |root, window, cx| root.close_tab(new_ix, window, cx))?;
 
     send(&window, 2, b"exit\n", cx)?;
+    // The shell ended and its view saw it (its reader is done once the
+    // last output is fed).
     loop {
-        if window.read_with(cx, |root, _| root.tabs().len())? == tabs_after - 1 {
+        let ended = window.read_with(cx, |root, cx: &App| {
+            let pane = root.tabs().view(2).read(cx).pane();
+            pane.state() != crate::pane::PaneState::Running && pane.reader_finished()
+        })?;
+        if ended {
             break;
         }
         cx.background_executor().timer(POLL).await;
     }
+    cx.background_executor().timer(POLL * 5).await;
+    let exited_tab_stayed = window.read_with(cx, |root, _| root.tabs().len())? == tabs_after;
+    window.update(cx, |root, window, cx| root.close_tab(2, window, cx))?;
     window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
     let tabs_final = window.read_with(cx, |root, _| root.tabs().len())?;
-    // The exit and the switch saved through the autosave; wait for those
+    // The close and the switch saved through the autosave; wait for those
     // writes (off the UI thread) to land before reporting and quitting.
     while window.read_with(cx, |root, _| root.saves_pending())? {
         cx.background_executor().timer(POLL).await;
@@ -252,6 +265,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         moved_title,
         new_tab_title,
         tabs_final,
+        exited_tab_stayed,
         tab_titles,
         startup_theme,
         startup_titlebar_bg,

@@ -6,24 +6,26 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Result, SharedString, Subscription,
-    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowOptions,
+    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Pixels, Point, Result, SharedString,
+    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
-use crate::chrome::pane_head::pane_head;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
+use crate::panes::render::{pane_area, DraggedDivider};
+use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
-    CloseTab, CloseWindow, CycleTheme, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    ToggleFullscreen, ZoomWindow,
+    ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
+    FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1, SelectTab2,
+    SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, SplitDown,
+    SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -46,6 +48,11 @@ pub struct KimboWindow {
     /// Test seam: shown by the pane head and status bar instead of the
     /// live values ([`Self::override_pane_info`]).
     pane_info_override: Option<PaneInfo>,
+    /// The last primary press on a divider: the start of a drag, if gpui
+    /// starts one.
+    divider_press: Option<DraggedDivider>,
+    /// The divider being dragged (only while gpui has a drag active).
+    divider_drag: Option<DraggedDivider>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
@@ -58,7 +65,7 @@ pub struct KimboWindow {
 }
 
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
-/// opens, closes, switches and shell exits also save at once.
+/// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 
 /// The window's tabs as last saved: folders, labels, and the tab in front.
@@ -225,6 +232,8 @@ impl KimboWindow {
             vibrancy_dark,
             focus_handle,
             pane_info_override: None,
+            divider_press: None,
+            divider_drag: None,
             status_shown: None,
             autosave: None,
             _activation: activation,
@@ -327,6 +336,105 @@ impl KimboWindow {
         if !closes_window {
             self.autosave_now(cx);
         }
+    }
+
+    /// Closes pane `pane` of tab `tab` ([`Tabs::close_pane`]). A tab's
+    /// last pane closes the tab through [`KimboWindow::close_tab`], so the
+    /// last tab saves the session without it before the window closes.
+    pub fn close_pane(
+        &mut self,
+        tab: usize,
+        pane: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.close_pane(tab, pane, window, cx) {
+            self.close_tab(tab, window, cx);
+            return;
+        }
+        // The tab's saved folder follows its focused pane, which may have
+        // changed.
+        self.autosave_now(cx);
+    }
+
+    /// Focuses pane `pane` of the tab in front ([`Tabs::focus_pane`]): a
+    /// click in the pane. The saved folder follows the focused pane.
+    /// A press on the pane that is already focused, with its view
+    /// holding the keys, changes nothing: no re-render, no autosave.
+    pub fn focus_pane(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs.is_empty() {
+            let panes = self.tabs.panes(self.tabs.active());
+            if panes.active() == pane
+                && panes
+                    .active_view()
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
+            {
+                return;
+            }
+        }
+        self.tabs.focus_pane(pane, window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// A primary press on `split`'s divider: where a drag would start
+    /// from ([`crate::panes::render`]).
+    pub(crate) fn press_divider(&mut self, press: DraggedDivider) {
+        self.divider_press = Some(press);
+    }
+
+    /// gpui started the drag of the divider last pressed: it is live
+    /// until the button is released (anywhere, also outside the window).
+    pub(crate) fn start_divider_drag(&mut self, cx: &mut Context<Self>) {
+        self.divider_drag = self.divider_press.take();
+        cx.notify();
+    }
+
+    /// The divider drag in progress, if any.
+    pub(crate) fn divider_drag(&self, cx: &App) -> Option<&DraggedDivider> {
+        self.divider_drag.as_ref().filter(|_| cx.has_active_drag())
+    }
+
+    /// The pointer moved to `pointer` in a drag of `split`'s divider, in
+    /// a split `container_len` long: the split's first child takes the
+    /// pointer's travel since the press, each side at least `MIN_PANE`.
+    pub(crate) fn drag_divider(
+        &mut self,
+        split: SplitId,
+        container_len: f32,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.divider_drag.as_ref().filter(|d| d.split == split) else {
+            return;
+        };
+        let delta = match drag.direction {
+            SplitDirection::Right => pointer.x - drag.start.x,
+            SplitDirection::Down => pointer.y - drag.start.y,
+        };
+        let ratio = dragged_ratio(drag.start_ratio, container_len, f32::from(delta));
+        self.tabs.set_split_ratio(split, ratio, cx);
+    }
+
+    /// The next (`forward`) or previous pane of the tab in front
+    /// ([`Tabs::focus_cycle`]): ⌘↓ and ⌘→, ⌘↑ and ⌘←.
+    fn focus_cycle(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.focus_cycle(forward, window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// Closes the focused pane of the tab in front: the one entry point of
+    /// ⌘W, File > Close Pane and (later) the palette. A window with no
+    /// terminal closes.
+    pub fn request_close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            self.close_window(window, cx);
+            return;
+        }
+        let tab = self.tabs.active();
+        let pane = self.tabs.panes(tab).active();
+        self.close_pane(tab, pane, window, cx);
     }
 
     /// Closes the window (red light, Window > Close) after saving the
@@ -485,14 +593,29 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
-    /// Closes the tab in front (⌘W); the last tab closes the window, as
-    /// does a window with no terminal.
+    /// Closes the tab in front with all its panes (⌘⇧W); the last tab
+    /// closes the window, as does a window with no terminal.
     fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
             self.close_window(window, cx);
         } else {
             let ix = self.tabs.active();
             self.close_tab(ix, window, cx);
+        }
+    }
+
+    /// Splits the focused pane of the tab in front (⌘D right, ⌘⇧D down).
+    /// A shell that cannot start is logged, the bell rings, and nothing
+    /// changes.
+    pub fn split(
+        &mut self,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.tabs.split_active(direction, window, cx) {
+            log::error!("could not split the pane: {error:#}");
+            window.play_system_bell();
         }
     }
 
@@ -515,8 +638,9 @@ impl KimboWindow {
         slug
     }
 
-    /// What the pane head and status bar show: the override when one is
-    /// set, else the tab in front's; `None` with no terminal.
+    /// What the status bar (and the focused pane's head) show: the
+    /// override when one is set, else the focused pane's of the tab in
+    /// front; `None` with no terminal.
     pub fn pane_info(&self) -> Option<PaneInfo> {
         if let Some(info) = &self.pane_info_override {
             return Some(info.clone());
@@ -548,6 +672,11 @@ impl KimboWindow {
 
 impl Render for KimboWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A released drag (gpui drops it on any mouse up) ends the
+        // divider's live state.
+        if !cx.has_active_drag() {
+            self.divider_drag = None;
+        }
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
         let name: SharedString = if self.tabs.is_empty() {
@@ -562,12 +691,17 @@ impl Render for KimboWindow {
             .as_ref()
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
-        let row = tab_row(&self.tabs, look, &cx.entity(), window);
-        let content_background = look.color(TokenKey::Bg);
-        // With one pane per tab, the pane is focused when its window is.
-        let head = info
-            .as_ref()
-            .map(|info| pane_head(info, self.focused, look));
+        let root = cx.entity();
+        let row = tab_row(&self.tabs, look, &root, window);
+        let panes = pane_area(
+            &self.tabs,
+            look,
+            self.focused,
+            self.pane_info_override.as_ref(),
+            self.divider_drag(cx).map(|d| d.split),
+            &root,
+            cx,
+        );
         let status = status_bar_with(self.status_shown.as_ref(), look);
         let mascot = badge(&look.mascot, look);
         div()
@@ -599,8 +733,21 @@ impl Render for KimboWindow {
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(
+                cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
+            )
+            .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split(SplitDirection::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                this.split(SplitDirection::Down, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneUp, w, cx| this.focus_cycle(false, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneLeft, w, cx| this.focus_cycle(false, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneDown, w, cx| this.focus_cycle(true, w, cx)))
+            .on_action(cx.listener(|this, _: &FocusPaneRight, w, cx| this.focus_cycle(true, w, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.activate_next(window, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.activate_prev(window, cx)))
             .on_action(cx.listener(|this, _: &SelectTab1, w, cx| this.activate_tab(0, w, cx)))
@@ -616,23 +763,12 @@ impl Render for KimboWindow {
             .size_full()
             .flex()
             .flex_col()
-            // Title bar, tab row, the pane (its head, then the terminal in
-            // front), the status bar; the badge floats over them.
+            // Title bar, tab row, the panes of the tab in front (each its
+            // head over its terminal), the status bar; the badge floats
+            // over them.
             .child(self.title_bar.clone())
             .child(row)
-            .child(match self.tabs.active_view() {
-                // The terminal paints its own background (the engine's,
-                // which a program may change), at the window opacity, over
-                // its padding too.
-                Some(terminal) => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(head)
-                    .child(terminal.clone()),
-                None => div().flex_1().bg(content_background),
-            })
+            .child(panes)
             .child(status)
             .children(mascot)
     }

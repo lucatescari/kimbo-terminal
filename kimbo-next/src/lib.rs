@@ -9,6 +9,7 @@ pub mod engine;
 pub mod look;
 mod menus;
 pub mod pane;
+pub mod panes;
 pub mod platform;
 pub mod self_test;
 pub mod startup;
@@ -32,8 +33,11 @@ actions!(
         CloseWindow,
         /// Open a tab in front (File > New Tab, ⌘T).
         NewTab,
-        /// Close the tab in front, and the window with its last tab
-        /// (File > Close Tab, ⌘W).
+        /// Close the focused pane; a tab's last pane closes the tab, and
+        /// the window with its last tab (File > Close Pane, ⌘W).
+        ClosePane,
+        /// Close the tab in front with all its panes, and the window with
+        /// its last tab (File > Close Tab, ⌘⇧W).
         CloseTab,
         /// The next tab, wrapping (⌃Tab).
         NextTab,
@@ -57,6 +61,22 @@ actions!(
         ToggleFullscreen,
         /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
         Quit,
+        /// Split the focused pane: a new pane to its right
+        /// (View > Split Right, ⌘D).
+        SplitRight,
+        /// Split the focused pane: a new pane below it
+        /// (View > Split Down, ⌘⇧D).
+        SplitDown,
+        /// Focus the previous pane of the tab in front, in tree order,
+        /// wrapping (⌘↑). Today's app ignores the direction: ⌘↑ and ⌘← go
+        /// back, ⌘↓ and ⌘→ forward.
+        FocusPaneUp,
+        /// The next pane, wrapping (⌘↓).
+        FocusPaneDown,
+        /// The previous pane, wrapping (⌘←).
+        FocusPaneLeft,
+        /// The next pane, wrapping (⌘→).
+        FocusPaneRight,
         /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
@@ -76,10 +96,10 @@ impl gpui::Global for QuitRequests {}
 ///
 /// The menu items take their shortcuts from these bindings (gpui looks the
 /// action up in the keymap when it builds each `NSMenuItem`), so ⌘Q, ⌘T,
-/// ⌘W, ⌘M and ⌃⌘F stay on the menu items. Without them those keys would
-/// fall through to macOS defaults. ⌘W is Close Tab (File menu), which
-/// closes the window with its last tab; Window > Close (CloseWindow) has no
-/// key of its own.
+/// ⌘W, ⌘⇧W, ⌘D, ⌘⇧D, ⌘M and ⌃⌘F stay on the menu items. Without them those
+/// keys would fall through to macOS defaults. ⌘W is Close Pane and ⌘⇧W
+/// Close Tab (File menu); a tab's last pane closes the tab, and the last
+/// tab the window. Window > Close (CloseWindow) has no key of its own.
 ///
 /// Installs the built-in [`look::Look`] unless one is set already, so tests
 /// and `--bench` never read the user's files; [`run`] then installs the
@@ -90,7 +110,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-t", NewTab, None),
-        KeyBinding::new("cmd-w", CloseTab, None),
+        KeyBinding::new("cmd-w", ClosePane, None),
+        KeyBinding::new("cmd-shift-w", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         KeyBinding::new("cmd-1", SelectTab1, None),
@@ -105,6 +126,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-m", MinimizeWindow, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
+        KeyBinding::new("cmd-d", SplitRight, None),
+        KeyBinding::new("cmd-shift-d", SplitDown, None),
+        KeyBinding::new("cmd-up", FocusPaneUp, None),
+        KeyBinding::new("cmd-down", FocusPaneDown, None),
+        KeyBinding::new("cmd-left", FocusPaneLeft, None),
+        KeyBinding::new("cmd-right", FocusPaneRight, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,
