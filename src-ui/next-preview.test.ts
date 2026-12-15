@@ -15,8 +15,10 @@ const fake = vi.hoisted(() => ({
   running: false,
   checks: [] as Array<unknown>,
   nextCheck: null as null | (() => unknown),
-  downloadError: null as null | string,
+  downloadError: null as null | unknown,
   calls: [] as string[],
+  snapshot: { kind: "idle" } as Record<string, unknown>,
+  last: null as null | { event: string; data?: unknown },
 }));
 
 vi.mock("@tauri-apps/api/core", () => {
@@ -40,6 +42,14 @@ vi.mock("@tauri-apps/api/core", () => {
         }
         return undefined;
       }
+      if (cmd === "next_preview_attach") {
+        // Like NextPreviewState::attach_if_running: follow, never start.
+        const ch = args!.onEvent as { onmessage: ((e: unknown) => void) | null };
+        if (!fake.running) return { attached: false, state: fake.snapshot };
+        fake.subscribers.push(ch);
+        if (fake.last) ch.onmessage?.(fake.last);
+        return { attached: true, state: fake.snapshot };
+      }
       return undefined;
     }),
   };
@@ -60,6 +70,15 @@ const flush = async (): Promise<void> => {
 
 function emit(ev: Ev): void {
   const terminal = ["opened", "failed", "cancelled"].includes(ev.event);
+  fake.last = ev;
+  if (ev.event === "progress") fake.snapshot = { kind: "downloading", ...(ev.data as object) };
+  if (ev.event === "verifying") fake.snapshot = { kind: "verifying" };
+  if (ev.event === "opened") fake.snapshot = { kind: "opened", ...(ev.data as object) };
+  if (ev.event === "failed") {
+    const d = ev.data as { kind: string; detail: string };
+    fake.snapshot = { kind: "failed", reason: d.kind, detail: d.detail };
+  }
+  if (ev.event === "cancelled") fake.snapshot = { kind: "idle" };
   if (terminal) fake.running = false;
   for (const s of fake.subscribers) s.onmessage?.(ev);
   if (terminal) fake.subscribers.length = 0;
@@ -107,6 +126,8 @@ beforeEach(() => {
   fake.nextCheck = null;
   fake.downloadError = null;
   fake.calls.length = 0;
+  fake.snapshot = { kind: "idle" };
+  fake.last = null;
 });
 
 afterEach(() => {
@@ -145,6 +166,12 @@ describe("renderNextPreviewRow", () => {
     ["failed disk", { kind: "failed", reason: "disk", detail: "No space left on device" },
       "Couldn't save the download: No space left on device.",
       [{ label: "Try again", primary: false, ghost: false, disabled: false }]],
+    ["setup unsigned", { kind: "setup", reason: "unsigned" },
+      "This Kimbo build is not signed, so it can't install the preview.", []],
+    ["setup caches", { kind: "setup", reason: "caches" },
+      "Couldn't find the caches folder, so Kimbo can't save the download.", []],
+    ["setup key", { kind: "setup", reason: "key" },
+      "This Kimbo build is missing its update key, so it can't check the download.", []],
   ];
 
   it.each(cases)("renders each state's copy and buttons: %s", (_name, state, copy, btns) => {
@@ -319,15 +346,26 @@ describe("mountNextPreview", () => {
       "The download didn't pass its safety check, so Kimbo deleted it. Try again later.");
   });
 
-  it("shows a download command error instead of a blank row", async () => {
+  it.each([
+    [{ kind: "network", detail: "error sending request" },
+      "The download stopped. Check your connection and try again.", ["Try again"]],
+    [{ kind: "none" }, "No preview is available right now.", []],
+    [{ kind: "setup", reason: "unsigned", detail: "this Kimbo build is not signed" },
+      "This Kimbo build is not signed, so it can't install the preview.", []],
+    [{ kind: "setup", reason: "caches", detail: "Couldn't find the caches folder." },
+      "Couldn't find the caches folder, so Kimbo can't save the download.", []],
+    [{ kind: "setup", reason: "key", detail: "The updater public key is missing." },
+      "This Kimbo build is missing its update key, so it can't check the download.", []],
+  ])("shows a typed download error in plain words: %o", async (err, copy, labels) => {
     fake.nextCheck = () => info();
     const c = mount();
     await flush();
-    fake.downloadError = "error sending request";
+    fake.downloadError = err;
     btn(c, "Download Kimbo Next").click();
     await flush();
-    expect(text(c)).toBe("The download stopped. Check your connection and try again.");
-    expect(btn(c, "Try again")).toBeTruthy();
+    expect(text(c)).toBe(copy);
+    expect(buttons(c).map((b) => b.label)).toEqual(labels);
+    if (err.kind === "setup") expect(text(c)).not.toMatch(/connection/i);
   });
 
   it("shows a finished download from the snapshot when the view opens later", async () => {
@@ -348,6 +386,7 @@ describe("mountNextPreview", () => {
     fake.nextCheck = () => info({ state: { kind: "downloading", downloaded: 0, total: 42_991_616 } });
     const b = mount();
     await flush();
+    expect(fake.calls).toContain("next_preview_attach");
     emit({ event: "progress", data: { downloaded: 15_938_355, total: 42_991_616 } });
     expect(text(b)).toBe("Downloading 37%, 15.2 MB of 41.0 MB");
     emit({ event: "verifying" });
@@ -355,6 +394,46 @@ describe("mountNextPreview", () => {
     expect(text(b)).toBe("The installer is open. Drag Kimbo Next to Applications.");
     expect(text(a)).toBe("The installer is open. Drag Kimbo Next to Applications.");
     expect(fake.starts).toBe(1);
+  });
+
+  it("a view that re-attaches after the download ended starts nothing", async () => {
+    fake.nextCheck = () => info();
+    const a = mount();
+    await flush();
+    btn(a, "Download Kimbo Next").click();
+    await flush();
+    // B's check saw the download running, but it ends before B attaches.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    fake.nextCheck = async () => {
+      await gate;
+      return info({ state: { kind: "downloading", downloaded: 0, total: 42_991_616 } });
+    };
+    const b = mount();
+    await flush();
+    emit({ event: "verifying" });
+    emit({ event: "opened", data: { path: "/tmp/Kimbo-Next_0.1.4.dmg" } });
+    release();
+    await flush();
+    expect(fake.starts).toBe(1);
+    expect(fake.running).toBe(false);
+    expect(text(b)).toBe("The installer is open. Drag Kimbo Next to Applications.");
+  });
+
+  it("a focus re-check follows a download another window started, without starting one", async () => {
+    fake.nextCheck = () => info();
+    const c = mount();
+    await flush();
+    // Another window starts the download.
+    fake.running = true;
+    fake.starts = 1;
+    fake.nextCheck = () => info({ state: { kind: "downloading", downloaded: 0, total: 42_991_616 } });
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    emit({ event: "progress", data: { downloaded: 15_938_355, total: 42_991_616 } });
+    expect(text(c)).toBe("Downloading 37%, 15.2 MB of 41.0 MB");
+    expect(fake.starts).toBe(1);
+    expect(fake.calls).not.toContain("next_preview_download");
   });
 
   it("re-checks on window focus and moves Opened to Installed", async () => {
@@ -379,6 +458,8 @@ describe("mountNextPreview", () => {
     c.remove();
     window.dispatchEvent(new Event("focus"));
     await flush();
+    // Put it back: a listener that was not removed would check again now.
+    document.body.appendChild(c);
     window.dispatchEvent(new Event("focus"));
     await flush();
     expect(fake.calls.filter((x) => x === "next_preview_check")).toHaveLength(1);

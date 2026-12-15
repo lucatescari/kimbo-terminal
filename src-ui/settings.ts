@@ -153,8 +153,17 @@ export async function openSettingsToCategory(cat: SettingsCategory): Promise<voi
   else render();
 }
 
+/** Disposer of the Kimbo Next row on the About page, if one is mounted. */
+let disposeNextPreview: (() => void) | null = null;
+
+function disposeNextPreviewRow(): void {
+  disposeNextPreview?.();
+  disposeNextPreview = null;
+}
+
 export function hideSettings(): void {
   visible = false;
+  disposeNextPreviewRow();
   if (overlayEl) {
     overlayEl.remove();
     overlayEl = null;
@@ -341,6 +350,8 @@ function renderActive(): void {
   for (const btn of sideEl.querySelectorAll<HTMLButtonElement>(".nav")) {
     btn.classList.toggle("active", btn.dataset.navId === activeCategory);
   }
+  // The page is rebuilt (or replaced), so the old row stops listening.
+  disposeNextPreviewRow();
   mainEl.innerHTML = "";
   switch (activeCategory) {
     case "general":     renderGeneral(mainEl); break;
@@ -1589,7 +1600,6 @@ async function renderAbout(el: HTMLElement): Promise<void> {
   // removing the row (or closing Settings) never stops it.
   const nextPreviewSlot = document.createElement("div");
   nextPreviewSlot.className = "next-preview-slot";
-  let disposeNextPreview: (() => void) | null = null;
   const syncNextPreview = (channel: string): void => {
     if (channel === "unstable") {
       if (nextPreviewSlot.childElementCount > 0) return;
@@ -1608,10 +1618,10 @@ async function renderAbout(el: HTMLElement): Promise<void> {
       statusArea.className = "next-preview-status-area";
       block.appendChild(statusArea);
       nextPreviewSlot.appendChild(block);
+      disposeNextPreviewRow();
       disposeNextPreview = mountNextPreview(statusArea);
     } else {
-      disposeNextPreview?.();
-      disposeNextPreview = null;
+      disposeNextPreviewRow();
       nextPreviewSlot.replaceChildren();
     }
   };

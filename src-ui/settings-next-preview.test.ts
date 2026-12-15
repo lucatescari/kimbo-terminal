@@ -47,6 +47,17 @@ const invokeMock = vi.hoisted(() =>
       }
       return undefined;
     }
+    if (cmd === "next_preview_attach") {
+      // Like NextPreviewState::attach_if_running: follow, never start.
+      const ch = args!.onEvent as { onmessage: ((e: unknown) => void) | null };
+      if (!fake.running) return { attached: false, state: { kind: "idle" } };
+      fake.subscribers.push(ch);
+      if (fake.last) ch.onmessage?.({ event: "progress", data: fake.last });
+      return {
+        attached: true,
+        state: { kind: "downloading", downloaded: fake.last?.downloaded ?? 0, total: fake.last?.total ?? null },
+      };
+    }
     return undefined;
   }),
 );
@@ -104,6 +115,20 @@ vi.mock("./ui-prefs", () => ({
 }));
 
 import { openSettingsToCategory, hideSettings } from "./settings";
+
+// Window "focus" listeners that are still registered. The row's controller
+// adds one; a view Settings no longer shows must have removed it.
+const focusListeners = new Set<unknown>();
+const realAdd = window.addEventListener.bind(window);
+const realRemove = window.removeEventListener.bind(window);
+window.addEventListener = ((type: string, fn: EventListenerOrEventListenerObject, opts?: unknown) => {
+  if (type === "focus") focusListeners.add(fn);
+  realAdd(type, fn, opts as AddEventListenerOptions);
+}) as typeof window.addEventListener;
+window.removeEventListener = ((type: string, fn: EventListenerOrEventListenerObject, opts?: unknown) => {
+  if (type === "focus") focusListeners.delete(fn);
+  realRemove(type, fn, opts as EventListenerOptions);
+}) as typeof window.removeEventListener;
 
 DEFAULT_CONFIG_REF.value = {
   general: { default_shell: "/bin/zsh", default_layout: "single" },
@@ -208,5 +233,34 @@ describe("Settings > About: Kimbo Next preview row", () => {
     // The new view follows the same download.
     emit({ event: "progress", data: { downloaded: 21_495_808, total: 42_991_616 } });
     expect(status()).toBe("Downloading 50%, 20.5 MB of 41.0 MB");
+  });
+
+  it("stops the row's focus listener when Settings closes", async () => {
+    fake.channel = "unstable";
+    const before = focusListeners.size;
+    await openAbout();
+    expect(focusListeners.size).toBe(before + 1);
+    hideSettings();
+    expect(focusListeners.size).toBe(before);
+  });
+
+  it("keeps one live row when About re-renders, and none on another page", async () => {
+    fake.channel = "unstable";
+    const before = focusListeners.size;
+    await openAbout();
+    expect(focusListeners.size).toBe(before + 1);
+    // "Check for updates" rebuilds the whole panel through render().
+    clickButton("Check for updates");
+    await flush();
+    expect(status()).toBe("Version 0.1.4, 41 MB.");
+    expect(focusListeners.size).toBe(before + 1);
+    // Re-opening on About also re-renders it.
+    await openSettingsToCategory("about");
+    await flush();
+    expect(focusListeners.size).toBe(before + 1);
+    const nav = document.querySelector<HTMLButtonElement>('.nav[data-nav-id="appearance"]')!;
+    nav.click();
+    await flush();
+    expect(focusListeners.size).toBe(before);
   });
 });

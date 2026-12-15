@@ -406,12 +406,15 @@ fn apple_requirement(team: &str) -> String {
     )
 }
 
+/// The running Kimbo's Team ID, or None for an unsigned or ad hoc build.
+pub fn own_team_id() -> Option<String> {
+    own_app_bundle().and_then(|app| team_id_of(&app))
+}
+
 /// The DMG must carry a valid Developer ID signature from the same Team as
 /// the running Kimbo.
 pub fn apple_check_production(dmg: &Path) -> Result<(), String> {
-    let team = own_app_bundle()
-        .and_then(|app| team_id_of(&app))
-        .ok_or_else(|| "this Kimbo build is not signed".to_string())?;
+    let team = own_team_id().ok_or_else(|| "this Kimbo build is not signed".to_string())?;
     let out = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
         .arg(format!("-R={}", apple_requirement(&team)))

@@ -11,6 +11,9 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 
 export type FailReason = "network" | "verify" | "disk";
 
+/** Why this Kimbo can't download the preview at all (retrying won't help). */
+export type SetupReason = "unsigned" | "caches" | "key";
+
 export type RowState =
   | { kind: "checking" }
   | { kind: "none" }
@@ -21,7 +24,8 @@ export type RowState =
   | { kind: "opened" }
   | { kind: "installed"; version: string }
   | { kind: "update"; version: string; installed: string }
-  | { kind: "failed"; reason: FailReason; detail: string };
+  | { kind: "failed"; reason: FailReason; detail: string }
+  | { kind: "setup"; reason: SetupReason };
 
 export interface RowActions {
   download(): void;
@@ -47,6 +51,18 @@ export interface NextPreviewInfo {
   update_available: boolean;
   state: DownloadState;
 }
+
+/** `NextPreviewAttach` from Rust (`next_preview_attach`). */
+export interface NextPreviewAttach {
+  attached: boolean;
+  state: DownloadState;
+}
+
+/** `StartError` from Rust: why `next_preview_download` did not start. */
+export type StartError =
+  | { kind: "none" }
+  | { kind: "network"; detail: string }
+  | { kind: "setup"; reason: SetupReason; detail: string };
 
 export type NextPreviewEvent =
   | { event: "progress"; data: { downloaded: number; total: number | null } }
@@ -94,6 +110,15 @@ function statusText(state: RowState): string {
           return "The download didn't pass its safety check, so Kimbo deleted it. Try again later.";
         case "disk":
           return `Couldn't save the download: ${state.detail}.`;
+      }
+    case "setup":
+      switch (state.reason) {
+        case "unsigned":
+          return "This Kimbo build is not signed, so it can't install the preview.";
+        case "caches":
+          return "Couldn't find the caches folder, so Kimbo can't save the download.";
+        case "key":
+          return "This Kimbo build is missing its update key, so it can't check the download.";
       }
   }
 }
@@ -178,6 +203,7 @@ export function renderNextPreviewRow(state: RowState, actions: RowActions): HTML
       break;
     case "none":
     case "verifying":
+    case "setup":
       break;
   }
   if (btns.length > 0) {
@@ -223,7 +249,20 @@ export function stateFromInfo(info: NextPreviewInfo): RowState {
   }
 }
 
-const NO_PREVIEW = "No preview is available right now.";
+/** The row for a typed `next_preview_download` error. */
+function stateFromStartError(e: unknown): RowState {
+  const err = e as Partial<StartError> | null;
+  if (err && typeof err === "object") {
+    if (err.kind === "none") return { kind: "none" };
+    if (err.kind === "setup" && "reason" in err && err.reason) {
+      return { kind: "setup", reason: err.reason };
+    }
+    if (err.kind === "network" && "detail" in err) {
+      return { kind: "failed", reason: "network", detail: String(err.detail) };
+    }
+  }
+  return { kind: "failed", reason: "network", detail: String(e) };
+}
 
 /**
  * Drive the row inside `container`: check, attach to a running download,
@@ -289,27 +328,42 @@ export function mountNextPreview(container: HTMLElement): () => void {
     }
   };
 
-  /** Subscribe to the shared download (and start it if none runs). */
-  const subscribe = async (): Promise<void> => {
-    if (attached) return;
-    attached = true;
+  const newChannel = (): Channel<NextPreviewEvent> => {
     const channel = new Channel<NextPreviewEvent>();
     channel.onmessage = onEvent;
+    return channel;
+  };
+
+  /** Start the shared download (or follow it if one already runs). */
+  const startDownload = async (): Promise<void> => {
+    if (attached) return;
+    attached = true;
+    show({ kind: "downloading", downloaded: 0, total: info?.size ?? null });
     try {
-      await invoke("next_preview_download", { onEvent: channel });
+      await invoke("next_preview_download", { onEvent: newChannel() });
     } catch (e) {
-      // An early error (offline, no preview, missing key) keeps no
-      // subscription on the Rust side.
+      // An early error keeps no subscription on the Rust side.
       attached = false;
-      const detail = String(e);
-      show(detail === NO_PREVIEW ? { kind: "none" } : { kind: "failed", reason: "network", detail });
+      show(stateFromStartError(e));
     }
   };
 
-  const startDownload = async (): Promise<void> => {
+  /** Follow a running download; never starts one. */
+  const attachIfRunning = async (): Promise<void> => {
     if (attached) return;
-    show({ kind: "downloading", downloaded: 0, total: info?.size ?? null });
-    await subscribe();
+    attached = true;
+    let res: NextPreviewAttach;
+    try {
+      res = await invoke<NextPreviewAttach>("next_preview_attach", { onEvent: newChannel() });
+    } catch (e) {
+      attached = false;
+      console.warn("next_preview_attach:", e);
+      return;
+    }
+    if (res.attached || disposed) return;
+    // The download ended between the check and the attach.
+    attached = false;
+    if (info) show(stateFromInfo({ ...info, state: res.state }));
   };
 
   const check = async (loud: boolean): Promise<void> => {
@@ -331,7 +385,7 @@ export function mountNextPreview(container: HTMLElement): () => void {
     if (attached) return;
     const next = stateFromInfo(fresh);
     show(next);
-    if (next.kind === "downloading" || next.kind === "verifying") await subscribe();
+    if (next.kind === "downloading" || next.kind === "verifying") await attachIfRunning();
   };
 
   const onFocus = (): void => {

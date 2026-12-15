@@ -383,6 +383,7 @@ fn main() {
             commands::update::reinstall_stable,
             commands::next_preview::next_preview_check,
             commands::next_preview::next_preview_download,
+            commands::next_preview::next_preview_attach,
             commands::next_preview::next_preview_cancel,
             commands::next_preview::next_preview_open_installed,
             commands::next_preview::next_preview_reveal,

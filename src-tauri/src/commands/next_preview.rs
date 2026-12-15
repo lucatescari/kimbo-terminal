@@ -79,6 +79,37 @@ pub struct NextPreviewInfo {
     pub state: DownloadState,
 }
 
+/// What `next_preview_attach` found: whether this view now follows a
+/// running download, and the download state read at the same time.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct NextPreviewAttach {
+    pub attached: bool,
+    pub state: DownloadState,
+}
+
+/// Why `next_preview_download` could not start, as the Settings row needs it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum StartError {
+    /// No preview is published right now.
+    None,
+    /// The manifest could not be fetched or read.
+    Network { detail: String },
+    /// This Kimbo cannot download the preview at all; retrying won't help.
+    Setup { reason: SetupReason, detail: String },
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SetupReason {
+    /// Not a Developer ID signed Kimbo, so the DMG's Team ID can't be matched.
+    Unsigned,
+    /// No caches folder to download into.
+    Caches,
+    /// The updater public key is missing from the config.
+    Key,
+}
+
 type Sink = Box<dyn Fn(&NextPreviewEvent) -> bool + Send + Sync>;
 
 /// Runs once the DMG is verified (opens it); an error becomes a disk failure.
@@ -238,6 +269,19 @@ impl NextPreviewState {
         running
     }
 
+    /// Follow the running download, but never start one. Returns whether it
+    /// attached and the download state, so a view that opens after the job
+    /// ended shows the finished state instead.
+    pub fn attach_if_running(&self, sink: Sink) -> (bool, DownloadState) {
+        let sub = self.subscribe(sink);
+        let running = sub.running();
+        let state = self.snapshot();
+        if running {
+            sub.keep();
+        }
+        (running, state)
+    }
+
     /// Remove stale `*.part` files from `dir` unless a download runs. The
     /// check and the removal happen under the state lock, so a download
     /// cannot start in between and lose its partial file.
@@ -386,26 +430,67 @@ pub async fn next_preview_check(
     })
 }
 
+/// Follow a running download without ever starting one (a Settings view
+/// that opens, or re-checks on focus, while a download may be running).
+#[tauri::command]
+pub async fn next_preview_attach(
+    state: tauri::State<'_, NextPreviewState>,
+    on_event: tauri::ipc::Channel<NextPreviewEvent>,
+) -> Result<NextPreviewAttach, String> {
+    let (attached, state) =
+        state.attach_if_running(Box::new(move |e| on_event.send(e.clone()).is_ok()));
+    Ok(NextPreviewAttach { attached, state })
+}
+
+/// What a download needs before it starts: a signed Kimbo (the DMG must
+/// match its Team ID), a caches folder and the updater key.
+fn setup_checks(
+    signed: bool,
+    dir: Option<PathBuf>,
+    pubkey: Result<String, String>,
+) -> Result<(PathBuf, String), StartError> {
+    if !signed {
+        return Err(StartError::Setup {
+            reason: SetupReason::Unsigned,
+            detail: "this Kimbo build is not signed".into(),
+        });
+    }
+    let dir = dir.ok_or_else(|| StartError::Setup {
+        reason: SetupReason::Caches,
+        detail: "Couldn't find the caches folder.".into(),
+    })?;
+    let pubkey = pubkey.map_err(|detail| StartError::Setup {
+        reason: SetupReason::Key,
+        detail,
+    })?;
+    Ok((dir, pubkey))
+}
+
 /// Start the download, or only subscribe when one already runs.
 #[tauri::command]
 pub async fn next_preview_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, NextPreviewState>,
     on_event: tauri::ipc::Channel<NextPreviewEvent>,
-) -> Result<(), String> {
+) -> Result<(), StartError> {
     // Every early return below drops `sub`, which removes the sink again.
     let sub = state.subscribe(Box::new(move |e| on_event.send(e.clone()).is_ok()));
     if sub.running() {
         sub.keep();
         return Ok(());
     }
+    // Before any network: an unsigned build would download the whole DMG
+    // only to fail the Team ID check at the end.
+    let (dir, pubkey_b64) = setup_checks(
+        download::own_team_id().is_some(),
+        download::cache_dir(),
+        updater_pubkey(&app),
+    )?;
     let source = Source::github();
     let manifest = download::fetch_manifest(&source)
-        .await?
-        .ok_or_else(|| "No preview is available right now.".to_string())?;
-    let dir =
-        download::cache_dir().ok_or_else(|| "Couldn't find the caches folder.".to_string())?;
-    let pubkey_b64 = updater_pubkey(&app)?;
+        .await
+        .map_err(|detail| StartError::Network { detail })?
+        .ok_or(StartError::None)?;
     let opener_app = app.clone();
     state.start(DownloadJob {
         source,
@@ -741,6 +826,125 @@ mod tests {
         assert!(
             rx_stale.try_recv().is_err(),
             "a dropped subscription still got events"
+        );
+    }
+
+    #[test]
+    fn attach_after_the_job_ended_starts_nothing() {
+        // A second Settings view re-attaching (on open or on focus) must
+        // only follow a running download, never start one.
+        let server = Server::start(Mode::Good);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (opened_tx, opened_rx) = mpsc::channel();
+        let (sink_a, rx_a) = sink();
+        state.attach(sink_a);
+        assert!(state.start(job(&server, tmp.path(), opened_tx)));
+        until_terminal(&rx_a);
+        opened_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let generation = state.lock().generation;
+        let before = state.snapshot();
+        assert!(matches!(before, DownloadState::Opened { .. }), "{before:?}");
+
+        let (late, rx_late) = sink();
+        let (attached, snapshot) = state.attach_if_running(late);
+        assert!(!attached, "nothing runs, so nothing to follow");
+        assert_eq!(snapshot, before, "the finished state comes back");
+        let inner = state.lock();
+        assert_eq!(inner.generation, generation, "a job was started");
+        assert!(!inner.running, "a download is running");
+        assert!(inner.sinks.is_empty(), "the late sink was kept");
+        drop(inner);
+        assert!(rx_late.try_recv().is_err(), "an old event was replayed");
+        assert!(opened_rx.try_recv().is_err(), "something was opened again");
+    }
+
+    #[test]
+    fn attach_while_running_follows_the_download() {
+        let server = Server::start(Mode::Slow);
+        let tmp = tempfile::tempdir().unwrap();
+        let state = NextPreviewState::default();
+        let (sink_a, rx_a) = sink();
+        state.attach(sink_a);
+        assert!(state.start(job(&server, tmp.path(), mpsc::channel().0)));
+        assert!(is_progress(&recv(&rx_a)));
+        let generation = state.lock().generation;
+
+        let (late, rx_late) = sink();
+        let (attached, snapshot) = state.attach_if_running(late);
+        assert!(attached);
+        assert!(
+            matches!(snapshot, DownloadState::Downloading { .. }),
+            "{snapshot:?}"
+        );
+        assert!(is_progress(&recv(&rx_late)), "the latest event is replayed");
+        assert!(state.cancel());
+        assert_eq!(
+            until_terminal(&rx_late).last(),
+            Some(&NextPreviewEvent::Cancelled)
+        );
+        assert_eq!(
+            state.lock().generation,
+            generation + 1,
+            "only cancel bumps it"
+        );
+    }
+
+    #[test]
+    fn setup_checks_name_what_is_missing() {
+        let dir = PathBuf::from("/tmp/caches");
+        let key = || Ok::<_, String>("KEY".to_string());
+        assert_eq!(
+            setup_checks(false, Some(dir.clone()), key()),
+            Err(StartError::Setup {
+                reason: SetupReason::Unsigned,
+                detail: "this Kimbo build is not signed".into(),
+            })
+        );
+        assert!(matches!(
+            setup_checks(true, None, key()),
+            Err(StartError::Setup {
+                reason: SetupReason::Caches,
+                ..
+            })
+        ));
+        assert!(matches!(
+            setup_checks(true, Some(dir.clone()), Err("gone".into())),
+            Err(StartError::Setup {
+                reason: SetupReason::Key,
+                ..
+            })
+        ));
+        assert_eq!(
+            setup_checks(true, Some(dir.clone()), key()),
+            Ok((dir, "KEY".into()))
+        );
+    }
+
+    #[test]
+    fn start_errors_serialize_as_the_frontend_expects() {
+        let j = |e: &StartError| serde_json::to_value(e).unwrap();
+        assert_eq!(j(&StartError::None), serde_json::json!({"kind": "none"}));
+        assert_eq!(
+            j(&StartError::Network {
+                detail: "offline".into()
+            }),
+            serde_json::json!({"kind": "network", "detail": "offline"})
+        );
+        assert_eq!(
+            j(&StartError::Setup {
+                reason: SetupReason::Unsigned,
+                detail: "x".into()
+            }),
+            serde_json::json!({"kind": "setup", "reason": "unsigned", "detail": "x"})
+        );
+        assert_eq!(
+            serde_json::to_value(NextPreviewAttach {
+                attached: false,
+                state: DownloadState::Idle
+            })
+            .unwrap(),
+            serde_json::json!({"attached": false, "state": {"kind": "idle"}})
         );
     }
 
