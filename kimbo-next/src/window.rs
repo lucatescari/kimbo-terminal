@@ -16,6 +16,8 @@ use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
+use crate::palette::model::PaletteMode;
+use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
@@ -25,7 +27,7 @@ use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
+    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -59,6 +61,10 @@ pub struct KimboWindow {
     status_shown: Option<(String, String)>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
+    /// The command palette, while it is open; drawn over everything.
+    palette: Option<Entity<CommandPalette>>,
+    /// The window's subscription to the open palette's events.
+    palette_events: Option<Subscription>,
     _activation: Subscription,
     _look: Subscription,
     _cwd_poll: Task<()>,
@@ -253,6 +259,8 @@ impl KimboWindow {
             divider_drag: None,
             status_shown: None,
             autosave: None,
+            palette: None,
+            palette_events: None,
             _activation: activation,
             _look: look_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
@@ -680,6 +688,67 @@ impl KimboWindow {
         self.status_shown.as_ref()
     }
 
+    /// The command palette, while it is open.
+    pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
+        self.palette.as_ref()
+    }
+
+    /// Opens the command palette in `mode` (an open one switches to it).
+    /// Commands run in the focused pane of the tab in front, or on the
+    /// window when it has no terminal.
+    pub fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
+            return;
+        }
+        // Mascot hook: the mascot block plays "curious" here.
+        let target = self
+            .tabs
+            .active_view()
+            .map(|view| view.read(cx).focus_handle().clone())
+            .unwrap_or_else(|| self.focus_handle.clone());
+        let labels = (0..self.tabs.len()).map(|ix| self.tabs.label(ix)).collect();
+        let palette = cx.new(|cx| CommandPalette::new(mode, Some(target), labels, window, cx));
+        let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {
+            PaletteEvent::Dismiss => this.close_palette(window, cx),
+            PaletteEvent::Run(action) => {
+                // Close first, so the action runs on the pane with the
+                // focus back on it. gpui defers the dispatch until after
+                // this handler, so it never re-enters this view.
+                let action = action.boxed_clone();
+                this.close_palette(window, cx);
+                window.dispatch_action(action, cx);
+            }
+            PaletteEvent::OpenProject(_) => this.close_palette(window, cx),
+            PaletteEvent::ActivateTab(ix) => {
+                let ix = *ix;
+                this.close_palette(window, cx);
+                this.activate_tab(ix, window, cx);
+            }
+        });
+        self.palette = Some(palette);
+        self.palette_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes the command palette and gives the keys back to the focused
+    /// pane of the tab in front (its cursor is solid again), or to the
+    /// window when it has no terminal.
+    pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.take().is_none() {
+            return;
+        }
+        self.palette_events = None;
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
     /// Sets the window opacity of every window (the look is shared):
     /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
@@ -758,6 +827,14 @@ impl Render for KimboWindow {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            // ⌘K: closed, open on Commands; open in any mode, close.
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                if this.palette.is_some() {
+                    this.close_palette(window, cx);
+                } else {
+                    this.open_palette(PaletteMode::Commands, window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
             )
@@ -797,6 +874,9 @@ impl Render for KimboWindow {
             .child(panes)
             .child(status)
             .children(mascot)
+            // Last, over everything; a child of the root so the window's
+            // actions stay reachable while its field has the focus.
+            .children(self.palette.clone())
     }
 }
 

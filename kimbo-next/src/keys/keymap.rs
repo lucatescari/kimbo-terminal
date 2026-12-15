@@ -14,6 +14,7 @@ use gpui::{Action, App, Global, KeyBinding};
 use crate::data::DataPaths;
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
 use crate::palette::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
+use crate::palette::{self, KEY_CONTEXT as PALETTE};
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
@@ -170,6 +171,13 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
             query_field::DeleteToStart,
             Some(QUERY_FIELD),
         ),
+        // The command palette, while its field has focus.
+        KeyBinding::new("up", palette::SelectPrev, Some(PALETTE)),
+        KeyBinding::new("down", palette::SelectNext, Some(PALETTE)),
+        KeyBinding::new("enter", palette::Confirm, Some(PALETTE)),
+        KeyBinding::new("escape", palette::Dismiss, Some(PALETTE)),
+        KeyBinding::new("tab", palette::NextMode, Some(PALETTE)),
+        KeyBinding::new("shift-tab", palette::PrevMode, Some(PALETTE)),
     ]
 }
 

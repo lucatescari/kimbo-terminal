@@ -36,9 +36,10 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 2] = [
+const TESTS: [&str; 3] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
+    "palette_is_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -240,8 +241,140 @@ async fn split_button_press_adds_a_divider(cx: &mut AsyncApp) -> TestResult {
     }
 }
 
+/// `accessibilityValue` as text (an NSString or an NSNumber's
+/// description), empty when there is none.
+fn value(object: &AnyObject) -> String {
+    // SAFETY: `accessibilityValue` returns an optional object; every
+    // object answers `description` with an NSString.
+    unsafe {
+        let value: Option<Retained<AnyObject>> = msg_send![object, accessibilityValue];
+        value
+            .map(|v| {
+                let d: Retained<NSString> = msg_send![&*v, description];
+                d.to_string()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// `isAccessibilitySelected`.
+fn selected(object: &AnyObject) -> bool {
+    // SAFETY: an NSAccessibility getter returning BOOL.
+    unsafe { msg_send![object, isAccessibilitySelected] }
+}
+
+fn find<'a>(
+    tree: &'a [(Node, Retained<AnyObject>)],
+    role: &str,
+    label: &str,
+) -> Option<&'a Retained<AnyObject>> {
+    tree.iter()
+        .find(|(n, _)| n.role == role && n.label == label)
+        .map(|(_, e)| e)
+}
+
+/// After ⌘K the tree holds the palette: a dialog with the search field,
+/// the mode tabs and the command list, its first option selected; typing
+/// filters the list and the field reports the query as its value.
+async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::ToggleCommandPalette), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let labels: Vec<String> = kimbo_next::palette::model::commands()
+        .iter()
+        .map(|c| c.label.to_string())
+        .collect();
+    let dump = |tree: &[(Node, Retained<AnyObject>)]| -> String {
+        tree.iter()
+            .map(|(n, e)| format!("{}:{:?}={:?}", n.role, n.label, value(e)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // The options inside the list labelled `list`, in order.
+    let options = |tree: &[(Node, Retained<AnyObject>)], list: &str| {
+        find(tree, LIST_ROLE, list)
+            .map(|l| {
+                walk(l)
+                    .into_iter()
+                    .filter(|(n, _)| n.role == OPTION_ROLE)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let opened = |tree: &[(Node, Retained<AnyObject>)]| options(tree, "Commands").len() == 16;
+    let tree = tree_when(cx, window, &view, opened).await;
+    let dialog = find(&tree, DIALOG_ROLE, "Command palette")
+        .ok_or_else(|| format!("no Command palette dialog: {}", dump(&tree)))?;
+    let inside = walk(dialog);
+    let field = find(&inside, "AXTextField", "Search commands")
+        .ok_or_else(|| format!("no Search commands field in the dialog: {}", dump(&inside)))?;
+    if !value(field).is_empty() {
+        return Err(format!(
+            "the field's value is {:?}, not empty",
+            value(field)
+        ));
+    }
+    let tabs = find(&inside, "AXTabGroup", "Palette mode")
+        .ok_or_else(|| format!("no Palette mode tab group in the dialog: {}", dump(&inside)))?;
+    let chips = walk(tabs);
+    let chip_names: Vec<&str> = chips.iter().map(|(n, _)| n.label.as_str()).collect();
+    if chip_names != ["Commands", "Projects", "Tabs"] {
+        return Err(format!("the mode tabs are {}", dump(&chips)));
+    }
+    let chip_selected: Vec<bool> = chips
+        .iter()
+        .map(|(_, e)| selected(e) || value(e) == "1")
+        .collect();
+    if chip_selected != [true, false, false] {
+        return Err(format!(
+            "Commands is not the one selected tab: {chip_selected:?}, {}",
+            dump(&chips)
+        ));
+    }
+    let opts = options(&inside, "Commands");
+    let names: Vec<String> = opts.iter().map(|(n, _)| n.label.clone()).collect();
+    if names != labels {
+        return Err(format!("the list's options are {names:?}, not {labels:?}"));
+    }
+    let picked: Vec<usize> = (0..opts.len()).filter(|&i| selected(&opts[i].1)).collect();
+    if picked != [0] {
+        return Err(format!("selected options {picked:?}, not [0]"));
+    }
+
+    let gpui_view = window
+        .update(cx, |_, window, _| support::appkit::gpui_view(window))
+        .map_err(|e| format!("window closed: {e}"))??;
+    support::ime::insert_text(&gpui_view, "tab");
+    let filtered = |tree: &[(Node, Retained<AnyObject>)]| {
+        options(tree, "Commands").len() == 5
+            && find(tree, "AXTextField", "Search commands").is_some_and(|f| value(f) == "tab")
+    };
+    let tree = tree_when(cx, window, &view, filtered).await;
+    if filtered(&tree) {
+        Ok(())
+    } else {
+        Err(format!(
+            "after typing tab the field's value and the 5 options are missing: {}",
+            dump(&tree)
+        ))
+    }
+}
+
+/// How AccessKit's macOS adapter maps the palette's roles.
+const DIALOG_ROLE: &str = "AXWindow";
+const LIST_ROLE: &str = "AXList";
+const OPTION_ROLE: &str = "AXStaticText";
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
+        "palette_is_exposed_to_voiceover" => palette_is_exposed_to_voiceover(cx).await,
         "window_controls_and_terminal_are_labelled" => {
             window_controls_and_terminal_are_labelled(cx).await
         }

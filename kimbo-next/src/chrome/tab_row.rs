@@ -24,7 +24,7 @@ use crate::look::metrics::{
 use crate::look::ui::{icon, key_cap};
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::tabs::Tabs;
-use crate::{KimboWindow, NewTab};
+use crate::{KimboWindow, NewTab, ToggleCommandPalette};
 
 /// The text of the command pill.
 pub const RUN_COMMAND_TEXT: &str = "Run a command";
@@ -190,7 +190,7 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTab), cx))
 }
 
-/// The command pill. It opens nothing until the palette exists (phase 2).
+/// The command pill: a click opens the command palette, as ⌘K does.
 fn run_pill(look: &Look) -> Stateful<Div> {
     let fg2 = look.color(TokenKey::Fg2);
     stop_press(
@@ -223,6 +223,7 @@ fn run_pill(look: &Look) -> Stateful<Div> {
     )
     .child(key_cap(RUN_COMMAND_KEY))
     .child(ring(look.color(TokenKey::LineStrong)))
+    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleCommandPalette), cx))
 }
 
 /// The tab row and its bottom line, for `root`'s `tabs`.

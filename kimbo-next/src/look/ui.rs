@@ -19,11 +19,22 @@ use super::{current, text, Icon, Look, TokenKey};
 #[derive(IntoElement)]
 pub struct KeyCap {
     label: SharedString,
+    height: f32,
 }
 
 pub fn key_cap(label: impl Into<SharedString>) -> KeyCap {
     KeyCap {
         label: label.into(),
+        height: KEY_CAP_HEIGHT,
+    }
+}
+
+impl KeyCap {
+    /// A cap `height` high instead of [`KEY_CAP_HEIGHT`] (the 18 px caps
+    /// inside a chip).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
     }
 }
 
@@ -36,7 +47,7 @@ impl RenderOnce for KeyCap {
             .items_center()
             .justify_center()
             .min_w(px(KEY_CAP_MIN_WIDTH))
-            .h(px(KEY_CAP_HEIGHT))
+            .h(px(self.height))
             .px(px(KEY_CAP_PAD_X))
             .rounded(px(RADIUS_KBD))
             .bg(look.color(TokenKey::Raised))
