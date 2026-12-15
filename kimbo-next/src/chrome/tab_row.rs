@@ -166,8 +166,14 @@ fn tab(
                 .rounded_full()
                 .hover(move |style| style.bg(close_hover))
                 .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
+                // The click that brought the window to the front closes
+                // nothing: the button may only have shown under it then.
                 .on_click(move |_, window, cx| {
-                    let _ = on_close.update(cx, |this, cx| this.close_tab(ix, window, cx));
+                    let _ = on_close.update(cx, |this, cx| {
+                        if !this.activating_press() {
+                            this.close_tab(ix, window, cx);
+                        }
+                    });
                 }),
             )
         })

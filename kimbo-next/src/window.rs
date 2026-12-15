@@ -4,13 +4,14 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
     canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
-    MouseUpEvent, Pixels, Point, Result, SharedString, Subscription, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Result, SharedString, Subscription,
+    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -48,6 +49,16 @@ pub struct KimboWindow {
     /// the content area stays empty).
     tabs: Tabs,
     focused: bool,
+    /// When the window last came back to the front from the background
+    /// (`None` until it was active once and then went to the background:
+    /// its first activation, as it opens, is not a click).
+    pub activated_at: Option<Instant>,
+    /// Whether the window has been active since it opened.
+    ever_active: bool,
+    /// Whether the last primary press was the click that brought the
+    /// window to the front (set by the window's capture-phase press
+    /// listener, before any element sees the press).
+    activating_press: bool,
     /// Base (dark or not) vibrancy was last applied with, so a theme change
     /// that flips it re-applies the window appearance.
     vibrancy_dark: bool,
@@ -103,6 +114,10 @@ impl gpui::Global for PromptHintShown {}
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
 /// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
+
+/// How long after the window comes to the front a press counts as the
+/// click that brought it there ([`KimboWindow::is_activating_click`]).
+pub const ACTIVATION_GUARD: Duration = Duration::from_millis(250);
 
 /// The window's tabs as last saved: folders, labels, and the tab in front.
 type SessionShape = (Vec<kimbo_config::bridge::TabSession>, usize);
@@ -282,6 +297,9 @@ impl KimboWindow {
             title_bar,
             tabs,
             focused,
+            activated_at: None,
+            ever_active: focused,
+            activating_press: false,
             vibrancy_dark,
             focus_handle,
             pane_info_override: None,
@@ -338,9 +356,12 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focused = focused;
+        let was_focused = std::mem::replace(&mut self.focused, focused);
         if !focused {
             self.tabs.clear_hover();
+            self.activated_at = None;
+        } else if std::mem::replace(&mut self.ever_active, true) && !was_focused {
+            self.activated_at = Some(cx.background_executor().now());
         }
         if focused {
             self.vibrancy_dark = is_dark(look::current(cx));
@@ -349,6 +370,27 @@ impl KimboWindow {
         self.title_bar
             .update(cx, |bar, cx| bar.set_focused(focused, cx));
         cx.notify();
+    }
+
+    /// Whether a press at `now` is the click that brought the window to
+    /// the front: within [`ACTIVATION_GUARD`] of the activation.
+    pub fn is_activating_click(&self, now: Instant) -> bool {
+        self.activated_at
+            .is_some_and(|at| now.saturating_duration_since(at) < ACTIVATION_GUARD)
+    }
+
+    /// A primary press at `now`, before any element sees it: notes
+    /// whether it is the activating click. Only the first press after an
+    /// activation can be (a double click's second press is a real one).
+    fn note_press(&mut self, now: Instant) {
+        self.activating_press = self.is_activating_click(now);
+        self.activated_at = None;
+    }
+
+    /// Whether the last primary press brought the window to the front: a
+    /// pane only takes the focus from it, a tab's close button ignores it.
+    pub fn activating_press(&self) -> bool {
+        self.activating_press
     }
 
     pub fn title_bar(&self) -> &Entity<TitleBar> {
@@ -368,15 +410,21 @@ impl KimboWindow {
         &mut self.tabs
     }
 
-    /// Opens a tab in front (⌘T), in the front tab's folder (see below). A
+    /// Opens a tab in front (⌘T, the + button, the palette) in the focused
+    /// pane's folder: its OSC 7 value, else its shell's folder, else the
+    /// last one read ([`crate::panes::PaneGroup::cwd`]). With none, HOME with `Startup`
+    /// (today's Kimbo), else the launch's default (tests, the bench). A
     /// shell that cannot start is logged and no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // With `Startup`, as in today's Kimbo: the front tab's live folder,
-        // else HOME. Without it, the launch's default (tests, the bench).
-        let cwd = cx.try_global::<Startup>().and_then(|s| {
-            let front = self.tabs.live_cwd(self.tabs.active(), cx);
-            s.launch_dir(front)
+        let focused = (!self.tabs.is_empty()).then(|| {
+            let panes = self.tabs.panes(self.tabs.active());
+            panes.cwd(panes.active(), cx)
         });
+        let focused = focused.flatten();
+        let cwd = match cx.try_global::<Startup>() {
+            Some(s) => s.launch_dir(focused),
+            None => focused,
+        };
         self.new_tab_in(cwd, window, cx);
     }
 
@@ -1195,6 +1243,7 @@ impl Render for KimboWindow {
             // head over its terminal), the status bar; the badge floats
             // over them.
             .child(file_drop_catcher(root.clone()))
+            .child(activation_catcher(root.clone()))
             .child(self.title_bar.clone())
             .child(row)
             .child(panes)
@@ -1204,6 +1253,28 @@ impl Render for KimboWindow {
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
     }
+}
+
+/// Notes, for every primary press, whether it is the click that brought
+/// the window to the front ([`KimboWindow::is_activating_click`]), before
+/// any element sees it: an empty element whose paint registers a
+/// capture-phase mouse-down listener. Painted before the panes and the tab
+/// row, so it runs first.
+fn activation_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                    return;
+                }
+                let now = cx.background_executor().now();
+                root.update(cx, |root, _| root.note_press(now));
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Ends a file drag on the button's release, wherever it is, before any
