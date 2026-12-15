@@ -137,6 +137,48 @@ fn invalid(rel: &str) -> io::Error {
     )
 }
 
+/// `O_NONBLOCK` from `<fcntl.h>` (no `libc` dependency for one flag): a
+/// FIFO opens without waiting for a writer.
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_vendor = "apple"))]
+const O_NONBLOCK: i32 = 0o4000;
+
+/// `path` if it is a regular file (a symlink only to one) of at most `cap`
+/// bytes, read without blocking on a FIFO or reading past `cap`. `None`:
+/// not there. A FIFO, device or folder is `InvalidInput`, a larger file
+/// `InvalidData`.
+fn read_regular_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
+    use io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let too_big = || io::Error::new(io::ErrorKind::InvalidData, format!("over {cap} bytes"));
+    if meta.len() > cap {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(too_big());
+    }
+    Ok(Some(bytes))
+}
+
 /// `root/rel` (`None`: not there).
 fn read_in(root: &Path, rel: &str) -> io::Result<Option<Vec<u8>>> {
     if !valid_rel(rel) {
@@ -443,9 +485,20 @@ impl DataPaths {
 
     /// The saved session: own `session.json`, else today's (v1, read
     /// only), sanitised ([`session::parse`]). Which folder it came from is
-    /// logged, so a restore from today's file is visible.
+    /// logged, so a restore from today's file is visible. Read on the UI
+    /// thread at launch, so only a regular file of at most
+    /// [`session::MAX_SESSION_JSON`] (what the parser takes), without
+    /// blocking on a FIFO.
     pub fn load_session(&self) -> Option<SessionFile> {
-        let (bytes, source) = match self.read_with_source(SESSION_FILE) {
+        let cap = session::MAX_SESSION_JSON as u64;
+        let read = read_regular_capped(&self.own.join(SESSION_FILE), cap)
+            .map(|b| b.map(|b| (b, Source::Own)))
+            .and_then(|own| match own {
+                Some(found) => Ok(Some(found)),
+                None => read_regular_capped(&self.legacy.join(SESSION_FILE), cap)
+                    .map(|b| b.map(|b| (b, Source::Legacy))),
+            });
+        let (bytes, source) = match read {
             Ok(found) => found?,
             Err(error) => {
                 log::warn!("could not read {SESSION_FILE}: {error}");
@@ -585,6 +638,60 @@ mod tests {
         let mut t = JsonTheme::builtin("kimbo-dark").unwrap();
         t.name = name.into();
         serde_json::to_string(&t).unwrap()
+    }
+
+    /// `session.json` is read at launch on the UI thread: a FIFO there
+    /// must not block it, and a file over the parser's cap is not read
+    /// whole (it is no session either way).
+    #[test]
+    fn load_session_skips_fifos_and_oversized_files() {
+        let (_t, p, legacy, own) = setup("session-cap");
+        fs::create_dir_all(&own).unwrap();
+        let fifo = own.join(SESSION_FILE);
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let q = p.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(q.load_session().is_none());
+        });
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(3));
+        if answer.is_err() {
+            // Unblock the reader the old code left waiting.
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(O_NONBLOCK)
+                .open(&fifo);
+        }
+        assert_eq!(
+            answer,
+            Ok(true),
+            "a FIFO session.json returns at once, as none"
+        );
+        fs::remove_file(&fifo).unwrap();
+
+        // Over the cap, valid JSON padded with spaces: not read, no session.
+        let mut big = br#"{"version":2,"windows":[]}"#.to_vec();
+        big.resize(session::MAX_SESSION_JSON + 1, b' ');
+        fs::write(legacy.join(SESSION_FILE), &big).unwrap();
+        assert!(p.load_session().is_none());
+        assert_eq!(
+            read_regular_capped(&legacy.join(SESSION_FILE), session::MAX_SESSION_JSON as u64)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        // A session within the cap still loads, from today's folder too.
+        fs::write(
+            legacy.join(SESSION_FILE),
+            r#"{"version":2,"windows":[],"savedAt":0}"#,
+        )
+        .unwrap();
+        assert!(p.load_session().is_some());
     }
 
     #[test]
