@@ -197,9 +197,20 @@ impl TabStrip {
         f32::from(self.scroll.max_offset().x).max(0.0)
     }
 
-    pub(crate) fn set_scrolled(&self, x: f32) {
+    /// Scrolls to `x` (within the range). Returns whether it moved.
+    pub(crate) fn set_scrolled(&self, x: f32) -> bool {
         let x = x.clamp(0.0, self.max_scroll());
+        if (x - self.scrolled()).abs() < 0.01 {
+            return false;
+        }
         self.scroll.set_offset(point(px(-x), px(0.0)));
+        true
+    }
+
+    /// A wheel or trackpad scroll over the strip: it wins over an arrow's
+    /// eased scroll, which stops.
+    pub(crate) fn wheel(&mut self) {
+        self.anim = None;
     }
 
     /// The strip's left and right edges on screen (last frame).
@@ -301,12 +312,14 @@ impl TabStrip {
         self.auto_running = true;
     }
 
-    /// The auto-scroll task stopped (the pointer left the end zones).
+    /// The auto-scroll task stopped (the pointer left the end zones, or
+    /// the strip cannot scroll further).
     pub(crate) fn auto_scroll_stopped(&mut self) {
         self.auto_running = false;
     }
 
-    pub(crate) fn auto_scrolling(&self) -> bool {
+    /// Whether the auto-scroll loop is running.
+    pub fn auto_scrolling(&self) -> bool {
         self.auto_running
     }
 

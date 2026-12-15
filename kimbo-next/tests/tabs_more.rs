@@ -1125,3 +1125,56 @@ async fn release_below_the_row_is_not_a_click(cx: &mut TestAppContext) {
     );
     assert_eq!(tab_ids(&mut vcx, handle), before);
 }
+
+/// Final review: a drag held at the right end of a strip that does not
+/// overflow has nothing to scroll, so the auto-scroll loop stops instead
+/// of waking every frame.
+#[gpui::test]
+async fn auto_scroll_stops_when_nothing_scrolls(cx: &mut TestAppContext) {
+    let (handle, mut vcx, _) = three_tabs(cx).await;
+    let list = bounds(&mut vcx, "tab-list".into());
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(
+        &mut vcx,
+        Point::new(list.right() - Pixels::from(5.0), tab0.center().y),
+    );
+    let running = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tab_strip().auto_scrolling())
+            .expect("window open")
+    };
+    assert!(
+        running(&mut vcx),
+        "the drag in the end zone started no loop"
+    );
+    run_clock(&mut vcx, Duration::from_millis(64));
+    assert_eq!(strip_scrolled(&mut vcx, handle), 0.0);
+    assert!(!running(&mut vcx), "the loop runs with nothing to scroll");
+}
+
+/// Final review: a wheel turn during an arrow's eased scroll wins: the
+/// animation stops and the strip stays where the wheel put it.
+#[gpui::test]
+async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
+    let (handle, mut vcx) = twenty_tabs(cx, IDLE).await;
+    let right = bounds(&mut vcx, "tab-scroll-right".into());
+    vcx.simulate_click(right.center(), Modifiers::none());
+    vcx.executor().advance_clock(Duration::from_millis(50));
+    draw(&mut vcx);
+    let midway = strip_scrolled(&mut vcx, handle);
+    assert!(midway > 0.0, "the arrow did not start scrolling");
+    let list = bounds(&mut vcx, "tab-list".into());
+    sideways_wheel(&mut vcx, list.center(), -200.0);
+    let wheeled = strip_scrolled(&mut vcx, handle);
+    assert!(
+        (wheeled - (midway + 200.0)).abs() < 0.5,
+        "the wheel scrolled to {wheeled}, from {midway}"
+    );
+    run_clock(&mut vcx, Duration::from_millis(300));
+    let at = strip_scrolled(&mut vcx, handle);
+    assert!(
+        (at - wheeled).abs() < 0.5,
+        "the arrow animation overrode the wheel: {wheeled} then {at}"
+    );
+}

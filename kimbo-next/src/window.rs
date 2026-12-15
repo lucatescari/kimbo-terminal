@@ -811,12 +811,13 @@ impl KimboWindow {
                     .await;
                 let going = this.update(cx, |this, cx| {
                     let speed = this.tab_strip.auto_scroll_speed();
-                    if speed == 0.0 {
+                    let at = this.tab_strip.scrolled();
+                    // Nothing to scroll (no overflow, or at the end): the
+                    // next motion in the zone starts it again.
+                    if speed == 0.0 || !this.tab_strip.set_scrolled(at + speed) {
                         this.tab_strip.auto_scroll_stopped();
                         return false;
                     }
-                    let at = this.tab_strip.scrolled();
-                    this.tab_strip.set_scrolled(at + speed);
                     cx.notify();
                     true
                 });
@@ -850,8 +851,9 @@ impl KimboWindow {
         };
         if reduce_motion(cx) {
             self.tab_strip.set_anim(None);
-            self.tab_strip.set_scrolled(to);
-            cx.notify();
+            if self.tab_strip.set_scrolled(to) {
+                cx.notify();
+            }
             return;
         }
         let from = self.tab_strip.scrolled();
@@ -872,6 +874,11 @@ impl KimboWindow {
             }
         });
         self.tab_strip.set_anim(Some(task));
+    }
+
+    /// A wheel turn over the tab strip: stops an arrow's eased scroll.
+    pub(crate) fn tab_wheel(&mut self) {
+        self.tab_strip.wheel();
     }
 
     /// Brings tab `ix` to the front.

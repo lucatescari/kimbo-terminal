@@ -310,6 +310,12 @@ pub fn tab_row(
         .min_w_0()
         .overflow_x_scroll()
         .track_scroll(strip.scroll_handle())
+        .on_scroll({
+            let root = root.downgrade();
+            move |_, _, cx| {
+                let _ = root.update(cx, |this, _| this.tab_wheel());
+            }
+        })
         .children((0..tabs.len()).map(|ix| tab(tabs, ix, shift(ix), look, root, window)));
     let overflow = strip.overflows();
     let tab_strip = div()
