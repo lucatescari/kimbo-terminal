@@ -28,7 +28,7 @@ use kimbo_next::palette::projects::ProjectSource;
 use kimbo_next::settings::model::{self, Density, OpenOnLaunch, Settings};
 use kimbo_next::settings::{self, store};
 use kimbo_next::startup::Startup;
-use kimbo_next::toast::{ToastKind, ToastPosition};
+use kimbo_next::toast::{ToastInfo, ToastKind, ToastPosition};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -723,4 +723,306 @@ async fn flush_rewrites_a_file_whose_save_failed(cx: &mut TestAppContext) {
 
     cx.read(store::flush_blocking);
     assert_eq!(own_config(&home).scrollback.lines, 5000);
+}
+
+// ---------------------------------------------------------------------------
+// Hot reload: a real watcher on real files
+// ---------------------------------------------------------------------------
+
+const RELOAD_WITHIN: Duration = Duration::from_secs(3);
+
+/// Runs the app (and the real watcher's thread) until `cond` holds,
+/// failing after `within`.
+fn wait_for(
+    cx: &mut TestAppContext,
+    within: Duration,
+    what: &str,
+    mut cond: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    let deadline = Instant::now() + within;
+    loop {
+        cx.run_until_parked();
+        if cond(cx) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what} within {within:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn start_watch(cx: &mut TestAppContext) {
+    cx.update(settings::watch::start);
+}
+
+fn write_own(home: &Path, rel: &str, text: &str) {
+    std::fs::create_dir_all(own(home)).unwrap();
+    std::fs::write(own(home).join(rel), text).expect("own file");
+}
+
+fn toasts_of(cx: &mut TestAppContext, h: WindowHandle<KimboWindow>) -> Vec<ToastInfo> {
+    h.update(cx, |root, _, _| root.toasts())
+        .expect("window open")
+}
+
+fn theme(cx: &mut TestAppContext) -> String {
+    cx.read(|cx| look::current(cx).theme.slug.clone())
+}
+
+#[gpui::test]
+async fn editing_own_config_applies_in_every_window(cx: &mut TestAppContext) {
+    let home = new_home();
+    let before = snapshot(&legacy(&home));
+    install(cx, &home);
+    let (a, _avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    start_watch(cx);
+
+    write_own(
+        &home,
+        "config.toml",
+        "[theme]\nname = \"kimbo-light\"\n\n[font]\nsize = 16.0\n\n[toast]\nposition = \"top\"\n\n[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
+    );
+    wait_for(cx, RELOAD_WITHIN, "the light theme", |cx| {
+        theme(cx) == "kimbo-light"
+    });
+    let b_views = views(&mut bvcx, b);
+    wait_for(cx, RELOAD_WITHIN, "B's views at 16", |cx| {
+        b_views
+            .iter()
+            .all(|v| cx.read(|cx| v.read(cx).font().size) == 16.0)
+    });
+    let position = b.update(cx, |root, _, _| root.toast_position()).unwrap();
+    assert_eq!(position, ToastPosition::Top, "B's toasts at the top");
+    bvcx.simulate_keystrokes("cmd-alt-t");
+    settle(&mut bvcx);
+    assert_eq!(tab_count(&mut bvcx, b), 2, "cmd-alt-t opens a tab in B");
+    assert!(toasts_of(cx, a).is_empty(), "no toast in A");
+    assert!(toasts_of(cx, b).is_empty(), "no toast in B");
+    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
+}
+
+#[gpui::test]
+async fn editing_todays_config_applies_while_no_own_file_exists(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_legacy(&home, "config.toml", "[cursor]\nstyle = \"block\"\n");
+    install(cx, &home);
+    let (a, mut avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    start_watch(cx);
+
+    let text = "[cursor]\nstyle = \"bar\"\n";
+    write_legacy(&home, "config.toml", text);
+    let all: Vec<_> = views(&mut avcx, a)
+        .into_iter()
+        .chain(views(&mut bvcx, b))
+        .collect();
+    wait_for(cx, RELOAD_WITHIN, "a bar cursor in every view", |cx| {
+        all.iter()
+            .all(|v| cx.read(|cx| v.read(cx).options().cursor_shape) == CursorShape::Bar)
+    });
+    assert!(!own(&home).join("config.toml").exists(), "nothing saved");
+    assert_eq!(
+        std::fs::read(legacy(&home).join("config.toml")).unwrap(),
+        text.as_bytes(),
+        "today's file holds only what the test wrote"
+    );
+}
+
+#[gpui::test]
+async fn deleting_own_config_falls_back_to_todays(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_legacy(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
+    write_own(&home, "config.toml", "[theme]\nname = \"kimbo-dark\"\n");
+    let before = snapshot(&legacy(&home));
+    install(cx, &home);
+    let (_a, _avcx) = open(cx).await;
+    assert_eq!(theme(cx), "kimbo-dark", "setup: the own file wins");
+    start_watch(cx);
+
+    std::fs::remove_file(own(&home).join("config.toml")).unwrap();
+    wait_for(cx, RELOAD_WITHIN, "today's light theme", |cx| {
+        theme(cx) == "kimbo-light"
+    });
+    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
+}
+
+#[gpui::test]
+async fn editing_ui_prefs_applies(cx: &mut TestAppContext) {
+    let home = new_home();
+    install(cx, &home);
+    let (_a, _avcx) = open(cx).await;
+    start_watch(cx);
+
+    write_own(&home, "ui-prefs.json", "{\"backgroundOpacity\":30}");
+    wait_for(cx, RELOAD_WITHIN, "opacity 0.3", |cx| {
+        (cx.read(|cx| look::current(cx).opacity) - 0.3).abs() < 1e-6
+    });
+}
+
+/// Review Focus 1: the store's own saves come back as file events; none
+/// of them may put an older value back or show a toast.
+#[gpui::test]
+async fn own_writes_never_revert_newer_changes(cx: &mut TestAppContext) {
+    let home = new_home();
+    install(cx, &home);
+    let (a, _avcx) = open(cx).await;
+    let (b, _bvcx) = open(cx).await;
+    start_watch(cx);
+
+    // The first half lands as it goes (and comes back as file events);
+    // the second half stays queued, so the files hold older saves of the
+    // store's while newer ones are on their way.
+    for i in 0..30u8 {
+        update(cx, |s| {
+            s.config.cursor.blink = i % 2 == 0;
+            // Every save's bytes differ, so an old one on disk is not
+            // among the last few the store remembers writing.
+            s.config.scrollback.lines = 1000 * (usize::from(i) + 1);
+            if (10..20).contains(&i) {
+                s.prefs.background_opacity = (i - 9) * 10;
+            }
+        });
+        if i < 15 {
+            cx.run_until_parked();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The worst moment for a reload: right now, before those saves ran.
+    cx.update(settings::watch::reload);
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end {
+        cx.run_until_parked();
+        let (blink, lines, opacity) = cx.read(|cx| {
+            let s = settings::current(cx);
+            (
+                s.config.cursor.blink,
+                s.config.scrollback.lines,
+                s.prefs.background_opacity,
+            )
+        });
+        assert!(!blink, "cursor.blink went back to true");
+        assert_eq!(lines, 30_000, "scrollback went back");
+        assert_eq!(opacity, 100, "opacity went back");
+        assert!(toasts_of(cx, a).is_empty(), "a toast in A");
+        assert!(toasts_of(cx, b).is_empty(), "a toast in B");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_saved(cx);
+    assert!(!own_config(&home).cursor.blink);
+    assert_eq!(own_config(&home).scrollback.lines, 30_000);
+    assert_eq!(own_prefs(&home)["backgroundOpacity"], 100);
+}
+
+/// Review Focus 2: a config.toml that does not parse keeps the settings in
+/// effect, toasts once per broken content, and is kept as config.toml.bak
+/// before the store overwrites it.
+#[gpui::test]
+async fn broken_config_keeps_last_good_and_is_backed_up(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_own(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
+    let before = snapshot(&legacy(&home));
+    install(cx, &home);
+    let (a, _avcx) = open(cx).await;
+    start_watch(cx);
+    assert_eq!(theme(cx), "kimbo-light", "setup");
+
+    let broken = "[theme\nname=";
+    write_own(&home, "config.toml", broken);
+    wait_for(cx, RELOAD_WITHIN, "the error toast", |cx| {
+        !toasts_of(cx, a).is_empty()
+    });
+    let toasts = toasts_of(cx, a);
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].kind, ToastKind::Error);
+    assert_eq!(toasts[0].message, "Couldn't read config.toml");
+    assert!(
+        toasts[0]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("line")),
+        "the detail names the line: {toasts:?}"
+    );
+    assert_eq!(theme(cx), "kimbo-light", "the last good settings stay");
+
+    // The same broken bytes again: no second toast.
+    write_own(&home, "config.toml", broken);
+    let quiet = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < quiet {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(toasts_of(cx, a).len(), 1, "one toast per broken content");
+
+    // Fixed: applied, no new toast.
+    write_own(
+        &home,
+        "config.toml",
+        "[theme]\nname = \"kimbo-light\"\n\n[font]\nsize = 15.0\n",
+    );
+    wait_for(cx, RELOAD_WITHIN, "font size 15", |cx| {
+        cx.read(|cx| settings::current(cx).config.font.size) == 15.0
+    });
+    assert_eq!(toasts_of(cx, a).len(), 1, "no toast for a good file");
+
+    // Broken again, then a change from the app: the broken text is kept
+    // before the save replaces it.
+    let broken_again = "[font\nsize = 15";
+    write_own(&home, "config.toml", broken_again);
+    wait_for(cx, RELOAD_WITHIN, "a toast for the new broken text", |cx| {
+        toasts_of(cx, a).len() == 2
+    });
+    update(cx, |s| s.config.cursor.style = "bar".into());
+    wait_saved(cx);
+    assert_eq!(
+        std::fs::read(own(&home).join("config.toml.bak")).unwrap(),
+        broken_again.as_bytes()
+    );
+    let config = own_config(&home);
+    assert_eq!(config.cursor.style, "bar");
+    assert_eq!(config.font.size, 15.0, "the last good settings were saved");
+    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
+}
+
+#[gpui::test]
+async fn broken_config_at_launch_toasts_and_is_backed_up(cx: &mut TestAppContext) {
+    let home = new_home();
+    let broken = "[theme\nname=";
+    write_own(&home, "config.toml", broken);
+    install(cx, &home);
+    let (a, _avcx) = open(cx).await;
+    let (b, _bvcx) = open(cx).await;
+    start_watch(cx);
+
+    let toasts = toasts_of(cx, a);
+    assert_eq!(toasts.len(), 1, "the first window shows it: {toasts:?}");
+    assert_eq!(toasts[0].kind, ToastKind::Error);
+    assert_eq!(toasts[0].message, "Couldn't read config.toml");
+    assert!(toasts[0]
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.contains("line")));
+    assert!(toasts_of(cx, b).is_empty(), "once, not in every window");
+    let mut want = Settings::defaults();
+    want.config.general.default_shell =
+        cx.read(|cx| settings::current(cx).config.general.default_shell.clone());
+    assert!(cx.read(|cx| settings::current(cx) == &want), "defaults");
+
+    update(cx, |s| s.config.cursor.style = "bar".into());
+    wait_saved(cx);
+    assert_eq!(
+        std::fs::read(own(&home).join("config.toml.bak")).unwrap(),
+        broken.as_bytes()
+    );
+    assert_eq!(own_config(&home).cursor.style, "bar");
+    // The store's own save comes back as an event: no toast, no change.
+    let quiet = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < quiet {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(toasts_of(cx, a).len(), 1);
+    assert_eq!(
+        cx.read(|cx| settings::current(cx).config.cursor.style.clone()),
+        "bar"
+    );
 }

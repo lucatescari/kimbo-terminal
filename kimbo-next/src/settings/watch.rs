@@ -1,0 +1,284 @@
+//! Config hot reload (decision D): a file watcher on Kimbo Next's own
+//! folder and on today's folder (read only, watched only when it exists),
+//! both non-recursive. An edit of `config.toml` or `ui-prefs.json` there
+//! reaches every window as if made in Settings ([`super::store::replace_from_disk`],
+//! so [`super::apply::apply`]): every setting applies live except
+//! `general.default_shell` and `[scrollback]` for panes already open,
+//! `[telemetry]` and the launch-only `startup` and
+//! `welcome.show_on_startup`.
+//!
+//! Threads: notify's own thread only filters paths and pokes a debounce
+//! thread, which waits for [`RELOAD_DEBOUNCE`] of quiet and then sends one
+//! message over an `async_channel`. The UI thread awaits that channel and
+//! runs [`reload`]; nothing on the UI thread ever waits for the watcher.
+//!
+//! The store's own saves come back as events too. They are ignored: a
+//! file whose save is still on its way is looked at again once it landed
+//! (so an older save of ours on disk is never taken for an edit), and
+//! bytes equal to one the store wrote change nothing.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use gpui::{App, Task};
+use notify::{RecursiveMode, Watcher};
+
+use super::model::{self, adopt_font, normalize, prefs_from_json, Settings, UiPrefs};
+use super::store;
+use crate::data::{DataPaths, Source, CONFIG_FILE, UI_PREFS_FILE};
+
+/// Quiet time after the last file event before the files are read.
+pub const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// The running hot reload, kept in the [`store::SettingsStore`]: dropping
+/// it stops the watcher, the debounce thread and the UI task.
+pub struct Watch {
+    _watcher: notify::RecommendedWatcher,
+    _task: Task<()>,
+}
+
+/// Starts the hot reload for the installed store: creates the own folder
+/// when missing (through [`DataPaths::ensure_own_dir`]) and watches it, and
+/// today's folder when it exists. Without a store or without `$HOME` (no
+/// [`DataPaths`]) nothing runs; a second call does nothing.
+pub fn start(cx: &mut App) {
+    let Some(data) = store::data(cx).cloned() else {
+        return;
+    };
+    if store::is_watching(cx) {
+        return;
+    }
+    if let Err(error) = data.ensure_own_dir() {
+        log::warn!("settings hot reload: {error:#}");
+    }
+    let dirs: Vec<PathBuf> = [data.own(), data.legacy()]
+        .into_iter()
+        .filter(|d| d.is_dir())
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .collect();
+    if dirs.is_empty() {
+        return;
+    }
+
+    let (poke, pokes) = mpsc::channel::<()>();
+    let (ready_tx, ready) = async_channel::unbounded::<()>();
+    let spawned = std::thread::Builder::new()
+        .name("kimbo-settings-watch".into())
+        .spawn(move || debounce(pokes, ready_tx));
+    if let Err(error) = spawned {
+        log::warn!("settings hot reload: no debounce thread: {error}");
+        return;
+    }
+
+    let filter_dirs = dirs.clone();
+    let event_poke = poke.clone();
+    let handler = move |event: notify::Result<notify::Event>| match event {
+        Ok(event) => {
+            if event
+                .paths
+                .iter()
+                .any(|p| is_settings_file(p, &filter_dirs))
+            {
+                let _ = event_poke.send(());
+            }
+        }
+        Err(error) => log::warn!("settings hot reload: {error}"),
+    };
+    let mut watcher = match notify::recommended_watcher(handler) {
+        Ok(w) => w,
+        Err(error) => {
+            log::warn!("settings hot reload: no watcher: {error}");
+            return;
+        }
+    };
+    for dir in &dirs {
+        if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+            log::warn!(
+                "settings hot reload: cannot watch {}: {error}",
+                dir.display()
+            );
+        }
+    }
+
+    let task = cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        while ready.recv().await.is_ok() {
+            let again = cx.update(reload_files);
+            if again {
+                // A save of ours was still on its way: look again after
+                // another quiet spell (its own event may have come first).
+                let _ = poke.send(());
+            }
+        }
+    });
+    store::set_watch(
+        cx,
+        Watch {
+            _watcher: watcher,
+            _task: task,
+        },
+    );
+}
+
+/// The debounce thread: after a poke, waits until [`RELOAD_DEBOUNCE`]
+/// passes with no further poke, then tells the UI thread once. Ends when
+/// the watcher and the UI task are gone (every sender dropped) or the UI
+/// side is.
+fn debounce(pokes: mpsc::Receiver<()>, ready: async_channel::Sender<()>) {
+    while pokes.recv().is_ok() {
+        loop {
+            match pokes.recv_timeout(RELOAD_DEBOUNCE) {
+                Ok(()) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        if ready.try_send(()).is_err() {
+            return;
+        }
+    }
+}
+
+/// `path` is `config.toml` or `ui-prefs.json` directly inside one of the
+/// watched folders. The folders are canonical, and so is the parent before
+/// comparing: FSEvents reports `/private/var/...` for `/var/...`.
+fn is_settings_file(path: &Path, dirs: &[PathBuf]) -> bool {
+    let name_matches = path
+        .file_name()
+        .is_some_and(|n| n == CONFIG_FILE || n == UI_PREFS_FILE);
+    if !name_matches {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if dirs.iter().any(|d| d == parent) {
+        return true;
+    }
+    std::fs::canonicalize(parent).is_ok_and(|p| dirs.contains(&p))
+}
+
+/// Reads `config.toml` and `ui-prefs.json` again (own, else today's, whole
+/// file; a deleted own file falls back to today's or the defaults) and
+/// applies what changed. Bytes the store wrote itself are ignored. A file
+/// that does not parse keeps the settings in effect and shows its error
+/// toast, once until the file changes again.
+pub fn reload(cx: &mut App) {
+    reload_files(cx);
+}
+
+/// [`reload`]; `true` when a file was skipped because a save of the
+/// store's is still pending (look again later).
+fn reload_files(cx: &mut App) -> bool {
+    let Some(data) = store::data(cx).cloned() else {
+        return false;
+    };
+    let current = super::current(cx).clone();
+    let mut again = false;
+    let config = if store::write_pending(cx, CONFIG_FILE) {
+        again = true;
+        current.config.clone()
+    } else {
+        reload_config(cx, &data).unwrap_or_else(|| current.config.clone())
+    };
+    let prefs = if store::write_pending(cx, UI_PREFS_FILE) {
+        again = true;
+        current.prefs.clone()
+    } else {
+        reload_prefs(cx, &data).unwrap_or_else(|| current.prefs.clone())
+    };
+    let new = Settings { config, prefs };
+    if new != current {
+        store::replace_from_disk(cx, new);
+    }
+    again
+}
+
+/// The config read from disk; `None`: keep the one in effect.
+fn reload_config(cx: &mut App, data: &DataPaths) -> Option<kimbo_config::AppConfig> {
+    match data.read_with_source(CONFIG_FILE) {
+        Err(error) => {
+            log::warn!("settings hot reload: could not read config.toml: {error}");
+            None
+        }
+        Ok(None) => {
+            store::read_ok(cx, CONFIG_FILE);
+            store::keep_broken_config(cx, None);
+            Some(Settings::defaults().config)
+        }
+        Ok(Some((bytes, source))) => {
+            let own = source == Source::Own;
+            if own && store::wrote_bytes(cx, CONFIG_FILE, &bytes) {
+                store::read_ok(cx, CONFIG_FILE);
+                return None;
+            }
+            match model::parse_config(&bytes) {
+                Ok(mut config) => {
+                    store::read_ok(cx, CONFIG_FILE);
+                    store::keep_broken_config(cx, None);
+                    adopt_font(&mut config, own);
+                    normalize(&mut config);
+                    Some(config)
+                }
+                Err(error) => {
+                    // A broken own file is kept as config.toml.bak before
+                    // the next save replaces it; today's is never written.
+                    store::keep_broken_config(cx, own.then(|| bytes.clone()));
+                    store::read_failed(cx, CONFIG_FILE, &bytes, &error);
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// The prefs read from disk; `None`: keep the ones in effect.
+fn reload_prefs(cx: &mut App, data: &DataPaths) -> Option<UiPrefs> {
+    match data.read_with_source(UI_PREFS_FILE) {
+        Err(error) => {
+            log::warn!("settings hot reload: could not read ui-prefs.json: {error}");
+            None
+        }
+        Ok(None) => {
+            store::read_ok(cx, UI_PREFS_FILE);
+            Some(UiPrefs::default())
+        }
+        Ok(Some((bytes, source))) => {
+            if source == Source::Own && store::wrote_bytes(cx, UI_PREFS_FILE, &bytes) {
+                store::read_ok(cx, UI_PREFS_FILE);
+                return None;
+            }
+            match prefs_from_json(&bytes) {
+                (prefs, None) => {
+                    store::read_ok(cx, UI_PREFS_FILE);
+                    Some(prefs)
+                }
+                (_, Some(error)) => {
+                    store::read_failed(cx, UI_PREFS_FILE, &bytes, &error);
+                    None
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_two_settings_files_in_watched_folders_count() {
+        let tmp = std::env::temp_dir().join(format!("kimbo-watch-filter-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("sub")).unwrap();
+        let dir = std::fs::canonicalize(&tmp).unwrap();
+        let dirs = vec![dir.clone()];
+        assert!(is_settings_file(&dir.join("config.toml"), &dirs));
+        assert!(is_settings_file(&dir.join("ui-prefs.json"), &dirs));
+        assert!(!is_settings_file(&dir.join(".config.toml.1.tmp"), &dirs));
+        assert!(!is_settings_file(&dir.join("session.json"), &dirs));
+        assert!(!is_settings_file(&dir.join("sub/config.toml"), &dirs));
+        // The same folder through a non-canonical path (/var vs /private/var).
+        assert!(is_settings_file(&tmp.join("sub/../config.toml"), &dirs));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

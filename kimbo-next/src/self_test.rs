@@ -132,6 +132,9 @@ pub fn run(args: SelfTestArgs) -> i32 {
     crate::application().run(move |cx| {
         crate::init(cx);
         crate::install_startup(cx);
+        // As `run()`: the settings hot reload watches (and only reads)
+        // today's folder too.
+        crate::settings::watch::start(cx);
         if !cx.has_global::<Startup>() {
             eprintln!("kimbo-next: self-test: no HOME");
             std::process::exit(1);

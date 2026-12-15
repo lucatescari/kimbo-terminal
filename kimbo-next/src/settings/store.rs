@@ -30,10 +30,27 @@ const ISSUED_KEPT: usize = 8;
 /// The text of the toast a failed save shows (once, until a save lands).
 pub const SAVE_FAILED: &str = "Couldn't save settings";
 
+/// The toast for a `config.toml` that does not parse (at launch or on a
+/// hot reload), once per broken content.
+pub const CONFIG_READ_FAILED: &str = "Couldn't read config.toml";
+
+/// The toast for a `ui-prefs.json` that does not parse.
+pub const PREFS_READ_FAILED: &str = "Couldn't read ui-prefs.json";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum File {
     Config,
     Prefs,
+}
+
+impl File {
+    fn of(rel: &str) -> Option<File> {
+        match rel {
+            CONFIG_FILE => Some(File::Config),
+            UI_PREFS_FILE => Some(File::Prefs),
+            _ => None,
+        }
+    }
 }
 
 struct FileSaver {
@@ -72,9 +89,13 @@ pub struct SettingsStore {
     backup: Arc<parking_lot::Mutex<Option<Vec<u8>>>>,
     /// The failed-save toast is up; reset once a save lands.
     save_error_shown: bool,
-    /// What went wrong reading the files at start (Task 6 shows it).
-    #[allow(dead_code)] // read by the hot reload block (Task 6)
-    load_error: Option<String>,
+    /// The read-error toasts of the launch, for the first window.
+    launch_toasts: Vec<Toast>,
+    /// Per file, the broken bytes whose read-error toast was shown: the
+    /// same bytes again show nothing (`Some(vec![])`: an I/O error).
+    error_shown: [Option<Vec<u8>>; 2],
+    /// The config hot reload ([`super::watch::start`]).
+    watch: Option<super::watch::Watch>,
 }
 
 impl Global for SettingsStore {}
@@ -92,6 +113,10 @@ impl SettingsStore {
             File::Config => self.config.as_mut(),
             File::Prefs => self.prefs.as_mut(),
         }
+    }
+
+    fn error_shown_mut(&mut self, file: File) -> &mut Option<Vec<u8>> {
+        &mut self.error_shown[file as usize]
     }
 
     fn savers(&self) -> impl Iterator<Item = &FileSaver> {
@@ -121,6 +146,16 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
     keymap::install(cx, &settings.config.keybindings.bindings);
     let config_broken = loaded.config_source == Some(Source::Own) && loaded.config_error.is_some();
     let backup = config_broken.then(|| loaded.config_raw.clone()).flatten();
+    let mut launch_toasts = Vec::new();
+    let mut error_shown: [Option<Vec<u8>>; 2] = [None, None];
+    if let Some(error) = &loaded.config_error {
+        launch_toasts.push(read_failed_toast(File::Config, error));
+        error_shown[File::Config as usize] = Some(loaded.config_raw.clone().unwrap_or_default());
+    }
+    if let Some(error) = &loaded.prefs_error {
+        launch_toasts.push(read_failed_toast(File::Prefs, error));
+        error_shown[File::Prefs as usize] = Some(loaded.prefs_raw.clone().unwrap_or_default());
+    }
     cx.set_global(SettingsStore {
         config: data.as_ref().map(|d| FileSaver::new(d, CONFIG_FILE)),
         prefs: data.as_ref().map(|d| FileSaver::new(d, UI_PREFS_FILE)),
@@ -129,10 +164,9 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         config_broken,
         backup: Arc::new(parking_lot::Mutex::new(backup)),
         save_error_shown: false,
-        load_error: loaded
-            .config_error
-            .clone()
-            .or_else(|| loaded.prefs_error.clone()),
+        launch_toasts,
+        error_shown,
+        watch: None,
     });
     loaded
 }
@@ -315,28 +349,109 @@ pub fn flush_blocking(cx: &App) {
 
 /// `bytes` is one of the last byte strings issued for `rel` (the hot
 /// reload ignores its own writes).
-#[allow(dead_code)] // used by the hot reload block (Task 6)
 pub(crate) fn wrote_bytes(cx: &App, rel: &str, bytes: &[u8]) -> bool {
-    let Some(store) = cx.try_global::<SettingsStore>() else {
+    let (Some(store), Some(file)) = (cx.try_global::<SettingsStore>(), File::of(rel)) else {
         return false;
-    };
-    let file = match rel {
-        CONFIG_FILE => File::Config,
-        UI_PREFS_FILE => File::Prefs,
-        _ => return false,
     };
     store
         .saver(file)
         .is_some_and(|s| s.issued.iter().any(|b| b == bytes))
 }
 
-/// What went wrong reading the files at start, once (Task 6 shows it).
-#[allow(dead_code)] // used by the hot reload block (Task 6)
-pub(crate) fn take_load_error(cx: &mut App) -> Option<String> {
+/// A save of `rel` is still on its way to disk: what the file holds now
+/// may be an older save of the store's, so the hot reload waits.
+pub(crate) fn write_pending(cx: &App, rel: &str) -> bool {
+    let (Some(store), Some(file)) = (cx.try_global::<SettingsStore>(), File::of(rel)) else {
+        return false;
+    };
+    store.saver(file).is_some_and(|s| s.writer.pending())
+}
+
+/// The read-error toasts of the launch, once: the first window shows
+/// them.
+pub(crate) fn take_launch_toasts(cx: &mut App) -> Vec<Toast> {
     if !cx.has_global::<SettingsStore>() {
-        return None;
+        return Vec::new();
     }
-    cx.global_mut::<SettingsStore>().load_error.take()
+    std::mem::take(&mut cx.global_mut::<SettingsStore>().launch_toasts)
+}
+
+/// `rel` read fine (or is gone): its next broken content toasts again.
+pub(crate) fn read_ok(cx: &mut App, rel: &str) {
+    let Some(file) = File::of(rel) else { return };
+    if cx.has_global::<SettingsStore>() {
+        *cx.global_mut::<SettingsStore>().error_shown_mut(file) = None;
+    }
+}
+
+/// `rel` holds `bytes` that do not parse (`error`): shows the read-error
+/// toast unless it was shown for these bytes already.
+pub(crate) fn read_failed(cx: &mut App, rel: &str, bytes: &[u8], error: &str) {
+    let Some(file) = File::of(rel) else { return };
+    if !cx.has_global::<SettingsStore>() {
+        return;
+    }
+    let shown = cx.global_mut::<SettingsStore>().error_shown_mut(file);
+    if shown.as_deref() == Some(bytes) {
+        return;
+    }
+    *shown = Some(bytes.to_vec());
+    toast::show(cx, read_failed_toast(file, error));
+}
+
+/// The own `config.toml` became broken (`Some`: its bytes go to
+/// [`CONFIG_BACKUP_FILE`] before the next config save) or no longer is
+/// (`None`: nothing to keep).
+pub(crate) fn keep_broken_config(cx: &mut App, bytes: Option<Vec<u8>>) {
+    if !cx.has_global::<SettingsStore>() {
+        return;
+    }
+    let store = cx.global_mut::<SettingsStore>();
+    store.config_broken = bytes.is_some();
+    *store.backup.lock() = bytes;
+}
+
+/// Keeps the hot reload's watcher alive as long as the store.
+pub(crate) fn set_watch(cx: &mut App, watch: super::watch::Watch) {
+    if cx.has_global::<SettingsStore>() {
+        cx.global_mut::<SettingsStore>().watch = Some(watch);
+    }
+}
+
+/// The hot reload runs already.
+pub(crate) fn is_watching(cx: &App) -> bool {
+    cx.try_global::<SettingsStore>()
+        .is_some_and(|s| s.watch.is_some())
+}
+
+fn read_failed_toast(file: File, error: &str) -> Toast {
+    let message = match file {
+        File::Config => CONFIG_READ_FAILED,
+        File::Prefs => PREFS_READ_FAILED,
+    };
+    Toast::error(message).detail(short_error(error))
+}
+
+/// A parse error on one line: toml's first line ("TOML parse error at
+/// line 1, column 7") and its message lines, without the source excerpt.
+fn short_error(error: &str) -> String {
+    let mut lines = error.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return String::new();
+    };
+    let rest: Vec<&str> = lines
+        .filter(|l| {
+            let gutter = l
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .trim_start();
+            !gutter.starts_with('|')
+        })
+        .collect();
+    if rest.is_empty() {
+        first.to_string()
+    } else {
+        format!("{first}: {}", rest.join("; "))
+    }
 }
 
 /// Test seam: how many settings writes ran, failed ones included.
@@ -349,4 +464,22 @@ pub fn saves_run(cx: &App) -> u64 {
 pub fn saves_pending(cx: &App) -> bool {
     cx.try_global::<SettingsStore>()
         .is_some_and(|s| s.savers().any(|s| s.writer.pending()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_error;
+
+    #[test]
+    fn short_error_keeps_the_line_and_the_message() {
+        let error = "[theme\nname="
+            .parse::<toml::Table>()
+            .unwrap_err()
+            .to_string();
+        let short = short_error(&error);
+        assert!(short.starts_with("TOML parse error at line "), "{short}");
+        assert!(!short.contains('|'), "{short}");
+        assert!(!short.contains('\n'), "{short}");
+        assert_eq!(short_error("plain"), "plain");
+    }
 }

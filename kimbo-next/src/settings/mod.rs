@@ -4,5 +4,6 @@
 pub mod apply;
 pub mod model;
 pub mod store;
+pub mod watch;
 
 pub use store::{current, data, update};

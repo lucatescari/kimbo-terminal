@@ -154,6 +154,21 @@ impl DataPaths {
         }
     }
 
+    /// Creates the own folder when it is missing (the settings watcher
+    /// needs it to exist), with [`DataPaths::write`]'s check that it does
+    /// not resolve into `legacy`.
+    pub fn ensure_own_dir(&self) -> Result<()> {
+        let legacy = canonical_or_ancestor(&self.legacy);
+        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
+            bail!("own data dir resolves into the legacy data dir");
+        }
+        fs::create_dir_all(&self.own).context("could not create the data dir")?;
+        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
+            bail!("own data dir resolves into the legacy data dir");
+        }
+        Ok(())
+    }
+
     /// Writes `bytes` to `own/rel` through a temp file and a rename.
     pub fn write(&self, rel: &str, bytes: &[u8]) -> Result<()> {
         if !valid_rel(rel) {
@@ -563,6 +578,19 @@ mod tests {
         let p = DataPaths::new(legacy.clone(), link);
         assert!(p.write("config.toml", b"x").is_err());
         assert!(!legacy.join("config.toml").exists());
+    }
+
+    #[test]
+    fn ensure_own_dir_creates_own_only() {
+        let (t, p, legacy, own) = setup("ensure");
+        assert!(!own.exists());
+        p.ensure_own_dir().unwrap();
+        assert!(own.is_dir());
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
+        let inside = DataPaths::new(legacy.clone(), legacy.join("next"));
+        assert!(inside.ensure_own_dir().is_err());
+        assert!(!legacy.join("next").exists());
+        drop(t);
     }
 
     #[test]

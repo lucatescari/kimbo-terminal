@@ -221,6 +221,8 @@ pub fn run() {
     application().run(|cx| {
         init(cx);
         install_startup(cx);
+        // Edits of config.toml and ui-prefs.json apply live.
+        settings::watch::start(cx);
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);
         }

@@ -299,6 +299,11 @@ impl KimboWindow {
             _options: options_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
         };
+        // A config.toml or ui-prefs.json that did not parse at launch:
+        // the first window says so, once.
+        for toast in settings::store::take_launch_toasts(cx) {
+            this.show_toast(toast, cx);
+        }
         // The restored state is the baseline: opening writes nothing; the
         // first change does.
         if let Some(mut autosave) = autosave {

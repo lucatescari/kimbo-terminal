@@ -348,6 +348,15 @@ fn config_from_toml(file: &toml::Table) -> AppConfig {
     from_value(&acc).unwrap_or_else(|| Settings::defaults().config)
 }
 
+/// A `config.toml`'s bytes as settings (each key laid over the defaults,
+/// not yet normalised), or the error text with its line when the file is
+/// not UTF-8 or not TOML.
+pub fn parse_config(bytes: &[u8]) -> Result<AppConfig, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let table = text.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    Ok(config_from_toml(&table))
+}
+
 pub fn load(data: &DataPaths) -> Loaded {
     let mut out = Loaded {
         settings: Settings::defaults(),
@@ -360,11 +369,8 @@ pub fn load(data: &DataPaths) -> Loaded {
     match data.read_with_source(CONFIG_FILE) {
         Ok(Some((bytes, source))) => {
             out.config_source = Some(source);
-            let parsed = String::from_utf8(bytes.clone())
-                .map_err(|e| e.to_string())
-                .and_then(|s| s.parse::<toml::Table>().map_err(|e| e.to_string()));
-            match parsed {
-                Ok(table) => out.settings.config = config_from_toml(&table),
+            match parse_config(&bytes) {
+                Ok(config) => out.settings.config = config,
                 Err(e) => out.config_error = Some(e),
             }
             out.config_raw = Some(bytes);
