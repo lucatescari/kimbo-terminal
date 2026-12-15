@@ -148,7 +148,10 @@ impl TerminalView {
         let marked = self.marked.as_ref()?;
         let (col, row) = self.cursor_cell();
         let cells = self.cells_at(origin, col, row, text_cells(&marked.text).max(1));
-        let color: Hsla = rgb_to_rgba(self.colors.foreground).into();
+        // Dimmed with the view; the ground under it is the default ground,
+        // which hides the cells under the marked text and is not dimmed.
+        let mut color: Hsla = rgb_to_rgba(self.colors.foreground).into();
+        color.a *= self.paint_alpha();
         let background: Hsla = rgb_to_rgba(self.colors.background).into();
         let run = TextRun {
             len: marked.text.len(),

@@ -69,6 +69,7 @@ use crate::engine::{
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
 use crate::look::fonts::installed_families;
+use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
 
@@ -76,7 +77,7 @@ pub use element::TerminalElement;
 pub use font::{CellMetrics, FALLBACK_FAMILY};
 pub use row_cache::{RowCache, ShapedRow};
 
-use row_cache::{cell_colors, rgb_to_rgba, shape_row};
+use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha};
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
@@ -222,8 +223,12 @@ pub struct TerminalView {
     /// synchronized output hold defers the read).
     colors_dirty: bool,
     opacity: f32,
-    /// The block cursor's outline while the window is not active: `fg-3`.
+    /// The block cursor's outline while the window is not active or the
+    /// view is not focused: `fg-3`.
     outline: Hsla,
+    /// An unfocused pane: every colour but the default ground is drawn at
+    /// [`UNFOCUSED_PANE_OPACITY`] (see [`TerminalView::set_dimmed`]).
+    dimmed: bool,
     rows: Vec<SnapRow>,
     cursor: EngineCursor,
     next_generation: u64,
@@ -353,6 +358,7 @@ impl TerminalView {
             colors_dirty: false,
             opacity: look.opacity.clamp(0.0, 1.0),
             outline: look.color(TokenKey::Fg3),
+            dimmed: false,
             rows: Vec::new(),
             cursor: EngineCursor::default(),
             next_generation: 0,
@@ -510,6 +516,35 @@ impl TerminalView {
                 s.trim_end().to_owned()
             })
             .collect()
+    }
+
+    /// Draws the view as an unfocused pane (`dimmed`) or at full colour.
+    /// While dimmed, glyphs, non-default cell backgrounds, the cursor and
+    /// marked text have their alpha multiplied by
+    /// [`UNFOCUSED_PANE_OPACITY`]; the default ground stays `bg` at the
+    /// window opacity, so every pane shares one ground. Shaped rows carry
+    /// their colours, so a change drops them once.
+    pub fn set_dimmed(&mut self, dimmed: bool, cx: &mut Context<Self>) {
+        if self.dimmed == dimmed {
+            return;
+        }
+        self.dimmed = dimmed;
+        self.cache.clear();
+        cx.notify();
+    }
+
+    /// Drawn as an unfocused pane (see [`TerminalView::set_dimmed`]).
+    pub fn is_dimmed(&self) -> bool {
+        self.dimmed
+    }
+
+    /// The factor every colour but the default ground is drawn at.
+    pub(crate) fn paint_alpha(&self) -> f32 {
+        if self.dimmed {
+            UNFOCUSED_PANE_OPACITY
+        } else {
+            1.0
+        }
     }
 
     /// Drops every shaped row; the next frame shapes the screen again.
@@ -809,13 +844,14 @@ impl TerminalView {
         self.sync(cx);
 
         let text_system = window.text_system().clone();
+        let alpha = self.paint_alpha();
         let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
         let rows: Vec<Rc<ShapedRow>> = self
             .rows
             .iter()
             .map(|snap| {
                 cache.get_or_shape(snap.key, || {
-                    shape_row(&snap.row, colors, metrics, &text_system)
+                    shape_row(&snap.row, colors, metrics, &text_system, alpha)
                 })
             })
             .collect();
@@ -980,11 +1016,14 @@ impl TerminalView {
             origin.y + cell_size.height * row as f32,
         );
         let bounds = Bounds::new(top_left, size(width, cell_size.height));
-        let color: Hsla = rgb_to_rgba(self.colors.cursor).into();
-        if !window.is_window_active() {
+        let alpha = self.paint_alpha();
+        let color: Hsla = with_alpha(rgb_to_rgba(self.colors.cursor), alpha).into();
+        if !window.is_window_active() || !self.focus_handle.is_focused(window) {
+            let mut outline = self.outline;
+            outline.a *= alpha;
             return Some(CursorPaint::Hollow {
                 bounds,
-                color: self.outline,
+                color: outline,
             });
         }
         Some(match cursor.shape {
@@ -1017,7 +1056,7 @@ impl TerminalView {
                             flags.contains(crate::engine::StyleFlags::ITALIC),
                         ),
                         color: Rgba {
-                            a: 1.0,
+                            a: alpha,
                             ..on_cursor
                         }
                         .into(),

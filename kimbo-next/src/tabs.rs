@@ -439,6 +439,7 @@ impl Tabs {
         if !panes.split(target, direction, new, SplitId::next(), slot) {
             anyhow::bail!("the focused pane is not in its tab");
         }
+        self.dim_unfocused(ix, cx);
         self.focus_active(window, cx);
         cx.notify();
         Ok(new)
@@ -454,6 +455,7 @@ impl Tabs {
         if !tab.panes.focus(pane) {
             return;
         }
+        self.dim_unfocused(self.active, cx);
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -531,6 +533,7 @@ impl Tabs {
         let Some(slot) = group.remove(pane) else {
             return false;
         };
+        self.dim_unfocused(tab, cx);
         if was_focused && tab == self.active {
             self.focus_active(window, cx);
         }
@@ -644,6 +647,21 @@ impl Tabs {
         });
         let id = tab.id;
         self.arm(id, cx);
+    }
+
+    /// Draws every pane of tab `ix` but its focused one dimmed (see
+    /// [`TerminalView::set_dimmed`]). Called whenever the tab's focused
+    /// pane changes, so rendering never has to change a view.
+    fn dim_unfocused(&self, ix: usize, cx: &mut Context<KimboWindow>) {
+        let Some(tab) = self.tabs.get(ix) else {
+            return;
+        };
+        let focused = tab.panes.active();
+        for id in tab.panes.ids() {
+            if let Some(view) = tab.panes.view(id) {
+                view.update(cx, |view, cx| view.set_dimmed(id != focused, cx));
+            }
+        }
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<KimboWindow>) {
