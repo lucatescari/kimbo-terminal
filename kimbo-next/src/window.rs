@@ -41,7 +41,9 @@ pub struct KimboWindow {
     /// Test seam: shown by the pane head and status bar instead of the
     /// live values ([`Self::override_pane_info`]).
     pane_info_override: Option<PaneInfo>,
-    /// The status bar's left and right text in the last frame.
+    /// The status bar's left and right text in the last frame. For tests:
+    /// read through [`Self::status_text`], since the headless renderer has
+    /// no text or debug bounds to read them back from.
     status_shown: Option<(String, String)>,
     _activation: Subscription,
     _look: Subscription,

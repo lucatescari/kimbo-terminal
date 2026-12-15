@@ -1060,10 +1060,6 @@ fn synchronized_output_holds_last_frame_then_times_out() {
     let window = open(&mut cx);
     activate(&mut cx, window);
     assert_fitted_on_open(&mut cx, window);
-    // The cwd poll runs on the test clock the holds below move: its first
-    // read (which labels the tab and fills the status bar) comes before
-    // the reference frame, so later reads change nothing on screen.
-    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     let before = wait_and_capture(&mut cx, window, "old", |rows, _| rows[0] == "old");
     let first = hold_then_time_out(&mut cx, window, &before, "old", "new");
     hold_then_time_out(&mut cx, window, &first, "new", "two");
@@ -1124,12 +1120,7 @@ fn hidden_tab_comes_back_pixel_identical() {
             .expect("window open");
         cx.run_until_parked();
     };
-    // The cwd poll reads the tab in front (the new one now, then the
-    // first) and labels it by its folder: both are read before the first
-    // capture, so the clock moved for hibernation below changes no label.
-    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     select(&mut cx, 0);
-    advance(&mut cx, kimbo_next::tabs::CWD_POLL);
     cx.update(|cx| {
         first.update(cx, |view, cx| {
             view.scroll_lines(100);

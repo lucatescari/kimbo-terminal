@@ -515,7 +515,15 @@ async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
     let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
     let first = tab_view(&mut vcx, handle, 0);
     wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
-    assert_eq!(label(&mut vcx, handle, 0), "sh", "the shell's name");
+    // No title yet: the label is the launch folder's name, read when the
+    // tab opened (the shell inherits this test process's folder).
+    let launch_folder = std::env::current_dir().expect("a current folder");
+    let folder_name = launch_folder
+        .file_name()
+        .expect("not the root")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(label(&mut vcx, handle, 0), folder_name, "the launch folder");
     assert!(!activity(&mut vcx, handle, 0));
 
     write(&mut vcx, &first, "\\033]0;build\\007");
@@ -542,7 +550,7 @@ async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
         activity(&mut vcx, handle, 0),
         "a hidden bell gives activity"
     );
-    assert_eq!(label(&mut vcx, handle, 1), "sh");
+    assert_eq!(label(&mut vcx, handle, 1), folder_name);
     assert!(!activity(&mut vcx, handle, 1));
 
     vcx.simulate_keystrokes("cmd-1");

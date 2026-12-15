@@ -28,8 +28,9 @@
 //! notification is logged, and a shell that exited closes its tab (and the
 //! window with its last tab, as the Tauri app does).
 //!
-//! The window's cwd poll reads the working folder of the tab in front from
-//! its shell every [`CWD_POLL`] (hidden tabs are not read); the folder
+//! A tab's working folder is read from its shell when the tab opens and
+//! whenever it comes to the front, and the window's cwd poll reads the tab
+//! in front every [`CWD_POLL`] (hidden tabs are not read); the folder
 //! labels the tab and fills the pane head and status bar ([`PaneInfo`]).
 //!
 //! The timers run on gpui's executor clock, which tests advance.
@@ -288,6 +289,9 @@ impl Tabs {
         let (pane, font, shell) = spawn_pane(window, look, cx)?;
         self.shell_name = shell_name(shell.as_deref());
         let pid = pane.pid();
+        // The launch folder at once, as today's app shows it; the poll
+        // follows later changes.
+        let cwd = pane.start_cwd();
         let view = cx.new(|cx| TerminalView::new(pane, look, &font, window, cx));
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -298,7 +302,7 @@ impl Tabs {
             id,
             view,
             title: None,
-            cwd: None,
+            cwd,
             bell: false,
             shell: self.shell_name.clone(),
             pid,
@@ -388,11 +392,20 @@ impl Tabs {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 
+    /// Brings tab `ix`'s view back. A tab that was hidden has its cwd read
+    /// at once: hidden tabs are not polled, so the folder may have changed
+    /// meanwhile. A tab just opened keeps the folder `new_tab` gave it
+    /// (its shell may not have changed to its launch folder yet).
     fn show(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
         let tab = &mut self.tabs[ix];
-        tab.hidden = None;
+        let was_hidden = tab.hidden.take().is_some();
         tab.bell = false;
         tab.view.update(cx, |view, cx| view.set_visible(true, cx));
+        if was_hidden {
+            if let Some(cwd) = tab.view.read(cx).pane().cwd() {
+                tab.cwd = Some(cwd);
+            }
+        }
     }
 
     fn hide(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
@@ -557,7 +570,8 @@ mod tests {
     use std::path::PathBuf;
 
     /// F12: the label is the program's title, else the basename of the
-    /// cwd (`set_cwd`, which Task 6's poll calls), else the shell's name.
+    /// cwd (read when the tab opens, then by the poll through `set_cwd`),
+    /// else the shell's name.
     #[gpui::test]
     async fn label_prefers_title_then_cwd_basename_then_shell(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -579,6 +593,15 @@ mod tests {
                 .update(vcx, |root, _, _| root.tabs().label(0))
                 .expect("window open")
         };
+        // The cwd is read when the tab opens: the shell's launch folder,
+        // this test process's own (no launch folder is set).
+        let launch_folder = std::env::current_dir().unwrap();
+        let launch_name = launch_folder.file_name().unwrap().to_string_lossy();
+        assert_eq!(label(&mut vcx), launch_name, "the launch folder, at once");
+
+        handle
+            .update(&mut vcx, |root, _, _| root.tabs_mut().tabs[0].cwd = None)
+            .unwrap();
         assert_eq!(label(&mut vcx), "sh", "no title, no cwd: the shell");
 
         handle

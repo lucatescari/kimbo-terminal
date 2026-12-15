@@ -38,7 +38,6 @@ use kimbo_next::look::metrics::{
 };
 use kimbo_next::look::ui::floating_layer;
 use kimbo_next::look::{self, Look, TokenKey};
-use kimbo_next::tabs::CWD_POLL;
 use kimbo_next::term_view::font::cell_font;
 use kimbo_next::PaneInfo;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
@@ -1319,8 +1318,8 @@ fn pane_status_and_badge_match_tokens() {
 }
 
 /// The status bar of a live pane: the shell's name on the left, and on the
-/// right the real OS pid at once and, after one cwd poll, the shell's real
-/// folder.
+/// right the real OS pid and the shell's real folder, at once (read when
+/// the tab opened, no poll yet).
 fn status_bar_shows_live_pid_and_shell() {
     let theme = builtin("kimbo-dark").expect("built in");
     let tag = "status-live";
@@ -1344,12 +1343,6 @@ fn status_bar_shows_live_pid_and_shell() {
     };
     let (left, right) = shown(&mut cx);
     assert_eq!(left, "sh", "the left text is the shell's name");
-    assert_eq!(right, format!("pid {pid}"), "no cwd read yet: only the pid");
-
-    // One poll reads the folder from the shell process.
-    cx.advance_clock(CWD_POLL);
-    cx.run_until_parked();
-    let (_, right) = shown(&mut cx);
     assert!(
         right.starts_with(&format!("pid {pid} · ")) && right.ends_with("/work-folder"),
         "the right text has the real pid and folder: {right:?}"
@@ -1511,9 +1504,87 @@ fn unfocused_cursor_is_fg3_outline() {
     }
 }
 
+/// The pixel in `region` farthest from `ground`: the core of a glyph stem,
+/// where the text's own colour shows with full coverage.
+fn strongest_ink(
+    image: &RgbaImage,
+    scale: f32,
+    region: Bounds<Pixels>,
+    ground: [u8; 4],
+) -> [u8; 4] {
+    inner(image, scale, region)
+        .into_iter()
+        .max_by_key(|p| distance(*p, ground))
+        .expect("the region holds pixels")
+}
+
+/// Text colours of the pane head and status bar: the focused head's name
+/// in `fg-2`, the unfocused head's in `fg-3`, the status bar's text in
+/// `fg-3`. Each is the strongest ink pixel of its text, within 3 levels of
+/// the token over its ground. No cwd, so no `fg-3` separator sits next to
+/// the name.
+fn head_and_status_text_colours_match_tokens() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("text-{slug}"), "exec cat >/dev/null", "");
+        let a = open(&mut cx);
+        activate(&mut cx, a);
+        support::resize(&mut cx, a, BOARD);
+        set_pane_info(
+            &mut cx,
+            a,
+            PaneInfo {
+                cwd: None,
+                ..demo_info()
+            },
+        );
+        let scale = scale_factor(&mut cx, a);
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let chrome = composite(t.chrome, CLEAR);
+        let head = |x0: f32| {
+            Bounds::new(
+                at(x0, PANE_TOP + 4.0),
+                gpui::size(px(80.0 - x0), px(PANE_HEAD_HEIGHT - 8.0)),
+            )
+        };
+        // The focused head: the name starts after the dot and the gap.
+        let focused_name = head(PANE_HEAD_PAD_X + PANE_DOT + 2.0);
+        let status = Bounds::new(
+            at(STATUS_PAD_X - 4.0, status_line_y(BOARD_HEIGHT) + 2.0),
+            gpui::size(px(60.0), px(STATUS_BAR_HEIGHT - 2.0)),
+        );
+        let image = capture(&mut cx, a);
+        let checks = [
+            ("focused head text", focused_name, bg, t.fg_2),
+            ("status bar text", status, chrome, t.fg_3),
+        ];
+        for (what, region, ground, token) in checks {
+            assert_within(
+                strongest_ink(&image, scale, region, ground),
+                composite(token, ground),
+                3,
+                &format!("{slug}: {what}"),
+            );
+        }
+
+        // Another window takes focus: the head has no dot and its text is
+        // `fg-3`.
+        let b = open(&mut cx);
+        activate(&mut cx, b);
+        let image = capture(&mut cx, a);
+        assert_within(
+            strongest_ink(&image, scale, head(PANE_HEAD_PAD_X - 4.0), bg),
+            composite(t.fg_3, bg),
+            3,
+            &format!("{slug}: unfocused head text"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 20] = [
+    let tests: [(&str, fn()); 21] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -1581,6 +1652,10 @@ fn main() -> ExitCode {
         (
             "unfocused_cursor_is_fg3_outline",
             unfocused_cursor_is_fg3_outline,
+        ),
+        (
+            "head_and_status_text_colours_match_tokens",
+            head_and_status_text_colours_match_tokens,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

@@ -36,7 +36,8 @@ impl Drop for TempHome {
 }
 
 /// Windows and tabs opened from now on run an interactive `/bin/sh`, or
-/// `/bin/sh -c script` when `script` is given.
+/// `/bin/sh -c script` when `script` is given, started in the temporary
+/// `HOME` (see [`launch_folder`]).
 fn install(cx: &mut TestAppContext, script: Option<&str>) {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
@@ -49,6 +50,7 @@ fn install(cx: &mut TestAppContext, script: Option<&str>) {
     ));
     let mut launch = TerminalLaunch::isolated_sh(home.clone());
     launch.pane.command = script.map(|s| vec!["/bin/sh".into(), "-c".into(), s.into()]);
+    launch.pane.cwd = Some(home.clone());
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(launch);
@@ -75,6 +77,13 @@ fn draw(vcx: &mut VisualTestContext) {
 fn bounds(vcx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
     draw(vcx);
     vcx.debug_bounds(selector)
+}
+
+/// The folder the shells start in, as the OS reports it (`/var` is
+/// `/private/var` on macOS).
+fn launch_folder(vcx: &mut VisualTestContext) -> PathBuf {
+    let home = vcx.update(|_, cx| cx.global::<TempHome>().0.clone());
+    std::fs::canonicalize(home).expect("the HOME exists")
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -219,14 +228,65 @@ async fn pane_numbers_follow_creation_order(cx: &mut TestAppContext) {
     assert_eq!(numbers, [1, 3], "the third tab keeps pty3");
 }
 
-/// The poll reads the folder of the tab in front only, every `CWD_POLL`.
+/// Right after a tab opens, with the clock not moved (no poll yet), the
+/// head and the status bar show the folder the shell started in.
+#[gpui::test]
+async fn head_and_status_show_the_launch_folder_at_once(cx: &mut TestAppContext) {
+    install(cx, Some("exec cat >/dev/null"));
+    let (handle, mut vcx) = open(cx).await;
+    let folder = launch_folder(&mut vcx);
+    let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+    for tab in 0..2 {
+        if tab == 1 {
+            vcx.simulate_keystrokes("cmd-t");
+            vcx.run_until_parked();
+        }
+        let shown = handle
+            .update(&mut vcx, |root, _, _| root.pane_info())
+            .unwrap()
+            .expect("a terminal");
+        assert_eq!(
+            shown.cwd.as_ref(),
+            Some(&folder),
+            "tab {tab}: the head's cwd"
+        );
+        assert!(
+            bounds(&mut vcx, "pane-head-cwd").is_some_and(|b| b.size.width > px(0.0)),
+            "tab {tab}: the head draws the cwd"
+        );
+        let (_, right) = handle
+            .update(&mut vcx, |root, _, _| root.status_text().cloned())
+            .unwrap()
+            .expect("the status bar was drawn");
+        assert!(
+            right.starts_with(&format!("pid {} · ", shown.pid)) && right.ends_with(&name),
+            "tab {tab}: the status bar shows the folder: {right:?}"
+        );
+    }
+}
+
+/// The poll reads the folder of the tab in front only, every `CWD_POLL`; a
+/// tab coming to the front is read at once.
 #[gpui::test]
 async fn cwd_poll_reads_the_front_tab_only(cx: &mut TestAppContext) {
     install(cx, None);
     let (handle, mut vcx) = open(cx).await;
     vcx.simulate_keystrokes("cmd-t");
     vcx.run_until_parked();
+    let start = launch_folder(&mut vcx);
     let target = std::fs::canonicalize("/tmp").expect("/tmp exists");
+    assert_ne!(start, target);
+    let cwd = |vcx: &mut VisualTestContext, ix| info(vcx, handle, ix).cwd;
+    assert_eq!(
+        cwd(&mut vcx, 0).as_ref(),
+        Some(&start),
+        "read when it opened"
+    );
+    assert_eq!(
+        cwd(&mut vcx, 1).as_ref(),
+        Some(&start),
+        "read when it opened"
+    );
     for ix in 0..2 {
         let wrote = handle
             .update(&mut vcx, |root, _, cx| {
@@ -235,12 +295,6 @@ async fn cwd_poll_reads_the_front_tab_only(cx: &mut TestAppContext) {
             .unwrap();
         assert!(wrote);
     }
-    let cwd = |vcx: &mut VisualTestContext, ix| info(vcx, handle, ix).cwd;
-    assert_eq!(
-        cwd(&mut vcx, 1),
-        None,
-        "nothing is read before the first poll"
-    );
 
     let deadline = Instant::now() + WAIT;
     while cwd(&mut vcx, 1).as_ref() != Some(&target) {
@@ -253,18 +307,30 @@ async fn cwd_poll_reads_the_front_tab_only(cx: &mut TestAppContext) {
         vcx.executor().advance_clock(CWD_POLL);
         vcx.run_until_parked();
     }
-    assert_eq!(cwd(&mut vcx, 0), None, "the hidden tab is never read");
+    assert_eq!(
+        cwd(&mut vcx, 0).as_ref(),
+        Some(&start),
+        "the hidden tab is not read"
+    );
 
-    vcx.simulate_keystrokes("cmd-1");
+    // Its shell has moved (asked of the OS directly, not of the app); it
+    // is read the moment it comes to the front, with the clock not moved.
     let deadline = Instant::now() + WAIT;
-    while cwd(&mut vcx, 0).as_ref() != Some(&target) {
-        assert!(
-            Instant::now() < deadline,
-            "tab 1's cwd stayed {:?} in front",
-            cwd(&mut vcx, 0)
-        );
+    while handle
+        .update(&mut vcx, |root, _, cx| {
+            root.tabs().view(0).read(cx).pane().cwd()
+        })
+        .unwrap()
+        .as_ref()
+        != Some(&target)
+    {
+        assert!(Instant::now() < deadline, "tab 1's shell never moved");
         std::thread::sleep(Duration::from_millis(20));
-        vcx.executor().advance_clock(CWD_POLL);
-        vcx.run_until_parked();
     }
+    vcx.simulate_keystrokes("cmd-1");
+    assert_eq!(
+        cwd(&mut vcx, 0).as_ref(),
+        Some(&target),
+        "read on activation"
+    );
 }

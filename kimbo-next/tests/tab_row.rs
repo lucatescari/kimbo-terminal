@@ -221,7 +221,15 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
             .unwrap()
     };
     draw(&mut vcx);
-    assert_eq!(shown(&mut vcx), "sh");
+    // No title set: the tab is named after its launch folder, read when it
+    // opened (the shell inherits this test process's folder).
+    let launch_folder = std::env::current_dir().expect("a current folder");
+    let folder_name = launch_folder
+        .file_name()
+        .expect("not the root")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(shown(&mut vcx), folder_name);
     let short = bounds(&mut vcx, "title").expect("title drawn");
 
     vcx.simulate_keystrokes("cmd-t");
@@ -254,7 +262,11 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("cmd-1");
     draw(&mut vcx);
-    assert_eq!(shown(&mut vcx), "sh", "the title follows the tab in front");
+    assert_eq!(
+        shown(&mut vcx),
+        folder_name,
+        "the title follows the tab in front"
+    );
     assert_eq!(bounds(&mut vcx, "title").expect("title drawn"), short);
 }
 
