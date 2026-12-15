@@ -8,6 +8,7 @@
 //! text while the row scrolls, and stops resolving once the row is gone.
 
 pub mod line;
+pub mod select;
 
 pub use line::{logical_line, row_line, text_in, LogicalLine, MAX_WRAP_ROWS};
 
