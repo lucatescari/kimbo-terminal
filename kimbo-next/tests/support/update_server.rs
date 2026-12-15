@@ -18,7 +18,7 @@ use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
 use kimbo_next::updater::download::Net;
 use kimbo_next::updater::manifest::Release;
-use kimbo_next::updater::state::{PathFn, UpdaterEnv};
+use kimbo_next::updater::state::{PathFn, Seams, UpdaterEnv};
 use kimbo_next::updater::verify::{verify_with, Unverified, Verified};
 use kimbo_next::updater::{UpdateError, UpdateUi};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
@@ -210,11 +210,11 @@ pub fn env_for(server_base: &str, home: &Path, current: &str) -> UpdaterEnv {
         verify: test_verify,
         open: record_open as PathFn,
         launch_delay: Duration::from_secs(5),
-        manifest_base: Some(server_base.to_string()),
-        asset_rewrite: Some((
-            "https://github.com/lucatescari/kimbo-terminal/releases/download/".into(),
-            server_base.to_string(),
-        )),
+        seams: Seams::test_server(
+            server_base,
+            "https://github.com/lucatescari/kimbo-terminal/releases/download/",
+        )
+        .bundle_id("com.kimbo.terminal.test"),
         bundle: None,
         apple_check: ok_check,
     }

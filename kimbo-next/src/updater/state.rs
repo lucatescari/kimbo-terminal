@@ -77,19 +77,51 @@ pub struct UpdaterEnv {
     /// Opens the preview's verified DMG.
     pub open: PathFn,
     pub launch_delay: Duration,
-    /// Test seam: manifests come from here (`next.json`, `latest.json`,
-    /// `unstable/latest.json`) instead of GitHub.
-    #[doc(hidden)]
-    pub manifest_base: Option<String>,
-    /// Test seam: an artifact URL starting with `.0` is fetched from `.1`
-    /// instead, after the manifest's checks passed.
-    #[doc(hidden)]
-    pub asset_rewrite: Option<(String, String)>,
+    /// Test seams; [`Seams::default`] (none) in the app.
+    pub seams: Seams,
     /// The running app's bundle, the only one an install may replace
     /// (crossover). `None` outside a `.app`.
     pub bundle: Option<PathBuf>,
     /// The code signature check on an extracted `.app` (crossover).
     pub apple_check: PathFn,
+}
+
+/// What only tests change: where manifests and artifacts come from, and
+/// the bundle id an installed app must have. The fields are private and
+/// the builders exist only in debug builds (tests), so a release build
+/// cannot point the updater away from the pinned GitHub URLs.
+#[derive(Clone, Debug, Default)]
+pub struct Seams {
+    /// Manifests come from here (`next.json`, `latest.json`,
+    /// `unstable/latest.json`) instead of GitHub.
+    manifest_base: Option<String>,
+    /// An artifact URL starting with `.0` is fetched from `.1` instead,
+    /// after the manifest's checks passed.
+    asset_rewrite: Option<(String, String)>,
+    /// The bundle id a crossover install must have, instead of the
+    /// channel's.
+    bundle_id: Option<String>,
+}
+
+#[cfg(debug_assertions)]
+impl Seams {
+    /// Manifests from `base`; artifact URLs under `asset_prefix` fetched
+    /// from `base`.
+    #[doc(hidden)]
+    pub fn test_server(base: &str, asset_prefix: &str) -> Seams {
+        Seams {
+            manifest_base: Some(base.to_string()),
+            asset_rewrite: Some((asset_prefix.to_string(), base.to_string())),
+            bundle_id: None,
+        }
+    }
+
+    /// The bundle id a crossover install must have.
+    #[doc(hidden)]
+    pub fn bundle_id(mut self, id: &str) -> Seams {
+        self.bundle_id = Some(id.to_string());
+        self
+    }
 }
 
 impl UpdaterEnv {
@@ -104,15 +136,14 @@ impl UpdaterEnv {
             verify: super::verify::verify,
             open: open_with_system,
             launch_delay: LAUNCH_DELAY,
-            manifest_base: None,
-            asset_rewrite: None,
+            seams: Seams::default(),
             bundle: running_bundle(),
             apple_check: super::verify::apple_check_production,
         })
     }
 
     fn manifest_url(&self, channel: Channel) -> String {
-        match &self.manifest_base {
+        match &self.seams.manifest_base {
             None => channel.manifest_url().to_string(),
             Some(base) => format!(
                 "{base}{}",
@@ -123,6 +154,14 @@ impl UpdaterEnv {
                 }
             ),
         }
+    }
+
+    /// The bundle id an app installed from `channel` must have.
+    pub fn bundle_id(&self, channel: Channel) -> String {
+        self.seams
+            .bundle_id
+            .clone()
+            .unwrap_or_else(|| channel.bundle_id().to_string())
     }
 }
 
@@ -172,6 +211,9 @@ pub struct UpdaterState {
     toasted: bool,
     /// The next check that finds a release installs it (reinstall).
     install_when_available: bool,
+    /// The channel the offered release came from, and whether it may be
+    /// older than the running app (reinstall).
+    offer: Option<(Channel, bool)>,
     /// Bumped by every check, so a stale result is dropped.
     generation: u64,
     _launch: Option<Task<()>>,
@@ -257,15 +299,21 @@ fn check_channel(cx: &mut App, channel: Channel, force: bool, allow_downgrade: b
     let Some(state) = cx.try_global::<UpdaterState>() else {
         return;
     };
-    let Some(env) = state.env.clone() else {
+    let busy = state.status.busy() && !matches!(state.status, UpdateUi::Checking);
+    let env = state.env.clone();
+    let Some(env) = env.filter(|_| !busy) else {
+        // Nothing checks now, so nothing may act on a later check's result.
+        let state = cx.global_mut::<UpdaterState>();
+        state.install_when_available = false;
+        state.toast_when_available = false;
         return;
     };
-    if state.status.busy() && !matches!(state.status, UpdateUi::Checking) {
-        return;
-    }
     if !force {
         if let Some((_, found)) = state.checked.iter().find(|(c, _)| *c == channel) {
             let found = found.clone();
+            if matches!(found, UpdateUi::Available(_)) {
+                cx.global_mut::<UpdaterState>().offer = Some((channel, false));
+            }
             set_status(cx, found.clone());
             after_check(cx, &found);
             return;
@@ -299,6 +347,9 @@ fn check_channel(cx: &mut App, channel: Channel, force: bool, allow_downgrade: b
                 Ok(None) => UpdateUi::UpToDate,
                 Err(e) => UpdateUi::Failed(e),
             };
+            if matches!(found, UpdateUi::Available(_)) {
+                cx.global_mut::<UpdaterState>().offer = Some((channel, allow_downgrade));
+            }
             if !matches!(found, UpdateUi::Failed(_)) && !allow_downgrade {
                 let state = cx.global_mut::<UpdaterState>();
                 state.checked.retain(|(c, _)| *c != channel);
@@ -363,7 +414,7 @@ fn fetch_release(
             manifest::parse_tauri_latest(&bytes, TAURI_PLATFORM)?
         }
     };
-    if let Some((from, to)) = &env.asset_rewrite {
+    if let Some((from, to)) = &env.seams.asset_rewrite {
         if let Some(rest) = release.url.strip_prefix(from.as_str()) {
             release.url = format!("{to}{rest}");
         }
@@ -398,6 +449,11 @@ pub fn start_install(cx: &mut App) {
     else {
         return;
     };
+    let (channel, allow_downgrade) = state.offer.unwrap_or((super::channel(cx), false));
+    let target = Target {
+        channel,
+        allow_downgrade,
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     cx.global_mut::<UpdaterState>().cancel = Some(cancel.clone());
     set_status(
@@ -415,7 +471,7 @@ pub fn start_install(cx: &mut App) {
             let send = |step| {
                 let _ = tx.send_blocking(step);
             };
-            let last = match install_steps(&env, &work, &cancel, &send) {
+            let last = match install_steps(&env, &work, target, &cancel, &send) {
                 Ok(step) => step,
                 Err(e) => Step::Failed(e),
             };
@@ -465,14 +521,28 @@ fn apply(cx: &mut App, step: Step, release: &Release) {
     }
 }
 
+/// Where the offered release came from.
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
+    channel: Channel,
+    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
+    allow_downgrade: bool,
+}
+
 /// Download, verify (a failure deletes the file), then install. Runs on
-/// the install thread.
+/// the install thread. An app tarball's target is checked before the
+/// download, so a bundle that cannot be replaced fails at once.
 fn install_steps(
     env: &UpdaterEnv,
     release: &Release,
+    target: Target,
     cancel: &AtomicBool,
     send: &dyn Fn(Step),
 ) -> Result<Step, UpdateError> {
+    if release.kind == ArtifactKind::AppTarGz {
+        preflight_app(env)?;
+    }
     let unverified = download_with(
         release,
         &env.cache_dir,
@@ -492,24 +562,59 @@ fn install_steps(
             install_dmg(&verified, env.open)?;
             Ok(Step::Opened(verified.path().to_path_buf()))
         }
-        ArtifactKind::AppTarGz => install_app(env, verified),
+        ArtifactKind::AppTarGz => install_app(env, release, target, verified),
     }
 }
 
 #[cfg(feature = "crossover")]
-fn install_app(env: &UpdaterEnv, verified: Verified) -> Result<Step, UpdateError> {
-    let bundle = env
-        .bundle
+fn running_bundle_of(env: &UpdaterEnv) -> Result<PathBuf, UpdateError> {
+    env.bundle
         .clone()
-        .ok_or_else(|| UpdateError::Install("Kimbo is not running from an app bundle".into()))?;
-    let result = crate::crossover::bundle_swap::install(&verified, &bundle, env.apple_check);
+        .ok_or_else(|| UpdateError::Install("Kimbo is not running from an app bundle".into()))
+}
+
+#[cfg(feature = "crossover")]
+fn preflight_app(env: &UpdaterEnv) -> Result<(), UpdateError> {
+    crate::crossover::bundle_swap::preflight(&running_bundle_of(env)?)
+}
+
+#[cfg(feature = "crossover")]
+fn install_app(
+    env: &UpdaterEnv,
+    release: &Release,
+    target: Target,
+    verified: Verified,
+) -> Result<Step, UpdateError> {
+    let result = running_bundle_of(env).and_then(|bundle| {
+        let expect = crate::crossover::bundle_swap::Expect {
+            version: release.version.clone(),
+            current: env.current_version.clone(),
+            allow_downgrade: target.allow_downgrade,
+            bundle_id: env.bundle_id(target.channel),
+        };
+        crate::crossover::bundle_swap::install(&verified, &bundle, env.apple_check, &expect)
+            .map(|()| bundle)
+    });
     let _ = std::fs::remove_file(verified.path());
-    result.map(|()| Step::Swapped(bundle))
+    result.map(Step::Swapped)
 }
 
 /// The preview never replaces itself.
 #[cfg(not(feature = "crossover"))]
-fn install_app(_env: &UpdaterEnv, verified: Verified) -> Result<Step, UpdateError> {
+fn preflight_app(_env: &UpdaterEnv) -> Result<(), UpdateError> {
+    Err(UpdateError::Install(
+        "this build installs only Kimbo Next previews".into(),
+    ))
+}
+
+/// The preview never replaces itself.
+#[cfg(not(feature = "crossover"))]
+fn install_app(
+    _env: &UpdaterEnv,
+    _release: &Release,
+    _target: Target,
+    verified: Verified,
+) -> Result<Step, UpdateError> {
     let _ = std::fs::remove_file(verified.path());
     Err(UpdateError::Install(
         "this build installs only Kimbo Next previews".into(),

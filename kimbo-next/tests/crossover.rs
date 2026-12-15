@@ -15,7 +15,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
-use kimbo_next::crossover::bundle_swap::{check_target, swap_with, SwapMode, TODAYS_APP};
+use kimbo_next::crossover::bundle_swap::{
+    check_target, swap_and_clean, swap_with, SwapMode, TODAYS_APP,
+};
 use kimbo_next::updater::{UpdateError, UpdateUi};
 use update_server as us;
 
@@ -157,15 +159,22 @@ fn latest_json(version: &str) -> Vec<u8> {
 }
 
 fn tar_server(manifest_version: &str) -> us::UpServer {
+    tar_server_with(
+        manifest_version,
+        us::Route::Body(us::read_fixture("app-1.3.0.tar.gz")),
+    )
+}
+
+/// `latest.json` saying `manifest_version`, its tarball URL serving the
+/// 1.3.0 fixture through `route` (a manifest may lie about the version).
+fn tar_server_with(manifest_version: &str, route: us::Route) -> us::UpServer {
+    let tarball = format!("v{manifest_version}/Kimbo.app.tar.gz");
     us::UpServer::start(vec![
         (
             "latest.json",
             us::Route::Body(latest_json(manifest_version)),
         ),
-        (
-            "v1.3.0/Kimbo.app.tar.gz",
-            us::Route::Body(us::read_fixture("app-1.3.0.tar.gz")),
-        ),
+        (tarball.as_str(), route),
     ])
 }
 
@@ -298,4 +307,216 @@ async fn install_refuses_without_a_bundle(cx: &mut TestAppContext) {
         matches!(us::status(vcx), UpdateUi::Failed(UpdateError::Install(_)))
     });
     assert!(restarted.borrow().is_none(), "no restart");
+}
+
+// ---------------------------------------------------------------------------
+// T28 review fixes
+// ---------------------------------------------------------------------------
+
+/// The install failed with an `Install` error; its text.
+fn install_failure(vcx: &mut VisualTestContext) -> String {
+    us::wait_until(vcx, "the refusal", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Failed(_))
+    });
+    match us::status(vcx) {
+        UpdateUi::Failed(UpdateError::Install(text)) => text,
+        other => panic!("not an install error: {other:?}"),
+    }
+}
+
+/// A signed tarball whose app is not what the manifest says (version or
+/// bundle id) is refused after staging: the bundle is unchanged, the
+/// staging folder is gone and nothing restarts.
+#[gpui::test]
+async fn staged_app_must_be_the_release_the_manifest_names(cx: &mut TestAppContext) {
+    // The manifest calls the 1.3.0 tarball 1.4.0.
+    let server = tar_server("1.4.0");
+    let base = server.base();
+    let root = us::temp_dir("bundle");
+    let bundle = make_bundle(&root, "1.2.0");
+    let before = tree(&bundle);
+    let for_env = bundle.clone();
+    us::install_app(cx, move |home| {
+        let mut env = us::env_for(&base, home, "1.2.0");
+        env.bundle = Some(for_env);
+        env
+    });
+    let restarted = watch_restart(cx);
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the release", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Available(_))
+    });
+    vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+    let text = install_failure(&mut vcx);
+    assert!(text.contains("version 1.3.0, not 1.4.0"), "{text}");
+    assert_eq!(tree(&bundle), before, "the bundle is unchanged");
+    assert_eq!(names(&root), ["Kimbo.app"], "no staging folder left");
+    assert!(restarted.borrow().is_none(), "no restart");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+async fn staged_app_must_have_the_channels_bundle_id(cx: &mut TestAppContext) {
+    let server = tar_server("1.3.0");
+    let base = server.base();
+    let root = us::temp_dir("bundle");
+    let bundle = make_bundle(&root, "1.2.0");
+    let before = tree(&bundle);
+    let for_env = bundle.clone();
+    us::install_app(cx, move |home| {
+        let mut env = us::env_for(&base, home, "1.2.0");
+        // The fixture is com.kimbo.terminal.test.
+        env.seams = env.seams.bundle_id("com.kimbo.terminal");
+        env.bundle = Some(for_env);
+        env
+    });
+    let restarted = watch_restart(cx);
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the release", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Available(_))
+    });
+    vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+    let text = install_failure(&mut vcx);
+    assert!(
+        text.contains("com.kimbo.terminal.test, not com.kimbo.terminal"),
+        "{text}"
+    );
+    assert_eq!(tree(&bundle), before, "the bundle is unchanged");
+    assert_eq!(names(&root), ["Kimbo.app"], "no staging folder left");
+    assert!(restarted.borrow().is_none(), "no restart");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A bundle in a folder the app cannot write to fails before anything is
+/// downloaded, with copy that says what to do.
+#[gpui::test]
+async fn unwritable_folder_fails_before_the_download(cx: &mut TestAppContext) {
+    let server = tar_server("1.3.0");
+    let base = server.base();
+    let root = us::temp_dir("bundle");
+    let bundle = make_bundle(&root, "1.2.0");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let for_env = bundle.clone();
+    us::install_app(cx, move |home| {
+        let mut env = us::env_for(&base, home, "1.2.0");
+        env.bundle = Some(for_env);
+        env
+    });
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the release", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Available(_))
+    });
+    vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+    let text = install_failure(&mut vcx);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(text.contains("is not writable"), "{text}");
+    assert_eq!(
+        server.hits("v1.3.0/Kimbo.app.tar.gz"),
+        0,
+        "nothing was downloaded"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Today's Kimbo in any letter case, and a translocated copy, are refused
+/// for what they are.
+#[test]
+fn todays_kimbo_in_any_case_and_translocated_apps_are_refused() {
+    for path in [
+        TODAYS_APP,
+        "/applications/kimbo.APP",
+        "/APPLICATIONS/Kimbo.app/",
+    ] {
+        match check_target(Path::new(path)) {
+            Err(UpdateError::Install(text)) => {
+                assert_eq!(text, "refusing to replace today's Kimbo", "{path}")
+            }
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    let root = us::temp_dir("transloc");
+    let app = make_bundle(&root.join("AppTranslocation/ABC/d"), "1.2.0");
+    match check_target(&app) {
+        Err(UpdateError::Install(text)) => {
+            assert!(text.contains("temporary location"), "{text}")
+        }
+        other => panic!("{other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Putting the new bundle in place fails and so does moving the old one
+/// back: the error names where the old app is, and neither app is
+/// deleted.
+#[test]
+fn failed_rollback_keeps_both_apps() {
+    let root = us::temp_dir("rollback");
+    let current = make_bundle(&root, "1.2.0");
+    let before = tree(&current);
+    let staged = make_bundle(&root.join(".stage"), "1.3.0");
+    let blocker = current.clone();
+    let r = swap_and_clean(&current, &staged, SwapMode::Renames, &mut || {
+        // A file where the bundle was: neither folder can be renamed onto it.
+        std::fs::write(&blocker, b"in the way").unwrap();
+    });
+    let old = root.join(format!("Kimbo.app.old-{}", std::process::id()));
+    match r {
+        Err(UpdateError::Install(text)) => {
+            assert!(text.contains(&old.display().to_string()), "{text}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(tree(&old), before, "the old app is whole");
+    assert_eq!(version_of(&staged), "1.3.0", "the new app is kept");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A reinstall asked while a download runs does nothing, and leaves
+/// nothing behind: a later check that finds a release only offers it.
+#[gpui::test]
+async fn a_refused_reinstall_does_not_install_later(cx: &mut TestAppContext) {
+    let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = tar_server_with(
+        "1.3.0",
+        us::Route::Gated(us::read_fixture("app-1.3.0.tar.gz"), gate.clone()),
+    );
+    let base = server.base();
+    let root = us::temp_dir("bundle");
+    let bundle = make_bundle(&root, "1.2.0");
+    let for_env = bundle.clone();
+    us::install_app(cx, move |home| {
+        let mut env = us::env_for(&base, home, "1.2.0");
+        env.bundle = Some(for_env);
+        env
+    });
+    let (_a, mut vcx) = us::open(cx).await;
+    vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the release", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Available(_))
+    });
+    vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
+    us::wait_until(&mut vcx, "the download", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Downloading(_))
+    });
+    // Busy: refused.
+    vcx.update(|_, cx| kimbo_next::updater::state::reinstall_stable(cx));
+    vcx.update(|_, cx| kimbo_next::updater::state::cancel(cx));
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    us::wait_until(&mut vcx, "the cancel", |vcx| {
+        matches!(us::status(vcx), UpdateUi::Available(_))
+    });
+    vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
+    us::wait_until(&mut vcx, "the check", |vcx| {
+        us::status(vcx) != UpdateUi::Checking
+    });
+    assert!(
+        matches!(us::status(&mut vcx), UpdateUi::Available(_)),
+        "only offered: {:?}",
+        us::status(&mut vcx)
+    );
+    assert_eq!(version_of(&bundle), "1.2.0");
+    let _ = std::fs::remove_dir_all(&root);
 }

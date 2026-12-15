@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::App;
 
+use crate::updater::manifest;
 use crate::updater::state::PathFn;
 use crate::updater::verify::Verified;
 use crate::updater::UpdateError;
@@ -25,17 +26,52 @@ fn install_error(detail: impl Into<String>) -> UpdateError {
     UpdateError::Install(detail.into())
 }
 
-/// Refuses a bundle the running app may not replace: anything but a
-/// `.app` folder, and today's Kimbo unless this build is Kimbo itself.
+/// What the staged app must be: its `CFBundleShortVersionString` the
+/// release's version (newer than the running one unless a downgrade was
+/// asked for) and its `CFBundleIdentifier` the channel's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expect {
+    pub version: String,
+    pub current: String,
+    pub allow_downgrade: bool,
+    pub bundle_id: String,
+}
+
+/// Today's Kimbo, whatever the case of the path (APFS is usually case
+/// insensitive, so `/applications/kimbo.APP` is the same folder).
+fn is_todays_app(bundle: &Path) -> bool {
+    let todays = TODAYS_APP.to_lowercase();
+    let lower = |p: &Path| p.to_string_lossy().trim_end_matches('/').to_lowercase();
+    lower(bundle) == todays
+        || bundle
+            .canonicalize()
+            .is_ok_and(|real| lower(&real) == todays)
+}
+
+/// Refuses a bundle the running app may not replace: anything but an
+/// absolute `.app` folder, an app macOS runs from a translocated copy, and
+/// today's Kimbo unless this build is Kimbo itself.
 pub fn check_target(bundle: &Path) -> Result<(), UpdateError> {
-    if bundle.extension().is_none_or(|e| e != "app") || !bundle.is_absolute() {
+    if bundle
+        .extension()
+        .is_none_or(|e| !e.eq_ignore_ascii_case("app"))
+        || !bundle.is_absolute()
+    {
         return Err(install_error(format!(
             "{} is not an app bundle",
             bundle.display()
         )));
     }
-    if bundle == Path::new(TODAYS_APP) && crate::APP_NAME != "Kimbo" {
+    if is_todays_app(bundle) && crate::APP_NAME != "Kimbo" {
         return Err(install_error("refusing to replace today's Kimbo"));
+    }
+    if bundle
+        .components()
+        .any(|c| c.as_os_str() == "AppTranslocation")
+    {
+        return Err(install_error(
+            "macOS is running this copy from a temporary location. Move the app to your Applications folder, open it from there and try again",
+        ));
     }
     let meta = std::fs::symlink_metadata(bundle).map_err(|e| install_error(e.to_string()))?;
     if !meta.is_dir() {
@@ -47,20 +83,109 @@ pub fn check_target(bundle: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-/// Stage, then swap: the whole install of a verified tarball over
-/// `bundle`. Shells out: never on the UI thread.
-pub fn install(tar_gz: &Verified, bundle: &Path, apple_check: PathFn) -> Result<(), UpdateError> {
+/// Everything an install needs that can be known before downloading: a
+/// target [`check_target`] accepts, in a folder the app can write to (the
+/// staging folder and the swap both live there).
+pub fn preflight(bundle: &Path) -> Result<(), UpdateError> {
     check_target(bundle)?;
     let parent = bundle
         .parent()
         .ok_or_else(|| install_error("the bundle has no folder"))?;
-    let staged = stage(tar_gz, parent, apple_check)?;
-    let staging = staged.parent().map(Path::to_path_buf);
-    let result = swap(bundle, &staged);
-    if let Some(dir) = staging {
-        let _ = std::fs::remove_dir_all(dir);
+    let probe = parent.join(format!(".kimbo-write-probe-{}", std::process::id()));
+    match std::fs::create_dir(&probe) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir(&probe);
+            Ok(())
+        }
+        Err(e) => Err(install_error(format!(
+            "{} is not writable ({e}). Move the app to a folder you can write to and try again",
+            parent.display()
+        ))),
+    }
+}
+
+/// Stage, then swap: the whole install of a verified tarball over
+/// `bundle`. Shells out: never on the UI thread.
+pub fn install(
+    tar_gz: &Verified,
+    bundle: &Path,
+    apple_check: PathFn,
+    expect: &Expect,
+) -> Result<(), UpdateError> {
+    check_target(bundle)?;
+    let parent = bundle
+        .parent()
+        .ok_or_else(|| install_error("the bundle has no folder"))?;
+    let staged = stage(tar_gz, parent, apple_check, expect)?;
+    swap_and_clean(bundle, &staged, SwapMode::Atomic, &mut || {})
+}
+
+/// [`swap_with`], then removes the staging folder around `staged`, except
+/// when the swap failed and left no app folder at `bundle`: then the staged app
+/// stays too, so the user keeps a working copy (the error names where the
+/// previous app is).
+#[doc(hidden)]
+pub fn swap_and_clean(
+    bundle: &Path,
+    staged: &Path,
+    mode: SwapMode,
+    midway: &mut dyn FnMut(),
+) -> Result<(), UpdateError> {
+    let result = swap_with(bundle, staged, mode, midway);
+    let whole = std::fs::symlink_metadata(bundle).is_ok_and(|m| m.is_dir());
+    let keep = result.is_err() && !whole;
+    if !keep {
+        if let Some(dir) = staged.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
     result
+}
+
+/// One value of the app's `Contents/Info.plist`, read with
+/// `/usr/bin/plutil` (fixed arguments, never on the UI thread).
+fn plist_value(app: &Path, key: &str) -> Result<String, UpdateError> {
+    let out = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", key, "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()
+        .map_err(|e| install_error(format!("couldn't run plutil: {e}")))?;
+    if !out.status.success() {
+        return Err(install_error(format!(
+            "the update's Info.plist has no {key}"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The staged app is the release it claims to be (see [`Expect`]).
+fn check_staged(app: &Path, expect: &Expect) -> Result<(), UpdateError> {
+    let version = plist_value(app, "CFBundleShortVersionString")?;
+    if !manifest::same_version(&version, &expect.version) {
+        return Err(install_error(format!(
+            "the update is version {version}, not {}",
+            expect.version
+        )));
+    }
+    let offered = if expect.allow_downgrade {
+        manifest::is_newer_allow_downgrade(&version, &expect.current)
+    } else {
+        manifest::is_newer(&version, &expect.current)
+    };
+    if !offered {
+        return Err(install_error(format!(
+            "the update ({version}) is not newer than {}",
+            expect.current
+        )));
+    }
+    let id = plist_value(app, "CFBundleIdentifier")?;
+    if id != expect.bundle_id {
+        return Err(install_error(format!(
+            "the update is {id}, not {}",
+            expect.bundle_id
+        )));
+    }
+    Ok(())
 }
 
 /// Removes the staging folder unless disarmed.
@@ -78,12 +203,14 @@ impl Drop for DirGuard {
 /// folder inside `staging_parent` (next to the bundle, so the swap stays on
 /// one volume), requires exactly one `*.app` folder in it, and runs
 /// `apple_check` on that app (production: `codesign --verify` and the Team
-/// ID). Returns the staged app; its folder is the caller's to remove. On
-/// any failure the folder is removed.
+/// ID), then reads its Info.plist against `expect`. Returns the staged
+/// app; its folder is the caller's to remove. On any failure the folder is
+/// removed.
 pub fn stage(
     tar_gz: &Verified,
     staging_parent: &Path,
     apple_check: PathFn,
+    expect: &Expect,
 ) -> Result<PathBuf, UpdateError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = staging_parent.join(format!(
@@ -123,6 +250,7 @@ pub fn stage(
         return Err(install_error("the update holds no app"));
     }
     apple_check(&app).map_err(UpdateError::Verify)?;
+    check_staged(&app, expect)?;
     guard.0 = None;
     Ok(app)
 }
@@ -140,7 +268,8 @@ pub enum SwapMode {
 }
 
 /// Puts `staged` at `current`; the old bundle is removed after success.
-/// On failure `current` is left as it was.
+/// On failure `current` is left as it was, unless putting it back failed
+/// too: then the error names where the previous app is.
 pub fn swap(current: &Path, staged: &Path) -> Result<(), UpdateError> {
     swap_with(current, staged, SwapMode::Atomic, &mut || {})
 }
@@ -185,6 +314,11 @@ pub fn swap_with(
     if let Err(e) = std::fs::rename(staged, current) {
         if let Err(back) = std::fs::rename(&old, current) {
             log::error!("update: the old bundle is at {} ({back})", old.display());
+            return Err(install_error(format!(
+                "the update couldn't be put in place ({e}) and the previous app couldn't be moved back ({back}). The previous app is at {}, the new one at {}",
+                old.display(),
+                staged.display()
+            )));
         }
         return Err(disk(e));
     }

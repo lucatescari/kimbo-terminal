@@ -9,7 +9,7 @@ pub mod manifest;
 pub mod state;
 pub mod verify;
 
-pub use state::{UpdateUi, UpdaterEnv, UpdaterState};
+pub use state::{Seams, UpdateUi, UpdaterEnv, UpdaterState};
 
 #[cfg(test)]
 mod tests;
@@ -69,6 +69,15 @@ impl Channel {
             Channel::Next => NEXT_MANIFEST,
             Channel::Stable => STABLE_MANIFEST,
             Channel::Unstable => UNSTABLE_MANIFEST,
+        }
+    }
+
+    /// The `CFBundleIdentifier` an app installed from this channel must
+    /// have.
+    pub fn bundle_id(self) -> &'static str {
+        match self {
+            Channel::Next => "com.kimbo.terminal.next",
+            Channel::Stable | Channel::Unstable => "com.kimbo.terminal",
         }
     }
 

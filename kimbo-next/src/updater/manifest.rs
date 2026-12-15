@@ -234,6 +234,14 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     }
 }
 
+/// True only when both versions parse and are the same version.
+pub fn same_version(a: &str, b: &str) -> bool {
+    match (parse_version(a), parse_version(b)) {
+        (Some(a), Some(b)) => compare(&a, &b) == std::cmp::Ordering::Equal,
+        _ => false,
+    }
+}
+
 /// The reinstall comparator (today's `remote.version != current`): any
 /// other version is offered, older ones included.
 pub fn is_newer_allow_downgrade(remote: &str, current: &str) -> bool {
