@@ -922,8 +922,11 @@ fn differing(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
 /// 1 px). Widths cannot tell Geist from the system font here (SemiBold
 /// `kimbo` is 38.4 px in one and 38.7 px in the other), so the second
 /// check compares pixels: the title's `kimbo` matches `kimbo` drawn in
-/// Geist SemiBold at the same subpixel position, and does not match it in
-/// the system font or in Geist Regular.
+/// Geist SemiBold by a probe window, and does not match it in the system
+/// font or in Geist Regular. The probe is placed by the title's ink, not
+/// its laid-out origin (the headless context cannot read layout bounds),
+/// so a glyph may land on a neighbouring subpixel offset: up to 2 % of the
+/// pixels may differ, while a wrong face differs in far more than 10 %.
 fn title_text_is_geist_semibold() {
     let theme = builtin("kimbo-dark").expect("built in");
     let mut cx = app_in(&theme, "title-font", "exec cat >/dev/null", "");
@@ -959,10 +962,12 @@ fn title_text_is_geist_semibold() {
         "ink {ink_width} px is not Geist SemiBold's {geist} px"
     );
 
-    // The same word drawn by a probe in each face, at the title's x plus
-    // a whole number of logical pixels, so that the glyphs land on the
-    // same subpixel offsets. Each word's ink is compared with the title's,
-    // aligned on the ink's top-left corner.
+    // The same word drawn by a probe in each face, starting where the
+    // title's ink starts, 400 px further left (a whole number of device
+    // pixels). The ink's left edge is not the text origin (the glyph's
+    // side bearing lies between them), so subpixel offsets can differ a
+    // little. Each word's ink is compared with the title's, aligned on the
+    // ink's top-left corner, over the title ink's box.
     let ink_x = left as f32 / scale;
     let probe_x = ink_x - 400.0;
     let probe = cx
@@ -982,24 +987,26 @@ fn title_text_is_geist_semibold() {
                 ((line_top + 18.0) * scale) as u32,
             );
             let span = (0, (400.0 * scale) as u32);
-            let (l, t, r, b) = first_ink(&drawn, span, band, chrome, scale);
-            let reference = crop(&drawn, l, t, w.max(r - l + 1), h.max(b - t + 1));
-            let reference: Vec<[u8; 4]> = reference
-                .chunks(w.max(r - l + 1) as usize)
-                .take(h as usize)
-                .flat_map(|row| row[..w as usize].to_vec())
-                .collect();
-            let size_differs = (r - l + 1, b - t + 1) != (w, h);
-            differing(&title, &reference) + if size_differs { title.len() } else { 0 }
+            let (l, t, _, _) = first_ink(&drawn, span, band, chrome, scale);
+            differing(&title, &crop(&drawn, l, t, w, h))
         })
         .collect();
+    let total = title.len();
     println!(
-        "pixels unlike the title: Geist SemiBold {}, system SemiBold {}, Geist Regular {}",
+        "of {total} pixels, unlike the title: Geist SemiBold {}, system SemiBold {}, Geist Regular {}",
         faces[0], faces[1], faces[2]
     );
-    assert_eq!(faces[0], 0, "the title is not drawn like Geist SemiBold");
-    assert!(faces[1] > 20, "the title is drawn like the system font");
-    assert!(faces[2] > 20, "the title is drawn like Geist Regular");
+    assert!(
+        faces[0] * 50 <= total,
+        "the title is not drawn like Geist SemiBold: {} of {total} pixels differ",
+        faces[0]
+    );
+    for (face, name) in [(faces[1], "the system font"), (faces[2], "Geist Regular")] {
+        assert!(
+            face * 10 > total,
+            "the title is drawn like {name}: only {face} of {total} pixels differ"
+        );
+    }
 }
 
 /// Two tabs; the hidden one rings the bell. Its label keeps its name (no
@@ -1128,9 +1135,51 @@ fn narrow_window_clips_tabs_and_title() {
     );
 }
 
+/// A tab behind, under the pointer, takes the `hover` fill (it has none
+/// at rest). Four themes, within 1 level.
+fn hovered_inactive_tab_takes_the_hover_fill() {
+    for theme in four_themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("hover-{slug}"), "exec cat >/dev/null", "");
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        dispatch(&mut cx, window, kimbo_next::NewTab);
+        assert_eq!(
+            cx.update(|cx| window.read(cx).expect("open").tabs().active()),
+            1,
+            "the new tab is in front, the first is behind"
+        );
+        let scale = scale_factor(&mut cx, window);
+        let chrome = composite(theme.tokens.chrome, CLEAR);
+        let row_centre = TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0;
+        let fill_probe = at(TAB_ROW_PAD_X + 4.0, row_centre);
+
+        let rest = capture(&mut cx, window);
+        assert_within(
+            pixel(&rest, scale, fill_probe),
+            chrome,
+            1,
+            &format!("{slug}: the tab behind has no fill at rest"),
+        );
+        support::move_pointer(
+            &mut cx,
+            window,
+            at(TAB_ROW_PAD_X + TAB_PAD_LEFT, row_centre),
+        );
+        let hovered = capture(&mut cx, window);
+        assert_within(
+            pixel(&hovered, scale, fill_probe),
+            composite(theme.tokens.hover, chrome),
+            1,
+            &format!("{slug}: the hovered tab behind, 4 px inside its left edge"),
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 14] = [
+    let tests: [(&str, fn()); 15] = [
         ("fonts_are_registered", fonts_are_registered),
         (
             "terminal_cell_is_geist_mono_advance",
@@ -1177,6 +1226,10 @@ fn main() -> ExitCode {
         (
             "narrow_window_clips_tabs_and_title",
             narrow_window_clips_tabs_and_title,
+        ),
+        (
+            "hovered_inactive_tab_takes_the_hover_fill",
+            hovered_inactive_tab_takes_the_hover_fill,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

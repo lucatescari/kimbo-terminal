@@ -210,7 +210,7 @@ async fn mouse_down_below_the_chrome_rows_does_not_start_drag(cx: &mut TestAppCo
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     vcx.simulate_mouse_down(
-        point(px(200.0), px(PANE_TOP + 10.0)),
+        point(px(200.0), px(PANE_TOP + 1.0)),
         MouseButton::Left,
         Modifiers::none(),
     );

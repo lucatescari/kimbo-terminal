@@ -68,15 +68,8 @@ impl KimboWindow {
         let vibrancy_dark = is_dark(&look);
         refresh_vibrancy(window, vibrancy_dark);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            this.focused = window.is_window_active();
-            if this.focused {
-                this.vibrancy_dark = is_dark(look::current(cx));
-                refresh_vibrancy(window, this.vibrancy_dark);
-            }
-            let focused = this.focused;
-            this.title_bar
-                .update(cx, |bar, cx| bar.set_focused(focused, cx));
-            cx.notify();
+            let focused = window.is_window_active();
+            this.set_window_focused(focused, window, cx);
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
@@ -110,6 +103,30 @@ impl KimboWindow {
             self.vibrancy_dark = is_dark(&look);
             refresh_vibrancy(window, self.vibrancy_dark);
         }
+        cx.notify();
+    }
+
+    /// The window became key (`true`) or stopped being key: what the
+    /// activation observer runs. Re-applies vibrancy on activation, and
+    /// tells the title bar. Losing focus also drops the tab hover:
+    /// minimizing hides the window with the pointer still on a tab and no
+    /// mouse-leave event, so the tab would come back hovered.
+    pub fn set_window_focused(
+        &mut self,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focused = focused;
+        if !focused {
+            self.tabs.clear_hover();
+        }
+        if focused {
+            self.vibrancy_dark = is_dark(look::current(cx));
+            refresh_vibrancy(window, self.vibrancy_dark);
+        }
+        self.title_bar
+            .update(cx, |bar, cx| bar.set_focused(focused, cx));
         cx.notify();
     }
 

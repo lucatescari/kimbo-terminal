@@ -188,6 +188,11 @@ impl Tabs {
         before != self.hovered
     }
 
+    /// No tab is hovered (the window lost focus).
+    pub(crate) fn clear_hover(&mut self) {
+        self.hovered = None;
+    }
+
     /// Tab `ix` is hidden and was hibernated after its last output.
     pub fn is_hibernated(&self, ix: usize) -> bool {
         self.tabs[ix].hidden.as_ref().is_some_and(|h| h.hibernated)

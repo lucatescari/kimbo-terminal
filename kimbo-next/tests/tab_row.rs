@@ -257,3 +257,135 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut vcx), "sh", "the title follows the tab in front");
     assert_eq!(bounds(&mut vcx, "title").expect("title drawn"), short);
 }
+
+fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle.update(vcx, |root, _, _| root.tabs().len()).unwrap()
+}
+
+fn active_tab(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(vcx, |root, _, _| root.tabs().active())
+        .unwrap()
+}
+
+/// The centre of the control `selector` in the last frame.
+fn centre_of(vcx: &mut VisualTestContext, selector: &'static str) -> gpui::Point<Pixels> {
+    bounds(vcx, selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"))
+        .center()
+}
+
+/// Clicking the close button of the tab in front (of two) closes that tab.
+#[gpui::test]
+async fn clicking_tab_close_closes_the_tab(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    assert_eq!(active_tab(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, TAB_CLOSE[1]);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        tab_count(&mut vcx, handle),
+        1,
+        "the close button closed no tab"
+    );
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1, "the window stays");
+}
+
+/// Clicking the new tab button opens a tab in front.
+#[gpui::test]
+async fn clicking_new_tab_opens_a_tab(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    assert_eq!(tab_count(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, "new-tab");
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        tab_count(&mut vcx, handle),
+        2,
+        "the new tab button opened nothing"
+    );
+    assert_eq!(active_tab(&mut vcx, handle), 1, "the new tab is in front");
+}
+
+/// Clicking the pill of a tab behind brings it to the front.
+#[gpui::test]
+async fn clicking_an_inactive_tab_activates_it(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(active_tab(&mut vcx, handle), 1);
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        active_tab(&mut vcx, handle),
+        0,
+        "the click did not select tab 1"
+    );
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+}
+
+/// The pointer over a tab behind gives it its close button; the pointer
+/// leaving takes it away again.
+#[gpui::test]
+async fn hovering_an_inactive_tab_shows_its_close_button(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (_handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    assert!(
+        bounds(&mut vcx, TAB_CLOSE[0]).is_some(),
+        "the hovered tab behind has no close button"
+    );
+    vcx.simulate_mouse_move(
+        gpui::point(px(300.0), px(200.0)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    assert_eq!(
+        bounds(&mut vcx, TAB_CLOSE[0]),
+        None,
+        "the close button stayed"
+    );
+}
+
+/// Losing focus drops the tab hover, as the title bar drops its light
+/// hover: minimizing hides the window with the pointer still on a tab and
+/// no mouse-leave event, so the tab would come back hovered.
+///
+/// The deactivation goes through `KimboWindow::set_window_focused(false)`,
+/// the call the window's activation observer makes, with no frame in
+/// between. A full `deactivate_window` cannot show the bug on the test
+/// platform: its pointer is always at (0, 0), so gpui re-hit-tests it off
+/// the tab on every activation change and clears the hover by itself.
+#[gpui::test]
+async fn losing_focus_clears_tab_hover(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    let at = centre_of(&mut vcx, TAB[0]);
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    let hovered = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().is_hovered(0))
+            .unwrap()
+    };
+    assert!(hovered(&mut vcx));
+
+    let still = handle
+        .update(&mut vcx, |root, window, cx| {
+            root.set_window_focused(false, window, cx);
+            root.tabs().is_hovered(0)
+        })
+        .unwrap();
+    assert!(!still, "the tab hover survived losing focus");
+    // Through the platform as well: deactivated, then shown again.
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(!hovered(&mut vcx));
+    assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
+}
