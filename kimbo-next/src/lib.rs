@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod chrome;
+pub mod confirm;
 mod controls;
 #[cfg(feature = "crossover")]
 pub mod crossover;

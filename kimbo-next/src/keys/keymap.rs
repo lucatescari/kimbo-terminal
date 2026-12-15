@@ -200,6 +200,9 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
     // The welcome popup (enter, escape, tab, shift-tab); a focused
     // button's Enter is deeper and presses that button.
     bindings.extend(crate::welcome::key_bindings());
+    // The confirm dialog (escape, tab, shift-tab); a focused button's
+    // Enter is deeper and presses that button.
+    bindings.extend(crate::confirm::key_bindings());
     bindings
 }
 

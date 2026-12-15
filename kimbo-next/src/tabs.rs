@@ -196,10 +196,12 @@ impl Tabs {
         let panes = &tab.panes;
         let focused = panes.active();
         if let Some(cwd) = panes.known_cwd(focused) {
-            return match cwd.file_name() {
+            // A folder name can come from a link or Finder: no control or
+            // format (bidi) characters in what the tab shows.
+            return crate::confirm::printable(&match cwd.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
                 None => cwd.display().to_string(),
-            };
+            });
         }
         self.shell_name.clone()
     }

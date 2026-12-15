@@ -19,11 +19,22 @@
 //! parameters, and any `.` or `..` path component; then the path must
 //! exist and (through the scheme) be a folder. A batch opens at most
 //! [`MAX_OPENS_PER_EVENT`] tabs. Every refused URL is logged at warn and
-//! has no other effect.
+//! has no other effect. The path checks run in a background task.
+//!
+//! Ruling P6C-5: a link is untrusted, because a new shell in a folder an
+//! attacker chose can run that folder's code (a git prompt running a
+//! downloaded repo's `core.fsmonitor`). Links get a rate limit across
+//! events ([`MAX_LINK_OPENS`] in [`LINK_WINDOW`]) and each asks first in an
+//! in-app dialog ([`ASK_TITLE`]), one at a time. Folders from Finder and
+//! the Dock are user gestures and open at once.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use gpui::{App, Application, Task, TaskExt as _, WindowHandle};
+
+use crate::confirm::{middle_truncate, printable, ConfirmSpec};
 
 use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_window};
 use crate::KimboWindow;
@@ -59,6 +70,78 @@ const QUEUE: usize = 64;
 pub struct OpenRequest {
     pub dir: PathBuf,
     pub new_window: bool,
+    /// From a `kimbo-next://` link (untrusted: rate limited and asked
+    /// first), not a `file://` open from Finder or the Dock.
+    pub from_link: bool,
+}
+
+/// The most link opens in [`LINK_WINDOW`] (ruling P6C-5).
+pub const MAX_LINK_OPENS: usize = 16;
+
+/// The sliding window of the link rate limit.
+pub const LINK_WINDOW: Duration = Duration::from_secs(10);
+
+/// The most link opens waiting for an answer; more are dropped.
+const MAX_ASKS_WAITING: usize = 16;
+
+/// The longest folder path the question shows, in characters.
+const ASK_PATH_CHARS: usize = 120;
+
+/// The consent question's copy (ruling P6C-5).
+pub const ASK_TITLE: &str = "Open a new tab here?";
+pub const ASK_OPEN: &str = "Open";
+pub const ASK_CANCEL: &str = "Cancel";
+
+/// The body of the question for `dir`: the path middle-truncated, control
+/// and format (bidi) characters removed.
+pub fn ask_body(dir: &Path) -> String {
+    let path = middle_truncate(&printable(&dir.display().to_string()), ASK_PATH_CHARS);
+    format!("A link wants to open {} in {path}.", crate::APP_NAME)
+}
+
+/// At most [`MAX_LINK_OPENS`] in any [`LINK_WINDOW`]; one warn log per
+/// stretch of drops.
+#[derive(Default)]
+pub struct LinkRate {
+    times: VecDeque<Instant>,
+    warned: bool,
+}
+
+impl LinkRate {
+    /// Whether one more link open at `now` is allowed (and counts it).
+    pub fn allow(&mut self, now: Instant) -> bool {
+        while self
+            .times
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= LINK_WINDOW)
+        {
+            self.times.pop_front();
+        }
+        if self.times.len() < MAX_LINK_OPENS {
+            self.times.push_back(now);
+            self.warned = false;
+            return true;
+        }
+        if !std::mem::replace(&mut self.warned, true) {
+            log::warn!(
+                "ignoring links: more than {MAX_LINK_OPENS} in {} s",
+                LINK_WINDOW.as_secs()
+            );
+        }
+        false
+    }
+}
+
+impl gpui::Global for LinkRate {}
+
+thread_local! {
+    static PATH_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many path checks (canonicalize and metadata) ran on this thread.
+#[doc(hidden)]
+pub fn path_checks_on_this_thread() -> usize {
+    PATH_CHECKS.with(|c| c.get())
 }
 
 /// Why a URL opens nothing.
@@ -140,7 +223,11 @@ fn parse_kimbo(rest: &str) -> Result<OpenRequest, OpenError> {
     }
     let path = path.ok_or(OpenError::BadEncoding)?;
     let dir = existing_dir(&path, false)?;
-    Ok(OpenRequest { dir, new_window })
+    Ok(OpenRequest {
+        dir,
+        new_window,
+        from_link: true,
+    })
 }
 
 fn parse_file(rest: &str) -> Result<OpenRequest, OpenError> {
@@ -157,6 +244,7 @@ fn parse_file(rest: &str) -> Result<OpenRequest, OpenError> {
     Ok(OpenRequest {
         dir,
         new_window: false,
+        from_link: false,
     })
 }
 
@@ -194,6 +282,7 @@ fn existing_dir(path: &str, file_opens_parent: bool) -> Result<PathBuf, OpenErro
     if !path.starts_with('/') || path.split('/').any(|c| c == "." || c == "..") {
         return Err(OpenError::NotAbsolute);
     }
+    PATH_CHECKS.with(|c| c.set(c.get() + 1));
     let canonical = std::fs::canonicalize(Path::new(path)).map_err(|_| OpenError::Missing)?;
     let meta = std::fs::metadata(&canonical).map_err(|_| OpenError::Missing)?;
     if meta.is_dir() {
@@ -277,7 +366,7 @@ pub fn launch(cx: &mut App) -> Task<Option<WindowHandle<KimboWindow>>> {
             std::mem::take(&mut launch.pending)
         });
         if !pending.is_empty() {
-            cx.update(|cx| open_all(pending, cx)).await;
+            cx.update(|cx| dispatch(pending, cx)).await;
         }
         window
     })
@@ -285,10 +374,37 @@ pub fn launch(cx: &mut App) -> Task<Option<WindowHandle<KimboWindow>>> {
 
 /// Opens what `urls` ask for: up to [`MAX_OPENS_PER_EVENT`] tabs, each in
 /// front of the active window (else the first), or in a new window when
-/// asked or when none is open, bringing the app to the front. Before the
-/// first window they wait for it ([`launch`]).
+/// asked or when none is open, bringing the app to the front. Links are
+/// rate limited and each asks first ([`ask_next`]); folders from Finder
+/// open at once. Before the first window they wait for it ([`launch`]).
+/// The path checks run in a background task, off the UI thread.
 pub fn handle_open_urls(urls: Vec<String>, cx: &mut App) {
-    let requests = open_requests(&urls);
+    parse_then_route(vec![urls], cx).detach();
+}
+
+/// Parses `batches` in a background task, then routes them, in order.
+fn parse_then_route(batches: Vec<Vec<String>>, cx: &mut App) -> Task<()> {
+    let parsing = cx
+        .background_executor()
+        .spawn(async move { batches.iter().map(|b| open_requests(b)).collect::<Vec<_>>() });
+    cx.spawn(async move |cx| {
+        let parsed = parsing.await;
+        cx.update(|cx| {
+            for requests in parsed {
+                route(requests, cx);
+            }
+        });
+    })
+}
+
+/// Requests parsed: links through the rate limit, then to the first
+/// window's replay or straight on.
+fn route(requests: Vec<OpenRequest>, cx: &mut App) {
+    let now = Instant::now();
+    let requests: Vec<OpenRequest> = requests
+        .into_iter()
+        .filter(|r| !r.from_link || cx.default_global::<LinkRate>().allow(now))
+        .collect();
     if requests.is_empty() {
         return;
     }
@@ -298,7 +414,143 @@ pub fn handle_open_urls(urls: Vec<String>, cx: &mut App) {
         launch.pending.extend(requests.into_iter().take(room));
         return;
     }
-    open_all(requests, cx).detach();
+    dispatch(requests, cx).detach();
+}
+
+/// Folders from Finder open at once; links wait for their answer.
+fn dispatch(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
+    let (links, direct): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| r.from_link);
+    let opening = (!direct.is_empty()).then(|| open_all(direct, cx));
+    cx.spawn(async move |cx| {
+        if let Some(opening) = opening {
+            opening.await;
+        }
+        if !links.is_empty() {
+            cx.update(|cx| {
+                let asks = cx.default_global::<Asks>();
+                for link in links {
+                    if asks.queue.len() < MAX_ASKS_WAITING {
+                        asks.queue.push_back(link);
+                    } else {
+                        log::warn!("ignored a link: too many questions waiting");
+                    }
+                }
+                ask_next(cx);
+            });
+        }
+    })
+}
+
+/// Links waiting for the consent question, and where it is asked now.
+#[derive(Default)]
+struct Asks {
+    queue: VecDeque<OpenRequest>,
+    asking: Asking,
+}
+
+#[derive(Default, Clone, Copy)]
+enum Asking {
+    #[default]
+    Idle,
+    /// A window is opening to ask in (none was open).
+    Opening,
+    In(WindowHandle<KimboWindow>),
+}
+
+impl gpui::Global for Asks {}
+
+/// Asks about the next waiting link, unless a question is up: in the
+/// active window (else the first; with none, a fresh window opens with its
+/// default tab first). Open opens it, Cancel drops it; then the next.
+fn ask_next(cx: &mut App) {
+    let asking = cx.default_global::<Asks>().asking;
+    match asking {
+        Asking::Opening => return,
+        Asking::In(window) => {
+            let still = window
+                .update(cx, |root, _, _| root.confirm().is_some())
+                .unwrap_or(false);
+            if still {
+                return;
+            }
+        }
+        Asking::Idle => {}
+    }
+    let asks = cx.default_global::<Asks>();
+    asks.asking = Asking::Idle;
+    let Some(request) = asks.queue.pop_front() else {
+        return;
+    };
+    match target_window(cx) {
+        Some(window) => ask_in(window, request, cx),
+        None => {
+            cx.default_global::<Asks>().asking = Asking::Opening;
+            let opening = open_fresh_window(cx);
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(|cx| {
+                    cx.default_global::<Asks>().asking = Asking::Idle;
+                    match opened {
+                        Ok(window) => ask_in(window, request, cx),
+                        Err(error) => {
+                            log::error!("could not open a window: {error:#}");
+                            ask_next(cx);
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+}
+
+/// Shows the question for `request` in `window`. Under another dialog the
+/// link is dropped (as a drop there is), and the next is asked.
+fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App) {
+    cx.activate(true);
+    let spec = ConfirmSpec {
+        title: ASK_TITLE.into(),
+        body: ask_body(&request.dir).into(),
+        confirm: ASK_OPEN.into(),
+        cancel: ASK_CANCEL.into(),
+    };
+    let dir = request.dir.clone();
+    let asked = window.update(cx, |root, win, cx| {
+        win.activate_window();
+        root.ask(
+            spec,
+            move |yes, root, win, cx| {
+                if yes {
+                    if request.new_window {
+                        let opening = open_fresh_window_at(request.dir, cx);
+                        cx.spawn(async move |_, cx| match opening.await {
+                            Ok(window) => {
+                                let _ = window.update(cx, |_, window, _| window.activate_window());
+                            }
+                            Err(error) => log::error!("could not open a window: {error:#}"),
+                        })
+                        .detach();
+                    } else if !root.open_folder_tab(request.dir, win, cx) {
+                        log::warn!("a link's tab did not open");
+                    }
+                }
+                cx.defer(ask_next);
+            },
+            win,
+            cx,
+        )
+    });
+    match asked {
+        Ok(true) => cx.default_global::<Asks>().asking = Asking::In(window),
+        Ok(false) => {
+            log::warn!("ignored a link under a dialog: {}", dir.display());
+            ask_next(cx);
+        }
+        Err(error) => {
+            log::warn!("the window closed: {error}");
+            ask_next(cx);
+        }
+    }
 }
 
 /// Opens `requests` one after the other, so a window the first opens takes
@@ -382,8 +634,12 @@ pub fn register(app: &Application) -> OpenUrls {
 impl OpenUrls {
     /// Hands the batches already waiting to [`handle_open_urls`] now.
     pub fn drain(&self, cx: &mut App) {
+        let mut batches = Vec::new();
         while let Ok(urls) = self.rx.try_recv() {
-            handle_open_urls(urls, cx);
+            batches.push(urls);
+        }
+        if !batches.is_empty() {
+            parse_then_route(batches, cx).detach();
         }
     }
 
@@ -391,10 +647,44 @@ impl OpenUrls {
     pub fn start(self, cx: &mut App) {
         let rx = self.rx;
         cx.spawn(async move |cx| {
+            // One batch at a time, so the order holds.
             while let Ok(urls) = rx.recv().await {
-                cx.update(|cx| handle_open_urls(urls, cx));
+                cx.update(|cx| parse_then_route(vec![urls], cx)).await;
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_rate_slides_over_ten_seconds() {
+        let mut rate = LinkRate::default();
+        let t0 = Instant::now();
+        for i in 0..MAX_LINK_OPENS {
+            assert!(rate.allow(t0 + Duration::from_millis(i as u64)), "{i}");
+        }
+        assert!(!rate.allow(t0 + Duration::from_secs(5)), "the 17th in 10 s");
+        assert!(!rate.allow(t0 + Duration::from_millis(9_999)));
+        // The first one leaves the window at 10 s: room for one more.
+        assert!(rate.allow(t0 + LINK_WINDOW));
+        assert!(!rate.allow(t0 + LINK_WINDOW));
+        assert!(rate.allow(t0 + LINK_WINDOW + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn ask_body_strips_and_truncates() {
+        assert_eq!(
+            ask_body(Path::new("/tmp/a\u{202E}b\u{1B}c")),
+            "A link wants to open Kimbo Next in /tmp/abc."
+        );
+        let long = format!("/tmp/{}/end", "x".repeat(300));
+        let body = ask_body(Path::new(&long));
+        assert!(body.ends_with("x/end."), "{body}");
+        assert!(body.contains('…'), "{body}");
+        assert!(body.chars().count() < 200, "{body}");
     }
 }

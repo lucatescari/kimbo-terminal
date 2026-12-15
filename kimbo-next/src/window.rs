@@ -17,6 +17,7 @@ use kimbo_config::look::TerminalFont;
 
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
+use crate::confirm::{ConfirmEvent, ConfirmSpec, ConfirmView};
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
@@ -113,6 +114,10 @@ pub struct KimboWindow {
     welcome: Option<Entity<WelcomeView>>,
     /// The window's subscription to the popup's events.
     welcome_events: Option<Subscription>,
+    /// A confirm dialog ([`crate::confirm`]), while one is up: over
+    /// everything but the toasts. Its answer goes to `confirm_answer`.
+    confirm: Option<Entity<ConfirmView>>,
+    _confirm_events: Option<Subscription>,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -389,6 +394,8 @@ impl KimboWindow {
             settings_from_find: false,
             welcome: None,
             welcome_events: None,
+            confirm: None,
+            _confirm_events: None,
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = settings::apply::toast_position_of(settings::current(cx));
@@ -696,7 +703,10 @@ impl KimboWindow {
     /// Settings, the welcome popup or the command palette is open: it
     /// holds the keys, and no drop or pointer goes to a pane under it.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.settings.is_some() || self.welcome.is_some() || self.palette.is_some()
+        self.settings.is_some()
+            || self.welcome.is_some()
+            || self.palette.is_some()
+            || self.confirm.is_some()
     }
 
     /// The window became key with a dialog open but the keys elsewhere (a
@@ -704,7 +714,11 @@ impl KimboWindow {
     /// did not close then): the dialog takes the keys back, so they never
     /// sit in a shell hidden under it.
     fn refocus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(palette) = &self.palette {
+        if let Some(confirm) = &self.confirm {
+            if !confirm.focus_handle(cx).contains_focused(window, cx) {
+                confirm.update(cx, |c, cx| c.take_keys(window, cx));
+            }
+        } else if let Some(palette) = &self.palette {
             let focus = palette.focus_handle(cx);
             if !focus.contains_focused(window, cx) {
                 window.focus(&focus, cx);
@@ -1527,6 +1541,57 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The confirm dialog, while one is up.
+    pub fn confirm(&self) -> Option<&Entity<ConfirmView>> {
+        self.confirm.as_ref()
+    }
+
+    /// Asks `spec` in a confirm dialog over the window, which takes the
+    /// keys. `answer` runs once, after the dialog closed, with whether the
+    /// user confirmed. Returns false (and drops `answer`) when another
+    /// dialog is up.
+    pub(crate) fn ask(
+        &mut self,
+        spec: ConfirmSpec,
+        answer: impl FnOnce(bool, &mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.dialog_open() {
+            return false;
+        }
+        let view = cx.new(|cx| ConfirmView::new(spec, window, cx));
+        let mut answer = Some(answer);
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+            let ConfirmEvent::Answered { yes } = *event;
+            this.close_confirm(window, cx);
+            if let Some(answer) = answer.take() {
+                answer(yes, this, window, cx);
+            }
+        });
+        self.confirm = Some(view);
+        self._confirm_events = Some(events);
+        cx.notify();
+        true
+    }
+
+    /// Closes the confirm dialog; the keys go back to the focused pane of
+    /// the tab in front (or the window).
+    fn close_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm.take().is_none() {
+            return;
+        }
+        self._confirm_events = None;
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
     /// The welcome popup, while it is up.
     pub fn welcome(&self) -> Option<&Entity<WelcomeView>> {
         self.welcome.as_ref()
@@ -1879,6 +1944,12 @@ impl Render for KimboWindow {
                     .clone()
                     .filter(|_| self.settings.is_none())
                     .map(|welcome| div().absolute().top_0().left_0().size_full().child(welcome)),
+            )
+            // A confirm dialog: over Settings and the welcome.
+            .children(
+                self.confirm
+                    .clone()
+                    .map(|confirm| div().absolute().top_0().left_0().size_full().child(confirm)),
             )
             // Last of all, and deferred above the other deferred layers:
             // over the palette, Settings, the welcome (also when Settings

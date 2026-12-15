@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::os::{
     self, handle_open_urls, open_requests, parse_open_url, OpenError, OpenRequest,
     MAX_OPENS_PER_EVENT, URL_SCHEME,
@@ -93,7 +93,8 @@ fn parses_open_urls() {
         parse_open_url(&open_url(&ab)),
         Ok(OpenRequest {
             dir: want.clone(),
-            new_window: false
+            new_window: false,
+            from_link: true
         })
     );
     // The literal shape from the brief, with the space as %20.
@@ -106,7 +107,8 @@ fn parses_open_urls() {
         parse_open_url(&format!("{}&window=new", open_url(&ab))),
         Ok(OpenRequest {
             dir: want.clone(),
-            new_window: true
+            new_window: true,
+            from_link: true
         })
     );
     // A Finder or Dock drop: a file URL with a trailing slash.
@@ -114,7 +116,8 @@ fn parses_open_urls() {
         parse_open_url(&file_url(&ab)),
         Ok(OpenRequest {
             dir: want.clone(),
-            new_window: false
+            new_window: false,
+            from_link: false
         })
     );
     assert_eq!(
@@ -351,6 +354,44 @@ fn shell_cwd(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, ix: usi
     }
 }
 
+/// The consent dialog `handle` shows, if any: its title and body.
+fn consent(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> Option<(String, String)> {
+    cx.run_until_parked();
+    handle
+        .update(cx, |root, _, cx| {
+            root.confirm().map(|c| {
+                let spec = c.read(cx).spec();
+                (spec.title.to_string(), spec.body.to_string())
+            })
+        })
+        .expect("window open")
+}
+
+/// Clicks the dialog's `Open` (`yes`) or `Cancel` button where it is
+/// drawn.
+fn answer(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, yes: bool) {
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    let name = if yes { "confirm-ok" } else { "confirm-cancel" };
+    let bounds = vcx
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} was not drawn"));
+    vcx.simulate_click(bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// Answers every consent dialog that comes up in `handle` with Open.
+fn open_all_asked(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    let mut n = 0;
+    while consent(cx, handle).is_some() {
+        answer(cx, handle, true);
+        n += 1;
+        assert!(n < 100, "the dialogs never end");
+    }
+    n
+}
+
 /// Two windows, B in front: the URL opens one tab in B, in front, whose
 /// shell runs in the folder. A keeps its one tab.
 #[gpui::test]
@@ -365,6 +406,10 @@ async fn url_opens_a_tab_in_the_active_window(cx: &mut TestAppContext) {
 
     cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
     cx.run_until_parked();
+    assert_eq!(tab_count(cx, b), 1, "nothing opens before the answer");
+    assert!(consent(cx, a).is_none(), "A asks nothing");
+    assert!(consent(cx, b).is_some(), "B asks");
+    answer(cx, b, true);
 
     assert_eq!(kimbo_windows(cx).len(), 2, "no new window");
     assert_eq!(tab_count(cx, a), 1, "A unchanged");
@@ -376,6 +421,8 @@ async fn url_opens_a_tab_in_the_active_window(cx: &mut TestAppContext) {
     // `window=new`: a new window whose one tab is at the folder.
     cx.update(|cx| handle_open_urls(vec![format!("{}&window=new", open_url(&dir))], cx));
     cx.run_until_parked();
+    assert_eq!(kimbo_windows(cx).len(), 2, "no window before the answer");
+    answer(cx, b, true);
     let windows = kimbo_windows(cx);
     assert_eq!(windows.len(), 3, "a new window");
     let c = *windows.iter().find(|w| **w != a && **w != b).unwrap();
@@ -413,8 +460,9 @@ async fn path_is_never_a_command(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&dir).unwrap();
     let a = open(cx).await;
     activate(cx, a);
-    cx.update(|cx| handle_open_urls(vec![open_url(&dir), file_url(&dir)], cx));
+    cx.update(|cx| handle_open_urls(vec![file_url(&dir), open_url(&dir)], cx));
     cx.run_until_parked();
+    assert_eq!(open_all_asked(cx, a), 1, "the link asks, Finder does not");
     assert_eq!(tab_count(cx, a), 3);
     assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
     assert_eq!(shell_cwd(cx, a, 2), canonical(&dir));
@@ -460,9 +508,10 @@ async fn no_tab_under_a_dialog(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir), file_url(&dir)], cx));
     cx.run_until_parked();
     assert_eq!(tab_count(cx, a), 1, "no tab under the palette");
+    assert!(consent(cx, a).is_none(), "no question under the palette");
     assert_eq!(kimbo_windows(cx).len(), 1);
 }
 
@@ -522,6 +571,7 @@ async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
     // After startup a URL goes straight to the window.
     cx.update(|cx| handle_open_urls(vec![open_url(&one)], cx));
     cx.run_until_parked();
+    assert_eq!(open_all_asked(cx, window), 1);
     assert_eq!(tab_count(cx, window), 4);
 }
 
@@ -539,4 +589,201 @@ async fn reopen_with_no_window_opens_one(cx: &mut TestAppContext) {
     cx.update(os::reopen);
     cx.run_until_parked();
     assert_eq!(kimbo_windows(cx).len(), 1);
+}
+
+// ---- ruling P6C-5: rate limit and consent for links ----
+
+/// A page that loops `location = "kimbo-next://..."` sends one URL per
+/// event: at most 16 link opens in 10 s, even when each is answered.
+/// Folders from Finder are user gestures and are not limited.
+#[gpui::test]
+async fn links_are_rate_limited_across_events(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let mut asked = 0;
+    for _ in 0..40 {
+        cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+        cx.run_until_parked();
+        asked += open_all_asked(cx, a);
+    }
+    assert_eq!(asked, os::MAX_LINK_OPENS);
+    assert_eq!(tab_count(cx, a), 1 + os::MAX_LINK_OPENS);
+    for _ in 0..40 {
+        cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
+        cx.run_until_parked();
+    }
+    assert!(consent(cx, a).is_none(), "Finder opens never ask");
+    assert_eq!(tab_count(cx, a), 1 + os::MAX_LINK_OPENS + 40);
+}
+
+/// Cancel (a click, or Escape) opens nothing; Open opens the tab. The
+/// body names the folder with format and bidi characters removed.
+#[gpui::test]
+async fn link_asks_before_opening(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("pro\u{202E}j\u{200B}x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    let (title, body) = consent(cx, a).expect("asks");
+    assert_eq!(title, "Open a new tab here?");
+    let shown = canonical(&home).join("projx");
+    assert_eq!(
+        body,
+        format!("A link wants to open Kimbo Next in {}.", shown.display())
+    );
+    answer(cx, a, false);
+    assert!(consent(cx, a).is_none(), "closed");
+    assert_eq!(tab_count(cx, a), 1, "Cancel opens nothing");
+    assert_eq!(kimbo_windows(cx).len(), 1);
+
+    cx.update(|cx| handle_open_urls(vec![format!("{}&window=new", open_url(&dir))], cx));
+    assert!(consent(cx, a).is_some());
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(consent(cx, a).is_none(), "Escape closes it");
+    assert_eq!(tab_count(cx, a), 1, "Escape opens nothing");
+    assert_eq!(kimbo_windows(cx).len(), 1, "Escape opens no window");
+
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    assert!(consent(cx, a).is_some());
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(tab_count(cx, a), 2, "Enter is Open, the default");
+    assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
+    // The tab's name has no format characters either.
+    let label = a
+        .update(cx, |root, _, _| root.tabs().label(1))
+        .expect("window open");
+    assert_eq!(label, "projx");
+}
+
+/// Several links at once: one question at a time, each answered alone.
+#[gpui::test]
+async fn queued_links_ask_one_at_a_time(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let one = home.join("one");
+    let two = home.join("two");
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    cx.update(|cx| handle_open_urls(vec![open_url(&one), open_url(&two)], cx));
+    let (_, body) = consent(cx, a).expect("the first");
+    assert!(body.ends_with("one."), "{body}");
+    answer(cx, a, false);
+    let (_, body) = consent(cx, a).expect("then the second");
+    assert!(body.ends_with("two."), "{body}");
+    answer(cx, a, true);
+    assert!(consent(cx, a).is_none());
+    assert_eq!(tab_count(cx, a), 2);
+    assert_eq!(shell_cwd(cx, a, 1), canonical(&two));
+}
+
+/// While the question is up, typing never reaches the terminal under it.
+#[gpui::test]
+async fn keys_do_not_reach_the_terminal_under_the_question(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let home = Temp::new("home");
+    let path = home.path().to_path_buf();
+    let record = path.join("typed");
+    let mut launch = TerminalLaunch::isolated_sh(path.clone());
+    launch.fit_to_window = false;
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("stty raw -echo; cat > '{}'", record.display()),
+    ]);
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(launch);
+        cx.set_global(home);
+    });
+    let dir = path.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let deadline = Instant::now() + WAIT;
+    while !record.exists() {
+        assert!(Instant::now() < deadline, "cat never started");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    assert!(consent(cx, a).is_some());
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    // Not Space or Enter: those press the focused button.
+    vcx.simulate_keystrokes("x y z 1 ctrl-c");
+    vcx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(200));
+    vcx.run_until_parked();
+    assert!(consent(cx, a).is_some(), "still asking");
+    let got = std::fs::read(&record).unwrap();
+    assert!(got.is_empty(), "keys leaked: {got:?}");
+
+    // After Cancel the keys go to the terminal again.
+    answer(cx, a, false);
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("q");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        vcx.run_until_parked();
+        if std::fs::read(&record).unwrap() == b"q" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the terminal never got the key back"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A link that starts the app: the window opens with its session tab,
+/// then the question shows; Open adds the folder tab.
+#[gpui::test]
+async fn cold_launch_link_asks_after_the_window(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("from link");
+    std::fs::create_dir_all(&dir).unwrap();
+    cx.update(os::begin_launch);
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    cx.run_until_parked();
+    assert!(kimbo_windows(cx).is_empty(), "nothing before startup");
+    let window = cx.update(os::launch).await.expect("launch window");
+    cx.run_until_parked();
+    assert_eq!(kimbo_windows(cx), vec![window]);
+    assert_eq!(tab_count(cx, window), 1, "the default tab first");
+    assert!(consent(cx, window).is_some(), "then the question");
+    answer(cx, window, true);
+    assert_eq!(tab_count(cx, window), 2);
+    assert_eq!(shell_cwd(cx, window, 1), canonical(&dir));
+}
+
+/// The file system checks of an open (canonicalize, metadata) run in a
+/// background task, never inside the call that hands the URLs over.
+#[gpui::test]
+async fn path_checks_run_off_the_calling_task(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    let before = os::path_checks_on_this_thread();
+    cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
+    assert_eq!(
+        os::path_checks_on_this_thread(),
+        before,
+        "a path was checked inside handle_open_urls"
+    );
+    cx.run_until_parked();
+    assert_eq!(tab_count(cx, a), 2);
 }
