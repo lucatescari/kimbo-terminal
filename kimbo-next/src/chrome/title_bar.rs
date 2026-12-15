@@ -20,16 +20,23 @@ use super::geometry::{
 use super::glyphs::{glyph_color, glyph_path};
 use super::{drag_press, hairline};
 use crate::look::metrics::{
-    LINE, RADIUS_SM, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP, TITLE_TEXT_GAP,
+    LINE, RADIUS_SM, TITLE_BAR_PAD_LEFT, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
+    TITLE_TEXT_GAP,
 };
 use crate::look::ui::icon_button;
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::{CloseWindow, MinimizeWindow, ZoomWindow};
+use kimbo_config::look::GEIST;
 
-/// The title's left and right inset: the width the buttons and the bar's
-/// right padding take, on both sides, so the title stays centred on the
-/// window and is cut with an ellipsis before it reaches the buttons.
+/// The title's right inset: the width the buttons and the bar's right
+/// padding take, so the title is cut with an ellipsis before it reaches
+/// the buttons.
 pub const TITLE_INSET: f32 = TITLE_BAR_PAD_RIGHT + 2.0 * TITLE_BUTTON + TITLE_BUTTON_GAP;
+/// The title's left inset: [`TITLE_INSET`] plus the difference of the
+/// bar's paddings, so the title is centred in the padded box (16 px left,
+/// 12 px right), as the boards' `1fr auto 1fr` grid centres it: 2 px right
+/// of the window's centre.
+pub const TITLE_INSET_LEFT: f32 = TITLE_INSET + TITLE_BAR_PAD_LEFT - TITLE_BAR_PAD_RIGHT;
 /// The app's name at the start of the title (spec 9: a literal, not the
 /// bundle name).
 pub const TITLE_APP: &str = "kimbo";
@@ -369,6 +376,11 @@ impl Render for TitleBar {
         });
 
         let look = &self.look;
+        // Each part at its shaped width (`text::exact_width`); the name can
+        // still shrink and truncate in a narrow window.
+        let app_width = text::shaped_width(window, TITLE_APP, GEIST, 13.0, FontWeight::SEMIBOLD);
+        let slash_width = text::shaped_width(window, "/", GEIST, 13.0, FontWeight::NORMAL);
+        let name_width = text::shaped_width(window, &self.title, GEIST, 13.0, FontWeight::NORMAL);
         let title = div()
             .id("title")
             .debug_selector(|| "title".into())
@@ -378,25 +390,29 @@ impl Render for TitleBar {
             .gap(px(TITLE_TEXT_GAP))
             .max_w_full()
             .overflow_hidden()
-            .child(
+            .child(text::exact_width(
                 text::desc(div())
-                    .flex_none()
+                    .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(look.color(TokenKey::Fg))
                     .child(TITLE_APP),
-            )
-            .child(
+                app_width,
+            ))
+            .child(text::exact_width(
                 text::desc(div())
-                    .flex_none()
+                    .whitespace_nowrap()
                     .text_color(look.color(TokenKey::Fg3))
                     .child("/"),
-            )
+                slash_width,
+            ))
             .child(
-                text::desc(div())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(look.color(TokenKey::Fg2))
-                    .child(self.title.clone()),
+                div().flex_shrink_1().min_w_0().w(name_width).child(
+                    text::desc(div())
+                        .w_full()
+                        .truncate()
+                        .text_color(look.color(TokenKey::Fg2))
+                        .child(self.title.clone()),
+                ),
             );
 
         // Drawn and labelled; they do nothing until phase 2 (spec 9).
@@ -431,7 +447,7 @@ impl Render for TitleBar {
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(px(TITLE_INSET))
+                            .left(px(TITLE_INSET_LEFT))
                             .right(px(TITLE_INSET))
                             .flex()
                             .items_center()

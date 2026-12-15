@@ -30,9 +30,10 @@ use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo_next::look::metrics::{
     status_line_y, ACTIVITY_DOT, BADGE_HEIGHT, BADGE_WIDTH, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE,
-    KEY_CAP_HEIGHT, LINE, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP, RADIUS_KBD,
-    RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, STATUS_BAR_HEIGHT,
-    STATUS_PAD_X, TAB_GAP, TAB_HEIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y,
+    KEY_CAP_HEIGHT, LINE, NEW_TAB_BUTTON, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP,
+    RADIUS_KBD, RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH,
+    STATUS_BAR_HEIGHT, STATUS_PAD_X, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_GAP, TAB_HEIGHT,
+    TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y,
     TAB_ROW_PAD_X, TAB_ROW_TOP, TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT,
     TITLE_BUTTON, TITLE_BUTTON_GAP,
 };
@@ -1193,6 +1194,100 @@ fn narrow_window_clips_tabs_and_title() {
     );
 }
 
+/// The tab row lays its labels out at their shaped widths, as the boards'
+/// CSS does. gpui's text element rounds its own width up to a whole pixel,
+/// so without care every index and name pushes the next control right by
+/// up to a pixel (3 px at the new tab button with four tabs). Four tabs,
+/// the first in front: the new tab button's plus is centred where the
+/// shaped widths and the metrics put it, within half a pixel.
+fn tab_row_keeps_text_widths_exact() {
+    let theme = builtin("kimbo-dark").expect("built in");
+    let script = "printf '\\033]0;%s\\007' \"$0\"; exec cat >/dev/null";
+    let names = ["demo-app", "dev server", "logs", "api"];
+    let mut cx = app_in(&theme, "exact-widths", script, names[0]);
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    support::resize(&mut cx, window, BOARD);
+    for name in &names[1..] {
+        let mut launch = cx.update(|cx| cx.global::<TerminalLaunch>().clone());
+        launch.pane.command = Some(vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            script.into(),
+            (*name).into(),
+        ]);
+        cx.update(|cx| cx.set_global(launch));
+        dispatch(&mut cx, window, kimbo_next::NewTab);
+    }
+    dispatch(&mut cx, window, kimbo_next::SelectTab1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let labels: Vec<String> = cx.update(|cx| {
+            (0..4)
+                .map(|i| window.read(cx).expect("open").tabs().label(i))
+                .collect()
+        });
+        if labels == names {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tab labels: {labels:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let image = capture(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+
+    let mut x = TAB_ROW_PAD_X;
+    for (ix, name) in names.iter().enumerate() {
+        let index = shaped_width(
+            &mut cx,
+            window,
+            &(ix + 1).to_string(),
+            "Geist Mono",
+            11.0,
+            FontWeight::NORMAL,
+        );
+        let label = shaped_width(&mut cx, window, name, "Geist", 13.0, FontWeight::NORMAL);
+        let end = if ix == 0 {
+            TAB_INDEX_GAP + TAB_CLOSE + TAB_ACTIVE_PAD_RIGHT
+        } else {
+            TAB_INACTIVE_PAD_RIGHT
+        };
+        x += TAB_PAD_LEFT + index + TAB_INDEX_GAP + label + end + TAB_GAP;
+    }
+    let expected = x + NEW_TAB_BUTTON / 2.0;
+
+    // The ink centroid of the plus, weighted by its distance from chrome:
+    // the glyph is symmetric, so this is its centre.
+    let chrome = composite(theme.tokens.chrome, CLEAR);
+    let (x0, x1) = (
+        ((expected - 12.0) * scale) as u32,
+        ((expected + 12.0) * scale) as u32,
+    );
+    let (y0, y1) = (
+        ((TAB_ROW_TOP + 7.0) * scale) as u32,
+        ((TAB_ROW_TOP + 37.0) * scale) as u32,
+    );
+    let (mut sum, mut weight) = (0.0f64, 0.0f64);
+    for y in y0..y1 {
+        for px_x in x0..x1 {
+            let w = f64::from(distance(image.get_pixel(px_x, y).0, chrome));
+            sum += w * (f64::from(px_x) + 0.5);
+            weight += w;
+        }
+    }
+    assert!(weight > 0.0, "no plus drawn near x {expected}");
+    let centre = (sum / weight) as f32 / scale;
+    println!("plus centre {centre:.2}, expected {expected:.2}");
+    assert!(
+        (centre - expected).abs() <= 0.5,
+        "the new tab button's plus is centred at x {centre:.2}, expected {expected:.2} (±0.5) from the shaped widths"
+    );
+}
+
 /// A tab behind, under the pointer, takes the `hover` fill (it has none
 /// at rest). Four themes, within 1 level.
 fn hovered_inactive_tab_takes_the_hover_fill() {
@@ -1635,7 +1730,7 @@ fn head_and_status_text_colours_match_tokens() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 22] = [
+    let tests: [(&str, fn()); 23] = [
         ("fonts_are_registered", fonts_are_registered),
         ("terminal_draws_no_ligatures", terminal_draws_no_ligatures),
         (
@@ -1683,6 +1778,10 @@ fn main() -> ExitCode {
         (
             "narrow_window_clips_tabs_and_title",
             narrow_window_clips_tabs_and_title,
+        ),
+        (
+            "tab_row_keeps_text_widths_exact",
+            tab_row_keeps_text_widths_exact,
         ),
         (
             "hovered_inactive_tab_takes_the_hover_fill",

@@ -8,7 +8,11 @@
 //! it never starts a move.
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, Div, Entity, MouseButton, MouseDownEvent, Role, Stateful};
+use gpui::{
+    div, px, AnyElement, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
+    Window,
+};
+use kimbo_config::look::{GEIST, GEIST_MONO};
 
 use super::{drag_press, hairline};
 use crate::look::metrics::{
@@ -60,7 +64,13 @@ fn stop_press(el: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
-fn tab(tabs: &Tabs, ix: usize, look: &Look, root: &Entity<KimboWindow>) -> Stateful<Div> {
+fn tab(
+    tabs: &Tabs,
+    ix: usize,
+    look: &Look,
+    root: &Entity<KimboWindow>,
+    window: &Window,
+) -> Stateful<Div> {
     let active = ix == tabs.active();
     let hovered = tabs.is_hovered(ix);
     // Parity: no close button when there is only one tab.
@@ -72,6 +82,11 @@ fn tab(tabs: &Tabs, ix: usize, look: &Look, root: &Entity<KimboWindow>) -> State
     };
     let fg3 = look.color(TokenKey::Fg3);
     let close_hover = look.color(TokenKey::Active);
+    let index = (ix + 1).to_string();
+    let index_width = text::shaped_width(window, &index, GEIST_MONO, 11.0, FontWeight::NORMAL);
+    let label = tabs.label(ix);
+    let label_width = text::shaped_width(window, &label, GEIST, 13.0, FontWeight::NORMAL)
+        .min(px(TAB_LABEL_MAX_WIDTH));
 
     let on_hover = root.downgrade();
     let on_press = root.downgrade();
@@ -106,20 +121,24 @@ fn tab(tabs: &Tabs, ix: usize, look: &Look, root: &Entity<KimboWindow>) -> State
             cx.stop_propagation();
             let _ = on_press.update(cx, |this, cx| this.activate_tab(ix, window, cx));
         })
-        .child(
+        // Both texts at their shaped widths (`text::exact_width`).
+        .child(text::exact_width(
             text::mono_meta(div())
-                .flex_none()
+                .whitespace_nowrap()
                 .text_color(fg3)
-                .child((ix + 1).to_string()),
-        )
+                .child(index),
+            index_width,
+        ))
         .child(
-            text::desc(div())
-                .debug_selector(move || tab_label_selector(ix))
-                .min_w_0()
-                .max_w(px(TAB_LABEL_MAX_WIDTH))
-                .truncate()
-                .text_color(label_colour)
-                .child(tabs.label(ix)),
+            text::exact_width(
+                text::desc(div())
+                    .max_w(px(TAB_LABEL_MAX_WIDTH))
+                    .truncate()
+                    .text_color(label_colour)
+                    .child(label),
+                label_width,
+            )
+            .debug_selector(move || tab_label_selector(ix)),
         )
         .when(tabs.has_activity(ix), |el| {
             el.child(
@@ -207,7 +226,12 @@ fn run_pill(look: &Look) -> Stateful<Div> {
 }
 
 /// The tab row and its bottom line, for `root`'s `tabs`.
-pub fn tab_row(tabs: &Tabs, look: &Look, root: &Entity<KimboWindow>) -> AnyElement {
+pub fn tab_row(
+    tabs: &Tabs,
+    look: &Look,
+    root: &Entity<KimboWindow>,
+    window: &Window,
+) -> AnyElement {
     let tab_list = div()
         .id("tab-list")
         .debug_selector(|| "tab-list".into())
@@ -217,7 +241,7 @@ pub fn tab_row(tabs: &Tabs, look: &Look, root: &Entity<KimboWindow>) -> AnyEleme
         .gap(px(TAB_GAP))
         .min_w_0()
         .overflow_hidden()
-        .children((0..tabs.len()).map(|ix| tab(tabs, ix, look, root)));
+        .children((0..tabs.len()).map(|ix| tab(tabs, ix, look, root, window)));
     div()
         .flex_none()
         .w_full()

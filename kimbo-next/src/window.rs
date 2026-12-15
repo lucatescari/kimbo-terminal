@@ -562,7 +562,7 @@ impl Render for KimboWindow {
             .as_ref()
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
-        let row = tab_row(&self.tabs, look, &cx.entity());
+        let row = tab_row(&self.tabs, look, &cx.entity(), window);
         let content_background = look.color(TokenKey::Bg);
         // With one pane per tab, the pane is focused when its window is.
         let head = info

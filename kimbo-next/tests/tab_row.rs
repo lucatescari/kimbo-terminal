@@ -254,10 +254,14 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
         long.size.width > short.size.width + px(50.0),
         "the title did not grow with the name: {short:?} then {long:?}"
     );
-    assert_eq!(
-        long.center().x,
-        px(450.0),
-        "the title is centred on the 900 px window"
+    // The boards centre the title in the bar's padded box (16 px left,
+    // 12 px right): 16 + (900 - 28) / 2 = 452. Its parts keep their shaped
+    // (fractional) widths, and gpui snaps each edge to the device pixel
+    // grid (0.5 px at scale 2), so the centre may sit 0.25 px off.
+    let centre = f32::from(long.center().x);
+    assert!(
+        (centre - 452.0).abs() <= 0.25,
+        "the title is centred at x {centre}, not 452 (between the bar's paddings)"
     );
 
     vcx.simulate_keystrokes("cmd-1");

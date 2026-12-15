@@ -22,6 +22,7 @@ pub use geometry::{
 pub use tab_row::tab_row;
 pub use title_bar::{
     glyph_selector, TitleBar, GLYPH_FADE, LIGHT_HOVER_FADE, TITLE_APP, TITLE_INSET,
+    TITLE_INSET_LEFT,
 };
 
 use crate::controls::{perform, WindowControl};

@@ -1,7 +1,7 @@
 //! The type scale of spec 10.2 as style builders: `text::body(div())`.
 //! Each sets family, size, line height and weight; colour is the caller's.
 
-use gpui::{px, FontWeight, Styled};
+use gpui::{div, px, Div, FontWeight, IntoElement, ParentElement, Pixels, Styled, TextRun, Window};
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
 fn style<E: Styled>(
@@ -66,4 +66,40 @@ pub fn mono<E: Styled>(el: E) -> E {
 /// gives no line height; the parent's applies.
 pub fn mono_meta<E: Styled>(el: E) -> E {
     style(el, GEIST_MONO, 11.0, None, FontWeight::NORMAL)
+}
+
+/// The width `text` shapes to in `family` at `size` and `weight`, with
+/// the fraction kept.
+pub fn shaped_width(
+    window: &Window,
+    text: &str,
+    family: &'static str,
+    size: f32,
+    weight: FontWeight,
+) -> Pixels {
+    let mut font = gpui::font(family);
+    font.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .layout_line(text, px(size), &[run], None)
+        .width
+}
+
+/// `text` (a text element) in a box exactly `width` wide.
+///
+/// gpui's text element rounds its own width up to a whole pixel, so a row
+/// of labels drifts right by up to a pixel per label against the design,
+/// whose CSS keeps the fraction. In this box the text keeps its rounded
+/// width (it may overhang by less than a pixel, which draws nothing) and
+/// the layout uses the shaped one.
+pub fn exact_width(text: impl IntoElement, width: Pixels) -> Div {
+    div().flex_none().w(width).child(text)
 }
