@@ -30,7 +30,8 @@ pub use keys::{
 pub use kimbo::KimboVtEngine;
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};
 pub use kimbo_vt::{
-    CellText, CellWidth, Color, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags, Underline,
+    CellText, CellWidth, Color, InlineImage, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags,
+    Underline,
 };
 pub use mouse::encode_mouse_with;
 
@@ -142,6 +143,10 @@ pub enum EngineEvent {
     /// [`TerminalEngine::synchronized`] after every feed as the truth; the
     /// events do not always pair up.
     RenderHold(bool),
+    /// An OSC 1337 inline image (kimbo-vt only). One sized in pixels,
+    /// percent or `auto` holds the engine's output until the app answers
+    /// with [`TerminalEngine::advance_for_image`].
+    InlineImage(InlineImage),
 }
 
 /// What an engine supports beyond the common contract. The conformance
@@ -360,4 +365,14 @@ pub trait TerminalEngine: Send {
     /// screen follows the same rule. Damages the whole screen and writes
     /// nothing to the PTY.
     fn clear_buffer(&mut self);
+    /// The anchor of the inline image whose height the engine waits for:
+    /// output fed meanwhile is kept, not shown, until
+    /// [`Self::advance_for_image`]. `None` for an engine without images.
+    fn image_hold(&self) -> Option<RowId>;
+    /// The app measured the inline image anchored at `id` (from
+    /// [`EngineEvent::InlineImage`]): it is `rows` cells high. The cursor
+    /// moves below it and the output kept since is fed. The app answers
+    /// within a frame of the event (`rows` 0 if it cannot draw the image);
+    /// an id the engine does not wait on is ignored.
+    fn advance_for_image(&mut self, id: RowId, rows: u16);
 }

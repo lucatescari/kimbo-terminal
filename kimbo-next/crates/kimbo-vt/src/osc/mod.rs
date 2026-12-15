@@ -21,6 +21,13 @@
 //!   limit makes the whole sequence invalid; nothing is dispatched. Most
 //!   commands also need one byte of the limit for Ghostty's string
 //!   terminator, so their payload must stay one byte under it.
+//! * Kimbo's own addition: an OSC 1337 whose key is `File`,
+//!   `MultipartFile` or `FilePart` (iTerm2 inline images) may carry up to
+//!   [`MAX_IMAGE_OSC`] bytes. The capture starts fixed-size like every
+//!   OSC 1337 and only grows once it outgrows [`MAX_BUF`] with one of those
+//!   keys, so other output pays nothing. An image past the limit is not
+//!   kept: the bytes after it are dropped as they arrive, and the end
+//!   reports [`Command::InlineImage`] with `too_large` set and no data.
 //! * A sequence ended by CAN (0x18) or SUB (0x1A) is cancelled and never
 //!   dispatched.
 //!
@@ -42,6 +49,24 @@ pub const MAX_BUF: usize = 2048;
 /// The most payload bytes an OSC that may carry large data keeps (Ghostty's
 /// `MAX_ALLOCATING_BUF`): OSC 52 and the kitty protocols.
 pub const MAX_ALLOCATING_BUF: usize = 8 * 1024 * 1024;
+
+/// The most payload bytes an OSC 1337 inline image (`File`,
+/// `MultipartFile`, `FilePart`) keeps: 14 MiB of base64, about 10 MiB of
+/// image. The same limit applies to the sum of a multipart image's parts.
+pub const MAX_IMAGE_OSC: usize = 14 * 1024 * 1024;
+
+/// Which OSC 1337 inline image key a sequence used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImagePart {
+    /// `File=args:data`, a whole image.
+    File,
+    /// `MultipartFile=args`, the start of an image sent in parts.
+    MultipartFile,
+    /// `FilePart=data`, one part.
+    FilePart,
+    /// `FileEnd`, the end of the parts.
+    FileEnd,
+}
 
 /// How the program ended an OSC. Replies end the same way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -227,6 +252,17 @@ pub enum Command<'a> {
     },
     /// OSC 9;11.
     ConEmuComment(&'a [u8]),
+    /// OSC 1337 inline image keys. `args` is the text between the key's
+    /// `=` and the `:` (empty for `FilePart` and `FileEnd`), `data` the
+    /// base64 text after it as sent (empty for `MultipartFile` and
+    /// `FileEnd`). `too_large`: the payload passed [`MAX_IMAGE_OSC`] and
+    /// was dropped; `data` is empty.
+    InlineImage {
+        part: ImagePart,
+        args: &'a [u8],
+        data: &'a [u8],
+        too_large: bool,
+    },
 }
 
 /// OSC 9;4 progress report.
@@ -557,6 +593,10 @@ enum State {
     Capture(CaptureKind),
     /// Dropping the rest of the sequence.
     Invalid,
+    /// An inline image passed [`MAX_IMAGE_OSC`]: the buffer holds the key
+    /// and its arguments only, the rest of the sequence is dropped and its
+    /// end reports the image as too large.
+    ImageTooLarge,
 }
 
 /// Command numbers, and the prefixes that lead to them, that Ghostty's
@@ -618,6 +658,19 @@ const NUMBERS: &[(&[u8], Option<CaptureKind>)] = {
         (b"5522", Some(A)),
     ]
 };
+
+/// The inline image key an OSC 1337 payload starts with, and the length
+/// of that key with its `=` (iTerm2's keys are case-sensitive).
+pub(crate) fn image_key(payload: &[u8]) -> Option<(ImagePart, usize)> {
+    const KEYS: [(&[u8], ImagePart); 3] = [
+        (b"File=", ImagePart::File),
+        (b"MultipartFile=", ImagePart::MultipartFile),
+        (b"FilePart=", ImagePart::FilePart),
+    ];
+    KEYS.iter()
+        .find(|(key, _)| payload.starts_with(key))
+        .map(|&(key, part)| (part, key.len()))
+}
 
 fn lookup(prefix: &[u8]) -> Option<Option<CaptureKind>> {
     NUMBERS
@@ -737,7 +790,7 @@ impl Parser {
         let mut rest = input;
         while let Some((&c, tail)) = rest.split_first() {
             match self.state() {
-                State::Invalid => return,
+                State::Invalid | State::ImageTooLarge => return,
                 State::Capture(_) => {
                     self.capture(rest);
                     return;
@@ -785,19 +838,42 @@ impl Parser {
     }
 
     /// Append payload bytes; going past the limit keeps what fits and
-    /// invalidates the sequence.
+    /// invalidates the sequence. An OSC 1337 inline image gets the larger
+    /// [`MAX_IMAGE_OSC`] instead, and past that keeps only its arguments.
     fn capture(&mut self, bytes: &[u8]) {
         let have = self.trailing().len();
         let room = self.max - have;
-        let (bytes, overflow) = if bytes.len() > room {
-            (&bytes[..room], true)
+        if bytes.len() <= room {
+            self.append(bytes);
+            return;
+        }
+        self.append(&bytes[..room]);
+        let rest = &bytes[room..];
+        if self.max == MAX_BUF && self.prefix() == b"1337" && image_key(self.captured()).is_some() {
+            self.max = MAX_IMAGE_OSC;
+            self.state = Some(State::Capture(CaptureKind::Allocating));
+            self.capture(rest);
+        } else if self.max == MAX_IMAGE_OSC && self.prefix() == b"1337" {
+            self.image_too_large();
         } else {
-            (bytes, false)
-        };
-        self.append(bytes);
-        if overflow {
             self.state = Some(State::Invalid);
         }
+    }
+
+    /// Keep only the image's key and arguments (cut at [`MAX_BUF`]), free
+    /// the rest and drop what follows.
+    #[cold]
+    fn image_too_large(&mut self) {
+        let head = usize::from(self.prefix_len) + 1;
+        let captured = &self.buf[head..];
+        let args_end = captured
+            .iter()
+            .position(|&b| b == b':')
+            .unwrap_or(captured.len())
+            .min(MAX_BUF);
+        self.buf.truncate(head + args_end);
+        self.buf.shrink_to_fit();
+        self.state = Some(State::ImageTooLarge);
     }
 
     fn append(&mut self, bytes: &[u8]) {
@@ -823,6 +899,7 @@ impl Parser {
         let term = Terminator::from_byte(terminator);
         match self.state() {
             State::Invalid => None,
+            State::ImageTooLarge => parse::inline_image(self.captured(), true),
             State::Number if self.prefix_len == 0 => None,
             State::Number | State::Capture(_) => parse::command(self, term),
         }

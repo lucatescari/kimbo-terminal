@@ -511,6 +511,7 @@ fn event_bytes(ev: &EngineEvent) -> usize {
         EngineEvent::Title(s) | EngineEvent::Cwd(s) => s.len(),
         EngineEvent::Clipboard { data, .. } => data.len(),
         EngineEvent::Notification { title, body } => title.len() + body.len(),
+        EngineEvent::InlineImage(img) => img.args.len() + img.data.len(),
         EngineEvent::Bell | EngineEvent::ColorsChanged | EngineEvent::RenderHold(_) => 0,
     }
 }

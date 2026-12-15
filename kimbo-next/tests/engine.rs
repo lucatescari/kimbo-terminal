@@ -5,8 +5,8 @@
 
 use kimbo_next::engine::conformance::{self, MakeEngine};
 use kimbo_next::engine::{
-    encode_key_legacy, KeyCode, KeyInput, KeyMods, KimboVtEngine, LegacyKeyModes, OptionAsAlt,
-    TerminalEngine,
+    encode_key_legacy, EngineEvent, InlineImage, KeyCode, KeyInput, KeyMods, KimboVtEngine,
+    LegacyKeyModes, OptionAsAlt, TerminalEngine,
 };
 
 const SCROLLBACK: usize = 10_000;
@@ -242,4 +242,65 @@ fn clear_buffer_at_top_is_a_noop() {
 #[test]
 fn clear_buffer_on_alternate_screen() {
     conformance::clear_buffer_on_alternate_screen(MAKE);
+}
+
+/// The inline images an engine raised since the last drain.
+fn images(engine: &mut KimboVtEngine) -> Vec<InlineImage> {
+    let mut events = Vec::new();
+    engine.drain_events(&mut events);
+    events
+        .into_iter()
+        .filter_map(|e| match e {
+            EngineEvent::InlineImage(img) => Some(img),
+            _ => None,
+        })
+        .collect()
+}
+
+/// fastfetch's layout: an image 12 cells high, then cursor up 12 and right
+/// past it, then the info text. The text must start on the image's first
+/// row, right of it, even when the image scrolled the screen.
+#[test]
+fn fastfetch_layout_lands_right() {
+    let mut e = KimboVtEngine::new(80, 24, SCROLLBACK);
+    for i in 0..20 {
+        e.feed(format!("line {i}\r\n").as_bytes());
+    }
+    let mut stream = b"\x1b]1337;File=inline=1;width=20;height=12;preserveAspectRatio=1:".to_vec();
+    stream.extend_from_slice(b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+    stream.extend_from_slice(b"\x07\x1b[12A\x1b[22Cuser@host\r\n\x1b[22COS: macOS");
+    // Split mid-sequence, as PTY reads are.
+    let (a, b) = stream.split_at(30);
+    e.feed(a);
+    e.feed(b);
+    let got = images(&mut e);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].col, 0);
+    let top = e
+        .row_y(got[0].anchor)
+        .expect("the image's row is still there");
+    let top_text = conformance::row_text(&e, top).unwrap();
+    assert_eq!(top_text.trim_end(), format!("{:22}user@host", ""));
+    let next = conformance::row_text(&e, top + 1).unwrap();
+    assert_eq!(next.trim_end(), format!("{:22}OS: macOS", ""));
+}
+
+/// A pixel-sized image: output after it waits until the app says how many
+/// rows the image took, then lands below it.
+#[test]
+fn pixel_image_waits_for_the_app() {
+    let mut e = KimboVtEngine::new(40, 10, SCROLLBACK);
+    e.feed(b"\x1b]1337;File=inline=1;width=100px;height=50px:AAAA\x07below");
+    let got = images(&mut e);
+    assert_eq!(got.len(), 1);
+    assert_eq!(e.image_hold(), Some(got[0].anchor));
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    e.feed(b" more");
+    e.advance_for_image(got[0].anchor, 3);
+    assert_eq!(e.image_hold(), None);
+    assert_eq!(conformance::row_text(&e, 0).unwrap().trim_end(), "");
+    assert_eq!(
+        conformance::row_text(&e, 3).unwrap().trim_end(),
+        "below more"
+    );
 }

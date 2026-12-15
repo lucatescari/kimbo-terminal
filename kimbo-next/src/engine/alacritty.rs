@@ -782,6 +782,13 @@ impl TerminalEngine for AlacrittyEngine {
         self.full_damage = true;
         self.drain();
     }
+
+    // alacritty_terminal ignores OSC 1337 inline images: nothing waits.
+    fn image_hold(&self) -> Option<RowId> {
+        None
+    }
+
+    fn advance_for_image(&mut self, _id: RowId, _rows: u16) {}
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 //! show a notification.
 
 use crate::osc::{encode_base64, ProgressReport, Terminator};
+use crate::storage::row::RowId;
 
 /// Something the app should react to. Collected while bytes are fed and
 /// handed out by [`crate::Terminal::drain_events`], oldest first.
@@ -69,6 +70,30 @@ pub enum Event {
     /// renderer must read [`crate::Terminal::synchronized`] and treat it,
     /// not the events, as the truth.
     RenderHold(bool),
+    /// An iTerm2 inline image (OSC 1337 `File`, or `MultipartFile` with its
+    /// `FilePart`s once `FileEnd` arrives). The app decodes and draws it.
+    InlineImage(InlineImage),
+}
+
+/// An OSC 1337 inline image as the program sent it. Nothing is decoded or
+/// checked here: the app parses `args` and decodes `data`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineImage {
+    /// The arguments: the text between `File=` (or `MultipartFile=`) and
+    /// the `:`, e.g. `name=YS5wbmc=;inline=1;width=4;height=2`.
+    pub args: String,
+    /// The base64 text as sent; a multipart image's parts joined. Empty
+    /// when `too_large`.
+    pub data: Vec<u8>,
+    /// The payload passed [`crate::osc::MAX_IMAGE_OSC`] (for a multipart
+    /// image: the sum of its parts, or more than
+    /// [`crate::terminal::MAX_IMAGE_PARTS`] parts) and was dropped; the app
+    /// prints its fallback line.
+    pub too_large: bool,
+    /// The cursor's row when the sequence ended: the image's top row.
+    pub anchor: RowId,
+    /// The cursor's column then: the image's left column.
+    pub col: u16,
 }
 
 /// Which clipboard an OSC 52 names: `s` the selection, `p` the primary,

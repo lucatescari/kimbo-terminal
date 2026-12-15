@@ -17,7 +17,9 @@ pub mod unicode;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use dump::{DumpCell, DumpRow, GridDump};
-pub use event::{clipboard_reply, ClipboardTarget, Event, MouseShape, PromptEvent, PromptStart};
+pub use event::{
+    clipboard_reply, ClipboardTarget, Event, InlineImage, MouseShape, PromptEvent, PromptStart,
+};
 pub use links::{CellPos, Hyperlink, LineText, RowText};
 pub use render::{CellText, CellWidth, RenderCell, RenderRow};
 pub use storage::cell::{Color, SemanticContent, Style, StyleFlags, Underline};

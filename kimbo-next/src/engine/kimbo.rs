@@ -18,6 +18,11 @@ use super::{
 /// that a size report before the first resize is not absurd.
 pub const DEFAULT_CELL_PX: (u16, u16) = (8, 16);
 
+/// The most output kept while an inline image waits for the app to
+/// measure it. Past it the engine stops waiting (as if the app answered 0
+/// rows), so an app that never answers cannot make it grow without end.
+pub const MAX_IMAGE_HOLD: usize = 4 * 1024 * 1024;
+
 /// kimbo-vt as a [`TerminalEngine`].
 ///
 /// It does the engine duties of the stage 1 report itself: cell pixel size,
@@ -31,6 +36,9 @@ pub struct KimboVtEngine {
     cell_px: (u16, u16),
     pty_out: Vec<u8>,
     events: Vec<EngineEvent>,
+    /// Output fed while an inline image waits for the app (see
+    /// [`TerminalEngine::advance_for_image`]).
+    held: Vec<u8>,
 }
 
 impl KimboVtEngine {
@@ -46,6 +54,7 @@ impl KimboVtEngine {
             cell_px: DEFAULT_CELL_PX,
             pty_out: Vec::new(),
             events: Vec::new(),
+            held: Vec::new(),
         };
         // Stage 1 duties before the first PTY read: cell size (size
         // reports), then colours and colour scheme (OSC 10 to 12, DSR 996).
@@ -90,6 +99,7 @@ impl KimboVtEngine {
                 Event::Notification { title, body } => EngineEvent::Notification { title, body },
                 Event::ColorsChanged => EngineEvent::ColorsChanged,
                 Event::RenderHold(on) => EngineEvent::RenderHold(on),
+                Event::InlineImage(img) => EngineEvent::InlineImage(img),
                 // Prompt marks are read from the terminal, progress and
                 // pointer shapes have no consumer yet.
                 Event::Prompt(_) | Event::Progress(_) | Event::MouseShape(_) => continue,
@@ -109,7 +119,18 @@ fn clipboard_kind(target: ClipboardTarget) -> ClipboardKind {
 
 impl TerminalEngine for KimboVtEngine {
     fn feed(&mut self, bytes: &[u8]) {
-        self.term.feed(bytes);
+        if let Some(id) = self.term.image_hold() {
+            self.held.extend_from_slice(bytes);
+            if self.held.len() > MAX_IMAGE_HOLD {
+                log::warn!("no answer for an inline image; output resumes");
+                self.advance_for_image(id, 0);
+            }
+            return;
+        }
+        let used = self.term.feed_pausing(bytes);
+        if used < bytes.len() {
+            self.held.extend_from_slice(&bytes[used..]);
+        }
         self.drain_terminal();
     }
 
@@ -282,6 +303,25 @@ impl TerminalEngine for KimboVtEngine {
     fn clear_buffer(&mut self) {
         self.term.clear_buffer();
         self.drain_terminal();
+    }
+
+    fn image_hold(&self) -> Option<RowId> {
+        self.term.image_hold()
+    }
+
+    fn advance_for_image(&mut self, id: RowId, rows: u16) {
+        if !self.term.advance_for_image(id, rows) {
+            return;
+        }
+        // Feed what waited; another image in it may start a new hold.
+        let held = std::mem::take(&mut self.held);
+        self.feed(&held);
+        if self.held.is_empty() {
+            // Keep the allocation for the next hold unless it was large.
+            self.held = held;
+            self.held.clear();
+            self.held.shrink_to(64 * 1024);
+        }
     }
 }
 
