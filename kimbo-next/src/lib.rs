@@ -169,22 +169,7 @@ pub fn init(cx: &mut App) {
     themes::catalog::init_offline(cx);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
-    cx.on_action(|_: &Quit, cx| {
-        // Every window that owns a session saves it, whichever is in
-        // front: a fresh window (⌘N) may hold the focus while the main
-        // window has changes from the last autosave interval. The window
-        // Quit was dispatched to is busy here (gpui has it out for the
-        // dispatch) and saved itself already.
-        window::save_all_sessions(cx);
-        // One save of the whole book, scrollback included (at most
-        // `QUIT_BUDGET`).
-        session::book::SessionSaver::save_scrollback(cx, session::book::SaveReason::Quit);
-        settings::store::flush_blocking(cx);
-        if cx.has_global::<QuitRequests>() {
-            cx.global_mut::<QuitRequests>().0 += 1;
-        }
-        cx.quit();
-    });
+    cx.on_action(|_: &Quit, cx| quit_saving(cx));
     // File > New Window, ⌘N and the Dock menu with no window in front: a
     // fresh window, no session, centred. With a window in front its own
     // handler opens it cascaded from that window.
@@ -201,6 +186,26 @@ pub fn init(cx: &mut App) {
     if objc2::MainThreadMarker::new().is_some() {
         platform::end_composition_on_command_keys();
     }
+}
+
+/// What Quit does once the window it was dispatched to saved itself:
+/// saves every window's session and the scrollback, flushes the settings
+/// and quits.
+pub(crate) fn quit_saving(cx: &mut App) {
+    // Every window that owns a session saves it, whichever is in front: a
+    // fresh window (⌘N) may hold the focus while the main window has
+    // changes from the last autosave interval. The window Quit was
+    // dispatched to is busy here (gpui has it out for the dispatch) and
+    // saved itself already.
+    window::save_all_sessions(cx);
+    // One save of the whole book, scrollback included (at most
+    // `QUIT_BUDGET`).
+    session::book::SessionSaver::save_scrollback(cx, session::book::SaveReason::Quit);
+    settings::store::flush_blocking(cx);
+    if cx.has_global::<QuitRequests>() {
+        cx.global_mut::<QuitRequests>().0 += 1;
+    }
+    cx.quit();
 }
 
 /// The gpui application Kimbo runs in. It quits when its last window

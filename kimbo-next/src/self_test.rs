@@ -1,4 +1,5 @@
-//! `KIMBO_NEXT_SELF_TEST=1 kimbo-next --self-test <out.json> [--self-test-theme <file.json>]`: the
+//! `KIMBO_NEXT_SELF_TEST=1 kimbo-next --self-test <out.json> [--self-test-theme <file.json>]
+//! [--self-test-catalog <dir>]`: the
 //! app as `run()` starts it (today's settings, theme and tabs from `$HOME`),
 //! driven through the user's paths, then a JSON report and a quit.
 //!
@@ -13,13 +14,15 @@
 //! 2. Switch to the next installed theme through `settings::update` (the
 //!    settings store saves own `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
-//! 4. With `--self-test-theme`, import that theme file.
+//! 4. With `--self-test-theme`, import that theme file
+//!    (`ThemeLibrary::import`).
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
 //! 6. Bring the first tab to the front and press ⌘T (the `NewTab`
 //!    action): the new tab reports its folder, then closes.
 //! 7. End the third tab's shell (`exit`): its tab stays open (ruling
-//!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs), then
-//!    bring the first tab to the front. Both save the session; the
+//!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs). Split
+//!    the second tab, close it and reopen it (what ⌘⇧T runs). Then
+//!    bring the first tab to the front. All save the session; the
 //!    self-test waits for those writes before it reports, and reads the
 //!    own `config.toml` back for the theme step 2 saved.
 //! 8. Open Settings with `OpenSettings` (what ⌘, runs).
@@ -31,15 +34,27 @@
 //! 12. Add `$HOME/work` as a scan directory.
 //! 13. Once every save landed, write an own `config.toml` change from
 //!     outside the store (theme `kimbo-light`) and wait until the hot
-//!     reload applied it. Then flush the settings and quit.
+//!     reload applied it. Then flush the settings.
+//! 14. With `--self-test-catalog <dir>` (`index.json`, a community index,
+//!     and `<slug>.json` per theme, served by a [`FakeCatalog`]): install
+//!     the index's first theme through the gallery's install, then
+//!     uninstall it. Runs between steps 7 and 8, after the theme switch
+//!     was read back.
+//! 15. Save every pane's scrollback as Quit does, count the own
+//!     `sessions/` files, write the report, then quit through the `Quit`
+//!     handler's path (which saves once more).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, WindowHandle};
 
+use crate::panes::SplitDirection;
+use crate::session::book::{SaveReason, SessionSaver};
+use crate::session::scrollback_file::SESSIONS_DIR;
 use crate::settings;
 use crate::startup::Startup;
+use crate::themes::catalog::{self, CatalogState, FakeCatalog};
 use crate::themes::library::ThemeLibrary;
 use crate::KimboWindow;
 
@@ -59,6 +74,8 @@ const CD_UP_COMMAND: &[u8] = b"cd .. && printf '\\033]2;%s\\007' \"$(pwd -P)\"\n
 pub struct SelfTestArgs {
     pub out: PathBuf,
     pub theme: Option<PathBuf>,
+    /// A folder with `index.json` and the theme files it lists.
+    pub catalog: Option<PathBuf>,
 }
 
 /// The env var that must be `1` for `--self-test` to run.
@@ -69,25 +86,32 @@ pub fn enabled_by_env() -> bool {
     std::env::var(ENABLE_VAR).is_ok_and(|v| v == "1")
 }
 
-/// `None` when `--self-test` is absent (the app or the bench). The self-test
-/// drives the app by itself and writes files, so a shipped binary refuses it
-/// unless `enabled` ([`enabled_by_env`]).
+/// `None` when no `--self-test` flag is given (the app or the bench). The
+/// self-test drives the app by itself and writes files, so a shipped binary
+/// refuses any of its flags (`--self-test`, `--self-test-theme`,
+/// `--self-test-catalog`) unless `enabled` ([`enabled_by_env`]).
 pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs, String>> {
-    if !args.iter().any(|a| a == "--self-test") {
-        return None;
-    }
+    let self_test_flag = |a: &&String| {
+        matches!(
+            a.as_str(),
+            "--self-test" | "--self-test-theme" | "--self-test-catalog"
+        )
+    };
+    let flag = args.iter().find(self_test_flag)?;
     if !enabled {
         return Some(Err(format!(
-            "--self-test is for the test suite and needs {ENABLE_VAR}=1"
+            "{flag} is for the test suite and needs {ENABLE_VAR}=1"
         )));
     }
     let mut out = None;
     let mut theme = None;
+    let mut catalog = None;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let slot = match flag.as_str() {
             "--self-test" => &mut out,
             "--self-test-theme" => &mut theme,
+            "--self-test-catalog" => &mut catalog,
             other => return Some(Err(format!("unknown argument with --self-test: {other}"))),
         };
         match it.next() {
@@ -95,8 +119,38 @@ pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs,
             _ => return Some(Err(format!("{flag} needs a file"))),
         }
     }
-    let out = out.expect("--self-test is present");
-    Some(Ok(SelfTestArgs { out, theme }))
+    let Some(out) = out else {
+        return Some(Err("--self-test <out.json> is missing".into()));
+    };
+    Some(Ok(SelfTestArgs {
+        out,
+        theme,
+        catalog,
+    }))
+}
+
+/// The [`FakeCatalog`] of `--self-test-catalog`: `dir/index.json` and, for
+/// each theme it lists, `dir/<slug>.json` when present. Test input, read
+/// only.
+fn read_catalog(dir: &Path) -> anyhow::Result<FakeCatalog> {
+    let bytes = std::fs::read(dir.join("index.json"))?;
+    let index: kimbo_config::community::CommunityIndex = serde_json::from_slice(&bytes)?;
+    let mut files = std::collections::HashMap::new();
+    for entry in &index.themes {
+        anyhow::ensure!(
+            crate::data::theme_slug(&entry.slug).as_deref() == Some(entry.slug.as_str()),
+            "bad slug {:?} in the self-test catalog",
+            entry.slug
+        );
+        if let Ok(theme) = std::fs::read(dir.join(format!("{}.json", entry.slug))) {
+            files.insert(entry.slug.clone(), theme);
+        }
+    }
+    Ok(FakeCatalog {
+        index: Some(index),
+        files,
+        ..FakeCatalog::default()
+    })
 }
 
 struct Report {
@@ -118,6 +172,14 @@ struct Report {
     settings_toast_position: String,
     settings_theme_after_reload: String,
     settings_shell_dir: String,
+    /// The theme installed from `--self-test-catalog`.
+    installed_theme: Option<String>,
+    /// The theme then uninstalled.
+    uninstalled: Option<String>,
+    /// Closed tabs brought back by Reopen Closed Tab.
+    reopened_tabs: usize,
+    /// Files in the own `sessions/` after the quit's scrollback save.
+    scrollback_files: usize,
     version: String,
 }
 
@@ -140,6 +202,10 @@ impl Report {
             "settings_toast_position": self.settings_toast_position,
             "settings_theme_after_reload": self.settings_theme_after_reload,
             "settings_shell_dir": self.settings_shell_dir,
+            "installed_theme": self.installed_theme,
+            "uninstalled": self.uninstalled,
+            "reopened_tabs": self.reopened_tabs,
+            "scrollback_files": self.scrollback_files,
             "version": self.version,
         })
     }
@@ -163,6 +229,18 @@ pub fn run(args: SelfTestArgs) -> i32 {
             eprintln!("kimbo-next: self-test: no HOME");
             std::process::exit(1);
         }
+        if let Some(dir) = &args.catalog {
+            match read_catalog(dir) {
+                Ok(fake) => catalog::init(cx, std::sync::Arc::new(fake)),
+                Err(error) => {
+                    eprintln!(
+                        "kimbo-next: self-test: could not read the catalog {}: {error:#}",
+                        dir.display()
+                    );
+                    std::process::exit(1);
+                }
+            }
+        }
         cx.spawn(
             async move |cx: &mut AsyncApp| match drive(&args, cx).await {
                 Ok(report) => {
@@ -176,7 +254,11 @@ pub fn run(args: SelfTestArgs) -> i32 {
                         );
                         std::process::exit(1);
                     }
-                    cx.update(|cx| cx.quit());
+                    // Quit as the app's Quit handler does: every window's
+                    // session and every pane's scrollback are saved first.
+                    // (A dispatched action would wait for a frame, which a
+                    // window that never takes focus may not get.)
+                    cx.update(crate::quit_saving);
                 }
                 Err(error) => {
                     eprintln!("kimbo-next: self-test: {error:#}");
@@ -281,6 +363,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     cx.background_executor().timer(POLL * 5).await;
     let exited_tab_stayed = window.read_with(cx, |root, _| root.tabs().len())? == tabs_after;
     window.update(cx, |root, window, cx| root.close_tab(2, window, cx))?;
+    let reopened_tabs = close_and_reopen_split(&window, 1, cx).await?;
     window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
     let tabs_final = window.read_with(cx, |root, _| root.tabs().len())?;
     // The close and the switch saved through the autosave; wait for those
@@ -300,9 +383,25 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
         anyhow::Ok(config.theme.name)
     })?;
 
+    let installed_theme = match &args.catalog {
+        Some(_) => Some(install_and_uninstall(cx).await?),
+        None => None,
+    };
+    let uninstalled = installed_theme.clone();
+
     let settings = drive_settings(&window, cx).await?;
 
+    // The shape saves are done; then the quit's scrollback save.
+    while window.read_with(cx, |root, _| root.saves_pending())? {
+        cx.background_executor().timer(POLL).await;
+    }
+    let scrollback_files = save_scrollback(cx).await?;
+
     Ok(Report {
+        installed_theme,
+        uninstalled,
+        reopened_tabs,
+        scrollback_files,
         saved_theme_after_switch,
         settings_font_size: settings.font_size,
         settings_toast_position: settings.toast_position,
@@ -449,7 +548,87 @@ async fn wait_settings_saved(cx: &mut AsyncApp) {
 }
 
 fn import_theme(path: &Path, cx: &mut AsyncApp) -> anyhow::Result<String> {
-    Ok(cx.update(|cx| cx.global::<Startup>().data.import_theme(path))?)
+    Ok(cx.update(|cx| ThemeLibrary::import(cx, path))?)
+}
+
+/// Step 14: installs the catalog's first theme through the gallery's
+/// install, then uninstalls it. Returns its slug.
+async fn install_and_uninstall(cx: &mut AsyncApp) -> anyhow::Result<String> {
+    cx.update(|cx| catalog::refresh(cx, true));
+    let slug = loop {
+        let state = cx.update(|cx| match catalog::state(cx) {
+            CatalogState::Ready(index) => Some(index.themes.first().map(|e| e.slug.clone())),
+            CatalogState::Offline => Some(None),
+            CatalogState::Idle | CatalogState::Loading => None,
+        });
+        match state {
+            Some(Some(slug)) => break slug,
+            Some(None) => anyhow::bail!("the self-test catalog lists no theme"),
+            None => cx.background_executor().timer(POLL).await,
+        }
+    };
+    let install = cx.update(|cx| catalog::install(cx, &slug));
+    install.await?;
+    let listed = cx.update(|cx| ThemeLibrary::installed(cx).iter().any(|t| t.slug == slug));
+    anyhow::ensure!(listed, "{slug} is not listed after its install");
+    cx.update(|cx| ThemeLibrary::uninstall(cx, &slug))?;
+    let listed = cx.update(|cx| ThemeLibrary::installed(cx).iter().any(|t| t.slug == slug));
+    anyhow::ensure!(!listed, "{slug} is still listed after its uninstall");
+    Ok(slug)
+}
+
+/// Part of step 7: splits tab `ix`, closes it, waits for its capture and
+/// reopens it. Returns how many tabs came back (1; anything else fails).
+async fn close_and_reopen_split(
+    window: &WindowHandle<KimboWindow>,
+    ix: usize,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<usize> {
+    window.update(cx, |root, window, cx| root.activate_tab(ix, window, cx))?;
+    window.update(cx, |root, window, cx| {
+        root.split(SplitDirection::Right, window, cx)
+    })?;
+    let panes = window.read_with(cx, |root, _| root.tabs().panes(ix).ids().len())?;
+    anyhow::ensure!(panes == 2, "the split did not open a pane");
+    // Earlier steps closed tabs too; this one goes on top of them once
+    // their captures are done.
+    while window.read_with(cx, |root, _| root.closed_captures_pending())? {
+        cx.background_executor().timer(POLL).await;
+    }
+    let (before, closed_before) =
+        window.read_with(cx, |root, _| (root.tabs().len(), root.closed_tab_count()))?;
+    window.update(cx, |root, window, cx| root.close_tab(ix, window, cx))?;
+    while window.read_with(cx, |root, _| {
+        root.closed_captures_pending() || root.closed_tab_count() != closed_before + 1
+    })? {
+        cx.background_executor().timer(POLL).await;
+    }
+    window.update(cx, |root, window, cx| root.reopen_closed_tab(window, cx))?;
+    let (tabs, panes, left) = window.read_with(cx, |root, _| {
+        let tabs = root.tabs();
+        let panes = (ix < tabs.len()).then(|| tabs.panes(ix).ids().len());
+        (tabs.len(), panes, root.closed_tab_count())
+    })?;
+    anyhow::ensure!(
+        tabs == before && panes == Some(2) && left == closed_before,
+        "the reopen gave {tabs} tabs (was {before}), {panes:?} panes in tab {ix}, \
+         {left} closed tabs left (was {closed_before})"
+    );
+    Ok(1)
+}
+
+/// Step 15: saves the session and every pane's scrollback as Quit does and
+/// returns how many files the own `sessions/` then holds.
+async fn save_scrollback(cx: &mut AsyncApp) -> anyhow::Result<usize> {
+    cx.update(|cx| {
+        crate::window::save_all_sessions(cx);
+        SessionSaver::save_scrollback(cx, SaveReason::Quit);
+    });
+    while cx.update(|cx| SessionSaver::pending(cx)) {
+        cx.background_executor().timer(POLL).await;
+    }
+    let files = cx.update(|cx| cx.global::<Startup>().data.list_own(SESSIONS_DIR))?;
+    Ok(files.len())
 }
 
 /// Waits until tab `ix` has drawn a frame, drawing the window on purpose
@@ -547,7 +726,8 @@ mod tests {
             parse_args(true, &strings(&["--self-test", "/o.json"])),
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
-                theme: None
+                theme: None,
+                catalog: None
             }))
         );
         assert_eq!(
@@ -557,9 +737,25 @@ mod tests {
             ),
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
-                theme: Some("/t.json".into())
+                theme: Some("/t.json".into()),
+                catalog: None
             }))
         );
+        assert_eq!(
+            parse_args(
+                true,
+                &strings(&["--self-test", "/o.json", "--self-test-catalog", "/c"])
+            ),
+            Some(Ok(SelfTestArgs {
+                out: "/o.json".into(),
+                theme: None,
+                catalog: Some("/c".into())
+            }))
+        );
+        assert!(matches!(
+            parse_args(true, &strings(&["--self-test-catalog", "/c"])),
+            Some(Err(_))
+        ));
         assert!(matches!(
             parse_args(true, &strings(&["--self-test"])),
             Some(Err(_))
@@ -574,10 +770,17 @@ mod tests {
     fn self_test_is_refused_unless_enabled() {
         assert_eq!(parse_args(false, &strings(&[])), None);
         assert_eq!(parse_args(false, &strings(&["--bench", "idle1"])), None);
-        let refused = parse_args(false, &strings(&["--self-test", "/o.json"]));
-        match refused {
-            Some(Err(message)) => assert!(message.contains("KIMBO_NEXT_SELF_TEST=1"), "{message}"),
-            other => panic!("expected a refusal, got {other:?}"),
+        for args in [
+            &["--self-test", "/o.json"][..],
+            &["--self-test-catalog", "/c"][..],
+            &["--self-test-theme", "/t.json"][..],
+        ] {
+            match parse_args(false, &strings(args)) {
+                Some(Err(message)) => {
+                    assert!(message.contains("KIMBO_NEXT_SELF_TEST=1"), "{message}")
+                }
+                other => panic!("expected a refusal of {args:?}, got {other:?}"),
+            }
         }
     }
 }

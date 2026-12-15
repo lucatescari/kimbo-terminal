@@ -190,6 +190,8 @@ fn preview_session_leaves_todays_files_untouched() {
         theme("Fixture Red", "#aa2233"),
     );
     write(&legacy.join("themes/other.json"), theme("Other", "#123456"));
+    // A theme in today's folder: listed, never uninstalled from here.
+    write(&legacy.join("themes/nord.json"), theme("Nord", "#2e3440"));
     write(&legacy.join("ui-prefs.json"), "{\"sidebar\":true}\n");
     let work: Vec<PathBuf> = ["a", "b", "c"]
         .iter()
@@ -235,6 +237,34 @@ fn preview_session_leaves_todays_files_untouched() {
     let listener = UnixListener::bind(&sock).expect("bind the notify socket");
     let import = h.join("import/imported.json");
     write(&import, theme("Imported", "#00ff00"));
+    // The community index the self-test installs from (no network).
+    let catalog = h.join("catalog");
+    write(
+        &catalog.join("index.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "generated": "2026-12-15",
+            "themes": [{
+                "slug": "gallery-green",
+                "name": "Gallery Green",
+                "type": "dark",
+                "author": "ada",
+                "version": "1.0.0",
+                "swatches": {
+                    "background": "#102010",
+                    "foreground": "#e0f0e0",
+                    "accent": "#33aa55",
+                    "cursor": "#e0f0e0"
+                },
+                "download_url":
+                    "https://raw.githubusercontent.com/lucatescari/kimbo-themes/main/themes/gallery-green.json"
+            }]
+        }))
+        .expect("index json"),
+    );
+    write(
+        &catalog.join("gallery-green.json"),
+        theme("Gallery Green", "#00aa00"),
+    );
     let out = h.join("out.json");
 
     let before = snapshot(h);
@@ -245,6 +275,8 @@ fn preview_session_leaves_todays_files_untouched() {
         .arg(&out)
         .arg("--self-test-theme")
         .arg(&import)
+        .arg("--self-test-catalog")
+        .arg(&catalog)
         .env("KIMBO_NEXT_SELF_TEST", "1")
         .env("HOME", h)
         .env("CFFIXED_USER_HOME", h)
@@ -345,6 +377,21 @@ fn preview_session_leaves_todays_files_untouched() {
         "the theme was imported"
     );
     assert_eq!(result["imported_theme"], "imported");
+    // Install from the gallery, then uninstall: the own file came and went.
+    assert_eq!(result["installed_theme"], "gallery-green");
+    assert_eq!(result["uninstalled"], "gallery-green");
+    assert!(
+        !own.join("themes/gallery-green.json").exists(),
+        "the uninstalled theme is gone from own themes/"
+    );
+    assert!(
+        !legacy.join("themes/gallery-green.json").exists(),
+        "nothing was installed into today's folder"
+    );
+    assert_eq!(
+        result["reopened_tabs"], 1,
+        "the closed split tab came back once"
+    );
     assert_eq!(result["tabs_after"], 4);
     assert_eq!(result["tabs_final"], 3);
     assert_eq!(
@@ -415,9 +462,39 @@ fn preview_session_leaves_todays_files_untouched() {
     // The saved session: the third tab (its shell exited) was closed, the first
     // tab was brought to the front (active 0, not the saved 1), the first
     // tab's live folder is where it moved to, and the HOME tab kept HOME.
-    let saved =
-        kimbo_next::session::parse(&fs::read(own.join("session.json")).expect("own session.json"))
-            .expect("own session parses");
+    let session_bytes = fs::read(own.join("session.json")).expect("own session.json");
+    let raw: serde_json::Value = serde_json::from_slice(&session_bytes).expect("session json");
+    assert_eq!(raw["version"], 2, "own session.json is version 2");
+    let saved = kimbo_next::session::parse(&session_bytes).expect("own session parses");
+    // The quit saved every pane's scrollback, and session.json names only
+    // files that exist.
+    let names: Vec<String> = saved
+        .windows
+        .iter()
+        .flat_map(|w| w.tabs.iter())
+        .flat_map(|t| {
+            t.tree
+                .scrollback_names()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(!names.is_empty(), "the quit saved scrollback: {raw}");
+    for name in &names {
+        assert!(
+            own.join("sessions").join(name).is_file(),
+            "session.json names {name}, which is not in own sessions/"
+        );
+    }
+    assert!(
+        result["scrollback_files"].as_u64().is_some_and(|n| n > 0),
+        "the self-test saw scrollback files: {}",
+        result["scrollback_files"]
+    );
+    assert!(
+        !legacy.join("sessions").exists(),
+        "no sessions/ in today's folder"
+    );
     let main = &saved.windows[0];
     assert_eq!(main.key, "main");
     let cwds: Vec<PathBuf> = main

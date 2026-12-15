@@ -1,6 +1,8 @@
 //! The Window menu on a real app: AppKit lists every open window in
 //! `NSApp.windowsMenu` by its title, which is the window's active tab
-//! label followed by ` · Kimbo Next`.
+//! label followed by ` · Kimbo Next`. Also ⌘⇧T (Reopen Closed Tab)
+//! through AppKit, where the File menu's key equivalent and gpui's keymap
+//! both see the key.
 //!
 //! Keys are key down `NSEvent`s handed to `-[NSApplication sendEvent:]` in
 //! this process (`support::ime::press_key`), the route a typed key takes
@@ -38,14 +40,17 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// Limit for one wait (a window opening, a title changing).
 const WAIT: Duration = Duration::from_secs(10);
 
-/// `NSEventModifierFlagCommand`.
+/// `NSEventModifierFlagCommand`, `...Shift`.
 const CMD: usize = 1 << 20;
-/// `kVK_ANSI_T`.
+const SHIFT: usize = 1 << 17;
+/// `kVK_ANSI_T`, `kVK_ANSI_W`.
 const KEY_T: u16 = 17;
+const KEY_W: u16 = 13;
 
-const TESTS: [&str; 2] = [
+const TESTS: [&str; 3] = [
     "window_menu_lists_every_window_by_its_tab",
     "picking_a_window_item_focuses_it",
+    "cmd_shift_t_through_appkit_reopens",
 ];
 
 type TestResult = Result<(), String>;
@@ -341,12 +346,93 @@ async fn picking_a_window_item_focuses_it(cx: &mut AsyncApp, root: &Path) -> Tes
     .await
 }
 
+fn tab_count(cx: &mut AsyncApp, window: WindowHandle<KimboWindow>) -> Result<usize, String> {
+    window
+        .update(cx, |root, _, _| root.tabs().len())
+        .map_err(closed)
+}
+
+/// Waits until `window` holds `want` closed tabs, all captured.
+async fn wait_closed(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    want: usize,
+) -> TestResult {
+    wait_for(
+        cx,
+        || format!("{want} captured closed tabs"),
+        |cx| {
+            window
+                .update(cx, |root, _, _| {
+                    root.closed_tab_count() == want && !root.closed_captures_pending()
+                })
+                .unwrap_or(false)
+        },
+    )
+    .await
+}
+
+/// Three tabs (⌘T twice), the last two closed with ⌘⇧W: one ⌘⇧T through
+/// `-[NSApplication sendEvent:]` brings back one tab, and one closed tab
+/// is left. Were the File menu's key equivalent and the keymap both to
+/// act, both closed tabs would come back.
+async fn cmd_shift_t_through_appkit_reopens(cx: &mut AsyncApp, _root: &Path) -> TestResult {
+    let main = cx
+        .update(open_main_window)
+        .await
+        .map_err(|e| format!("main window did not open: {e:#}"))?;
+    make_key(cx, main).await?;
+    let ns = ns_window_of(cx, main)?;
+    for want in [2, 3] {
+        ime::press_key(&ns, KEY_T, "t", CMD);
+        wait_for(
+            cx,
+            || format!("{want} tabs after ⌘T"),
+            |cx| tab_count(cx, main).ok() == Some(want),
+        )
+        .await?;
+    }
+    for (want, closed_want) in [(2, 1), (1, 2)] {
+        make_key(cx, main).await?;
+        ime::press_key(&ns, KEY_W, "W", CMD | SHIFT);
+        wait_for(
+            cx,
+            || format!("{want} tabs after ⌘⇧W"),
+            |cx| tab_count(cx, main).ok() == Some(want),
+        )
+        .await?;
+        wait_closed(cx, main, closed_want).await?;
+    }
+
+    make_key(cx, main).await?;
+    ime::press_key(&ns, KEY_T, "T", CMD | SHIFT);
+    wait_for(
+        cx,
+        || "a tab back after ⌘⇧T".into(),
+        |cx| tab_count(cx, main).is_ok_and(|n| n >= 2),
+    )
+    .await?;
+    // Give a second dispatch time to show.
+    wait(cx, 500).await;
+    let tabs = tab_count(cx, main)?;
+    let left = main
+        .update(cx, |root, _, _| root.closed_tab_count())
+        .map_err(closed)?;
+    if (tabs, left) != (2, 1) {
+        return Err(format!(
+            "after one ⌘⇧T: {tabs} tabs and {left} closed tabs, expected 2 and 1"
+        ));
+    }
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp, root: &Path) -> TestResult {
     match name {
         "window_menu_lists_every_window_by_its_tab" => {
             window_menu_lists_every_window_by_its_tab(cx, root).await
         }
         "picking_a_window_item_focuses_it" => picking_a_window_item_focuses_it(cx, root).await,
+        "cmd_shift_t_through_appkit_reopens" => cmd_shift_t_through_appkit_reopens(cx, root).await,
         other => Err(format!("unknown test {other}")),
     }
 }
