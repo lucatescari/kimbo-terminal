@@ -846,6 +846,33 @@ async fn deleting_own_config_falls_back_to_todays(cx: &mut TestAppContext) {
     assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
+/// An editor that saves by renaming a new file over config.toml: that edit
+/// applies, and so does a later in-place write to the new file (the watch
+/// follows the file that is there now, not the one renamed away).
+#[gpui::test]
+async fn edit_saved_by_rename_then_written_in_place_applies(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    install(cx, &home);
+    let (_a, _avcx) = open(cx).await;
+    start_watch(cx);
+
+    let tmp = own(&home).join("config.toml.swp");
+    std::fs::write(&tmp, "[scrollback]\nlines = 6000\n").unwrap();
+    std::fs::rename(&tmp, own(&home).join("config.toml")).unwrap();
+    wait_for(cx, RELOAD_WITHIN, "the renamed-in edit", |cx| {
+        cx.read(|cx| settings::current(cx).config.scrollback.lines) == 6000
+    });
+
+    write_own(&home, "config.toml", "[scrollback]\nlines = 7000\n");
+    wait_for(
+        cx,
+        RELOAD_WITHIN,
+        "the in-place edit of the new file",
+        |cx| cx.read(|cx| settings::current(cx).config.scrollback.lines) == 7000,
+    );
+}
+
 #[gpui::test]
 async fn editing_ui_prefs_applies(cx: &mut TestAppContext) {
     let home = new_home();

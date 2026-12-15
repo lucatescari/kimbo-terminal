@@ -7,18 +7,31 @@
 //! already open, `[telemetry]` and the launch-only `startup` and
 //! `welcome.show_on_startup`.
 //!
+//! The watcher is kqueue (notify's `macos_kqueue` backend), not FSEvents:
+//! FSEvents drops events without any flag while the system writes many
+//! files (a build, an install), so an edit made then was never seen.
+//! kqueue reports each change on the watched vnode itself and does not
+//! drop. A non-recursive kqueue folder watch only says that the folder's
+//! entries changed (a file created, renamed in or deleted), not that a file
+//! in it was written, so each settings file that exists is watched too,
+//! and watched again ([`Arm::rearm`]) whenever it is replaced (an atomic
+//! save renames a new file over it).
+//!
 //! Threads: notify's own thread only filters paths and pokes a debounce
-//! thread, which waits for [`RELOAD_DEBOUNCE`] of quiet and then sends one
-//! message over an `async_channel`. The UI thread awaits that channel and
-//! runs [`reload`]; nothing on the UI thread ever waits for the watcher.
+//! thread, which waits for [`RELOAD_DEBOUNCE`] of quiet, re-arms the file
+//! watches and then sends one message over an `async_channel`. The UI
+//! thread awaits that channel and runs [`reload`]; nothing on the UI
+//! thread ever waits for the watcher.
 //!
 //! The store's own saves come back as events too. They are ignored: a
 //! file whose save is still on its way is looked at again once it landed
 //! (so an older save of ours on disk is never taken for an edit), and
 //! bytes equal to one the store wrote change nothing.
 
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::Duration;
 
 use gpui::{App, Task};
@@ -31,11 +44,23 @@ use crate::data::{DataPaths, Source, CONFIG_FILE, UI_PREFS_FILE};
 /// Quiet time after the last file event before the files are read.
 pub const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
 
+type SharedWatcher = Arc<Mutex<notify::RecommendedWatcher>>;
+
 /// The running hot reload, kept in the [`store::SettingsStore`]: dropping
 /// it stops the watcher, the debounce thread and the UI task.
 pub struct Watch {
-    _watcher: notify::RecommendedWatcher,
+    _watcher: SharedWatcher,
     _task: Task<()>,
+}
+
+/// What woke the debounce thread.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Poke {
+    /// A settings file changed (or the UI side asks to look again).
+    File,
+    /// A watched folder's entries changed: maybe a settings file was
+    /// created, replaced or deleted, maybe another file (the session).
+    Dir,
 }
 
 /// Starts the hot reload for the installed store: creates the own folder
@@ -61,15 +86,8 @@ pub fn start(cx: &mut App) {
         return;
     }
 
-    let (poke, pokes) = mpsc::channel::<()>();
+    let (poke, pokes) = mpsc::channel::<Poke>();
     let (ready_tx, ready) = async_channel::unbounded::<()>();
-    let spawned = std::thread::Builder::new()
-        .name("kimbo-settings-watch".into())
-        .spawn(move || debounce(pokes, ready_tx));
-    if let Err(error) = spawned {
-        log::warn!("settings hot reload: no debounce thread: {error}");
-        return;
-    }
 
     let filter_dirs = dirs.clone();
     let event_poke = poke.clone();
@@ -80,7 +98,9 @@ pub fn start(cx: &mut App) {
                 .iter()
                 .any(|p| is_settings_file(p, &filter_dirs))
             {
-                let _ = event_poke.send(());
+                let _ = event_poke.send(Poke::File);
+            } else if event.paths.iter().any(|p| filter_dirs.contains(p)) {
+                let _ = event_poke.send(Poke::Dir);
             }
         }
         Err(error) => log::warn!("settings hot reload: {error}"),
@@ -100,6 +120,17 @@ pub fn start(cx: &mut App) {
             );
         }
     }
+    let watcher: SharedWatcher = Arc::new(Mutex::new(watcher));
+    let mut arm = Arm::new(Arc::downgrade(&watcher), &dirs);
+    arm.rearm();
+
+    let spawned = std::thread::Builder::new()
+        .name("kimbo-settings-watch".into())
+        .spawn(move || debounce(pokes, ready_tx, arm));
+    if let Err(error) = spawned {
+        log::warn!("settings hot reload: no debounce thread: {error}");
+        return;
+    }
 
     let task = cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         while ready.recv().await.is_ok() {
@@ -110,7 +141,7 @@ pub fn start(cx: &mut App) {
                 // A failed save is not looked at again here: its retry
                 // (with a backoff, in the store) writes and so brings an
                 // event of its own.
-                let _ = poke.send(());
+                let _ = poke.send(Poke::File);
             }
         }
     });
@@ -123,20 +154,78 @@ pub fn start(cx: &mut App) {
     );
 }
 
+/// The settings file watches: which file (by device and inode) each one
+/// was armed on. Holds the watcher weakly, so dropping the [`Watch`] still
+/// drops the watcher (and its handler, which ends the debounce thread).
+struct Arm {
+    watcher: Weak<Mutex<notify::RecommendedWatcher>>,
+    files: Vec<PathBuf>,
+    seen: HashMap<PathBuf, Option<(u64, u64)>>,
+}
+
+impl Arm {
+    fn new(watcher: Weak<Mutex<notify::RecommendedWatcher>>, dirs: &[PathBuf]) -> Self {
+        let files = dirs
+            .iter()
+            .flat_map(|d| [d.join(CONFIG_FILE), d.join(UI_PREFS_FILE)])
+            .collect();
+        Self {
+            watcher,
+            files,
+            seen: HashMap::new(),
+        }
+    }
+
+    /// Watches every settings file that is not the one watched before (new,
+    /// or replaced by a rename). `true` when any file appeared, was
+    /// replaced or went away since the last call.
+    fn rearm(&mut self) -> bool {
+        let Some(watcher) = self.watcher.upgrade() else {
+            return false;
+        };
+        let mut changed = false;
+        for file in &self.files {
+            let now = std::fs::metadata(file)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| (m.dev(), m.ino()));
+            if self.seen.get(file) == Some(&now) {
+                continue;
+            }
+            changed = true;
+            if now.is_some() {
+                let mut watcher = watcher.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(error) = watcher.watch(file, RecursiveMode::NonRecursive) {
+                    log::warn!(
+                        "settings hot reload: cannot watch {}: {error}",
+                        file.display()
+                    );
+                }
+            }
+            self.seen.insert(file.clone(), now);
+        }
+        changed
+    }
+}
+
 /// The debounce thread: after a poke, waits until [`RELOAD_DEBOUNCE`]
-/// passes with no further poke, then tells the UI thread once. Ends when
-/// the watcher and the UI task are gone (every sender dropped) or the UI
-/// side is.
-fn debounce(pokes: mpsc::Receiver<()>, ready: async_channel::Sender<()>) {
-    while pokes.recv().is_ok() {
+/// passes with no further poke, re-arms the file watches, then tells the
+/// UI thread once when a settings file changed. Ends when the watcher and
+/// the UI task are gone (every sender dropped) or the UI side is.
+fn debounce(pokes: mpsc::Receiver<Poke>, ready: async_channel::Sender<()>, mut arm: Arm) {
+    while let Ok(first) = pokes.recv() {
+        let mut file = first == Poke::File;
         loop {
             match pokes.recv_timeout(RELOAD_DEBOUNCE) {
-                Ok(()) => continue,
+                Ok(p) => file |= p == Poke::File,
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
-        if ready.try_send(()).is_err() {
+        // Before the UI thread reads the files: an edit after this point
+        // reaches a watch, one before it is in what the UI thread reads.
+        let replaced = arm.rearm();
+        if (file || replaced) && ready.try_send(()).is_err() {
             return;
         }
     }
@@ -144,7 +233,7 @@ fn debounce(pokes: mpsc::Receiver<()>, ready: async_channel::Sender<()>) {
 
 /// `path` is `config.toml` or `ui-prefs.json` directly inside one of the
 /// watched folders. The folders are canonical, and so is the parent before
-/// comparing: FSEvents reports `/private/var/...` for `/var/...`.
+/// comparing: a path may come as `/var/...` for `/private/var/...`.
 fn is_settings_file(path: &Path, dirs: &[PathBuf]) -> bool {
     let name_matches = path
         .file_name()
