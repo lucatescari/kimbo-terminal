@@ -139,7 +139,7 @@ impl Milestones {
                 let cooled = self
                     .last_burst_fired_at
                     .is_none_or(|f| t.saturating_sub(f) >= BURST_COOLDOWN_MS);
-                if t - start >= BURST_DURATION_MS && cooled {
+                if t.saturating_sub(start) >= BURST_DURATION_MS && cooled {
                     self.last_burst_fired_at = Some(t);
                     self.burst_started_at = Some(t);
                     return m("in the zone!", Mood::Focused);
@@ -401,6 +401,16 @@ mod tests {
         );
         assert_eq!(default_mood(KimboEvent::Click), Some(Mood::Love));
         assert_eq!(default_mood(KimboEvent::Typed), None);
+    }
+
+    /// A clock that steps back between two keystrokes (a burst started
+    /// "later" than now) does not panic.
+    #[test]
+    fn typing_with_a_clock_that_steps_back_does_not_panic() {
+        let at = |ms| Now { ms, hour: 12 };
+        let mut ms = Milestones::new(at(0));
+        assert_eq!(ms.on_event(KimboEvent::Typed, Mood::Idle, at(10_000)), None);
+        assert_eq!(ms.on_event(KimboEvent::Typed, Mood::Idle, at(9_000)), None);
     }
 
     #[test]

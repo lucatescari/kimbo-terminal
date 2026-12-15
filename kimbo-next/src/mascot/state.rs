@@ -113,19 +113,33 @@ impl MoodMachine {
         self.idle_deadline = Some(now.ms + IDLE_AFTER);
     }
 
-    /// Fires due timers. Returns the new mood when it changed.
+    /// Fires due timers, in the order their deadlines passed (today's
+    /// timers fire that way; the sleepy timer goes first on a tie). Returns
+    /// the new mood when it changed.
     pub fn tick(&mut self, now: Now) -> Option<Mood> {
         let before = self.current;
-        if let Some(d) = self.idle_deadline {
-            if now.ms >= d {
-                self.idle_deadline = None;
-                self.current = Mood::Sleepy;
+        let idle = self.idle_deadline.filter(|&d| now.ms >= d);
+        let reaction = self.reaction_deadline.filter(|&d| now.ms >= d);
+        let fire_sleepy = |m: &mut Self| {
+            m.idle_deadline = None;
+            m.current = Mood::Sleepy;
+        };
+        let fire_reaction = |m: &mut Self| {
+            m.reaction_deadline = None;
+            m.current = Mood::Idle;
+        };
+        match (idle, reaction) {
+            (Some(i), Some(r)) if r < i => {
+                fire_reaction(self);
+                fire_sleepy(self);
             }
-        }
-        if let Some(d) = self.reaction_deadline {
-            if now.ms >= d {
-                self.reaction_deadline = None;
-                self.current = Mood::Idle;
+            (i, r) => {
+                if i.is_some() {
+                    fire_sleepy(self);
+                }
+                if r.is_some() {
+                    fire_reaction(self);
+                }
             }
         }
         (self.current != before).then_some(self.current)
@@ -217,6 +231,20 @@ mod tests {
         assert_eq!(m.current(), Mood::Idle);
         assert_eq!(m.tick(at(240_999)), None);
         assert_eq!(m.tick(at(241_000)), Some(Mood::Sleepy));
+    }
+
+    /// One late tick past both deadlines fires them in time order, as
+    /// today's timers do: the later one decides the mood.
+    #[test]
+    fn late_tick_fires_timers_in_time_order() {
+        // The reaction ends (119 200) before Kimbo gets sleepy (120 000).
+        let mut m = MoodMachine::new(at(0));
+        m.trigger(Mood::Happy, at(118_000));
+        assert_eq!(m.tick(at(121_000)), Some(Mood::Sleepy));
+        // Sleepy (120 000) before the reaction ends (120 700).
+        let mut m = MoodMachine::new(at(0));
+        m.trigger(Mood::Happy, at(119_500));
+        assert_eq!(m.tick(at(121_000)), Some(Mood::Idle));
     }
 
     #[test]
