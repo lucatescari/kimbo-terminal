@@ -225,18 +225,7 @@ impl Win {
             .update(open_main_window)
             .await
             .map_err(|e| format!("main window did not open: {e:#}"))?;
-        // Closing the previous test's window can leave the app inactive, and
-        // a window of an inactive app never becomes key.
-        cx.update(|cx| cx.activate(true));
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .map_err(closed)?;
-        wait_for(cx, "the window to become active", |cx| {
-            window
-                .update(cx, |_, window, _| window.is_window_active())
-                .unwrap_or(false)
-        })
-        .await?;
+        make_key(cx, window).await?;
         let (ns_window, ns_view) = window
             .update(cx, |_, window, _| {
                 Ok::<_, String>((
@@ -253,6 +242,12 @@ impl Win {
         };
         win.wait_all_ready(cx).await?;
         Ok(win)
+    }
+
+    /// Activates the window and waits until it is key, so the next key
+    /// reaches it even when another process took the focus meanwhile.
+    async fn make_key(&self, cx: &mut AsyncApp) -> TestResult {
+        make_key(cx, self.window).await
     }
 
     fn press(&self, code: u16, chars: &str, modifiers: usize) {
@@ -366,6 +361,22 @@ impl Win {
             &format!("palette after {after}"),
         )
     }
+}
+
+/// Activates `window` and waits until it is active (key).
+async fn make_key(cx: &mut AsyncApp, window: WindowHandle<KimboWindow>) -> TestResult {
+    // Closing the previous test's window can leave the app inactive, and
+    // a window of an inactive app never becomes key.
+    cx.update(|cx| cx.activate(true));
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .map_err(closed)?;
+    wait_for(cx, "the window to become active", |cx| {
+        window
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false)
+    })
+    .await
 }
 
 /// Every Kimbo window open.
@@ -515,6 +526,7 @@ async fn cmd_l_and_brackets_through_appkit(cx: &mut AsyncApp) -> TestResult {
             .unwrap_or(false)
     })
     .await?;
+    win.make_key(cx).await?;
     win.press(KEY_L, "l", CMD);
     let cleared = wait_for(cx, "⌘L to clear every row", |cx| {
         win.shown(cx)
@@ -529,9 +541,11 @@ async fn cmd_l_and_brackets_through_appkit(cx: &mut AsyncApp) -> TestResult {
         .map_err(closed)?;
     win.wait_all_ready(cx).await?;
     expect_eq(win.active_tab(cx)?, 1, "the new tab is in front")?;
+    win.make_key(cx).await?;
     win.press(KEY_LBRACKET, "[", CMD);
     wait(cx, SETTLE_MS).await;
     expect_eq(win.active_tab(cx)?, 0, "tab in front after one ⌘[")?;
+    win.make_key(cx).await?;
     win.press(KEY_RBRACKET, "]", CMD);
     wait(cx, SETTLE_MS).await;
     expect_eq(win.active_tab(cx)?, 1, "tab in front after one ⌘]")?;
