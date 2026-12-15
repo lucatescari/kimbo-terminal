@@ -1,0 +1,59 @@
+//! The Settings pages. Each draws its rows from the settings store; the
+//! dialog draws the heading, the description and the row layout around
+//! them. Pages not filled yet draw their header only (Tasks 10 to 16).
+
+mod general;
+
+use gpui::{AnyElement, App, Context, FocusHandle, SharedString, Window};
+
+use super::{SettingsPage, SettingsView};
+
+/// One row: title, optional description, and the control at the right.
+pub struct Row {
+    pub title: SharedString,
+    pub description: Option<SharedString>,
+    pub control: AnyElement,
+}
+
+/// A run of rows under an optional section label.
+pub struct Section {
+    pub label: Option<SharedString>,
+    pub rows: Vec<Row>,
+}
+
+/// What a page holds: its controls (views that keep state, such as a
+/// select) and the rows it draws from them.
+pub trait PageBody {
+    /// The page's sections, in order, drawn from the current settings.
+    fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section>;
+
+    /// The settings changed (in any window): stateful controls show the
+    /// new values.
+    fn sync(&mut self, _cx: &mut Context<SettingsView>) {}
+
+    /// The page's focusable controls with their labels, in Tab order.
+    fn controls(&self, _cx: &App) -> Vec<(SharedString, FocusHandle)> {
+        Vec::new()
+    }
+}
+
+/// A page with no rows yet.
+struct Header;
+
+impl PageBody for Header {
+    fn sections(&mut self, _cx: &mut Context<SettingsView>) -> Vec<Section> {
+        Vec::new()
+    }
+}
+
+/// The body of `page`, its controls subscribed through `cx`.
+pub fn build(
+    page: SettingsPage,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Box<dyn PageBody> {
+    match page {
+        SettingsPage::General => Box::new(general::General::new(window, cx)),
+        _ => Box::new(Header),
+    }
+}

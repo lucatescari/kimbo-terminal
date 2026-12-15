@@ -36,10 +36,11 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 3] = [
+const TESTS: [&str; 4] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
+    "settings_are_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -367,6 +368,76 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     }
 }
 
+/// After ⌘, the tree holds the Settings dialog: a navigation "Settings
+/// sections" of nine items in `SettingsPage::ALL` order, the current page
+/// (Appearance, the first page today) selected, and a heading with the
+/// page's name.
+async fn settings_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::settings_ui::SettingsPage;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let dump = |tree: &[(Node, Retained<AnyObject>)]| -> String {
+        tree.iter()
+            .map(|(n, e)| format!("{}:{:?}={:?}", n.role, n.label, value(e)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let links = |tree: &[(Node, Retained<AnyObject>)]| -> Vec<(Node, Retained<AnyObject>)> {
+        find(tree, DIALOG_ROLE, "Settings")
+            .and_then(|d| {
+                let inside = walk(d);
+                inside
+                    .iter()
+                    .find(|(n, _)| n.role == NAV_ROLE && n.label == "Settings sections")
+                    .map(|(_, nav)| walk(nav))
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(n, _)| n.role == LINK_ROLE)
+            .collect()
+    };
+    let opened = |tree: &[(Node, Retained<AnyObject>)]| {
+        links(tree).len() == 9 && has(tree, HEADING_ROLE, "Appearance")
+    };
+    let tree = tree_when(cx, window, &view, opened).await;
+    if !opened(&tree) {
+        return Err(format!(
+            "no Settings dialog with a Settings sections navigation of nine items and an Appearance heading: {}",
+            dump(&tree)
+        ));
+    }
+    let found = links(&tree);
+    let names: Vec<&str> = found.iter().map(|(n, _)| n.label.as_str()).collect();
+    let wanted: Vec<&str> = SettingsPage::ALL.iter().map(|p| p.label()).collect();
+    if names != wanted {
+        return Err(format!("the nav items are {names:?}, not {wanted:?}"));
+    }
+    let picked: Vec<&str> = found
+        .iter()
+        .filter(|(_, e)| selected(e) || value(e) == "1")
+        .map(|(n, _)| n.label.as_str())
+        .collect();
+    if picked != ["Appearance"] {
+        return Err(format!("selected nav items {picked:?}, not [Appearance]"));
+    }
+    Ok(())
+}
+
+/// How AccessKit's macOS adapter maps the Settings dialog's roles.
+const NAV_ROLE: &str = "AXGroup";
+/// A nav item is a `Role::Tab`, which macOS exposes as a radio button
+/// whose value is 1 when it is the current page.
+const LINK_ROLE: &str = "AXRadioButton";
+const HEADING_ROLE: &str = "Heading";
+
 /// How AccessKit's macOS adapter maps the palette's roles.
 const DIALOG_ROLE: &str = "AXWindow";
 const LIST_ROLE: &str = "AXList";
@@ -379,6 +450,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             window_controls_and_terminal_are_labelled(cx).await
         }
         "split_button_press_adds_a_divider" => split_button_press_adds_a_divider(cx).await,
+        "settings_are_exposed_to_voiceover" => settings_are_exposed_to_voiceover(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

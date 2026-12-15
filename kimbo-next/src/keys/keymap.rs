@@ -181,6 +181,10 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
     ];
     // The settings widgets, while one has focus.
     bindings.extend(crate::look::widgets::key_bindings());
+    // The Settings dialog (escape, tab, shift-tab), shallower than the
+    // widgets' contexts, so an open listbox or a number field takes its
+    // own Escape first.
+    bindings.extend(crate::settings_ui::key_bindings());
     bindings
 }
 

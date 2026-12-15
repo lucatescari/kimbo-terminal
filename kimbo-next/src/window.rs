@@ -22,16 +22,17 @@ use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::settings::{self, store::SettingsStore};
+use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
-    ZoomWindow,
+    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
+    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
+    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -69,6 +70,12 @@ pub struct KimboWindow {
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
     palette_events: Option<Subscription>,
+    /// The Settings dialog, while it is open; drawn over the palette slot.
+    settings: Option<Entity<SettingsView>>,
+    /// The window's subscription to the open dialog's events.
+    settings_events: Option<Subscription>,
+    /// The page Settings showed last in this window (it opens there).
+    settings_page: SettingsPage,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -287,6 +294,10 @@ impl KimboWindow {
             autosave: None,
             palette: None,
             palette_events: None,
+            settings: None,
+            settings_events: None,
+            // Today's first page.
+            settings_page: SettingsPage::Appearance,
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = settings::apply::toast_position_of(settings::current(cx));
@@ -817,6 +828,9 @@ impl KimboWindow {
             palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
             return;
         }
+        // Settings closes first, so the dialog's focus leaving does not
+        // close the palette in turn.
+        self.close_settings(window, cx);
         // Mascot hook: the mascot block plays "curious" here.
         let target = self
             .tabs
@@ -878,6 +892,65 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The Settings dialog, while it is open.
+    pub fn settings_view(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref()
+    }
+
+    /// Opens Settings at `page` (`None`: the page shown last in this
+    /// window), or switches an open dialog to `page`. The palette closes
+    /// first; the dialog takes the keys.
+    pub fn open_settings(
+        &mut self,
+        page: Option<SettingsPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = page.unwrap_or(self.settings_page);
+        self.settings_page = page;
+        if let Some(view) = &self.settings {
+            view.update(cx, |v, cx| v.set_page(page, window, cx));
+            return;
+        }
+        self.close_palette(window, cx);
+        // Mascot hook: the mascot block plays "curious" here.
+        let view = cx.new(|cx| SettingsView::new(page, window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            SettingsEvent::Dismiss => this.close_settings(window, cx),
+        });
+        self.settings = Some(view);
+        self.settings_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes Settings and gives the keys back to the focused pane of the
+    /// tab in front, or to the window when it has no terminal.
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.settings.take() else {
+            return;
+        };
+        self.settings_page = view.read(cx).page();
+        self.settings_events = None;
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
+    /// ⌘,: closed, open at the page shown last; open, close (today's
+    /// `toggleSettings`).
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.close_settings(window, cx);
+        } else {
+            self.open_settings(None, window, cx);
+        }
+    }
+
     /// Sets the window opacity of every window (the look is shared):
     /// [`look::set_opacity`].
     pub fn set_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
@@ -918,7 +991,8 @@ impl Render for KimboWindow {
             cx,
         );
         let status = status_bar_with(self.status_shown.as_ref(), look);
-        let mascot = badge(&look.mascot, look);
+        // The badge hides while Settings is open (Part 1 section 18).
+        let mascot = badge(&look.mascot, look).filter(|_| self.settings.is_none());
         div()
             .id("kimbo-window")
             .key_context("KimboWindow")
@@ -977,6 +1051,20 @@ impl Render for KimboWindow {
                 }
             }))
             .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
+            )
+            // Palette rows: open at the page, or switch an open dialog to it
+            // (today's `openSettingsToCategory`).
+            .on_action(cx.listener(|this, _: &OpenSettingsAppearance, window, cx| {
+                this.open_settings(Some(SettingsPage::Appearance), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettingsFont, window, cx| {
+                this.open_settings(Some(SettingsPage::Font), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettingsKeybinds, window, cx| {
+                this.open_settings(Some(SettingsPage::Keybinds), window, cx)
+            }))
+            .on_action(
                 cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
             )
             .on_action(
@@ -1018,6 +1106,9 @@ impl Render for KimboWindow {
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
+            // Settings: above the palette slot (and plan 4's find bar),
+            // below the toasts.
+            .children(self.settings.clone())
             // Last of all: above the palette and Settings.
             .children(toast_layer(&self.toasts, cx))
     }

@@ -1,0 +1,538 @@
+//! The Settings dialog (⌘,) on the gpui test platform: opening and
+//! closing it (the key, the title bar button, the palette, Escape, the
+//! scrim), its pages, the keys it keeps from the terminal, the badge it
+//! hides, one dialog per window, and changes made in another window.
+//!
+//! Every test installs the settings store on a temporary `HOME` and runs
+//! a real `/bin/sh` in the panes (`TerminalLaunch::isolated_sh`). Keys go
+//! in through `simulate_keystrokes` and `simulate_input` (the keymap and
+//! gpui's dispatch, no System Events). The assertions read what the user
+//! sees: the rows a terminal drew, the bytes a program received, where the
+//! dialog's rows are drawn and which control has the keys.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    point, px, Bounds, Entity, Focusable, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, WindowHandle,
+};
+use kimbo_next::data::DataPaths;
+use kimbo_next::settings::model::Density;
+use kimbo_next::settings_ui::{SettingsPage, SettingsView};
+use kimbo_next::{
+    open_main_window, KimboWindow, TerminalLaunch, TerminalView, WindowControl, WindowControls,
+};
+
+/// No echo, the first format (`$0`), then each line typed as a format.
+const PRINTF_SCRIPT: &str =
+    "stty -echo; printf \"$0\"; while IFS= read -r l; do printf \"$l\"; done";
+
+const OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
+/// Deletes a test's temporary `HOME` when the test's app is dropped.
+struct TempHome(std::path::PathBuf);
+
+impl gpui::Global for TempHome {}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            PRINTF_SCRIPT.into(),
+            "ready\\n".into(),
+        ],
+    )
+}
+
+/// The look, keymap and settings store on a temporary `HOME`, panes
+/// running `command`; returns the `HOME`.
+fn install_command(cx: &mut TestAppContext, command: Vec<String>) -> std::path::PathBuf {
+    // Why: the panes' reader threads wake the views from outside the test
+    // scheduler. Cost: gpui's non-determinism check is off for this test.
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-settings-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    let home = home.canonicalize().expect("temp HOME resolves");
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        cx.set_global(TempHome(home.clone()));
+        kimbo_next::settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        let mut launch = TerminalLaunch::isolated_sh(home.clone());
+        launch.pane.cols = 80;
+        launch.pane.rows = 24;
+        launch.pane.command = Some(command);
+        cx.set_global(launch);
+    });
+    home
+}
+
+async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
+    let handle = cx
+        .update(open_main_window)
+        .await
+        .expect("main window opens");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    (handle, vcx)
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    draw(vcx);
+}
+
+fn settings(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Option<Entity<SettingsView>> {
+    handle
+        .update(vcx, |root, _, _| root.settings_view().cloned())
+        .expect("window open")
+}
+
+fn open_settings(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<SettingsView> {
+    settings(vcx, handle).expect("Settings is open")
+}
+
+fn page(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> SettingsPage {
+    let view = open_settings(vcx, handle);
+    view.read_with(vcx, |v, _| v.page())
+}
+
+fn palette_open(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> bool {
+    handle
+        .update(vcx, |root, _, _| root.palette().is_some())
+        .expect("window open")
+}
+
+fn front_view(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Entity<TerminalView> {
+    handle
+        .update(vcx, |root, _, _| root.terminal().cloned())
+        .expect("window open")
+        .expect("a terminal")
+}
+
+fn selector(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
+
+fn bounds(vcx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {
+    draw(vcx);
+    vcx.debug_bounds(selector(name.to_string()))
+        .unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+fn shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
+    vcx.update(|_, cx| view.read(cx).visible_text())
+}
+
+fn wait_shown(
+    vcx: &mut VisualTestContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&[String]) -> bool,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        draw(vcx);
+        let rows = shown(vcx, view);
+        if pred(&rows) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the view never showed {what}; it shows: {rows:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn has(rows: &[String], text: &str) -> bool {
+    rows.iter().any(|r| r.contains(text))
+}
+
+fn focused(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
+    vcx.update(|window, cx| view.read(cx).focus_handle().is_focused(window))
+}
+
+/// Types `text` and Enter, and waits until the front terminal shows it.
+fn typed_reaches_terminal(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    text: &str,
+) {
+    let view = front_view(vcx, handle);
+    wait_shown(vcx, &view, "ready", |r| has(r, "ready"));
+    vcx.simulate_input(text);
+    vcx.simulate_keystrokes("enter");
+    wait_shown(vcx, &view, text, |rows| has(rows, text));
+}
+
+/// The label of the page control that has the keys, if any.
+fn focused_control(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> Option<String> {
+    vcx.update(|window, cx| {
+        view.read(cx)
+            .focused_control(window, cx)
+            .map(|s| s.to_string())
+    })
+}
+
+/// A point on the scrim: inside the window, left of the dialog.
+fn scrim_point(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let dialog = bounds(vcx, "settings-dialog");
+    assert!(
+        dialog.left() > px(8.0),
+        "room left of the dialog: {dialog:?}"
+    );
+    point(dialog.left() / 2.0, dialog.center().y)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[gpui::test]
+async fn cmd_comma_toggles_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| has(r, "ready"));
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some(), "⌘, opens Settings");
+    assert_eq!(page(&mut vcx, handle), SettingsPage::Appearance);
+    assert!(!focused(&mut vcx, &view), "the terminal lost the keys");
+    bounds(&mut vcx, "settings-dialog");
+
+    vcx.simulate_keystrokes("cmd-,");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "⌘, again closes it");
+    assert!(focused(&mut vcx, &view), "the terminal has the keys again");
+    assert!(vcx.debug_bounds("settings-dialog").is_none());
+    typed_reaches_terminal(&mut vcx, handle, "x");
+}
+
+#[gpui::test]
+async fn menu_button_and_palette_rows_open_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let available =
+        vcx.update(|window, cx| window.is_action_available(&kimbo_next::OpenSettings, cx));
+    assert!(available, "OpenSettings has a handler");
+
+    let button = bounds(&mut vcx, "settings");
+    vcx.simulate_click(button.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, handle).is_some(),
+        "the title bar button opens Settings"
+    );
+    handle
+        .update(&mut vcx, |root, window, cx| root.close_settings(window, cx))
+        .unwrap();
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none());
+
+    vcx.simulate_keystrokes("cmd-k");
+    vcx.simulate_input("change font");
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(!palette_open(&mut vcx, handle), "the palette closed");
+    assert_eq!(page(&mut vcx, handle), SettingsPage::Font);
+
+    // With Settings open, the palette row switches the page (no toggle).
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_palette(
+                kimbo_next::palette::model::PaletteMode::Commands,
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    settle(&mut vcx);
+    vcx.simulate_input("edit keybinds");
+    vcx.simulate_keystrokes("enter");
+    settle(&mut vcx);
+    assert!(!palette_open(&mut vcx, handle));
+    assert_eq!(page(&mut vcx, handle), SettingsPage::Keybinds);
+}
+
+#[gpui::test]
+async fn nav_switches_pages_and_remembers_the_last(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-,");
+    let item = bounds(&mut vcx, "settings-nav-general");
+    vcx.simulate_click(item.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert_eq!(page(&mut vcx, handle), SettingsPage::General);
+    let view = open_settings(&mut vcx, handle);
+    let heading = view.read_with(&vcx, |v, _| v.heading_shown());
+    assert_eq!(heading, "General");
+    bounds(&mut vcx, "settings-nav-claude-code");
+
+    vcx.simulate_keystrokes("cmd-,");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none());
+    vcx.simulate_keystrokes("cmd-,");
+    settle(&mut vcx);
+    assert_eq!(
+        page(&mut vcx, handle),
+        SettingsPage::General,
+        "reopens at the page shown last"
+    );
+}
+
+#[gpui::test]
+async fn escape_and_scrim_close_inside_clicks_do_not(cx: &mut TestAppContext) {
+    install(cx);
+    cx.update(|cx| cx.set_global(WindowControls::recording()));
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "escape closes");
+
+    vcx.simulate_keystrokes("cmd-,");
+    let scrim = scrim_point(&mut vcx);
+    vcx.simulate_click(scrim, Modifiers::none());
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, handle).is_none(),
+        "a click on the scrim closes"
+    );
+
+    vcx.simulate_keystrokes("cmd-,");
+    let dialog = bounds(&mut vcx, "settings-dialog");
+    // The nav's blank area below the items, above the Close button.
+    let close = bounds(&mut vcx, "settings-close");
+    vcx.simulate_click(
+        point(close.center().x, close.top() - px(20.0)),
+        Modifiers::none(),
+    );
+    // The content's blank area, right of the heading.
+    vcx.simulate_click(
+        point(dialog.right() - px(30.0), dialog.top() + px(40.0)),
+        Modifiers::none(),
+    );
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, handle).is_some(),
+        "clicks inside keep it open"
+    );
+
+    // A drag that starts on the scrim moves the window; it does not close.
+    let scrim = scrim_point(&mut vcx);
+    vcx.simulate_mouse_down(scrim, MouseButton::Left, Modifiers::none());
+    let moved = scrim + point(px(30.0), px(0.0));
+    vcx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
+    vcx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, handle).is_some(),
+        "a drag on the scrim keeps it open"
+    );
+    let calls = vcx.read_global(|c: &WindowControls, _| c.calls_for(handle.into()));
+    assert_eq!(
+        calls,
+        [WindowControl::StartMove],
+        "the drag moved the window"
+    );
+
+    // The Close button closes.
+    let close = bounds(&mut vcx, "settings-close");
+    vcx.simulate_click(close.center(), Modifiers::none());
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "Close closes");
+}
+
+#[gpui::test]
+async fn keys_never_reach_the_terminal_while_open(cx: &mut TestAppContext) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kimbo-next-test-settings-in-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("in");
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("stty raw -echo; cat > '{}'", file.display()),
+        ],
+    );
+    let (handle, mut vcx) = open(cx).await;
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "cat never started");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some());
+    vcx.simulate_input("abc");
+    vcx.simulate_keystrokes("enter");
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = std::fs::read(&file).unwrap();
+    assert!(got.is_empty(), "the terminal received {got:?}");
+
+    // The probe works: closed, a key reaches the program.
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    vcx.simulate_input("x");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while std::fs::read(&file).unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "x never reached the program");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), b"x");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+async fn mascot_hides_while_open(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx).await;
+    bounds(&mut vcx, "mascot-badge");
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(
+        vcx.debug_bounds("mascot-badge").is_none(),
+        "no badge while Settings is open"
+    );
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("mascot-badge").is_some(), "back after");
+}
+
+#[gpui::test]
+async fn settings_belong_to_one_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    vcx_a.simulate_keystrokes("cmd-,");
+    draw(&mut vcx_a);
+    assert!(settings(&mut vcx_a, a).is_some(), "A has Settings open");
+    assert!(settings(&mut vcx_b, b).is_none(), "B has none");
+
+    vcx_b.update(|window, _| window.activate_window());
+    vcx_b.run_until_parked();
+    typed_reaches_terminal(&mut vcx_b, b, "bee");
+    assert!(
+        settings(&mut vcx_a, a).is_some(),
+        "A's Settings stay open while B is in front"
+    );
+}
+
+#[gpui::test]
+async fn open_settings_follow_changes_from_the_other_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    for (handle, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
+        handle
+            .update(vcx, |root, window, cx| {
+                root.open_settings(Some(SettingsPage::General), window, cx)
+            })
+            .unwrap();
+        draw(vcx);
+    }
+    let before = bounds(&mut vcx_b, "settings-row-0");
+    a.update(&mut vcx_a, |_, _, cx| {
+        kimbo_next::settings::update(cx, |s| s.prefs.density = Density::Roomy)
+    })
+    .unwrap();
+    draw(&mut vcx_a);
+    let after = bounds(&mut vcx_b, "settings-row-0");
+    assert_eq!(
+        after.size.height - before.size.height,
+        px(8.0),
+        "B's row grew by twice the density step: {before:?} -> {after:?}"
+    );
+    let nav = bounds(&mut vcx_b, "settings-nav-general");
+    assert_eq!(nav.size.height, px(40.0), "B's nav items are roomy too");
+}
+
+#[gpui::test]
+async fn tab_moves_focus_through_controls(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::General), window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    let view = open_settings(&mut vcx, handle);
+    assert_eq!(focused_control(&mut vcx, &view), None);
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Open on launch")
+    );
+    vcx.simulate_keystrokes("tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Default shell")
+    );
+    vcx.simulate_keystrokes("shift-tab");
+    draw(&mut vcx);
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("Open on launch")
+    );
+    // Shift-Tab from the first control wraps inside the dialog (to the
+    // Close button), never out to the terminal or the title bar.
+    vcx.simulate_keystrokes("shift-tab");
+    draw(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_some(), "still open");
+    let inside = vcx.update(|window, cx| view.focus_handle(cx).contains_focused(window, cx));
+    assert!(inside, "the keys stay in the dialog");
+    let front = front_view(&mut vcx, handle);
+    assert!(!focused(&mut vcx, &front));
+}

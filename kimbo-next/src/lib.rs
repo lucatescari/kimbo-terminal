@@ -15,6 +15,7 @@ pub mod panes;
 pub mod platform;
 pub mod self_test;
 pub mod settings;
+pub mod settings_ui;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
@@ -95,13 +96,13 @@ actions!(
         ToggleCommandPalette,
         /// Show or hide the projects palette (⌘O).
         ToggleProjects,
-        /// Open settings (Kimbo > Settings..., ⌘,). No handler yet: block 3.
+        /// Show or hide Settings (Kimbo > Settings..., ⌘,).
         OpenSettings,
-        /// Open settings on Appearance (palette entry). No handler yet: block 3.
+        /// Open Settings on Appearance, or switch to it (palette entry).
         OpenSettingsAppearance,
-        /// Open settings on Font (palette entry). No handler yet: block 3.
+        /// Open Settings on Font, or switch to it (palette entry).
         OpenSettingsFont,
-        /// Open settings on Keybinds (palette entry). No handler yet: block 3.
+        /// Open Settings on Keybinds, or switch to it (palette entry).
         OpenSettingsKeybinds,
         /// Find in the terminal (⌘F). No handler yet: block 4.
         Find,

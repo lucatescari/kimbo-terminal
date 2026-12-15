@@ -503,33 +503,31 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     vcx.simulate_keystrokes("cmd-k");
     draw(&mut vcx);
     let p = open_palette(&mut vcx, handle);
-    for label in [
-        "Open settings",
-        "Change theme…",
-        "Change font…",
-        "Edit keybinds…",
-        "Find in terminal",
-        "Copy selection",
-    ] {
+    for label in ["Find in terminal", "Copy selection"] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
         assert!(!available, "{label} has no handler yet");
     }
+    // Plan 3 gave these a handler: they open Settings.
     for label in [
         "New tab",
         "Close pane",
         "Open project…",
         "Clear terminal buffer",
+        "Open settings",
+        "Change theme…",
+        "Change font…",
+        "Edit keybinds…",
     ] {
         let row = row_of(&mut vcx, &p, label);
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
         assert!(available, "{label} is available");
     }
-    let settings = row_of(&mut vcx, &p, "Open settings");
-    for _ in 0..settings {
+    let find = row_of(&mut vcx, &p, "Find in terminal");
+    for _ in 0..find {
         vcx.simulate_keystrokes("down");
     }
-    assert_eq!(selected(&mut vcx, &p), settings);
+    assert_eq!(selected(&mut vcx, &p), find);
     vcx.simulate_keystrokes("enter");
     settle(&mut vcx);
     assert!(palette(&mut vcx, handle).is_some(), "stays open");
@@ -538,14 +536,14 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     let count = Rc::new(Cell::new(0usize));
     let seen = count.clone();
     vcx.update(|_, cx| {
-        cx.on_action(move |_: &kimbo_next::OpenSettings, _| seen.set(seen.get() + 1));
+        cx.on_action(move |_: &kimbo_next::Find, _| seen.set(seen.get() + 1));
     });
     draw(&mut vcx);
-    let available = vcx.update(|window, cx| p.read(cx).is_available(settings, window, cx));
+    let available = vcx.update(|window, cx| p.read(cx).is_available(find, window, cx));
     assert!(available, "a handler makes it available");
     vcx.simulate_keystrokes("enter");
     settle(&mut vcx);
-    assert_eq!(count.get(), 1, "one OpenSettings");
+    assert_eq!(count.get(), 1, "one Find");
     assert!(palette(&mut vcx, handle).is_none());
 }
 

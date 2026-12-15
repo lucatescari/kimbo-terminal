@@ -818,8 +818,10 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         cx.update(|cx| cx.is_action_available(action))
     };
     for (name, action) in [
-        ("Settings…", &kimbo_next::OpenSettings as &dyn gpui::Action),
-        ("Reopen Closed Tab", &kimbo_next::ReopenClosedTab),
+        (
+            "Reopen Closed Tab",
+            &kimbo_next::ReopenClosedTab as &dyn gpui::Action,
+        ),
         ("Copy", &kimbo_next::Copy),
         ("Select All", &kimbo_next::SelectAll),
         ("Find", &kimbo_next::Find),
@@ -828,6 +830,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     }
     for (name, action) in [
         ("About", &kimbo_next::About as &dyn gpui::Action),
+        ("Settings…", &kimbo_next::OpenSettings),
         ("New Window", &kimbo_next::NewWindow),
         ("New Tab", &kimbo_next::NewTab),
         ("Close Pane", &kimbo_next::ClosePane),
@@ -918,24 +921,22 @@ async fn menu_actions_reach_only_the_focused_window(cx: &mut TestAppContext) {
     assert_eq!(pane_count(&mut vcx_a, a), 1, "A is untouched");
 }
 
-/// The title bar's Settings button dispatches OpenSettings (settings
-/// itself arrives in block 3).
+/// The title bar's Settings button dispatches OpenSettings, which opens
+/// the window's Settings dialog (plan 3).
 #[gpui::test]
 async fn title_bar_settings_button_dispatches_open_settings(cx: &mut TestAppContext) {
     install(cx);
-    let count = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let seen = count.clone();
-    cx.update(|cx| {
-        cx.on_action(move |_: &kimbo_next::OpenSettings, _| seen.set(seen.get() + 1));
-    });
-    let (_handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
     draw(&mut vcx);
     let button = vcx
         .debug_bounds("settings")
         .expect("the Settings button is drawn");
     vcx.simulate_click(button.center(), Modifiers::none());
     vcx.run_until_parked();
-    assert_eq!(count.get(), 1, "one click, one OpenSettings");
+    let open = handle
+        .update(&mut vcx, |root, _, _| root.settings_view().is_some())
+        .unwrap();
+    assert!(open, "one click opens Settings");
 }
 
 /// A new window opens cascaded 22 px right and 22 px down from the window
