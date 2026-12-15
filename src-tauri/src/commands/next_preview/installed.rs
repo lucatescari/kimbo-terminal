@@ -29,10 +29,38 @@ pub fn installed_app() -> Option<PathBuf> {
     None
 }
 
+/// The copy to use: never one on a mounted volume, in the Trash or in a
+/// `target/` build folder. /Applications wins, then ~/Applications, then
+/// whatever Launch Services listed first.
 fn pick_installed(paths: Vec<PathBuf>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    pick_installed_from(paths, Path::new("/"), home.as_deref())
+}
+
+fn pick_installed_from(paths: Vec<PathBuf>, root: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let usable = |p: &PathBuf| {
+        !p.starts_with("/Volumes")
+            && !p.components().any(|c| {
+                let c = c.as_os_str();
+                c == ".Trash" || c == "target"
+            })
+            && p.join("Contents/Info.plist").is_file()
+    };
+    let rank = |p: &PathBuf| {
+        if p.starts_with(root.join("Applications")) {
+            0
+        } else if home.is_some_and(|h| p.starts_with(h.join("Applications"))) {
+            1
+        } else {
+            2
+        }
+    };
     paths
         .into_iter()
-        .find(|p| !p.starts_with("/Volumes") && p.join("Contents/Info.plist").is_file())
+        .filter(usable)
+        .enumerate()
+        .min_by_key(|(i, p)| (rank(p), *i))
+        .map(|(_, p)| p)
 }
 
 /// `CFBundleShortVersionString` from the bundle's Info.plist.
@@ -62,5 +90,47 @@ mod tests {
             Some(real)
         );
         assert_eq!(pick_installed(vec![mounted]), None);
+    }
+
+    fn bundle(root: &Path, rel: &str) -> PathBuf {
+        let app = root.join(rel);
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), b"x").unwrap();
+        app
+    }
+
+    #[test]
+    fn skips_trash_and_build_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trash = bundle(tmp.path(), "Users/me/.Trash/Kimbo Next.app");
+        let built = bundle(
+            tmp.path(),
+            "src/kimbo-next/target/release/bundle/Kimbo Next.app",
+        );
+        let real = bundle(tmp.path(), "Users/me/Downloads/Kimbo Next.app");
+        assert_eq!(
+            pick_installed(vec![trash.clone(), built.clone(), real.clone()]),
+            Some(real)
+        );
+        assert_eq!(pick_installed(vec![trash, built]), None);
+    }
+
+    #[test]
+    fn prefers_applications_then_home_applications() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("Users/me");
+        let other = bundle(tmp.path(), "Users/me/Downloads/Kimbo Next.app");
+        let home_apps = bundle(&home, "Applications/Kimbo Next.app");
+        let system = bundle(tmp.path(), "Applications/Kimbo Next.app");
+        let pick = |paths: Vec<PathBuf>| pick_installed_from(paths, tmp.path(), Some(&home));
+        assert_eq!(
+            pick(vec![other.clone(), home_apps.clone(), system.clone()]),
+            Some(system)
+        );
+        assert_eq!(
+            pick(vec![other.clone(), home_apps.clone()]),
+            Some(home_apps)
+        );
+        assert_eq!(pick(vec![other.clone()]), Some(other));
     }
 }

@@ -171,9 +171,16 @@ pub async fn download_verified(
     }
     let cap = manifest.size.unwrap_or(MAX_SIZE).min(MAX_SIZE);
 
-    std::fs::create_dir_all(dir).map_err(disk)?;
-    clean_old_dmgs(dir);
-    clean_stale(dir);
+    let prepare_dir = dir.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&prepare_dir)?;
+        clean_old_dmgs(&prepare_dir);
+        clean_stale(&prepare_dir);
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|e| disk(std::io::Error::other(e.to_string())))?
+    .map_err(disk)?;
     let part = dir.join(format!("{file_name}.part"));
     let dmg = dir.join(&file_name);
 

@@ -410,12 +410,17 @@ pub async fn next_preview_check(
     state: tauri::State<'_, NextPreviewState>,
 ) -> Result<NextPreviewInfo, String> {
     // Only stale partial files go here; an opened DMG must survive the
-    // focus re-check while the user drags from it (ruling F6).
-    if let Some(dir) = download::cache_dir() {
-        state.clean_stale_if_idle(&dir);
-    }
+    // focus re-check while the user drags from it (ruling F6). File IO and
+    // Launch Services lookups run on the blocking pool.
+    let shared = state.inner().clone();
+    let local = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(dir) = download::cache_dir() {
+            shared.clean_stale_if_idle(&dir);
+        }
+        installed::installed_app().and_then(|app| installed::version_at(&app))
+    });
     let manifest = download::fetch_manifest(&Source::github()).await?;
-    let installed_version = installed::installed_app().and_then(|app| installed::version_at(&app));
+    let installed_version = local.await.map_err(|e| e.to_string())?;
     let update_available = match (&manifest, &installed_version) {
         (Some(m), Some(have)) => manifest::is_newer(&m.version, have),
         _ => false,
@@ -481,11 +486,11 @@ pub async fn next_preview_download(
     }
     // Before any network: an unsigned build would download the whole DMG
     // only to fail the Team ID check at the end.
-    let (dir, pubkey_b64) = setup_checks(
-        download::own_team_id().is_some(),
-        download::cache_dir(),
-        updater_pubkey(&app),
-    )?;
+    // codesign is a shell-out: keep it off the async workers.
+    let signed = tauri::async_runtime::spawn_blocking(|| download::own_team_id().is_some())
+        .await
+        .unwrap_or(false);
+    let (dir, pubkey_b64) = setup_checks(signed, download::cache_dir(), updater_pubkey(&app))?;
     let source = Source::github();
     let manifest = download::fetch_manifest(&source)
         .await
@@ -533,8 +538,10 @@ pub async fn next_preview_cancel(state: tauri::State<'_, NextPreviewState>) -> R
 #[tauri::command]
 pub async fn next_preview_open_installed(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let path =
-        installed::installed_app().ok_or_else(|| "Kimbo Next is not installed.".to_string())?;
+    let path = tauri::async_runtime::spawn_blocking(installed::installed_app)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Kimbo Next is not installed.".to_string())?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
