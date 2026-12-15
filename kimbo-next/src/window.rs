@@ -49,8 +49,42 @@ use crate::{
     ZoomWindow,
 };
 
-/// Title the window reports to the OS (Mission Control, Window menu).
+/// Title the window reports to the OS before its first frame, and with no
+/// tab (Mission Control, the Window menu, the Dock's window list).
 const WINDOW_TITLE: &str = crate::APP_NAME;
+
+/// Most characters of a tab label a window title shows.
+pub const MAX_TITLE_LABEL_CHARS: usize = 60;
+
+/// The title the OS shows for a window whose tab in front is labelled
+/// `label`: `<label> · Kimbo Next`. The label comes from programs (a tab
+/// title) or folder names, so it is untrusted: control and bidi characters
+/// are dropped, it is cut to [`MAX_TITLE_LABEL_CHARS`] characters (an
+/// ellipsis marks the cut) and an empty label gives `Kimbo Next` alone.
+pub fn window_title(label: &str) -> String {
+    let clean: String = label
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return WINDOW_TITLE.to_string();
+    }
+    let mut shown: String = clean.chars().take(MAX_TITLE_LABEL_CHARS).collect();
+    if clean.chars().count() > MAX_TITLE_LABEL_CHARS {
+        shown = format!("{}…", shown.trim_end());
+    }
+    format!("{shown} · {WINDOW_TITLE}")
+}
+
+/// Unicode's bidirectional formatting characters (marks, embeddings,
+/// overrides and isolates), which could reorder the rest of a menu item.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
 
 /// Root view of every Kimbo window. Its colours come from the shared
 /// [`Look`] global, which it observes: a theme or opacity change made
@@ -95,6 +129,8 @@ pub struct KimboWindow {
     /// The drop hint as last drawn, and where its pill was laid out (test
     /// seams: the headless renderer has no text or debug bounds).
     drop_hint_shown: Option<String>,
+    /// The title last given to the OS window ([`window_title`]).
+    os_title: String,
     drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
@@ -471,6 +507,7 @@ impl KimboWindow {
             drop_target: None,
             drop_paths: None,
             drop_hint_shown: None,
+            os_title: WINDOW_TITLE.to_string(),
             drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
@@ -1814,6 +1851,17 @@ impl Render for KimboWindow {
         } else {
             self.tabs.label(self.tabs.active()).into()
         };
+        // The OS title (Window menu, Mission Control, Dock) follows it.
+        // `set_window_title` also renames the window's Window menu item.
+        let os_title = if name.is_empty() {
+            WINDOW_TITLE.to_string()
+        } else {
+            window_title(&name)
+        };
+        if os_title != self.os_title {
+            window.set_window_title(&os_title);
+            self.os_title = os_title;
+        }
         self.title_bar.update(cx, |bar, _| bar.store_title(name));
         let info = self.pane_info();
         let width = window.viewport_size().width;
@@ -2307,6 +2355,19 @@ pub(crate) fn free_window_key(taken: &[String]) -> String {
         .expect("a free number")
 }
 
+/// Window > Bring All to Front: activates the app and brings every window
+/// forward, back to front, so the window in front stays in front. Deferred:
+/// the window the menu dispatched to is out for the dispatch until then.
+pub(crate) fn bring_all_to_front(cx: &mut App) {
+    cx.activate(true);
+    cx.defer(|cx| {
+        let windows = cx.window_stack().unwrap_or_else(|| cx.windows());
+        for window in windows.into_iter().rev() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+}
+
 /// Saves the session of every window that owns one, now (Quit). A window
 /// gpui has out for a dispatch is skipped: it saved itself first.
 pub(crate) fn save_all_sessions(cx: &mut App) {
@@ -2349,6 +2410,23 @@ fn open_window_as(
 mod tests {
     use super::*;
     use gpui::point;
+
+    #[test]
+    fn window_title_is_the_clean_capped_label_then_the_app() {
+        assert_eq!(window_title("src"), "src · Kimbo Next");
+        // Control and bidi characters go: a title cannot reorder or break
+        // the menu item.
+        assert_eq!(
+            window_title("a\u{202E}b\u{2066}c\x1b[31m\u{200F}\n"),
+            "abc[31m · Kimbo Next"
+        );
+        assert_eq!(window_title(" \u{202E}\t"), "Kimbo Next");
+        let long = "x".repeat(MAX_TITLE_LABEL_CHARS + 5);
+        let want = format!("{}… · Kimbo Next", "x".repeat(MAX_TITLE_LABEL_CHARS));
+        assert_eq!(window_title(&long), want);
+        let exact = "é".repeat(MAX_TITLE_LABEL_CHARS);
+        assert_eq!(window_title(&exact), format!("{exact} · Kimbo Next"));
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))

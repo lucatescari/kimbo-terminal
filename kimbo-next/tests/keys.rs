@@ -727,6 +727,7 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     item("Show Next Tab", Some("cmd-]")),
                     item("Show Previous Tab", Some("cmd-[")),
                     item("Close", None),
+                    item("Bring All to Front", None),
                 ]
             ),
         ]
@@ -772,6 +773,8 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                     "Show Previous Tab",
                     "-",
                     "Close",
+                    "-",
+                    "Bring All to Front",
                 ])
             ),
         ]

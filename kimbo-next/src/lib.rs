@@ -130,7 +130,10 @@ actions!(
         /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
         SelectAll,
         /// Show the About panel (Kimbo > About).
-        About
+        About,
+        /// Bring every Kimbo window forward, the one in front staying in
+        /// front (Window > Bring All to Front).
+        BringAllToFront
     ]
 );
 
@@ -187,6 +190,7 @@ pub fn init(cx: &mut App) {
     // handler opens it cascaded from that window.
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
+    cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
     // The keymap: today's defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
