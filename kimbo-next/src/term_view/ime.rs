@@ -155,7 +155,7 @@ impl TerminalView {
         let background: Hsla = rgb_to_rgba(self.colors.background).into();
         let run = TextRun {
             len: marked.text.len(),
-            font: font::cell_font(&self.metrics.family, false, false),
+            font: font::cell_font(&self.metrics.family, false, false, false),
             color,
             background_color: None,
             underline: None,

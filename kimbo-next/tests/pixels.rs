@@ -389,6 +389,7 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
     use kimbo_config::JsonTheme;
     use kimbo_next::data::DataPaths;
     use kimbo_next::look::metrics::TITLE_BAR_HEIGHT;
+    use kimbo_next::settings::model;
     use kimbo_next::startup::{self, Startup};
 
     let root = support::test_home("startup-legacy");
@@ -442,7 +443,8 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
     .expect("session");
 
     let mut cx = headless();
-    let startup = Startup::load(DataPaths::new(legacy.clone(), own.clone()));
+    let data = DataPaths::new(legacy.clone(), own.clone());
+    let startup = Startup::load(data.clone(), &model::load(&data).settings);
     cx.update(|cx| startup::install(cx, startup));
     let window = open(&mut cx);
     activate(&mut cx, window);

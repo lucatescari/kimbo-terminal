@@ -368,6 +368,13 @@ pub trait TerminalEngine: Send {
     /// screen follows the same rule. Damages the whole screen and writes
     /// nothing to the PTY.
     fn clear_buffer(&mut self);
+    /// The cursor a program gets until it sends DECSCUSR, and what
+    /// `CSI 0 SP q`, DECSTR and RIS return to (the settings' cursor style
+    /// and blink). A shape the program set stays until it resets it.
+    fn set_cursor_default(&mut self, shape: CursorShape, blinking: bool);
+    /// The history limit. A smaller limit drops the oldest history at once
+    /// (the newest rows stay); a larger one keeps what is there.
+    fn set_scrollback_lines(&mut self, lines: usize);
     /// The token ([`InlineImage::token`]) of the inline image whose height
     /// the engine waits for: output fed meanwhile is kept, not shown, until
     /// [`Self::advance_for_image`]. `None` for an engine without images.

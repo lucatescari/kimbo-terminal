@@ -503,21 +503,25 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     vcx.simulate_keystrokes("cmd-k");
     draw(&mut vcx);
     let p = open_palette(&mut vcx, handle);
-    for label in [
-        "Open settings",
-        "Change theme…",
-        "Change font…",
-        "Edit keybinds…",
-    ] {
-        let row = row_of(&mut vcx, &p, label);
-        let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
-        assert!(!available, "{label} has no handler yet");
-    }
+    // Every command has a handler since plans 3 and 4; Copy's applies only
+    // while text is selected, so with nothing selected it is the one
+    // dimmed row.
+    let copy = row_of(&mut vcx, &p, "Copy selection");
+    let available = vcx.update(|window, cx| p.read(cx).is_available(copy, window, cx));
+    assert!(
+        !available,
+        "Copy selection has no handler without a selection"
+    );
     for label in [
         "New tab",
         "Close pane",
         "Open project…",
         "Clear terminal buffer",
+        // Plan 3: these open Settings.
+        "Open settings",
+        "Change theme…",
+        "Change font…",
+        "Edit keybinds…",
         // The find bar (plan 4, Task 8).
         "Find in terminal",
     ] {
@@ -525,11 +529,10 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         let available = vcx.update(|window, cx| p.read(cx).is_available(row, window, cx));
         assert!(available, "{label} is available");
     }
-    let settings = row_of(&mut vcx, &p, "Open settings");
-    for _ in 0..settings {
+    for _ in 0..copy {
         vcx.simulate_keystrokes("down");
     }
-    assert_eq!(selected(&mut vcx, &p), settings);
+    assert_eq!(selected(&mut vcx, &p), copy);
     vcx.simulate_keystrokes("enter");
     settle(&mut vcx);
     assert!(palette(&mut vcx, handle).is_some(), "stays open");
@@ -538,14 +541,14 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     let count = Rc::new(Cell::new(0usize));
     let seen = count.clone();
     vcx.update(|_, cx| {
-        cx.on_action(move |_: &kimbo_next::OpenSettings, _| seen.set(seen.get() + 1));
+        cx.on_action(move |_: &kimbo_next::Copy, _| seen.set(seen.get() + 1));
     });
     draw(&mut vcx);
-    let available = vcx.update(|window, cx| p.read(cx).is_available(settings, window, cx));
+    let available = vcx.update(|window, cx| p.read(cx).is_available(copy, window, cx));
     assert!(available, "a handler makes it available");
     vcx.simulate_keystrokes("enter");
     settle(&mut vcx);
-    assert_eq!(count.get(), 1, "one OpenSettings");
+    assert_eq!(count.get(), 1, "one Copy");
     assert!(palette(&mut vcx, handle).is_none());
 }
 

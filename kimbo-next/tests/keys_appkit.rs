@@ -73,8 +73,9 @@ const KEY_RETURN: u16 = 36;
 const KEY_ESCAPE: u16 = 53;
 const KEY_UP: u16 = 126;
 const KEY_DOWN: u16 = 125;
+const KEY_TAB: u16 = 48;
 
-const TESTS: [&str; 11] = [
+const TESTS: [&str; 12] = [
     "cmd_k_toggles_and_typed_command_runs",
     "cmd_o_and_escape_through_appkit",
     "cmd_l_and_brackets_through_appkit",
@@ -86,6 +87,7 @@ const TESTS: [&str; 11] = [
     "about_opens_the_standard_panel",
     "ime_composition_fills_the_query",
     "cmd_v_dispatches_paste_once",
+    "keybind_capture_takes_command_keys_through_appkit",
 ];
 
 type TestResult = Result<(), String>;
@@ -573,17 +575,19 @@ async fn cmd_n_opens_one_fresh_window(cx: &mut AsyncApp) -> TestResult {
     win.probe.expect_all_empty(cx, "⌘N").await
 }
 
-/// Keys whose handler a later block adds (⌘⇧T, ⌘,), the prompt jumps in a
-/// pane with no prompts (⌘⇧↑, ⌘⇧↓) and the selection keys (⌘C with nothing
+/// Keys whose handler a later block adds (⌘⇧T), the prompt jumps in a pane
+/// with no prompts (⌘⇧↑, ⌘⇧↓) and the selection keys (⌘C with nothing
 /// selected, then ⌘A) open nothing, keep the keys in the pane and send
 /// nothing to the program. ⌘F opens the find bar since plan 4 (its route is
 /// `text_appkit`'s `cmd_f_and_escape_through_appkit`). ⌘C comes before ⌘A
 /// so it never runs with a selection: no test writes the real pasteboard.
+/// ⌘, opens Settings (Task 8): Settings takes the keys, nothing else
+/// changes and nothing reaches the program; Escape closes it and gives the
+/// keys back to the pane, again sending nothing.
 async fn hook_keys_reach_nothing_through_appkit(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "hook_keys_reach_nothing_through_appkit").await?;
     for (code, chars, modifiers, name) in [
         (KEY_T, "T", CMD | SHIFT, "⌘⇧T"),
-        (KEY_COMMA, ",", CMD, "⌘,"),
         (KEY_UP, "\u{F700}", CMD | SHIFT | ARROW, "⌘⇧↑"),
         (KEY_DOWN, "\u{F701}", CMD | SHIFT | ARROW, "⌘⇧↓"),
         (KEY_C, "c", CMD, "⌘C"),
@@ -601,7 +605,38 @@ async fn hook_keys_reach_nothing_through_appkit(cx: &mut AsyncApp) -> TestResult
         )?;
         expect_eq(win.pane_has_keys(cx)?, true, &format!("keys after {name}"))?;
     }
-    Ok(())
+
+    win.press(KEY_COMMA, ",", CMD);
+    wait_for(cx, "Settings after ⌘,", |cx| {
+        win.window
+            .update(cx, |root, _, _| root.settings_view().is_some())
+            .unwrap_or(false)
+    })
+    .await?;
+    win.probe.expect_all_empty(cx, "⌘,").await?;
+    expect_eq(win.tab_count(cx)?, 1, "tabs after ⌘,")?;
+    expect_eq(win.pane_count(cx)?, 1, "panes after ⌘,")?;
+    expect_eq(kimbo_windows(cx).len(), 1, "windows after ⌘,")?;
+    expect_eq(win.palette(cx)?.is_some(), false, "palette after ⌘,")?;
+    expect_eq(
+        win.pane_has_keys(cx)?,
+        false,
+        "keys after ⌘, (Settings has them)",
+    )?;
+
+    win.press(KEY_ESCAPE, "\u{1b}", 0);
+    wait_for(cx, "Settings closed after Escape", |cx| {
+        win.window
+            .update(cx, |root, _, _| root.settings_view().is_none())
+            .unwrap_or(false)
+    })
+    .await?;
+    win.probe.expect_all_empty(cx, "⌘, then Escape").await?;
+    expect_eq(
+        win.pane_has_keys(cx)?,
+        true,
+        "keys after Escape closes Settings",
+    )
 }
 
 /// Rebinding New Tab to ⌘⌥T moves the real File > New Tab key equivalent;
@@ -659,9 +694,9 @@ async fn rebind_updates_the_real_menu_and_key(cx: &mut AsyncApp) -> TestResult {
     a.probe.expect_all_empty(cx, "window B's keys").await
 }
 
-/// The real menus, validated by AppKit: File > New Window is enabled,
-/// Kimbo > Settings… and File > Reopen Closed Tab (no handler yet) are
-/// disabled but keep their keys.
+/// The real menus, validated by AppKit: File > New Window and Kimbo >
+/// Settings… (its handler came with Task 8) are enabled, File > Reopen
+/// Closed Tab (no handler yet) is disabled but keeps its key.
 async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult {
     let _win = Win::open(cx, "menu_items_enable_with_their_handlers").await?;
     expect_eq(
@@ -678,7 +713,7 @@ async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult 
         ShownItem {
             key: ",".into(),
             mask: CMD,
-            enabled: false,
+            enabled: true,
         },
         "Kimbo > Settings…",
     )?;
@@ -893,6 +928,72 @@ async fn cmd_v_dispatches_paste_once(cx: &mut AsyncApp) -> TestResult {
     )
 }
 
+/// What the Keybinds row of `id` shows at the right (caps or the prompt).
+fn keybind_shown(win: &Win, cx: &mut AsyncApp, id: &str) -> Result<String, String> {
+    win.window
+        .update(cx, |root, window, cx| {
+            window.refresh();
+            let view = root.settings_view().ok_or("Settings closed")?;
+            view.read(cx)
+                .value_shown(&format!("keybind-{id}"), cx)
+                .ok_or_else(|| format!("row {id} not drawn"))
+        })
+        .map_err(closed)?
+}
+
+/// A shortcut capture on the Keybinds page takes ⌘ keys through the real
+/// AppKit route: ⌘T opens no tab (neither the keymap nor File > New Tab's
+/// key equivalent fires) and reaches no program; ⌘⌥N rebinds New Window,
+/// which the real File > New Window item then shows.
+async fn keybind_capture_takes_command_keys_through_appkit(cx: &mut AsyncApp) -> TestResult {
+    let win = Win::open(cx, "keybind_capture_takes_command_keys_through_appkit").await?;
+    win.window
+        .update(cx, |root, window, cx| {
+            root.open_settings(
+                Some(kimbo_next::settings_ui::SettingsPage::Keybinds),
+                window,
+                cx,
+            )
+        })
+        .map_err(closed)?;
+    wait(cx, SETTLE_MS).await;
+    // The first Tab lands on the first row (New window); Return captures.
+    win.press(KEY_TAB, "\t", 0);
+    wait(cx, SETTLE_MS).await;
+    win.press(KEY_RETURN, "\r", 0);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "Press keys…".to_string(),
+        "New window captures after Tab, Return",
+    )?;
+    win.press(KEY_T, "t", CMD);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(win.tab_count(cx)?, 1, "tabs after ⌘T while capturing")?;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "⌘ N".to_string(),
+        "⌘T was refused (taken by New tab)",
+    )?;
+    win.press(KEY_RETURN, "\r", 0);
+    wait(cx, SETTLE_MS).await;
+    win.press(KEY_N, "n", CMD | ALT);
+    wait(cx, SETTLE_MS).await;
+    expect_eq(
+        keybind_shown(&win, cx, "new_window")?,
+        "⌘ ⌥ N".to_string(),
+        "New window after ⌘⌥N",
+    )?;
+    expect_eq(kimbo_windows(cx).len(), 1, "⌘⌥N opened no window")?;
+    let item = menu_item(Some("File"), "New Window")?;
+    expect_eq(
+        (item.key.as_str(), item.mask),
+        ("n", CMD | ALT),
+        "File > New Window after the capture",
+    )?;
+    win.probe.expect_all_empty(cx, "Tab, Return, ⌘T, ⌘⌥N").await
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "cmd_k_toggles_and_typed_command_runs" => cmd_k_toggles_and_typed_command_runs(cx).await,
@@ -908,6 +1009,9 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "about_opens_the_standard_panel" => about_opens_the_standard_panel(cx).await,
         "ime_composition_fills_the_query" => ime_composition_fills_the_query(cx).await,
         "cmd_v_dispatches_paste_once" => cmd_v_dispatches_paste_once(cx).await,
+        "keybind_capture_takes_command_keys_through_appkit" => {
+            keybind_capture_takes_command_keys_through_appkit(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }

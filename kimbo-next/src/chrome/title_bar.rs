@@ -425,7 +425,7 @@ impl Render for TitleBar {
         let split = button("split-pane", Icon::Split, "Split pane")
             .tooltip(|_, cx| tooltip(with_chord(cx, "Split pane", &SplitRight).into(), cx))
             .on_click(|_, window, cx| window.dispatch_action(SplitRight.boxed_clone(), cx));
-        // Settings (Kimbo > Settings…); it opens nothing until block 3.
+        // Settings (Kimbo > Settings…, ⌘,): shows or hides the dialog.
         let settings = button("settings", Icon::Settings, "Settings")
             .tooltip(|_, cx| tooltip(with_chord(cx, "Settings", &OpenSettings).into(), cx))
             .on_click(|_, window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx));

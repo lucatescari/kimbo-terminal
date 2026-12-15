@@ -1045,6 +1045,49 @@ async fn a_new_press_forgets_a_stale_tab_press(cx: &mut TestAppContext) {
     assert!(palette, "the click on the pill did not reach it");
 }
 
+/// Merge of plans 3 and 6: no tab drag under the Settings scrim. A tab
+/// press still held when Settings opens is forgotten, and a press on the
+/// row under the scrim starts none: dragging past `c` and releasing
+/// leaves the order and the tab in front as they were, with Settings
+/// still open.
+#[gpui::test]
+async fn no_tab_drag_under_settings(cx: &mut TestAppContext) {
+    let (handle, mut vcx, _) = three_tabs(cx).await;
+    let before = tab_ids(&mut vcx, handle);
+    let tab0 = bounds(&mut vcx, tab_selector(0));
+    let tab2 = bounds(&mut vcx, tab_selector(2));
+    let past_c = Point::new(tab2.right() + Pixels::from(10.0), tab0.center().y);
+    let settings_open = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.settings_view().is_some())
+            .expect("window open")
+    };
+
+    // Held when Settings opens.
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_keystrokes("cmd-,");
+    draw(&mut vcx);
+    assert!(settings_open(&mut vcx), "cmd-, opened Settings");
+    drag_to(&mut vcx, past_c);
+    vcx.simulate_mouse_up(past_c, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(tab_ids(&mut vcx, handle), before, "a stale press moved a");
+    assert_eq!(active_id(&mut vcx, handle), before[0]);
+
+    // Pressed under the scrim.
+    assert!(settings_open(&mut vcx), "Settings stayed open");
+    vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
+    drag_to(&mut vcx, past_c);
+    vcx.simulate_mouse_up(past_c, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    assert_eq!(
+        tab_ids(&mut vcx, handle),
+        before,
+        "a press under the scrim moved a"
+    );
+    assert_eq!(active_id(&mut vcx, handle), before[0]);
+}
+
 /// Final review: while a tab is dragged over a terminal that reports the
 /// mouse, a wheel turn and a right click there reach no program. Once
 /// the drag ends, a wheel turn is reported again.

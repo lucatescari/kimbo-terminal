@@ -23,6 +23,7 @@ use gpui::{
     point, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle,
 };
+use kimbo_next::engine::CursorShape;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 /// How long a pane gets to show its output.
@@ -513,6 +514,165 @@ async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppCont
     });
     vcx.run_until_parked();
     assert_eq!(*exits.borrow(), vec![Some(7)], "one exit, with its code");
+}
+
+/// Every terminal view of `handle`, all tabs and panes.
+fn all_views(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Vec<Entity<TerminalView>> {
+    handle
+        .update(vcx, |root, _, _| {
+            let tabs = root.tabs();
+            (0..tabs.len())
+                .flat_map(|ix| {
+                    let panes = tabs.panes(ix);
+                    panes
+                        .ids()
+                        .into_iter()
+                        .filter_map(|id| panes.view(id).cloned())
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .expect("window open")
+}
+
+/// Draws frames until the engine holds more than `rows` rows of history.
+fn wait_history(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, rows: usize) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while history(vcx, view) <= rows {
+        assert!(
+            Instant::now() < deadline,
+            "history never passed {rows}: {}",
+            history(vcx, view)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        draw(vcx);
+    }
+}
+
+/// 3000 lines, then the pane idles.
+const LONG_SCRIPT: &str = "stty -echo; seq 1 3000; exec cat >/dev/null";
+
+/// The cursor style and history size from the settings reach every pane
+/// of every window (the `TerminalOptions` global, two windows): the
+/// engine's cursor is an underline and history is cut to the new limit at
+/// once, with the newest rows kept.
+#[gpui::test]
+async fn options_change_cursor_and_history_in_every_pane(cx: &mut TestAppContext) {
+    install_with(cx, LONG_SCRIPT, None, false);
+    let (a, mut avcx, p) = open(cx).await;
+    avcx.simulate_keystrokes("cmd-d");
+    avcx.run_until_parked();
+    let (b, mut bvcx, _) = open(cx).await;
+    let a_views = all_views(&mut avcx, a);
+    let b_views = all_views(&mut bvcx, b);
+    assert_eq!(a_views.len(), 2, "window A is split");
+    assert_eq!(b_views.len(), 1);
+    for view in &a_views {
+        wait_history(&mut avcx, view, 2000);
+    }
+    for view in &b_views {
+        wait_history(&mut bvcx, view, 2000);
+    }
+    let newest = engine_row(&mut avcx, &p, -1);
+
+    cx.update(|cx| {
+        kimbo_next::settings::update(cx, |s| {
+            s.config.cursor.style = "underline".into();
+            s.config.scrollback.lines = 1000;
+        })
+    });
+    draw(&mut avcx);
+    draw(&mut bvcx);
+    for (vcx, views, name) in [(&mut avcx, &a_views, "A"), (&mut bvcx, &b_views, "B")] {
+        for view in views {
+            let (shape, history) = vcx.update(|_, cx| {
+                let engine = view.read(cx).pane().engine();
+                (engine.cursor().shape, engine.history_len())
+            });
+            assert_eq!(shape, CursorShape::Underline, "window {name}");
+            assert!(history <= 1000, "window {name}: history {history}");
+        }
+    }
+    assert_eq!(
+        engine_row(&mut avcx, &p, -1),
+        newest,
+        "the newest row stays"
+    );
+}
+
+/// Whether the view's last frame drew the cursor, and as the hollow
+/// outline.
+fn cursor_drawn(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> (bool, bool) {
+    draw(vcx);
+    vcx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.cursor_visible(), view.cursor_hollow())
+    })
+}
+
+fn advance(vcx: &mut VisualTestContext, ms: u64) {
+    vcx.executor().advance_clock(Duration::from_millis(ms));
+}
+
+/// A blinking cursor in the focused pane of the active window is drawn
+/// for 600 ms and hidden for 600 ms; typing shows it again at once and
+/// starts the phase over. With blink off it is drawn on every probe, and
+/// an unfocused pane draws the steady hollow cursor.
+#[gpui::test]
+async fn blinking_cursor_alternates_and_rests_while_typing(cx: &mut TestAppContext) {
+    install(cx);
+    let (h, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "200", |rows| {
+        rows.iter().any(|r| r == "200")
+    });
+    // The pane wakes the view up to 8 ms (real time) after it fed the
+    // last output, and a wake restarts the blink: let the last one land
+    // before t0, or it would move the phase under the test.
+    std::thread::sleep(Duration::from_millis(200));
+    vcx.run_until_parked();
+    let blinking = vcx.update(|_, cx| view.read(cx).pane().engine().cursor().blinking);
+    assert!(blinking, "blink is on by default");
+    // t0: the last output came in at this (test clock) time.
+    assert_eq!(cursor_drawn(&mut vcx, &view), (true, false), "t0");
+    advance(&mut vcx, 650);
+    assert!(!cursor_drawn(&mut vcx, &view).0, "t0 + 650 ms");
+    advance(&mut vcx, 600);
+    assert!(cursor_drawn(&mut vcx, &view).0, "t0 + 1250 ms");
+    advance(&mut vcx, 600);
+    assert!(!cursor_drawn(&mut vcx, &view).0, "t0 + 1850 ms");
+    vcx.update(|_, cx| view.update(cx, |view, cx| view.send_input(b"x", cx)));
+    assert!(cursor_drawn(&mut vcx, &view).0, "typing shows it at once");
+    advance(&mut vcx, 650);
+    assert!(
+        !cursor_drawn(&mut vcx, &view).0,
+        "the phase starts over from the key"
+    );
+
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.cursor.blink = false));
+    for i in 0..20 {
+        assert_eq!(
+            cursor_drawn(&mut vcx, &view),
+            (true, false),
+            "blink off, probe {i}"
+        );
+        advance(&mut vcx, 100);
+    }
+
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.cursor.blink = true));
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    assert_eq!(all_views(&mut vcx, h).len(), 2, "split");
+    for i in 0..20 {
+        assert_eq!(
+            cursor_drawn(&mut vcx, &view),
+            (true, true),
+            "unfocused pane: steady hollow cursor, probe {i}"
+        );
+        advance(&mut vcx, 100);
+    }
 }
 
 fn scrollbar(

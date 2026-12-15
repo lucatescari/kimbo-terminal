@@ -52,6 +52,9 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
+# Config hot reload (src/settings/watch.rs). The same version kimbo-config
+# already brings into this lockfile, so no new package.
+notify = "9"
 # Find (plan 4 task 6) and link detection (task 9).
 regex = "1"
 url = "2"
@@ -189,6 +192,11 @@ name = "palette_pixels"
 path = "tests/palette_pixels.rs"
 harness = false
 
+[[test]]
+name = "settings_pixels"
+path = "tests/settings_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]
@@ -275,4 +283,12 @@ harness = false
 [[test]]
 name = "text_appkit"
 path = "tests/text_appkit.rs"
+harness = false
+
+# Settings through AppKit: ⌘, and Escape, the shortcut capture against the
+# real menu bar's key equivalents, typing into Settings. NSEvents handed to
+# `-[NSApplication sendEvent:]` in-process, as keys_appkit.
+[[test]]
+name = "settings_appkit"
+path = "tests/settings_appkit.rs"
 harness = false

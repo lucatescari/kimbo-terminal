@@ -204,7 +204,7 @@ fn terminal_cell_is_geist_mono_advance() {
     let metrics = cx.update(|cx| view.read(cx).metrics().clone());
     assert_eq!(metrics.family.as_ref(), "Geist Mono");
     let text_system = cx.update(|cx| cx.text_system().clone());
-    let id = text_system.resolve_font(&cell_font(&"Geist Mono".into(), false, false));
+    let id = text_system.resolve_font(&cell_font(&"Geist Mono".into(), false, false, false));
     let advance = text_system
         .advance(id, px(12.5), 'M')
         .expect("Geist Mono has M")
@@ -227,10 +227,10 @@ fn bold_cell_resolves_to_semibold_face() {
     let mut cx = headless();
     cx.update(|_| ());
     let text_system = cx.update(|cx| cx.text_system().clone());
-    let bold = text_system.resolve_font(&cell_font(&"Geist Mono".into(), true, false));
+    let bold = text_system.resolve_font(&cell_font(&"Geist Mono".into(), true, false, false));
     let semibold = text_system.resolve_font(&text_font("Geist Mono", FontWeight::SEMIBOLD));
     let regular = text_system.resolve_font(&text_font("Geist Mono", FontWeight::NORMAL));
-    let menlo_bold = text_system.resolve_font(&cell_font(&"Menlo".into(), true, false));
+    let menlo_bold = text_system.resolve_font(&cell_font(&"Menlo".into(), true, false, false));
     assert_eq!(bold, semibold);
     assert_ne!(bold, regular, "bold is not the regular face");
     assert_ne!(bold, menlo_bold);
@@ -277,17 +277,22 @@ fn cell_pixels(
     inner(image, scale, cell_at(cx, view, col, row))
 }
 
-/// Geist Mono has ligatures for `->` and `--` (the design boards show
-/// none, and a terminal draws one glyph per cell). Each cell of `->` and
-/// `--` must look exactly like the same character drawn alone in the same
-/// column of another row (same column, so the same subpixel offset).
-fn terminal_draws_no_ligatures() {
+/// Geist Mono has ligatures for `->` and `--`. With `font.ligatures`
+/// off (on by default, decision A6) each cell of `->` and `--` must look
+/// exactly like the same character drawn alone in the same column of
+/// another row (same column, so the same subpixel offset).
+fn terminal_draws_no_ligatures_when_off() {
     let mut cx = headless();
     let (window, view) = open_term(
         &mut cx,
         "ligatures",
         "\\033[?25l->--\\r\\n-  -\\r\\n >\\r\\n  -",
     );
+    // Through a window update, so the global observers run.
+    cx.update_window(window.into(), |_, _, cx| {
+        kimbo_next::settings::update(cx, |s| s.config.font.ligatures = false)
+    })
+    .expect("window open");
     let image = wait_for_text(&mut cx, window, &view, "the four rows", |rows| {
         rows.len() >= 4 && rows[3].starts_with("  -")
     });
@@ -1837,7 +1842,10 @@ fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
     let tests: [(&str, fn()); 24] = [
         ("fonts_are_registered", fonts_are_registered),
-        ("terminal_draws_no_ligatures", terminal_draws_no_ligatures),
+        (
+            "terminal_draws_no_ligatures_when_off",
+            terminal_draws_no_ligatures_when_off,
+        ),
         (
             "terminal_cell_is_geist_mono_advance",
             terminal_cell_is_geist_mono_advance,

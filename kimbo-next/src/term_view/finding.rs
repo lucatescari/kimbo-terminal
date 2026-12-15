@@ -424,13 +424,13 @@ impl TerminalView {
                     .flags
                     .remove(crate::engine::StyleFlags::INVERSE | crate::engine::StyleFlags::FAINT);
             }
-            let shaped = super::row_cache::shape_row(
-                &row,
-                &colors,
-                &self.metrics,
-                &text_system,
-                self.paint_alpha(),
-            );
+            let how = super::row_cache::RowLook {
+                metrics: &self.metrics,
+                alpha: self.paint_alpha(),
+                ligatures: self.options.ligatures,
+                transparent_black: self.options.transparent_black,
+            };
+            let shaped = super::row_cache::shape_row(&row, &colors, &how, &text_system);
             for segment in shaped.text {
                 let at = gpui::point(
                     origin.x + cell.width * f32::from(segment.col),

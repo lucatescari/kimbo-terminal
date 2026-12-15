@@ -246,6 +246,16 @@ fn clear_buffer_on_alternate_screen() {
     conformance::clear_buffer_on_alternate_screen(MAKE);
 }
 
+#[test]
+fn cursor_default_applies_until_decscusr() {
+    conformance::cursor_default_applies_until_decscusr(MAKE);
+}
+
+#[test]
+fn scrollback_limit_shrinks_history() {
+    conformance::scrollback_limit_shrinks_history(MAKE);
+}
+
 /// The inline images an engine raised since the last drain.
 fn images(engine: &mut KimboVtEngine) -> Vec<InlineImage> {
     let mut events = Vec::new();

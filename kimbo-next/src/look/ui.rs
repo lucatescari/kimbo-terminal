@@ -20,12 +20,14 @@ use super::{current, text, Icon, Look, TokenKey};
 pub struct KeyCap {
     label: SharedString,
     height: f32,
+    color: TokenKey,
 }
 
 pub fn key_cap(label: impl Into<SharedString>) -> KeyCap {
     KeyCap {
         label: label.into(),
         height: KEY_CAP_HEIGHT,
+        color: TokenKey::Fg2,
     }
 }
 
@@ -34,6 +36,12 @@ impl KeyCap {
     /// inside a chip).
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
+        self
+    }
+
+    /// The label in `color` instead of `fg-2` (the welcome's inline cap).
+    pub fn color(mut self, color: TokenKey) -> Self {
+        self.color = color;
         self
     }
 }
@@ -53,7 +61,7 @@ impl RenderOnce for KeyCap {
             .bg(look.color(TokenKey::Raised))
             .border(px(LINE))
             .border_color(look.color(TokenKey::Line))
-            .text_color(look.color(TokenKey::Fg2))
+            .text_color(look.color(self.color))
             .child(self.label)
     }
 }

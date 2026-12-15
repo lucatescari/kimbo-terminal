@@ -327,6 +327,36 @@ impl Terminal {
         (self.core.cols(), self.core.rows())
     }
 
+    /// The cursor shape and blink a program gets until it sends DECSCUSR,
+    /// and what `CSI 0 SP q`, DECSTR and RIS return to (Ghostty's
+    /// `cursor-style` and `cursor-style-blink`). A new terminal starts
+    /// with a steady block. A cursor the program set stays as it is.
+    pub fn set_cursor_default(&mut self, style: CursorStyle, blinking: bool) {
+        self.core.cursor_default = (style, blinking);
+        if !self.core.cursor_by_program {
+            self.core.reset_cursor_style();
+        }
+    }
+
+    /// Change how many lines of history the primary screen keeps. A
+    /// smaller limit drops the oldest history at once (the newest rows
+    /// stay); a larger one keeps what is there. The alternate screen keeps
+    /// none either way.
+    pub fn set_scrollback_lines(&mut self, lines: usize) {
+        let core = &mut self.core;
+        let primary = if core.alt_active {
+            core.other.as_mut()
+        } else {
+            Some(&mut core.screen)
+        };
+        if let Some(primary) = primary {
+            primary.pages.set_scrollback_lines(lines);
+        }
+        // Rows of history went away: redraw from scratch.
+        core.full_damage = true;
+        core.prune_links();
+    }
+
     /// The colour palette and the dynamic colours (OSC 4, 10, 11, 12).
     pub fn palette(&self) -> &Palette {
         &self.core.palette
@@ -537,6 +567,13 @@ pub(crate) struct Core {
     pub(crate) shell_redraws_prompt: Redraw,
     /// What the input encoders read besides the modes (see `input`).
     pub(crate) input: input::InputFlags,
+    /// The cursor shape and blink a program gets until it sends DECSCUSR,
+    /// and what `CSI 0 SP q`, DECSTR and RIS return to (the embedder's
+    /// setting, [`Terminal::set_cursor_default`]).
+    pub(crate) cursor_default: (CursorStyle, bool),
+    /// The program set the cursor with DECSCUSR (other than 0): a new
+    /// default leaves it alone.
+    pub(crate) cursor_by_program: bool,
     /// The OSC 8 links reads have met, by their terminal-wide ids (see
     /// `render`).
     pub(crate) links: std::sync::Mutex<crate::render::LinkTable>,
@@ -583,6 +620,8 @@ impl Core {
             mouse_shape: MouseShape::Text,
             shell_redraws_prompt: config.shell_redraws_prompt,
             input: input::InputFlags::default(),
+            cursor_default: (CursorStyle::Block, false),
+            cursor_by_program: false,
             links: Default::default(),
             #[cfg(test)]
             xtgettcap_comparisons: 0,

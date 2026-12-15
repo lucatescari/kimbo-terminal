@@ -1,57 +1,23 @@
 //! Where the look is read from: kimbo-next's own folder, then today's
 //! Kimbo folder (read only, never written), then the built-ins. The folders
-//! come from [`DataPaths`], the one place that names them.
+//! come from [`crate::data::DataPaths`], the one place that names them; the
+//! settings come from the settings model ([`look_for`]).
 
-use kimbo_config::look::{list, load, read_layered};
-
-use super::Look;
-use crate::data::{DataPaths, CONFIG_FILE};
-
-/// `rel` from one of the two folders as text; a read error is logged and
-/// counts as no file.
-fn read_config(which: &str, read: std::io::Result<Option<Vec<u8>>>) -> Option<String> {
-    match read {
-        Ok(bytes) => bytes.and_then(|b| match String::from_utf8(b) {
-            Ok(text) => Some(text),
-            Err(error) => {
-                log::warn!("{which} {CONFIG_FILE} is not UTF-8: {error}");
-                None
-            }
-        }),
-        Err(error) => {
-            log::warn!("could not read {which} {CONFIG_FILE}: {error}");
-            None
-        }
-    }
-}
-
-/// The look the settings in `data`'s two folders give: each `config.toml`
-/// read (never written, never created), layered own over today's, and the
-/// configured theme looked up in own `themes/`, then today's `themes/`,
-/// then the built-ins (Kimbo Dark when it is nowhere). Opacity starts at
-/// 1.0.
-pub fn load_look(data: &DataPaths) -> Look {
-    let own = read_config("own", data.read_own(CONFIG_FILE));
-    let kimbo = read_config("today's", data.read_legacy(CONFIG_FILE));
-    let settings = read_layered(own.as_deref(), kimbo.as_deref());
-    let dirs = data.theme_dirs();
-    Look {
-        theme: load(&settings.theme, &dirs),
-        opacity: 1.0,
-        font: settings.font,
-        mascot: settings.mascot,
-        themes: list(&dirs),
-        dirs: Some(dirs),
-    }
-}
+pub use crate::settings::apply::look_for;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::DataPaths;
     use kimbo_config::look::Origin;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
+
+    /// The look the settings in `data`'s folders give.
+    fn load_look(data: &DataPaths) -> crate::look::Look {
+        look_for(&crate::settings::model::load(data).settings, Some(data))
+    }
 
     /// A fresh, empty temporary folder for one test.
     fn temp_root(tag: &str) -> PathBuf {

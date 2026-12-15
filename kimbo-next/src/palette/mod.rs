@@ -219,7 +219,8 @@ impl CommandPalette {
         };
         self.project_home = Some(source.home.clone());
         self.loading = true;
-        let scan = cx.background_spawn(async move { source.scan() });
+        let config = ProjectSource::config_from(cx);
+        let scan = cx.background_spawn(async move { source.scan_with(config.as_ref()) });
         self._scan = Some(cx.spawn(async move |this, cx| {
             let found = scan.await;
             // The palette is gone (closed): the result is dropped.

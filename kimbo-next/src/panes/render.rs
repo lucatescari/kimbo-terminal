@@ -207,8 +207,13 @@ impl Ctx<'_> {
             // The click that brought the window to the front only focuses
             // (today's xterm did the same): it is not reported to the
             // program and starts no selection.
+            // Under an open dialog the press is not the pane's: the
+            // dialog keeps the keys.
             .capture_any_mouse_down(move |_, window, cx| {
                 let activating = root.update(cx, |root, cx| {
+                    if root.dialog_open() {
+                        return false;
+                    }
                     root.focus_pane(id, window, cx);
                     root.activating_press()
                 });

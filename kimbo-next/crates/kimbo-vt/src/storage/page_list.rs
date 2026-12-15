@@ -369,7 +369,6 @@ impl PageList {
     }
 
     /// Changes the scrollback limit. Lowering it evicts immediately.
-    #[cfg(test)]
     pub fn set_scrollback_lines(&mut self, lines: usize) {
         self.scrollback_lines = lines;
         self.enforce_limit();

@@ -9,10 +9,11 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Result,
-    ScrollEvent, SharedString, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Result, ScrollEvent, SharedString, Subscription, Task, TitlebarOptions, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
+use kimbo_config::look::TerminalFont;
 
 use crate::chrome::mascot::badge;
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
@@ -25,16 +26,20 @@ use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
+use crate::settings::{self, store::SettingsStore};
+use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
 use crate::tabs::{PaneInfo, Tabs};
-use crate::term_view::TerminalView;
+use crate::term_view::{TerminalOptions, TerminalView};
+use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
+use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, Find, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
-    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
-    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
-    ZoomWindow,
+    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
+    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
+    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
+    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -94,6 +99,25 @@ pub struct KimboWindow {
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
     palette_events: Option<Subscription>,
+    /// The Settings dialog, while it is open; drawn over the palette slot.
+    settings: Option<Entity<SettingsView>>,
+    /// The window's subscription to the open dialog's events.
+    settings_events: Option<Subscription>,
+    /// The page Settings showed last in this window (it opens there).
+    settings_page: SettingsPage,
+    /// The find field had the keys when Settings opened: closing Settings
+    /// gives them back to it.
+    settings_from_find: bool,
+    /// The welcome popup, while it is up: over Settings (inside its
+    /// dialog) when that is open, else over the window.
+    welcome: Option<Entity<WelcomeView>>,
+    /// The window's subscription to the popup's events.
+    welcome_events: Option<Subscription>,
+    /// The window's toasts, drawn last.
+    toasts: ToastState,
+    /// The look's font last pushed to the panes: a look change that keeps
+    /// it (theme, opacity) leaves the panes' fonts alone.
+    look_font: TerminalFont,
     /// The find bar, made at the first ⌘F and kept while closed, so its
     /// query and toggles survive.
     find_bar: Option<Entity<FindBar>>,
@@ -101,11 +125,14 @@ pub struct KimboWindow {
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// How many times [`Self::prompt_hint`] ran (test seam until the toast
-    /// lands with plan 3).
-    prompt_hints: usize,
     _activation: Subscription,
     _look: Subscription,
+    /// Redraws on a settings change (density, toast position, Settings).
+    _settings: Subscription,
+    /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
+    _options: Subscription,
+    /// The window going away, by any route, ends Settings' previews.
+    _released: Subscription,
     _cwd_poll: Task<()>,
 }
 
@@ -233,6 +260,9 @@ impl KimboWindow {
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
+            if focused {
+                this.refocus_dialog(window, cx);
+            }
             #[cfg(target_os = "macos")]
             if blur_probe {
                 crate::platform::scrim_probe::set_blur_radius(
@@ -243,6 +273,19 @@ impl KimboWindow {
         });
         let look_changed =
             cx.observe_global_in::<Look>(window, |this, window, cx| this.apply_look(window, cx));
+        // Per-window values follow the store here, not from `apply`'s
+        // loop over windows: that loop cannot reach the window whose own
+        // handler changed the settings.
+        let settings_changed = cx.observe_global::<SettingsStore>(|this, cx| {
+            let position = settings::apply::toast_position_of(settings::current(cx));
+            this.set_toast_position(position, cx);
+            cx.notify();
+        });
+        let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
+            let options = cx.global::<TerminalOptions>().clone();
+            this.tabs
+                .for_each_view(cx, |terminal, cx| terminal.set_options(&options, cx));
+        });
         // A close the OS starts (not through Kimbo's own lights or menus)
         // saves the session too.
         let this_window = cx.entity().downgrade();
@@ -252,6 +295,14 @@ impl KimboWindow {
                 this.save_final_session(shape);
             });
             true
+        });
+        // However the window goes (the red light, the OS, the last pane
+        // exiting), an uncommitted preview of its Settings (an opacity
+        // drag) must not stay in the other windows.
+        let released = cx.on_release(|this: &mut Self, cx| {
+            if let Some(view) = this.settings.take() {
+                view.update(cx, |v, cx| v.leave(cx));
+            }
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
@@ -312,15 +363,35 @@ impl KimboWindow {
             autosave: None,
             palette: None,
             palette_events: None,
+            settings: None,
+            settings_events: None,
+            // Today's first page.
+            settings_page: SettingsPage::Appearance,
+            settings_from_find: false,
+            welcome: None,
+            welcome_events: None,
+            toasts: {
+                let mut toasts = ToastState::new();
+                toasts.position = settings::apply::toast_position_of(settings::current(cx));
+                toasts
+            },
+            look_font: look.font.clone(),
             find_bar: None,
             find_open: false,
             _find_events: None,
             find_leaf_box: Rc::default(),
-            prompt_hints: 0,
             _activation: activation,
             _look: look_changed,
+            _settings: settings_changed,
+            _options: options_changed,
+            _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
         };
+        // A config.toml or ui-prefs.json that did not parse at launch:
+        // the first window says so, once.
+        for toast in settings::store::take_launch_toasts(cx) {
+            this.show_toast(toast, cx);
+        }
         // The restored state is the baseline: opening writes nothing; the
         // first change does.
         if let Some(mut autosave) = autosave {
@@ -335,8 +406,14 @@ impl KimboWindow {
     fn apply_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let look = look::current(cx).clone();
         self.title_bar.update(cx, |bar, cx| bar.set_look(&look, cx));
-        self.tabs
-            .for_each_view(cx, |terminal, cx| terminal.set_look(&look, cx));
+        let font = (look.font != self.look_font).then(|| look.font.clone());
+        self.tabs.for_each_view(cx, |terminal, cx| {
+            terminal.set_look(&look, cx);
+            if let Some(font) = &font {
+                terminal.set_font(font, window, cx);
+            }
+        });
+        self.look_font = look.font.clone();
         if is_dark(&look) != self.vibrancy_dark {
             self.vibrancy_dark = is_dark(&look);
             refresh_vibrancy(window, self.vibrancy_dark);
@@ -376,8 +453,12 @@ impl KimboWindow {
     /// up the activation, so a flag gpui left set (it clears it only on a
     /// left press) never makes a later press activating, and the result
     /// never outlives the press it was for.
+    ///
+    /// Under an open dialog (Settings, the welcome, the palette) the
+    /// press still uses up the activation but is never activating: no
+    /// pane or tab under the dialog's scrim acts on it.
     fn note_press(&mut self, first_mouse: bool) {
-        self.activating_press = first_mouse && self.activated_since_press;
+        self.activating_press = first_mouse && self.activated_since_press && !self.dialog_open();
         self.activated_since_press = false;
     }
 
@@ -544,6 +625,34 @@ impl KimboWindow {
         self.tabs.set_split_ratio(split, ratio, cx);
     }
 
+    /// Settings, the welcome popup or the command palette is open: it
+    /// holds the keys, and no drop or pointer goes to a pane under it.
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.settings.is_some() || self.welcome.is_some() || self.palette.is_some()
+    }
+
+    /// The window became key with a dialog open but the keys elsewhere (a
+    /// click while the window was not key focused a pane, and the dialog
+    /// did not close then): the dialog takes the keys back, so they never
+    /// sit in a shell hidden under it.
+    fn refocus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            let focus = palette.focus_handle(cx);
+            if !focus.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        } else if let Some(welcome) = &self.welcome {
+            if !welcome.focus_handle(cx).contains_focused(window, cx) {
+                welcome.update(cx, |w, cx| w.take_keys(window, cx));
+            }
+        } else if let Some(dialog) = &self.settings {
+            let focus = dialog.focus_handle(cx);
+            if !focus.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        }
+    }
+
     /// The pane under a file drag and the drag's path count, if any.
     pub fn drop_target(&self) -> Option<(PaneId, usize)> {
         self.drop_target
@@ -572,6 +681,13 @@ impl KimboWindow {
         if self.drop_paths.is_none() {
             self.drop_paths = Some(paths.to_vec());
         }
+        // Under a dialog no pane is a target (the drop ends there unused).
+        if self.dialog_open() {
+            if self.drop_target.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
         let next = if inside {
             Some((pane, paths.len()))
         } else if self.drop_target.is_some_and(|(p, _)| p == pane) {
@@ -587,8 +703,10 @@ impl KimboWindow {
 
     /// The button went up during a file drag: the files are dropped on the
     /// pane under the pointer, or the focused pane when the pointer is
-    /// under none (tab row, status bar). Returns whether a file drag ended
-    /// here.
+    /// under none (tab row, status bar). Under an open dialog (Settings,
+    /// the welcome, the palette) the drop goes nowhere: those hold the
+    /// keys, and the pane under them is hidden. Returns whether a file
+    /// drag ended here.
     ///
     /// Not through gpui's `on_drop`: it hit-tests with hover, and gpui
     /// keeps a window in keyboard mode, where nothing is hovered, until a
@@ -600,7 +718,7 @@ impl KimboWindow {
         };
         let pane = self.drop_target.take().map(|(pane, _)| pane);
         cx.notify();
-        if self.tabs.is_empty() || paths.is_empty() {
+        if self.dialog_open() || self.tabs.is_empty() || paths.is_empty() {
             return true;
         }
         // A tab switched mid-drag: the target is no longer in front, so
@@ -783,12 +901,32 @@ impl KimboWindow {
     }
 
     /// A primary press on tab `ix` at `x`: a click or the start of a drag
-    /// ([`crate::tab_drag`]).
+    /// ([`crate::tab_drag`]). Under an open dialog no tab press starts:
+    /// its scrim covers the tab row.
     pub(crate) fn press_tab(&mut self, ix: usize, x: f32) {
+        if self.dialog_open() {
+            return;
+        }
         if ix < self.tabs.len() {
             let id = self.tabs.id(ix);
             self.tab_strip.press(id, x);
         }
+    }
+
+    /// Whether a tab press is held and the strip owns the pointer
+    /// ([`tab_drag_catcher`]). A press still held when a dialog opened is
+    /// forgotten: under Settings, the welcome or the palette the catcher
+    /// never acts.
+    fn tab_press_live(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.tab_strip.pressed() {
+            return false;
+        }
+        if self.dialog_open() {
+            self.tab_strip.forget();
+            cx.notify();
+            return false;
+        }
+        true
     }
 
     /// The pointer moved to `x` while a tab press is held (`held`: the
@@ -934,18 +1072,14 @@ impl KimboWindow {
         self.focused
     }
 
-    /// Debug key (⌘⇧T): the next theme of the shared look
-    /// ([`look::cycle_theme`]). With a `Startup` global the new theme's slug
-    /// (e.g. "kimbo-light") is saved to Kimbo Next's own `config.toml`
-    /// ([`crate::data::DataPaths::save_theme`]). Returns that slug.
+    /// Debug key: the next theme of the shared look
+    /// ([`look::cycle_theme`]), saved through the settings store (Kimbo
+    /// Next's own `config.toml`). Returns the new theme's slug.
     pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
         look::cycle_theme(cx);
         let slug = look::current(cx).theme.slug.clone();
-        if let Some(startup) = cx.try_global::<Startup>() {
-            if let Err(error) = startup.data.save_theme(&slug) {
-                log::warn!("could not save the theme: {error:#}");
-            }
-        }
+        let name = slug.clone();
+        settings::update(cx, |s| s.config.theme.name = name);
         slug
     }
 
@@ -974,6 +1108,69 @@ impl KimboWindow {
         self.status_shown.as_ref()
     }
 
+    /// Shows `toast` in this window. A fifth live toast drops the oldest.
+    pub fn show_toast(&mut self, toast: Toast, cx: &mut Context<Self>) -> ToastId {
+        let duration = toast.duration;
+        let id = self.toasts.push(toast, |id| {
+            duration.map(|duration| {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(duration).await;
+                    let _ = this.update(cx, |this, cx| this.dismiss_toast(id, cx));
+                })
+            })
+        });
+        cx.notify();
+        id
+    }
+
+    /// Dismisses a toast: it plays its exit (none with reduce motion), then
+    /// goes. An unknown or already leaving id does nothing.
+    pub fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
+        let reduce = cx.reduce_motion();
+        let Some(ix) = self
+            .toasts
+            .entries
+            .iter()
+            .position(|e| e.id == id && !e.leaving)
+        else {
+            return;
+        };
+        if reduce {
+            self.toasts.entries.remove(ix);
+        } else {
+            let entry = &mut self.toasts.entries[ix];
+            entry.leaving = true;
+            entry.timer = Some(
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(toast::MOTION).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.toasts.entries.retain(|e| e.id != id);
+                        cx.notify();
+                    });
+                }),
+            );
+        }
+        cx.notify();
+    }
+
+    /// The toasts that are up (not leaving), oldest first.
+    pub fn toasts(&self) -> Vec<ToastInfo> {
+        self.toasts.info()
+    }
+
+    /// Where this window's toasts sit.
+    pub fn toast_position(&self) -> ToastPosition {
+        self.toasts.position
+    }
+
+    /// Where toasts sit; those showing move at once.
+    pub fn set_toast_position(&mut self, position: ToastPosition, cx: &mut Context<Self>) {
+        if self.toasts.position != position {
+            self.toasts.position = position;
+            cx.notify();
+        }
+    }
+
     /// The command palette, while it is open.
     pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
         self.palette.as_ref()
@@ -987,6 +1184,10 @@ impl KimboWindow {
             palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
             return;
         }
+        // Settings (and a welcome) close first, so their focus leaving
+        // does not close the palette in turn.
+        self.close_settings(window, cx);
+        self.close_welcome(window, cx);
         // Mascot hook: the mascot block plays "curious" here.
         let target = self
             .tabs
@@ -1011,7 +1212,8 @@ impl KimboWindow {
                 let path = path.clone();
                 this.close_palette(window, cx);
                 // Mascot hook: the mascot block plays "excited" here.
-                this.new_tab_in(Some(path), window, cx);
+                this.new_tab_in(Some(path.clone()), window, cx);
+                settings::update(cx, |s| s.prefs.last_workspace = Some(path));
             }
             PaletteEvent::ActivateTab(id) => {
                 // By identity: a tab may have closed since the palette
@@ -1047,6 +1249,80 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The Settings dialog, while it is open.
+    pub fn settings_view(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref()
+    }
+
+    /// Opens Settings at `page` (`None`: the page shown last in this
+    /// window), or switches an open dialog to `page`. The palette closes
+    /// first; the dialog takes the keys.
+    pub fn open_settings(
+        &mut self,
+        page: Option<SettingsPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = page.unwrap_or(self.settings_page);
+        self.settings_page = page;
+        if let Some(view) = &self.settings {
+            view.update(cx, |v, cx| v.set_page(page, window, cx));
+            return;
+        }
+        self.close_palette(window, cx);
+        self.close_welcome(window, cx);
+        self.settings_from_find = self.find_open
+            && self.find_bar.as_ref().is_some_and(|bar| {
+                gpui::Focusable::focus_handle(bar.read(cx), cx).contains_focused(window, cx)
+            });
+        // Mascot hook: the mascot block plays "curious" here.
+        let view = cx.new(|cx| SettingsView::new(page, window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            SettingsEvent::Dismiss => this.close_settings(window, cx),
+            SettingsEvent::ShowWelcome => this.show_welcome(window, cx),
+        });
+        self.settings = Some(view);
+        self.settings_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes Settings and gives the keys back to the find field when it
+    /// had them before Settings opened (and the bar is still open), else
+    /// to the focused pane of the tab in front, or to the window when it
+    /// has no terminal.
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            return;
+        }
+        // A welcome over the dialog goes with it.
+        self.close_welcome(window, cx);
+        let Some(view) = self.settings.take() else {
+            return;
+        };
+        view.update(cx, |v, cx| v.leave(cx));
+        self.settings_page = view.read(cx).page();
+        self.settings_events = None;
+        let from_find = std::mem::take(&mut self.settings_from_find);
+        let find = self
+            .find_bar
+            .as_ref()
+            .filter(|_| from_find && self.find_open)
+            .map(|bar| gpui::Focusable::focus_handle(bar.read(cx), cx));
+        if let Some(focus) = find {
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
+        match self.tabs.active_view() {
+            Some(view) => {
+                let focus = view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            None => window.focus(&self.focus_handle, cx),
+        }
+        cx.notify();
+    }
+
     /// The find bar, if it was ever opened (it is kept while closed).
     pub fn find_bar(&self) -> Option<&Entity<FindBar>> {
         self.find_bar.as_ref()
@@ -1066,18 +1342,24 @@ impl KimboWindow {
         self.prompt_hint(window, cx);
     }
 
-    /// The hint for a prompt jump without shell integration.
-    // MERGE(plan 3): replace the body with `Toast::info("Jump-to-prompt
-    // needs shell integration").detail("Enable Kimbo shell integration in
-    // Settings to use prompt jumps.")`, 4 s, `on_click` calling
-    // `open_settings(Some(SettingsPage::Kimbo))`, shown with `show_toast`.
-    fn prompt_hint(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.prompt_hints += 1;
-    }
-
-    /// How many times the prompt hint was raised (test seam).
-    pub fn prompt_hint_count(&self) -> usize {
-        self.prompt_hints
+    /// The hint for a prompt jump without shell integration (today's
+    /// toast); a click opens Settings at the Kimbo page.
+    fn prompt_hint(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let toast = Toast::info("Jump-to-prompt needs shell integration")
+            .detail("Enable Kimbo shell integration in Settings to use prompt jumps.")
+            .duration(Duration::from_secs(4))
+            .on_click(move |window, cx| {
+                // The click runs inside this window's own listener: open
+                // Settings once that update ends.
+                let this = this.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                    });
+                });
+            });
+        self.show_toast(toast, cx);
     }
 
     /// The find bar is open.
@@ -1093,8 +1375,25 @@ impl KimboWindow {
 
     /// ⌘F: opens the find bar on the focused pane of the tab in front,
     /// with the keys in its field and its text selected (a kept query
-    /// searches again at once), or closes it.
+    /// searches again at once), or closes it. From an open Settings it
+    /// closes Settings and puts the keys in the field (one overlay holds
+    /// the keys at a time, as the palette does with ruling S8-2).
     pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.close_settings(window, cx);
+            if self.find_open {
+                if let Some(bar) = self.find_bar.clone() {
+                    bar.update(cx, |bar, cx| {
+                        bar.field()
+                            .update(cx, |field, cx| field.select_all_text(cx));
+                    });
+                    let focus = gpui::Focusable::focus_handle(bar.read(cx), cx);
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }
+                return;
+            }
+        }
         if self.find_open {
             self.close_find(window, cx);
             return;
@@ -1147,6 +1446,76 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The welcome popup, while it is up.
+    pub fn welcome(&self) -> Option<&Entity<WelcomeView>> {
+        self.welcome.as_ref()
+    }
+
+    /// Shows the welcome popup (one already up stays). Over an open
+    /// Settings it sits inside the dialog's focus tree, so Settings stays
+    /// open under it.
+    pub fn show_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.welcome.is_some() {
+            return;
+        }
+        let view = cx.new(|cx| WelcomeView::new(window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            WelcomeEvent::Dismiss { never_again } => {
+                if *never_again {
+                    settings::update(cx, |s| s.config.welcome.show_on_startup = false);
+                }
+                this.close_welcome(window, cx);
+            }
+        });
+        if let Some(dialog) = &self.settings {
+            let overlay = view.clone().into();
+            dialog.update(cx, |d, cx| d.set_overlay(Some(overlay), cx));
+        }
+        self.welcome = Some(view);
+        self.welcome_events = Some(events);
+        cx.notify();
+    }
+
+    /// Closes the welcome popup. When it had the keys they go back to
+    /// Settings if that is open, else to the focused pane of the tab in
+    /// front (or the window). When the focus already left it, it stays
+    /// where it went.
+    pub fn close_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.welcome.take() else {
+            return;
+        };
+        self.welcome_events = None;
+        let had_keys = view.read(cx).focus_handle(cx).contains_focused(window, cx);
+        match &self.settings {
+            Some(dialog) => {
+                dialog.update(cx, |d, cx| d.set_overlay(None, cx));
+                if had_keys {
+                    let focus = dialog.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+            }
+            None if had_keys => match self.tabs.active_view() {
+                Some(view) => {
+                    let focus = view.read(cx).focus_handle().clone();
+                    window.focus(&focus, cx);
+                }
+                None => window.focus(&self.focus_handle, cx),
+            },
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// ⌘,: closed, open at the page shown last; open, close (today's
+    /// `toggleSettings`).
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.close_settings(window, cx);
+        } else {
+            self.open_settings(None, window, cx);
+        }
+    }
+
     /// The focused pane or the tab in front may have changed: an open find
     /// bar moves to the focused pane (ruling A3), clearing the old one's
     /// highlights. A window whose last terminal went closes the bar.
@@ -1192,7 +1561,9 @@ impl Render for KimboWindow {
         }
         // Only a pane of the tab in front shows the drop target.
         let drop = self.drop_target.filter(|(pane, _)| {
-            !self.tabs.is_empty() && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
+            !self.dialog_open()
+                && !self.tabs.is_empty()
+                && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
         });
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);
@@ -1235,9 +1606,10 @@ impl Render for KimboWindow {
             cx,
         );
         let status = status_bar_with(self.status_shown.as_ref(), look);
-        // It sits over the find bar's next and close buttons, so it steps
+        // The badge hides while Settings is open (Part 1 section 18). It
+        // also sits over the find bar's next and close buttons, so it steps
         // aside while the bar is open in this window.
-        let mascot = (!self.find_open)
+        let mascot = (!self.find_open && self.settings.is_none())
             .then(|| badge(&look.mascot, look))
             .flatten();
         div()
@@ -1275,6 +1647,7 @@ impl Render for KimboWindow {
             // the last 2 s is not lost. The action then bubbles up.
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.save_session_blocking(cx);
+                settings::store::flush_blocking(cx);
                 cx.propagate();
             }))
             // ⌘N with this window in front: the new one cascades from it.
@@ -1316,6 +1689,20 @@ impl Render for KimboWindow {
                 } else {
                     this.open_palette(PaletteMode::Projects, window, cx);
                 }
+            }))
+            .on_action(
+                cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
+            )
+            // Palette rows: open at the page, or switch an open dialog to it
+            // (today's `openSettingsToCategory`).
+            .on_action(cx.listener(|this, _: &OpenSettingsAppearance, window, cx| {
+                this.open_settings(Some(SettingsPage::Appearance), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettingsFont, window, cx| {
+                this.open_settings(Some(SettingsPage::Font), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettingsKeybinds, window, cx| {
+                this.open_settings(Some(SettingsPage::Keybinds), window, cx)
             }))
             // A held ⌘W or ⌘⇧W closes once: each repeat of the key would
             // close the next pane or tab, then the window.
@@ -1368,6 +1755,21 @@ impl Render for KimboWindow {
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
+            // Settings: above the palette slot (and plan 4's find bar),
+            // below the toasts.
+            .children(self.settings.clone())
+            // The welcome, when Settings is not open (else the dialog
+            // draws it).
+            .children(
+                self.welcome
+                    .clone()
+                    .filter(|_| self.settings.is_none())
+                    .map(|welcome| div().absolute().top_0().left_0().size_full().child(welcome)),
+            )
+            // Last of all, and deferred above the other deferred layers:
+            // over the palette, Settings, the welcome (also when Settings
+            // draws it) and an open listbox.
+            .children(toast_layer(&self.toasts, cx))
     }
 }
 
@@ -1405,7 +1807,9 @@ fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
         move |_, _, window, _| {
             let moves = root.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase != DispatchPhase::Capture || !moves.read(cx).tab_strip.pressed() {
+                if phase != DispatchPhase::Capture
+                    || !moves.update(cx, |root, cx| root.tab_press_live(cx))
+                {
                     return;
                 }
                 let held = event.pressed_button == Some(MouseButton::Left);
@@ -1416,7 +1820,9 @@ fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
             });
             let downs = root.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-                if phase != DispatchPhase::Capture || !downs.read(cx).tab_strip.pressed() {
+                if phase != DispatchPhase::Capture
+                    || !downs.update(cx, |root, cx| root.tab_press_live(cx))
+                {
                     return;
                 }
                 if event.button == MouseButton::Left {
@@ -1430,7 +1836,9 @@ fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
             });
             let ups = root.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || !ups.read(cx).tab_strip.pressed() {
+                if phase != DispatchPhase::Capture
+                    || !ups.update(cx, |root, cx| root.tab_press_live(cx))
+                {
                     return;
                 }
                 if event.button == MouseButton::Left {
@@ -1441,11 +1849,12 @@ fn tab_drag_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
             });
             let wheels = root.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
-                if phase != DispatchPhase::Capture {
+                if phase != DispatchPhase::Capture
+                    || !wheels.update(cx, |root, cx| root.tab_press_live(cx))
+                {
                     return;
                 }
-                let strip = &wheels.read(cx).tab_strip;
-                if strip.pressed() && !strip.contains(event.position) {
+                if !wheels.read(cx).tab_strip.contains(event.position) {
                     cx.stop_propagation();
                 }
             });
@@ -1506,12 +1915,21 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
     open_window_with(options, cx)
 }
 
+/// Opens the first window at launch ([`crate::run`]): the main window,
+/// with the welcome popup while `welcome.show_on_startup` is on. Windows
+/// from ⌘N never show it.
+pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let options = main_window_options(cx);
+    let welcome = settings::current(cx).config.welcome.show_on_startup;
+    open_window_as(Opening::Session, welcome, options, cx)
+}
+
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
 /// the launch's default folder, whatever the saved session holds, and no
 /// session autosave. Centred: used when no window is in front.
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
-    open_window_as(Opening::Fresh, options, cx)
+    open_window_as(Opening::Fresh, false, options, cx)
 }
 
 /// How far a new window sits right of and below the window in front.
@@ -1534,7 +1952,7 @@ pub(crate) fn open_fresh_window_from(
         None => Bounds::new(front.origin + gpui::point(CASCADE, CASCADE), front.size),
     };
     options.window_bounds = Some(WindowBounds::Windowed(bounds));
-    open_window_as(Opening::Fresh, options, cx)
+    open_window_as(Opening::Fresh, false, options, cx)
 }
 
 /// Where a window cascaded from `front` goes: [`CASCADE`] right and down,
@@ -1572,11 +1990,12 @@ pub(crate) fn open_window_with(
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
-    open_window_as(Opening::Session, options, cx)
+    open_window_as(Opening::Session, false, options, cx)
 }
 
 fn open_window_as(
     opening: Opening,
+    welcome: bool,
     options: WindowOptions,
     cx: &mut App,
 ) -> Task<Result<WindowHandle<KimboWindow>>> {
@@ -1585,7 +2004,11 @@ fn open_window_as(
         // lights so only Kimbo's are visible.
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
-        cx.new(|cx| KimboWindow::new(opening, window, cx))
+        let root = cx.new(|cx| KimboWindow::new(opening, window, cx));
+        if welcome {
+            root.update(cx, |root, cx| root.show_welcome(window, cx));
+        }
+        root
     })
 }
 
