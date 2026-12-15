@@ -1377,6 +1377,42 @@ async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
     assert_eq!(saves_run(&mut vcx_a), saves, "nothing saved");
 }
 
+/// T11 follow-up: closing the whole window (the red light, Window >
+/// Close) in the middle of an opacity drag puts the saved opacity back in
+/// the other windows, and saves nothing.
+#[gpui::test]
+async fn closing_the_window_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let saves = saves_run(&mut vcx_a);
+
+    open_general(&mut vcx_a, a);
+    drag_opacity_to_40(&mut vcx_a);
+    draw(&mut vcx_b);
+    let bar_alpha = |vcx: &mut VisualTestContext| {
+        b.update(vcx, |root, _, cx| root.title_bar().read(cx).background().a)
+            .expect("window B")
+    };
+    assert!((bar_alpha(&mut vcx_b) - 0.4).abs() < 1e-3, "B previews too");
+
+    // Same route as the red light and Window > Close.
+    vcx_a.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::CloseWindow), cx));
+    vcx_b.run_until_parked();
+    assert!(
+        a.update(&mut vcx_b, |_, _, _| ()).is_err(),
+        "window A closed"
+    );
+    let opacity = vcx_b.update(|_, cx| kimbo_next::look::current(cx).opacity);
+    assert_eq!(opacity, 1.0, "the saved opacity is back");
+    draw(&mut vcx_b);
+    assert_eq!(bar_alpha(&mut vcx_b), 1.0, "B's title bar is opaque again");
+    assert_eq!(current_settings(&mut vcx_b).prefs.background_opacity, 100);
+    assert_eq!(saves_run(&mut vcx_b), saves, "nothing saved");
+}
+
 // ---------------------------------------------------------------------------
 // The Appearance page
 // ---------------------------------------------------------------------------

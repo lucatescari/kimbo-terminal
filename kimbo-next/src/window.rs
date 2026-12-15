@@ -93,6 +93,8 @@ pub struct KimboWindow {
     _settings: Subscription,
     /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     _options: Subscription,
+    /// The window going away, by any route, ends Settings' previews.
+    _released: Subscription,
     _cwd_poll: Task<()>,
 }
 
@@ -248,6 +250,14 @@ impl KimboWindow {
             });
             true
         });
+        // However the window goes (the red light, the OS, the last pane
+        // exiting), an uncommitted preview of its Settings (an opacity
+        // drag) must not stay in the other windows.
+        let released = cx.on_release(|this: &mut Self, cx| {
+            if let Some(view) = this.settings.take() {
+                view.update(cx, |v, cx| v.leave(cx));
+            }
+        });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
         let (cwds, active) = startup.unwrap_or((vec![None], 0));
@@ -316,6 +326,7 @@ impl KimboWindow {
             _look: look_changed,
             _settings: settings_changed,
             _options: options_changed,
+            _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
         };
         // A config.toml or ui-prefs.json that did not parse at launch:
