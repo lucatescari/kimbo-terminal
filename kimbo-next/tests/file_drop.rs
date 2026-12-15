@@ -341,6 +341,11 @@ async fn drop_quotes_hostile_names(cx: &mut TestAppContext) {
         "/tmp/it's here",
         "/tmp/$(touch ~/pwned1)",
         "/tmp/`touch ~/pwned2`",
+        // Breaks out of single quotes in fish, where `\'` escapes the
+        // quote, alone and split over two names.
+        "/tmp/a\\' ; touch ~/pwned3 ; '",
+        "/tmp/x\\",
+        "; touch ~/pwned4 #",
     ];
     let ok = vcx.update(|_, cx| v.read(cx).pane().write(b"printf '%s\\n' "));
     assert!(ok, "the shell took the input");
@@ -369,7 +374,7 @@ async fn drop_quotes_hostile_names(cx: &mut TestAppContext) {
             "{name:?} came back verbatim on a row of its own: {rows:#?}"
         );
     }
-    for side_effect in ["pwned1", "pwned2"] {
+    for side_effect in ["pwned1", "pwned2", "pwned3", "pwned4"] {
         assert!(
             !home.join(side_effect).exists(),
             "{side_effect} exists: a dropped name ran"

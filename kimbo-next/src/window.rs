@@ -493,6 +493,10 @@ impl KimboWindow {
         if self.tabs.is_empty() || paths.is_empty() {
             return true;
         }
+        // A tab switched mid-drag: the target is no longer in front, so
+        // the drop goes to the focused pane, as render shows it.
+        let front = self.tabs.panes(self.tabs.active());
+        let pane = pane.filter(|pane| front.view(*pane).is_some());
         let pane = pane.unwrap_or_else(|| self.tabs.panes(self.tabs.active()).active());
         self.tabs.drop_paths(pane, &paths, window, cx);
         self.autosave_now(cx);

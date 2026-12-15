@@ -16,24 +16,32 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-/// `path` as one POSIX shell word: single-quoted, each `'` written as
-/// `'\''`. Control characters other than `\n` (C0, DEL, C1) and bytes that
-/// are not UTF-8 are written as `$'\ooo'` escapes outside the quotes.
+/// `path` as one shell word: single-quoted runs, with each `'` written as
+/// `\'` and each `\` as `\\` outside the quotes (fish lets a backslash
+/// escape a quote inside single quotes; POSIX shells do not, and every
+/// shell reads both escapes the same way unquoted). Control characters
+/// other than `\n` (C0, DEL, C1) and bytes that are not UTF-8 are written
+/// as `$'\ooo'` escapes outside the quotes.
 pub fn quote_path(path: &Path) -> String {
     let bytes = path.as_os_str().as_bytes();
     let mut out = String::with_capacity(bytes.len() + 2);
     // Whether a single-quoted run is open.
     let mut open = false;
     let quoted = |out: &mut String, open: &mut bool, c: char| {
+        if c == '\'' || c == '\\' {
+            if *open {
+                out.push('\'');
+                *open = false;
+            }
+            out.push('\\');
+            out.push(c);
+            return;
+        }
         if !*open {
             out.push('\'');
             *open = true;
         }
-        if c == '\'' {
-            out.push_str("'\\''");
-        } else {
-            out.push(c);
-        }
+        out.push(c);
     };
     let escaped = |out: &mut String, open: &mut bool, raw: &[u8]| {
         if *open {
@@ -104,6 +112,18 @@ mod tests {
         assert_eq!(q("/tmp/`x`"), "'/tmp/`x`'");
         assert_eq!(q("/tmp/a\nb"), "'/tmp/a\nb'");
         assert_eq!(q("/tmp/Grüße"), "'/tmp/Grüße'");
+    }
+
+    /// fish lets `\` escape a quote inside single quotes, so a backslash
+    /// is written outside the quotes, where every shell reads `\\` as one.
+    #[test]
+    fn backslash_is_written_outside_the_quotes() {
+        assert_eq!(q(r"/a\"), r"'/a'\\");
+        assert_eq!(q(r"\x"), r"\\'x'");
+        assert_eq!(
+            q(r"/tmp/a\' ; touch ~/p ; '"),
+            r"'/tmp/a'\\\'' ; touch ~/p ; '\'"
+        );
     }
 
     /// Control characters other than the newline never reach the tty as
