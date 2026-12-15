@@ -1865,6 +1865,10 @@ impl KimboWindow {
         if self.dialog_open() {
             return false;
         }
+        // The mascot menu would paint over the dialog's scrim.
+        self.mascot.update(cx, |m, cx| {
+            m.close_menu(cx);
+        });
         let view = cx.new(|cx| ConfirmView::new(spec, window, cx));
         let mut answer = Some(answer);
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {

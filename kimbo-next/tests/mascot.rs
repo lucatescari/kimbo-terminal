@@ -393,6 +393,37 @@ async fn menu_hides_for_the_session(cx: &mut TestAppContext) {
     );
 }
 
+/// A confirm dialog (here a link's question) closes the open menu, so it
+/// never paints over the dialog's scrim.
+#[gpui::test]
+async fn a_dialog_closes_the_menu(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let b = badge(&mut vcx);
+    right_click(&mut vcx, b.center());
+    assert!(vcx.debug_bounds("mascot-menu").is_some(), "the menu opened");
+    let url = format!(
+        "{}://open?path={}",
+        kimbo_next::os::URL_SCHEME,
+        home.to_str().unwrap().replace('/', "%2F")
+    );
+    vcx.update(|_, cx| kimbo_next::os::handle_open_urls(vec![url], cx));
+    draw(&mut vcx);
+    assert!(
+        handle
+            .update(&mut vcx, |root, _, _| root.confirm().is_some())
+            .unwrap(),
+        "the question is up"
+    );
+    assert!(
+        vcx.debug_bounds("mascot-menu").is_none(),
+        "the menu closed under the dialog"
+    );
+    assert!(!handle
+        .update(&mut vcx, |root, _, cx| root.mascot().read(cx).menu_open())
+        .unwrap());
+}
+
 #[gpui::test]
 async fn menu_opens_kimbo_settings(cx: &mut TestAppContext) {
     install(cx);
