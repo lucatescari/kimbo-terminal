@@ -290,6 +290,11 @@ fn preview_session_leaves_todays_files_untouched() {
     assert_eq!(result["tabs_final"], 3);
     let moved = canon(&h.join("work"));
     assert_eq!(result["moved_title"], moved.display().to_string());
+    assert_eq!(
+        result["new_tab_title"],
+        moved.display().to_string(),
+        "⌘T opens in the front tab's live folder"
+    );
 
     // The saved session: the third tab's shell exited (gone), the first
     // tab was brought to the front (active 0, not the saved 1), the first

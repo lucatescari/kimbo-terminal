@@ -176,18 +176,17 @@ impl Tabs {
         self.tabs.iter().map(|tab| tab.cwd.clone()).collect()
     }
 
+    /// Tab `ix`'s shell's live folder (from the OS), `None` when it cannot
+    /// be read.
+    pub fn live_cwd(&self, ix: usize, cx: &gpui::App) -> Option<PathBuf> {
+        self.tabs.get(ix)?.view.read(cx).pane().shell_cwd()
+    }
+
     /// The folder each tab's session entry saves, in tab order: the
     /// shell's live folder, else the folder the tab was opened in.
     pub fn session_cwds(&self, cx: &gpui::App) -> Vec<Option<PathBuf>> {
-        self.tabs
-            .iter()
-            .map(|tab| {
-                tab.view
-                    .read(cx)
-                    .pane()
-                    .shell_cwd()
-                    .or_else(|| tab.cwd.clone())
-            })
+        (0..self.tabs.len())
+            .map(|ix| self.live_cwd(ix, cx).or_else(|| self.tabs[ix].cwd.clone()))
             .collect()
     }
 

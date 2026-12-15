@@ -14,7 +14,9 @@
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file.
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
-//! 6. End the third tab's shell (`exit`), wait for the tab to close, then
+//! 6. Bring the first tab to the front and press ⌘T (the `NewTab`
+//!    action): the new tab reports its folder, then closes.
+//! 7. End the third tab's shell (`exit`), wait for the tab to close, then
 //!    bring the first tab to the front. Both are saved by the session
 //!    autosave; the self-test waits for those writes before it reports.
 
@@ -76,6 +78,7 @@ struct Report {
     imported_theme: Option<String>,
     tabs_after: usize,
     moved_title: String,
+    new_tab_title: String,
     tabs_final: usize,
 }
 
@@ -90,6 +93,7 @@ impl Report {
             "imported_theme": self.imported_theme,
             "tabs_after": self.tabs_after,
             "moved_title": self.moved_title,
+            "new_tab_title": self.new_tab_title,
             "tabs_final": self.tabs_final,
         })
     }
@@ -190,6 +194,25 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     let moved_title =
         wait_for_label(&window, 0, cx, |l| l.starts_with('/') && *l != before).await?;
 
+    // ⌘T with the first tab in front opens in its live folder.
+    window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
+    // A key press lands on a drawn frame; draw one so the front tab's
+    // terminal is in it (gpui routes the action from its focus node).
+    let any: AnyWindowHandle = window.into();
+    cx.update_window(any, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_action(Box::new(crate::NewTab), cx)
+    })?;
+    // The action is handled on a later cycle.
+    while window.read_with(cx, |root, _| root.tabs().len())? != tabs_after + 1 {
+        cx.background_executor().timer(POLL).await;
+    }
+    let new_ix = tabs_after;
+    wait_for_frame(&window, new_ix, cx).await?;
+    send(&window, new_ix, TITLE_COMMAND, cx)?;
+    let new_tab_title = wait_for_label(&window, new_ix, cx, |l| l.starts_with('/')).await?;
+    window.update(cx, |root, window, cx| root.close_tab(new_ix, window, cx))?;
+
     send(&window, 2, b"exit\n", cx)?;
     loop {
         if window.read_with(cx, |root, _| root.tabs().len())? == tabs_after - 1 {
@@ -207,6 +230,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
 
     Ok(Report {
         moved_title,
+        new_tab_title,
         tabs_final,
         tab_titles,
         startup_theme,

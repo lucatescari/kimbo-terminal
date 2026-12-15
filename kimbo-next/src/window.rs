@@ -190,11 +190,15 @@ impl KimboWindow {
         &mut self.tabs
     }
 
-    /// Opens a tab in front (⌘T). A shell that cannot start is logged and
-    /// no tab opens.
+    /// Opens a tab in front (⌘T), in the front tab's folder (see below). A
+    /// shell that cannot start is logged and no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // With `Startup` a new tab opens in HOME, as in today's Kimbo.
-        let cwd = cx.try_global::<Startup>().and_then(|s| s.launch_dir(None));
+        // With `Startup`, as in today's Kimbo: the front tab's live folder,
+        // else HOME. Without it, the launch's default (tests, the bench).
+        let cwd = cx.try_global::<Startup>().and_then(|s| {
+            let front = self.tabs.live_cwd(self.tabs.active(), cx);
+            s.launch_dir(front)
+        });
         if let Err(error) = self
             .tabs
             .new_tab_at(cwd, &self.theme, self.opacity, window, cx)
