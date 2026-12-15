@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use crate::data::{DataPaths, OrderedWriter, SESSION_FILE};
 use crate::look::{self, Look};
-use crate::session::{self, SessionFile, ShapeNode};
+use crate::session::{self, SessionFile, ShapeNode, WindowEntry};
 use crate::settings::apply::look_for;
 use crate::settings::model::{OpenOnLaunch, Settings};
 
@@ -27,6 +27,16 @@ pub struct Startup {
     /// Which tabs depends on `prefs.startup` ([`Startup::load`]).
     pub tabs: Vec<Option<PathBuf>>,
     pub active: usize,
+    /// With `OpenOnLaunch::Last`, the saved windows in order: the launch
+    /// opens one window per entry ([`crate::open_launch_windows`]), each
+    /// with its split trees and scrollback. Empty otherwise (one window
+    /// from `tabs`).
+    pub windows: Vec<WindowEntry>,
+    /// The key of the saved window that was in front last.
+    pub focused: Option<String>,
+    /// Scrollback bytes the launch may still replay, all restored panes
+    /// together (starts at the save's own cap, `MAX_SESSION_BYTES`).
+    pub restore_budget: usize,
     /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
     pub home: Option<PathBuf>,
 }
@@ -39,8 +49,17 @@ impl Startup {
     /// `prefs.last_workspace` when it is an existing folder, else at home.
     pub fn load(data: DataPaths, settings: &Settings) -> Startup {
         let look = look_for(settings, Some(&data));
+        let mut windows = Vec::new();
+        let mut focused = None;
         let (tabs, active) = match settings.prefs.startup {
-            OpenOnLaunch::Last => session_tabs(data.load_session().as_ref()),
+            OpenOnLaunch::Last => {
+                let session = data.load_session();
+                if let Some(s) = &session {
+                    windows = s.windows.clone();
+                    focused = s.focused.clone();
+                }
+                session_tabs(session.as_ref())
+            }
             OpenOnLaunch::Home => (vec![None], 0),
             OpenOnLaunch::Workspace => (
                 vec![settings.prefs.last_workspace.clone().filter(|p| p.is_dir())],
@@ -56,6 +75,9 @@ impl Startup {
             look,
             tabs,
             active,
+            windows,
+            focused,
+            restore_budget: crate::session::book::MAX_SESSION_BYTES,
             home,
         }
     }
@@ -215,6 +237,7 @@ mod tests {
                 })
                 .collect(),
             saved_at: 0,
+            focused: None,
         }
     }
 

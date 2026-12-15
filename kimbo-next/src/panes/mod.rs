@@ -50,6 +50,26 @@ impl PaneGroup {
         }
     }
 
+    /// A restored tab's panes: `tree` with a slot for each of its leaves,
+    /// `active` focused (the first leaf when it is not one of them).
+    pub(crate) fn restored(
+        tree: PaneTree,
+        panes: HashMap<PaneId, PaneSlot>,
+        active: PaneId,
+    ) -> Self {
+        debug_assert!(tree.leaves().iter().all(|id| panes.contains_key(id)));
+        let active = if panes.contains_key(&active) {
+            active
+        } else {
+            tree.leaves()[0]
+        };
+        PaneGroup {
+            tree,
+            active,
+            panes,
+        }
+    }
+
     /// The focused pane.
     pub fn active(&self) -> PaneId {
         self.active

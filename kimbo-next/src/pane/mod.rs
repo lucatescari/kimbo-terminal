@@ -88,6 +88,11 @@ pub struct PaneOptions {
     /// History the engine keeps. The caller creates the engine with it
     /// ([`PaneOptions::create_engine`]).
     pub scrollback_lines: usize,
+    /// Bytes fed to the engine before the shell starts (a restored pane's
+    /// scrollback, made safe by `session::restore::replay_bytes`). What
+    /// the engine answers or raises while reading them is dropped: no
+    /// reply reaches the shell and no event the app.
+    pub preload: Option<Vec<u8>>,
 }
 
 impl Default for PaneOptions {
@@ -101,6 +106,7 @@ impl Default for PaneOptions {
             rows: 24,
             cell_px: (8, 16),
             scrollback_lines: kimbo_config::config::ScrollbackConfig::default().lines,
+            preload: None,
         }
     }
 }
@@ -194,8 +200,20 @@ impl ReaderProbe {
 impl Pane {
     /// Start the shell and the reader thread. The engine is resized to the
     /// options' size and cell size before it sees any output.
-    pub fn spawn(mut engine: Box<dyn TerminalEngine>, opts: PaneOptions) -> anyhow::Result<Pane> {
+    pub fn spawn(
+        mut engine: Box<dyn TerminalEngine>,
+        mut opts: PaneOptions,
+    ) -> anyhow::Result<Pane> {
         engine.resize(opts.cols, opts.rows, opts.cell_px);
+        if let Some(bytes) = opts.preload.take() {
+            engine.feed(&bytes);
+            // Replies to queries and events from the replay go nowhere:
+            // there is no shell yet, and the app must not act on them.
+            drop(engine.take_pty_output());
+            let mut events = Vec::new();
+            engine.drain_events(&mut events);
+            drop(events);
+        }
         let start_cwd = opts
             .cwd
             .as_ref()

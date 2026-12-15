@@ -4,6 +4,7 @@
 pub mod ansi;
 pub mod book;
 pub mod model;
+pub mod restore;
 pub mod scrollback_file;
 
 pub use model::{

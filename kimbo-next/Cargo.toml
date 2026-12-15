@@ -208,6 +208,13 @@ name = "theme_pixels"
 path = "tests/theme_pixels.rs"
 harness = false
 
+# A restored pane's scrollback in real Metal frames: same runner as
+# theme_pixels.
+[[test]]
+name = "session_pixels"
+path = "tests/session_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]

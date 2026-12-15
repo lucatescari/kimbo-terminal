@@ -187,11 +187,16 @@ impl SessionBook {
                 }
                 entry
             })
-            .collect();
+            .collect::<Vec<WindowEntry>>();
+        let focused = self
+            .focused
+            .clone()
+            .filter(|k| windows.iter().any(|w| &w.key == k));
         SessionFile {
             version: SESSION_VERSION,
             windows,
             saved_at: now_ms(),
+            focused,
         }
     }
 
@@ -257,6 +262,7 @@ fn empty_session() -> SessionFile {
         version: SESSION_VERSION,
         windows: Vec::new(),
         saved_at: now_ms(),
+        focused: None,
     }
 }
 
@@ -673,6 +679,23 @@ impl SessionSaver {
         });
     }
 
+    /// Pane `id` was restored from file `name` (`raw_len` bytes): the
+    /// session keeps naming that file for it until the pane's next save,
+    /// so a shape save or the collection before then never loses it.
+    /// `seq` is the pane's [`PaneHandle::output_seq`] now.
+    pub fn adopt(cx: &App, id: PaneId, name: String, raw_len: usize, seq: u64) {
+        if let Some(saver) = cx.try_global::<SessionSaver>() {
+            saver.core.state.lock().files.insert(
+                id,
+                PaneFile {
+                    name: Some(name),
+                    seq,
+                    raw_len,
+                },
+            );
+        }
+    }
+
     /// A new generation for scrollback file names.
     pub fn generation(&self) -> u64 {
         self.core.generation()
@@ -840,6 +863,7 @@ mod tests {
                     .collect(),
             }],
             saved_at: 0,
+            focused: None,
         }
     }
 

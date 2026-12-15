@@ -332,3 +332,540 @@ async fn closing_one_of_two_windows_drops_it_without_waiting(cx: &mut TestAppCon
         );
     }
 }
+
+// Restore at launch (Task 13).
+
+fn write_session(root: &Path, json: serde_json::Value) {
+    let dir = root.join("own");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("session.json"), serde_json::to_vec(&json).unwrap()).unwrap();
+}
+
+fn write_scrollback(root: &Path, name: &str, raw: &[u8]) {
+    scrollback_file::write(&data(root), name, raw).expect("scrollback written");
+}
+
+fn dir(root: &Path, name: &str) -> PathBuf {
+    let d = root.join("dirs").join(name);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn leaf(cwd: &Path, scrollback: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"kind": "leaf", "cwd": cwd.to_str().unwrap(), "scrollback": scrollback})
+}
+
+fn split(
+    direction: &str,
+    ratio: f32,
+    a: serde_json::Value,
+    b: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({"kind": "split", "direction": direction, "ratio": ratio, "first": a, "second": b})
+}
+
+fn tab(tree: serde_json::Value, focused_leaf: usize) -> serde_json::Value {
+    serde_json::json!({"name": "t", "focusedLeaf": focused_leaf, "tree": tree})
+}
+
+/// Opens the launch's windows as `run` does, in the order they opened.
+async fn open_launch(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
+    let handles = cx
+        .update(kimbo_next::open_launch_windows)
+        .await
+        .expect("the launch windows open");
+    cx.run_until_parked();
+    handles
+}
+
+fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<KimboWindow>())
+            .collect()
+    })
+}
+
+fn tab_views(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<KimboWindow>,
+    ix: usize,
+) -> Vec<Entity<TerminalView>> {
+    handle
+        .update(cx, |root, _, _| {
+            let panes = root.tabs().panes(ix);
+            panes
+                .ids()
+                .into_iter()
+                .map(|id| panes.view(id).expect("pane").clone())
+                .collect()
+        })
+        .expect("window open")
+}
+
+fn rows_of(cx: &mut TestAppContext, view: &Entity<TerminalView>) -> Vec<String> {
+    cx.update(|cx| {
+        let engine = view.read(cx).pane().engine();
+        let (_, rows) = engine.size();
+        let top = -(engine.history_len() as isize);
+        (top..rows as isize)
+            .map(|y| {
+                row_text(&**engine, y)
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    })
+}
+
+/// Waits until some row of `view` satisfies `pred`; returns the rows.
+fn wait_rows(
+    cx: &mut TestAppContext,
+    view: &Entity<TerminalView>,
+    what: &str,
+    pred: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        cx.run_until_parked();
+        let rows = rows_of(cx, view);
+        if pred(&rows) {
+            return rows;
+        }
+        assert!(Instant::now() < deadline, "never {what}: {rows:#?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const SEPARATOR_ROW: &str = "─── restored from last session ───";
+
+/// The separator's row; in a narrow pane its end wraps onto the next row.
+fn is_separator(row: &str) -> bool {
+    row.starts_with("─── restored from last session")
+}
+
+fn strip_cwds(n: &ShapeNode) -> ShapeNode {
+    match n {
+        ShapeNode::Leaf { .. } => ShapeNode::leaf(None),
+        ShapeNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => ShapeNode::Split {
+            direction: *direction,
+            ratio: *ratio,
+            first: Box::new(strip_cwds(first)),
+            second: Box::new(strip_cwds(second)),
+        },
+    }
+}
+
+/// The session of `restores_every_window_with_splits`: main has two
+/// tabs, the second `Right(A, Down(B, C))` at 0.3 and 0.6 with C focused
+/// and in front; win-2 has one tab and was in front last.
+fn two_window_session(root: &Path) -> serde_json::Value {
+    let (a, b, c, w) = (
+        dir(root, "a"),
+        dir(root, "b"),
+        dir(root, "c"),
+        dir(root, "w"),
+    );
+    write_scrollback(root, "main-7-1.ksb", b"alpha-marker\r\n");
+    serde_json::json!({
+        "version": 2,
+        "savedAt": 1,
+        "focused": "win-2",
+        "windows": [
+            {"key": "main", "activeTab": 1, "tabs": [
+                tab(leaf(&a, None), 0),
+                tab(split("right", 0.3, leaf(&a, Some("main-7-1.ksb")),
+                    split("down", 0.6, leaf(&b, None), leaf(&c, None))), 2),
+            ]},
+            {"key": "win-2", "activeTab": 0, "tabs": [tab(leaf(&w, None), 0)]},
+        ]
+    })
+}
+
+#[gpui::test]
+async fn restores_every_window_with_splits(cx: &mut TestAppContext) {
+    let root = root("restore-splits");
+    write_session(&root, two_window_session(&root));
+    install(cx, &root);
+    open_launch(cx).await;
+
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 2, "one window per saved window");
+    let key_of = |cx: &mut TestAppContext, w: WindowHandle<KimboWindow>| {
+        w.update(cx, |root, _, _| root.key().to_string()).unwrap()
+    };
+    let main = *windows
+        .iter()
+        .find(|w| key_of(cx, **w) == "main")
+        .expect("main");
+    let win2 = *windows
+        .iter()
+        .find(|w| key_of(cx, **w) == "win-2")
+        .expect("win-2");
+    let (tabs, active, shape, focused_ix) = main
+        .update(cx, |root, _, _| {
+            let tabs = root.tabs();
+            let panes = tabs.panes(1);
+            let focused = panes.ids().iter().position(|id| *id == panes.active());
+            (
+                tabs.len(),
+                tabs.active(),
+                panes.tree().shape(|_| ShapeNode::leaf(None)),
+                focused,
+            )
+        })
+        .unwrap();
+    assert_eq!(tabs, 2);
+    assert_eq!(active, 1, "main's second tab is in front");
+    let expected = ShapeNode::Split {
+        direction: SplitDirection::Right,
+        ratio: 0.3,
+        first: Box::new(ShapeNode::leaf(None)),
+        second: Box::new(ShapeNode::Split {
+            direction: SplitDirection::Down,
+            ratio: 0.6,
+            first: Box::new(ShapeNode::leaf(None)),
+            second: Box::new(ShapeNode::leaf(None)),
+        }),
+    };
+    assert_eq!(strip_cwds(&shape), expected, "directions and ratios kept");
+    assert_eq!(focused_ix, Some(2), "pane C is focused");
+    let win2_tabs = win2.update(cx, |root, _, _| root.tabs().len()).unwrap();
+    assert_eq!(win2_tabs, 1, "win-2 has its one tab");
+    // Each pane starts in its saved folder.
+    let views = tab_views(cx, main, 1);
+    for (view, name) in views.iter().zip(["a", "b", "c"]) {
+        let want = std::fs::canonicalize(root.join("dirs").join(name)).unwrap();
+        let start = cx.update(|cx| view.read(cx).pane().start_cwd());
+        assert_eq!(start, Some(want), "pane in {name}");
+    }
+    assert_eq!(
+        cx.update(|cx| cx.active_window()),
+        Some(win2.into()),
+        "the window in front last is in front"
+    );
+    assert!(!root.join("legacy").exists(), "today's folder untouched");
+}
+
+#[gpui::test]
+async fn restored_pane_shows_scrollback_then_separator_then_prompt(cx: &mut TestAppContext) {
+    let root = root("restore-separator");
+    write_session(&root, two_window_session(&root));
+    install(cx, &root);
+    let handles = open_launch(cx).await;
+    let pane_a = tab_views(cx, handles[0], 1).remove(0);
+    let rows = wait_rows(cx, &pane_a, "a prompt under the separator", |rows| {
+        let Some(sep) = rows.iter().position(|r| is_separator(r)) else {
+            return false;
+        };
+        rows[sep + 1..].iter().any(|r| r.ends_with('$'))
+    });
+    let marker = rows
+        .iter()
+        .position(|r| r == "alpha-marker")
+        .expect("marker");
+    let sep = rows.iter().position(|r| is_separator(r)).unwrap();
+    assert!(
+        marker < sep,
+        "the scrollback is above the separator: {rows:#?}"
+    );
+    // A pane with no saved scrollback gets no separator.
+    let pane_b = tab_views(cx, handles[0], 1).remove(1);
+    let rows_b = wait_rows(cx, &pane_b, "a prompt", |rows| {
+        rows.iter().any(|r| r.ends_with('$'))
+    });
+    assert!(
+        !rows_b.iter().any(|r| r.contains("restored from")),
+        "{rows_b:#?}"
+    );
+}
+
+/// A shell that records every byte it is sent to `log` and prints
+/// nothing.
+fn recording_shell(root: &Path) -> (PathBuf, PathBuf) {
+    let script = root.join("record.sh");
+    let log = root.join("input.log");
+    std::fs::create_dir_all(root).unwrap();
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nstty raw -echo\nexec cat > \"$KIMBO_TEST_INPUT_LOG\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (script, log)
+}
+
+#[gpui::test]
+async fn preload_sends_nothing_to_the_shell(cx: &mut TestAppContext) {
+    let root = root("restore-hostile");
+    let a = dir(&root, "a");
+    write_scrollback(
+        &root,
+        "main-3-0.ksb",
+        b"hostile-start\r\n\x1b[6n\x1b[c\x1b[>c\x1b]10;?\x07\x1b]11;?\x1b\\\x1b[?u\x1bP+q544e\x1b\\\x1b]52;c;cHduZWQ=\x07\x1b]2;owned-title\x07echo pwned\r\n",
+    );
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "activeTab": 0, "tabs": [tab(leaf(&a, Some("main-3-0.ksb")), 0)]}
+        ]}),
+    );
+    install(cx, &root);
+    let (script, log) = recording_shell(&root);
+    cx.update(|cx| {
+        let mut launch = kimbo_next::TerminalLaunch::isolated_sh(root.join("home"));
+        launch.pane.shell = Some(script.display().to_string());
+        launch
+            .pane
+            .env
+            .push(("KIMBO_TEST_INPUT_LOG".into(), log.display().to_string()));
+        cx.set_global(launch);
+    });
+    let handles = open_launch(cx).await;
+    let pane = tab_views(cx, handles[0], 0).remove(0);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !log.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the recording shell never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    cx.run_until_parked();
+    let input = std::fs::read(&log).unwrap();
+    assert!(
+        input.is_empty(),
+        "the shell was sent {:?}",
+        String::from_utf8_lossy(&input)
+    );
+    let rows = rows_of(cx, &pane);
+    assert!(rows.iter().any(|r| r == "hostile-start"), "{rows:#?}");
+    assert!(rows.iter().any(|r| r == SEPARATOR_ROW), "{rows:#?}");
+    assert!(!rows.iter().any(|r| r == "pwned"), "nothing ran: {rows:#?}");
+    let label = handles[0]
+        .update(cx, |root, _, _| root.tabs().label(0))
+        .unwrap();
+    assert_ne!(label, "owned-title", "no title from the replay");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard()),
+        None,
+        "no clipboard write from the replay"
+    );
+}
+
+#[gpui::test]
+async fn bad_scrollback_restores_the_pane_without_it(cx: &mut TestAppContext) {
+    let root = root("restore-bad");
+    let (a, b) = (dir(&root, "a"), dir(&root, "b"));
+    write_scrollback(&root, "main-4-0.ksb", b"secret-marker\r\n");
+    let path = root.join("own/sessions/main-4-0.ksb");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "activeTab": 0, "tabs": [tab(split("right", 0.5,
+                leaf(&a, Some("main-4-0.ksb")),
+                leaf(&b, Some("main-4-1.ksb"))), 0)]}
+        ]}),
+    );
+    install(cx, &root);
+    let handles = open_launch(cx).await;
+    let views = tab_views(cx, handles[0], 0);
+    assert_eq!(
+        views.len(),
+        2,
+        "both panes open: damaged file and missing file"
+    );
+    for (view, name) in views.iter().zip(["a", "b"]) {
+        let rows = wait_rows(cx, view, "a prompt", |rows| {
+            rows.iter().any(|r| r.ends_with('$'))
+        });
+        assert!(
+            !rows.iter().any(|r| r.contains("restored from")),
+            "{name}: {rows:#?}"
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("secret-marker")),
+            "{rows:#?}"
+        );
+        let want = std::fs::canonicalize(root.join("dirs").join(name)).unwrap();
+        let start = cx.update(|cx| view.read(cx).pane().start_cwd());
+        assert_eq!(start, Some(want), "pane {name} in its folder");
+    }
+}
+
+#[gpui::test]
+async fn startup_home_ignores_the_saved_windows(cx: &mut TestAppContext) {
+    let root = root("restore-home");
+    write_session(&root, two_window_session(&root));
+    let before = std::fs::read(root.join("own/session.json")).unwrap();
+    install(cx, &root);
+    let mut settings = Settings::defaults();
+    settings.prefs.startup = kimbo_next::settings::model::OpenOnLaunch::Home;
+    let home = cx.update(|cx| {
+        let startup = Startup::load(data(&root), &settings);
+        let home = startup.home.clone();
+        cx.set_global(startup);
+        home
+    });
+    let handles = open_launch(cx).await;
+    assert_eq!(handles.len(), 1);
+    assert_eq!(kimbo_windows(cx).len(), 1, "one window");
+    let views = tab_views(cx, handles[0], 0);
+    let tabs = handles[0]
+        .update(cx, |root, _, _| root.tabs().len())
+        .unwrap();
+    assert_eq!((tabs, views.len()), (1, 1), "one tab, one pane");
+    let start = cx.update(|cx| views[0].read(cx).pane().start_cwd());
+    assert_eq!(
+        start,
+        home.map(|h| std::fs::canonicalize(h).unwrap()),
+        "at home"
+    );
+    cx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 3);
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read(root.join("own/session.json")).unwrap(),
+        before,
+        "session.json is not rewritten before the first change"
+    );
+}
+
+/// Today's Kimbo's v1 session in today's folder: both windows open, and
+/// today's folder is only read.
+#[gpui::test]
+async fn restore_from_todays_session_is_read_only(cx: &mut TestAppContext) {
+    let root = root("restore-legacy");
+    let (a, w) = (dir(&root, "a"), dir(&root, "w"));
+    let legacy = root.join("legacy");
+    std::fs::create_dir_all(&legacy).unwrap();
+    let json = format!(
+        r#"{{"version":1,"windows":{{"main":{{"tabs":[{{"cwd":"{}","name":"a"}}],"activeIndex":0,"savedAt":5}},"win-2":{{"tabs":[{{"cwd":"{}","name":"w"}}],"activeIndex":0,"savedAt":4}}}}}}"#,
+        a.display(),
+        w.display()
+    );
+    std::fs::write(legacy.join("session.json"), &json).unwrap();
+    let listing = |p: &Path| {
+        let mut v: Vec<_> = std::fs::read_dir(p)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), e.metadata().unwrap().modified().unwrap())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = listing(&legacy);
+    install(cx, &root);
+    open_launch(cx).await;
+    assert_eq!(kimbo_windows(cx).len(), 2, "both of today's windows");
+    cx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 3);
+    cx.run_until_parked();
+    assert_eq!(listing(&legacy), before, "today's folder unchanged");
+    assert_eq!(
+        std::fs::read_to_string(legacy.join("session.json")).unwrap(),
+        json
+    );
+}
+
+/// Window bounds: a window saved where a display still shows it opens
+/// there; one saved on a display that is gone opens on screen at the
+/// default size, centred. Quit saves where each window is.
+#[gpui::test]
+async fn window_bounds_restore_on_screen_and_save(cx: &mut TestAppContext) {
+    let root = root("restore-bounds");
+    let (a, w) = (dir(&root, "a"), dir(&root, "w"));
+    let bounds = |x: f32, y: f32, width: f32, height: f32| serde_json::json!({"x": x, "y": y, "width": width, "height": height, "fullscreen": false});
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "bounds": bounds(100.0, 80.0, 700.0, 500.0), "activeTab": 0,
+             "tabs": [tab(leaf(&a, None), 0)]},
+            {"key": "win-2", "bounds": bounds(5000.0, 100.0, 800.0, 600.0), "activeTab": 0,
+             "tabs": [tab(leaf(&w, None), 0)]},
+        ]}),
+    );
+    install(cx, &root);
+    let handles = open_launch(cx).await;
+    let display = cx.update(|cx| cx.primary_display().expect("a display").visible_bounds());
+    let at = |cx: &mut TestAppContext, h: WindowHandle<KimboWindow>| {
+        h.update(cx, |_, window, _| window.bounds()).unwrap()
+    };
+    let main = at(cx, handles[0]);
+    assert_eq!(
+        (
+            main.origin.x,
+            main.origin.y,
+            main.size.width,
+            main.size.height
+        ),
+        (
+            gpui::px(100.0),
+            gpui::px(80.0),
+            gpui::px(700.0),
+            gpui::px(500.0)
+        ),
+        "main where it was"
+    );
+    let off = at(cx, handles[1]);
+    assert!(
+        display.contains(&off.origin) && display.contains(&off.bottom_right()),
+        "win-2 opens on screen: {off:?} in {display:?}"
+    );
+    assert_eq!(
+        (off.size.width, off.size.height),
+        (gpui::px(900.0), gpui::px(600.0)),
+        "the default size"
+    );
+    assert_eq!(off.center(), display.center(), "centred");
+
+    let mut vcx = VisualTestContext::from_window(handles[0].into(), cx);
+    vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    let session = saved(&root);
+    let b = session.windows[0].bounds.expect("main's bounds saved");
+    assert_eq!((b.x, b.y, b.width, b.height), (100.0, 80.0, 700.0, 500.0));
+    assert!(session.windows[1].bounds.is_some(), "win-2's bounds saved");
+}
+
+/// The launch replays at most `Startup::restore_budget` bytes of
+/// scrollback, all panes together: a session naming more opens the rest
+/// without theirs.
+#[gpui::test]
+async fn restore_stops_replaying_past_the_launch_budget(cx: &mut TestAppContext) {
+    let root = root("restore-budget");
+    let a = dir(&root, "a");
+    write_scrollback(&root, "main-5-0.ksb", b"first-mark\r\n");
+    write_session(
+        &root,
+        serde_json::json!({"version": 2, "savedAt": 1, "windows": [
+            {"key": "main", "activeTab": 0, "tabs": [tab(split("down", 0.5,
+                leaf(&a, Some("main-5-0.ksb")),
+                leaf(&a, Some("main-5-0.ksb"))), 0)]}
+        ]}),
+    );
+    install(cx, &root);
+    cx.update(|cx| cx.global_mut::<Startup>().restore_budget = 20);
+    let handles = open_launch(cx).await;
+    let views = tab_views(cx, handles[0], 0);
+    let first = rows_of(cx, &views[0]);
+    let second = rows_of(cx, &views[1]);
+    assert!(first.iter().any(|r| r == "first-mark"), "{first:#?}");
+    assert!(!second.iter().any(|r| r == "first-mark"), "{second:#?}");
+    assert!(
+        !second.iter().any(|r| r.contains("restored from")),
+        "{second:#?}"
+    );
+}

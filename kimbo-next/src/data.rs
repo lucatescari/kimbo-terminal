@@ -743,6 +743,7 @@ mod tests {
             version: 2,
             windows: Vec::new(),
             saved_at: 0,
+            focused: None,
         };
         p.save_session(&s).unwrap();
         assert!(own.join("session.json").exists());

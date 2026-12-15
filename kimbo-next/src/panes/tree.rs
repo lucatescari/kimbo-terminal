@@ -209,6 +209,46 @@ impl PaneTree {
         walk(&self.root, &leaf)
     }
 
+    /// A tree in the layout of a saved `shape`: directions and ratios
+    /// kept (a ratio outside the saved range is clamped, a non-finite one
+    /// is 0.5), new split ids, and each leaf the pane `spawn` gives for
+    /// it, called in leaf order.
+    pub fn from_shape(
+        shape: &crate::session::ShapeNode,
+        mut spawn: impl FnMut(&crate::session::ShapeNode) -> PaneId,
+    ) -> PaneTree {
+        use crate::session::model::{MAX_RATIO, MIN_RATIO};
+        use crate::session::ShapeNode;
+        fn walk(n: &ShapeNode, spawn: &mut dyn FnMut(&ShapeNode) -> PaneId) -> Node {
+            match n {
+                ShapeNode::Leaf { .. } => Node::Leaf(spawn(n)),
+                ShapeNode::Split {
+                    direction,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    let first = Box::new(walk(first, spawn));
+                    let second = Box::new(walk(second, spawn));
+                    Node::Split(Split {
+                        id: SplitId::next(),
+                        direction: *direction,
+                        ratio: if ratio.is_finite() {
+                            ratio.clamp(MIN_RATIO, MAX_RATIO)
+                        } else {
+                            0.5
+                        },
+                        first,
+                        second,
+                    })
+                }
+            }
+        }
+        PaneTree {
+            root: walk(shape, &mut spawn),
+        }
+    }
+
     /// The panes in tree order (first child before second).
     pub fn leaves(&self) -> Vec<PaneId> {
         let mut out = Vec::new();
@@ -303,6 +343,47 @@ pub fn predicted_grid(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_shape_keeps_directions_ratios_and_leaf_order() {
+        use crate::session::ShapeNode;
+        let shape = ShapeNode::Split {
+            direction: SplitDirection::Right,
+            ratio: 0.3,
+            first: Box::new(ShapeNode::leaf(Some("/a".into()))),
+            second: Box::new(ShapeNode::Split {
+                direction: SplitDirection::Down,
+                ratio: 0.6,
+                first: Box::new(ShapeNode::leaf(Some("/b".into()))),
+                second: Box::new(ShapeNode::leaf(Some("/c".into()))),
+            }),
+        };
+        let mut seen = Vec::new();
+        let mut next = 100;
+        let tree = PaneTree::from_shape(&shape, |leaf| {
+            if let ShapeNode::Leaf { cwd, .. } = leaf {
+                seen.push(cwd.clone().unwrap());
+            }
+            next += 1;
+            PaneId(next)
+        });
+        assert_eq!(seen, ["/a", "/b", "/c"]);
+        assert_eq!(tree.leaves(), [PaneId(101), PaneId(102), PaneId(103)]);
+        assert_eq!(tree.shape(|_| ShapeNode::leaf(None)), {
+            let mut s = shape.clone();
+            fn strip(n: &mut ShapeNode) {
+                match n {
+                    ShapeNode::Leaf { cwd, .. } => *cwd = None,
+                    ShapeNode::Split { first, second, .. } => {
+                        strip(first);
+                        strip(second);
+                    }
+                }
+            }
+            strip(&mut s);
+            s
+        });
+    }
 
     fn p(n: u32) -> PaneId {
         PaneId(n)

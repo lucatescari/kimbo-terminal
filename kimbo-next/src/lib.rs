@@ -41,7 +41,8 @@ pub use menus::{app_menus, APP_NAME};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
 pub use window::{
-    main_window_options, open_launch_window, open_main_window, KimboWindow, AUTOSAVE_EVERY,
+    main_window_options, open_launch_window, open_launch_windows, open_main_window, KimboWindow,
+    AUTOSAVE_EVERY,
 };
 
 actions!(
@@ -221,6 +222,8 @@ pub fn install_startup(cx: &mut App) {
     let Some(data) = data else {
         return;
     };
+    // Temp files a crash or a kill left in own `sessions/`.
+    session::restore::sweep_stale_tmp(&data, std::time::SystemTime::now());
     let startup = startup::Startup::load(data.clone(), settings::current(cx));
     startup::install(cx, startup);
     // After the startup look: the library gives it its theme list.
@@ -247,8 +250,9 @@ pub fn run() {
         if let Some(source) = palette::projects::ProjectSource::from_env() {
             cx.set_global(source);
         }
-        // The first window shows the welcome while it is on.
-        open_launch_window(cx).detach_and_log_err(cx);
+        // Every saved window (`OpenOnLaunch::Last`), else one; the first
+        // shows the welcome while it is on.
+        open_launch_windows(cx).detach_and_log_err(cx);
         cx.activate(true);
     });
 }

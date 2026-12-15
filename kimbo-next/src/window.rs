@@ -27,7 +27,8 @@ use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
-use crate::session::WindowEntry;
+use crate::session::restore::{fit_bounds, saved_bounds};
+use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
@@ -99,6 +100,10 @@ pub struct KimboWindow {
     autosave: Option<Autosave>,
     /// The window's entry in the session: `main`, or `win-<n>`.
     key: String,
+    /// Where the window is, as the session saves it (kept current by the
+    /// bounds observer).
+    bounds: Option<SavedBounds>,
+    _bounds: Subscription,
     /// The command palette, while it is open; drawn over everything.
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
@@ -234,6 +239,22 @@ enum Opening {
     /// autosave. Two windows writing one `session.json` would overwrite
     /// each other; per-window sessions are the session block's.
     Fresh,
+    /// Saved window `n` of the [`Startup`] global (`Startup::windows`):
+    /// its tabs with their split trees and scrollback, and the session
+    /// autosave. Window 0 is keyed `main`.
+    Restore(usize),
+}
+
+/// What a new window's tabs come from.
+enum TabsPlan {
+    /// One tab per folder, and the index of the tab in front.
+    Dirs(Vec<Option<PathBuf>>, usize),
+    /// A saved window.
+    Saved {
+        entry: WindowEntry,
+        data: crate::data::DataPaths,
+        home: Option<PathBuf>,
+    },
 }
 
 impl KimboWindow {
@@ -244,14 +265,35 @@ impl KimboWindow {
         // `Look` global, see `startup::install`); without one (tests, the
         // bench), one tab. A fresh window opens one tab in the default
         // folder either way.
-        let startup = cx.try_global::<Startup>().map(|s| match opening {
-            Opening::Session => {
+        let startup = cx.try_global::<Startup>().map(|s| {
+            let dirs = || -> TabsPlan {
                 let dirs: Vec<Option<PathBuf>> =
                     s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-                (dirs, s.active)
+                TabsPlan::Dirs(dirs, s.active)
+            };
+            match opening {
+                Opening::Session => dirs(),
+                Opening::Restore(n) => match s.windows.get(n) {
+                    Some(entry) => TabsPlan::Saved {
+                        entry: entry.clone(),
+                        data: s.data.clone(),
+                        home: s.home.clone(),
+                    },
+                    None => dirs(),
+                },
+                Opening::Fresh => TabsPlan::Dirs(vec![s.launch_dir(None)], 0),
             }
-            Opening::Fresh => (vec![s.launch_dir(None)], 0),
         });
+        let live_keys = SessionBook::live_keys(cx);
+        let key = match (opening, &startup) {
+            (Opening::Restore(0), _) => MAIN_WINDOW.to_string(),
+            (Opening::Restore(_), Some(TabsPlan::Saved { entry, .. }))
+                if is_later_window_key(&entry.key) && !live_keys.contains(&entry.key) =>
+            {
+                entry.key.clone()
+            }
+            _ => free_window_key(&live_keys),
+        };
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
@@ -312,17 +354,53 @@ impl KimboWindow {
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
-        let (cwds, active) = startup.unwrap_or((vec![None], 0));
         // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.
-        let mut opened = Vec::with_capacity(cwds.len());
-        for cwd in cwds {
-            let result = tabs.new_tab_at(cwd, &look, window, cx);
-            if let Err(error) = &result {
-                log::error!("could not start the terminal: {error:#}");
+        let mut opened = Vec::new();
+        let mut adopted = Vec::new();
+        let active = match startup.unwrap_or(TabsPlan::Dirs(vec![None], 0)) {
+            TabsPlan::Dirs(cwds, active) => {
+                for cwd in cwds {
+                    let result = tabs.new_tab_at(cwd, &look, window, cx);
+                    if let Err(error) = &result {
+                        log::error!("could not start the terminal: {error:#}");
+                    }
+                    opened.push(result.is_ok());
+                }
+                active
             }
-            opened.push(result.is_ok());
-        }
+            TabsPlan::Saved { entry, data, home } => {
+                let mut budget = cx.global::<Startup>().restore_budget;
+                for tab in &entry.tabs {
+                    let restored = tabs.restore_tab(
+                        tab,
+                        &data,
+                        home.as_deref(),
+                        &mut budget,
+                        &look,
+                        window,
+                        cx,
+                    );
+                    match restored {
+                        Ok(files) => {
+                            adopted.extend(files);
+                            opened.push(true);
+                        }
+                        // That tab opens as one default pane.
+                        Err(error) => {
+                            log::error!("could not restore a tab: {error:#}");
+                            let result = tabs.new_tab_at(home.clone(), &look, window, cx);
+                            if let Err(error) = &result {
+                                log::error!("could not start the terminal: {error:#}");
+                            }
+                            opened.push(result.is_ok());
+                        }
+                    }
+                }
+                cx.global_mut::<Startup>().restore_budget = budget;
+                entry.active_tab
+            }
+        };
         let active = remap_active(&opened, active);
         if tabs.is_empty() {
             window.focus(&focus_handle, cx);
@@ -331,7 +409,7 @@ impl KimboWindow {
         }
         let autosave = cx
             .try_global::<Startup>()
-            .filter(|_| opening == Opening::Session)
+            .filter(|_| opening != Opening::Fresh)
             .map(|s| s.data.clone())
             .map(|data| {
                 SessionSaver::ensure(cx, data);
@@ -368,7 +446,11 @@ impl KimboWindow {
             drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
-            key: free_window_key(&SessionBook::live_keys(cx)),
+            key,
+            bounds: saved_bounds(window.window_bounds()),
+            _bounds: cx.observe_window_bounds(window, |this, window, _| {
+                this.bounds = saved_bounds(window.window_bounds());
+            }),
             palette: None,
             palette_events: None,
             settings: None,
@@ -404,6 +486,9 @@ impl KimboWindow {
         // first change does.
         if let Some(autosave) = autosave {
             this.autosave = Some(autosave);
+            for (id, name, raw_len) in adopted {
+                SessionSaver::adopt(cx, id, name, raw_len, 0);
+            }
             if let Some(entry) = this.book_window(cx) {
                 this.record(entry, true, cx);
             }
@@ -491,6 +576,11 @@ impl KimboWindow {
     /// The tab row's scroll and drag state.
     pub fn tab_strip(&self) -> &TabStrip {
         &self.tab_strip
+    }
+
+    /// The window's key in the session: `main`, or `win-<n>`.
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     pub fn tabs(&self) -> &Tabs {
@@ -794,7 +884,7 @@ impl KimboWindow {
         Some(BookWindow {
             entry: WindowEntry {
                 key: self.key.clone(),
-                bounds: None,
+                bounds: self.bounds,
                 active_tab: self.tabs.active(),
                 tabs,
             },
@@ -1936,6 +2026,85 @@ pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>
     open_window_as(Opening::Session, welcome, options, cx)
 }
 
+/// Opens the windows the launch restores ([`crate::run`]): with saved
+/// windows in the [`Startup`] global (`OpenOnLaunch::Last`), one per entry
+/// in order, the first keyed `main` and showing the welcome while it is
+/// on; each at its saved bounds when they still show on a display
+/// ([`fit_bounds`]), else the default size centred. The window that was
+/// in front last comes to the front. Without saved windows, the one
+/// window of [`open_launch_window`].
+pub fn open_launch_windows(cx: &mut App) -> Task<Result<Vec<WindowHandle<KimboWindow>>>> {
+    let saved: Vec<WindowEntry> = cx
+        .try_global::<Startup>()
+        .map_or(Vec::new(), |s| s.windows.clone());
+    if saved.is_empty() {
+        let first = open_launch_window(cx);
+        return cx.spawn(async move |_| Ok(vec![first.await?]));
+    }
+    let focused = cx
+        .try_global::<Startup>()
+        .and_then(|s| s.focused.clone())
+        .and_then(|k| saved.iter().position(|w| w.key == k))
+        .unwrap_or(0);
+    let welcome = settings::current(cx).config.welcome.show_on_startup;
+    let displays = display_areas(cx);
+    let opening: Vec<_> = saved
+        .iter()
+        .enumerate()
+        .map(|(n, entry)| {
+            let options = restored_window_options(entry.bounds.as_ref(), &displays, cx);
+            open_window_as(Opening::Restore(n), welcome && n == 0, options, cx)
+        })
+        .collect();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut handles = Vec::with_capacity(opening.len());
+        for task in opening {
+            match task.await {
+                Ok(handle) => handles.push(handle),
+                Err(error) => log::error!("could not open a restored window: {error:#}"),
+            }
+        }
+        anyhow::ensure!(!handles.is_empty(), "no restored window opened");
+        let front = handles.get(focused).unwrap_or(&handles[0]);
+        front.update(cx, |_, window, _| window.activate_window())?;
+        Ok(handles)
+    })
+}
+
+/// Every display's usable area, the primary display first.
+fn display_areas(cx: &App) -> Vec<(DisplayId, Bounds<Pixels>)> {
+    let primary = cx.primary_display().map(|d| d.id());
+    let mut areas: Vec<(DisplayId, Bounds<Pixels>)> = cx
+        .displays()
+        .iter()
+        .map(|d| (d.id(), d.visible_bounds()))
+        .collect();
+    areas.sort_by_key(|(id, _)| Some(*id) != primary);
+    areas
+}
+
+/// The main window's options at `saved` bounds when they fit on one of
+/// `displays` (full screen again when it was), else the default ones.
+fn restored_window_options(
+    saved: Option<&SavedBounds>,
+    displays: &[(DisplayId, Bounds<Pixels>)],
+    cx: &App,
+) -> WindowOptions {
+    let mut options = main_window_options(cx);
+    let Some(saved) = saved else {
+        return options;
+    };
+    if let Some((id, bounds)) = fit_bounds(saved, displays) {
+        options.display_id = Some(id);
+        options.window_bounds = Some(if saved.fullscreen {
+            WindowBounds::Fullscreen(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        });
+    }
+    options
+}
+
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
 /// the launch's default folder, whatever the saved session holds, and no
 /// session autosave. Centred: used when no window is in front.
@@ -1984,6 +2153,13 @@ pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> 
         origin = visible.origin;
     }
     Bounds::new(origin, size)
+}
+
+/// `win-<n>` with `n` from 2 (what a later window is keyed).
+fn is_later_window_key(key: &str) -> bool {
+    key.strip_prefix("win-")
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n >= 2)
 }
 
 /// `main` when no open window has it, else `win-<n>`, the lowest `n` from

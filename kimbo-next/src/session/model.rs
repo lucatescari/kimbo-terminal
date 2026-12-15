@@ -29,6 +29,9 @@ pub struct SessionFile {
     pub version: u32,
     pub windows: Vec<WindowEntry>,
     pub saved_at: u64,
+    /// The key of the window that was in front last (restored in front).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +264,7 @@ fn sanitise_bounds(b: SavedBounds) -> Option<SavedBounds> {
 
 fn sanitise(mut file: SessionFile) -> SessionFile {
     file.version = SESSION_VERSION;
+    file.focused = file.focused.map(cut);
     file.windows = file
         .windows
         .into_iter()
@@ -312,6 +316,7 @@ fn from_v1(v1: BridgeSession) -> SessionFile {
         version: SESSION_VERSION,
         windows,
         saved_at,
+        focused: None,
     }
 }
 
@@ -397,6 +402,7 @@ mod tests {
             version: SESSION_VERSION,
             windows,
             saved_at: 7,
+            focused: None,
         }
     }
     fn split(d: SplitDirection, ratio: f32, a: ShapeNode, b: ShapeNode) -> ShapeNode {

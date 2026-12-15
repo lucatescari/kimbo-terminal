@@ -52,7 +52,7 @@ use crate::pane::Pane;
 use crate::panes::{
     local_osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
 };
-use crate::term_view::{spawn_pane_with, TerminalEvent, TerminalView};
+use crate::term_view::{spawn_pane_preloaded, spawn_pane_with, TerminalEvent, TerminalView};
 use crate::KimboWindow;
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Task, WeakEntity, Window};
@@ -445,6 +445,127 @@ impl Tabs {
             self.activate(ix, window, cx);
         }
         Ok(())
+    }
+
+    /// Opens a tab in front from a saved `entry`: its split tree with the
+    /// saved directions and ratios, each leaf's shell in its saved folder
+    /// ([`leaf_dir`]: missing or not a folder gives `home`), fed its saved
+    /// scrollback from own `sessions/` ([`scrollback_file::read`], which
+    /// checks size and CRC; a missing or damaged file gives a pane without
+    /// it) then the restored separator ([`replay_bytes`]). The saved
+    /// focused leaf is focused, and the tab keeps its user name, title
+    /// override and saved name. Returns, per leaf whose file was read, the
+    /// pane and that file's name and raw length (the session saver keeps
+    /// naming it until the pane's next save). `budget` is the scrollback
+    /// still allowed at this launch: each file read takes its length off,
+    /// and a file that would pass it is not replayed, so a session that
+    /// names many large files cannot hold the launch up. On error (a
+    /// shell that does not start) nothing is added; the panes started so
+    /// far end.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_tab(
+        &mut self,
+        entry: &crate::session::TabEntry,
+        data: &crate::data::DataPaths,
+        home: Option<&std::path::Path>,
+        budget: &mut usize,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<Vec<(PaneId, String, usize)>> {
+        use crate::session::restore::{leaf_dir, replay_bytes, RESTORED_SEPARATOR};
+        use crate::session::scrollback_file;
+        use crate::session::ShapeNode;
+        let id = TabId(self.next_id);
+        let mut spawned = Vec::new();
+        let mut adopted = Vec::new();
+        let mut first_dir = None;
+        let mut shell_label = None;
+        for (i, leaf) in entry.tree.leaves().into_iter().enumerate() {
+            let ShapeNode::Leaf { cwd, scrollback } = leaf else {
+                continue;
+            };
+            let dir = leaf_dir(cwd.as_deref(), home);
+            if i == 0 {
+                first_dir = dir.clone();
+            }
+            let raw = scrollback
+                .as_deref()
+                .filter(|_| *budget > 0)
+                .and_then(|name| scrollback_file::read(data, name))
+                .filter(|raw| {
+                    let fits = raw.len() <= *budget;
+                    if fits {
+                        *budget -= raw.len();
+                    } else {
+                        log::warn!("restore: scrollback past the launch budget, skipped");
+                    }
+                    fits
+                });
+            let raw_len = raw.as_ref().map(Vec::len);
+            let preload = replay_bytes(raw, RESTORED_SEPARATOR, None);
+            let (pane, font, shell) =
+                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload)?;
+            let pane_id = PaneId::next();
+            if let (Some(name), Some(len)) = (scrollback.clone(), raw_len) {
+                adopted.push((pane_id, name, len));
+            }
+            let label = shell_name(shell.as_deref());
+            shell_label.get_or_insert(label.clone());
+            spawned.push((pane_id, pane, font, label, dir));
+        }
+        anyhow::ensure!(!spawned.is_empty(), "the saved tab has no pane");
+        let ids: Vec<PaneId> = spawned.iter().map(|(id, ..)| *id).collect();
+        let focused = ids[entry.focused_leaf.min(ids.len() - 1)];
+        let focused_dir = spawned
+            .iter()
+            .find(|(pid, ..)| *pid == focused)
+            .and_then(|(.., dir)| dir.clone());
+        let mut slots = std::collections::HashMap::new();
+        for (pane_id, pane, font, label, _) in spawned {
+            let slot = Self::make_slot(id, pane_id, pane, label, &font, look, window, cx);
+            slots.insert(pane_id, slot);
+        }
+        let mut next = ids.iter().copied();
+        let tree = crate::panes::PaneTree::from_shape(&entry.tree, |_| {
+            next.next().expect("one pane per leaf")
+        });
+        if let Some(label) = shell_label {
+            self.shell_name = label;
+        }
+        self.next_id += 1;
+        // The saved name labels the tab until a program sets a title,
+        // unless it is just the focused folder's name (which the label
+        // follows by itself as the shell moves).
+        let folder = focused_dir
+            .as_ref()
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        let title = entry
+            .name
+            .clone()
+            .filter(|n| !n.is_empty() && Some(n) != folder.as_ref() && *n != self.shell_name);
+        self.tabs.push(Tab {
+            id,
+            panes: PaneGroup::restored(tree, slots, focused),
+            title,
+            opened_in: first_dir,
+            user_name: entry.user_name.clone(),
+            title_override: entry.title_override.clone(),
+            bell: false,
+            hidden: None,
+            hibernate_took: None,
+        });
+        let ix = self.tabs.len() - 1;
+        self.dim_unfocused(ix, cx);
+        if ix == 0 {
+            self.active = 0;
+            self.focus_active(window, cx);
+            cx.notify();
+        } else {
+            self.activate(ix, window, cx);
+        }
+        Ok(adopted)
     }
 
     /// The view and head data for a pane just spawned as `pane_id` in tab
