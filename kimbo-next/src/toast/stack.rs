@@ -1,0 +1,171 @@
+//! The toast column: absolutely positioned, centred, drawn after
+//! everything else in the window.
+
+use gpui::prelude::*;
+use gpui::{
+    div, ease_out_quint, px, Animation, AnimationExt, Context, ElementId, FontWeight, MouseButton,
+    Role, ScrollEvent, SharedString,
+};
+
+use super::{ToastKind, ToastPosition, ToastState, MOTION};
+use crate::look::metrics::{
+    LINE, RADIUS_PILL, TAB_ROW_LINE_Y, TOAST_BOTTOM, TOAST_GAP, TOAST_HEIGHT, TOAST_ICON,
+    TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
+};
+use crate::look::ui::{floating_layer, icon};
+use crate::look::{self, text, Icon, TokenKey};
+use crate::window::KimboWindow;
+
+/// Slide distance in, and out (towards the edge the stack sits at).
+const SLIDE_IN: f32 = 12.0;
+const SLIDE_OUT: f32 = 8.0;
+const GLYPH: f32 = 14.0;
+
+/// The column, or `None` with no toast.
+pub(crate) fn toast_layer(
+    state: &ToastState,
+    cx: &mut Context<KimboWindow>,
+) -> Option<impl IntoElement> {
+    if state.entries.is_empty() {
+        return None;
+    }
+    let look = look::current(cx).clone();
+    let position = state.position;
+    let toasts: Vec<_> = state
+        .entries
+        .iter()
+        .map(|entry| {
+            let id = entry.id;
+            let toast = &entry.toast;
+            let (circle, glyph, glyph_color) = match toast.kind {
+                ToastKind::Success => (TokenKey::Accent, Icon::Check, TokenKey::OnAccent),
+                ToastKind::Info => (TokenKey::Active, Icon::Info, TokenKey::Fg),
+                ToastKind::Error => (TokenKey::Red, Icon::Alert, TokenKey::OnAccent),
+            };
+            let mut label = toast.message.to_string();
+            if let Some(detail) = &toast.detail {
+                label.push_str(". ");
+                label.push_str(detail);
+            }
+            let on_click = toast.on_click.clone();
+            let leaving = entry.leaving;
+            let mut lines = div()
+                .flex()
+                .flex_col()
+                .flex_shrink(1.0)
+                .min_w_0()
+                .overflow_hidden()
+                .child(
+                    text::desc(div())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.color(TokenKey::Fg))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(toast.message.clone()),
+                );
+            if let Some(detail) = &toast.detail {
+                lines = lines.child(
+                    text::mono_meta(div())
+                        .text_color(look.color(TokenKey::Fg3))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(detail.clone()),
+                );
+            }
+            let el = floating_layer(
+                &look,
+                div()
+                    .id(ElementId::NamedInteger("toast".into(), id.0))
+                    .debug_selector(move || format!("toast-{}", id.0))
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(label))
+                    .occlude()
+                    // What is under a toast never sees the mouse: the
+                    // terminal listens on the window, not on a hitbox.
+                    .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(TOAST_GAP))
+                    .min_w(px(TOAST_WIDTH))
+                    .max_w(px(TOAST_MAX_WIDTH))
+                    .h(px(TOAST_HEIGHT))
+                    .pl(px(TOAST_PAD_LEFT))
+                    .pr(px(TOAST_PAD_RIGHT))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(look.color(TokenKey::Surface)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(TOAST_ICON))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(look.color(circle))
+                    .child(icon(glyph, px(GLYPH), look.color(glyph_color))),
+            )
+            .child(lines)
+            .when(on_click.is_some(), |el| {
+                el.child(div().flex_1()).child(icon(
+                    Icon::ChevronRight,
+                    px(16.0),
+                    look.color(TokenKey::Fg3),
+                ))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if leaving {
+                    return;
+                }
+                if let Some(f) = &on_click {
+                    f(window, cx);
+                }
+                this.dismiss_toast(id, cx);
+            }))
+            .relative();
+            // Towards the edge the stack sits at: down at the bottom.
+            let sign = match position {
+                ToastPosition::Bottom => 1.0,
+                ToastPosition::Top => -1.0,
+            };
+            let key = if leaving { "toast-out" } else { "toast-in" };
+            el.with_animation(
+                ElementId::NamedInteger(key.into(), id.0),
+                Animation::new(MOTION).with_easing(ease_out_quint()),
+                move |el, t| {
+                    if leaving {
+                        el.opacity(1.0 - t).top(px(sign * SLIDE_OUT * t))
+                    } else {
+                        el.opacity(t).top(px(sign * SLIDE_IN * (1.0 - t)))
+                    }
+                },
+            )
+        })
+        .collect();
+    let column = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .gap(px(TOAST_STACK_GAP));
+    Some(match position {
+        // The first (oldest) child is nearest the bottom edge.
+        ToastPosition::Bottom => column
+            .bottom(px(TOAST_BOTTOM))
+            .flex_col_reverse()
+            .children(toasts),
+        ToastPosition::Top => column
+            .top(px(TAB_ROW_LINE_Y + LINE + TOAST_TOP_GAP))
+            .flex_col()
+            .children(toasts),
+    })
+}

@@ -18,6 +18,7 @@ pub mod settings;
 pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod toast;
 pub mod version;
 mod window;
 

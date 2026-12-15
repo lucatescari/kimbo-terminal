@@ -225,6 +225,13 @@ pub const TOAST_PAD_RIGHT: f32 = 8.0;
 pub const TOAST_GAP: f32 = 12.0;
 pub const TOAST_ACTION_HEIGHT: f32 = 34.0;
 pub const TOAST_ACTION_TEXT: f32 = 12.0;
+pub const TOAST_MAX_WIDTH: f32 = 480.0;
+pub const TOAST_ICON: f32 = 22.0;
+pub const TOAST_STACK_GAP: f32 = 8.0;
+/// From the window's bottom edge.
+pub const TOAST_BOTTOM: f32 = 32.0;
+/// Below the tab row's line.
+pub const TOAST_TOP_GAP: f32 = 8.0;
 
 pub const FIND_BAR_WIDTH: f32 = 372.0;
 pub const FIND_BAR_HEIGHT: f32 = 38.0;

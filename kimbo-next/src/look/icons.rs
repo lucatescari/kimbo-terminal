@@ -24,10 +24,13 @@ pub enum Icon {
     Folder,
     Terminal,
     Copy,
+    Check,
+    Info,
+    Alert,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 15] = [
+    pub const ALL: [Icon; 18] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
@@ -43,6 +46,9 @@ impl Icon {
         Icon::Folder,
         Icon::Terminal,
         Icon::Copy,
+        Icon::Check,
+        Icon::Info,
+        Icon::Alert,
     ];
 
     /// The asset path [`KimboAssets`] serves it at.
@@ -63,6 +69,9 @@ impl Icon {
             Icon::Folder => "icons/folder.svg",
             Icon::Terminal => "icons/terminal.svg",
             Icon::Copy => "icons/copy.svg",
+            Icon::Check => "icons/check.svg",
+            Icon::Info => "icons/info.svg",
+            Icon::Alert => "icons/alert.svg",
         }
     }
 }
@@ -77,7 +86,7 @@ macro_rules! asset {
 }
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 16] = [
+const ASSETS: [(&str, &[u8]); 19] = [
     asset!("split.svg"),
     asset!("settings.svg"),
     asset!("close.svg"),
@@ -94,6 +103,9 @@ const ASSETS: [(&str, &[u8]); 16] = [
     asset!("terminal.svg"),
     asset!("copy.svg"),
     asset!("dot.svg"),
+    asset!("check.svg"),
+    asset!("info.svg"),
+    asset!("alert.svg"),
 ];
 
 /// Kimbo's bundled assets for gpui (`Application::with_assets`).
@@ -122,7 +134,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
-        assert_eq!(Icon::ALL.len(), 15);
+        assert_eq!(Icon::ALL.len(), 18);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -135,7 +147,7 @@ mod tests {
             assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 16);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 19);
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

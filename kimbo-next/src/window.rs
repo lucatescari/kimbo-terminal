@@ -23,6 +23,7 @@ use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
+use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
@@ -66,6 +67,8 @@ pub struct KimboWindow {
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
     palette_events: Option<Subscription>,
+    /// The window's toasts, drawn last.
+    toasts: ToastState,
     _activation: Subscription,
     _look: Subscription,
     _cwd_poll: Task<()>,
@@ -262,6 +265,7 @@ impl KimboWindow {
             autosave: None,
             palette: None,
             palette_events: None,
+            toasts: ToastState::new(),
             _activation: activation,
             _look: look_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
@@ -701,6 +705,64 @@ impl KimboWindow {
         self.status_shown.as_ref()
     }
 
+    /// Shows `toast` in this window. A fifth live toast drops the oldest.
+    pub fn show_toast(&mut self, toast: Toast, cx: &mut Context<Self>) -> ToastId {
+        let duration = toast.duration;
+        let id = self.toasts.push(toast, |id| {
+            duration.map(|duration| {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(duration).await;
+                    let _ = this.update(cx, |this, cx| this.dismiss_toast(id, cx));
+                })
+            })
+        });
+        cx.notify();
+        id
+    }
+
+    /// Dismisses a toast: it plays its exit (none with reduce motion), then
+    /// goes. An unknown or already leaving id does nothing.
+    pub fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
+        let reduce = cx.reduce_motion();
+        let Some(ix) = self
+            .toasts
+            .entries
+            .iter()
+            .position(|e| e.id == id && !e.leaving)
+        else {
+            return;
+        };
+        if reduce {
+            self.toasts.entries.remove(ix);
+        } else {
+            let entry = &mut self.toasts.entries[ix];
+            entry.leaving = true;
+            entry.timer = Some(
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(toast::MOTION).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.toasts.entries.retain(|e| e.id != id);
+                        cx.notify();
+                    });
+                }),
+            );
+        }
+        cx.notify();
+    }
+
+    /// The toasts that are up (not leaving), oldest first.
+    pub fn toasts(&self) -> Vec<ToastInfo> {
+        self.toasts.info()
+    }
+
+    /// Where toasts sit; those showing move at once.
+    pub fn set_toast_position(&mut self, position: ToastPosition, cx: &mut Context<Self>) {
+        if self.toasts.position != position {
+            self.toasts.position = position;
+            cx.notify();
+        }
+    }
+
     /// The command palette, while it is open.
     pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
         self.palette.as_ref()
@@ -913,6 +975,8 @@ impl Render for KimboWindow {
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
+            // Last of all: above the palette and Settings.
+            .children(toast_layer(&self.toasts, cx))
     }
 }
 
