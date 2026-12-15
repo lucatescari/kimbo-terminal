@@ -337,7 +337,12 @@ fn thumb_pixels() {
     let mut cx = headless();
     let mut launch = TerminalLaunch::isolated_sh(support::test_home("thumb"));
     launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
-    cx.update(|cx| cx.set_global(launch));
+    // No greeting: its bubble's shadow falls on the right pane's scrollbar
+    // inset in the bottom-right corner.
+    cx.update(|cx| {
+        cx.set_global(launch);
+        kimbo_next::mascot::view::take_app_start(cx);
+    });
     let window = open(&mut cx);
     activate(&mut cx, window);
     support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
