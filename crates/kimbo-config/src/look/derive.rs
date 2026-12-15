@@ -27,10 +27,10 @@ pub const SURFACE_STEPS_LIGHT: [(TokenKey, f64, f64, f64); 5] = [
 pub const TEXT_STEPS_DARK: (f64, f64) = (0.300, 0.425);
 pub const TEXT_STEPS_LIGHT: (f64, f64) = (0.347, 0.453);
 
-const CONTRAST_MAX: f64 = 4.5;
-const CONTRAST_RATIO: f64 = 0.85;
-const T3_STEP: f64 = 0.01;
-const T3_MIN: f64 = 0.05;
+pub(crate) const CONTRAST_MAX: f64 = 4.5;
+pub(crate) const CONTRAST_RATIO: f64 = 0.85;
+pub(crate) const T3_STEP: f64 = 0.01;
+pub(crate) const T3_MIN: f64 = 0.05;
 
 /// Light when the Oklab L of `bg` is at least 0.6, else dark.
 pub fn infer_base(bg: Color) -> Base {
@@ -198,7 +198,7 @@ pub fn resolve(theme: &SparseTheme) -> Tokens {
         out.insert(bright, c);
     }
 
-    // The file's own value wins for anything left (chrome etc. handled above).
+    // Every token is in `out` by now; a value the file set was kept at each step.
     Tokens::from_fn(|k| out[&k])
 }
 
@@ -337,9 +337,26 @@ mod tests {
                 TokenKey::Fg2,
                 TokenKey::Fg3,
                 TokenKey::OnAccent,
+                TokenKey::Black,
+                TokenKey::White,
+                TokenKey::BrightBlack,
+                TokenKey::BrightWhite,
+                TokenKey::Cursor,
+                TokenKey::Selection,
+                TokenKey::MatchCurrent,
+                TokenKey::Accent,
+                // Line, LineStrong and Match are left out of this list on purpose:
+                // the table writes them as pure white or black at the given
+                // alpha, while the rule takes fg at that alpha (#F4F4F4 on dark),
+                // so their RGB differs. Match is checked for alpha below.
             ] {
                 assert_eq!(got.get(key), full.get(key), "{base:?} {key:?}");
             }
+            assert_eq!(
+                got.get(TokenKey::Match).a,
+                full.get(TokenKey::Match).a,
+                "{base:?} match alpha"
+            );
         }
     }
 

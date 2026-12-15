@@ -2,8 +2,12 @@
 //! rule that turns a sparse theme into a full token set. Pure Rust, no UI.
 
 pub mod color;
+#[cfg(test)]
+mod contract;
 pub mod derive;
 pub mod format;
+pub mod settings;
+pub mod store;
 pub mod tokens;
 
 pub use color::{contrast, from_oklab, mix, oklab_distance, to_oklab, Color, Oklab};
@@ -12,4 +16,8 @@ pub use derive::{
     TEXT_STEPS_DARK, TEXT_STEPS_LIGHT,
 };
 pub use format::{parse, Format, ParseWarning, SparseTheme, LEGACY_KEY_MAP, LEGACY_UNUSED_KEYS};
+pub use settings::{
+    read_layered, Corner, LookSettings, MascotSettings, TerminalFont, GEIST, GEIST_MONO,
+};
+pub use store::{builtin, list, load, LookTheme, Origin, ThemeDirs, ThemeEntry, BUILTIN_SLUGS};
 pub use tokens::{Base, TokenKey, Tokens};

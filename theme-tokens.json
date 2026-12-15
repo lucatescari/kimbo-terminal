@@ -1,0 +1,410 @@
+{
+  "version": 2,
+  "constants": {
+    "surfaceSteps": {
+      "dark": {
+        "chrome": [
+          0.018,
+          0.0,
+          0.0
+        ],
+        "surface": [
+          0.0356,
+          0.0,
+          0.0
+        ],
+        "raised": [
+          0.0698,
+          0.0,
+          0.0
+        ],
+        "hover": [
+          0.0864,
+          0.0,
+          0.0
+        ],
+        "active": [
+          0.119,
+          0.0,
+          0.0
+        ]
+      },
+      "light": {
+        "chrome": [
+          -0.0182,
+          -0.0004,
+          0.0013
+        ],
+        "surface": [
+          0.0089,
+          0.0,
+          0.0
+        ],
+        "raised": [
+          -0.0332,
+          -0.0004,
+          0.0013
+        ],
+        "hover": [
+          -0.0455,
+          -0.0008,
+          0.0026
+        ],
+        "active": [
+          -0.0697,
+          -0.0008,
+          0.0026
+        ]
+      }
+    },
+    "textSteps": {
+      "dark": [
+        0.3,
+        0.425
+      ],
+      "light": [
+        0.347,
+        0.453
+      ]
+    },
+    "contrastFloor": {
+      "max": 4.5,
+      "ratio": 0.85,
+      "step": 0.01,
+      "minT3": 0.05
+    }
+  },
+  "legacyUnused": [
+    "tab.activeBackground",
+    "tab.inactiveBackground",
+    "tab.activeForeground",
+    "tab.inactiveForeground",
+    "panel.border"
+  ],
+  "tokens": [
+    {
+      "key": "bg",
+      "role": "Terminal and window ground",
+      "group": "surface",
+      "dark": "#121212",
+      "light": "#FCFCFC",
+      "legacyKey": "terminal.background",
+      "derive": "base-ground"
+    },
+    {
+      "key": "chrome",
+      "role": "Title, tab and status bars",
+      "group": "surface",
+      "dark": "#161616",
+      "light": "#F6F6F5",
+      "legacyKey": "titleBar.background",
+      "derive": "step"
+    },
+    {
+      "key": "surface",
+      "role": "Dialogs, palette, find bar",
+      "group": "surface",
+      "dark": "#1A1A1A",
+      "light": "#FFFFFF",
+      "legacyKey": null,
+      "derive": "step"
+    },
+    {
+      "key": "raised",
+      "role": "Fields, key caps, code",
+      "group": "surface",
+      "dark": "#222222",
+      "light": "#F1F1F0",
+      "legacyKey": null,
+      "derive": "step"
+    },
+    {
+      "key": "hover",
+      "role": "Hover, selected row, active tab",
+      "group": "surface",
+      "dark": "#262626",
+      "light": "#EDEDEB",
+      "legacyKey": null,
+      "derive": "step"
+    },
+    {
+      "key": "active",
+      "role": "Pressed, track, toggle off",
+      "group": "surface",
+      "dark": "#2E2E2E",
+      "light": "#E5E5E3",
+      "legacyKey": null,
+      "derive": "step"
+    },
+    {
+      "key": "line",
+      "role": "Hairline dividers",
+      "group": "line",
+      "dark": "#FFFFFF12",
+      "light": "#00000012",
+      "legacyKey": null,
+      "derive": "fg-alpha:7"
+    },
+    {
+      "key": "line-strong",
+      "role": "Control and dialog edges",
+      "group": "line",
+      "dark": "#FFFFFF21",
+      "light": "#00000021",
+      "legacyKey": null,
+      "derive": "fg-alpha:13"
+    },
+    {
+      "key": "fg",
+      "role": "Text and icons",
+      "group": "text",
+      "dark": "#F4F4F4",
+      "light": "#0A0A0A",
+      "legacyKey": "terminal.foreground",
+      "derive": "base-fg"
+    },
+    {
+      "key": "fg-2",
+      "role": "Secondary text",
+      "group": "text",
+      "dark": "#A8A8A8",
+      "light": "#525252",
+      "legacyKey": null,
+      "derive": "text-step"
+    },
+    {
+      "key": "fg-3",
+      "role": "Labels, meta, placeholders",
+      "group": "text",
+      "dark": "#8A8A8A",
+      "light": "#6B6B6B",
+      "legacyKey": null,
+      "derive": "text-step"
+    },
+    {
+      "key": "accent",
+      "role": "Primary fill (same as ink)",
+      "group": "accent",
+      "dark": "#F4F4F4",
+      "light": "#0A0A0A",
+      "legacyKey": "panel.activeBorder",
+      "derive": "fg"
+    },
+    {
+      "key": "on-accent",
+      "role": "Text on accent",
+      "group": "accent",
+      "dark": "#121212",
+      "light": "#FFFFFF",
+      "legacyKey": null,
+      "derive": "pick-on:accent"
+    },
+    {
+      "key": "match",
+      "role": "Find matches",
+      "group": "find",
+      "dark": "#FFFFFF24",
+      "light": "#00000017",
+      "legacyKey": null,
+      "derive": "fg-alpha:14|9"
+    },
+    {
+      "key": "match-current",
+      "role": "Current match (inverted)",
+      "group": "find",
+      "dark": "#F4F4F4",
+      "light": "#0A0A0A",
+      "legacyKey": null,
+      "derive": "fg"
+    },
+    {
+      "key": "scrim",
+      "role": "Behind dialogs, 6 px blur",
+      "group": "overlay",
+      "dark": "#00000080",
+      "light": "#00000029",
+      "legacyKey": null,
+      "derive": "base"
+    },
+    {
+      "key": "cursor",
+      "role": "Block cursor fill (text under it uses bg)",
+      "group": "terminal",
+      "dark": "#F4F4F4",
+      "light": "#0A0A0A",
+      "legacyKey": "terminal.cursor",
+      "derive": "fg"
+    },
+    {
+      "key": "on-match-current",
+      "role": "Text on the current match",
+      "group": "find",
+      "dark": "#121212",
+      "light": "#FFFFFF",
+      "legacyKey": null,
+      "derive": "pick-on:match-current"
+    },
+    {
+      "key": "shadow",
+      "role": "Colour of the floating-layer shadow",
+      "group": "overlay",
+      "dark": "#0000008C",
+      "light": "#0000001F",
+      "legacyKey": null,
+      "derive": "base"
+    },
+    {
+      "key": "selection",
+      "role": "Terminal selection, drawn over the cell",
+      "group": "terminal",
+      "dark": "#F4F4F433",
+      "light": "#0A0A0A1F",
+      "legacyKey": "terminal.selectionBackground",
+      "derive": "fg-alpha:20|12"
+    },
+    {
+      "key": "black",
+      "role": "ANSI 0",
+      "group": "ansi",
+      "dark": "#2E2E2E",
+      "light": "#525252",
+      "legacyKey": "terminal.ansiBlack",
+      "derive": "neutral"
+    },
+    {
+      "key": "red",
+      "role": "ANSI red, errors",
+      "group": "ansi",
+      "dark": "#E38C82",
+      "light": "#B1433A",
+      "legacyKey": "terminal.ansiRed",
+      "derive": "base"
+    },
+    {
+      "key": "green",
+      "role": "ANSI green, success",
+      "group": "ansi",
+      "dark": "#A2CC9F",
+      "light": "#3B7A3E",
+      "legacyKey": "terminal.ansiGreen",
+      "derive": "base"
+    },
+    {
+      "key": "yellow",
+      "role": "ANSI yellow, hashes",
+      "group": "ansi",
+      "dark": "#DCC793",
+      "light": "#83661A",
+      "legacyKey": "terminal.ansiYellow",
+      "derive": "base"
+    },
+    {
+      "key": "blue",
+      "role": "ANSI blue, folders",
+      "group": "ansi",
+      "dark": "#A3B8D6",
+      "light": "#3A5E91",
+      "legacyKey": "terminal.ansiBlue",
+      "derive": "base"
+    },
+    {
+      "key": "magenta",
+      "role": "ANSI magenta",
+      "group": "ansi",
+      "dark": "#C7AAD3",
+      "light": "#7A4A8C",
+      "legacyKey": "terminal.ansiMagenta",
+      "derive": "base"
+    },
+    {
+      "key": "cyan",
+      "role": "ANSI cyan, HEAD",
+      "group": "ansi",
+      "dark": "#98C8C5",
+      "light": "#2B716F",
+      "legacyKey": "terminal.ansiCyan",
+      "derive": "base"
+    },
+    {
+      "key": "white",
+      "role": "ANSI 7",
+      "group": "ansi",
+      "dark": "#A8A8A8",
+      "light": "#AAAAAA",
+      "legacyKey": "terminal.ansiWhite",
+      "derive": "neutral"
+    },
+    {
+      "key": "bright-black",
+      "role": "ANSI 8",
+      "group": "ansi",
+      "dark": "#8A8A8A",
+      "light": "#6B6B6B",
+      "legacyKey": "terminal.ansiBrightBlack",
+      "derive": "neutral"
+    },
+    {
+      "key": "bright-red",
+      "role": "ANSI 9",
+      "group": "ansi",
+      "dark": "#E38C82",
+      "light": "#B1433A",
+      "legacyKey": "terminal.ansiBrightRed",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-green",
+      "role": "ANSI 10",
+      "group": "ansi",
+      "dark": "#A2CC9F",
+      "light": "#3B7A3E",
+      "legacyKey": "terminal.ansiBrightGreen",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-yellow",
+      "role": "ANSI 11",
+      "group": "ansi",
+      "dark": "#DCC793",
+      "light": "#83661A",
+      "legacyKey": "terminal.ansiBrightYellow",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-blue",
+      "role": "ANSI 12",
+      "group": "ansi",
+      "dark": "#A3B8D6",
+      "light": "#3A5E91",
+      "legacyKey": "terminal.ansiBrightBlue",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-magenta",
+      "role": "ANSI 13",
+      "group": "ansi",
+      "dark": "#C7AAD3",
+      "light": "#7A4A8C",
+      "legacyKey": "terminal.ansiBrightMagenta",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-cyan",
+      "role": "ANSI 14",
+      "group": "ansi",
+      "dark": "#98C8C5",
+      "light": "#2B716F",
+      "legacyKey": "terminal.ansiBrightCyan",
+      "derive": "same-hue"
+    },
+    {
+      "key": "bright-white",
+      "role": "ANSI 15",
+      "group": "ansi",
+      "dark": "#F4F4F4",
+      "light": "#C4C4C4",
+      "legacyKey": "terminal.ansiBrightWhite",
+      "derive": "neutral"
+    }
+  ]
+}
