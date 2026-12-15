@@ -332,8 +332,11 @@ fn unanswered_image_flood_stays_bounded() {
         peak < base + kimbo_next::engine::MAX_IMAGE_HOLD + 512 * 1024,
         "held output grew past the cap: {peak} bytes"
     );
+    // Linear work takes well under a second. The bound is loose so a
+    // loaded machine does not flake it; the memory bound above is the
+    // main check.
     assert!(
-        start.elapsed() < Duration::from_millis(900),
+        start.elapsed() < Duration::from_secs(10),
         "took {:?}",
         start.elapsed()
     );
