@@ -27,10 +27,18 @@ pub enum Icon {
     Check,
     Info,
     Alert,
+    SlidersVertical,
+    Layers,
+    KimboTerminal,
+    Spark,
+    Code,
+    InfoCircle,
+    ChevronDown,
+    ChevronUp,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 18] = [
+    pub const ALL: [Icon; 26] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
@@ -49,6 +57,14 @@ impl Icon {
         Icon::Check,
         Icon::Info,
         Icon::Alert,
+        Icon::SlidersVertical,
+        Icon::Layers,
+        Icon::KimboTerminal,
+        Icon::Spark,
+        Icon::Code,
+        Icon::InfoCircle,
+        Icon::ChevronDown,
+        Icon::ChevronUp,
     ];
 
     /// The asset path [`KimboAssets`] serves it at.
@@ -72,6 +88,14 @@ impl Icon {
             Icon::Check => "icons/check.svg",
             Icon::Info => "icons/info.svg",
             Icon::Alert => "icons/alert.svg",
+            Icon::SlidersVertical => "icons/sliders-vertical.svg",
+            Icon::Layers => "icons/layers.svg",
+            Icon::KimboTerminal => "icons/smile-terminal.svg",
+            Icon::Spark => "icons/claude.svg",
+            Icon::Code => "icons/code.svg",
+            Icon::InfoCircle => "icons/info-circle.svg",
+            Icon::ChevronDown => "icons/chevron-down.svg",
+            Icon::ChevronUp => "icons/chevron-up.svg",
         }
     }
 }
@@ -86,7 +110,7 @@ macro_rules! asset {
 }
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 19] = [
+const ASSETS: [(&str, &[u8]); 27] = [
     asset!("split.svg"),
     asset!("settings.svg"),
     asset!("close.svg"),
@@ -106,6 +130,14 @@ const ASSETS: [(&str, &[u8]); 19] = [
     asset!("check.svg"),
     asset!("info.svg"),
     asset!("alert.svg"),
+    asset!("sliders-vertical.svg"),
+    asset!("layers.svg"),
+    asset!("smile-terminal.svg"),
+    asset!("claude.svg"),
+    asset!("code.svg"),
+    asset!("info-circle.svg"),
+    asset!("chevron-down.svg"),
+    asset!("chevron-up.svg"),
 ];
 
 /// Kimbo's bundled assets for gpui (`Application::with_assets`).
@@ -134,7 +166,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
-        assert_eq!(Icon::ALL.len(), 18);
+        assert_eq!(Icon::ALL.len(), 26);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -147,7 +179,7 @@ mod tests {
             assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 19);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 27);
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

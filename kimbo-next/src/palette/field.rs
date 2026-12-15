@@ -76,6 +76,8 @@ pub struct QueryField {
     /// held. Tests read it to check the key route without writing the
     /// user's clipboard.
     paste_dispatches: usize,
+    /// The type style of the line (`text::input` unless set).
+    text_style: fn(gpui::Div) -> gpui::Div,
 }
 
 impl EventEmitter<QueryFieldEvent> for QueryField {}
@@ -100,7 +102,21 @@ impl QueryField {
             scroll_x: px(0.),
             is_selecting: false,
             paste_dispatches: 0,
+            text_style: text::input,
         }
+    }
+
+    /// Draws the line in `style` instead of `text::input` (the settings
+    /// number field uses Geist Mono 12).
+    pub fn set_text_style(&mut self, style: fn(gpui::Div) -> gpui::Div, cx: &mut Context<Self>) {
+        self.text_style = style;
+        cx.notify();
+    }
+
+    /// Makes the field a tab stop (the palette's is not; a settings field
+    /// is).
+    pub fn set_tab_stop(&mut self, tab_stop: bool) {
+        self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
     }
 
     /// How many Paste actions reached this field, for tests.
@@ -714,7 +730,7 @@ impl Element for LineElement {
 impl Render for QueryField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fg = look::current(cx).color(TokenKey::Fg);
-        text::input(div())
+        (self.text_style)(div())
             .flex()
             .flex_1()
             .min_w_0()

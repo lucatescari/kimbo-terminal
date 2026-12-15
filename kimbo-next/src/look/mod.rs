@@ -12,6 +12,7 @@ pub mod metrics;
 pub mod sources;
 pub mod text;
 pub mod ui;
+pub mod widgets;
 
 use gpui::{App, Global, Hsla, Rgba};
 use kimbo_config::look::{

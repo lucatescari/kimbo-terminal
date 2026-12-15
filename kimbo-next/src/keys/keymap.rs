@@ -140,7 +140,7 @@ pub fn init(cx: &mut App) {
 
 /// The keys no user setting changes, bound after the registry's.
 pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("cmd-1", SelectTab1, None),
         KeyBinding::new("cmd-2", SelectTab2, None),
         KeyBinding::new("cmd-3", SelectTab3, None),
@@ -178,7 +178,10 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", palette::Dismiss, Some(PALETTE)),
         KeyBinding::new("tab", palette::NextMode, Some(PALETTE)),
         KeyBinding::new("shift-tab", palette::PrevMode, Some(PALETTE)),
-    ]
+    ];
+    // The settings widgets, while one has focus.
+    bindings.extend(crate::look::widgets::key_bindings());
+    bindings
 }
 
 /// Rebuilds gpui's keymap from the [`Keymap`] global, then the menu bar
