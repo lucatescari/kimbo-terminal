@@ -244,6 +244,9 @@ impl KimboWindow {
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
+            if focused {
+                this.refocus_dialog(window, cx);
+            }
             #[cfg(target_os = "macos")]
             if blur_probe {
                 crate::platform::scrim_probe::set_blur_radius(
@@ -568,6 +571,34 @@ impl KimboWindow {
         self.tabs.set_split_ratio(split, ratio, cx);
     }
 
+    /// Settings, the welcome popup or the command palette is open: it
+    /// holds the keys, and no drop or pointer goes to a pane under it.
+    fn dialog_open(&self) -> bool {
+        self.settings.is_some() || self.welcome.is_some() || self.palette.is_some()
+    }
+
+    /// The window became key with a dialog open but the keys elsewhere (a
+    /// click while the window was not key focused a pane, and the dialog
+    /// did not close then): the dialog takes the keys back, so they never
+    /// sit in a shell hidden under it.
+    fn refocus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            let focus = palette.focus_handle(cx);
+            if !focus.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        } else if let Some(welcome) = &self.welcome {
+            if !welcome.focus_handle(cx).contains_focused(window, cx) {
+                welcome.update(cx, |w, cx| w.take_keys(window, cx));
+            }
+        } else if let Some(dialog) = &self.settings {
+            let focus = dialog.focus_handle(cx);
+            if !focus.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        }
+    }
+
     /// The pane under a file drag and the drag's path count, if any.
     pub fn drop_target(&self) -> Option<(PaneId, usize)> {
         self.drop_target
@@ -596,6 +627,13 @@ impl KimboWindow {
         if self.drop_paths.is_none() {
             self.drop_paths = Some(paths.to_vec());
         }
+        // Under a dialog no pane is a target (the drop ends there unused).
+        if self.dialog_open() {
+            if self.drop_target.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
         let next = if inside {
             Some((pane, paths.len()))
         } else if self.drop_target.is_some_and(|(p, _)| p == pane) {
@@ -611,8 +649,10 @@ impl KimboWindow {
 
     /// The button went up during a file drag: the files are dropped on the
     /// pane under the pointer, or the focused pane when the pointer is
-    /// under none (tab row, status bar). Returns whether a file drag ended
-    /// here.
+    /// under none (tab row, status bar). Under an open dialog (Settings,
+    /// the welcome, the palette) the drop goes nowhere: those hold the
+    /// keys, and the pane under them is hidden. Returns whether a file
+    /// drag ended here.
     ///
     /// Not through gpui's `on_drop`: it hit-tests with hover, and gpui
     /// keeps a window in keyboard mode, where nothing is hovered, until a
@@ -624,7 +664,7 @@ impl KimboWindow {
         };
         let pane = self.drop_target.take().map(|(pane, _)| pane);
         cx.notify();
-        if self.tabs.is_empty() || paths.is_empty() {
+        if self.dialog_open() || self.tabs.is_empty() || paths.is_empty() {
             return true;
         }
         // A tab switched mid-drag: the target is no longer in front, so
@@ -1322,7 +1362,9 @@ impl Render for KimboWindow {
         }
         // Only a pane of the tab in front shows the drop target.
         let drop = self.drop_target.filter(|(pane, _)| {
-            !self.tabs.is_empty() && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
+            !self.dialog_open()
+                && !self.tabs.is_empty()
+                && self.tabs.panes(self.tabs.active()).view(*pane).is_some()
         });
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);

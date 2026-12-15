@@ -14,10 +14,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, px, Bounds, Entity, Focusable, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext, WindowHandle,
+    point, px, App, Bounds, Entity, FocusHandle, Focusable, Modifiers, MouseButton, Pixels,
+    TestAppContext, VisualTestContext, WindowHandle,
 };
 use kimbo_next::data::DataPaths;
+use kimbo_next::palette::model::PaletteMode;
 use kimbo_next::settings::model::Density;
 use kimbo_next::settings_ui::{SettingsPage, SettingsView};
 use kimbo_next::welcome::WelcomeView;
@@ -3359,4 +3360,141 @@ async fn crash_report_toggle_is_coming_soon(cx: &mut TestAppContext) {
     assert!(!switch_off(&mut vcx, CRASH), "still on");
     assert!(current_settings(&mut vcx).config.telemetry.enabled);
     assert_eq!(saves_run(&mut vcx), saves, "no save");
+}
+
+// ---------------------------------------------------------------------------
+// Keys under a dialog: activation refocus, and the welcome without Settings
+// ---------------------------------------------------------------------------
+
+/// A window whose pane records every byte it gets (raw tty) in the
+/// returned file, once its `cat` runs.
+async fn recording_window(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    std::path::PathBuf,
+) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kimbo-next-test-settings-rec-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("in");
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("stty raw -echo; cat > '{}'", file.display()),
+        ],
+    );
+    let (handle, mut vcx) = open(cx).await;
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "cat never started");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (handle, vcx, file)
+}
+
+/// Types `text` (raw tty: no Enter needed), runs a while, and returns
+/// what the program got.
+fn type_and_read(vcx: &mut VisualTestContext, file: &std::path::Path, text: &str) -> Vec<u8> {
+    vcx.simulate_input(text);
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        draw(vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::read(file).unwrap()
+}
+
+/// The focus handle of one kind of dialog, while it is open.
+type DialogFocus = fn(&KimboWindow, &App) -> Option<FocusHandle>;
+
+/// The keys went to a pane while the window was not key (a click there
+/// then does not close the dialog). When the window becomes key again
+/// the open dialog takes the keys back: typing reaches no hidden shell.
+#[gpui::test]
+async fn activation_gives_the_keys_back_to_an_open_dialog(cx: &mut TestAppContext) {
+    let (handle, mut vcx, file) = recording_window(cx).await;
+    let view = front_view(&mut vcx, handle);
+    let dialogs: [(&str, DialogFocus); 3] = [
+        ("Settings", |root, cx| {
+            root.settings_view().map(|v| v.focus_handle(cx))
+        }),
+        ("welcome", |root, cx| {
+            root.welcome().map(|v| v.focus_handle(cx))
+        }),
+        ("palette", |root, cx| {
+            root.palette().map(|v| v.focus_handle(cx))
+        }),
+    ];
+    for (name, focus_of) in dialogs {
+        handle
+            .update(&mut vcx, |root, window, cx| match name {
+                "Settings" => root.open_settings(None, window, cx),
+                "welcome" => root.show_welcome(window, cx),
+                _ => root.open_palette(PaletteMode::Commands, window, cx),
+            })
+            .unwrap();
+        draw(&mut vcx);
+        vcx.deactivate_window();
+        settle(&mut vcx);
+        // While the window is not key, the keys move to the pane.
+        vcx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        });
+        settle(&mut vcx);
+        assert!(focused(&mut vcx, &view), "{name}: the pane took the keys");
+        vcx.update(|window, _| window.activate_window());
+        settle(&mut vcx);
+        let dialog_keys = handle
+            .update(&mut vcx, |root, window, cx| {
+                focus_of(root, cx).is_some_and(|f| f.contains_focused(window, cx))
+            })
+            .unwrap();
+        assert!(dialog_keys, "{name}: open again, with the keys");
+        assert!(!focused(&mut vcx, &view), "{name}: the pane lost the keys");
+        let got = type_and_read(&mut vcx, &file, "abc");
+        assert!(got.is_empty(), "{name}: the terminal received {got:?}");
+        handle
+            .update(&mut vcx, |root, window, cx| {
+                root.close_settings(window, cx);
+                root.close_welcome(window, cx);
+                root.close_palette(window, cx);
+            })
+            .unwrap();
+        settle(&mut vcx);
+    }
+}
+
+/// The welcome popup up without Settings: typing reaches nothing. Once
+/// it is gone, a key reaches the program (the probe works).
+#[gpui::test]
+async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext) {
+    let (handle, mut vcx, file) = recording_window(cx).await;
+    show_welcome(&mut vcx, handle);
+    assert!(welcome(&mut vcx, handle).is_some());
+    assert!(settings(&mut vcx, handle).is_none());
+    let got = type_and_read(&mut vcx, &file, "abc");
+    assert!(got.is_empty(), "the terminal received {got:?}");
+    assert!(welcome(&mut vcx, handle).is_some(), "typing kept it up");
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(welcome(&mut vcx, handle).is_none());
+    vcx.simulate_input("x");
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while std::fs::read(&file).unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "x never reached the program");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), b"x");
 }

@@ -169,6 +169,12 @@ impl WelcomeView {
         }
     }
 
+    /// Takes the keys again, on Got it (the window became key with them
+    /// elsewhere).
+    pub fn take_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.ok, cx);
+    }
+
     /// The rows as last drawn: label and caps.
     pub fn rows_shown(&self) -> Vec<(String, Vec<String>)> {
         self.rows_shown.clone()
