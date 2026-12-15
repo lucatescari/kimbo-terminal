@@ -13,7 +13,7 @@ set -euo pipefail
 # briefly missing, and two overlapping runs could pick the same version.
 #
 # Environment: KIMBO_ALLOW_DIRTY=1, KIMBO_SKIP_AUDIT=1 (as release.sh),
-# KIMBO_NEXT_MANIFEST_URL (file:// allowed, for tests).
+# KIMBO_NEXT_MANIFEST_URL (file:// allowed, for tests; --dry-run only).
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -42,6 +42,13 @@ if [[ -f "$REPO_ROOT/.env" ]]; then
   source "$REPO_ROOT/.env"
   set +a
   echo -e "${CYAN}Loaded secrets from .env${NC}"
+fi
+
+# A real release reads the published manifest, never a stand-in: a wrong
+# URL would pick the wrong version and overwrite the live one.
+if [[ -n "${KIMBO_NEXT_MANIFEST_URL:-}" && "$DRY_RUN" -eq 0 ]]; then
+  echo -e "${RED}KIMBO_NEXT_MANIFEST_URL is only allowed with --dry-run. Unset it to release.${NC}" >&2
+  exit 1
 fi
 
 TMP=$(mktemp -d -t kimbo-next-release)
@@ -156,7 +163,18 @@ else
 fi
 VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 case "$HTTP_CODE" in
-  404) VERSION="0.1.1" ;;
+  404)
+    # No next.json yet means the first preview, unless the release exists:
+    # then the manifest went missing (a failed upload, or one deleted by
+    # hand) and starting over at 0.1.1 would go back in versions. A dry
+    # run never calls gh, so it keeps the first-preview rule.
+    if [[ "$DRY_RUN" -eq 0 ]] && gh release view next >/dev/null 2>&1; then
+      echo -e "${RED}The next release exists but has no next.json (HTTP 404).${NC}" >&2
+      echo "Refusing to restart at 0.1.1. Upload the last next.json to the release again, or delete the release for a fresh start." >&2
+      exit 1
+    fi
+    VERSION="0.1.1"
+    ;;
   200)
     PREV=$(jq -r .version "$TMP/next.json" 2>/dev/null || true)
     if ! [[ "$PREV" =~ $VERSION_RE ]]; then
@@ -171,6 +189,7 @@ case "$HTTP_CODE" in
     ;;
 esac
 
+echo "Next version: ${VERSION}"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   PROMPT="Build Kimbo Next ${VERSION} (${BUILD_ID}) without publishing? [y/N] "
 else
@@ -337,6 +356,7 @@ fi
 TITLE="Kimbo Next (preview) v${VERSION} (${BUILD_ID})"
 if ! gh release view next >/dev/null 2>&1; then
   gh release create next --prerelease --title "$TITLE" \
+    --target "$(git rev-parse HEAD)" \
     --notes "Rolling preview of Kimbo Next. Not for everyday use."
 fi
 gh release edit next --title "$TITLE"
