@@ -379,6 +379,13 @@ impl Pane {
         }
     }
 
+    /// A handle that asks whether a program runs in the foreground
+    /// ([`BusyProbe::is_busy`]); other threads may hold it, so the check
+    /// can run off the UI thread.
+    pub fn busy_probe(&self) -> BusyProbe {
+        BusyProbe(Arc::downgrade(&self.pty))
+    }
+
     /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid
@@ -422,6 +429,35 @@ fn shell_cwd(
     match start {
         Some(dir) if !spoken => Some(dir.clone()),
         _ => ask(),
+    }
+}
+
+/// Asks a pane's PTY whether a program other than the shell has the
+/// foreground ([`Pane::busy_probe`]). It does not keep the PTY alive.
+#[derive(Clone)]
+pub struct BusyProbe(std::sync::Weak<Mutex<PtySession>>);
+
+impl BusyProbe {
+    /// The shell waits on a foreground job (`tcgetpgrp` on the PTY is
+    /// not the shell's group). False once the pane is gone, and when the
+    /// PTY lock stays taken until `deadline`: the check never waits
+    /// longer than that.
+    pub fn is_busy(&self, deadline: Instant) -> bool {
+        let Some(pty) = self.0.upgrade() else {
+            return false;
+        };
+        loop {
+            match pty.try_lock() {
+                Ok(guard) => return guard.is_busy(),
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().is_busy(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
     }
 }
 

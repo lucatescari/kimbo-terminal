@@ -36,7 +36,7 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 8] = [
+const TESTS: [&str; 9] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
@@ -45,6 +45,7 @@ const TESTS: [&str; 8] = [
     "settings_controls_are_exposed_to_voiceover",
     "toasts_are_status_nodes",
     "themes_are_exposed_to_voiceover",
+    "confirm_dialog_is_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -924,6 +925,92 @@ const DIALOG_ROLE: &str = "AXWindow";
 const LIST_ROLE: &str = "AXList";
 const OPTION_ROLE: &str = "AXStaticText";
 
+/// The close question is a dialog named by its title, holding its body,
+/// the `Don't ask again` checkbox and its two buttons; pressing the
+/// checkbox the way VoiceOver does ticks it. A second window shows none.
+async fn confirm_dialog_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    let (other, other_view) = open(cx).await?;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    let copy = kimbo_next::confirm::copy_for(kimbo_next::confirm::ConfirmKind::ClosePane, &[]);
+    let asked = window
+        .update(cx, |root, win, cx| {
+            root.confirm_close(copy, |_, _, _, _| {}, win, cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    if !asked {
+        return Err("the dialog did not open".into());
+    }
+    let title = "Close pane?";
+    let dialog_of = |tree: &[(Node, Retained<AnyObject>)]| {
+        tree.iter()
+            .find(|(n, _)| n.label == title)
+            .map(|(_, e)| e.clone())
+    };
+    let complete = |tree: &[(Node, Retained<AnyObject>)]| {
+        dialog_of(tree).is_some_and(|d| {
+            let inner = walk(&d);
+            has(&inner, "AXButton", "Cancel")
+                && has(&inner, "AXButton", "Close")
+                && has(&inner, SWITCH_ROLE, "Don't ask again")
+        })
+    };
+    let tree = tree_when(cx, window, &view, complete).await;
+    let Some(dialog) = dialog_of(&tree).filter(|_| complete(&tree)) else {
+        return Err(format!("no complete dialog {title:?}: {}", dump(&tree)));
+    };
+    // AccessKit's macOS adapter maps `Role::Dialog` to a window with the
+    // dialog subrole, which VoiceOver announces as a dialog.
+    let role = string(&dialog, true);
+    // SAFETY: `accessibilitySubrole` returns an optional NSString.
+    let subrole: Option<Retained<NSString>> = unsafe { msg_send![&*dialog, accessibilitySubrole] };
+    let subrole = subrole.map(|s| s.to_string()).unwrap_or_default();
+    if (role.as_str(), subrole.as_str()) != ("AXWindow", "AXDialog") {
+        return Err(format!("the dialog's role is {role} / {subrole}"));
+    }
+    let inner = walk(&dialog);
+    let body = "A process is still running in this pane. Close it and terminate the process?";
+    if !inner
+        .iter()
+        .any(|(n, e)| n.label == body || value(e) == body)
+    {
+        return Err(format!("no body in the dialog: {}", dump(&inner)));
+    }
+    let checkbox = inner
+        .iter()
+        .find(|(n, _)| n.role == SWITCH_ROLE && n.label == "Don't ask again")
+        .map(|(_, e)| e.clone())
+        .ok_or("no checkbox")?;
+    if !press(&checkbox) {
+        return Err("the checkbox refused the press".into());
+    }
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let ticked = window
+            .update(cx, |root, _, cx| {
+                root.confirm().map(|c| c.read(cx).dont_ask_again())
+            })
+            .map_err(|e| format!("window closed: {e}"))?;
+        if ticked == Some(true) {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(format!("pressing the checkbox left it at {ticked:?}"));
+        }
+        let _ = window.update(cx, |_, window, _| window.refresh());
+        wait(cx, 50).await;
+    }
+    let other_tree = walk(&other_view);
+    if other_tree.iter().any(|(n, _)| n.label == title) {
+        return Err("the other window shows the dialog".into());
+    }
+    let _ = other;
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "palette_is_exposed_to_voiceover" => palette_is_exposed_to_voiceover(cx).await,
@@ -938,6 +1025,9 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         }
         "toasts_are_status_nodes" => toasts_are_status_nodes(cx).await,
         "themes_are_exposed_to_voiceover" => themes_are_exposed_to_voiceover(cx).await,
+        "confirm_dialog_is_exposed_to_voiceover" => {
+            confirm_dialog_is_exposed_to_voiceover(cx).await
+        }
         other => Err(format!("unknown test {other}")),
     }
 }

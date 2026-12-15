@@ -17,7 +17,7 @@ use kimbo_config::look::TerminalFont;
 
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
-use crate::confirm::{ConfirmEvent, ConfirmSpec, ConfirmView};
+use crate::confirm::{ConfirmCopy, ConfirmDialog, ConfirmEvent, ConfirmSpec};
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
@@ -156,7 +156,7 @@ pub struct KimboWindow {
     welcome_events: Option<Subscription>,
     /// A confirm dialog ([`crate::confirm`]), while one is up: over
     /// everything but the toasts. Its answer goes to `confirm_answer`.
-    confirm: Option<Entity<ConfirmView>>,
+    confirm: Option<Entity<ConfirmDialog>>,
     _confirm_events: Option<Subscription>,
     /// Panes with a command start seen since their last end: an end in
     /// any other pane (the precmd mark before each prompt) is no command.
@@ -1847,7 +1847,7 @@ impl KimboWindow {
     }
 
     /// The confirm dialog, while one is up.
-    pub fn confirm(&self) -> Option<&Entity<ConfirmView>> {
+    pub fn confirm(&self) -> Option<&Entity<ConfirmDialog>> {
         self.confirm.as_ref()
     }
 
@@ -1862,6 +1862,39 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ask_with(
+            spec,
+            move |event, this, window, cx| {
+                let ConfirmEvent::Decided { confirmed, .. } = event;
+                answer(confirmed, this, window, cx)
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Asks a close or quit question (`copy`, Cancel the default, with
+    /// `Don't ask again`) over the window. `answer` runs once, after the
+    /// dialog closed, with the decision. Returns false (and drops
+    /// `answer`) when another dialog is up.
+    pub fn confirm_close(
+        &mut self,
+        copy: ConfirmCopy,
+        answer: impl FnOnce(ConfirmEvent, &mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ask_with(ConfirmSpec::close(copy), answer, window, cx)
+    }
+
+    /// [`Self::ask`], `answer` getting the whole decision.
+    fn ask_with(
+        &mut self,
+        spec: ConfirmSpec,
+        answer: impl FnOnce(ConfirmEvent, &mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.dialog_open() {
             return false;
         }
@@ -1869,13 +1902,13 @@ impl KimboWindow {
         self.mascot.update(cx, |m, cx| {
             m.close_menu(cx);
         });
-        let view = cx.new(|cx| ConfirmView::new(spec, window, cx));
+        let view = cx.new(|cx| ConfirmDialog::new(spec, window, cx));
         let mut answer = Some(answer);
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            let ConfirmEvent::Answered { yes } = *event;
+            let event = *event;
             this.close_confirm(window, cx);
             if let Some(answer) = answer.take() {
-                answer(yes, this, window, cx);
+                answer(event, this, window, cx);
             }
         });
         self.confirm = Some(view);
