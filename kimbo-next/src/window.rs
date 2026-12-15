@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Result, SharedString, Subscription,
-    Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowOptions,
+    div, px, size, App, AsyncApp, Bounds, Entity, FocusHandle, Pixels, Point, Result, SharedString,
+    Subscription, Task, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::chrome::mascot::badge;
@@ -16,8 +16,8 @@ use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
 use crate::controls::{perform, WindowControl};
 use crate::look::{self, Base, Look, TokenKey};
-use crate::panes::render::pane_area;
-use crate::panes::{PaneId, SplitDirection};
+use crate::panes::render::{pane_area, DraggedDivider};
+use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
@@ -48,6 +48,11 @@ pub struct KimboWindow {
     /// Test seam: shown by the pane head and status bar instead of the
     /// live values ([`Self::override_pane_info`]).
     pane_info_override: Option<PaneInfo>,
+    /// The last primary press on a divider: the start of a drag, if gpui
+    /// starts one.
+    divider_press: Option<DraggedDivider>,
+    /// The divider being dragged (only while gpui has a drag active).
+    divider_drag: Option<DraggedDivider>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
@@ -227,6 +232,8 @@ impl KimboWindow {
             vibrancy_dark,
             focus_handle,
             pane_info_override: None,
+            divider_press: None,
+            divider_drag: None,
             status_shown: None,
             autosave: None,
             _activation: activation,
@@ -352,9 +359,62 @@ impl KimboWindow {
 
     /// Focuses pane `pane` of the tab in front ([`Tabs::focus_pane`]): a
     /// click in the pane. The saved folder follows the focused pane.
+    /// A press on the pane that is already focused, with its view
+    /// holding the keys, changes nothing: no re-render, no autosave.
     pub fn focus_pane(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs.is_empty() {
+            let panes = self.tabs.panes(self.tabs.active());
+            if panes.active() == pane
+                && panes
+                    .active_view()
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
+            {
+                return;
+            }
+        }
         self.tabs.focus_pane(pane, window, cx);
         self.autosave_now(cx);
+    }
+
+    /// A primary press on `split`'s divider: where a drag would start
+    /// from ([`crate::panes::render`]).
+    pub(crate) fn press_divider(&mut self, press: DraggedDivider) {
+        self.divider_press = Some(press);
+    }
+
+    /// gpui started the drag of the divider last pressed: it is live
+    /// until the button is released (anywhere, also outside the window).
+    pub(crate) fn start_divider_drag(&mut self, cx: &mut Context<Self>) {
+        self.divider_drag = self.divider_press.take();
+        cx.notify();
+    }
+
+    /// The divider drag in progress, if any.
+    pub(crate) fn divider_drag(&self, cx: &App) -> Option<&DraggedDivider> {
+        self.divider_drag.as_ref().filter(|_| cx.has_active_drag())
+    }
+
+    /// The pointer moved to `pointer` in a drag of `split`'s divider, in
+    /// a split `container_len` long: the split's first child takes the
+    /// pointer's travel since the press, each side at least `MIN_PANE`.
+    pub(crate) fn drag_divider(
+        &mut self,
+        split: SplitId,
+        container_len: f32,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.divider_drag.as_ref().filter(|d| d.split == split) else {
+            return;
+        };
+        let delta = match drag.direction {
+            SplitDirection::Right => pointer.x - drag.start.x,
+            SplitDirection::Down => pointer.y - drag.start.y,
+        };
+        let ratio = dragged_ratio(drag.start_ratio, container_len, f32::from(delta));
+        self.tabs.set_split_ratio(split, ratio, cx);
     }
 
     /// The next (`forward`) or previous pane of the tab in front
@@ -612,6 +672,11 @@ impl KimboWindow {
 
 impl Render for KimboWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A released drag (gpui drops it on any mouse up) ends the
+        // divider's live state.
+        if !cx.has_active_drag() {
+            self.divider_drag = None;
+        }
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
         let name: SharedString = if self.tabs.is_empty() {
@@ -633,6 +698,7 @@ impl Render for KimboWindow {
             look,
             self.focused,
             self.pane_info_override.as_ref(),
+            self.divider_drag(cx).map(|d| d.split),
             &root,
             cx,
         );

@@ -15,11 +15,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    px, size, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle,
+    point, px, size, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, WindowHandle,
 };
 use kimbo_next::engine::conformance::row_text;
-use kimbo_next::panes::{PaneId, SplitDirection};
-use kimbo_next::term_view::RESIZE_DEBOUNCE;
+use kimbo_next::look::metrics::MIN_PANE;
+use kimbo_next::panes::{Node, PaneId, SplitDirection, SplitId};
+use kimbo_next::term_view::{grid_for, RESIZE_DEBOUNCE};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 /// How long a pane gets to show its output.
@@ -1299,5 +1301,514 @@ async fn title_from_any_pane_labels_the_tab(cx: &mut TestAppContext) {
             break;
         }
         assert!(Instant::now() < deadline, "the label stayed {label:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Task 4 follow-up: a press on the focused pane
+// ---------------------------------------------------------------------------
+
+/// The pane turns on mouse reporting (X10 + SGR), then records its input.
+fn mouse_recording_launch(cx: &mut gpui::App, file: &std::path::Path) {
+    let mut launch = TerminalLaunch::isolated_sh(home(cx));
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat > \"$0\"".into(),
+        file.display().to_string(),
+    ]);
+    cx.set_global(launch);
+}
+
+/// Counts the window's notifications while it lives.
+fn count_notifies(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> (std::rc::Rc<std::cell::Cell<usize>>, gpui::Subscription) {
+    let root = handle.update(vcx, |_, _, cx| cx.entity()).unwrap();
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let c = count.clone();
+    let sub = vcx.update(|_, cx| cx.observe(&root, move |_, _| c.set(c.get() + 1)));
+    (count, sub)
+}
+
+/// A press on the pane that already has focus does not notify the window
+/// (no re-render, no autosave), and the terminal still gets it.
+#[gpui::test]
+async fn press_on_focused_pane_reaches_terminal_without_notifying(cx: &mut TestAppContext) {
+    install(cx);
+    let dir = cx.update(|cx| home(cx));
+    let file = dir.join("rec");
+    let f2 = file.clone();
+    cx.update(move |cx| mouse_recording_launch(cx, &f2));
+    let (handle, mut vcx) = open_with(cx, |_| {}).await;
+    wait_file(&file);
+    let a = active(&mut vcx, handle);
+    assert_focused(&mut vcx, handle, a, "start");
+    let at = pane_bounds(&mut vcx, a).center();
+    let (count, _sub) = count_notifies(&mut vcx, handle);
+    vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(count.get(), 0, "the press notified the window");
+    vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !recorded(&file).starts_with(b"\x1b[<0;") {
+        assert!(
+            Instant::now() < deadline,
+            "the terminal never reported the press: {:?}",
+            String::from_utf8_lossy(&recorded(&file))
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+    assert_focused(&mut vcx, handle, a, "after the press");
+}
+
+// ---------------------------------------------------------------------------
+// Task 5: divider drags
+// ---------------------------------------------------------------------------
+
+/// The tab's splits in tree order (pre-order).
+fn splits(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<SplitId> {
+    fn walk(node: &Node, out: &mut Vec<SplitId>) {
+        if let Node::Split(s) = node {
+            out.push(s.id);
+            walk(&s.first, out);
+            walk(&s.second, out);
+        }
+    }
+    handle
+        .update(vcx, |root, _, _| {
+            let mut out = Vec::new();
+            walk(root.tabs().panes(0).tree().root(), &mut out);
+            out
+        })
+        .unwrap()
+}
+
+fn divider_bounds(vcx: &mut VisualTestContext, split: SplitId) -> Bounds<Pixels> {
+    draw(vcx);
+    vcx.debug_bounds(selector(format!("pane-divider-{}", split.0)))
+        .unwrap_or_else(|| panic!("pane-divider-{} was not laid out", split.0))
+}
+
+/// A drag with `button` from `from` to `to`: press, a first small move
+/// (gpui starts a drag past 2 px), the move to `to`, release there.
+fn drag_with(
+    vcx: &mut VisualTestContext,
+    button: MouseButton,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    let none = Modifiers::none();
+    vcx.simulate_mouse_down(from, button, none);
+    let dx = if to.x > from.x {
+        5.0
+    } else if to.x < from.x {
+        -5.0
+    } else {
+        0.0
+    };
+    let dy = if to.y > from.y {
+        5.0
+    } else if to.y < from.y {
+        -5.0
+    } else {
+        0.0
+    };
+    vcx.simulate_mouse_move(point(from.x + px(dx), from.y + px(dy)), Some(button), none);
+    vcx.simulate_mouse_move(to, Some(button), none);
+    vcx.simulate_mouse_up(to, button, none);
+    draw(vcx);
+}
+
+/// Drags `split`'s divider by (`dx`, `dy`) with the primary button.
+fn drag_divider(vcx: &mut VisualTestContext, split: SplitId, dx: f32, dy: f32) {
+    let from = divider_bounds(vcx, split).center();
+    drag_with(
+        vcx,
+        MouseButton::Left,
+        from,
+        point(from.x + px(dx), from.y + px(dy)),
+    );
+}
+
+/// The engine of pane `id` has the grid its last frame's area holds.
+fn assert_grid_fits(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    id: PaneId,
+) -> (u16, u16) {
+    let v = view(vcx, handle, id);
+    let (engine, want) = vcx.update(|_, cx| {
+        let view = v.read(cx);
+        let area = view.grid_area().expect("drawn");
+        (
+            view.pane().engine().size(),
+            grid_for(area, view.cell_size()),
+        )
+    });
+    assert_eq!(engine, want, "pane {id:?}: engine grid vs its area");
+    engine
+}
+
+async fn open_split_1280(
+    cx: &mut TestAppContext,
+    launch: fn(&mut gpui::App),
+    keys: &str,
+) -> (
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    PaneId,
+    PaneId,
+    SplitId,
+) {
+    let (handle, mut vcx) = open_with(cx, launch).await;
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle_grid(&mut vcx);
+    press(&mut vcx, keys);
+    settle_grid(&mut vcx);
+    let all = ids(&mut vcx, handle);
+    assert_eq!(all.len(), 2, "two panes: {all:?}");
+    let s = splits(&mut vcx, handle);
+    assert_eq!(s.len(), 1);
+    (handle, vcx, all[0], all[1], s[0])
+}
+
+fn width(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.size.width)
+}
+
+fn height(b: Bounds<Pixels>) -> f32 {
+    f32::from(b.size.height)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 1.0
+}
+
+/// `stty size` in a plain `sh` pane shows the engine's rows and columns:
+/// the PTY has the pane's own size.
+fn assert_pty_size(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, id: PaneId) {
+    let v = view(vcx, handle, id);
+    let (cols, rows) = grid(vcx, &v);
+    write(vcx, &v, "stty size");
+    let want = format!("{rows} {cols}");
+    wait_shown(vcx, &v, &format!("stty size = {want}"), |r| {
+        r.iter().any(|row| row.trim() == want)
+    });
+}
+
+#[gpui::test]
+async fn dragging_divider_moves_it_and_resizes_both_grids(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, a, b, s) = open_split_1280(cx, shell_launch, "cmd-d").await;
+    let (a0, b0) = (pane_bounds(&mut vcx, a), pane_bounds(&mut vcx, b));
+    let grids0 = (
+        assert_grid_fits(&mut vcx, handle, a),
+        assert_grid_fits(&mut vcx, handle, b),
+    );
+    drag_divider(&mut vcx, s, 200.0, 0.0);
+    let (a1, b1) = (pane_bounds(&mut vcx, a), pane_bounds(&mut vcx, b));
+    assert!(
+        near(width(a1), width(a0) + 200.0),
+        "A grew by 200: {a0:?} -> {a1:?}"
+    );
+    assert!(
+        near(f32::from(a1.left()), f32::from(a0.left())),
+        "A's left stays"
+    );
+    assert!(
+        near(f32::from(b1.left()), f32::from(b0.left()) + 200.0),
+        "B's left moved by 200: {b0:?} -> {b1:?}"
+    );
+    assert!(
+        near(f32::from(b1.right()), f32::from(b0.right())),
+        "B's right stays"
+    );
+    settle_grid(&mut vcx);
+    let ga = assert_grid_fits(&mut vcx, handle, a);
+    let gb = assert_grid_fits(&mut vcx, handle, b);
+    assert!(
+        ga.0 > grids0.0 .0,
+        "A has more columns: {grids0:?} -> {ga:?}"
+    );
+    assert!(
+        gb.0 < grids0.1 .0,
+        "B has fewer columns: {grids0:?} -> {gb:?}"
+    );
+    assert_pty_size(&mut vcx, handle, a);
+    assert_pty_size(&mut vcx, handle, b);
+}
+
+#[gpui::test]
+async fn divider_drag_stops_at_80px(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx, a, b, s) = open_split_1280(cx, script_launch, "cmd-d").await;
+    drag_divider(&mut vcx, s, -2000.0, 0.0);
+    let a1 = pane_bounds(&mut vcx, a);
+    assert!(near(width(a1), MIN_PANE), "A stops at 80 px: {a1:?}");
+    drag_divider(&mut vcx, s, 4000.0, 0.0);
+    let b1 = pane_bounds(&mut vcx, b);
+    assert!(near(width(b1), MIN_PANE), "B stops at 80 px: {b1:?}");
+}
+
+/// Review Focus 5: dragged past the window's edge and released outside
+/// it, the divider clamps and the drag ends.
+#[gpui::test]
+async fn drag_past_edge_clamps_and_ends(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx, a, _b, s) = open_split_1280(cx, script_launch, "cmd-d").await;
+    let from = divider_bounds(&mut vcx, s).center();
+    drag_with(&mut vcx, MouseButton::Left, from, point(px(-500.0), from.y));
+    let a1 = pane_bounds(&mut vcx, a);
+    assert!(near(width(a1), MIN_PANE), "A clamps at 80 px: {a1:?}");
+    vcx.simulate_mouse_move(point(px(640.0), px(400.0)), None, Modifiers::none());
+    draw(&mut vcx);
+    let a2 = pane_bounds(&mut vcx, a);
+    assert_eq!(a2, a1, "the drag ended at the release");
+}
+
+/// Only the primary button drags (today: `e.button !== 0` returns). A
+/// press on the divider focuses no pane.
+#[gpui::test]
+async fn secondary_button_does_not_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, a, b, s) = open_split_1280(cx, script_launch, "cmd-d").await;
+    let (a0, b0) = (pane_bounds(&mut vcx, a), pane_bounds(&mut vcx, b));
+    click_pane(&mut vcx, a);
+    assert_focused(&mut vcx, handle, a, "click A");
+    let from = divider_bounds(&mut vcx, s).center();
+    drag_with(
+        &mut vcx,
+        MouseButton::Right,
+        from,
+        point(from.x + px(200.0), from.y),
+    );
+    assert_eq!(pane_bounds(&mut vcx, a), a0, "A unchanged");
+    assert_eq!(pane_bounds(&mut vcx, b), b0, "B unchanged");
+    assert_focused(&mut vcx, handle, a, "after a right press on the divider");
+}
+
+/// A press in the divider's grab area, also where it overlaps a pane,
+/// starts a drag: it does not focus that pane and does not reach its
+/// terminal.
+#[gpui::test]
+async fn divider_press_does_not_focus_or_click_a_pane(cx: &mut TestAppContext) {
+    install(cx);
+    let dir = cx.update(|cx| home(cx));
+    let (fa, fb) = (dir.join("rec-a"), dir.join("rec-b"));
+    let fa2 = fa.clone();
+    cx.update(move |cx| mouse_recording_launch(cx, &fa2));
+    let (handle, mut vcx) = open_with(cx, |_| {}).await;
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle_grid(&mut vcx);
+    wait_file(&fa);
+    vcx.update(|_, cx| mouse_recording_launch(cx, &fb));
+    press(&mut vcx, "cmd-shift-d");
+    wait_file(&fb);
+    settle_grid(&mut vcx);
+    let (a, b) = {
+        let all = ids(&mut vcx, handle);
+        (all[0], all[1])
+    };
+    let s = splits(&mut vcx, handle)[0];
+    assert_focused(&mut vcx, handle, b, "after split");
+    let a0 = pane_bounds(&mut vcx, a);
+    let line = divider_bounds(&mut vcx, s);
+    // 3 px above the line: inside A, inside the grab area.
+    let from = point(line.center().x, line.top() - px(3.0));
+    assert!(
+        a0.contains(&from),
+        "the press point {from:?} is in A {a0:?}"
+    );
+    drag_with(
+        &mut vcx,
+        MouseButton::Left,
+        from,
+        point(from.x, from.y + px(100.0)),
+    );
+    assert_focused(&mut vcx, handle, b, "after the divider drag");
+    let a1 = pane_bounds(&mut vcx, a);
+    assert!(
+        near(height(a1), height(a0) + 100.0),
+        "A grew: {a0:?} -> {a1:?}"
+    );
+    settle_300(&mut vcx);
+    assert_eq!(recorded(&fa), b"", "A's terminal got nothing");
+    assert_eq!(recorded(&fb), b"", "B's terminal got nothing");
+}
+
+/// Shared state, two splits: a drag moves only its own split.
+#[gpui::test]
+async fn nested_drag_moves_only_its_split(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle_grid(&mut vcx);
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    let s = splits(&mut vcx, handle);
+    assert_eq!(s.len(), 2, "outer and inner split");
+    let (outer, inner) = (s[0], s[1]);
+    let (a0, b0, c0) = (
+        pane_bounds(&mut vcx, a),
+        pane_bounds(&mut vcx, b),
+        pane_bounds(&mut vcx, c),
+    );
+    let outer0 = divider_bounds(&mut vcx, outer);
+    drag_divider(&mut vcx, inner, 0.0, 100.0);
+    let (a1, b1, c1) = (
+        pane_bounds(&mut vcx, a),
+        pane_bounds(&mut vcx, b),
+        pane_bounds(&mut vcx, c),
+    );
+    assert!(
+        near(height(b1), height(b0) + 100.0),
+        "B taller: {b0:?} -> {b1:?}"
+    );
+    assert!(
+        near(height(c1), height(c0) - 100.0),
+        "C shorter: {c0:?} -> {c1:?}"
+    );
+    assert_eq!(a1, a0, "A unchanged");
+    assert_eq!(
+        divider_bounds(&mut vcx, outer),
+        outer0,
+        "outer divider unchanged"
+    );
+}
+
+#[gpui::test]
+async fn window_resize_refits_every_pane(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle_grid(&mut vcx);
+    let (a, b, c) = three_panes(&mut vcx, handle);
+    let outer = splits(&mut vcx, handle)[0];
+    // Off the middle, so a kept ratio is not the default one.
+    drag_divider(&mut vcx, outer, 150.0, 0.0);
+    let share = |vcx: &mut VisualTestContext| {
+        let (a, b) = (pane_bounds(vcx, a), pane_bounds(vcx, b));
+        (width(a), f32::from(b.right() - a.left()))
+    };
+    let (aw, area) = share(&mut vcx);
+    assert!(
+        near(aw, (area - 1.0) / 2.0 + 150.0),
+        "the drag moved A's edge: {aw} of {area}"
+    );
+    let ratio = aw / area;
+    vcx.simulate_resize(size(px(900.0), px(600.0)));
+    settle_grid(&mut vcx);
+    let (aw2, area2) = share(&mut vcx);
+    assert!(area2 < area, "the area shrank: {area} -> {area2}");
+    assert!(
+        near(aw2, ratio * area2),
+        "A keeps its share: {aw}/{area} -> {aw2}/{area2}"
+    );
+    for id in [a, b, c] {
+        assert_grid_fits(&mut vcx, handle, id);
+    }
+}
+
+#[gpui::test]
+async fn pane_at_bottom_stays_at_bottom_after_drag(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, a, b, s) = open_split_1280(cx, script_launch, "cmd-shift-d").await;
+    let (av, bv) = (view(&mut vcx, handle, a), view(&mut vcx, handle, b));
+    let fill = |vcx: &mut VisualTestContext, v: &Entity<TerminalView>, tag: &str| {
+        let text: String = (0..200).map(|i| format!("{tag} {i}\\n\n")).collect();
+        vcx.update(|_, cx| v.read(cx).pane().write(text.as_bytes()));
+        let last = format!("{tag} 199");
+        wait_shown(vcx, v, &last, |r| has(r, &last));
+    };
+    fill(&mut vcx, &av, "a");
+    fill(&mut vcx, &bv, "b");
+    let offset = |vcx: &mut VisualTestContext, v: &Entity<TerminalView>| {
+        vcx.update(|_, cx| v.read(cx).viewport_offset())
+    };
+    let last_text_row = |rows: &[String]| {
+        rows.iter()
+            .rposition(|r| !r.trim().is_empty())
+            .map(|i| (i, rows[i].trim().to_string()))
+    };
+    assert_eq!(offset(&mut vcx, &av), 0);
+
+    // A shrinks: its rows go into history, and it still shows the bottom.
+    let rows_before = grid(&mut vcx, &av).1;
+    drag_divider(&mut vcx, s, 0.0, -120.0);
+    settle_grid(&mut vcx);
+    assert!(grid(&mut vcx, &av).1 < rows_before, "A lost rows");
+    let rows = shown(&mut vcx, &av);
+    assert_eq!(offset(&mut vcx, &av), 0, "A stays at the bottom");
+    assert_eq!(
+        last_text_row(&rows),
+        Some((rows.len() - 2, "a 199".to_string())),
+        "A shows its last line just above the cursor row: {rows:#?}"
+    );
+
+    let row_ids = vcx.update(|_, cx| bv.read(cx).pane().engine().capabilities().row_ids);
+    assert!(row_ids, "the default engine (kimbo-vt) has row ids");
+    vcx.update(|_, cx| {
+        bv.update(cx, |v, cx| {
+            v.scroll_lines(10);
+            cx.notify();
+        })
+    });
+    draw(&mut vcx);
+    let top = shown(&mut vcx, &bv)[0].clone();
+    assert!(
+        top.starts_with("b "),
+        "B's top row is a filled line: {top:?}"
+    );
+    // B shrinks (rows it showed go into history): the scrolled back
+    // viewport still starts at the same row.
+    let rows_before = grid(&mut vcx, &bv).1;
+    drag_divider(&mut vcx, s, 0.0, 240.0);
+    settle_grid(&mut vcx);
+    assert!(grid(&mut vcx, &bv).1 < rows_before, "B lost rows");
+    assert_eq!(
+        shown(&mut vcx, &bv)[0],
+        top,
+        "B's top row stays the same text"
+    );
+    assert!(offset(&mut vcx, &bv) > 0, "B stays scrolled back");
+}
+
+/// The divider's grab area shows the resize cursor along its split
+/// (today: `col-resize` / `row-resize`), and keeps it during the drag.
+/// (gpui exposes the cursor of a live drag; the hover cursor is the same
+/// element's style.)
+#[gpui::test]
+async fn divider_drag_shows_resize_cursor(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle_grid(&mut vcx);
+    let (_a, _b, _c) = three_panes(&mut vcx, handle);
+    let s = splits(&mut vcx, handle);
+    let none = Modifiers::none();
+    for (split, want) in [
+        (s[0], gpui::CursorStyle::ResizeLeftRight),
+        (s[1], gpui::CursorStyle::ResizeUpDown),
+    ] {
+        let from = divider_bounds(&mut vcx, split).center();
+        vcx.simulate_mouse_down(from, MouseButton::Left, none);
+        vcx.simulate_mouse_move(
+            point(from.x + px(5.0), from.y + px(5.0)),
+            Some(MouseButton::Left),
+            none,
+        );
+        let cursor = vcx.update(|_, cx| cx.active_drag_cursor_style());
+        vcx.simulate_mouse_up(
+            point(from.x + px(5.0), from.y + px(5.0)),
+            MouseButton::Left,
+            none,
+        );
+        assert_eq!(cursor, Some(want), "split {split:?}");
+        assert!(
+            !vcx.update(|_, cx| cx.has_active_drag()),
+            "the release ends the drag"
+        );
     }
 }

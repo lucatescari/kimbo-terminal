@@ -458,6 +458,29 @@ impl Tabs {
         cx.notify();
     }
 
+    /// Sets the ratio of split `split` of the tab in front (a divider
+    /// drag). Each pane then fits its own grid to its new bounds. False,
+    /// with nothing changed, when that tab has no such split.
+    pub fn set_split_ratio(
+        &mut self,
+        split: SplitId,
+        ratio: f32,
+        cx: &mut Context<KimboWindow>,
+    ) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        let same = tab.panes.tree().split_by_id(split).map(|s| s.ratio) == Some(ratio);
+        if same {
+            return true;
+        }
+        if !tab.panes.set_ratio(split, ratio) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     /// Focuses the next (`forward`) or previous pane of the tab in front
     /// in tree order, wrapping, as today's `focusDirection` does for every
     /// ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑ and ⌘← back. One pane: nothing.

@@ -81,6 +81,11 @@ impl PaneGroup {
         &self.tree
     }
 
+    /// Sets split `split`'s ratio ([`PaneTree::set_ratio`]).
+    pub(crate) fn set_ratio(&mut self, split: SplitId, ratio: f32) -> bool {
+        self.tree.set_ratio(split, ratio)
+    }
+
     /// The folder a pane opened from `id` starts in: the OSC 7 value, else
     /// the shell process's folder now, else the last one read.
     pub fn cwd(&self, id: PaneId, cx: &App) -> Option<PathBuf> {
