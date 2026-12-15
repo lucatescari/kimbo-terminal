@@ -15,13 +15,13 @@ use gpui::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kimbo_config::look::{builtin, BUILTIN_SLUGS};
 use kimbo_next::chrome::{
     bar_background, brighten, glyph_selector, light_bounds, light_color, TrafficLight, GLYPH_FADE,
     HOVER_BRIGHTNESS, LIGHT_HOVER_FADE,
 };
 use kimbo_next::look::metrics::{PANE_TOP, TAB_ROW_HEIGHT, TAB_ROW_TOP};
 use kimbo_next::look::{self, Look};
+use kimbo_next::themes::builtin::{builtin, BUILTIN_SLUGS};
 use kimbo_next::{
     main_window_options, open_main_window, KimboWindow, WindowControl, WindowControls,
 };

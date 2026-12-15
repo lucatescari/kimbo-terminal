@@ -2,7 +2,8 @@
 //! Kimbo folder (read only, never written), then the built-ins. The folders
 //! come from [`DataPaths`], the one place that names them.
 
-use kimbo_config::look::{list, load, read_layered};
+use crate::themes::{list, load};
+use kimbo_config::look::read_layered;
 
 use super::Look;
 use crate::data::{DataPaths, CONFIG_FILE};

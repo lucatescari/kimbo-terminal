@@ -13,11 +13,13 @@ pub mod sources;
 pub mod text;
 pub mod ui;
 
-use gpui::{App, Global, Hsla, Rgba};
-use kimbo_config::look::{
-    builtin, load, LookTheme, MascotSettings, TerminalFont, ThemeDirs, ThemeEntry, BUILTIN_SLUGS,
+use crate::themes::{
+    self,
+    builtin::{builtin, BUILTIN_SLUGS},
 };
+use gpui::{App, Global, Hsla, Rgba};
 pub use kimbo_config::look::{Base, Color, TokenKey, Tokens};
+use kimbo_config::look::{LookTheme, MascotSettings, TerminalFont, ThemeDirs, ThemeEntry};
 
 pub use icons::{Icon, KimboAssets};
 
@@ -43,7 +45,7 @@ fn kimbo_dark() -> LookTheme {
 }
 
 impl Look {
-    /// Kimbo Dark at full opacity, the default font and mascot, the two
+    /// Kimbo Dark at full opacity, the default font and mascot, the four
     /// built-in themes, no folders. What tests and `--bench` run with.
     pub fn builtin_default() -> Look {
         let themes = BUILTIN_SLUGS
@@ -137,7 +139,7 @@ pub fn cycle_theme(cx: &mut App) {
         .map_or(0, |i| (i + 1) % look.themes.len());
     let slug = look.themes[next].slug.clone();
     let theme = match &look.dirs {
-        Some(dirs) => load(&slug, dirs),
+        Some(dirs) => themes::load(&slug, dirs),
         None => builtin(&slug).unwrap_or_else(kimbo_dark),
     };
     set_theme(cx, theme);
@@ -153,7 +155,6 @@ pub fn set_opacity(cx: &mut App, opacity: f32) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
-    use kimbo_config::look::builtin;
 
     #[test]
     fn bg_and_chrome_follow_opacity_surface_does_not() {
@@ -174,10 +175,12 @@ mod tests {
         cx.update(|cx| {
             install(cx, Look::builtin_default());
             let slugs: Vec<&str> = current(cx).themes.iter().map(|e| e.slug.as_str()).collect();
-            assert_eq!(slugs, ["kimbo-dark", "kimbo-light"]);
+            assert_eq!(slugs, BUILTIN_SLUGS);
             assert_eq!(current(cx).theme.slug, "kimbo-dark");
-            cycle_theme(cx);
-            assert_eq!(current(cx).theme, builtin("kimbo-light").unwrap());
+            for slug in &BUILTIN_SLUGS[1..] {
+                cycle_theme(cx);
+                assert_eq!(current(cx).theme, builtin(slug).unwrap());
+            }
             cycle_theme(cx);
             assert_eq!(current(cx).theme, builtin("kimbo-dark").unwrap());
         });

@@ -21,6 +21,7 @@ pub mod startup;
 pub mod tabs;
 pub mod term_view;
 pub mod text;
+pub mod themes;
 pub mod version;
 mod window;
 
