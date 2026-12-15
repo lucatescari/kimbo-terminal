@@ -1179,8 +1179,11 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The focusable node that takes keys and the paste action; the
-        // element inside draws and handles the mouse.
+        // Copy is handled only while something is selected, so gpui's
+        // `is_action_available` (menu item, shortcut) follows the selection.
+        let copyable = self.has_selection();
+        // The focusable node that takes keys and the paste, copy and select
+        // all actions; the element inside draws and handles the mouse.
         div()
             .id("terminal")
             .role(gpui::Role::Terminal)
@@ -1193,6 +1196,10 @@ impl Render for TerminalView {
             .on_action(
                 cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
             )
+            .on_action(cx.listener(|view, _: &crate::SelectAll, _, cx| view.select_all(cx)))
+            .when(copyable, |node| {
+                node.on_action(cx.listener(|view, _: &crate::Copy, _, cx| view.copy_selection(cx)))
+            })
             .size_full()
             .flex()
             .flex_col()

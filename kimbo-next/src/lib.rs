@@ -81,7 +81,11 @@ actions!(
         /// Debug: switch to the next theme of the look's list (⌘⇧T).
         CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
-        Paste
+        Paste,
+        /// Copy the focused terminal's selection (Edit > Copy, ⌘C).
+        Copy,
+        /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
+        SelectAll
     ]
 );
 
@@ -134,6 +138,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-left", FocusPaneLeft, None),
         KeyBinding::new("cmd-right", FocusPaneRight, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
+        KeyBinding::new("cmd-c", Copy, Some(term_view::KEY_CONTEXT)),
+        KeyBinding::new("cmd-a", SelectAll, Some(term_view::KEY_CONTEXT)),
     ]);
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).

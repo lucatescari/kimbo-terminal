@@ -99,6 +99,15 @@ impl TerminalView {
             .is_some_and(|s| s.span(&**self.pane.engine()).is_some())
     }
 
+    /// Copies the selection to the clipboard (⌘C) and keeps it. Text that
+    /// is empty after trimming (a double click on blanks) leaves the
+    /// clipboard as it is.
+    pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selection_text().filter(|t| !t.trim().is_empty()) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// Drops the selection and redraws.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         if self.drop_selection() {

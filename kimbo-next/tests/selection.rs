@@ -647,3 +647,127 @@ async fn mouse_tracking_on_clears(cx: &mut TestAppContext) {
     assert_eq!(text(&mut vcx, &view), None);
     assert!(overlay_rows(&mut vcx, &view).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Copy and select all
+
+fn clipboard(vcx: &mut VisualTestContext) -> Option<String> {
+    vcx.read_from_clipboard().and_then(|item| item.text())
+}
+
+fn copy_available(vcx: &mut VisualTestContext) -> bool {
+    vcx.update(|window, cx| window.is_action_available(&kimbo_next::Copy, cx))
+}
+
+/// Two panes, each with a selection; the focused one is copied, both keep
+/// theirs.
+#[gpui::test]
+async fn cmd_c_copies_the_focused_panes_selection(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, "from-x", 80, None, true);
+    let (handle, mut vcx, _) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let views = pane_views(&mut vcx, handle);
+    assert_eq!(views.len(), 2, "the split made two panes");
+    let (p, q) = (views[0].clone(), views[1].clone());
+    wait_shown(&mut vcx, &p, "from-x", |rows| rows[0] == "from-x");
+    wait_shown(&mut vcx, &q, "from-x", |rows| rows[0] == "from-x");
+    // Make the two texts differ: select "from-" in P and "x" in Q.
+    let (a, b) = (at(&mut vcx, &p, 0, 0, LEFT), at(&mut vcx, &p, 4, 0, RIGHT));
+    drag(&mut vcx, a, b, MouseButton::Left, Modifiers::none());
+    let (c, d) = (at(&mut vcx, &q, 5, 0, LEFT), at(&mut vcx, &q, 5, 0, RIGHT));
+    drag(&mut vcx, c, d, MouseButton::Left, Modifiers::none());
+    assert_eq!(text(&mut vcx, &p).as_deref(), Some("from-"));
+    assert_eq!(text(&mut vcx, &q).as_deref(), Some("x"));
+    // The press in Q focuses it.
+    vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("x"));
+    assert_eq!(text(&mut vcx, &p).as_deref(), Some("from-"));
+    assert_eq!(text(&mut vcx, &q).as_deref(), Some("x"));
+}
+
+/// Copy is unavailable and does nothing without a selection.
+#[gpui::test]
+async fn copy_is_unavailable_without_a_selection(cx: &mut TestAppContext) {
+    install(cx, "hello world");
+    let (_handle, mut vcx, view) = open(cx).await;
+    hello(&mut vcx, &view);
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    assert!(!copy_available(&mut vcx));
+    vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("before"));
+
+    let (a, b) = (
+        at(&mut vcx, &view, 0, 0, LEFT),
+        at(&mut vcx, &view, 4, 0, RIGHT),
+    );
+    drag(&mut vcx, a, b, MouseButton::Left, Modifiers::none());
+    assert!(copy_available(&mut vcx));
+    vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("hello"));
+    // The selection stays after a copy.
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"));
+}
+
+/// A double click on blanks selects only spaces: copying leaves the
+/// clipboard alone.
+#[gpui::test]
+async fn copying_only_blanks_leaves_the_clipboard(cx: &mut TestAppContext) {
+    install(cx, "a     b");
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "a     b", |rows| rows[0] == "a     b");
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    let blank = at(&mut vcx, &view, 3, 0, CENTRE);
+    clicks(&mut vcx, blank, 2);
+    assert!(has_selection(&mut vcx, &view));
+    vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("before"));
+}
+
+/// Select all covers history, the screen and the prompt line; typing
+/// clears it.
+#[gpui::test]
+async fn cmd_a_then_cmd_c_copies_everything(cx: &mut TestAppContext) {
+    install_with(
+        cx,
+        "stty -echo; i=0; while [ $i -lt 200 ]; do echo \"n $i\"; i=$((i+1)); done; \
+         printf 'prompt>'; cat",
+        "",
+        80,
+        None,
+        false,
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "the prompt", |rows| {
+        rows.iter().any(|r| r == "prompt>")
+    });
+    vcx.simulate_keystrokes("cmd-a");
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("cmd-c");
+    let mut want: Vec<String> = (0..200).map(|i| format!("n {i}")).collect();
+    want.push("prompt>".into());
+    let got = clipboard(&mut vcx).expect("copied");
+    let got: Vec<&str> = got.lines().skip_while(|l| l.is_empty()).collect();
+    assert_eq!(
+        got.len(),
+        want.len(),
+        "first lines: {:?}",
+        &got[..got.len().min(5)]
+    );
+    assert_eq!(got, want);
+    vcx.simulate_input("x");
+    assert!(!has_selection(&mut vcx, &view));
+}
+
+/// A wrapped line with wide characters copies as one line.
+#[gpui::test]
+async fn copy_keeps_wide_and_wrapped_text(cx: &mut TestAppContext) {
+    let line = "日本語テキストabc def";
+    install_with(cx, SCRIPT, line, 10, None, false);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "the wrapped line", |rows| rows[2] == "f");
+    let p = at(&mut vcx, &view, 2, 0, CENTRE);
+    clicks(&mut vcx, p, 3);
+    vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some(line));
+}
