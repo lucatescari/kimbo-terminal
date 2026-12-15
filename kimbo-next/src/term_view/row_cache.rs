@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    px, Hsla, Pixels, Rgba, ShapedLine, SharedString, StrikethroughStyle, TextRun, UnderlineStyle,
-    WindowTextSystem,
+    px, Hsla, LineLayout, Pixels, Rgba, ShapedGlyph, ShapedGlyphs, ShapedLine, ShapedRun,
+    SharedString, StrikethroughStyle, TextRun, UnderlineStyle, WindowTextSystem,
 };
 
 use super::font::{cell_font, CellMetrics};
@@ -62,17 +62,39 @@ pub struct CellColors {
     pub underline: Rgba,
 }
 
-/// Resolves a cell style against the colours in effect.
-pub fn cell_colors(style: &Style, colors: &EngineResolvedColors) -> CellColors {
+/// A background `transparent_black` draws as the default background:
+/// ANSI black, bright black and direct black (today's SGR 40, 100,
+/// 48;5;0 and 48;2;0;0;0).
+fn is_black(color: Color) -> bool {
+    matches!(
+        color,
+        Color::Palette(0) | Color::Palette(8) | Color::Rgb(0, 0, 0)
+    )
+}
+
+/// Resolves a cell style against the colours in effect. With
+/// `transparent_black` a black background ([`is_black`]) counts as the
+/// default background and faint is ignored, both before inverse applies
+/// (today's rewrite of those SGRs to 49 and 22, done at draw time).
+pub fn cell_colors(
+    style: &Style,
+    colors: &EngineResolvedColors,
+    transparent_black: bool,
+) -> CellColors {
+    let style_bg = if transparent_black && is_black(style.bg) {
+        Color::Default
+    } else {
+        style.bg
+    };
     let mut fg = resolve(style.fg, colors.foreground, colors);
-    let mut bg = resolve(style.bg, colors.background, colors);
-    let mut bg_is_default = style.bg == Color::Default;
+    let mut bg = resolve(style_bg, colors.background, colors);
+    let mut bg_is_default = style_bg == Color::Default;
     if style.flags.contains(StyleFlags::INVERSE) {
         std::mem::swap(&mut fg, &mut bg);
         bg_is_default = false;
     }
     let mut fg = rgb_to_rgba(fg);
-    if style.flags.contains(StyleFlags::FAINT) {
+    if style.flags.contains(StyleFlags::FAINT) && !transparent_black {
         fg.a = FAINT_ALPHA;
     }
     let underline = match style.underline_color {
@@ -123,15 +145,24 @@ pub fn with_alpha(c: Rgba, alpha: f32) -> Rgba {
 
 /// The background runs of a row: equal neighbours merged, default
 /// background left out.
-pub fn background_runs(row: &RenderRow, colors: &EngineResolvedColors) -> Vec<BgRun> {
-    background_runs_at(row, colors, 1.0)
+pub fn background_runs(
+    row: &RenderRow,
+    colors: &EngineResolvedColors,
+    transparent_black: bool,
+) -> Vec<BgRun> {
+    background_runs_at(row, colors, 1.0, transparent_black)
 }
 
 /// As [`background_runs`], each colour's alpha multiplied by `alpha`.
-fn background_runs_at(row: &RenderRow, colors: &EngineResolvedColors, alpha: f32) -> Vec<BgRun> {
+fn background_runs_at(
+    row: &RenderRow,
+    colors: &EngineResolvedColors,
+    alpha: f32,
+    transparent_black: bool,
+) -> Vec<BgRun> {
     let mut runs: Vec<BgRun> = Vec::new();
     for (col, cell) in row.cells.iter().enumerate() {
-        let Some(color) = cell_colors(&cell.style, colors).bg else {
+        let Some(color) = cell_colors(&cell.style, colors, transparent_black).bg else {
             continue;
         };
         let color = with_alpha(color, alpha);
@@ -179,13 +210,9 @@ fn is_symbol_cell(cell: &RenderCell, metrics: &CellMetrics) -> bool {
     }
 }
 
-fn text_attrs(
-    cell: &RenderCell,
-    colors: &EngineResolvedColors,
-    metrics: &CellMetrics,
-    alpha: f32,
-) -> TextAttrs {
-    let c = cell_colors(&cell.style, colors);
+fn text_attrs(cell: &RenderCell, colors: &EngineResolvedColors, how: &RowLook<'_>) -> TextAttrs {
+    let (metrics, alpha) = (how.metrics, how.alpha);
+    let c = cell_colors(&cell.style, colors, how.transparent_black);
     let c = CellColors {
         fg: with_alpha(c.fg, alpha),
         bg: c.bg,
@@ -229,22 +256,33 @@ struct Run {
     attrs: TextAttrs,
     /// Holds something besides spaces, or a line through or under it.
     visible: bool,
+    /// Holds a cell of more than one character (combining marks): its
+    /// text is not one character per column, so it is shaped without
+    /// ligatures.
+    cluster: bool,
+}
+
+/// How a row is drawn besides its cells and colours.
+pub struct RowLook<'a> {
+    pub metrics: &'a CellMetrics,
+    /// Every colour's alpha is multiplied by this (1.0: as resolved).
+    pub alpha: f32,
+    pub ligatures: bool,
+    pub transparent_black: bool,
 }
 
 /// Shapes `row`: background runs, and one `ShapedLine` per run of narrow
 /// cells with equal text attributes. A wide character is a run of its own,
 /// so the glyphs after it stay on the grid. Spacer cells draw nothing.
 /// Runs of only blanks with no line under or through them are left out.
-/// Every colour's alpha is multiplied by `alpha` (1.0: as resolved).
 pub fn shape_row(
     row: &RenderRow,
     colors: &EngineResolvedColors,
-    metrics: &CellMetrics,
+    how: &RowLook<'_>,
     text_system: &WindowTextSystem,
-    alpha: f32,
 ) -> ShapedRow {
     let mut shaped = ShapedRow {
-        backgrounds: background_runs_at(row, colors, alpha),
+        backgrounds: background_runs_at(row, colors, how.alpha, how.transparent_black),
         text: Vec::new(),
     };
     let mut current: Option<Run> = None;
@@ -253,7 +291,7 @@ pub fn shape_row(
         if !run.visible {
             return;
         }
-        let line = shape_run(&run, metrics, text_system, wide);
+        let line = shape_run(&run, how, text_system, wide);
         out.push(TextSegment {
             col: run.col,
             cols: run.cols,
@@ -269,18 +307,19 @@ pub fn shape_row(
                 flush(current.take(), &mut shaped.text, false);
                 let mut text = String::new();
                 push_cell_text(&mut text, cell);
-                let attrs = text_attrs(cell, colors, metrics, alpha);
+                let attrs = text_attrs(cell, colors, how);
                 let run = Run {
                     col,
                     cols: 2,
                     visible: text.trim() != "" || attrs.underline.is_some() || attrs.strikethrough,
                     text,
                     attrs,
+                    cluster: true,
                 };
                 flush(Some(run), &mut shaped.text, true);
             }
             CellWidth::Narrow => {
-                let attrs = text_attrs(cell, colors, metrics, alpha);
+                let attrs = text_attrs(cell, colors, how);
                 let blank = matches!(cell.text, CellText::Empty)
                     || cell.style.flags.contains(StyleFlags::INVISIBLE)
                     || matches!(cell.text, CellText::Char(' '));
@@ -289,6 +328,7 @@ pub fn shape_row(
                     Some(run) if run.attrs == attrs && run.col + run.cols == col => {
                         push_cell_text(&mut run.text, cell);
                         run.cols += 1;
+                        run.cluster |= is_cluster(cell);
                         run.visible |= !blank || decorated;
                     }
                     _ => {
@@ -305,6 +345,7 @@ pub fn shape_row(
                             text,
                             attrs,
                             visible: true,
+                            cluster: is_cluster(cell),
                         });
                     }
                 }
@@ -313,6 +354,10 @@ pub fn shape_row(
     }
     flush(current.take(), &mut shaped.text, false);
     shaped
+}
+
+fn is_cluster(cell: &RenderCell) -> bool {
+    !cell.style.flags.contains(StyleFlags::INVISIBLE) && matches!(cell.text, CellText::Cluster(_))
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -329,7 +374,12 @@ fn symbol_font(
     glyph: char,
     size: Pixels,
 ) -> (gpui::Font, Option<Pixels>) {
-    let font = cell_font(&SharedString::from(JETBRAINS_NERD_FAMILY), false, false);
+    let font = cell_font(
+        &SharedString::from(JETBRAINS_NERD_FAMILY),
+        false,
+        false,
+        false,
+    );
     let id = text_system.resolve_font(&font);
     let advance = text_system.advance(id, size, glyph).ok().map(|s| s.width);
     (font, advance)
@@ -337,10 +387,13 @@ fn symbol_font(
 
 fn shape_run(
     run: &Run,
-    metrics: &CellMetrics,
+    how: &RowLook<'_>,
     text_system: &WindowTextSystem,
     wide: bool,
 ) -> ShapedLine {
+    let metrics = how.metrics;
+    // A wide character is alone in its run: nothing to join.
+    let ligatures = how.ligatures && !run.cluster && !wide;
     // Trailing blanks of an undecorated run draw nothing.
     let text = if run.attrs.underline.is_none() && !run.attrs.strikethrough {
         run.text.trim_end_matches(' ')
@@ -365,7 +418,7 @@ fn shape_run(
         }
         font
     } else {
-        cell_font(&metrics.family, run.attrs.bold, run.attrs.italic)
+        cell_font(&metrics.family, run.attrs.bold, run.attrs.italic, ligatures)
     };
     let text_run = TextRun {
         len: text.len(),
@@ -383,9 +436,157 @@ fn shape_run(
         }),
     };
     // Narrow runs snap every glyph to the cell grid; a wide character is
-    // alone in its run, so it needs no snapping.
-    let force_width = (!wide).then_some(metrics.cell_width);
-    text_system.shape_line(text, font_size, &[text_run], force_width)
+    // alone in its run, so it needs no snapping. A run shaped with
+    // ligatures is snapped here instead ([`snap_to_columns`]), from the
+    // positions the font gave.
+    let ligatures = ligatures && !run.attrs.symbol;
+    let force_width = (!wide && !ligatures).then_some(metrics.cell_width);
+    let mut line = text_system.shape_line(text, font_size, &[text_run], force_width);
+    if ligatures {
+        snap_to_columns(&mut line, metrics.cell_width);
+    }
+    line
+}
+
+/// Where each glyph of a ligature run goes on the cell grid, in paint
+/// order. The run holds one character per column. Glyphs that share a
+/// source index form a group that moves together. A group covering one
+/// column starts at that column (what gpui's own snapping does); a
+/// ligature covering several columns ends where its last column ends,
+/// as wide as its advance: JetBrains Mono keeps one glyph per character
+/// (`calt`), while Geist Mono draws `->` as one glyph one cell wide whose
+/// ink reaches back over the cell before (`liga`).
+fn column_targets(layout: &LineLayout, text: &str, cell_width: Pixels) -> Vec<Pixels> {
+    let glyphs: Vec<(usize, Pixels)> = layout
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(|g| (g.index, g.position.x)))
+        .collect();
+    let mut columns = Columns::new(text);
+    let mut column = |index: usize| columns.at(index);
+    let mut targets = Vec::with_capacity(glyphs.len());
+    let mut group = 0;
+    while group < glyphs.len() {
+        let (index, base_x) = glyphs[group];
+        let end = glyphs[group..]
+            .iter()
+            .position(|(i, _)| *i != index)
+            .map_or(glyphs.len(), |n| group + n);
+        let (next_index, next_x) = glyphs
+            .get(end)
+            .copied()
+            .unwrap_or((text.len(), layout.width));
+        let (first, last) = (column(index), column(next_index));
+        let target = if last <= first + 1 {
+            cell_width * first as f32
+        } else {
+            let advance = next_x - base_x;
+            (cell_width * last as f32 - advance).max(cell_width * first as f32)
+        };
+        for (_, x) in &glyphs[group..end] {
+            targets.push(target + (*x - base_x));
+        }
+        group = end;
+    }
+    targets
+}
+
+/// The column of a byte index in a text of one character per column,
+/// counted on from the last index asked for (glyphs come in text order),
+/// so a run costs one pass.
+struct Columns<'a> {
+    text: &'a str,
+    index: usize,
+    column: usize,
+}
+
+impl<'a> Columns<'a> {
+    fn new(text: &'a str) -> Self {
+        Columns {
+            text,
+            index: 0,
+            column: 0,
+        }
+    }
+
+    fn at(&mut self, index: usize) -> usize {
+        let index = index.min(self.text.len());
+        if index < self.index {
+            *self = Columns::new(self.text);
+        }
+        self.column += self.text[self.index..index].chars().count();
+        self.index = index;
+        self.column
+    }
+}
+
+/// Every glyph is its own character, in text order, within a pixel of
+/// its column: what a run without a ligature that changed the glyph
+/// count looks like. Allocates nothing.
+fn on_grid(line: &ShapedLine, cell_width: Pixels) -> bool {
+    let mut columns = Columns::new(&line.text);
+    let mut last = None;
+    line.runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter())
+        .all(|glyph| {
+            let in_order = last.is_none_or(|i| glyph.index > i);
+            last = Some(glyph.index);
+            let x = cell_width * columns.at(glyph.index) as f32;
+            in_order && (glyph.position.x - x).abs() <= px(1.0)
+        })
+}
+
+/// Puts the glyphs of a ligature run on the cell grid
+/// ([`column_targets`]). The line is rebuilt only when a glyph is more
+/// than a pixel off, once, when the row is shaped (the row cache keeps
+/// it); a run already on the grid ([`on_grid`]) costs one pass.
+fn snap_to_columns(line: &mut ShapedLine, cell_width: Pixels) {
+    if on_grid(line, cell_width) {
+        return;
+    }
+    let targets = column_targets(line, &line.text, cell_width);
+    let off = line
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter())
+        .zip(&targets)
+        .any(|(glyph, x)| (glyph.position.x - *x).abs() > px(1.0));
+    if !off {
+        return;
+    }
+    let mut targets = targets.into_iter();
+    let runs = line
+        .runs
+        .iter()
+        .map(|run| ShapedRun {
+            font_id: run.font_id,
+            glyphs: ShapedGlyphs::from_vec(
+                run.glyphs
+                    .iter()
+                    .map(|glyph| ShapedGlyph {
+                        position: gpui::point(
+                            targets.next().unwrap_or(glyph.position.x),
+                            glyph.position.y,
+                        ),
+                        ..glyph.clone()
+                    })
+                    .collect(),
+            ),
+        })
+        .collect();
+    let layout = LineLayout {
+        font_size: line.font_size,
+        width: line
+            .width
+            .max(cell_width * line.text.chars().count() as f32),
+        ascent: line.ascent,
+        descent: line.descent,
+        runs,
+        len: line.len,
+    };
+    let slot: &mut std::sync::Arc<LineLayout> = line;
+    *slot = std::sync::Arc::new(layout);
 }
 
 /// Shaped rows by `(RowId, generation)`.
@@ -466,7 +667,7 @@ mod tests {
     #[test]
     fn default_colours_resolve_against_the_engine() {
         let c = colors();
-        let r = cell_colors(&Style::default(), &c);
+        let r = cell_colors(&Style::default(), &c, false);
         assert_eq!(r.fg, rgb_to_rgba(c.foreground));
         assert_eq!(r.bg, None, "default background is left to the grid");
     }
@@ -477,6 +678,7 @@ mod tests {
         let r = cell_colors(
             &style(Color::Palette(1), Color::Rgb(1, 2, 3), StyleFlags::empty()),
             &c,
+            false,
         );
         assert_eq!(r.fg, rgb_to_rgba(c.palette[1]));
         assert_eq!(r.bg, Some(rgb_to_rgba(Rgb::new(1, 2, 3))));
@@ -488,12 +690,14 @@ mod tests {
         let r = cell_colors(
             &style(Color::Default, Color::Default, StyleFlags::INVERSE),
             &c,
+            false,
         );
         assert_eq!(r.fg, rgb_to_rgba(c.background));
         assert_eq!(r.bg, Some(rgb_to_rgba(c.foreground)));
         let r = cell_colors(
             &style(Color::Palette(2), Color::Palette(4), StyleFlags::INVERSE),
             &c,
+            false,
         );
         assert_eq!(r.fg, rgb_to_rgba(c.palette[4]));
         assert_eq!(r.bg, Some(rgb_to_rgba(c.palette[2])));
@@ -505,6 +709,7 @@ mod tests {
         let faint = cell_colors(
             &style(Color::Palette(1), Color::Default, StyleFlags::FAINT),
             &c,
+            false,
         );
         assert_eq!(faint.fg.a, FAINT_ALPHA);
         assert_eq!((faint.fg.r, faint.fg.g, faint.fg.b), {
@@ -514,8 +719,87 @@ mod tests {
         let bold = cell_colors(
             &style(Color::Palette(1), Color::Default, StyleFlags::BOLD),
             &c,
+            false,
         );
         assert_eq!(bold.fg, rgb_to_rgba(c.palette[1]), "not palette 9");
+    }
+
+    fn layout(glyphs: &[(usize, f32)], width: f32) -> LineLayout {
+        LineLayout {
+            width: px(width),
+            runs: vec![ShapedRun {
+                font_id: gpui::FontId(0),
+                glyphs: ShapedGlyphs::from_vec(
+                    glyphs
+                        .iter()
+                        .map(|(index, x)| ShapedGlyph {
+                            id: gpui::GlyphId(0),
+                            position: gpui::point(px(*x), px(0.0)),
+                            index: *index,
+                            is_emoji: false,
+                        })
+                        .collect(),
+                ),
+            }],
+            ..LineLayout::default()
+        }
+    }
+
+    #[test]
+    fn ligatures_stay_on_their_columns() {
+        let w = px(10.0);
+        // Geist Mono: "->" as one glyph one cell wide; it ends at the end
+        // of column 2 and "b" stays on column 3.
+        let geist = layout(&[(0, 0.0), (1, 10.0), (3, 20.0)], 30.0);
+        assert_eq!(
+            column_targets(&geist, "a->b", w),
+            vec![px(0.0), px(20.0), px(30.0)]
+        );
+        // A ligature as wide as its two cells starts on its first.
+        let wide = layout(&[(0, 0.0), (1, 10.0), (3, 30.0)], 40.0);
+        assert_eq!(
+            column_targets(&wide, "a->b", w),
+            vec![px(0.0), px(10.0), px(30.0)]
+        );
+        // One glyph per character: each on its own column.
+        let plain = layout(&[(0, 0.0), (1, 10.0), (2, 20.0), (3, 30.0)], 40.0);
+        assert_eq!(
+            column_targets(&plain, "a->b", w),
+            vec![px(0.0), px(10.0), px(20.0), px(30.0)]
+        );
+    }
+
+    #[test]
+    fn transparent_black_clears_black_backgrounds() {
+        let c = colors();
+        for black in [Color::Palette(0), Color::Palette(8), Color::Rgb(0, 0, 0)] {
+            let s = style(Color::Default, black, StyleFlags::empty());
+            assert_eq!(
+                cell_colors(&s, &c, true).bg,
+                None,
+                "{black:?} with the flag"
+            );
+        }
+        let red = style(Color::Default, Color::Palette(1), StyleFlags::empty());
+        assert_eq!(
+            cell_colors(&red, &c, true).bg,
+            Some(rgb_to_rgba(c.palette[1]))
+        );
+        let black = style(Color::Default, Color::Palette(0), StyleFlags::empty());
+        assert_eq!(
+            cell_colors(&black, &c, false).bg,
+            Some(rgb_to_rgba(c.palette[0])),
+            "flag off"
+        );
+        let faint = style(Color::Palette(1), Color::Default, StyleFlags::FAINT);
+        assert_eq!(cell_colors(&faint, &c, true).fg.a, 1.0, "faint ignored");
+        assert_eq!(cell_colors(&faint, &c, false).fg.a, FAINT_ALPHA);
+        // Inverse of a black background: as with a default background.
+        let inverse_black = style(Color::Default, Color::Palette(0), StyleFlags::INVERSE);
+        let inverse_default = style(Color::Default, Color::Default, StyleFlags::INVERSE);
+        let got = cell_colors(&inverse_black, &c, true);
+        assert_eq!(got.bg, Some(rgb_to_rgba(c.foreground)));
+        assert_eq!(got, cell_colors(&inverse_default, &c, true));
     }
 
     #[test]
@@ -525,7 +809,7 @@ mod tests {
         engine.feed(b"\x1b[41m  \x1b[42m \x1b[0m  \x1b[41m \x1b[0m");
         let mut row = RenderRow::default();
         assert!(engine.read_row(0, &mut row));
-        let runs = background_runs(&row, &c);
+        let runs = background_runs(&row, &c, false);
         let red = rgb_to_rgba(c.palette[1]);
         let green = rgb_to_rgba(c.palette[2]);
         assert_eq!(

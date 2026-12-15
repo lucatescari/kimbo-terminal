@@ -77,7 +77,7 @@ pub use element::TerminalElement;
 pub use font::{CellMetrics, FALLBACK_FAMILY};
 pub use row_cache::{RowCache, ShapedRow};
 
-use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha};
+use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha, RowLook};
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
@@ -703,7 +703,8 @@ impl TerminalView {
 
     /// Takes `options` (cursor, history, ligatures, transparent black).
     /// The engine gets a new cursor default or history limit, under one
-    /// lock, only when they changed.
+    /// lock, only when they changed; a ligatures or transparent black
+    /// change drops the shaped rows.
     pub fn set_options(&mut self, options: &TerminalOptions, cx: &mut Context<Self>) {
         if &self.options == options {
             return;
@@ -720,6 +721,11 @@ impl TerminalView {
             if lines_changed {
                 engine.set_scrollback_lines(options.scrollback_lines);
             }
+        }
+        // Rows are shaped with these two: shape them again.
+        if (old.ligatures, old.transparent_black) != (options.ligatures, options.transparent_black)
+        {
+            self.cache.clear();
         }
         self.options = options.clone();
         cx.notify();
@@ -957,13 +963,19 @@ impl TerminalView {
 
         let text_system = window.text_system().clone();
         let alpha = self.paint_alpha();
-        let (colors, metrics, cache) = (&self.colors, &self.metrics, &mut self.cache);
+        let how = RowLook {
+            metrics: &self.metrics,
+            alpha,
+            ligatures: self.options.ligatures,
+            transparent_black: self.options.transparent_black,
+        };
+        let (colors, cache) = (&self.colors, &mut self.cache);
         let rows: Vec<Rc<ShapedRow>> = self
             .rows
             .iter()
             .map(|snap| {
                 cache.get_or_shape(snap.key, || {
-                    shape_row(&snap.row, colors, metrics, &text_system, alpha)
+                    shape_row(&snap.row, colors, &how, &text_system)
                 })
             })
             .collect();
@@ -1198,9 +1210,10 @@ impl TerminalView {
                         crate::engine::CellText::Char(c) => text.push(*c),
                         crate::engine::CellText::Cluster(s) => text.push_str(s),
                     }
-                    let on_cursor: Rgba = cell_colors(&cell.style, &self.colors)
-                        .bg
-                        .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
+                    let on_cursor: Rgba =
+                        cell_colors(&cell.style, &self.colors, self.options.transparent_black)
+                            .bg
+                            .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
                     let flags = cell.style.flags;
                     let run = TextRun {
                         len: text.len(),
@@ -1208,6 +1221,7 @@ impl TerminalView {
                             &self.metrics.family,
                             flags.contains(crate::engine::StyleFlags::BOLD),
                             flags.contains(crate::engine::StyleFlags::ITALIC),
+                            false,
                         ),
                         color: Rgba {
                             a: alpha,
