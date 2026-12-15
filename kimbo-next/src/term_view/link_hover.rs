@@ -244,6 +244,7 @@ impl TerminalView {
     /// Drops the hovered link (a scroll, the view hidden). The caller
     /// redraws.
     pub(crate) fn clear_link_hover(&mut self) -> bool {
+        self.links.press = None;
         self.links.clear()
     }
 
@@ -282,6 +283,11 @@ impl TerminalView {
         inside: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.links.press.is_some() && event.pressed_button != Some(MouseButton::Left) {
+            // The release was lost (it happened outside every window):
+            // the press is over, and must not swallow later events.
+            self.links.press = None;
+        }
         if self.links.press.is_some() {
             let cell = self.screen_cell(event.position);
             if let Some(press) = self.links.press.as_mut() {

@@ -3,7 +3,7 @@
 
 const ALLOWED: [&str; 4] = ["http", "https", "mailto", "file"];
 
-fn trimmable(c: char) -> bool {
+pub(super) fn trimmable(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 

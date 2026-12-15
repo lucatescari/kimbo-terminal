@@ -1,5 +1,6 @@
-//! Opening a link the user ⌘-clicked: URLs through the scheme gate (a
-//! `file:` URL is taken as the path it names), paths
+//! Opening a link the user ⌘-clicked: URLs through the scheme gate (every
+//! `file:` URL is refused, as today's app does: an OSC 8 label hides its
+//! target, so it could launch an app or script behind innocent text), paths
 //! resolved again off the UI thread and only within today's opener scope.
 //! Link text never reaches a shell: gpui hands it to the system opener.
 
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 use gpui::{App, AsyncApp, Global};
 
 use super::resolve::{may_open, resolve_in};
-use super::scheme::is_allowed_uri;
+use super::scheme::{is_allowed_uri, trimmable};
 
 /// The home directory path resolution and the opener scope use. `run`
 /// installs one from `$HOME`; tests install one with a temp home.
@@ -71,16 +72,17 @@ fn record(action: LinkAction, cx: &mut App) {
 pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
     match target {
         LinkTarget::Url(url) => {
-            match file_url_path(&url) {
-                FileUrl::NotFile => {}
-                FileUrl::Path(path) => return activate(LinkTarget::Path(path), reveal, cx),
-                FileUrl::Refused(why) => {
-                    return record(LinkAction::Refused(format!("{why}: {url}")), cx);
-                }
+            let trimmed = url.trim_matches(trimmable);
+            if trimmed
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+            {
+                return record(LinkAction::Refused(format!("file URL refused: {url}")), cx);
             }
-            if is_allowed_uri(&url) {
-                cx.open_url(&url);
-                record(LinkAction::OpenedUrl(url), cx);
+            if is_allowed_uri(trimmed) {
+                let opened = trimmed.to_owned();
+                cx.open_url(&opened);
+                record(LinkAction::OpenedUrl(opened), cx);
             } else {
                 record(
                     LinkAction::Refused(format!("scheme not allowed: {url}")),
@@ -134,40 +136,6 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
     }
 }
 
-enum FileUrl {
-    /// Not a `file:` URL: the scheme gate decides.
-    NotFile,
-    /// A local file URL, as the path it names (percent-decoded).
-    Path(PathBuf),
-    Refused(&'static str),
-}
-
-/// Whether `uri` is a `file:` URL, and if so the local path it names. The
-/// host must be empty or `localhost`; anything else is refused, as is a
-/// URL that does not convert to a path. Leading and trailing whitespace
-/// and control characters are stripped first, as the scheme gate does.
-fn file_url_path(uri: &str) -> FileUrl {
-    let trimmed = uri.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
-    });
-    let is_file = trimmed
-        .get(..5)
-        .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
-    if !is_file {
-        return FileUrl::NotFile;
-    }
-    let Ok(url) = ::url::Url::parse(trimmed) else {
-        return FileUrl::Refused("file URL does not parse");
-    };
-    if !matches!(url.host_str(), None | Some("") | Some("localhost")) {
-        return FileUrl::Refused("file URL names another host");
-    }
-    match url.to_file_path() {
-        Ok(path) if path.is_absolute() => FileUrl::Path(path),
-        _ => FileUrl::Refused("file URL names no local path"),
-    }
-}
-
 /// Installed by tests on gpui's test platform, whose `reveal_path` is
 /// unimplemented (it panics): a reveal is then only recorded. The app
 /// never installs it.
@@ -191,14 +159,16 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// T10 security fix: a `file:` URL is a path, so it goes through
-    /// resolution and the opener scope, never straight to `open_url`.
+    /// T11 security fix: every `file:` URL is refused, as in today's app
+    /// (Tauri's URL scope allows only http, https, mailto and tel). The
+    /// controller ruled refusal (AGENTS.md rule 5: this changes the
+    /// expectation of the earlier test, which let a file under the home
+    /// open, and does not weaken it).
     #[gpui::test]
     fn file_urls_are_scoped_like_paths(cx: &mut TestAppContext) {
         let home = TempDir::new("fileurl-home");
         let file = home.path().join("note.txt");
         std::fs::write(&file, "x").unwrap();
-        let real = file.canonicalize().unwrap();
         cx.update(|cx| {
             cx.set_global(PathResolver {
                 home: Some(home.path().to_path_buf()),
@@ -208,6 +178,7 @@ mod tests {
             cx.update(|cx| activate(LinkTarget::Url(url.into()), false, cx));
             cx.run_until_parked();
             assert_eq!(cx.opened_url(), None, "{url} reached open_url");
+            assert_eq!(cx.opened_path(), None, "{url} opened a path");
             assert!(
                 matches!(
                     cx.update(|cx| last_link_action(cx)),
@@ -216,33 +187,24 @@ mod tests {
                 "{url} was not refused"
             );
         };
-        refused(cx, "file:///etc/hosts");
-        refused(cx, "file:///Applications/X.app");
-        refused(cx, "file://evil.example/x");
-        refused(cx, " \u{1}FILE:///etc/hosts");
-        let climb = format!(
-            "file://{}/..%2F..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc/hosts",
-            home.path().display()
-        );
-        refused(cx, &climb);
-        assert_eq!(cx.opened_path(), None);
-
-        let ok = format!("file://{}", file.display());
-        cx.update(|cx| activate(LinkTarget::Url(ok.clone()), false, cx));
-        cx.run_until_parked();
-        assert_eq!(cx.opened_url(), None, "a file URL never reaches open_url");
-        assert_eq!(cx.opened_path(), Some(real.clone()));
-        assert_eq!(
-            cx.update(|cx| last_link_action(cx)),
-            Some(LinkAction::OpenedPath(real.clone()))
-        );
-        let local = format!("file://localhost{}", file.display());
-        cx.update(|cx| activate(LinkTarget::Url(local), false, cx));
-        cx.run_until_parked();
-        assert_eq!(
-            cx.update(|cx| last_link_action(cx)),
-            Some(LinkAction::OpenedPath(real))
-        );
+        let h = home.path().display().to_string();
+        let climb = format!("file://{h}/..%2F..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc/hosts");
+        for url in [
+            "file:///etc/hosts".to_string(),
+            format!("file://{}", file.display()),
+            format!("file://localhost{}", file.display()),
+            format!("file://LOCALHOST{}", file.display()),
+            "file://127.0.0.1/etc/hosts".to_string(),
+            "file:/etc/hosts".to_string(),
+            "file:etc/hosts".to_string(),
+            "file:///Applications/X.app".to_string(),
+            "file://evil.example/x".to_string(),
+            " \u{1}FILE:///etc/hosts".to_string(),
+            "FILE:///etc/hosts".to_string(),
+            climb,
+        ] {
+            refused(cx, &url);
+        }
     }
 
     /// `~/x` with no home known is refused, never resolved against the

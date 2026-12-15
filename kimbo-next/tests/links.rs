@@ -537,3 +537,23 @@ async fn hover_in_one_pane_leaves_the_other(cx: &mut TestAppContext) {
     assert_eq!(hovered(&mut vcx, &q), None);
     assert_eq!(hovered(&mut vcx_b, &b), None);
 }
+
+/// A ⌘ press whose release was lost (the pointer moves with no button
+/// held) is dropped: the later release opens nothing and hovering works.
+#[gpui::test]
+async fn lost_release_drops_the_pending_press(cx: &mut TestAppContext) {
+    install(cx, "see https://example.com/a?b=1.");
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, 0, "see https://example.com/a?b=1.");
+    hover(&mut vcx, &view, 13, 0);
+    assert!(hovered(&mut vcx, &view).is_some());
+    let p = at(&mut vcx, &view, 13, 0);
+    vcx.simulate_mouse_down(p, MouseButton::Left, Modifiers::command());
+    // The release never arrives; the pointer moves with no button held.
+    hover(&mut vcx, &view, 0, 0);
+    assert_eq!(hovered(&mut vcx, &view), None, "the move was not swallowed");
+    hover(&mut vcx, &view, 13, 0);
+    vcx.simulate_mouse_up(p, MouseButton::Left, Modifiers::command());
+    vcx.run_until_parked();
+    assert_eq!(cx.opened_url(), None, "a stale press opened a link");
+}
