@@ -17,7 +17,10 @@
 //! command lines to an event. Std panics quote the data they failed on, so
 //! a panic's value is its location and its message with every quoted span
 //! redacted and an `unwrap()` error payload cut off, at most 200
-//! characters; breadcrumb messages too.
+//! characters; breadcrumb messages too. A panic's message also keeps only
+//! its first line, cut before its first ": ", so `expect("ctx")` on an
+//! `Err` sends "ctx" and never the error, and an assert sends no operands
+//! (ruling P6C-9).
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -203,18 +206,28 @@ fn redact_message(text: &str) -> String {
 }
 
 /// Exception values and breadcrumb messages redacted
-/// ([`redact_message`]); a panic's value gets the location in front.
+/// ([`redact_message`]); a panic's value first keeps only its first line,
+/// cut at its first ": " (ruling P6C-9), and gets the location in front.
 fn redact_event(event: &mut Event<'static>) {
     let at = PANIC_AT.with(|p| p.borrow_mut().take());
     for exception in event.exception.values.iter_mut() {
         let Some(value) = exception.value.as_deref() else {
             continue;
         };
-        let clean = redact_message(value);
         let panic = exception
             .mechanism
             .as_ref()
             .is_some_and(|m| m.ty == "panic");
+        // Ruling P6C-9: a panic message keeps only its first line (asserts
+        // print `left: <Debug>` below it), cut before its first ": "
+        // (`expect("ctx")` on an `Err` prints `ctx: <Debug>`).
+        let value = if panic {
+            let line = value.lines().next().unwrap_or("");
+            line.split_once(": ").map_or(line, |(head, _)| head)
+        } else {
+            value
+        };
+        let clean = redact_message(value);
         exception.value = Some(match (&at, panic) {
             (Some(at), true) => format!("{at}: {clean}"),
             _ => clean,
@@ -287,6 +300,14 @@ mod tests {
 
     /// A hub whose client is built from `options`, sending to `transport`
     /// instead of the network.
+    /// Panic hooks are process-global and `take_hook` then `set_hook` is
+    /// not atomic: two tests that install hooks at once can drop each
+    /// other's layer, so every test that panics through a hook holds this.
+    fn panic_hook_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn hub_with(mut options: ClientOptions, transport: &Arc<TestTransport>) -> Arc<Hub> {
         options.transport = Some(Arc::new(transport.clone()));
         Arc::new(Hub::new(
@@ -371,6 +392,7 @@ mod tests {
 
     #[test]
     fn panic_is_captured_when_enabled() {
+        let _hooks = panic_hook_lock();
         let transport = TestTransport::new();
         // The defaults `sentry::init` adds: the panic hook, contexts (which
         // fill in the machine name) and stack traces.
@@ -406,6 +428,7 @@ mod tests {
     /// message with every quoted span redacted leave the process.
     #[test]
     fn panic_messages_lose_quoted_data() {
+        let _hooks = panic_hook_lock();
         let transport = TestTransport::new();
         let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
         install_location_hook();
@@ -467,6 +490,7 @@ mod tests {
     /// there and the error payload never leaves the process.
     #[test]
     fn unwrap_on_err_sends_no_error_payload() {
+        let _hooks = panic_hook_lock();
         let transport = TestTransport::new();
         let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
         install_location_hook();
@@ -495,6 +519,71 @@ mod tests {
             value.ends_with(": called <redacted> on an <redacted> value"),
             "{value}"
         );
+    }
+
+    /// Ruling P6C-9: `expect("ctx")` on an `Err` prints `ctx: <Debug>`,
+    /// so a panic's message is cut at its first ": " and only "ctx" and
+    /// the location leave the process.
+    #[test]
+    fn expect_on_err_sends_no_error_payload() {
+        let _hooks = panic_hook_lock();
+        let transport = TestTransport::new();
+        let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        install_location_hook();
+        Hub::run(hub.clone(), || {
+            let result = std::panic::catch_unwind(|| {
+                let failed: Result<(), String> =
+                    std::hint::black_box(Err("SECRET-TOKEN".to_string()));
+                failed.expect("ctx");
+            });
+            assert!(result.is_err());
+        });
+        hub.client().unwrap().flush(None);
+        let events: Vec<_> = transport
+            .fetch_and_clear_events()
+            .into_iter()
+            .filter(|e| e.level == Level::Fatal)
+            .collect();
+        assert_eq!(events.len(), 1, "one panic event");
+        let all = serde_json::to_string(&events[0]).unwrap();
+        assert!(
+            !all.contains("SECRET-TOKEN"),
+            "the error payload sent: {all}"
+        );
+        let value = events[0].exception.values[0].value.as_deref().unwrap();
+        let (at, rest) = value.split_once(": ").expect("location: message");
+        assert!(at.starts_with("src/telemetry.rs:"), "{value}");
+        assert_eq!(rest, "ctx");
+    }
+
+    /// Ruling P6C-9 for asserts: `assert_eq!` prints `left: <Debug>` and
+    /// `right: <Debug>` on later lines, so only the first line is kept.
+    #[test]
+    fn assert_eq_sends_no_operands() {
+        let _hooks = panic_hook_lock();
+        let transport = TestTransport::new();
+        let hub = hub_with(sentry::apply_defaults(options(true)), &transport);
+        install_location_hook();
+        Hub::run(hub.clone(), || {
+            let result = std::panic::catch_unwind(|| {
+                let seen = std::hint::black_box("SECRET-TOKEN".to_string());
+                assert_eq!(seen, "other");
+            });
+            assert!(result.is_err());
+        });
+        hub.client().unwrap().flush(None);
+        let events: Vec<_> = transport
+            .fetch_and_clear_events()
+            .into_iter()
+            .filter(|e| e.level == Level::Fatal)
+            .collect();
+        assert_eq!(events.len(), 1, "one panic event");
+        let all = serde_json::to_string(&events[0]).unwrap();
+        assert!(!all.contains("SECRET-TOKEN"), "an operand sent: {all}");
+        let value = events[0].exception.values[0].value.as_deref().unwrap();
+        let (at, rest) = value.split_once(": ").expect("location: message");
+        assert!(at.starts_with("src/telemetry.rs:"), "{value}");
+        assert_eq!(rest, "assertion <redacted> failed");
     }
 
     #[test]
