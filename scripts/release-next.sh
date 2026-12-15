@@ -9,6 +9,9 @@ set -euo pipefail
 # gh, never submits to Apple and never uploads. Missing credentials then only
 # switch off the step that needs them.
 #
+# Run one release at a time: uploading next.json with --clobber leaves it
+# briefly missing, and two overlapping runs could pick the same version.
+#
 # Environment: KIMBO_ALLOW_DIRTY=1, KIMBO_SKIP_AUDIT=1 (as release.sh),
 # KIMBO_NEXT_MANIFEST_URL (file:// allowed, for tests).
 
@@ -77,6 +80,12 @@ UPDATER_KEY="${TAURI_SIGNING_PRIVATE_KEY:-}"
 if [[ -z "$UPDATER_KEY" && -f "${HOME}/.tauri/kimbo_updater.key" ]]; then
   UPDATER_KEY="${HOME}/.tauri/kimbo_updater.key"
 fi
+if [[ -n "$UPDATER_KEY" && ! -f "$UPDATER_KEY" && "$UPDATER_KEY" != /* ]]; then
+  # Raw key contents rather than a path (release.sh accepts both). Write it
+  # to a private file in $TMP; the value is never printed.
+  ( umask 077; printf '%s' "$UPDATER_KEY" > "$TMP/updater.key" )
+  UPDATER_KEY="$TMP/updater.key"
+fi
 if [[ -z "$UPDATER_KEY" || ! -f "$UPDATER_KEY" ]]; then
   HAVE_UPDATER_KEY=0
   MISSING+=("updater signing key (TAURI_SIGNING_PRIVATE_KEY or ~/.tauri/kimbo_updater.key)")
@@ -112,6 +121,11 @@ else
     exit 1
   fi
   (cd "$NEXT_DIR" && cargo audit)
+  if ! npm audit --omit=dev --audit-level=high; then
+    echo -e "${RED}npm audit found high or critical advisories.${NC}" >&2
+    echo "Set KIMBO_SKIP_AUDIT=1 only if you are sure the release is unaffected." >&2
+    exit 1
+  fi
 fi
 
 # ---- Step 3: gates --------------------------------------------------------
@@ -140,11 +154,12 @@ else
     exit 1
   }
 fi
+VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 case "$HTTP_CODE" in
   404) VERSION="0.1.1" ;;
   200)
     PREV=$(jq -r .version "$TMP/next.json" 2>/dev/null || true)
-    if ! [[ "$PREV" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! [[ "$PREV" =~ $VERSION_RE ]]; then
       echo -e "${RED}Published next.json has a bad version: '${PREV}'.${NC}" >&2
       exit 1
     fi
@@ -224,7 +239,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
   notarize "$TMP/KimboNext.zip"
   xcrun stapler staple "$APP_PATH"
   SPCTL_OUT=$(spctl --assess --type execute --verbose "$APP_PATH" 2>&1 || true)
-  if ! echo "$SPCTL_OUT" | grep -q "accepted"; then
+  if ! grep -q "accepted" <<<"$SPCTL_OUT"; then
     echo -e "${RED}Gatekeeper rejected the app:${NC}" >&2
     echo "$SPCTL_OUT" >&2
     exit 1
@@ -265,7 +280,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
   notarize "$DMG_PATH"
   xcrun stapler staple "$DMG_PATH"
   SPCTL_DMG=$(spctl --assess --type open --context context:primary-signature --verbose "$DMG_PATH" 2>&1 || true)
-  if ! echo "$SPCTL_DMG" | grep -q "accepted"; then
+  if ! grep -q "accepted" <<<"$SPCTL_DMG"; then
     echo -e "${RED}Gatekeeper rejected the DMG:${NC}" >&2
     echo "$SPCTL_DMG" >&2
     exit 1
@@ -327,8 +342,16 @@ fi
 gh release edit next --title "$TITLE"
 gh release upload next "$DMG_PATH" --clobber
 gh release upload next "$NEXT_JSON" --clobber
-gh release view next --json assets --jq '.assets[].name' \
-  | grep -E '^Kimbo-Next_.+_aarch64\.dmg$' \
-  | grep -vx "$DMG_NAME" \
-  | while read -r old; do gh release delete-asset next "$old" --yes; done || true
+if OLD_ASSETS=$(gh release view next --json assets --jq '.assets[].name'); then
+  while read -r old; do
+    [[ "$old" =~ ^Kimbo-Next_.+_aarch64\.dmg$ && "$old" != "$DMG_NAME" ]] || continue
+    if gh release delete-asset next "$old" --yes; then
+      echo "  Removed old asset: $old"
+    else
+      echo -e "${YELLOW}Warning: could not delete old asset ${old}.${NC}" >&2
+    fi
+  done <<<"$OLD_ASSETS"
+else
+  echo -e "${YELLOW}Warning: could not list release assets, old DMGs were not pruned.${NC}" >&2
+fi
 echo -e "${GREEN}Published Kimbo Next ${VERSION} (${BUILD_ID}).${NC}"
