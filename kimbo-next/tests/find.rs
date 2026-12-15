@@ -839,3 +839,87 @@ async fn mascot_hides_while_the_find_bar_is_open(cx: &mut TestAppContext) {
         "the badge is back once the bar closes"
     );
 }
+
+// Prompt jumps (⌘⇧↑ and ⌘⇧↓).
+
+/// Five prompt marks (OSC 133;A) each followed by 40 lines.
+fn prompt_blocks() -> String {
+    (0..5)
+        .map(|i| format!("\\033]133;A\\007$ cmd{i}\\r\\n{}", "x\\r\\n".repeat(40)))
+        .collect()
+}
+
+/// Waits until the last block's lines fill the pane.
+fn wait_filled(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
+    wait_shown(vcx, view, "the last block", |r| {
+        r.iter().filter(|r| *r == "x").count() >= 20
+    });
+}
+
+fn top_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    draw(vcx);
+    shown(vcx, view).remove(0)
+}
+
+fn set_integration(vcx: &mut VisualTestContext, views: &[Entity<TerminalView>], on: bool) {
+    for v in views {
+        vcx.update(|_, cx| v.update(cx, |v, _| v.set_shell_integration(on)));
+    }
+}
+
+#[gpui::test]
+async fn prompt_jump_walks_prompts(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, &prompt_blocks(), ROWS, true);
+    let (handle, mut vcx, p) = open(cx).await;
+    wait_filled(&mut vcx, &p);
+    vcx.simulate_keystrokes("cmd-d");
+    vcx.run_until_parked();
+    let views = pane_views(&mut vcx, handle);
+    assert_eq!(views.len(), 2);
+    let q = views[1].clone();
+    wait_filled(&mut vcx, &q);
+    set_integration(&mut vcx, &views, true);
+    // The split focused Q: it walks, P keeps its place.
+    let p_before = offset(&mut vcx, &p);
+
+    vcx.simulate_keystrokes("cmd-shift-up");
+    assert_eq!(top_row(&mut vcx, &q), "$ cmd4");
+    vcx.simulate_keystrokes("cmd-shift-up");
+    assert_eq!(top_row(&mut vcx, &q), "$ cmd3");
+    for want in ["$ cmd2", "$ cmd1", "$ cmd0", "$ cmd0"] {
+        vcx.simulate_keystrokes("cmd-shift-up");
+        assert_eq!(top_row(&mut vcx, &q), want);
+    }
+    vcx.simulate_keystrokes("cmd-shift-down");
+    assert_eq!(top_row(&mut vcx, &q), "$ cmd1");
+    assert_eq!(
+        offset(&mut vcx, &p),
+        p_before,
+        "the other pane did not move"
+    );
+    assert_ne!(offset(&mut vcx, &q), p_before);
+}
+
+#[gpui::test]
+async fn prompt_jump_without_integration_hints_once(cx: &mut TestAppContext) {
+    install_with(cx, SCRIPT, &prompt_blocks(), ROWS, true);
+    let (handle, mut vcx, p) = open(cx).await;
+    wait_filled(&mut vcx, &p);
+    let before = shown(&mut vcx, &p);
+    let hints = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.prompt_hint_count())
+            .expect("window open")
+    };
+    assert_eq!(hints(&mut vcx), 0);
+    vcx.simulate_keystrokes("cmd-shift-up");
+    draw(&mut vcx);
+    assert_eq!(hints(&mut vcx), 1, "the first press raises the hint");
+    vcx.simulate_keystrokes("cmd-shift-up");
+    draw(&mut vcx);
+    assert_eq!(hints(&mut vcx), 1, "the second press does not");
+    assert_eq!(offset(&mut vcx, &p), 0, "the viewport did not move");
+    assert_eq!(shown(&mut vcx, &p), before);
+    // MERGE(plan 3): the hint becomes a toast; then also assert its message
+    // and detail, and that a click opens Settings at the Kimbo page.
+}

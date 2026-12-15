@@ -400,8 +400,11 @@ impl Tabs {
             view.set_link_cwd(link_cwd);
             view
         });
-        let events = cx.subscribe(&view, move |this, _, event, cx| {
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+            if *event == TerminalEvent::PromptJumpUnavailable {
+                this.on_prompt_jump_unavailable(window, cx);
+            }
         });
         PaneSlot {
             view,
@@ -805,6 +808,8 @@ impl Tabs {
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
             // For the find bar (Task 8); the tab has nothing to do.
             TerminalEvent::FindUpdated => {}
+            // The window shows the hint (`KimboWindow::prompt_hint`).
+            TerminalEvent::PromptJumpUnavailable => {}
         }
     }
 

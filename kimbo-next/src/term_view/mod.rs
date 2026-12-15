@@ -90,6 +90,7 @@ use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
+use crate::text::prompts::pick_prompt;
 
 pub use element::TerminalElement;
 pub use finding::{FindStatus, FindStep, FIND_REFRESH};
@@ -240,6 +241,9 @@ pub enum TerminalEvent {
     /// The find results changed without a `find` call: the search ran
     /// again after output, or after the buffer was cleared.
     FindUpdated,
+    /// A prompt jump (⌘⇧↑ or ⌘⇧↓) was asked while shell integration is
+    /// off, so there are no prompt marks to jump to.
+    PromptJumpUnavailable,
 }
 
 /// A pane's grid as a gpui view.
@@ -273,6 +277,8 @@ pub struct TerminalView {
     grid: (u16, u16),
     /// Rows the viewport is scrolled back into history (0: at the bottom).
     offset: usize,
+    /// Kimbo's shell integration is on, so prompt jumps have marks.
+    shell_integration: bool,
     /// The offset of the rows in `rows` (kept while hidden: the offset
     /// `hidden_anchor` was drawn at).
     drawn_offset: usize,
@@ -441,6 +447,9 @@ impl TerminalView {
             frames: 0,
             grid,
             offset: 0,
+            // MERGE(plan 3): read `settings::current(cx).config.kimbo.shell_integration`
+            // here and on every settings change; until then it is off.
+            shell_integration: false,
             drawn_offset: 0,
             hidden_anchor: None,
             last_history: history,
@@ -523,6 +532,28 @@ impl TerminalView {
     /// Rows the viewport is scrolled back into history; 0 at the bottom.
     pub fn viewport_offset(&self) -> usize {
         self.offset
+    }
+
+    /// Turns the prompt jumps on or off (shell integration).
+    pub fn set_shell_integration(&mut self, on: bool) {
+        self.shell_integration = on;
+    }
+
+    /// ⌘⇧↑ and ⌘⇧↓: scrolls so the prompt [`pick_prompt`] names is the top
+    /// row, clamped to the history. Without shell integration it only
+    /// raises [`TerminalEvent::PromptJumpUnavailable`].
+    pub fn jump_prompt(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if !self.shell_integration {
+            cx.emit(TerminalEvent::PromptJumpUnavailable);
+            return;
+        }
+        let rows = self.pane.engine().prompt_starts();
+        let top = -isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let Some(target) = pick_prompt(&rows, top, forward) else {
+            return;
+        };
+        self.scroll_lines(top.saturating_sub(target));
+        cx.notify();
     }
 
     /// Back to the bottom, following new output again. The caller redraws.
@@ -1301,6 +1332,12 @@ impl Render for TerminalView {
                 cx.listener(|view, _: &crate::Paste, window, cx| view.paste_clipboard(window, cx)),
             )
             .on_action(cx.listener(|view, _: &crate::SelectAll, _, cx| view.select_all(cx)))
+            .on_action(
+                cx.listener(|view, _: &crate::JumpToPrevPrompt, _, cx| view.jump_prompt(false, cx)),
+            )
+            .on_action(
+                cx.listener(|view, _: &crate::JumpToNextPrompt, _, cx| view.jump_prompt(true, cx)),
+            )
             .when(copyable, |node| {
                 node.on_action(cx.listener(|view, _: &crate::Copy, _, cx| view.copy_selection(cx)))
             })

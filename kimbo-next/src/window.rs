@@ -87,10 +87,18 @@ pub struct KimboWindow {
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How many times [`Self::prompt_hint`] ran (test seam until the toast
+    /// lands with plan 3).
+    prompt_hints: usize,
     _activation: Subscription,
     _look: Subscription,
     _cwd_poll: Task<()>,
 }
+
+/// Set once the prompt-jump hint was shown in this app run.
+struct PromptHintShown;
+
+impl gpui::Global for PromptHintShown {}
 
 /// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
 /// opens, closes, switches and pane closes also save at once.
@@ -291,6 +299,7 @@ impl KimboWindow {
             find_open: false,
             _find_events: None,
             find_leaf_box: Rc::default(),
+            prompt_hints: 0,
             _activation: activation,
             _look: look_changed,
             _cwd_poll: Tabs::start_cwd_poll(cx),
@@ -886,6 +895,34 @@ impl KimboWindow {
     /// The find bar, if it was ever opened (it is kept while closed).
     pub fn find_bar(&self) -> Option<&Entity<FindBar>> {
         self.find_bar.as_ref()
+    }
+
+    /// A pane could not jump to a prompt: the first time in the app run
+    /// shows the hint, later ones do nothing.
+    pub(crate) fn on_prompt_jump_unavailable(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.has_global::<PromptHintShown>() {
+            return;
+        }
+        cx.set_global(PromptHintShown);
+        self.prompt_hint(window, cx);
+    }
+
+    /// The hint for a prompt jump without shell integration.
+    // MERGE(plan 3): replace the body with `Toast::info("Jump-to-prompt
+    // needs shell integration").detail("Enable Kimbo shell integration in
+    // Settings to use prompt jumps.")`, 4 s, `on_click` calling
+    // `open_settings(Some(SettingsPage::Kimbo))`, shown with `show_toast`.
+    fn prompt_hint(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.prompt_hints += 1;
+    }
+
+    /// How many times the prompt hint was raised (test seam).
+    pub fn prompt_hint_count(&self) -> usize {
+        self.prompt_hints
     }
 
     /// The find bar is open.

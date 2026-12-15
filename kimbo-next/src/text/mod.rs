@@ -9,6 +9,7 @@
 
 pub mod cursor_move;
 pub mod line;
+pub mod prompts;
 pub mod search;
 pub mod select;
 
