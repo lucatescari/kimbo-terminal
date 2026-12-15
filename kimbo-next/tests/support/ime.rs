@@ -317,12 +317,47 @@ const KEY_DOWN: usize = 10;
 /// key it does not use while composing. [`press_layout_key`] is the key
 /// as the keyboard makes it.
 pub fn press_key(window: &NSWindow, key_code: u16, chars: &str, modifiers: usize) {
+    let event = key_event(window, key_code, chars, modifiers, false);
+    // SAFETY: AppKit class method with its documented signature; main
+    // thread.
+    unsafe {
+        let app_class = AnyClass::get(c"NSApplication").expect("NSApplication class");
+        let app: Retained<AnyObject> = msg_send![app_class, sharedApplication];
+        let _: () = msg_send![&*app, sendEvent: &*event];
+    }
+}
+
+/// Queues a key down for `window` at the end of this app's own event
+/// queue (`-[NSApplication postEvent:atStart:]`), as the window server
+/// delivers a typed key: the run loop takes it with `nextEventMatchingMask:`,
+/// so it is `NSApp.currentEvent` while AppKit dispatches it. `repeat` is
+/// what macOS sends while the key is held down (`isARepeat`). Nothing
+/// leaves this process. The key acts once the run loop runs again (a
+/// timer awaited by the test).
+pub fn post_key(window: &NSWindow, key_code: u16, chars: &str, modifiers: usize, repeat: bool) {
+    let event = key_event(window, key_code, chars, modifiers, repeat);
+    // SAFETY: AppKit class method with its documented signature; main
+    // thread.
+    unsafe {
+        let app_class = AnyClass::get(c"NSApplication").expect("NSApplication class");
+        let app: Retained<AnyObject> = msg_send![app_class, sharedApplication];
+        let _: () = msg_send![&*app, postEvent: &*event, atStart: Bool::NO];
+    }
+}
+
+/// A hand-made key down `NSEvent` for `window`.
+fn key_event(
+    window: &NSWindow,
+    key_code: u16,
+    chars: &str,
+    modifiers: usize,
+    repeat: bool,
+) -> Retained<AnyObject> {
     let chars = NSString::from_str(chars);
-    // SAFETY: AppKit class methods with their documented signatures; main
-    // thread. The event is autoreleased and used at once.
+    // SAFETY: AppKit class method with its documented signature; main
+    // thread.
     unsafe {
         let event_class = AnyClass::get(c"NSEvent").expect("NSEvent class");
-        let app_class = AnyClass::get(c"NSApplication").expect("NSApplication class");
         let number: isize = window.windowNumber();
         let event: Option<Retained<AnyObject>> = msg_send![
             event_class,
@@ -334,12 +369,10 @@ pub fn press_key(window: &NSWindow, key_code: u16, chars: &str, modifiers: usize
             context: std::ptr::null_mut::<AnyObject>(),
             characters: &*chars,
             charactersIgnoringModifiers: &*chars,
-            isARepeat: Bool::NO,
+            isARepeat: Bool::new(repeat),
             keyCode: key_code
         ];
-        let event = event.expect("NSEvent keyEventWithType returned nil");
-        let app: Retained<AnyObject> = msg_send![app_class, sharedApplication];
-        let _: () = msg_send![&*app, sendEvent: &*event];
+        event.expect("NSEvent keyEventWithType returned nil")
     }
 }
 

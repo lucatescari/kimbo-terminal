@@ -1154,12 +1154,18 @@ impl Render for KimboWindow {
                     this.open_palette(PaletteMode::Projects, window, cx);
                 }
             }))
-            .on_action(
-                cx.listener(|this, _: &ClosePane, window, cx| this.request_close_pane(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
-            )
+            // A held ⌘W or ⌘⇧W closes once: each repeat of the key would
+            // close the next pane or tab, then the window.
+            .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
+                if !crate::platform::key_is_held() {
+                    this.request_close_pane(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if !crate::platform::key_is_held() {
+                    this.close_active_tab(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 this.split(SplitDirection::Right, window, cx)
             }))

@@ -114,3 +114,16 @@ pub(super) fn show_about_panel() {
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     app.orderFrontStandardAboutPanel(None);
 }
+
+/// Whether AppKit is dispatching a key down that repeats because the key
+/// is held (`NSApp.currentEvent.isARepeat`). gpui hands such a repeat to
+/// the keymap as a fresh press. False off the main thread.
+pub(super) fn key_is_held() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    app.currentEvent().is_some_and(|event| {
+        event.r#type() == objc2_app_kit::NSEventType::KeyDown && event.isARepeat()
+    })
+}
