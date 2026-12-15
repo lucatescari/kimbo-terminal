@@ -57,7 +57,7 @@ people using Kimbo for real work rather than only in front of CI. The flow is:
 Both channels are released from `main`, and that matters: a stable release is
 recognised as the promotion of an unstable preview by comparing the git commit
 each was built from. Releasing the two channels from different branches would
-break that link. See [docs/release-identity.md](docs/release-identity.md).
+break that link.
 
 ## Pull Requests
 

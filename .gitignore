@@ -38,6 +38,12 @@ src-ui/__screenshots__/
 .superpowers/
 docs/superpowers/
 docs/design/kimbo-handoff/
+
+# Internal docs (specs, plans, reports) stay local. docs/themes.md is the
+# exception: the app's Settings and the README link to it on GitHub.
+/docs/*
+!/docs/themes.md
+kimbo-next/docs/
 TEST_README.md
 
 # MCP config (local)
