@@ -15,6 +15,20 @@
 //! share an id. A renderer cache keyed by row id never hits for this
 //! engine, which costs redraws but never shows a stale row.
 //!
+//! [`row_id_at`] (what selection and find hold on to) names a row by its
+//! place instead: `RowId(epoch << 32 | (history + y))`. The epoch grows at
+//! every change that can move rows: a feed after which alacritty reports
+//! full damage (it does for every scroll, a screen switch and a clear) or
+//! the history size changed, a synchronized update ending with the same
+//! effect, a resize, and a screen switch. [`row_y`] resolves only ids of
+//! the current epoch. So this engine's ids stop resolving at the next such
+//! change instead of following the row into history (decision 24): a
+//! selection or find match on it ends there. Clearing the buffer reaches
+//! the engine as output and moves the epoch through the same checks.
+//!
+//! [`row_id_at`]: TerminalEngine::row_id_at
+//! [`row_y`]: TerminalEngine::row_y
+//!
 //! # Link ids
 //!
 //! alacritty keeps an OSC 8 link on each cell it covers. The engine gives
@@ -111,6 +125,11 @@ impl Dimensions for Size {
 struct Core {
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
+    /// The row id epoch (see the module docs).
+    epoch: u32,
+    /// The history size and screen at the last epoch check.
+    seen_history: usize,
+    seen_alt: bool,
 }
 
 impl Core {
@@ -119,8 +138,30 @@ impl Core {
         if let Some(deadline) = self.parser.sync_timeout().sync_timeout() {
             if Instant::now() >= deadline {
                 self.parser.stop_sync(&mut self.term);
+                self.check_epoch();
             }
         }
+    }
+
+    /// Start a new row id epoch if the grid changed in a way that can move
+    /// rows since the last check. Reading the damage keeps it: it builds up
+    /// until `take_damage` resets it.
+    fn check_epoch(&mut self) {
+        let history = self.term.grid().history_size();
+        let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let full = matches!(
+            self.term.damage(),
+            alacritty_terminal::term::TermDamage::Full
+        );
+        if full || history != self.seen_history || alt != self.seen_alt {
+            self.new_epoch();
+        }
+    }
+
+    fn new_epoch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.seen_history = self.term.grid().history_size();
+        self.seen_alt = self.term.mode().contains(TermMode::ALT_SCREEN);
     }
 
     fn held(&self) -> bool {
@@ -177,6 +218,9 @@ impl AlacrittyEngine {
             core: RefCell::new(Core {
                 term,
                 parser: Processor::new(),
+                epoch: 0,
+                seen_history: 0,
+                seen_alt: false,
             }),
             listener,
             links: RefCell::new(LinkIds {
@@ -428,6 +472,7 @@ impl TerminalEngine for AlacrittyEngine {
         let core = self.core.get_mut();
         core.settle();
         core.parser.advance(&mut core.term, bytes);
+        core.check_epoch();
         self.drain();
     }
 
@@ -439,6 +484,7 @@ impl TerminalEngine for AlacrittyEngine {
             cols: usize::from(cols.max(2)),
             rows: usize::from(rows.max(1)),
         });
+        core.new_epoch();
         self.drain();
     }
 
@@ -481,6 +527,55 @@ impl TerminalEngine for AlacrittyEngine {
     fn history_len(&self) -> usize {
         self.core.borrow_mut().settle();
         self.core.borrow().term.grid().history_size()
+    }
+
+    fn row_id_at(&self, y: isize) -> Option<RowId> {
+        self.core.borrow_mut().settle();
+        let core = self.core.borrow();
+        let grid = core.term.grid();
+        let history = grid.history_size() as isize;
+        if y < -history || y >= grid.screen_lines() as isize {
+            return None;
+        }
+        Some(RowId(
+            u64::from(core.epoch) << 32 | (history + y) as u32 as u64,
+        ))
+    }
+
+    fn row_y(&self, id: RowId) -> Option<isize> {
+        self.core.borrow_mut().settle();
+        let core = self.core.borrow();
+        if (id.0 >> 32) as u32 != core.epoch {
+            return None;
+        }
+        let grid = core.term.grid();
+        let history = grid.history_size() as isize;
+        let y = (id.0 & u64::from(u32::MAX)) as isize - history;
+        (y < grid.screen_lines() as isize).then_some(y)
+    }
+
+    fn hyperlink_uri(&self, id: u32) -> Option<String> {
+        // A reverse scan: links are looked up on a hover or click, not per
+        // frame, and the table is pruned (see the module docs).
+        let links = self.links.borrow();
+        links
+            .ids
+            .iter()
+            .find(|(_, &link_id)| link_id == id)
+            .map(|(link, _)| link.uri().to_owned())
+    }
+
+    fn prompt_starts(&self) -> Vec<isize> {
+        Vec::new()
+    }
+
+    fn alt_screen(&self) -> bool {
+        self.core.borrow_mut().settle();
+        self.core
+            .borrow()
+            .term
+            .mode()
+            .contains(TermMode::ALT_SCREEN)
     }
 
     fn cursor(&self) -> EngineCursor {
@@ -634,5 +729,29 @@ impl TerminalEngine for AlacrittyEngine {
             cwd_osc7: false,
             compression: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row id survives output that moves no rows, and stops resolving at
+    /// the first scroll (decision 24).
+    #[test]
+    fn row_ids_last_until_rows_move() {
+        let mut e = AlacrittyEngine::new(20, 3, 100);
+        e.feed(b"one\r\ntwo");
+        let _ = e.take_damage();
+        let id = e.row_id_at(0).expect("row 0 has an id");
+        e.feed(b"!");
+        assert_eq!(e.row_y(id), Some(0), "typing on a row moves no rows");
+        let _ = e.take_damage();
+        e.feed(b"\r\nthree\r\nfour");
+        assert_eq!(e.row_y(id), None, "a scroll ends the epoch");
+        let id = e.row_id_at(-1).expect("history row has an id");
+        assert_eq!(e.row_y(id), Some(-1));
+        e.resize(30, 3, (8, 16));
+        assert_eq!(e.row_y(id), None, "a resize ends the epoch");
     }
 }
