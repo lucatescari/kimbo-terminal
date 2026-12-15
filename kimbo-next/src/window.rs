@@ -2192,6 +2192,13 @@ impl KimboWindow {
         if self.confirm.is_some() {
             return false;
         }
+        // They close first (as `open_palette` closes Settings): their
+        // focus leaving would close them under the question and give the
+        // keys to the terminal, and the question would then answer Cancel
+        // as its own focus left.
+        self.close_settings(window, cx);
+        self.close_welcome(window, cx);
+        self.close_palette(window, cx);
         self.show_confirm(ConfirmSpec::close(copy), answer, window, cx);
         true
     }
@@ -2244,8 +2251,8 @@ impl KimboWindow {
             return;
         }
         self._confirm_events = None;
-        // A question asked over Settings, the welcome or the palette gives
-        // the keys back to it.
+        // A dialog still up under the question (one that opened while it
+        // showed) takes the keys back.
         if self.dialog_open() {
             self.refocus_dialog(window, cx);
             cx.notify();

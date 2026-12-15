@@ -899,3 +899,57 @@ async fn os_close_on_busy_window_asks(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(!dialog_up(cx, a), "an idle window asked");
 }
+
+/// A quit asked while Settings is open: the dialog stays up once
+/// everything settled (Settings' focus leaving must not end it), and
+/// confirming quits. Settings closed first, so the question owns the keys.
+#[gpui::test]
+async fn quit_over_settings_stays_and_confirms(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    start_sleep(cx, b, &home, "b");
+    b.update(cx, |root, window, cx| root.open_settings(None, window, cx))
+        .expect("window open");
+    let mut vcx = visual(cx, b);
+    draw(&mut vcx);
+    keys(cx, b, "cmd-q");
+    cx.run_until_parked();
+    let mut vcx = visual(cx, b);
+    draw(&mut vcx);
+    assert_eq!(
+        dialog_copy(cx, b).map(|(title, _)| title),
+        Some("Quit Kimbo Next?".into()),
+        "the question went away by itself"
+    );
+    assert_eq!(quits(cx), 0, "quit before the answer");
+    assert!(!dialog_up(cx, a));
+    keys(cx, b, "tab enter");
+    assert_eq!(quits(cx), 1, "confirming did not quit");
+}
+
+/// ⌘W with the palette open on a busy pane of a split: the question
+/// stays up once everything settled, and confirming closes the pane.
+#[gpui::test]
+async fn close_over_palette_stays_and_confirms(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    split(cx, b);
+    start_sleep(cx, b, &home, "b");
+    keys(cx, b, "cmd-k");
+    let open = b
+        .update(cx, |root, _, _| root.palette().is_some())
+        .expect("window open");
+    assert!(open, "the palette did not open");
+    keys(cx, b, "cmd-w");
+    cx.run_until_parked();
+    let mut vcx = visual(cx, b);
+    draw(&mut vcx);
+    assert_eq!(
+        dialog_copy(cx, b).map(|(title, _)| title),
+        Some("Close pane?".into()),
+        "the question went away by itself"
+    );
+    assert_eq!(pane_count(cx, b), 2, "closed before the answer");
+    assert!(!dialog_up(cx, a));
+    keys(cx, b, "tab enter");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(pane_count(cx, b), 1, "confirming did not close the pane");
+}
