@@ -271,3 +271,11 @@ fn measure_reads_the_header_and_keeps_the_caps() {
         Err(Refusal::DownloadOnly)
     );
 }
+
+/// `10c` is no size at all (iTerm2 has no `c` suffix): auto, which is what
+/// kimbo-vt holds the feed for.
+#[test]
+fn c_suffix_is_auto() {
+    let a = parse_args("inline=1;width=10c;height=3c");
+    assert_eq!((a.width, a.height), (Dim::Auto, Dim::Auto));
+}

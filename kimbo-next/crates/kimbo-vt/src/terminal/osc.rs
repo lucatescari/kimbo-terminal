@@ -71,7 +71,8 @@ enum ImageAdvance {
 }
 
 /// The advance an image's arguments ask for: cells when it is inline and
-/// both `width` and `height` are cell counts (`N`, or `Nc`).
+/// both `width` and `height` are plain cell counts (`N`; iTerm2 has no `c`
+/// suffix, so `Nc` is not one and the app sizes the image).
 fn image_advance(args: &str) -> ImageAdvance {
     let (mut inline, mut width, mut height) = (false, None, None);
     for kv in args.split(';') {
@@ -90,7 +91,6 @@ fn image_advance(args: &str) -> ImageAdvance {
     }
     let cells = |v: Option<&str>| -> Option<u32> {
         let v = v?;
-        let v = v.strip_suffix('c').unwrap_or(v);
         if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -713,6 +713,19 @@ mod tests {
                 Event::Cwd("/var".into()),
             ]
         );
+    }
+
+    /// iTerm2 has no `c` suffix: `10c` is not a cell count, so the image is
+    /// sized by the app (as the app's argument parser reads it: auto) and
+    /// the feed waits for it instead of moving the cursor.
+    #[test]
+    fn c_suffix_is_not_a_cell_count() {
+        let mut t = term(20, 10);
+        let input = b"\x1b]1337;File=inline=1;width=10c;height=3c:AAAA\x07after";
+        let used = t.feed_pausing(input);
+        assert_eq!(&input[used..], b"after");
+        assert!(t.image_hold().is_some(), "the app measures it");
+        assert_eq!((t.cursor().x, t.cursor().y), (0, 0), "no cell advance");
     }
 
     #[test]
