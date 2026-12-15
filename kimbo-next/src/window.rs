@@ -23,9 +23,9 @@ use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::TerminalView;
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, FocusPaneDown, FocusPaneLeft,
-    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NextTab, PrevTab, Quit, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
+    FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, PrevTab, Quit,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, SplitDown, SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
 /// Title the window reports to the OS (Mission Control, Window menu).
@@ -745,6 +745,10 @@ impl Render for KimboWindow {
                 this.save_session_blocking(cx);
                 cx.propagate();
             }))
+            // ⌘N with this window in front: the new one cascades from it.
+            .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
+                open_fresh_window_from(window.bounds(), cx).detach_and_log_err(cx);
+            }))
             .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
                 this.cycle_theme(cx);
             }))
@@ -827,10 +831,36 @@ pub fn open_main_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>>
 
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
 /// the launch's default folder, whatever the saved session holds, and no
-/// session autosave.
+/// session autosave. Centred: used when no window is in front.
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
     open_window_as(Opening::Fresh, options, cx)
+}
+
+/// How far a new window sits right of and below the window in front.
+const CASCADE: Pixels = px(22.0);
+
+/// [`open_fresh_window`] cascaded from `front` (the bounds of the window in
+/// front): [`CASCADE`] right and down, the same size, so the user sees the
+/// new window appear.
+pub(crate) fn open_fresh_window_from(
+    front: Bounds<Pixels>,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<KimboWindow>>> {
+    let mut options = main_window_options(cx);
+    let origin = front.origin + gpui::point(CASCADE, CASCADE);
+    options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(origin, front.size)));
+    open_window_as(Opening::Fresh, options, cx)
+}
+
+/// Saves the session of every window that owns one, now (Quit). A window
+/// gpui has out for a dispatch is skipped: it saved itself first.
+pub(crate) fn save_all_sessions(cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(window) = window.downcast::<KimboWindow>() {
+            let _ = window.update(cx, |root, _, cx| root.save_session_blocking(cx));
+        }
+    }
 }
 
 /// Opens a main window with `options` (the bench opens one that does not

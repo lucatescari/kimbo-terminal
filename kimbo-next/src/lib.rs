@@ -150,12 +150,20 @@ pub fn init(cx: &mut App) {
     // The window saves its session first (`KimboWindow`'s Quit handler,
     // which then lets the action bubble up to here).
     cx.on_action(|_: &Quit, cx| {
+        // Every window that owns a session saves it, whichever is in
+        // front: a fresh window (⌘N) may hold the focus while the main
+        // window has changes from the last autosave interval. The window
+        // Quit was dispatched to is busy here (gpui has it out for the
+        // dispatch) and saved itself already.
+        window::save_all_sessions(cx);
         if cx.has_global::<QuitRequests>() {
             cx.global_mut::<QuitRequests>().0 += 1;
         }
         cx.quit();
     });
-    // File > New Window, ⌘N and the Dock menu: a fresh window, no session.
+    // File > New Window, ⌘N and the Dock menu with no window in front: a
+    // fresh window, no session, centred. With a window in front its own
+    // handler opens it cascaded from that window.
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
     // The keymap: today's defaults with the user's overrides, then the

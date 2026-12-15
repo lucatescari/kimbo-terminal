@@ -936,3 +936,39 @@ async fn title_bar_settings_button_dispatches_open_settings(cx: &mut TestAppCont
     vcx.run_until_parked();
     assert_eq!(count.get(), 1, "one click, one OpenSettings");
 }
+
+/// A new window opens cascaded 22 px right and 22 px down from the window
+/// in front, with its size, so the user sees it appear; ⌘N from that new
+/// window cascades again from it.
+#[gpui::test]
+async fn new_window_cascades_from_the_front_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (first, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    let bounds = |cx: &mut TestAppContext, w: WindowHandle<KimboWindow>| {
+        w.update(cx, |_, window, _| window.bounds()).unwrap()
+    };
+    let first_bounds = bounds(cx, first);
+
+    vcx.simulate_keystrokes("cmd-n");
+    settle(&mut vcx);
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 2);
+    let second = *windows.iter().find(|w| **w != first).unwrap();
+    let second_bounds = bounds(cx, second);
+    let step = gpui::point(gpui::px(22.0), gpui::px(22.0));
+    assert_eq!(second_bounds.origin, first_bounds.origin + step);
+    assert_eq!(second_bounds.size, first_bounds.size);
+
+    let mut second_vcx = VisualTestContext::from_window(second.into(), cx);
+    second_vcx.update(|window, _| window.activate_window());
+    second_vcx.run_until_parked();
+    second_vcx.simulate_keystrokes("cmd-n");
+    settle(&mut second_vcx);
+    let windows = kimbo_windows(cx);
+    assert_eq!(windows.len(), 3);
+    let third = *windows
+        .iter()
+        .find(|w| **w != first && **w != second)
+        .unwrap();
+    assert_eq!(bounds(cx, third).origin, second_bounds.origin + step);
+}
