@@ -836,6 +836,13 @@ impl TerminalView {
         self.cache.clear();
     }
 
+    /// The default background the view paints, with the window opacity.
+    pub fn background(&self) -> Rgba {
+        let mut background = rgb_to_rgba(self.colors.background);
+        background.a = self.opacity;
+        background
+    }
+
     /// The colours cells were last resolved with.
     pub fn colors(&self) -> &EngineResolvedColors {
         &self.colors
@@ -1982,6 +1989,19 @@ pub(crate) fn spawn_pane_with(
     cwd: Option<std::path::PathBuf>,
     grid: Option<(u16, u16)>,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
+    spawn_pane_preloaded(window, look, cx, cwd, grid, None)
+}
+
+/// [`spawn_pane_with`], the engine fed `preload` before the shell starts
+/// ([`PaneOptions::preload`]).
+pub(crate) fn spawn_pane_preloaded(
+    window: &Window,
+    look: &Look,
+    cx: &App,
+    cwd: Option<std::path::PathBuf>,
+    grid: Option<(u16, u16)>,
+    preload: Option<Vec<u8>>,
+) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
         .cloned()
@@ -2002,6 +2022,7 @@ pub(crate) fn spawn_pane_with(
         options.cols = cols.max(1);
         options.rows = rows.max(1);
     }
+    options.preload = preload;
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
     engine.set_theme_colors(&EngineColors::from_tokens(look.tokens(), look.base()));

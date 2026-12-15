@@ -19,13 +19,15 @@ pub enum PaletteMode {
     Commands,
     Projects,
     Tabs,
+    Themes,
 }
 
 impl PaletteMode {
-    pub const ALL: [PaletteMode; 3] = [
+    pub const ALL: [PaletteMode; 4] = [
         PaletteMode::Commands,
         PaletteMode::Projects,
         PaletteMode::Tabs,
+        PaletteMode::Themes,
     ];
 
     /// The chip's text.
@@ -34,15 +36,17 @@ impl PaletteMode {
             PaletteMode::Commands => "Commands",
             PaletteMode::Projects => "Projects",
             PaletteMode::Tabs => "Tabs",
+            PaletteMode::Themes => "Themes",
         }
     }
 
     /// The query field's placeholder in this mode.
     pub fn placeholder(self) -> &'static str {
         match self {
-            PaletteMode::Commands => "Run a command or open a project…",
+            PaletteMode::Commands => "Run a command, open a project, switch theme…",
             PaletteMode::Projects => "Search a project…",
             PaletteMode::Tabs => "Search open tabs…",
+            PaletteMode::Themes => "Switch theme…",
         }
     }
 
@@ -65,7 +69,7 @@ impl PaletteMode {
     pub fn escape_label(self) -> &'static str {
         match self {
             PaletteMode::Commands => "close",
-            PaletteMode::Projects | PaletteMode::Tabs => "back",
+            PaletteMode::Projects | PaletteMode::Tabs | PaletteMode::Themes => "back",
         }
     }
 }
@@ -218,8 +222,8 @@ pub fn commands() -> Vec<PaletteCommand> {
             Icon::Theme,
             Kimbo,
             &["appearance"],
-            SETTINGS,
-            action(|| Box::new(crate::OpenSettingsAppearance)),
+            Some("Themes"),
+            CommandRun::EnterMode(PaletteMode::Themes),
         ),
         cmd(
             "font",
@@ -392,6 +396,7 @@ pub fn count_text(mode: PaletteMode, n: usize) -> String {
         PaletteMode::Commands => "result",
         PaletteMode::Projects => "project",
         PaletteMode::Tabs => "tab",
+        PaletteMode::Themes => "theme",
     };
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
@@ -549,8 +554,8 @@ mod tests {
                 Icon::Theme,
                 Kimbo,
                 &["appearance"],
-                Some("Settings"),
-                "kimbo::OpenSettingsAppearance",
+                Some("Themes"),
+                "mode:Themes",
             ),
             (
                 "font",
@@ -718,6 +723,8 @@ mod tests {
         assert_eq!(count_text(PaletteMode::Projects, 1), "1 project");
         assert_eq!(count_text(PaletteMode::Tabs, 2), "2 tabs");
         assert_eq!(count_text(PaletteMode::Tabs, 1), "1 tab");
+        assert_eq!(count_text(PaletteMode::Themes, 1), "1 theme");
+        assert_eq!(count_text(PaletteMode::Themes, 4), "4 themes");
         assert_eq!(clamp_selection(0, 5, -1), 0);
         assert_eq!(clamp_selection(4, 5, 1), 4);
         assert_eq!(clamp_selection(2, 5, 1), 3);
@@ -728,13 +735,20 @@ mod tests {
     #[test]
     fn modes_cycle_and_label() {
         use PaletteMode::*;
-        assert_eq!(PaletteMode::ALL, [Commands, Projects, Tabs]);
+        assert_eq!(PaletteMode::ALL, [Commands, Projects, Tabs, Themes]);
         assert_eq!(Commands.next(), Projects);
         assert_eq!(Projects.next(), Tabs);
-        assert_eq!(Tabs.next(), Commands);
-        assert_eq!(Commands.prev(), Tabs);
+        assert_eq!(Tabs.next(), Themes);
+        assert_eq!(Themes.next(), Commands);
+        assert_eq!(Commands.prev(), Themes);
         assert_eq!(Tabs.prev(), Projects);
-        assert_eq!(Commands.placeholder(), "Run a command or open a project…");
+        assert_eq!(
+            Commands.placeholder(),
+            "Run a command, open a project, switch theme…"
+        );
+        assert_eq!(Themes.placeholder(), "Switch theme…");
+        assert_eq!(Themes.chip_label(), "Themes");
+        assert_eq!(Themes.escape_label(), "back");
         assert_eq!(Projects.placeholder(), "Search a project…");
         assert_eq!(Tabs.placeholder(), "Search open tabs…");
         assert_eq!(Commands.chip_label(), "Commands");

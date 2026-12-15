@@ -1620,9 +1620,11 @@ async fn appearance_shows_the_built_in_themes_and_the_active_one(cx: &mut TestAp
     let light = bounds(&mut vcx, "theme-card-kimbo-light");
     assert_eq!(dark.top(), light.top(), "one row of cards");
     assert!(dark.right() < light.left(), "Kimbo Dark first");
+    // This store has no theme library over the `HOME` (tests/themes.rs
+    // covers the installed grid), so the grid lists the built-ins only.
     assert!(
         vcx.debug_bounds("theme-card-ocean").is_none(),
-        "an installed theme that is not active waits for block 5"
+        "the library here lists the built-ins only"
     );
     assert_eq!(
         value_shown(&mut vcx, &view, "Theme").as_deref(),
@@ -1632,13 +1634,16 @@ async fn appearance_shows_the_built_in_themes_and_the_active_one(cx: &mut TestAp
     assert!(active_pill_in_card(&mut vcx, "kimbo-dark"));
     assert!(!active_pill_in_card(&mut vcx, "kimbo-light"));
 
-    // A theme that is neither built-in one gets a third card while active.
+    // The active theme always has a card: after the four built-ins, the
+    // first of the second row.
     vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.config.theme.name = "ocean".into()));
     settle(&mut vcx);
     let ocean = bounds(&mut vcx, "theme-card-ocean");
-    let light = bounds(&mut vcx, "theme-card-kimbo-light");
-    assert_eq!(ocean.top(), light.top());
-    assert!(light.right() < ocean.left(), "third in the row");
+    let dark = bounds(&mut vcx, "theme-card-kimbo-dark");
+    let classic_light = bounds(&mut vcx, "theme-card-kimbo-classic-light");
+    assert!(ocean.top() > dark.top(), "second row");
+    assert_eq!(ocean.top(), classic_light.top());
+    assert!(classic_light.right() < ocean.left(), "after the built-ins");
     assert_eq!(
         value_shown(&mut vcx, &view, "Theme").as_deref(),
         Some("ocean")

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use gpui::App;
-use kimbo_config::look::{builtin, list, load, Corner, LookTheme, MascotSettings, TerminalFont};
+use kimbo_config::look::{Corner, LookTheme, MascotSettings, TerminalFont};
 
 use super::model::Settings;
 use crate::data::DataPaths;
@@ -14,6 +14,8 @@ use crate::engine::CursorShape;
 use crate::keys::keymap;
 use crate::look::{self, Look};
 use crate::term_view::{TerminalLaunch, TerminalOptions};
+use crate::themes::builtin::builtin;
+use crate::themes::{list, load};
 use crate::toast::ToastPosition;
 
 /// The theme `slug` from the own `themes/`, then today's, then the
@@ -146,6 +148,66 @@ pub(crate) fn apply(old: &Settings, new: &Settings, cx: &mut App) {
         // A rebind made through the keymap already applied: not twice.
         if keymap::overrides(cx) != wanted {
             keymap::install(cx, &n.keybindings.bindings);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn temp(tag: &str) -> TempDir {
+        let dir =
+            std::env::temp_dir().join(format!("kimbo-next-apply-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    /// The classic pair resolves with and without folders; Kimbo Dark and
+    /// Light are kimbo-config's built-ins as before; an unknown slug still
+    /// falls back to Kimbo Dark.
+    #[test]
+    fn theme_for_knows_the_classic_pair_and_keeps_the_first_two() {
+        let t = temp("theme-for");
+        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        for d in [None, Some(&data)] {
+            for slug in ["kimbo-dark", "kimbo-light"] {
+                assert_eq!(
+                    theme_for(slug, d),
+                    kimbo_config::look::builtin(slug).unwrap(),
+                    "{slug} with folders: {}",
+                    d.is_some()
+                );
+            }
+            for slug in ["kimbo-classic-dark", "kimbo-classic-light"] {
+                assert_eq!(theme_for(slug, d).slug, slug);
+            }
+            assert_eq!(theme_for("nope", d).slug, "kimbo-dark");
+        }
+    }
+
+    /// The theme list look_for gives (with folders) holds the classic pair
+    /// after the first two, as the built-in list does without folders.
+    #[test]
+    fn look_for_lists_the_classic_pair() {
+        let t = temp("look-for");
+        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        let settings = Settings::defaults();
+        for d in [None, Some(&data)] {
+            let slugs: Vec<_> = look_for(&settings, d)
+                .themes
+                .into_iter()
+                .map(|e| e.slug)
+                .collect();
+            assert_eq!(slugs, crate::themes::builtin::BUILTIN_SLUGS);
         }
     }
 }

@@ -88,6 +88,11 @@ pub struct PaneOptions {
     /// History the engine keeps. The caller creates the engine with it
     /// ([`PaneOptions::create_engine`]).
     pub scrollback_lines: usize,
+    /// Bytes fed to the engine before the shell starts (a restored pane's
+    /// scrollback, made safe by `session::restore::replay_bytes`). What
+    /// the engine answers or raises while reading them is dropped: no
+    /// reply reaches the shell and no event the app.
+    pub preload: Option<Vec<u8>>,
 }
 
 impl Default for PaneOptions {
@@ -101,6 +106,7 @@ impl Default for PaneOptions {
             rows: 24,
             cell_px: (8, 16),
             scrollback_lines: kimbo_config::config::ScrollbackConfig::default().lines,
+            preload: None,
         }
     }
 }
@@ -145,6 +151,9 @@ struct Shared {
     engine: parking_lot::Mutex<Box<dyn TerminalEngine>>,
     state: Mutex<PaneState>,
     bytes_fed: AtomicU64,
+    /// Bumped by the reader once per chunk of output fed, under the engine
+    /// lock ([`PaneHandle::output_seq`]).
+    output_seq: AtomicU64,
     waker: Mutex<Option<Waker>>,
     events: Mutex<VecDeque<EngineEvent>>,
     /// Set by `Drop`: the reader stops at its next wakeup.
@@ -169,7 +178,7 @@ pub struct Pane {
     pty: Arc<Mutex<PtySession>>,
     /// Kills the shell without the PTY lock, which a writer may hold.
     killer: PtyKiller,
-    wake_tx: UnixStream,
+    wake_tx: Arc<UnixStream>,
     reader: Option<JoinHandle<()>>,
     pid: u32,
     /// The folder the shell was started in, resolved; `None` when it
@@ -191,8 +200,20 @@ impl ReaderProbe {
 impl Pane {
     /// Start the shell and the reader thread. The engine is resized to the
     /// options' size and cell size before it sees any output.
-    pub fn spawn(mut engine: Box<dyn TerminalEngine>, opts: PaneOptions) -> anyhow::Result<Pane> {
+    pub fn spawn(
+        mut engine: Box<dyn TerminalEngine>,
+        mut opts: PaneOptions,
+    ) -> anyhow::Result<Pane> {
         engine.resize(opts.cols, opts.rows, opts.cell_px);
+        if let Some(bytes) = opts.preload.take() {
+            engine.feed(&bytes);
+            // Replies to queries and events from the replay go nowhere:
+            // there is no shell yet, and the app must not act on them.
+            drop(engine.take_pty_output());
+            let mut events = Vec::new();
+            engine.drain_events(&mut events);
+            drop(events);
+        }
         let start_cwd = opts
             .cwd
             .as_ref()
@@ -217,6 +238,7 @@ impl Pane {
             engine: parking_lot::Mutex::new(engine),
             state: Mutex::new(PaneState::Running),
             bytes_fed: AtomicU64::new(0),
+            output_seq: AtomicU64::new(0),
             waker: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             stop: AtomicBool::new(false),
@@ -234,7 +256,7 @@ impl Pane {
             shared,
             pty,
             killer,
-            wake_tx,
+            wake_tx: Arc::new(wake_tx),
             reader: Some(reader),
             pid,
             start_cwd,
@@ -269,7 +291,7 @@ impl Pane {
             Queued::Written => true,
             Queued::Pending => {
                 // The reader may be asleep polling for output only.
-                let _ = (&self.wake_tx).write(&[1]);
+                let _ = (&*self.wake_tx).write(&[1]);
                 true
             }
         }
@@ -340,6 +362,17 @@ impl Pane {
         ReaderProbe(self.shared.reader_done.clone())
     }
 
+    /// A handle on the pane's engine and output counter that other threads
+    /// may hold (the session saver serialises through it). It keeps the
+    /// engine alive after the pane is gone.
+    pub fn handle(&self) -> PaneHandle {
+        PaneHandle {
+            shared: self.shared.clone(),
+            pty: self.pty.clone(),
+            wake_tx: self.wake_tx.clone(),
+        }
+    }
+
     /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid
@@ -361,6 +394,65 @@ impl Pane {
     /// folder the shell inherits.
     pub fn start_cwd(&self) -> Option<PathBuf> {
         self.start_cwd.clone().or_else(|| self.cwd())
+    }
+}
+
+/// A pane's engine and output counter, shareable across threads
+/// ([`Pane::handle`]).
+#[derive(Clone)]
+pub struct PaneHandle {
+    shared: Arc<Shared>,
+    pty: Arc<Mutex<PtySession>>,
+    wake_tx: Arc<UnixStream>,
+}
+
+/// Tells whether a pane's engine and PTY are still held by anyone
+/// ([`PaneHandle::probe`]), without holding them.
+#[derive(Clone)]
+pub struct EngineProbe {
+    shared: std::sync::Weak<Shared>,
+    pty: std::sync::Weak<Mutex<PtySession>>,
+}
+
+impl EngineProbe {
+    /// Something (the pane, a handle) still holds the engine or the PTY.
+    pub fn alive(&self) -> bool {
+        self.shared.strong_count() > 0 || self.pty.strong_count() > 0
+    }
+}
+
+impl PaneHandle {
+    /// A probe that does not keep the engine or the PTY alive.
+    pub fn probe(&self) -> EngineProbe {
+        EngineProbe {
+            shared: Arc::downgrade(&self.shared),
+            pty: Arc::downgrade(&self.pty),
+        }
+    }
+
+    /// Test seam: as if the reader fed a chunk of output.
+    #[cfg(test)]
+    pub(crate) fn bump_output_seq(&self) {
+        self.shared.output_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Bumped by the reader on every chunk of output it feeds: a pane whose
+    /// number did not change since its last saved file has nothing new.
+    pub fn output_seq(&self) -> u64 {
+        self.shared.output_seq.load(Ordering::SeqCst)
+    }
+
+    /// Runs `f` with the engine locked, for one call only. Replies the
+    /// engine made meanwhile go to the program, as [`EngineGuard`] does.
+    pub fn with_engine<R>(&self, f: impl FnOnce(&dyn TerminalEngine) -> R) -> R {
+        let mut engine = self.shared.engine.lock();
+        let out = f(&**engine);
+        let queued = queue_engine_replies(&self.shared, &self.pty, &mut **engine);
+        parking_lot::MutexGuard::unlock_fair(engine);
+        if matches!(queued, Queued::Pending) {
+            let _ = (&*self.wake_tx).write(&[1]);
+        }
+        out
     }
 }
 
@@ -400,7 +492,7 @@ impl Drop for EngineGuard<'_> {
         drop(engine);
         if matches!(queued, Queued::Pending) {
             // The reader may be asleep polling for output only.
-            let _ = (&self.pane.wake_tx).write(&[1]);
+            let _ = (&*self.pane.wake_tx).write(&[1]);
         }
     }
 }
@@ -528,7 +620,7 @@ impl Drop for Pane {
     /// for the PTY lock.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        let _ = (&self.wake_tx).write(&[1]);
+        let _ = (&*self.wake_tx).write(&[1]);
         self.killer.kill_tree();
         let Some(reader) = self.reader.take() else {
             return;

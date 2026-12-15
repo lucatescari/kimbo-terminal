@@ -26,6 +26,12 @@ use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
+use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
+use crate::session::closed::{
+    capture_leaves, probe_claude, ClosedTab, ClosedTabs, CLAUDE_PROBE_BUDGET,
+};
+use crate::session::restore::{fit_bounds, saved_bounds};
+use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
@@ -35,15 +41,50 @@ use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
-    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, Find, FocusPaneDown, FocusPaneLeft,
+    ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
-    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
-    SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
-    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomWindow,
+    OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, ReopenClosedTab,
+    SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
+    SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
+    ZoomWindow,
 };
 
-/// Title the window reports to the OS (Mission Control, Window menu).
+/// Title the window reports to the OS before its first frame, and with no
+/// tab (Mission Control, the Window menu, the Dock's window list).
 const WINDOW_TITLE: &str = crate::APP_NAME;
+
+/// Most characters of a tab label a window title shows.
+pub const MAX_TITLE_LABEL_CHARS: usize = 60;
+
+/// The title the OS shows for a window whose tab in front is labelled
+/// `label`: `<label> · Kimbo Next`. The label comes from programs (a tab
+/// title) or folder names, so it is untrusted: control and bidi characters
+/// are dropped, it is cut to [`MAX_TITLE_LABEL_CHARS`] characters (an
+/// ellipsis marks the cut) and an empty label gives `Kimbo Next` alone.
+pub fn window_title(label: &str) -> String {
+    let clean: String = label
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return WINDOW_TITLE.to_string();
+    }
+    let mut shown: String = clean.chars().take(MAX_TITLE_LABEL_CHARS).collect();
+    if clean.chars().count() > MAX_TITLE_LABEL_CHARS {
+        shown = format!("{}…", shown.trim_end());
+    }
+    format!("{shown} · {WINDOW_TITLE}")
+}
+
+/// Unicode's bidirectional formatting characters (marks, embeddings,
+/// overrides and isolates), which could reorder the rest of a menu item.
+pub(crate) fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
 
 /// Root view of every Kimbo window. Its colours come from the shared
 /// [`Look`] global, which it observes: a theme or opacity change made
@@ -88,6 +129,8 @@ pub struct KimboWindow {
     /// The drop hint as last drawn, and where its pill was laid out (test
     /// seams: the headless renderer has no text or debug bounds).
     drop_hint_shown: Option<String>,
+    /// The title last given to the OS window ([`window_title`]).
+    os_title: String,
     drop_hint_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The status bar's left and right text in the last frame. For tests:
     /// read through [`Self::status_text`], since the headless renderer has
@@ -95,6 +138,12 @@ pub struct KimboWindow {
     status_shown: Option<(String, String)>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
+    /// The window's entry in the session: `main`, or `win-<n>`.
+    key: String,
+    /// Where the window is, as the session saves it (kept current by the
+    /// bounds observer).
+    bounds: Option<SavedBounds>,
+    _bounds: Subscription,
     /// The command palette, while it is open; drawn over everything.
     palette: Option<Entity<CommandPalette>>,
     /// The window's subscription to the open palette's events.
@@ -134,6 +183,9 @@ pub struct KimboWindow {
     /// The window going away, by any route, ends Settings' previews.
     _released: Subscription,
     _cwd_poll: Task<()>,
+    /// The tabs closed in this window that ⌘⇧T can reopen (in memory
+    /// only), and the captures of tabs still closing.
+    closed: ClosedTabs,
 }
 
 /// Set once the prompt-jump hint was shown in this app run.
@@ -145,14 +197,15 @@ impl gpui::Global for PromptHintShown {}
 /// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 
-/// The window's tabs as last saved: folders, labels, and the tab in front.
-type SessionShape = (Vec<kimbo_config::bridge::TabSession>, usize);
-
-/// The change-detecting session autosave: a snapshot is written only when
-/// it differs from the last one, off the UI thread.
+/// The change-detecting session autosave: the window's entry goes into the
+/// [`SessionBook`] and `session.json` is written (by the [`SessionSaver`],
+/// off the UI thread) only when it differs from the last one.
 struct Autosave {
+    /// The saver's `session.json` writer (shared), for the write counters.
     writer: SessionWriter,
-    last: Option<SessionShape>,
+    /// The entry recorded last and its panes' ids per tab: two tabs with
+    /// the same entry that swap places change only the ids.
+    last: Option<(WindowEntry, Vec<Vec<PaneId>>)>,
     /// The window is closing and its final session is written: no later
     /// autosave may overwrite it (a closed last tab must stay closed).
     closed: bool,
@@ -227,10 +280,25 @@ enum Opening {
     /// The main window: the saved session's tabs and the session autosave
     /// (with a `Startup` global).
     Session,
-    /// File > New Window: one tab in the launch's default folder, no
-    /// autosave. Two windows writing one `session.json` would overwrite
-    /// each other; per-window sessions are the session block's.
+    /// File > New Window: one tab in the launch's default folder and the
+    /// session autosave under a free key ([`free_window_key`]).
     Fresh,
+    /// Saved window `n` of the [`Startup`] global (`Startup::windows`):
+    /// its tabs with their split trees and scrollback, and the session
+    /// autosave. Window 0 is keyed `main`.
+    Restore(usize),
+}
+
+/// What a new window's tabs come from.
+enum TabsPlan {
+    /// One tab per folder, and the index of the tab in front.
+    Dirs(Vec<Option<PathBuf>>, usize),
+    /// A saved window.
+    Saved {
+        entry: WindowEntry,
+        data: crate::data::DataPaths,
+        home: Option<PathBuf>,
+    },
 }
 
 impl KimboWindow {
@@ -241,14 +309,36 @@ impl KimboWindow {
         // `Look` global, see `startup::install`); without one (tests, the
         // bench), one tab. A fresh window opens one tab in the default
         // folder either way.
-        let startup = cx.try_global::<Startup>().map(|s| match opening {
-            Opening::Session => {
+        let startup = cx.try_global::<Startup>().map(|s| {
+            let dirs = || -> TabsPlan {
                 let dirs: Vec<Option<PathBuf>> =
                     s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-                (dirs, s.active)
+                TabsPlan::Dirs(dirs, s.active)
+            };
+            match opening {
+                Opening::Session => dirs(),
+                Opening::Restore(n) => match s.windows.get(n) {
+                    Some(entry) => TabsPlan::Saved {
+                        entry: entry.clone(),
+                        data: s.data.clone(),
+                        home: s.home.clone(),
+                    },
+                    None => dirs(),
+                },
+                Opening::Fresh => TabsPlan::Dirs(vec![s.launch_dir(None)], 0),
             }
-            Opening::Fresh => (vec![s.launch_dir(None)], 0),
         });
+        let taken = SessionBook::taken_keys(cx);
+        let key = match (opening, &startup) {
+            (Opening::Restore(0), _) => MAIN_WINDOW.to_string(),
+            (Opening::Restore(_), Some(TabsPlan::Saved { entry, .. }))
+                if is_later_window_key(&entry.key) && !taken.contains(&entry.key) =>
+            {
+                entry.key.clone()
+            }
+            _ => free_window_key(&taken),
+        };
+        SessionBook::claim_key(cx, &key);
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
@@ -260,6 +350,9 @@ impl KimboWindow {
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
+            if focused && this.autosave.is_some() {
+                SessionBook::set_focused(cx, &this.key);
+            }
             if focused {
                 this.refocus_dialog(window, cx);
             }
@@ -291,8 +384,8 @@ impl KimboWindow {
         let this_window = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this_window.update(cx, |this, cx| {
-                let shape = this.session_shape(cx);
-                this.save_final_session(shape);
+                let entry = this.book_window(cx);
+                this.save_final_session(entry, cx);
             });
             true
         });
@@ -303,20 +396,76 @@ impl KimboWindow {
             if let Some(view) = this.settings.take() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
+            SessionBook::release_key(cx, &this.key);
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
-        let (cwds, active) = startup.unwrap_or((vec![None], 0));
         // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.
-        let mut opened = Vec::with_capacity(cwds.len());
-        for cwd in cwds {
-            let result = tabs.new_tab_at(cwd, &look, window, cx);
-            if let Err(error) = &result {
-                log::error!("could not start the terminal: {error:#}");
+        let mut opened = Vec::new();
+        let mut adopted = Vec::new();
+        let active = match startup.unwrap_or(TabsPlan::Dirs(vec![None], 0)) {
+            TabsPlan::Dirs(cwds, active) => {
+                for cwd in cwds {
+                    let result = tabs.new_tab_at(cwd, &look, window, cx);
+                    if let Err(error) = &result {
+                        log::error!("could not start the terminal: {error:#}");
+                    }
+                    opened.push(result.is_ok());
+                }
+                active
             }
-            opened.push(result.is_ok());
-        }
+            TabsPlan::Saved { entry, data, home } => {
+                let mut budget = cx.global::<Startup>().restore_budget;
+                let mut panes_left = cx.global::<Startup>().restore_panes_left;
+                for tab in &entry.tabs {
+                    // Past the launch's pane cap: the tab is dropped.
+                    if panes_left == 0 {
+                        crate::session::restore::note_pane_cap();
+                        opened.push(false);
+                        continue;
+                    }
+                    let restored = tabs.restore_tab(
+                        tab,
+                        &data,
+                        home.as_deref(),
+                        &mut budget,
+                        &mut panes_left,
+                        &look,
+                        window,
+                        cx,
+                    );
+                    match restored {
+                        Ok(files) => {
+                            adopted.extend(files);
+                            opened.push(true);
+                        }
+                        // That tab opens as one default pane.
+                        Err(error) => {
+                            log::error!("could not restore a tab: {error:#}");
+                            let result = tabs.new_tab_at(home.clone(), &look, window, cx);
+                            if let Err(error) = &result {
+                                log::error!("could not start the terminal: {error:#}");
+                            }
+                            opened.push(result.is_ok());
+                        }
+                    }
+                }
+                // Every tab past the cap: the window still gets one
+                // default pane.
+                if tabs.is_empty() && opened.iter().all(|o| !o) && !opened.is_empty() {
+                    let result = tabs.new_tab_at(home.clone(), &look, window, cx);
+                    if let Err(error) = &result {
+                        log::error!("could not start the terminal: {error:#}");
+                    }
+                    opened = vec![result.is_ok()];
+                }
+                let startup = cx.global_mut::<Startup>();
+                startup.restore_budget = budget;
+                startup.restore_panes_left = panes_left;
+                entry.active_tab
+            }
+        };
         let active = remap_active(&opened, active);
         if tabs.is_empty() {
             window.focus(&focus_handle, cx);
@@ -325,9 +474,9 @@ impl KimboWindow {
         }
         let autosave = cx
             .try_global::<Startup>()
-            .filter(|_| opening == Opening::Session)
             .map(|s| s.data.clone())
             .map(|data| {
+                SessionSaver::ensure(cx, data);
                 let timer = cx.spawn(
                     async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
                         cx.background_executor().timer(AUTOSAVE_EVERY).await;
@@ -337,7 +486,7 @@ impl KimboWindow {
                     },
                 );
                 Autosave {
-                    writer: SessionWriter::new(data),
+                    writer: SessionSaver::writer(cx).expect("installed above"),
                     last: None,
                     closed: false,
                     _timer: timer,
@@ -358,9 +507,15 @@ impl KimboWindow {
             drop_target: None,
             drop_paths: None,
             drop_hint_shown: None,
+            os_title: WINDOW_TITLE.to_string(),
             drop_hint_box: Rc::default(),
             status_shown: None,
             autosave: None,
+            key,
+            bounds: saved_bounds(window.window_bounds()),
+            _bounds: cx.observe_window_bounds(window, |this, window, _| {
+                this.bounds = saved_bounds(window.window_bounds());
+            }),
             palette: None,
             palette_events: None,
             settings: None,
@@ -386,6 +541,7 @@ impl KimboWindow {
             _options: options_changed,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
+            closed: ClosedTabs::default(),
         };
         // A config.toml or ui-prefs.json that did not parse at launch:
         // the first window says so, once.
@@ -394,9 +550,15 @@ impl KimboWindow {
         }
         // The restored state is the baseline: opening writes nothing; the
         // first change does.
-        if let Some(mut autosave) = autosave {
-            autosave.last = this.session_shape(cx);
+        if let Some(autosave) = autosave {
             this.autosave = Some(autosave);
+            for (id, name, raw_len) in adopted {
+                SessionSaver::adopt(cx, id, name, raw_len, 0);
+            }
+            if let Some(entry) = this.book_window(cx) {
+                this.record(entry, true, cx);
+            }
+            SessionBook::set_focused(cx, &this.key);
         }
         this
     }
@@ -482,12 +644,40 @@ impl KimboWindow {
         &self.tab_strip
     }
 
+    /// The window's key in the session: `main`, or `win-<n>`.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     pub fn tabs(&self) -> &Tabs {
         &self.tabs
     }
 
     pub(crate) fn tabs_mut(&mut self) -> &mut Tabs {
         &mut self.tabs
+    }
+
+    /// How many closed tabs ⌘⇧T can reopen in this window.
+    pub fn closed_tab_count(&self) -> usize {
+        self.closed.len()
+    }
+
+    /// A closed tab of this window is still being captured.
+    pub fn closed_captures_pending(&self) -> bool {
+        self.closed.pending() > 0
+    }
+
+    /// Test seam: sets tab `ix`'s user name and title override.
+    #[doc(hidden)]
+    pub fn set_tab_names(
+        &mut self,
+        ix: usize,
+        user_name: Option<String>,
+        title_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.set_names(ix, user_name, title_override);
+        cx.notify();
     }
 
     /// Opens a tab in front (⌘T, the + button, the palette) in the focused
@@ -535,13 +725,109 @@ impl KimboWindow {
         }
         let closes_window = self.tabs.len() == 1;
         if closes_window {
-            self.save_final_session(Some((Vec::new(), 0)));
+            let empty = BookWindow {
+                entry: WindowEntry {
+                    key: self.key.clone(),
+                    bounds: None,
+                    active_tab: 0,
+                    tabs: Vec::new(),
+                },
+                panes: Vec::new(),
+            };
+            self.save_final_session(Some(empty), cx);
         }
-        self.tabs.close_tab(ix, window, cx);
-        if !closes_window {
+        if closes_window {
+            self.tabs.close_tab(ix, window, cx);
+            return;
+        }
+        if let Some(taken) = self.tabs.take_tab(ix, window, cx) {
+            self.capture_closed(taken, window, cx);
+        }
+        self.after_focus_change(window, cx);
+        self.autosave_now(cx);
+    }
+
+    /// A user closed a tab (not the window's last): its panes are captured
+    /// off the UI thread ([`capture_leaves`]: scrollback and the Claude
+    /// probe, within [`CLAUDE_PROBE_BUDGET`]), then dropped, which ends
+    /// their shells; the entry goes on the window's closed stack.
+    /// A ⌘⇧T pressed meanwhile waits for it ([`ClosedTabs::request_reopen`]).
+    fn capture_closed(
+        &mut self,
+        mut taken: crate::tabs::TakenTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seq = self.closed.begin();
+        let sources = std::mem::take(&mut taken.sources);
+        let capture = cx
+            .background_executor()
+            .spawn(async move { capture_leaves(sources, CLAUDE_PROBE_BUDGET, probe_claude) });
+        cx.spawn_in(
+            window,
+            async move |this: WeakEntity<Self>, cx: &mut gpui::AsyncWindowContext| {
+                let leaves = capture.await;
+                let entry = ClosedTab {
+                    shape: taken.shape.clone(),
+                    leaves,
+                    name: taken.name.clone(),
+                    user_name: taken.user_name.clone(),
+                    title_override: taken.title_override.clone(),
+                    original_index: taken.index,
+                    focused_leaf: taken.focused_leaf,
+                };
+                // The panes end here (their views drop on the UI thread).
+                drop(taken);
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.closed.finish(seq, entry);
+                    this.run_reopens(window, cx);
+                    // The menu item and the key follow the stack.
+                    cx.notify();
+                });
+            },
+        )
+        .detach();
+    }
+
+    /// ⌘⇧T: reopens the tab closed last in this window ([`Tabs::insert_tab_at`])
+    /// where it was, in front. While a close is still being captured the
+    /// press waits for it, so the tab closed a moment ago comes back;
+    /// presses queue in order, at most one per entry. Nothing when the
+    /// stack is empty and no capture runs. A tab that cannot be rebuilt
+    /// goes back on the stack and the bell rings.
+    pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closed.request_reopen() {
+            self.run_reopens(window, cx);
+        }
+    }
+
+    /// Serves the reopens whose captures have ended.
+    fn run_reopens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut reopened = false;
+        while let Some(entry) = self.closed.next_reopen() {
+            let look = look::current(cx).clone();
+            let home = cx.try_global::<Startup>().and_then(|s| s.home.clone());
+            let result = self.tabs.insert_tab_at(
+                &entry,
+                entry.original_index,
+                home.as_deref(),
+                &look,
+                window,
+                cx,
+            );
+            if let Err(error) = result {
+                log::error!("could not reopen the tab: {error:#}");
+                self.closed.push_back(entry);
+                window.play_system_bell();
+                break;
+            }
+            reopened = true;
+        }
+        if reopened {
             self.after_focus_change(window, cx);
             self.autosave_now(cx);
         }
+        cx.notify();
     }
 
     /// Closes pane `pane` of tab `tab` ([`Tabs::close_pane`]). A tab's
@@ -756,30 +1042,62 @@ impl KimboWindow {
     /// Closes the window (red light, Window > Close) after saving the
     /// session, as Quit does.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shape = self.session_shape(cx);
-        self.save_final_session(shape);
+        let entry = self.book_window(cx);
+        self.save_final_session(entry, cx);
         perform(WindowControl::Close, window, cx);
     }
 
-    /// The tabs as the session saves them: each tab's folder (see
-    /// [`Tabs::session_cwds`]), its label, and the tab in front. `None`
-    /// with no tab.
-    fn session_shape(&self, cx: &App) -> Option<SessionShape> {
+    /// The window as the session saves it: every tab's split tree (each
+    /// pane's folder), labels and names, the tab in front, and a handle on
+    /// each pane's engine for the scrollback. `None` with no tab.
+    fn book_window(&self, cx: &App) -> Option<BookWindow> {
         if self.tabs.is_empty() {
             return None;
         }
-        let tabs = self
-            .tabs
-            .session_cwds(cx)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, cwd)| kimbo_config::bridge::TabSession {
-                cwd: cwd.map(|p| p.display().to_string()).unwrap_or_default(),
-                name: self.tabs.label(ix),
-                user_name: None,
-            })
+        let (tabs, panes) = (0..self.tabs.len())
+            .map(|ix| self.tabs.session_tab(ix, cx))
+            .unzip();
+        Some(BookWindow {
+            entry: WindowEntry {
+                key: self.key.clone(),
+                bounds: self.bounds,
+                active_tab: self.tabs.active(),
+                tabs,
+            },
+            panes,
+        })
+    }
+
+    /// Puts `window` in the [`SessionBook`] when it differs from the last
+    /// entry recorded (or `force`), or a write failed since. False when
+    /// nothing changed, the window keeps no session, or its final session
+    /// is written.
+    fn record(&mut self, window: BookWindow, force: bool, cx: &mut App) -> bool {
+        let Some(autosave) = self.autosave.as_mut() else {
+            return false;
+        };
+        if autosave.closed {
+            return false;
+        }
+        if autosave.writer.take_failed() {
+            autosave.last = None;
+        }
+        let ids: Vec<Vec<PaneId>> = window
+            .panes
+            .iter()
+            .map(|tab| tab.iter().map(|(id, _)| *id).collect())
             .collect();
-        Some((tabs, self.tabs.active()))
+        if !force
+            && autosave
+                .last
+                .as_ref()
+                .is_some_and(|(entry, last_ids)| *entry == window.entry && *last_ids == ids)
+        {
+            return false;
+        }
+        autosave.last = Some((window.entry.clone(), ids));
+        SessionBook::set_window(cx, window);
+        true
     }
 
     /// Saves the session to Kimbo Next's own `session.json` (through
@@ -788,85 +1106,63 @@ impl KimboWindow {
     /// thread. Returns the write, or `None` when nothing changed, there is
     /// no tab, or no `Startup` global.
     pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
-        let (writer, seq, session) = self.next_save(false, cx)?;
-        Some(
-            cx.background_executor()
-                .spawn(async move { writer.write(seq, &session) }),
-        )
-    }
-
-    /// The write the session owes, if any: takes its number and records the
-    /// snapshot as saved. A snapshot whose write failed is owed again;
-    /// `force` writes even an unchanged one.
-    fn next_save(
-        &mut self,
-        force: bool,
-        cx: &App,
-    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
-        let shape = self.session_shape(cx)?;
-        self.next_save_of(shape, force)
-    }
-
-    /// [`KimboWindow::next_save`] for a given snapshot. Nothing once the
-    /// window's final session is written.
-    fn next_save_of(
-        &mut self,
-        shape: SessionShape,
-        force: bool,
-    ) -> Option<(SessionWriter, u64, kimbo_config::bridge::BridgeSession)> {
-        let autosave = self.autosave.as_mut()?;
-        if autosave.closed {
+        let entry = self.book_window(cx)?;
+        if !self.record(entry, false, cx) {
             return None;
         }
-        if autosave.writer.take_failed() {
-            autosave.last = None;
-        }
-        if !force && autosave.last.as_ref() == Some(&shape) {
-            return None;
-        }
-        autosave.last = Some(shape.clone());
-        let writer = autosave.writer.clone();
-        let seq = writer.issue();
-        let (tabs, active_index) = shape;
-        let saved_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let session = kimbo_config::bridge::BridgeSession {
-            version: 1,
-            windows: [(
-                MAIN_WINDOW.to_string(),
-                kimbo_config::bridge::WindowSession {
-                    tabs,
-                    active_index,
-                    saved_at,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        };
-        Some((writer, seq, session))
+        SessionSaver::save_shape(cx)
     }
 
-    /// Saves the session now, on this thread (Quit): whatever changed since
-    /// the last save, including the live folders of the last 2 s. A write
-    /// still running finishes first (the writer's lock); the newest wins.
+    /// Quit: puts the window as it is now in the [`SessionBook`] (the live
+    /// folders of the last 2 s included). The app's Quit handler then
+    /// saves the book once, scrollback included.
     pub(crate) fn save_session_blocking(&mut self, cx: &mut Context<Self>) {
-        // A write queued but not yet run counts as not saved: this one
-        // (the newest) lands first and the queued one is then skipped.
-        let queued = self.saves_pending();
-        if let Some((writer, seq, session)) = self.next_save(queued, cx) {
-            writer.write(seq, &session);
+        if let Some(entry) = self.book_window(cx) {
+            self.record(entry, true, cx);
         }
     }
 
-    /// The window is closing: writes `shape` now, on this thread (`None`
-    /// writes nothing, a window with no terminal), and stops the autosave
-    /// so nothing written later replaces it.
-    fn save_final_session(&mut self, shape: Option<SessionShape>) {
-        if let Some(shape) = shape {
-            let queued = self.saves_pending();
-            if let Some((writer, seq, session)) = self.next_save_of(shape, queued) {
-                writer.write(seq, &session);
+    /// The window is closing; the autosave stops so nothing written later
+    /// replaces its final state. As in today's Kimbo, only windows still
+    /// open at quit stay in the session:
+    /// - another session window stays open: the entry leaves the book and
+    ///   `session.json` is rewritten without it, in the background (its
+    ///   files go at that save's collection);
+    /// - it is the last session window and the app keeps running (other
+    ///   windows open): its entry and scrollback are saved in the
+    ///   background, then frozen (names kept, panes let go);
+    /// - it is the last window (the app quits next): the same save, but
+    ///   waited for at most [`crate::session::book::QUIT_BUDGET`], as Quit.
+    ///
+    /// `window` `None` (no terminal) saves nothing.
+    fn save_final_session(&mut self, window: Option<BookWindow>, cx: &mut Context<Self>) {
+        let Some(autosave) = self.autosave.as_ref() else {
+            return;
+        };
+        if autosave.closed {
+            return;
+        }
+        let key = self.key.clone();
+        if SessionBook::has_other_live(cx, &key) {
+            SessionBook::remove_window(cx, &key);
+            if let Some(write) = SessionSaver::save_shape(cx) {
+                write.detach();
+            }
+        } else if let Some(window) = window {
+            self.record(window, true, cx);
+            let last_window = cx.windows().len() <= 1;
+            if last_window {
+                SessionSaver::save_scrollback(cx, SaveReason::Quit);
+                SessionBook::freeze(cx, &key);
+            } else {
+                let save = SessionSaver::save_scrollback(cx, SaveReason::WindowClosed);
+                cx.spawn(async move |_, cx: &mut AsyncApp| {
+                    if let Some(save) = save {
+                        save.await;
+                    }
+                    cx.update(|cx| SessionBook::freeze(cx, &key));
+                })
+                .detach();
             }
         }
         if let Some(autosave) = self.autosave.as_mut() {
@@ -1066,21 +1362,11 @@ impl KimboWindow {
             return;
         }
         self.after_focus_change(window, cx);
+        self.autosave_now(cx);
     }
 
     pub fn is_focused(&self) -> bool {
         self.focused
-    }
-
-    /// Debug key: the next theme of the shared look
-    /// ([`look::cycle_theme`]), saved through the settings store (Kimbo
-    /// Next's own `config.toml`). Returns the new theme's slug.
-    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
-        look::cycle_theme(cx);
-        let slug = look::current(cx).theme.slug.clone();
-        let name = slug.clone();
-        settings::update(cx, |s| s.config.theme.name = name);
-        slug
     }
 
     /// What the status bar (and the focused pane's head) show: the
@@ -1214,6 +1500,11 @@ impl KimboWindow {
                 // Mascot hook: the mascot block plays "excited" here.
                 this.new_tab_in(Some(path.clone()), window, cx);
                 settings::update(cx, |s| s.prefs.last_workspace = Some(path));
+            }
+            PaletteEvent::ApplyTheme(slug) => {
+                let slug = slug.clone();
+                this.close_palette(window, cx);
+                settings::update(cx, |s| s.config.theme.name = slug);
             }
             PaletteEvent::ActivateTab(id) => {
                 // By identity: a tab may have closed since the palette
@@ -1585,6 +1876,17 @@ impl Render for KimboWindow {
         } else {
             self.tabs.label(self.tabs.active()).into()
         };
+        // The OS title (Window menu, Mission Control, Dock) follows it.
+        // `set_window_title` also renames the window's Window menu item.
+        let os_title = if name.is_empty() {
+            WINDOW_TITLE.to_string()
+        } else {
+            window_title(&name)
+        };
+        if os_title != self.os_title {
+            window.set_window_title(&os_title);
+            self.os_title = os_title;
+        }
         self.title_bar.update(cx, |bar, _| bar.store_title(name));
         let info = self.pane_info();
         let width = window.viewport_size().width;
@@ -1655,15 +1957,24 @@ impl Render for KimboWindow {
                 let display = window.display(cx).map(|d| (d.id(), d.visible_bounds()));
                 open_fresh_window_from(window.bounds(), display, cx).detach_and_log_err(cx);
             }))
-            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
-                this.cycle_theme(cx);
-            }))
             .on_action(cx.listener(|this, _: &ClearBuffer, _, cx| {
                 if let Some(view) = this.tabs.active_view() {
                     view.update(cx, |view, cx| view.clear_buffer(cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            // Only while this window has a closed tab or a close still
+            // being captured: File > Reopen Closed Tab shows disabled
+            // otherwise (gpui validates menu items with
+            // `is_action_available`).
+            .when(
+                !self.closed.is_empty() || self.closed.pending() > 0,
+                |root| {
+                    root.on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+                        this.reopen_closed_tab(window, cx)
+                    }))
+                },
+            )
             .on_action(cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)))
             // Only while the bar is open: otherwise Escape in the terminal
             // finds no handler and reaches the program.
@@ -1924,9 +2235,89 @@ pub fn open_launch_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>
     open_window_as(Opening::Session, welcome, options, cx)
 }
 
+/// Opens the windows the launch restores ([`crate::run`]): with saved
+/// windows in the [`Startup`] global (`OpenOnLaunch::Last`), one per entry
+/// in order, the first keyed `main` and showing the welcome while it is
+/// on; each at its saved bounds when they still show on a display
+/// ([`fit_bounds`]), else the default size centred. The window that was
+/// in front last comes to the front. Without saved windows, the one
+/// window of [`open_launch_window`].
+pub fn open_launch_windows(cx: &mut App) -> Task<Result<Vec<WindowHandle<KimboWindow>>>> {
+    let saved: Vec<WindowEntry> = cx
+        .try_global::<Startup>()
+        .map_or(Vec::new(), |s| s.windows.clone());
+    if saved.is_empty() {
+        let first = open_launch_window(cx);
+        return cx.spawn(async move |_| Ok(vec![first.await?]));
+    }
+    let focused = cx
+        .try_global::<Startup>()
+        .and_then(|s| s.focused.clone())
+        .and_then(|k| saved.iter().position(|w| w.key == k))
+        .unwrap_or(0);
+    let welcome = settings::current(cx).config.welcome.show_on_startup;
+    let displays = display_areas(cx);
+    let opening: Vec<_> = saved
+        .iter()
+        .enumerate()
+        .map(|(n, entry)| {
+            let options = restored_window_options(entry.bounds.as_ref(), &displays, cx);
+            open_window_as(Opening::Restore(n), welcome && n == 0, options, cx)
+        })
+        .collect();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut handles = Vec::with_capacity(opening.len());
+        for task in opening {
+            match task.await {
+                Ok(handle) => handles.push(handle),
+                Err(error) => log::error!("could not open a restored window: {error:#}"),
+            }
+        }
+        anyhow::ensure!(!handles.is_empty(), "no restored window opened");
+        let front = handles.get(focused).unwrap_or(&handles[0]);
+        front.update(cx, |_, window, _| window.activate_window())?;
+        Ok(handles)
+    })
+}
+
+/// Every display's usable area, the primary display first.
+fn display_areas(cx: &App) -> Vec<(DisplayId, Bounds<Pixels>)> {
+    let primary = cx.primary_display().map(|d| d.id());
+    let mut areas: Vec<(DisplayId, Bounds<Pixels>)> = cx
+        .displays()
+        .iter()
+        .map(|d| (d.id(), d.visible_bounds()))
+        .collect();
+    areas.sort_by_key(|(id, _)| Some(*id) != primary);
+    areas
+}
+
+/// The main window's options at `saved` bounds when they fit on one of
+/// `displays` (full screen again when it was), else the default ones.
+fn restored_window_options(
+    saved: Option<&SavedBounds>,
+    displays: &[(DisplayId, Bounds<Pixels>)],
+    cx: &App,
+) -> WindowOptions {
+    let mut options = main_window_options(cx);
+    let Some(saved) = saved else {
+        return options;
+    };
+    if let Some((id, bounds)) = fit_bounds(saved, displays) {
+        options.display_id = Some(id);
+        options.window_bounds = Some(if saved.fullscreen {
+            WindowBounds::Fullscreen(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        });
+    }
+    options
+}
+
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
-/// the launch's default folder, whatever the saved session holds, and no
-/// session autosave. Centred: used when no window is in front.
+/// the launch's default folder, whatever the saved session holds, keyed
+/// `win-<n>` (or `main` when free) with its own session entry. Centred:
+/// used when no window is in front.
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
     open_window_as(Opening::Fresh, false, options, cx)
@@ -1974,6 +2365,40 @@ pub(crate) fn cascade_bounds(front: Bounds<Pixels>, visible: Bounds<Pixels>) -> 
     Bounds::new(origin, size)
 }
 
+/// `win-<n>` with `n` from 2 (what a later window is keyed), written as
+/// [`free_window_key`] writes it: ASCII digits, no sign, no leading zero.
+fn is_later_window_key(key: &str) -> bool {
+    key.strip_prefix("win-")
+        .filter(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n >= 2)
+}
+
+/// `main` when no open or saved window has it, else `win-<n>`, the lowest
+/// `n` from 2 not in `taken` (today's labels).
+pub(crate) fn free_window_key(taken: &[String]) -> String {
+    if !taken.iter().any(|k| k == MAIN_WINDOW) {
+        return MAIN_WINDOW.to_string();
+    }
+    (2..)
+        .map(|n| format!("win-{n}"))
+        .find(|k| !taken.contains(k))
+        .expect("a free number")
+}
+
+/// Window > Bring All to Front: activates the app and brings every window
+/// forward, back to front, so the window in front stays in front. Deferred:
+/// the window the menu dispatched to is out for the dispatch until then.
+pub(crate) fn bring_all_to_front(cx: &mut App) {
+    cx.activate(true);
+    cx.defer(|cx| {
+        let windows = cx.window_stack().unwrap_or_else(|| cx.windows());
+        for window in windows.into_iter().rev() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+}
+
 /// Saves the session of every window that owns one, now (Quit). A window
 /// gpui has out for a dispatch is skipped: it saved itself first.
 pub(crate) fn save_all_sessions(cx: &mut App) {
@@ -2016,6 +2441,44 @@ fn open_window_as(
 mod tests {
     use super::*;
     use gpui::point;
+
+    #[test]
+    fn later_window_keys_are_plain_decimal_from_two() {
+        for ok in ["win-2", "win-9", "win-10", "win-4294967295"] {
+            assert!(is_later_window_key(ok), "{ok}");
+        }
+        for bad in [
+            "win-+2",
+            "win-02",
+            "win-0",
+            "win-1",
+            "win-",
+            "win-2a",
+            "win- 2",
+            "win-٢",
+            "main",
+            "win-4294967296",
+        ] {
+            assert!(!is_later_window_key(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn window_title_is_the_clean_capped_label_then_the_app() {
+        assert_eq!(window_title("src"), "src · Kimbo Next");
+        // Control and bidi characters go: a title cannot reorder or break
+        // the menu item.
+        assert_eq!(
+            window_title("a\u{202E}b\u{2066}c\x1b[31m\u{200F}\n"),
+            "abc[31m · Kimbo Next"
+        );
+        assert_eq!(window_title(" \u{202E}\t"), "Kimbo Next");
+        let long = "x".repeat(MAX_TITLE_LABEL_CHARS + 5);
+        let want = format!("{}… · Kimbo Next", "x".repeat(MAX_TITLE_LABEL_CHARS));
+        assert_eq!(window_title(&long), want);
+        let exact = "é".repeat(MAX_TITLE_LABEL_CHARS);
+        assert_eq!(window_title(&exact), format!("{exact} · Kimbo Next"));
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))

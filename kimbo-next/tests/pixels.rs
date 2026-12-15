@@ -335,10 +335,11 @@ fn glyphs_paint_over_lights_on_hover() {
     }
 }
 
-/// The CycleTheme action (no key: ⌘⇧T is Reopen Closed Tab now, see
-/// tests/keys.rs) switches kimbo-dark to kimbo-light, and the next frame draws the bar at x = 300, y = 22 in the
-/// light theme's bar colour, without reopening the window.
-fn theme_cycle_recolours_bar_pixels() {
+/// Switching kimbo-dark to kimbo-light through the settings (what the
+/// palette's Themes mode does) makes the next frame draw the bar at
+/// x = 300, y = 22 in the light theme's bar colour, without reopening the
+/// window.
+fn theme_switch_recolours_bar_pixels() {
     let mut cx = headless();
     let window = open(&mut cx);
     activate(&mut cx, window);
@@ -348,10 +349,9 @@ fn theme_cycle_recolours_bar_pixels() {
     let dark = capture(&mut cx, window);
     assert_pixel(pixel(&dark, scale, at), bar_colour(), "kimbo-dark bar");
 
-    cx.update_window(window.into(), |_, window, cx| {
-        window.dispatch_action(Box::new(kimbo_next::CycleTheme), cx)
-    })
-    .expect("window open");
+    cx.update(|cx| {
+        kimbo_next::settings::update(cx, |s| s.config.theme.name = "kimbo-light".into())
+    });
     cx.run_until_parked();
     let name = cx.update(|cx| look::current(cx).theme.name.clone());
     let light = Look {
@@ -360,7 +360,7 @@ fn theme_cycle_recolours_bar_pixels() {
     };
     assert_eq!(
         name, light.theme.name,
-        "CycleTheme moves kimbo-dark to kimbo-light"
+        "the settings switch kimbo-dark to kimbo-light"
     );
 
     let expected = support::over(bar_background(&light), support::clear_colour());
@@ -372,7 +372,7 @@ fn theme_cycle_recolours_bar_pixels() {
     assert_pixel(
         pixel(&recoloured, scale, at),
         expected,
-        "bar at (300, 22) after CycleTheme",
+        "bar at (300, 22) after the theme switch",
     );
 }
 
@@ -678,8 +678,8 @@ fn main() -> ExitCode {
             glyphs_paint_over_lights_on_hover,
         ),
         (
-            "theme_cycle_recolours_bar_pixels",
-            theme_cycle_recolours_bar_pixels,
+            "theme_switch_recolours_bar_pixels",
+            theme_switch_recolours_bar_pixels,
         ),
         (
             "startup_from_legacy_data_colours_bar_and_opens_tabs",

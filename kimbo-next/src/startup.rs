@@ -9,10 +9,9 @@
 
 use std::path::PathBuf;
 
-use kimbo_config::bridge::BridgeSession;
-
 use crate::data::{DataPaths, OrderedWriter, SESSION_FILE};
 use crate::look::{self, Look};
+use crate::session::{self, SessionFile, ShapeNode, WindowEntry};
 use crate::settings::apply::look_for;
 use crate::settings::model::{OpenOnLaunch, Settings};
 
@@ -28,6 +27,19 @@ pub struct Startup {
     /// Which tabs depends on `prefs.startup` ([`Startup::load`]).
     pub tabs: Vec<Option<PathBuf>>,
     pub active: usize,
+    /// With `OpenOnLaunch::Last`, the saved windows in order: the launch
+    /// opens one window per entry ([`crate::open_launch_windows`]), each
+    /// with its split trees and scrollback. Empty otherwise (one window
+    /// from `tabs`).
+    pub windows: Vec<WindowEntry>,
+    /// The key of the saved window that was in front last.
+    pub focused: Option<String>,
+    /// Scrollback bytes the launch may still replay, all restored panes
+    /// together (starts at the save's own cap, `MAX_SESSION_BYTES`).
+    pub restore_budget: usize,
+    /// Panes the launch may still restore, all windows together (starts at
+    /// [`crate::session::restore::MAX_RESTORED_PANES`]).
+    pub restore_panes_left: usize,
     /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
     pub home: Option<PathBuf>,
 }
@@ -40,8 +52,17 @@ impl Startup {
     /// `prefs.last_workspace` when it is an existing folder, else at home.
     pub fn load(data: DataPaths, settings: &Settings) -> Startup {
         let look = look_for(settings, Some(&data));
+        let mut windows = Vec::new();
+        let mut focused = None;
         let (tabs, active) = match settings.prefs.startup {
-            OpenOnLaunch::Last => session_tabs(data.load_session().as_ref()),
+            OpenOnLaunch::Last => {
+                let session = data.load_session();
+                if let Some(s) = &session {
+                    windows = s.windows.clone();
+                    focused = s.focused.clone();
+                }
+                session_tabs(session.as_ref())
+            }
             OpenOnLaunch::Home => (vec![None], 0),
             OpenOnLaunch::Workspace => (
                 vec![settings.prefs.last_workspace.clone().filter(|p| p.is_dir())],
@@ -57,6 +78,10 @@ impl Startup {
             look,
             tabs,
             active,
+            windows,
+            focused,
+            restore_budget: crate::session::book::MAX_SESSION_BYTES,
+            restore_panes_left: crate::session::restore::MAX_RESTORED_PANES,
             home,
         }
     }
@@ -94,13 +119,12 @@ impl SessionWriter {
     }
 
     /// Writes `session` as write number `seq` unless a newer one is on disk.
-    pub fn write(&self, seq: u64, session: &BridgeSession) {
-        match serde_json::to_vec_pretty(session) {
-            Ok(bytes) => {
-                self.inner.write(seq, &bytes);
-            }
-            Err(error) => log::warn!("could not encode the session: {error}"),
-        }
+    /// True when this write ran and landed.
+    pub fn write(&self, seq: u64, session: &SessionFile) -> bool {
+        matches!(
+            self.inner.write(seq, &session::to_bytes(session)),
+            Some(Ok(()))
+        )
     }
 
     /// How many writes ran so far, failed ones included.
@@ -137,11 +161,12 @@ pub fn remap_active(opened: &[bool], active: usize) -> usize {
 /// the first window by key. A tab whose folder is empty or no longer an
 /// existing directory opens at the default (`None`). Never empty; the
 /// active index is clamped to the last tab.
-pub fn session_tabs(session: Option<&BridgeSession>) -> (Vec<Option<PathBuf>>, usize) {
+pub fn session_tabs(session: Option<&SessionFile>) -> (Vec<Option<PathBuf>>, usize) {
     let window = session.and_then(|s| {
         s.windows
-            .get(MAIN_WINDOW)
-            .or_else(|| s.windows.values().next())
+            .iter()
+            .find(|w| w.key == MAIN_WINDOW)
+            .or_else(|| s.windows.first())
     });
     let Some(window) = window else {
         return (vec![None], 0);
@@ -150,22 +175,30 @@ pub fn session_tabs(session: Option<&BridgeSession>) -> (Vec<Option<PathBuf>>, u
         .tabs
         .iter()
         .map(|t| {
-            let p = PathBuf::from(&t.cwd);
-            (!t.cwd.is_empty() && p.is_dir()).then_some(p)
+            let cwd = match t.tree.leaves().first() {
+                Some(ShapeNode::Leaf { cwd: Some(c), .. }) => c.as_str(),
+                _ => return None,
+            };
+            let p = match cwd.strip_prefix("~/") {
+                Some(rest) => {
+                    PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?).join(rest)
+                }
+                None => PathBuf::from(cwd),
+            };
+            p.is_dir().then_some(p)
         })
         .collect();
     if tabs.is_empty() {
         tabs.push(None);
     }
-    let active = window.active_index.min(tabs.len() - 1);
+    let active = window.active_tab.min(tabs.len() - 1);
     (tabs, active)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kimbo_config::bridge::{TabSession, WindowSession};
-    use std::collections::BTreeMap;
+    use crate::session::{TabEntry, WindowEntry};
 
     struct TempDir(PathBuf);
     impl Drop for TempDir {
@@ -180,27 +213,35 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
-    fn window(cwds: &[&str], active_index: usize) -> WindowSession {
-        WindowSession {
+    fn window(cwds: &[&str], active_index: usize) -> WindowEntry {
+        WindowEntry {
+            key: String::new(),
+            bounds: None,
+            active_tab: active_index,
             tabs: cwds
                 .iter()
-                .map(|c| TabSession {
-                    cwd: (*c).into(),
-                    name: "t".into(),
+                .map(|c| TabEntry {
+                    name: Some("t".into()),
                     user_name: None,
+                    title_override: None,
+                    focused_leaf: 0,
+                    tree: ShapeNode::leaf((!c.is_empty()).then(|| (*c).to_string())),
                 })
                 .collect(),
-            active_index,
-            saved_at: 0,
         }
     }
-    fn session(windows: Vec<(&str, WindowSession)>) -> BridgeSession {
-        BridgeSession {
-            version: 1,
+    fn session(windows: Vec<(&str, WindowEntry)>) -> SessionFile {
+        SessionFile {
+            version: 2,
             windows: windows
                 .into_iter()
-                .map(|(k, w)| (k.to_string(), w))
-                .collect::<BTreeMap<_, _>>(),
+                .map(|(k, mut w)| {
+                    w.key = k.to_string();
+                    w
+                })
+                .collect(),
+            saved_at: 0,
+            focused: None,
         }
     }
 

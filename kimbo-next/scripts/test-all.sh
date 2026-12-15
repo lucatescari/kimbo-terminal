@@ -35,6 +35,7 @@ run fmt cargo fmt --all --check
 run clippy cargo clippy --all-targets -- -D warnings
 run clippy-alacritty cargo clippy --all-targets --features engine-alacritty -- -D warnings
 run data-rule ./scripts/check-data-rule.sh
+run data-rule-test ./scripts/check-data-rule-test.sh
 run lib cargo test --lib
 run lib-alacritty cargo test --lib --features engine-alacritty
 run kimbo-vt cargo test -p kimbo-vt

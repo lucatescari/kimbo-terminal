@@ -52,7 +52,7 @@ use crate::pane::Pane;
 use crate::panes::{
     local_osc7_path, predicted_grid, PaneGroup, PaneId, PaneSlot, SplitDirection, SplitId,
 };
-use crate::term_view::{spawn_pane_with, TerminalEvent, TerminalView};
+use crate::term_view::{spawn_pane_preloaded, spawn_pane_with, TerminalEvent, TerminalView};
 use crate::KimboWindow;
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Task, WeakEntity, Window};
@@ -110,6 +110,12 @@ struct Tab {
     title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
+    /// The name the user gave the tab; it wins over every other label.
+    /// Carried through sessions (the rename UI comes later).
+    user_name: Option<String>,
+    /// A fixed title that wins over the programs' titles. Carried through
+    /// sessions.
+    title_override: Option<String>,
     /// A bell rang while the tab was hidden.
     bell: bool,
     /// `Some` while the tab is behind another.
@@ -117,6 +123,40 @@ struct Tab {
     /// Wall time of the last `hibernate()` call, which runs on the UI
     /// thread holding the engine lock (the bench harness reports it).
     hibernate_took: Option<Duration>,
+}
+
+/// A tab built by [`Tabs::build_tab`], not yet in the row, and its panes
+/// in leaf order.
+struct BuiltTab {
+    tab: Tab,
+    ids: Vec<PaneId>,
+}
+
+/// A tab a user close took off the row ([`Tabs::take_tab`]): what reopening
+/// it needs, and the tab itself, whose panes (and shells) live until it is
+/// dropped.
+pub struct TakenTab {
+    tab: Tab,
+    /// Its split tree, each leaf's folder filled in, scrollback `None`.
+    pub shape: crate::session::ShapeNode,
+    pub name: Option<String>,
+    pub user_name: Option<String>,
+    pub title_override: Option<String>,
+    pub index: usize,
+    pub focused_leaf: usize,
+    /// Each pane in leaf order, to capture.
+    pub sources: Vec<crate::session::closed::CaptureSource>,
+}
+
+impl TakenTab {
+    /// The tab's pane count.
+    pub fn len(&self) -> usize {
+        self.tab.panes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tab.panes.is_empty()
+    }
 }
 
 /// The tabs of one window. Always at least one while the window is open,
@@ -180,13 +220,24 @@ impl Tabs {
         &self.tabs[ix].panes
     }
 
-    /// The name tab `ix` shows: the latest title a program in any of its
-    /// panes set, else the basename of its focused pane's cwd, else the
-    /// shell's name. (User names come in phase 2.)
+    /// The name tab `ix` shows: the user's name for it, else its title
+    /// (the title override, else the latest title a program in any of its
+    /// panes set), else the basename of its focused pane's cwd, else the
+    /// shell's name.
     pub fn label(&self, ix: usize) -> String {
+        match &self.tabs[ix].user_name {
+            Some(name) => name.clone(),
+            None => self.auto_label(ix),
+        }
+    }
+
+    /// [`Tabs::label`] without the user name: what the session saves as
+    /// the tab's `name` (the user name is saved on its own, so clearing it
+    /// leaves no trace).
+    fn auto_label(&self, ix: usize) -> String {
         let tab = &self.tabs[ix];
-        if let Some(title) = &tab.title {
-            return title.clone();
+        if let Some(name) = tab.title_override.as_ref().or(tab.title.as_ref()) {
+            return name.clone();
         }
         let panes = &tab.panes;
         let focused = panes.active();
@@ -197,6 +248,62 @@ impl Tabs {
             };
         }
         self.shell_name.clone()
+    }
+
+    /// The name the user gave tab `ix`, if any.
+    pub fn user_name(&self, ix: usize) -> Option<&str> {
+        self.tabs.get(ix)?.user_name.as_deref()
+    }
+
+    /// Tab `ix`'s title override, if any.
+    pub fn title_override(&self, ix: usize) -> Option<&str> {
+        self.tabs.get(ix)?.title_override.as_deref()
+    }
+
+    /// Sets tab `ix`'s user name and title override (a restored session).
+    pub fn set_names(
+        &mut self,
+        ix: usize,
+        user_name: Option<String>,
+        title_override: Option<String>,
+    ) {
+        if let Some(tab) = self.tabs.get_mut(ix) {
+            tab.user_name = user_name;
+            tab.title_override = title_override;
+        }
+    }
+
+    /// Tab `ix` as the session saves it (scrollback names left out: the
+    /// session book fills them in), and a handle on each pane's engine in
+    /// leaf order.
+    pub fn session_tab(
+        &self,
+        ix: usize,
+        cx: &gpui::App,
+    ) -> (
+        crate::session::TabEntry,
+        Vec<(PaneId, crate::pane::PaneHandle)>,
+    ) {
+        let tab = &self.tabs[ix];
+        let mut tree = tab.panes.shape(|_| None, cx);
+        if let Some(dir) = &tab.opened_in {
+            tree.fill_missing_cwd(&dir.display().to_string());
+        }
+        let ids = tab.panes.ids();
+        let focused_leaf = ids
+            .iter()
+            .position(|id| *id == tab.panes.active())
+            .unwrap_or(0);
+        (
+            crate::session::TabEntry {
+                name: Some(self.auto_label(ix)),
+                user_name: tab.user_name.clone(),
+                title_override: tab.title_override.clone(),
+                focused_leaf,
+                tree,
+            },
+            tab.panes.handles(cx),
+        )
     }
 
     /// Tab `ix` rang the bell while hidden and has not been shown since.
@@ -362,6 +469,8 @@ impl Tabs {
             panes: PaneGroup::new(pane_id, slot),
             title: None,
             opened_in: cwd,
+            user_name: None,
+            title_override: None,
             bell: false,
             hidden: None,
             hibernate_took: None,
@@ -375,6 +484,239 @@ impl Tabs {
             self.activate(ix, window, cx);
         }
         Ok(())
+    }
+
+    /// Opens a tab in front from a saved `entry`: its split tree with the
+    /// saved directions and ratios, each leaf's shell in its saved folder
+    /// ([`leaf_dir`]: missing or not a folder gives `home`), fed its saved
+    /// scrollback from own `sessions/` ([`scrollback_file::read`], which
+    /// checks size and CRC; a missing or damaged file gives a pane without
+    /// it) then the restored separator ([`replay_bytes`]). The saved
+    /// focused leaf is focused, and the tab keeps its user name, title
+    /// override and saved name. Returns, per leaf whose file was read, the
+    /// pane and that file's name and raw length (the session saver keeps
+    /// naming it until the pane's next save). `budget` is the scrollback
+    /// still allowed at this launch: each file read takes its length off,
+    /// and a file that would pass it is not replayed, so a session that
+    /// names many large files cannot hold the launch up. On error (a
+    /// shell that does not start) nothing is added; the panes started so
+    /// far end. `panes_left` is the panes this launch may still spawn
+    /// ([`crate::session::restore::MAX_RESTORED_PANES`] in all): the tree
+    /// keeps only its first `panes_left` leaves ([`keep_leaves`]), which
+    /// are taken off it; with none left it is an error and nothing spawns.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_tab(
+        &mut self,
+        entry: &crate::session::TabEntry,
+        data: &crate::data::DataPaths,
+        home: Option<&std::path::Path>,
+        budget: &mut usize,
+        panes_left: &mut usize,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<Vec<(PaneId, String, usize)>> {
+        use crate::session::restore::{
+            keep_leaves, leaf_dir, note_pane_cap, replay_bytes, RESTORED_SEPARATOR,
+        };
+        use crate::session::scrollback_file;
+        use crate::session::ShapeNode;
+        let saved_leaves = entry.tree.leaves().len();
+        let Some(shape) = keep_leaves(&entry.tree, panes_left) else {
+            note_pane_cap();
+            anyhow::bail!("no pane left under the launch's pane cap");
+        };
+        if shape.leaves().len() < saved_leaves {
+            note_pane_cap();
+        }
+        // The header's raw length is checked against the budget before
+        // each file is read and decoded.
+        let mut leaves = Vec::new();
+        let mut files = Vec::new();
+        for leaf in shape.leaves() {
+            let ShapeNode::Leaf { cwd, scrollback } = leaf else {
+                continue;
+            };
+            let raw = scrollback
+                .as_deref()
+                .filter(|_| *budget > 0)
+                .and_then(|name| scrollback_file::read_within(data, name, *budget))
+                .filter(|raw| raw.len() <= *budget);
+            if let Some(raw) = &raw {
+                *budget -= raw.len();
+            }
+            files.push(scrollback.clone().zip(raw.as_ref().map(Vec::len)));
+            leaves.push((
+                leaf_dir(cwd.as_deref(), home),
+                replay_bytes(raw, RESTORED_SEPARATOR, None),
+            ));
+        }
+        let built = self.build_tab(
+            &shape,
+            leaves,
+            entry.focused_leaf,
+            entry.name.clone(),
+            entry.user_name.clone(),
+            entry.title_override.clone(),
+            look,
+            window,
+            cx,
+        )?;
+        let adopted = built
+            .ids
+            .iter()
+            .zip(files)
+            .filter_map(|(id, file)| file.map(|(name, len)| (*id, name, len)))
+            .collect();
+        let at = self.tabs.len();
+        self.place(built.tab, at, window, cx);
+        Ok(adopted)
+    }
+
+    /// Reopens `closed` at `min(index, len)`, in front: its split tree
+    /// with the saved ratios, each leaf's shell in its folder ([`leaf_dir`]:
+    /// gone gives `home`), fed its scrollback through the same safe path a
+    /// restore takes ([`replay_bytes`] with the reopened separator and the
+    /// Claude resume hint). The focused leaf is focused and the names come
+    /// back. On error (a shell that does not start) nothing is added.
+    pub fn insert_tab_at(
+        &mut self,
+        closed: &crate::session::closed::ClosedTab,
+        index: usize,
+        home: Option<&std::path::Path>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<()> {
+        use crate::session::closed::REOPENED_SEPARATOR;
+        use crate::session::restore::{leaf_dir, replay_bytes};
+        let leaves = closed
+            .leaves
+            .iter()
+            .map(|leaf| {
+                let cwd = leaf.cwd.as_ref().map(|c| c.display().to_string());
+                (
+                    leaf_dir(cwd.as_deref(), home),
+                    replay_bytes(
+                        Some(leaf.scrollback.clone()),
+                        REOPENED_SEPARATOR,
+                        leaf.claude_resume.as_deref(),
+                    ),
+                )
+            })
+            .collect();
+        let built = self.build_tab(
+            &closed.shape,
+            leaves,
+            closed.focused_leaf,
+            closed.name.clone(),
+            closed.user_name.clone(),
+            closed.title_override.clone(),
+            look,
+            window,
+            cx,
+        )?;
+        let at = index.min(self.tabs.len());
+        self.place(built.tab, at, window, cx);
+        Ok(())
+    }
+
+    /// A tab built from `shape`, one pane per leaf (`leaves`: its folder
+    /// and what its engine is fed first, in leaf order). Not yet in the
+    /// row ([`Self::place`]). On error the panes started so far end.
+    #[allow(clippy::too_many_arguments)]
+    fn build_tab(
+        &mut self,
+        shape: &crate::session::ShapeNode,
+        leaves: Vec<(Option<PathBuf>, Option<Vec<u8>>)>,
+        focused_leaf: usize,
+        name: Option<String>,
+        user_name: Option<String>,
+        title_override: Option<String>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<BuiltTab> {
+        anyhow::ensure!(
+            leaves.len() == shape.leaves().len(),
+            "one pane per leaf of the tree"
+        );
+        let id = TabId(self.next_id);
+        let mut spawned = Vec::new();
+        let mut first_dir = None;
+        let mut shell_label = None;
+        for (i, (dir, preload)) in leaves.into_iter().enumerate() {
+            if i == 0 {
+                first_dir = dir.clone();
+            }
+            let (pane, font, shell) =
+                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload)?;
+            let pane_id = PaneId::next();
+            let label = shell_name(shell.as_deref());
+            shell_label.get_or_insert(label.clone());
+            spawned.push((pane_id, pane, font, label, dir));
+        }
+        anyhow::ensure!(!spawned.is_empty(), "the tab has no pane");
+        let ids: Vec<PaneId> = spawned.iter().map(|(id, ..)| *id).collect();
+        let focused = ids[focused_leaf.min(ids.len() - 1)];
+        let focused_dir = spawned
+            .iter()
+            .find(|(pid, ..)| *pid == focused)
+            .and_then(|(.., dir)| dir.clone());
+        let mut slots = std::collections::HashMap::new();
+        for (pane_id, pane, font, label, _) in spawned {
+            let slot = Self::make_slot(id, pane_id, pane, label, &font, look, window, cx);
+            slots.insert(pane_id, slot);
+        }
+        let mut next = ids.iter().copied();
+        let tree =
+            crate::panes::PaneTree::from_shape(shape, |_| next.next().expect("one pane per leaf"));
+        if let Some(label) = shell_label {
+            self.shell_name = label;
+        }
+        self.next_id += 1;
+        // The saved name labels the tab until a program sets a title,
+        // unless it is just the focused folder's name (which the label
+        // follows by itself as the shell moves).
+        let folder = focused_dir
+            .as_ref()
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        let title =
+            name.filter(|n| !n.is_empty() && Some(n) != folder.as_ref() && *n != self.shell_name);
+        Ok(BuiltTab {
+            tab: Tab {
+                id,
+                panes: PaneGroup::restored(tree, slots, focused),
+                title,
+                opened_in: first_dir,
+                user_name,
+                title_override,
+                bell: false,
+                hidden: None,
+                hibernate_took: None,
+            },
+            ids,
+        })
+    }
+
+    /// Puts a built tab at `at` (at most the end) and brings it to front.
+    fn place(&mut self, tab: Tab, at: usize, window: &mut Window, cx: &mut Context<KimboWindow>) {
+        let at = at.min(self.tabs.len());
+        let first = self.tabs.is_empty();
+        self.tabs.insert(at, tab);
+        self.dim_unfocused(at, cx);
+        if first {
+            self.active = 0;
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
+        // The tab in front moved one place right.
+        if at <= self.active {
+            self.active += 1;
+        }
+        self.activate(at, window, cx);
     }
 
     /// The view and head data for a pane just spawned as `pane_id` in tab
@@ -591,7 +933,27 @@ impl Tabs {
         }
         // Dropping the tab drops its views and so its panes, which ends
         // their shells' process trees.
-        self.tabs.remove(ix);
+        drop(self.take_tab(ix, window, cx));
+    }
+
+    /// Takes tab `ix` off the row (not the last one: `None`), with what
+    /// reopening it needs. The tab after it (or before, at the end) comes
+    /// to front when it was in front. Its panes live until the
+    /// [`TakenTab`] is dropped.
+    pub fn take_tab(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> Option<TakenTab> {
+        if ix >= self.tabs.len() || self.tabs.len() == 1 {
+            return None;
+        }
+        let (entry, _) = self.session_tab(ix, cx);
+        let tab = self.tabs.remove(ix);
+        if self.hovered == Some(tab.id) {
+            self.hovered = None;
+        }
         if ix < self.active {
             self.active -= 1;
         } else if ix == self.active {
@@ -600,6 +962,42 @@ impl Tabs {
         }
         self.focus_active(window, cx);
         cx.notify();
+        // The folders the tree saved (the tab's own folder where a pane's
+        // is not known), in leaf order as the panes are.
+        let cwds: Vec<Option<PathBuf>> = entry
+            .tree
+            .leaves()
+            .into_iter()
+            .map(|leaf| match leaf {
+                crate::session::ShapeNode::Leaf { cwd, .. } => cwd.as_ref().map(PathBuf::from),
+                _ => None,
+            })
+            .collect();
+        let sources = tab
+            .panes
+            .tree()
+            .leaves()
+            .into_iter()
+            .zip(cwds)
+            .filter_map(|(id, cwd)| {
+                let pane = tab.panes.slot(id)?.view.read(cx).pane();
+                Some(crate::session::closed::CaptureSource {
+                    handle: pane.handle(),
+                    pid: pane.pid(),
+                    cwd,
+                })
+            })
+            .collect();
+        Some(TakenTab {
+            tab,
+            shape: entry.tree,
+            name: entry.name,
+            user_name: entry.user_name,
+            title_override: entry.title_override,
+            index: ix,
+            focused_leaf: entry.focused_leaf,
+            sources,
+        })
     }
 
     /// Brings tab `ix` to the front and hides the one that was there.
@@ -972,6 +1370,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(label(&mut vcx), "vim", "a title wins over the cwd");
+
+        // The saved name is the label without the user name: a user name
+        // cleared later must not come back as the title after a restart.
+        let saved_name = |vcx: &mut VisualTestContext| {
+            handle
+                .update(vcx, |root, _, cx| root.tabs().session_tab(0, cx).0.name)
+                .expect("window open")
+        };
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().set_names(0, Some("Mine".into()), None)
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "Mine", "a user name wins");
+        assert_eq!(saved_name(&mut vcx).as_deref(), Some("vim"));
+        handle
+            .update(&mut vcx, |root, _, _| {
+                root.tabs_mut().set_names(0, None, None)
+            })
+            .unwrap();
+        assert_eq!(saved_name(&mut vcx).as_deref(), Some("vim"));
 
         handle
             .update(&mut vcx, |root, _, _| {

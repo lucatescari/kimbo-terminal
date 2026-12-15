@@ -10,6 +10,8 @@ mod font;
 mod general;
 mod keybinds;
 mod kimbo;
+
+pub(crate) use appearance::active_pill;
 mod workspaces;
 
 pub use font::font_choices;
@@ -46,6 +48,10 @@ pub trait PageBody {
     /// The settings changed (in any window): stateful controls show the
     /// new values.
     fn sync(&mut self, _cx: &mut Context<SettingsView>) {}
+
+    /// Called with the window just before [`PageBody::sections`], so a
+    /// page can draw what depends on the focus.
+    fn before_draw(&mut self, _window: &Window, _cx: &App) {}
 
     /// The page's focusable controls with their labels, in Tab order.
     fn controls(&self, _cx: &App) -> Vec<(SharedString, FocusHandle)> {

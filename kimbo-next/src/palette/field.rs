@@ -180,6 +180,11 @@ impl QueryField {
         cx.notify();
     }
 
+    /// The text shown while the field is empty.
+    pub fn placeholder(&self) -> &SharedString {
+        &self.placeholder
+    }
+
     pub fn set_placeholder(&mut self, placeholder: SharedString, cx: &mut Context<Self>) {
         self.placeholder = placeholder;
         cx.notify();
