@@ -1,6 +1,6 @@
 //! Advanced: history, cursor, the config file and the reset, and the crash
-//! report opt-in (`crate::telemetry`, read at launch, so a change says it
-//! takes effect after a restart). Scrollback and cursor apply live to every
+//! report opt-in (`crate::telemetry`, read at launch, so turning it on says
+//! it takes effect after a restart; turning it off closes the client now). Scrollback and cursor apply live to every
 //! pane in every window through the settings store.
 
 use gpui::prelude::*;
@@ -24,7 +24,7 @@ const CURSOR_BLINK: &str = "Cursor blink";
 const CONFIG: &str = "Config file";
 const RESET: &str = "Reset all settings";
 const CRASH: &str = "Send anonymous crash reports";
-/// The toast after the crash report switch changes.
+/// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The board's secondary button height.
@@ -130,7 +130,7 @@ fn ask_reset(window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// The crash report switch changed: says when it applies, in this window.
+/// The crash report switch turned on: says when it applies, in this window.
 fn restart_note(window: &mut Window, cx: &mut App) {
     let toast = Toast::info(RESTART_NOTE).duration(RESTART_NOTE_FOR);
     if let Some(Some(root)) = window.root::<KimboWindow>() {
@@ -244,7 +244,11 @@ impl PageBody for Advanced {
         .track_focus(&self.crash_focus)
         .on_toggle(|on, window, cx| {
             settings::update(cx, |s| s.config.telemetry.enabled = on);
-            restart_note(window, cx);
+            if on {
+                restart_note(window, cx);
+            } else {
+                crate::telemetry::turn_off();
+            }
         })
         .into_any_element();
         vec![
@@ -291,7 +295,7 @@ impl PageBody for Advanced {
                 footer: None,
                 rows: vec![row(
                     CRASH,
-                    Some("Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart."),
+                    Some("Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once."),
                     crash,
                 )],
             },

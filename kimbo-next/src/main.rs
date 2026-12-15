@@ -15,8 +15,8 @@ fn main() {
     // is the app as always; see `kimbo_next::bench`.
     match kimbo_next::bench::parse_args(args) {
         Ok(kimbo_next::bench::Command::App) => {
-            // Crash reports, opt-in, read once before gpui starts (a change
-            // applies after a restart). Off: no client, nothing sent. On:
+            // Crash reports, opt-in, read once before gpui starts (turning
+            // it on applies after a restart, off applies at once). Off: no client, nothing sent. On:
             // scrubbed panic reports only, no native crash reporter. The
             // guard lives as long as the app.
             let data = kimbo_next::data::DataPaths::from_env();

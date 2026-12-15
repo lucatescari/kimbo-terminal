@@ -1,7 +1,8 @@
 //! Opt-in crash reports (Settings > Advanced > Privacy).
 //!
 //! Off by default. The setting is read once at launch, before gpui starts;
-//! a change takes effect after a restart. While it is off no Sentry client
+//! turning it on takes effect after a restart, turning it off closes the
+//! client at once ([`turn_off`]). While it is off no Sentry client
 //! is set up at all: nothing is captured and no network call is made.
 //! `sentry::init` is never called then, because it would read a
 //! `SENTRY_DSN` from the environment.
@@ -127,10 +128,15 @@ fn scrub_value(value: &mut serde_json::Value, home: Option<&str>) {
     }
 }
 
+/// `/Users/<name>/`, where the name may hold spaces (`/Users/John Smith/`).
+static USERS_DIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"/Users/[^/\s"'`:;,)\]}]+(?: [^/\s"'`:;,)\]}]+)*/"#).expect("valid regex")
+});
+/// `/Users/<name>` with no slash after it: a space ends the name.
 static USERS_PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"/Users/[^/\s"'`:;,)\]}]+"#).expect("valid regex"));
 static ENV_PAIR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b([A-Z][A-Z0-9_]*[A-Z0-9])=("[^"]*"|'[^']*'|[^\s"',;)\]}]+)"#)
+    Regex::new(r#"\b([A-Za-z][A-Za-z0-9_]*[A-Za-z0-9])=("[^"]*"|'[^']*'|[^\s"',;)\]}]+)"#)
         .expect("valid regex")
 });
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
@@ -138,6 +144,21 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     // release) is not an address.
     Regex::new(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b").expect("valid regex")
 });
+
+/// Turns crash reports off at once (the setting was switched off): the
+/// process's client is closed, so every hub that shares it, on any thread,
+/// stops sending. Turning them on still needs a restart.
+pub fn turn_off() {
+    turn_off_in(&sentry::Hub::main());
+}
+
+fn turn_off_in(hub: &sentry::Hub) {
+    if let Some(client) = hub.client() {
+        // No waiting for queued events: the user asked for no more sends.
+        client.close(Some(std::time::Duration::ZERO));
+    }
+    hub.bind_client(None);
+}
 
 /// One string, scrubbed.
 pub fn scrub_text(text: &str, home: Option<&str>) -> String {
@@ -148,6 +169,7 @@ pub fn scrub_text(text: &str, home: Option<&str>) -> String {
     {
         out = replace_home(&out, home);
     }
+    out = USERS_DIR.replace_all(&out, "~/").into_owned();
     out = USERS_PATH.replace_all(&out, "~").into_owned();
     out = ENV_PAIR
         .replace_all(&out, format!("${{1}}={REDACTED}").as_str())
@@ -317,6 +339,66 @@ mod tests {
         assert_eq!(
             scrub_text("/opt/lucas/x", Some("/opt/luca")),
             "/opt/lucas/x"
+        );
+    }
+
+    /// Turning the setting off stops reports at once, also on a hub
+    /// another thread made from the main one before (it shares the client).
+    #[test]
+    fn turning_off_stops_reports_at_once() {
+        let transport = TestTransport::new();
+        let hub = hub_with(options(true), &transport);
+        let other_thread = Arc::new(Hub::new_from_top(&hub));
+        Hub::run(hub.clone(), || {
+            sentry::capture_message("before", Level::Error)
+        });
+        hub.client().unwrap().flush(None);
+        assert_eq!(transport.fetch_and_clear_events().len(), 1, "on: sent");
+
+        turn_off_in(&hub);
+        Hub::run(hub.clone(), || {
+            sentry::capture_message("after", Level::Error)
+        });
+        Hub::run(other_thread.clone(), || {
+            sentry::capture_message("after, other thread", Level::Error)
+        });
+        if let Some(client) = other_thread.client() {
+            assert!(!client.is_enabled(), "the shared client is closed");
+            client.flush(None);
+        }
+        assert!(
+            transport.fetch_and_clear_envelopes().is_empty(),
+            "nothing sent after turning off"
+        );
+    }
+
+    #[test]
+    fn lowercase_env_pairs_are_redacted() {
+        assert_eq!(
+            scrub_text(
+                "via http_proxy=http://u:pw@proxy:8080 and no_proxy='a,b'",
+                None
+            ),
+            "via http_proxy=[redacted] and no_proxy=[redacted]"
+        );
+        assert_eq!(scrub_text("Api_Key=s3cr3t", None), "Api_Key=[redacted]");
+    }
+
+    #[test]
+    fn user_folders_with_spaces_scrub_fully() {
+        assert_eq!(scrub_text("/Users/John Smith/x", None), "~/x");
+        assert_eq!(
+            scrub_text("open /Users/John Smith/a b/c.rs:3 failed", None),
+            "open ~/a b/c.rs:3 failed"
+        );
+        // Without a slash after it, a space still ends the name.
+        assert_eq!(
+            scrub_text("read /Users/other and more", None),
+            "read ~ and more"
+        );
+        assert_eq!(
+            scrub_text("at /Users/John Smith/x", Some("/Users/John Smith")),
+            "at ~/x"
         );
     }
 

@@ -3177,7 +3177,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
             ),
             (
                 CRASH.to_string(),
-                "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Takes effect after a restart.".to_string()
+                "Opt-in. Sends reports of internal app errors to Sentry. No command output, no terminal content, no machine name. Turning it on takes effect after a restart. Turning it off takes effect at once.".to_string()
             ),
         ]
     );
@@ -3446,10 +3446,32 @@ async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
         "today's folder untouched"
     );
 
+    // Turning off applies at once: a live client (as `telemetry::init`
+    // made at launch) stops sending, and no restart toast.
+    let transport = sentry::test::TestTransport::new();
+    let mut options = kimbo_next::telemetry::options(true);
+    options.transport = Some(std::sync::Arc::new(transport.clone()));
+    let client = std::sync::Arc::new(sentry::Client::from(options));
+    sentry::Hub::main().bind_client(Some(client.clone()));
+    assert!(client.is_enabled(), "setup: a live client");
+    let toasts_before = all_toasts(&mut vcx, a).len();
     click_on(&mut vcx, &format!("switch:{CRASH}"));
     wait_saved(&mut vcx);
     assert!(switch_off(&mut vcx, CRASH), "off again");
     assert!(!own_config(&home).telemetry.enabled, "saved off");
+    assert!(!client.is_enabled(), "the client was closed at once");
+    client.capture_event(sentry::protocol::Event::new(), None);
+    client.flush(None);
+    assert!(
+        transport.fetch_and_clear_envelopes().is_empty(),
+        "nothing sent after turning off"
+    );
+    assert!(
+        all_toasts(&mut vcx, a).len() <= toasts_before,
+        "no restart toast for off: {:?}",
+        all_toasts(&mut vcx, a)
+    );
+    sentry::Hub::main().bind_client(None);
 }
 
 // ---------------------------------------------------------------------------
