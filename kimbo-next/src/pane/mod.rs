@@ -331,6 +331,14 @@ impl Pane {
     pub fn pid(&self) -> u32 {
         self.pid
     }
+
+    /// The shell's live working directory, from the OS (`proc_pidinfo` on
+    /// macOS, as today's Kimbo asks it). `None` when the shell is gone or
+    /// the OS does not say. The PTY lock is only held for non-blocking
+    /// writes, so this does not wait on a busy program.
+    pub fn shell_cwd(&self) -> Option<PathBuf> {
+        lock(&self.pty).cwd()
+    }
 }
 
 /// The locked engine ([`Pane::engine`]). Dropping it sends the replies the

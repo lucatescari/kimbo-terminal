@@ -4,12 +4,16 @@
 pub mod bench;
 pub mod chrome;
 mod controls;
+pub mod data;
 pub mod engine;
 mod menus;
 pub mod pane;
 pub mod platform;
+pub mod self_test;
+pub mod startup;
 pub mod tabs;
 pub mod term_view;
+pub mod version;
 mod window;
 
 use gpui::{actions, App, Application, KeyBinding, QuitMode, TaskExt as _};
@@ -18,7 +22,7 @@ pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME};
 pub use tabs::Tabs;
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
-pub use window::{main_window_options, open_main_window, KimboWindow};
+pub use window::{main_window_options, open_main_window, KimboWindow, AUTOSAVE_EVERY};
 
 actions!(
     kimbo,
@@ -50,7 +54,7 @@ actions!(
         ZoomWindow,
         /// Enter or leave native fullscreen (Window > Enter Full Screen, ⌃⌘F).
         ToggleFullscreen,
-        /// Quit the app (Kimbo > Quit Kimbo, ⌘Q).
+        /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
         Quit,
         /// Debug: switch to the next built-in theme.
         CycleTheme,
@@ -58,6 +62,13 @@ actions!(
         Paste
     ]
 );
+
+/// Tests install this to count Quit requests: gpui's test platform ignores
+/// `App::quit`, so nothing else shows that the app asked to quit.
+#[derive(Default)]
+pub struct QuitRequests(pub usize);
+
+impl gpui::Global for QuitRequests {}
 
 /// Registers Kimbo's key bindings, the global Quit handler and the menu bar.
 /// Call once per app, before opening windows.
@@ -89,7 +100,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
         KeyBinding::new("cmd-v", Paste, Some(term_view::KEY_CONTEXT)),
     ]);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    // The window saves its session first (`KimboWindow`'s Quit handler,
+    // which then lets the action bubble up to here).
+    cx.on_action(|_: &Quit, cx| {
+        if cx.has_global::<QuitRequests>() {
+            cx.global_mut::<QuitRequests>().0 += 1;
+        }
+        cx.quit();
+    });
     cx.set_menus(app_menus());
     // AppKit only on the main thread; gpui's test platform runs tests on
     // worker threads, where there is no composition to end.
@@ -107,10 +125,35 @@ pub fn application() -> Application {
     gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed)
 }
 
+/// Installs the [`startup::Startup`] global from `$HOME` (today's settings,
+/// theme and tabs, read only) and a [`TerminalLaunch`] with its font, unless
+/// one is already set. Does nothing without `$HOME`. Call before opening
+/// the main window.
+pub fn install_startup(cx: &mut App) {
+    let Some(data) = data::DataPaths::from_env() else {
+        return;
+    };
+    let startup = startup::Startup::load(data);
+    if !cx.has_global::<TerminalLaunch>() {
+        cx.set_global(TerminalLaunch {
+            font: startup.config.font.clone(),
+            ..Default::default()
+        });
+    }
+    cx.set_global(startup);
+}
+
 /// Starts the app and opens the main window. Blocks until the app quits.
 pub fn run() {
+    let build = version::current();
+    log::info!(
+        "Kimbo Next {} ({})",
+        build.version,
+        build.build_id.as_deref().unwrap_or("no build id")
+    );
     application().run(|cx| {
         init(cx);
+        install_startup(cx);
         open_main_window(cx).detach_and_log_err(cx);
         cx.activate(true);
     });

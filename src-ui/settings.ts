@@ -30,6 +30,7 @@ import {
   isMenuAction,
 } from "./keybindings";
 import { isMacOS } from "./platform";
+import { mountNextPreview } from "./next-preview";
 import { filterThemes, type ThemeMode } from "./theme-filter";
 import {
   getCachedUpdate,
@@ -152,8 +153,17 @@ export async function openSettingsToCategory(cat: SettingsCategory): Promise<voi
   else render();
 }
 
+/** Disposer of the Kimbo Next row on the About page, if one is mounted. */
+let disposeNextPreview: (() => void) | null = null;
+
+function disposeNextPreviewRow(): void {
+  disposeNextPreview?.();
+  disposeNextPreview = null;
+}
+
 export function hideSettings(): void {
   visible = false;
+  disposeNextPreviewRow();
   if (overlayEl) {
     overlayEl.remove();
     overlayEl = null;
@@ -340,6 +350,8 @@ function renderActive(): void {
   for (const btn of sideEl.querySelectorAll<HTMLButtonElement>(".nav")) {
     btn.classList.toggle("active", btn.dataset.navId === activeCategory);
   }
+  // The page is rebuilt (or replaced), so the old row stops listening.
+  disposeNextPreviewRow();
   mainEl.innerHTML = "";
   switch (activeCategory) {
     case "general":     renderGeneral(mainEl); break;
@@ -1566,6 +1578,7 @@ async function renderAbout(el: HTMLElement): Promise<void> {
       stableBtn.classList.toggle("primary", value === "stable");
       unstableBtn.classList.toggle("primary", value === "unstable");
       unstableNote.style.display = value === "unstable" ? "block" : "none";
+      syncNextPreview(value);
       try {
         renderUpdateState(await forceCheckUpdate(value), null);
       } catch (e) {
@@ -1581,6 +1594,39 @@ async function renderAbout(el: HTMLElement): Promise<void> {
   channelRow.appendChild(unstableBtn);
   upd.appendChild(channelRow);
   upd.appendChild(unstableNote);
+
+  // Kimbo Next preview: unstable channel only, toggled with the channel
+  // buttons like unstableNote. The download itself lives in Rust, so
+  // removing the row (or closing Settings) never stops it.
+  const nextPreviewSlot = document.createElement("div");
+  nextPreviewSlot.className = "next-preview-slot";
+  const syncNextPreview = (channel: string): void => {
+    if (channel === "unstable") {
+      if (nextPreviewSlot.childElementCount > 0) return;
+      const block = document.createElement("div");
+      block.className = "next-preview";
+      const title = document.createElement("div");
+      title.className = "label";
+      title.textContent = "Kimbo Next preview";
+      block.appendChild(title);
+      const desc = document.createElement("div");
+      desc.className = "hint";
+      desc.textContent =
+        "Try the new Kimbo, rebuilt in Rust. It installs as a separate app and leaves this one as it is.";
+      block.appendChild(desc);
+      const statusArea = document.createElement("div");
+      statusArea.className = "next-preview-status-area";
+      block.appendChild(statusArea);
+      nextPreviewSlot.appendChild(block);
+      disposeNextPreviewRow();
+      disposeNextPreview = mountNextPreview(statusArea);
+    } else {
+      disposeNextPreviewRow();
+      nextPreviewSlot.replaceChildren();
+    }
+  };
+  upd.appendChild(nextPreviewSlot);
+  syncNextPreview(config!.updates.channel ?? "stable");
 
   const status = document.createElement("div");
   status.style.cssText = "font-size: 13px; margin-bottom: 8px;";

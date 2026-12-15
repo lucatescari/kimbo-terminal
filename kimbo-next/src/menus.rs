@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Name of the app menu and of its Quit item.
-pub const APP_NAME: &str = "Kimbo";
+pub const APP_NAME: &str = "Kimbo Next";
 
 /// The app menu (Quit), the File menu (New Tab, Close Tab) and the Window
 /// menu (Minimize, Zoom, Enter Full Screen, Show Next Tab, Show Previous
