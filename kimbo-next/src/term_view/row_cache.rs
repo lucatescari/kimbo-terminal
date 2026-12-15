@@ -62,14 +62,16 @@ pub struct CellColors {
     pub underline: Rgba,
 }
 
-/// A background `transparent_black` draws as the default background:
-/// ANSI black, bright black and direct black (today's SGR 40, 100,
-/// 48;5;0 and 48;2;0;0;0).
+/// A background `transparent_black` draws as the default background,
+/// today's near-black rule (src-ui/ansi-bg-transparent.ts): palette 0, 8
+/// and 16, the first six grey rungs 232 to 237, and a direct colour whose
+/// channels are all at or below 0x33.
 fn is_black(color: Color) -> bool {
-    matches!(
-        color,
-        Color::Palette(0) | Color::Palette(8) | Color::Rgb(0, 0, 0)
-    )
+    match color {
+        Color::Palette(0 | 8 | 16 | 232..=237) => true,
+        Color::Rgb(r, g, b) => r <= 0x33 && g <= 0x33 && b <= 0x33,
+        _ => false,
+    }
 }
 
 /// Resolves a cell style against the colours in effect. With
@@ -772,7 +774,15 @@ mod tests {
     #[test]
     fn transparent_black_clears_black_backgrounds() {
         let c = colors();
-        for black in [Color::Palette(0), Color::Palette(8), Color::Rgb(0, 0, 0)] {
+        for black in [
+            Color::Palette(0),
+            Color::Palette(8),
+            Color::Palette(16),
+            Color::Palette(232),
+            Color::Palette(237),
+            Color::Rgb(0, 0, 0),
+            Color::Rgb(0x33, 0x33, 0x33),
+        ] {
             let s = style(Color::Default, black, StyleFlags::empty());
             assert_eq!(
                 cell_colors(&s, &c, true).bg,
@@ -785,6 +795,14 @@ mod tests {
             cell_colors(&red, &c, true).bg,
             Some(rgb_to_rgba(c.palette[1]))
         );
+        // Just above near-black, and the next grey rung: kept.
+        let dark_red = style(Color::Default, Color::Rgb(0x34, 0, 0), StyleFlags::empty());
+        assert!(
+            cell_colors(&dark_red, &c, true).bg.is_some(),
+            "rgb(0x34,0,0) keeps its background"
+        );
+        let grey = style(Color::Default, Color::Palette(238), StyleFlags::empty());
+        assert!(cell_colors(&grey, &c, true).bg.is_some(), "238 kept");
         let black = style(Color::Default, Color::Palette(0), StyleFlags::empty());
         assert_eq!(
             cell_colors(&black, &c, false).bg,
