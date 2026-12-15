@@ -161,6 +161,12 @@ name = "pane_pixels"
 path = "tests/pane_pixels.rs"
 harness = false
 
+# The command palette in real Metal frames: same runner as look_pixels.
+[[test]]
+name = "palette_pixels"
+path = "tests/palette_pixels.rs"
+harness = false
+
 # Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
 # hierarchy inside a real gpui `Application` on the main thread.
 [[test]]

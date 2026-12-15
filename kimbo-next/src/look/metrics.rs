@@ -245,8 +245,9 @@ pub fn status_line_y(window_height: f32) -> f32 {
 /// Where the palette goes in a window `window_w` x `window_h`: its left
 /// edge, its width and its list's height. The width leaves
 /// [`PALETTE_MARGIN`] on both sides and the left edge centres it; the list
-/// shrinks so the footer stays [`PALETTE_MARGIN`] above the bottom edge,
-/// never below 0 nor above [`PALETTE_LIST_HEIGHT`].
+/// shrinks so the panel's bottom edge, its two 1 px edges included, stays
+/// [`PALETTE_MARGIN`] above the window's bottom, never below 0 nor above
+/// [`PALETTE_LIST_HEIGHT`].
 pub fn palette_frame(window_w: f32, window_h: f32) -> (f32, f32, f32) {
     let width = PALETTE_WIDTH.min(window_w - 2.0 * PALETTE_MARGIN);
     let left = (window_w - width) / 2.0;
@@ -256,6 +257,7 @@ pub fn palette_frame(window_w: f32, window_h: f32) -> (f32, f32, f32) {
         - PALETTE_CHIP_ROW_HEIGHT
         - LINE
         - PALETTE_FOOTER_HEIGHT
+        - 2.0 * LINE
         - PALETTE_MARGIN)
         .clamp(0.0, PALETTE_LIST_HEIGHT);
     (left, width, list)
@@ -277,7 +279,7 @@ mod tests {
     #[test]
     fn palette_frame_fits_window() {
         assert_eq!(palette_frame(1280.0, 800.0), (320.0, 640.0, 404.0));
-        assert_eq!(palette_frame(600.0, 400.0), (16.0, 568.0, 131.0));
+        assert_eq!(palette_frame(600.0, 400.0), (16.0, 568.0, 129.0));
         // Too short for any list: zero, never negative.
         assert_eq!(palette_frame(600.0, 200.0).2, 0.0);
         assert_eq!(PALETTE_INPUT_HEIGHT, 56.0);
