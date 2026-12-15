@@ -807,3 +807,95 @@ async fn red_light_on_busy_window_asks(cx: &mut TestAppContext) {
     assert_eq!(pane_count(cx, a), 1);
     assert!(alive(pa), "the other window's process ended");
 }
+
+// ---------------------------------------------------------------------------
+// Fix wave: the paths Task 14 left out, and the dialog owning the window
+// ---------------------------------------------------------------------------
+
+fn tab_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(cx, |root, _, _| root.tabs().len())
+        .expect("window open")
+}
+
+/// Ruling P6D-1: the x on a busy tab asks "Close tab?" like ⌘⇧W; cancel
+/// keeps the tab and its process. The other window is untouched.
+#[gpui::test]
+async fn tab_close_button_on_busy_tab_asks(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    keys(cx, b, "cmd-t");
+    assert_eq!(tab_count(cx, b), 2);
+    let pid = start_sleep(cx, b, &home, "b");
+    let mut vcx = visual(cx, b);
+    draw(&mut vcx);
+    let close = vcx
+        .debug_bounds("tab-close-1")
+        .expect("the close button of the tab in front is drawn");
+    vcx.simulate_click(close.center(), Modifiers::none());
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Close tab?".into(),
+            "A process is still running in this tab. Close it and terminate the process?".into()
+        ))
+    );
+    assert_eq!(tab_count(cx, b), 2, "the x closed the tab before asking");
+    assert!(!dialog_up(cx, a), "the other window asks");
+    keys(cx, b, "escape");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(tab_count(cx, b), 2, "cancel closed the tab");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(alive(pid), "cancel ended the process");
+    assert_eq!(tab_count(cx, a), 1);
+}
+
+/// Ruling P6D-1: a close macOS starts on a busy window (the window's own
+/// close request, not Kimbo's red light) is refused and asks "Close
+/// window?"; while the question shows, a second request is refused too.
+/// Confirming closes only that window.
+#[gpui::test]
+async fn os_close_on_busy_window_asks(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    name_tab(cx, b, "b");
+    let pa = start_sleep(cx, a, &home, "a");
+    start_sleep(cx, b, &home, "b");
+    let mut vcx = visual(cx, b);
+    let closed = vcx.simulate_close();
+    vcx.run_until_parked();
+    draw(&mut vcx);
+    assert!(!closed, "macOS was let close a busy window");
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Close window?".into(),
+            "A process is still running in b. Close this window and terminate it?".into()
+        ))
+    );
+    let first = dialog_id(cx, b);
+    let mut vcx = visual(cx, b);
+    assert!(!vcx.simulate_close(), "a second request closed the window");
+    vcx.run_until_parked();
+    assert_eq!(dialog_id(cx, b), first, "the dialog changed");
+    assert_eq!(closes(cx, b), 0, "closed before the answer");
+    keys(cx, b, "tab enter");
+    assert_eq!(closes(cx, b), 1);
+    assert_eq!(closes(cx, a), 0);
+    assert!(!dialog_up(cx, a));
+    assert!(alive(pa), "the other window's process ended");
+
+    // The control: once its program ended, the other window lets macOS
+    // close it at once, without a question.
+    std::process::Command::new("kill")
+        .args(["-9", &pa.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(gone_within(pa, Duration::from_secs(2)));
+    std::thread::sleep(Duration::from_millis(300));
+    activate(cx, a);
+    let mut vcx = visual(cx, a);
+    assert!(vcx.simulate_close(), "an idle window did not close");
+    vcx.run_until_parked();
+    assert!(!dialog_up(cx, a), "an idle window asked");
+}

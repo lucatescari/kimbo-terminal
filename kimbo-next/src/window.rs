@@ -405,14 +405,12 @@ impl KimboWindow {
                 .for_each_view(cx, |terminal, cx| terminal.set_options(&options, cx));
         });
         // A close the OS starts (not through Kimbo's own lights or menus)
-        // saves the session too.
+        // asks first like the red light, and saves the session too.
         let this_window = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = this_window.update(cx, |this, cx| {
-                let entry = this.book_window(cx);
-                this.save_final_session(entry, cx);
-            });
-            true
+        window.on_window_should_close(cx, move |window, cx| {
+            this_window
+                .update(cx, |this, cx| this.os_close_request(window, cx))
+                .unwrap_or(true)
         });
         // However the window goes (the red light, the OS, the last pane
         // exiting), an uncommitted preview of its Settings (an opacity
@@ -1154,8 +1152,47 @@ impl KimboWindow {
             self.request_close(CloseTarget::Window, window, cx);
             return;
         }
-        let tab = self.tabs.id(self.tabs.active());
+        self.request_close_tab_at(self.tabs.active(), window, cx);
+    }
+
+    /// Closes tab `ix` with all its panes (its x button), asking first
+    /// when one runs a program, as ⌘⇧W does.
+    pub fn request_close_tab_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.id(ix);
         self.request_close(CloseTarget::Tab(tab), window, cx);
+    }
+
+    /// A close macOS starts on this window (not Kimbo's red light or
+    /// menus). True lets it close now, after saving the session: nothing
+    /// is busy, or "Confirm before quitting" is off. False while a
+    /// question or busy check is up here (or a quit anywhere), and when
+    /// it asks or checks now; a confirmed close then closes the window
+    /// itself.
+    fn os_close_request(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.close_blocked(cx) {
+            return false;
+        }
+        if settings::current(cx).prefs.confirm_quit {
+            let idle = {
+                let app: &App = cx;
+                let list = self.close_panes(CloseTarget::Window, app);
+                busy_now(
+                    list.iter()
+                        .map(|(id, label, pane)| (*id, label.clone(), *pane)),
+                )
+                .is_some_and(|busy| busy.is_empty())
+            };
+            if !idle {
+                self.request_close(CloseTarget::Window, window, cx);
+                return false;
+            }
+        }
+        let entry = self.book_window(cx);
+        self.save_final_session(entry, cx);
+        true
     }
 
     /// Closes the window (the red light, Window > Close), asking first
