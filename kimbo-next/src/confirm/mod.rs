@@ -61,6 +61,23 @@ pub fn busy_panes<'a>(
     })
 }
 
+/// [`busy_panes`] answered at once, on the calling thread, when it can be:
+/// each pane's PTY lock is tried once, never waited for. `None` when a lock
+/// was taken (a write in flight): the caller then runs [`busy_panes`].
+/// A close or quit of idle panes thus acts in the same turn, as it did
+/// before any check (the session is saved before Quit returns).
+pub fn busy_now<'a>(
+    panes: impl Iterator<Item = (PaneId, String, &'a Pane)>,
+) -> Option<Vec<BusyPane>> {
+    let mut busy = Vec::new();
+    for (pane, tab_label, p) in panes {
+        if p.busy_probe().try_now()? {
+            busy.push(BusyPane { pane, tab_label });
+        }
+    }
+    Some(busy)
+}
+
 /// What a confirmation is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmKind {

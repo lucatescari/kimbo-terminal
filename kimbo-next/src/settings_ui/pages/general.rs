@@ -1,6 +1,6 @@
 //! General: window behaviour and startup (today's General page).
-//! Startup, Window and Bell; the confirmation and bell rows are "Coming
-//! soon" (their features land in later blocks) and show the stored value.
+//! Startup, Window and Bell; the bell rows are "Coming soon" (their
+//! feature lands in a later block) and show the stored value.
 
 use std::path::Path;
 
@@ -33,6 +33,7 @@ pub(super) struct General {
     shell: Entity<Select>,
     opacity: Entity<Slider>,
     preview_focus: FocusHandle,
+    confirm_quit_focus: FocusHandle,
     show_welcome_focus: FocusHandle,
     transparent_black_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -128,6 +129,7 @@ impl General {
             shell,
             opacity,
             preview_focus: cx.focus_handle(),
+            confirm_quit_focus: cx.focus_handle(),
             show_welcome_focus: cx.focus_handle(),
             transparent_black_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -200,7 +202,13 @@ impl PageBody for General {
                     row(
                         CONFIRM_QUIT,
                         "Asks before closing a window with running processes.",
-                        soon_switch("general-confirm-quit", CONFIRM_QUIT, current.prefs.confirm_quit),
+                        setting_switch(
+                            "general-confirm-quit",
+                            CONFIRM_QUIT,
+                            current.prefs.confirm_quit,
+                            &self.confirm_quit_focus,
+                            |s, on| s.prefs.confirm_quit = on,
+                        ),
                     ),
                     row(
                         SHOW_WELCOME,
@@ -279,6 +287,7 @@ impl PageBody for General {
         vec![
             (OPEN_ON_LAUNCH.into(), self.open_on_launch.focus_handle(cx)),
             (DEFAULT_SHELL.into(), self.shell.focus_handle(cx)),
+            (CONFIRM_QUIT.into(), self.confirm_quit_focus.clone()),
             (SHOW_WELCOME.into(), self.show_welcome_focus.clone()),
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
             (OPACITY.into(), self.opacity.focus_handle(cx)),

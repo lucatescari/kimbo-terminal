@@ -408,3 +408,402 @@ async fn busy_counts_real_foreground_jobs(cx: &mut TestAppContext) {
     );
     assert_eq!(busy_now(cx, a, "other"), vec![], "the other window is busy");
 }
+
+// ---------------------------------------------------------------------------
+// Task 14: every close and quit path asks first when something is busy
+// ---------------------------------------------------------------------------
+
+use kimbo_next::{ClosePane, CloseWindow, Quit, QuitRequests, WindowControl, WindowControls};
+
+/// Interactive shells, a settings store in the temp `HOME` (so `Don't ask
+/// again` lands in the own ui-prefs.json), the quit counter and the
+/// recording window seam. Returns the temp `HOME`.
+fn install_live(cx: &mut TestAppContext) -> PathBuf {
+    cx.executor().allow_parking();
+    static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "kimbo-next-test-close-{}-{}",
+        std::process::id(),
+        NEXT_HOME.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    let home = home.canonicalize().expect("temp HOME resolves");
+    let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    launch.pane.cols = 80;
+    launch.pane.rows = 24;
+    launch.fit_to_window = false;
+    cx.update(|cx| {
+        kimbo_next::init(cx);
+        kimbo_next::settings::store::install(
+            cx,
+            Some(kimbo_next::data::DataPaths::from_home(&home)),
+        );
+        cx.set_global(launch);
+        cx.set_global(QuitRequests::default());
+        cx.set_global(WindowControls::recording());
+        cx.set_global(TempHome(home.clone()));
+    });
+    home
+}
+
+fn dispatch(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, action: impl gpui::Action) {
+    let mut vcx = visual(cx, handle);
+    vcx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
+    vcx.run_until_parked();
+    draw(&mut vcx);
+}
+
+fn keys(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, keys: &str) {
+    let mut vcx = visual(cx, handle);
+    vcx.simulate_keystrokes(keys);
+    vcx.run_until_parked();
+    draw(&mut vcx);
+}
+
+fn pane_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    handle
+        .update(cx, |root, _, _| {
+            (0..root.tabs().len())
+                .map(|ix| root.tabs().panes(ix).len())
+                .sum()
+        })
+        .expect("window open")
+}
+
+/// The dialog's title and body, while one is up.
+fn dialog_copy(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<KimboWindow>,
+) -> Option<(String, String)> {
+    handle
+        .update(cx, |root, _, cx| {
+            root.confirm().map(|c| {
+                let spec = c.read(cx).spec();
+                (spec.title.to_string(), spec.body.to_string())
+            })
+        })
+        .expect("window open")
+}
+
+fn dialog_id(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> Option<gpui::EntityId> {
+    handle
+        .update(cx, |root, _, _| root.confirm().map(|c| c.entity_id()))
+        .expect("window open")
+}
+
+fn quits(cx: &mut TestAppContext) -> usize {
+    cx.read(|cx| cx.global::<QuitRequests>().0)
+}
+
+fn closes(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
+    cx.read(|cx| {
+        cx.global::<WindowControls>()
+            .calls_for(handle.into())
+            .into_iter()
+            .filter(|c| *c == WindowControl::Close)
+            .count()
+    })
+}
+
+/// The process is running (exists and is not a zombie).
+fn alive(pid: u32) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+/// Waits up to `within` for `pid` to end.
+fn gone_within(pid: u32, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        if !alive(pid) {
+            return true;
+        }
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Runs `sleep 30` in the foreground of the focused pane of `handle`'s
+/// tab in front and waits until the busy check sees it. Returns its pid.
+fn start_sleep(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<KimboWindow>,
+    home: &std::path::Path,
+    name: &str,
+) -> u32 {
+    let view = front_view(cx, handle);
+    let pid_file = home.join(format!("{name}.pid"));
+    let line = format!("sh -c 'echo $$ > {}; exec sleep 30'\n", pid_file.display());
+    // The shell must be at its prompt first, or the line goes nowhere.
+    std::thread::sleep(Duration::from_millis(300));
+    cx.update(|cx| view.read(cx).pane().write(line.as_bytes()));
+    let deadline = Instant::now() + WAIT;
+    let pid = loop {
+        cx.run_until_parked();
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "{name}: sleep never started");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    loop {
+        let busy = busy_now(cx, handle, name);
+        if !busy.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{name}: never busy");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(alive(pid));
+    pid
+}
+
+fn split(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) {
+    handle
+        .update(cx, |root, window, cx| {
+            root.split(SplitDirection::Right, window, cx)
+        })
+        .expect("window open");
+    cx.run_until_parked();
+}
+
+fn name_tab(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, name: &str) {
+    handle
+        .update(cx, |root, _, cx| {
+            let ix = root.tabs().active();
+            root.set_tab_names(ix, Some(name.into()), None, cx)
+        })
+        .expect("window open");
+}
+
+async fn two_live(
+    cx: &mut TestAppContext,
+) -> (
+    PathBuf,
+    WindowHandle<KimboWindow>,
+    WindowHandle<KimboWindow>,
+) {
+    let home = install_live(cx);
+    let a = open(cx).await;
+    let b = open(cx).await;
+    activate(cx, b);
+    (home, a, b)
+}
+
+/// ⌘W in a split of idle shells closes the pane at once; the other window
+/// is untouched.
+#[gpui::test]
+async fn idle_panes_close_without_asking(cx: &mut TestAppContext) {
+    let (_home, a, b) = two_live(cx).await;
+    split(cx, b);
+    std::thread::sleep(Duration::from_millis(300));
+    dispatch(cx, b, ClosePane);
+    assert!(!dialog_up(cx, b), "an idle close asked");
+    assert_eq!(pane_count(cx, b), 1, "the pane did not close");
+    assert!(!dialog_up(cx, a));
+    assert_eq!(pane_count(cx, a), 1);
+}
+
+/// `sleep 30` in the focused pane of a split: ⌘W asks "Close pane?";
+/// Escape keeps the pane and its process.
+#[gpui::test]
+async fn busy_pane_asks_and_cancel_keeps_it(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    split(cx, b);
+    let pid = start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, ClosePane);
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Close pane?".into(),
+            "A process is still running in this pane. Close it and terminate the process?".into()
+        ))
+    );
+    assert_eq!(pane_count(cx, b), 2, "closed before the answer");
+    assert!(!dialog_up(cx, a), "the other window asks");
+    keys(cx, b, "escape");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(pane_count(cx, b), 2, "cancel closed the pane");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(alive(pid), "cancel ended the process");
+    assert_eq!(pane_count(cx, a), 1);
+}
+
+/// A12: the palette's Close tab asks too, with the tab copy.
+#[gpui::test]
+async fn palette_close_tab_asks_too(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    split(cx, b);
+    start_sleep(cx, b, &home, "b");
+    keys(cx, b, "cmd-k");
+    let mut vcx = visual(cx, b);
+    vcx.simulate_input("close tab");
+    vcx.run_until_parked();
+    keys(cx, b, "enter");
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Close tab?".into(),
+            "A process is still running in this tab. Close it and terminate the process?".into()
+        ))
+    );
+    assert!(!dialog_up(cx, a));
+    // Confirm: Tab to Close, Enter. The tab is the window's only one, so
+    // the window closes.
+    keys(cx, b, "tab enter");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(closes(cx, b), 1, "the window's last tab did not close");
+    assert_eq!(closes(cx, a), 0);
+}
+
+/// Two windows with a busy pane each (tabs a and b): Quit asks once, in
+/// the window it was chosen in, naming both tabs; confirming quits once
+/// and ends both processes.
+#[gpui::test]
+async fn quit_lists_busy_tabs(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    name_tab(cx, a, "a");
+    name_tab(cx, b, "b");
+    let pa = start_sleep(cx, a, &home, "a");
+    let pb = start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, Quit);
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Quit Kimbo Next?".into(),
+            "2 panes across 2 tabs (a, b) are still running. Quit and terminate them?".into()
+        ))
+    );
+    assert!(!dialog_up(cx, a), "a second dialog");
+    assert_eq!(quits(cx), 0, "quit before the answer");
+    keys(cx, b, "tab enter");
+    assert_eq!(quits(cx), 1);
+    assert!(
+        gone_within(pa, Duration::from_millis(300)),
+        "a's sleep lives"
+    );
+    assert!(
+        gone_within(pb, Duration::from_millis(300)),
+        "b's sleep lives"
+    );
+}
+
+/// `Don't ask again` ticked and confirmed: the own ui-prefs.json says
+/// `"confirmQuit": false`, and the next busy close (other window) does
+/// not ask.
+#[gpui::test]
+async fn dont_ask_again_turns_the_pref_off(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    split(cx, b);
+    start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, ClosePane);
+    assert!(dialog_up(cx, b));
+    keys(cx, b, "shift-tab space tab tab enter");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(pane_count(cx, b), 1, "the confirmed close did not run");
+    cx.update(|cx| kimbo_next::settings::store::flush_blocking(cx));
+    let prefs: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/ui-prefs.json"))
+            .expect("own ui-prefs.json"),
+    )
+    .expect("parses");
+    assert_eq!(prefs["confirmQuit"], serde_json::json!(false));
+
+    activate(cx, a);
+    split(cx, a);
+    let pid = start_sleep(cx, a, &home, "a");
+    dispatch(cx, a, ClosePane);
+    assert!(!dialog_up(cx, a), "asked after Don't ask again");
+    assert_eq!(pane_count(cx, a), 1);
+    assert!(gone_within(pid, Duration::from_secs(2)));
+}
+
+/// With the pref off nothing asks: a busy ⌘W closes, Quit quits.
+#[gpui::test]
+async fn pref_off_never_asks(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.confirm_quit = false));
+    split(cx, b);
+    let pid = start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, ClosePane);
+    assert!(!dialog_up(cx, b));
+    assert_eq!(pane_count(cx, b), 1);
+    assert!(gone_within(pid, Duration::from_secs(2)));
+    start_sleep(cx, a, &home, "a");
+    dispatch(cx, b, Quit);
+    assert!(!dialog_up(cx, b) && !dialog_up(cx, a));
+    assert_eq!(quits(cx), 1);
+}
+
+/// Review Focus 3: ⌘Q, ⌘Q, ⌘W, the red light (and the other window's red
+/// light) while the dialog shows: still the one dialog. Cancel keeps
+/// everything. Then the busy process ends while the dialog shows and the
+/// user confirms: the app quits once, no panic.
+#[gpui::test]
+async fn one_dialog_for_racing_requests(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    let pid = start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, Quit);
+    let first = dialog_id(cx, b).expect("Quit asked");
+    dispatch(cx, b, Quit);
+    dispatch(cx, b, Quit);
+    dispatch(cx, b, ClosePane);
+    dispatch(cx, b, CloseWindow);
+    dispatch(cx, a, CloseWindow);
+    assert_eq!(dialog_id(cx, b), Some(first), "the dialog changed");
+    assert!(!dialog_up(cx, a), "a second dialog in the other window");
+    let mut vcx = visual(cx, b);
+    assert!(vcx.debug_bounds("confirm").is_some(), "the card is drawn");
+    keys(cx, b, "escape");
+    assert!(!dialog_up(cx, b));
+    assert_eq!(quits(cx), 0);
+    assert_eq!(closes(cx, a) + closes(cx, b), 0, "a window closed");
+    assert_eq!(pane_count(cx, b), 1);
+    assert!(alive(pid));
+
+    dispatch(cx, b, Quit);
+    assert!(dialog_up(cx, b), "Quit no longer asks after a cancel");
+    std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(gone_within(pid, Duration::from_secs(2)));
+    keys(cx, b, "tab enter");
+    assert_eq!(quits(cx), 1, "quit not exactly once");
+    dispatch(cx, b, Quit);
+    cx.run_until_parked();
+}
+
+/// The red light on a busy window asks "Close window?"; confirming closes
+/// only that window, the other keeps its pane and process.
+#[gpui::test]
+async fn red_light_on_busy_window_asks(cx: &mut TestAppContext) {
+    let (home, a, b) = two_live(cx).await;
+    name_tab(cx, b, "b");
+    let pa = start_sleep(cx, a, &home, "a");
+    start_sleep(cx, b, &home, "b");
+    dispatch(cx, b, CloseWindow);
+    assert_eq!(
+        dialog_copy(cx, b),
+        Some((
+            "Close window?".into(),
+            "A process is still running in b. Close this window and terminate it?".into()
+        ))
+    );
+    assert_eq!(closes(cx, b), 0, "closed before the answer");
+    keys(cx, b, "tab enter");
+    assert_eq!(closes(cx, b), 1);
+    assert_eq!(closes(cx, a), 0);
+    assert!(!dialog_up(cx, a));
+    assert_eq!(pane_count(cx, a), 1);
+    assert!(alive(pa), "the other window's process ended");
+}

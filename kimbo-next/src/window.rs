@@ -8,16 +8,20 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, size, App, AsyncApp, Bounds, DispatchPhase, DisplayId, Entity, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Result, ScrollEvent, SharedString, Subscription, Task, TitlebarOptions, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
+    canvas, div, px, size, AnyWindowHandle, App, AsyncApp, Bounds, DispatchPhase, DisplayId,
+    Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Result, ScrollEvent, SharedString, Subscription, Task,
+    TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 use kimbo_config::look::TerminalFont;
 
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
 use crate::chrome::{tab_row, TitleBar};
-use crate::confirm::{ConfirmCopy, ConfirmDialog, ConfirmEvent, ConfirmSpec};
+use crate::confirm::{
+    busy_now, busy_panes, copy_for, BusyPane, ConfirmCopy, ConfirmDialog, ConfirmEvent,
+    ConfirmKind, ConfirmSpec,
+};
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
@@ -25,6 +29,7 @@ use crate::look::{self, Base, Look, TokenKey};
 use crate::mascot::{KimboEvent, Mascot};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
+use crate::pane::Pane;
 use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
@@ -37,7 +42,7 @@ use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
-use crate::tabs::{PaneInfo, Tabs};
+use crate::tabs::{PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
@@ -158,6 +163,10 @@ pub struct KimboWindow {
     /// everything but the toasts. Its answer goes to `confirm_answer`.
     confirm: Option<Entity<ConfirmDialog>>,
     _confirm_events: Option<Subscription>,
+    /// A close request's busy check is running off the UI thread (a PTY
+    /// lock was taken when it was asked): other close requests are
+    /// dropped until it answers.
+    close_check: bool,
     /// Panes with a command start seen since their last end: an end in
     /// any other pane (the precmd mark before each prompt) is no command.
     commands_running: std::collections::HashSet<PaneId>,
@@ -548,6 +557,7 @@ impl KimboWindow {
             welcome_events: None,
             confirm: None,
             _confirm_events: None,
+            close_check: false,
             commands_running: Default::default(),
             toasts: {
                 let mut toasts = ToastState::new();
@@ -1123,16 +1133,277 @@ impl KimboWindow {
     }
 
     /// Closes the focused pane of the tab in front: the one entry point of
-    /// ⌘W, File > Close Pane and (later) the palette. A window with no
-    /// terminal closes.
+    /// ⌘W, File > Close Pane and the palette's Close pane. A tab's last
+    /// pane closes the tab. When it runs a program and "Confirm before
+    /// quitting" is on, asks first ([`Self::request_close`]). A window with
+    /// no terminal closes.
     pub fn request_close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
-            self.close_window(window, cx);
+            self.request_close(CloseTarget::Window, window, cx);
             return;
         }
-        let tab = self.tabs.active();
-        let pane = self.tabs.panes(tab).active();
-        self.close_pane(tab, pane, window, cx);
+        let pane = self.tabs.panes(self.tabs.active()).active();
+        self.request_close(CloseTarget::Pane(pane), window, cx);
+    }
+
+    /// Closes the tab in front with all its panes (⌘⇧W, the palette's
+    /// Close tab), asking first when one runs a program. The last tab
+    /// closes the window, as does a window with no terminal.
+    pub fn request_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            self.request_close(CloseTarget::Window, window, cx);
+            return;
+        }
+        let tab = self.tabs.id(self.tabs.active());
+        self.request_close(CloseTarget::Tab(tab), window, cx);
+    }
+
+    /// Closes the window (the red light, Window > Close), asking first
+    /// when one of its panes runs a program. The last window then quits
+    /// the app.
+    pub fn request_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_close(CloseTarget::Window, window, cx);
+    }
+
+    /// A close or quit is being asked or checked here, or a quit anywhere:
+    /// a new request is dropped (the dialog up stays the only one).
+    fn close_blocked(&self, cx: &App) -> bool {
+        self.confirm.is_some() || self.close_check || crate::quit_pending(cx)
+    }
+
+    /// Closes `target`, first asking when "Confirm before quitting" is on
+    /// and one of its panes runs a program (today's `close-confirm.ts`).
+    /// The busy check answers in this turn when every PTY lock is free
+    /// ([`busy_now`]), so an idle close acts at once; otherwise it runs off
+    /// the UI thread ([`busy_panes`]) and the close follows its answer.
+    fn request_close(&mut self, target: CloseTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_blocked(cx) {
+            return;
+        }
+        if !settings::current(cx).prefs.confirm_quit {
+            self.run_close(target, window, cx);
+            return;
+        }
+        let found = {
+            let app: &App = cx;
+            let list = self.close_panes(target, app);
+            match busy_now(
+                list.iter()
+                    .map(|(id, label, pane)| (*id, label.clone(), *pane)),
+            ) {
+                Some(busy) => Ok(busy),
+                None => Err(busy_panes(list.into_iter(), app)),
+            }
+        };
+        match found {
+            Ok(busy) => self.decide_close(target, busy, window, cx),
+            Err(check) => {
+                self.close_check = true;
+                cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
+                    let busy = check.await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.close_check = false;
+                        if this.close_blocked(cx) {
+                            return;
+                        }
+                        this.decide_close(target, busy, window, cx);
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// The panes `target` would close, each with its tab's label.
+    fn close_panes<'a>(
+        &'a self,
+        target: CloseTarget,
+        cx: &'a App,
+    ) -> Vec<(PaneId, String, &'a Pane)> {
+        let tabs: Vec<usize> = match target {
+            CloseTarget::Pane(pane) => {
+                let Some(ix) = self.tab_of(pane) else {
+                    return Vec::new();
+                };
+                let label = self.tabs.label(ix);
+                return self
+                    .tabs
+                    .panes(ix)
+                    .view(pane)
+                    .map(|view| (pane, label, view.read(cx).pane()))
+                    .into_iter()
+                    .collect();
+            }
+            CloseTarget::Tab(tab) => self.tabs.index_of(tab).into_iter().collect(),
+            CloseTarget::Window => (0..self.tabs.len()).collect(),
+        };
+        let mut list = Vec::new();
+        for ix in tabs {
+            let label = self.tabs.label(ix);
+            let group = self.tabs.panes(ix);
+            for id in group.ids() {
+                if let Some(view) = group.view(id) {
+                    list.push((id, label.clone(), view.read(cx).pane()));
+                }
+            }
+        }
+        list
+    }
+
+    /// The tab that holds `pane`.
+    fn tab_of(&self, pane: PaneId) -> Option<usize> {
+        (0..self.tabs.len()).find(|ix| self.tabs.panes(*ix).view(pane).is_some())
+    }
+
+    /// The busy check answered: nothing busy closes now, else the
+    /// question for `target` is asked. `Don't ask again` turns the
+    /// preference off whatever the answer (today's behaviour).
+    fn decide_close(
+        &mut self,
+        target: CloseTarget,
+        busy: Vec<BusyPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if busy.is_empty() {
+            self.run_close(target, window, cx);
+            return;
+        }
+        let kind = match target {
+            CloseTarget::Pane(pane) => match self.tab_of(pane) {
+                Some(ix) if self.tabs.panes(ix).len() > 1 => ConfirmKind::ClosePane,
+                _ => ConfirmKind::CloseTab { busy: busy.len() },
+            },
+            CloseTarget::Tab(_) => ConfirmKind::CloseTab { busy: busy.len() },
+            CloseTarget::Window => ConfirmKind::CloseWindow,
+        };
+        self.confirm_close(
+            copy_for(kind, &busy),
+            move |event, this, window, cx| {
+                let ConfirmEvent::Decided {
+                    confirmed,
+                    dont_ask_again,
+                } = event;
+                if dont_ask_again {
+                    settings::update(cx, |s| s.prefs.confirm_quit = false);
+                }
+                if confirmed {
+                    this.run_close(target, window, cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Closes `target` now, if it is still there.
+    fn run_close(&mut self, target: CloseTarget, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            CloseTarget::Pane(pane) => {
+                if let Some(ix) = self.tab_of(pane) {
+                    self.close_pane(ix, pane, window, cx);
+                }
+            }
+            CloseTarget::Tab(tab) => {
+                if let Some(ix) = self.tabs.index_of(tab) {
+                    self.close_tab(ix, window, cx);
+                }
+            }
+            CloseTarget::Window => self.close_window(window, cx),
+        }
+    }
+
+    /// Quit (⌘Q, the app menu, the palette) with this window in front:
+    /// asks here first when "Confirm before quitting" is on and a pane of
+    /// any window runs a program (one dialog, here). Then, as before, this
+    /// window saves itself, the app saves every window and the
+    /// scrollback, flushes the settings, ends every shell and quits.
+    fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_blocked(cx) {
+            return;
+        }
+        if !settings::current(cx).prefs.confirm_quit {
+            self.quit_now(cx);
+            return;
+        }
+        let found = {
+            let app: &App = cx;
+            let list = quit_panes(Some((window.window_handle(), &*self)), app);
+            match busy_now(
+                list.iter()
+                    .map(|(id, label, pane)| (*id, label.clone(), *pane)),
+            ) {
+                Some(busy) => Ok(busy),
+                None => Err(busy_panes(list.into_iter(), app)),
+            }
+        };
+        match found {
+            Ok(busy) if busy.is_empty() => self.quit_now(cx),
+            Ok(busy) => self.ask_quit(busy, window, cx),
+            Err(check) => {
+                crate::set_quit_pending(cx, true);
+                cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
+                    let busy = check.await;
+                    let asked = this.update_in(cx, |this, window, cx| {
+                        crate::set_quit_pending(cx, false);
+                        if busy.is_empty() {
+                            this.quit_now(cx);
+                        } else {
+                            this.ask_quit(busy, window, cx);
+                        }
+                    });
+                    if asked.is_err() {
+                        let _ = cx.update(|_, cx| crate::set_quit_pending(cx, false));
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Asks the quit question for `busy` over this window. While it shows,
+    /// every close and quit request in any window is dropped.
+    pub(crate) fn ask_quit(
+        &mut self,
+        busy: Vec<BusyPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::set_quit_pending(cx, true);
+        let shown = self.confirm_close(
+            copy_for(ConfirmKind::Quit, &busy),
+            |event, this, _, cx| {
+                let ConfirmEvent::Decided {
+                    confirmed,
+                    dont_ask_again,
+                } = event;
+                if dont_ask_again {
+                    settings::update(cx, |s| s.prefs.confirm_quit = false);
+                }
+                if confirmed {
+                    this.quit_now(cx);
+                } else {
+                    crate::set_quit_pending(cx, false);
+                }
+            },
+            window,
+            cx,
+        );
+        if !shown {
+            crate::set_quit_pending(cx, false);
+        }
+    }
+
+    /// Quits now: this window saves itself (gpui has it out, so the app
+    /// cannot reach it), then [`crate::quit_saving_with`] saves the rest,
+    /// ends every shell (this window's through their killers) and quits.
+    fn quit_now(&mut self, cx: &mut Context<Self>) {
+        self.save_session_blocking(cx);
+        settings::store::flush_blocking(cx);
+        let mut killers = Vec::new();
+        self.tabs
+            .for_each_view(cx, |view, _| killers.push(view.pane().killer()));
+        crate::quit_saving_with(killers, cx);
     }
 
     /// Closes the window (red light, Window > Close) after saving the
@@ -1435,12 +1706,7 @@ impl KimboWindow {
     /// Closes the tab in front with all its panes (⌘⇧W); the last tab
     /// closes the window, as does a window with no terminal.
     fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.is_empty() {
-            self.close_window(window, cx);
-        } else {
-            let ix = self.tabs.active();
-            self.close_tab(ix, window, cx);
-        }
+        self.request_close_tab(window, cx);
     }
 
     /// Splits the focused pane of the tab in front (⌘D right, ⌘⇧D down).
@@ -1884,7 +2150,13 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.ask_with(ConfirmSpec::close(copy), answer, window, cx)
+        // Over Settings, the welcome or the palette too: a quit must not
+        // be lost because Settings is open. Only another question blocks.
+        if self.confirm.is_some() {
+            return false;
+        }
+        self.show_confirm(ConfirmSpec::close(copy), answer, window, cx);
+        true
     }
 
     /// [`Self::ask`], `answer` getting the whole decision.
@@ -1898,6 +2170,18 @@ impl KimboWindow {
         if self.dialog_open() {
             return false;
         }
+        self.show_confirm(spec, answer, window, cx);
+        true
+    }
+
+    /// Puts up the confirm dialog for `spec`.
+    fn show_confirm(
+        &mut self,
+        spec: ConfirmSpec,
+        answer: impl FnOnce(ConfirmEvent, &mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The mascot menu would paint over the dialog's scrim.
         self.mascot.update(cx, |m, cx| {
             m.close_menu(cx);
@@ -1914,7 +2198,6 @@ impl KimboWindow {
         self.confirm = Some(view);
         self._confirm_events = Some(events);
         cx.notify();
-        true
     }
 
     /// Closes the confirm dialog; the keys go back to the focused pane of
@@ -1924,6 +2207,13 @@ impl KimboWindow {
             return;
         }
         self._confirm_events = None;
+        // A question asked over Settings, the welcome or the palette gives
+        // the keys back to it.
+        if self.dialog_open() {
+            self.refocus_dialog(window, cx);
+            cx.notify();
+            return;
+        }
         match self.tabs.active_view() {
             Some(view) => {
                 let focus = view.read(cx).focus_handle().clone();
@@ -2174,9 +2464,9 @@ impl Render for KimboWindow {
                     cx.notify();
                 }
             }))
-            .on_action(
-                cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                this.request_close_window(window, cx)
+            }))
             .on_action(cx.listener(|_, _: &MinimizeWindow, window, cx| {
                 perform(WindowControl::Minimize, window, cx)
             }))
@@ -2188,13 +2478,10 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, cx| {
                 perform(WindowControl::ToggleFullscreen, window, cx)
             }))
-            // Save before the app-level handler quits: a folder changed in
-            // the last 2 s is not lost. The action then bubbles up.
-            .on_action(cx.listener(|this, _: &Quit, _, cx| {
-                this.save_session_blocking(cx);
-                settings::store::flush_blocking(cx);
-                cx.propagate();
-            }))
+            // Asks first when a pane runs a program; then saves (a folder
+            // changed in the last 2 s is not lost) and quits. The action
+            // stops here: the app-level handler is for no window in front.
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             // ⌘N with this window in front: the new one cascades from it.
             .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
                 let display = window.display(cx).map(|d| (d.id(), d.visible_bounds()));
@@ -2662,6 +2949,77 @@ pub(crate) fn bring_all_to_front(cx: &mut App) {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
     });
+}
+
+/// What a close request closes ([`KimboWindow::request_close_pane`] and
+/// its siblings). Pane and tab by identity: the busy check may answer a
+/// moment later, when indices have moved.
+#[derive(Clone, Copy, Debug)]
+enum CloseTarget {
+    Pane(PaneId),
+    Tab(TabId),
+    Window,
+}
+
+/// Every pane of every Kimbo window, each with its tab's label, windows
+/// in the order they opened. `own` is the window gpui has out for the
+/// dispatch (the app cannot reach it), read through its root instead.
+pub(crate) fn quit_panes<'a>(
+    own: Option<(AnyWindowHandle, &'a KimboWindow)>,
+    cx: &'a App,
+) -> Vec<(PaneId, String, &'a Pane)> {
+    let mut roots: Vec<(u64, &KimboWindow)> = Vec::new();
+    if let Some((handle, root)) = own {
+        roots.push((handle.window_id().as_u64(), root));
+    }
+    for handle in cx.windows() {
+        if own.is_some_and(|(own, _)| own == handle) {
+            continue;
+        }
+        if let Some(root) = handle
+            .downcast::<KimboWindow>()
+            .and_then(|w| w.read(cx).ok())
+        {
+            roots.push((handle.window_id().as_u64(), root));
+        }
+    }
+    roots.sort_by_key(|(id, _)| *id);
+    roots
+        .into_iter()
+        .flat_map(|(_, root)| root.close_panes(CloseTarget::Window, cx))
+        .collect()
+}
+
+/// Ends the shell process tree of every pane in every window the app can
+/// reach (Quit, after the save). The window out for a dispatch is
+/// skipped: it hands its own over ([`crate::quit_saving_with`]).
+pub(crate) fn kill_all_panes(cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(window) = window.downcast::<KimboWindow>() {
+            let _ = window.update(cx, |root, _, cx| {
+                root.tabs
+                    .for_each_view(cx, |view, _| view.pane().kill_tree());
+            });
+        }
+    }
+}
+
+/// Asks the quit question for `busy` in the window in front (else the
+/// first Kimbo window). With no window to ask in, quits.
+pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
+    let windows = cx.window_stack().unwrap_or_else(|| cx.windows());
+    let front = cx
+        .active_window()
+        .into_iter()
+        .chain(windows)
+        .find_map(|w| w.downcast::<KimboWindow>());
+    let asked = front.map(|w| {
+        w.update(cx, |root, window, cx| root.ask_quit(busy, window, cx))
+            .is_ok()
+    });
+    if asked != Some(true) {
+        crate::quit_saving(cx);
+    }
 }
 
 /// Saves the session of every window that owns one, now (Quit). A window
