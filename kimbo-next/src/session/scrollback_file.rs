@@ -8,7 +8,8 @@
 //! in own `sessions/` only; today's app has none.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 
 use super::ansi::MAX_PANE_BYTES;
 use crate::data::DataPaths;
@@ -18,6 +19,13 @@ pub const HEADER_LEN: usize = 20;
 const MAGIC: &[u8; 4] = b"KSB1";
 const VERSION: u16 = 1;
 const FLAG_LZ4: u16 = 1;
+
+/// `O_NONBLOCK` from `<fcntl.h>` (no `libc` dependency for one flag): a
+/// FIFO opens without waiting for a writer.
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_vendor = "apple"))]
+const O_NONBLOCK: i32 = 0o4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollbackError {
@@ -135,12 +143,28 @@ pub fn read(data: &DataPaths, name: &str) -> Option<Vec<u8>> {
         return None;
     }
     let path = data.own_path(&rel(name)).ok()?;
-    let len = fs::metadata(&path).ok()?.len();
-    if len > max_file_len() {
-        log::warn!("scrollback file {name} is {len} bytes, skipped");
+    // Open first and judge the handle: a symlink to a device or a FIFO
+    // reports no useful length and would read without end.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(&path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        log::warn!("scrollback file {name} is not a regular file, skipped");
         return None;
     }
-    let bytes = fs::read(&path).ok()?;
+    if meta.len() > max_file_len() {
+        log::warn!("scrollback file {name} is {} bytes, skipped", meta.len());
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max_file_len() + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max_file_len() {
+        log::warn!("scrollback file {name} grew past the limit, skipped");
+        return None;
+    }
     match decode(&bytes) {
         Ok(raw) => Some(raw),
         Err(e) => {
@@ -252,6 +276,26 @@ mod tests {
         drop(f);
         assert_eq!(read(&p, "big.ksb"), None);
         assert_eq!(DECODE_CALLS.with(|c| c.get()), before + 1);
+    }
+
+    #[test]
+    fn devices_and_fifos_are_refused_quickly() {
+        let (_t, p) = setup("special");
+        let dir = p.own_path("sessions").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.ksb")).unwrap();
+        let fifo = dir.join("pipe.ksb");
+        let ok = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let start = std::time::Instant::now();
+        let before = DECODE_CALLS.with(|c| c.get());
+        assert_eq!(read(&p, "zero.ksb"), None);
+        assert_eq!(read(&p, "pipe.ksb"), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(DECODE_CALLS.with(|c| c.get()), before, "never decoded");
     }
 
     #[test]

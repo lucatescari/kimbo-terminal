@@ -197,10 +197,45 @@ impl DataPaths {
         Ok(self.own.join(rel))
     }
 
+    /// Refuses when a folder on the way to `own/rel` (the last part
+    /// included when `include_last`) is a symlink, or resolves outside
+    /// the own folder.
+    fn refuse_symlinked(&self, rel: &str, include_last: bool) -> io::Result<()> {
+        let parts: Vec<_> = Path::new(rel).components().collect();
+        let upto = if include_last {
+            parts.len()
+        } else {
+            parts.len().saturating_sub(1)
+        };
+        let mut cur = self.own.clone();
+        for c in &parts[..upto] {
+            cur.push(c);
+            match fs::symlink_metadata(&cur) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("{rel:?} goes through a symlink"),
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e),
+            }
+        }
+        if !canonical_or_ancestor(&cur).starts_with(canonical_or_ancestor(&self.own)) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{rel:?} resolves outside the own data dir"),
+            ));
+        }
+        Ok(())
+    }
+
     /// The file names (not folders) directly inside `own/dir`; empty when
     /// the folder is not there. Own folder only.
     pub fn list_own(&self, dir: &str) -> io::Result<Vec<String>> {
         let path = self.own_path(dir)?;
+        self.refuse_symlinked(dir, true)?;
         let entries = match fs::read_dir(path) {
             Ok(e) => e,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -223,6 +258,7 @@ impl DataPaths {
     /// today's folder is never touched.
     pub fn remove_own(&self, rel: &str) -> io::Result<()> {
         let path = self.own_path(rel)?;
+        self.refuse_symlinked(rel, false)?;
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -352,6 +388,19 @@ mod tests {
         assert_eq!(p.list_own("d").unwrap(), vec!["b.txt"]);
         assert!(own.join("d/b.txt").exists());
         assert_eq!(fs::read(legacy.join("keep.txt")).unwrap(), b"L");
+    }
+
+    #[test]
+    fn list_and_remove_refuse_a_symlinked_folder() {
+        let (t, p, _l, own) = setup("ownlink");
+        let outside = t.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("x.ksb"), "keep").unwrap();
+        fs::create_dir_all(&own).unwrap();
+        std::os::unix::fs::symlink(&outside, own.join("sessions")).unwrap();
+        assert!(p.list_own("sessions").is_err());
+        assert!(p.remove_own("sessions/x.ksb").is_err());
+        assert_eq!(fs::read(outside.join("x.ksb")).unwrap(), b"keep");
     }
 
     #[test]
