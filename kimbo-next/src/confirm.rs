@@ -5,19 +5,23 @@
 //! Like the welcome popup it never changes the window itself: it tells its
 //! window the answer through [`ConfirmEvent`], and the window closes it.
 //!
-//! Keys: it takes the focus (on the confirm button) while it is up, so
-//! typing never reaches a terminal. Enter presses the focused button,
-//! Escape is Cancel, Tab and Shift-Tab move between the two buttons. The
-//! focus leaving it while the window is key counts as Cancel.
+//! Keys: it takes the focus (on the spec's default button) while it is
+//! up, so typing never reaches a terminal. Enter and Space press the
+//! focused button, Escape is Cancel, Tab and Shift-Tab move between the
+//! two buttons. For the spec's `key_guard` after it shows, every key but
+//! Escape is ignored, so a key meant for the terminal never answers it.
+//! The focus leaving it while the window is key counts as Cancel.
 //!
 //! Mouse: its scrim covers the window; nothing beneath sees a press, a
 //! move or the wheel. A click on the scrim does nothing (the question
 //! stays until it is answered).
 
 use gpui::prelude::*;
+use std::time::{Duration, Instant};
+
 use gpui::{
-    actions, div, px, App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-    Role, ScrollEvent, SharedString, Subscription, Window,
+    actions, div, px, App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
+    MouseButton, Role, ScrollEvent, SharedString, Subscription, Window,
 };
 
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
@@ -57,14 +61,45 @@ const CANCEL_PAD_X: f32 = 16.0;
 const CONFIRM_PAD_X: f32 = 20.0;
 const BUTTONS_GAP: f32 = 8.0;
 
+/// One of the dialog's two buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmButton {
+    Confirm,
+    Cancel,
+}
+
 /// What the dialog asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfirmSpec {
     pub title: SharedString,
     pub body: SharedString,
-    /// The primary button, focused when the dialog opens.
+    /// The primary button.
     pub confirm: SharedString,
     pub cancel: SharedString,
+    /// The button focused when the dialog opens: what Enter and Space
+    /// press. Untrusted questions (a link's) default to Cancel.
+    pub default_button: ConfirmButton,
+    /// How long after it shows every key but Escape is ignored.
+    pub key_guard: Duration,
+}
+
+impl ConfirmSpec {
+    /// A question whose confirm button is the default, with no key guard.
+    pub fn new(
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
+        confirm: impl Into<SharedString>,
+        cancel: impl Into<SharedString>,
+    ) -> ConfirmSpec {
+        ConfirmSpec {
+            title: title.into(),
+            body: body.into(),
+            confirm: confirm.into(),
+            cancel: cancel.into(),
+            default_button: ConfirmButton::Confirm,
+            key_guard: Duration::ZERO,
+        }
+    }
 }
 
 /// The answer.
@@ -80,6 +115,8 @@ pub struct ConfirmView {
     cancel: FocusHandle,
     confirm: FocusHandle,
     answered: bool,
+    /// Keys but Escape are ignored until then.
+    keys_from: Instant,
     _focus_out: Subscription,
 }
 
@@ -92,7 +129,7 @@ impl Focusable for ConfirmView {
 }
 
 impl ConfirmView {
-    /// Takes the keys, on the confirm button.
+    /// Takes the keys, on the default button.
     pub fn new(spec: ConfirmSpec, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let cancel = cx.focus_handle().tab_stop(true);
@@ -102,15 +139,30 @@ impl ConfirmView {
                 this.answer(false, cx);
             }
         });
-        window.focus(&confirm, cx);
-        ConfirmView {
+        let keys_from = cx.background_executor().now() + spec.key_guard;
+        let this = ConfirmView {
             spec,
             focus,
             cancel,
             confirm,
             answered: false,
+            keys_from,
             _focus_out: focus_out,
+        };
+        window.focus(this.default_handle(), cx);
+        this
+    }
+
+    fn default_handle(&self) -> &FocusHandle {
+        match self.spec.default_button {
+            ConfirmButton::Confirm => &self.confirm,
+            ConfirmButton::Cancel => &self.cancel,
         }
+    }
+
+    /// Whether keys are still ignored (the key guard).
+    fn keys_guarded(&self, cx: &App) -> bool {
+        cx.background_executor().now() < self.keys_from
     }
 
     /// What it asks.
@@ -118,9 +170,9 @@ impl ConfirmView {
         &self.spec
     }
 
-    /// Takes the keys again, on the confirm button.
+    /// Takes the keys again, on the default button.
     pub fn take_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.confirm, cx);
+        window.focus(self.default_handle(), cx);
     }
 
     /// The label of the button that has the keys, if any.
@@ -143,6 +195,9 @@ impl ConfirmView {
     }
 
     fn next_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keys_guarded(cx) {
+            return;
+        }
         let next = if self.confirm.is_focused(window) {
             &self.cancel
         } else {
@@ -209,6 +264,19 @@ impl Render for ConfirmView {
                 .aria_label(self.spec.title.clone())
                 .key_context(KEY_CONTEXT)
                 .track_focus(&self.focus)
+                // The key guard: a button's Enter or Space (its Press
+                // action) and every other key but Escape stop here.
+                .capture_action(cx.listener(|this, _: &widgets::Press, _, cx| {
+                    if this.keys_guarded(cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key != "escape" && this.keys_guarded(cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &CancelConfirm, _, cx| this.answer(false, cx)))
                 .on_action(cx.listener(|this, _: &NextConfirmButton, window, cx| {
                     this.next_button(window, cx)
@@ -258,14 +326,20 @@ impl Render for ConfirmView {
     }
 }
 
-/// `text` with control characters and Unicode format characters (category
+/// `text` with control characters, Unicode format characters (category
 /// Cf: bidi marks, embeddings, overrides and isolates, zero-width
-/// characters, the BOM) removed, so a name cannot hide or reorder what is
+/// characters, the BOM) and the line and paragraph separators removed, so a name cannot hide or reorder what is
 /// shown.
 pub fn printable(text: &str) -> String {
     text.chars()
-        .filter(|&c| !c.is_control() && !is_format_char(c))
+        .filter(|&c| !c.is_control() && !is_format_char(c) && !is_line_break(c))
         .collect()
+}
+
+/// The Unicode line and paragraph separators (U+2028, U+2029), which are
+/// not control characters but break a line.
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// Unicode general category Cf (format characters), Unicode 15.
@@ -322,6 +396,7 @@ mod tests {
         );
         assert_eq!(printable("plain name"), "plain name");
         assert_eq!(printable("\u{2066}x\u{2069}\u{FEFF}\u{00AD}"), "x");
+        assert_eq!(printable("a\u{2028}b\u{2029}c"), "abc");
     }
 
     #[test]

@@ -6,12 +6,20 @@
 # folder to the app the way Finder does (open -a) and never opens a window
 # itself.
 self=$0
+# At most 40 links deep: a loop of links ends with an error, not a hang.
+hops=0
 while [ -L "$self" ]; do
-  target=$(readlink "$self")
+  hops=$((hops + 1))
+  if [ "$hops" -gt 40 ]; then
+    echo "kimbo-next: too many levels of links: $0" >&2
+    exit 1
+  fi
+  target=$(readlink -- "$self")
   case $target in
     /*) self=$target ;;
-    *) self=$(dirname "$self")/$target ;;
+    *) self=$(dirname -- "$self")/$target ;;
   esac
 done
-here=$(cd "$(dirname "$self")" && pwd -P) || exit 1
+# CDPATH= so cd never searches elsewhere or prints; -P resolves links.
+here=$(CDPATH= cd -P -- "$(dirname -- "$self")" && pwd -P) || exit 1
 exec "$here/../../MacOS/kimbo-next" --cli "$@"

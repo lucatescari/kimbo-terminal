@@ -651,18 +651,89 @@ async fn link_asks_before_opening(cx: &mut TestAppContext) {
     assert_eq!(tab_count(cx, a), 1, "Escape opens nothing");
     assert_eq!(kimbo_windows(cx).len(), 1, "Escape opens no window");
 
+    // Enter is Cancel, the default: a stray Return never approves a link.
     cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
     assert!(consent(cx, a).is_some());
+    cx.executor().advance_clock(os::ASK_KEY_GUARD);
     let mut vcx = VisualTestContext::from_window(a.into(), cx);
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
-    assert_eq!(tab_count(cx, a), 2, "Enter is Open, the default");
+    assert!(consent(cx, a).is_none(), "Enter closes it");
+    assert_eq!(tab_count(cx, a), 1, "Enter is Cancel, the default");
+
+    // Open takes Tab then Enter (or a click, as above).
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    assert!(consent(cx, a).is_some());
+    cx.executor().advance_clock(os::ASK_KEY_GUARD);
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("tab enter");
+    vcx.run_until_parked();
+    assert!(consent(cx, a).is_none());
+    assert_eq!(tab_count(cx, a), 2, "Tab then Enter is Open");
     assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
     // The tab's name has no format characters either.
     let label = a
         .update(cx, |root, _, _| root.tabs().label(1))
         .expect("window open");
     assert_eq!(label, "projx");
+}
+
+/// Keys that arrive within ASK_KEY_GUARD of the question showing do
+/// nothing (a Return meant for the terminal); an Enter after that cancels.
+#[gpui::test]
+async fn link_question_ignores_keys_at_first(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = open(cx).await;
+    activate(cx, a);
+    cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
+    assert!(consent(cx, a).is_some());
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("enter space tab enter");
+    vcx.run_until_parked();
+    assert!(
+        consent(cx, a).is_some(),
+        "keys in the first 500 ms do nothing"
+    );
+    assert_eq!(tab_count(cx, a), 1);
+    cx.executor()
+        .advance_clock(os::ASK_KEY_GUARD - Duration::from_millis(1));
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(consent(cx, a).is_some(), "still within the guard");
+    cx.executor().advance_clock(Duration::from_millis(1));
+    let mut vcx = VisualTestContext::from_window(a.into(), cx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(consent(cx, a).is_none(), "Enter after the guard answers");
+    assert_eq!(tab_count(cx, a), 1, "and it is Cancel");
+}
+
+/// The window asking closes without an answer: the next link is asked in
+/// another window instead of the queue stalling.
+#[gpui::test]
+async fn a_closed_asking_window_moves_to_the_next_link(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let one = home.join("one");
+    let two = home.join("two");
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let b = open(cx).await;
+    let a = open(cx).await;
+    activate(cx, a);
+    cx.update(|cx| handle_open_urls(vec![open_url(&one), open_url(&two)], cx));
+    let (_, body) = consent(cx, a).expect("the first, in a");
+    assert!(body.ends_with("one."), "{body}");
+    let _ = a.update(cx, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(kimbo_windows(cx), [b]);
+    let (_, body) = consent(cx, b).expect("the second, in b");
+    assert!(body.ends_with("two."), "{body}");
+    answer(cx, b, true);
+    assert_eq!(tab_count(cx, b), 2);
+    assert_eq!(shell_cwd(cx, b, 1), canonical(&two));
 }
 
 /// Several links at once: one question at a time, each answered alone.

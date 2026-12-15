@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Application, Task, TaskExt as _, WindowHandle};
 
-use crate::confirm::{middle_truncate, printable, ConfirmSpec};
+use crate::confirm::{middle_truncate, printable, ConfirmButton, ConfirmSpec};
 
 use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_window};
 use crate::KimboWindow;
@@ -56,7 +56,7 @@ pub const MAX_OPENS_PER_EVENT: usize = 16;
 pub const MAX_URL_LEN: usize = 4096;
 
 /// The longest decoded path, in bytes: macOS's `PATH_MAX`.
-const MAX_PATH_LEN: usize = 1024;
+pub const MAX_PATH_LEN: usize = 1024;
 
 /// The most URLs of one batch looked at; the rest are dropped unread.
 const MAX_URLS_SCANNED: usize = 256;
@@ -91,6 +91,10 @@ const ASK_PATH_CHARS: usize = 120;
 pub const ASK_TITLE: &str = "Open a new tab here?";
 pub const ASK_OPEN: &str = "Open";
 pub const ASK_CANCEL: &str = "Cancel";
+
+/// How long after the question shows keys are ignored, so a Return typed
+/// into the terminal at that moment never answers it.
+pub const ASK_KEY_GUARD: Duration = Duration::from_millis(500);
 
 /// The body of the question for `dir`: the path middle-truncated, control
 /// and format (bidi) characters removed.
@@ -508,11 +512,12 @@ fn ask_next(cx: &mut App) {
 /// link is dropped (as a drop there is), and the next is asked.
 fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App) {
     cx.activate(true);
+    // Cancel is the default (Enter and Space mean Cancel), and keys wait
+    // out the guard: a page's link is never approved by a stray Return.
     let spec = ConfirmSpec {
-        title: ASK_TITLE.into(),
-        body: ask_body(&request.dir).into(),
-        confirm: ASK_OPEN.into(),
-        cancel: ASK_CANCEL.into(),
+        default_button: ConfirmButton::Cancel,
+        key_guard: ASK_KEY_GUARD,
+        ..ConfirmSpec::new(ASK_TITLE, ask_body(&request.dir), ASK_OPEN, ASK_CANCEL)
     };
     let dir = request.dir.clone();
     let asked = window.update(cx, |root, win, cx| {
@@ -541,7 +546,20 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
         )
     });
     match asked {
-        Ok(true) => cx.default_global::<Asks>().asking = Asking::In(window),
+        Ok(true) => {
+            cx.default_global::<Asks>().asking = Asking::In(window);
+            // The dialog going away without an answer (its window closed)
+            // moves on to the next link instead of stalling the queue. After
+            // an answer this finds the next question already up, or none.
+            let dialog = window
+                .update(cx, |root, _, _| root.confirm().cloned())
+                .ok()
+                .flatten();
+            if let Some(dialog) = dialog {
+                cx.observe_release(&dialog, |_, cx| cx.defer(ask_next))
+                    .detach();
+            }
+        }
         Ok(false) => {
             log::warn!("ignored a link under a dialog: {}", dir.display());
             ask_next(cx);
@@ -594,15 +612,14 @@ fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
     })
 }
 
-/// The active Kimbo window, else the first one.
+/// The active Kimbo window, else the first one. Only open windows: the
+/// active one may be the window that just closed.
 fn target_window(cx: &mut App) -> Option<WindowHandle<KimboWindow>> {
+    let open = cx.windows();
     cx.active_window()
+        .filter(|w| open.contains(w))
         .and_then(|w| w.downcast::<KimboWindow>())
-        .or_else(|| {
-            cx.windows()
-                .into_iter()
-                .find_map(|w| w.downcast::<KimboWindow>())
-        })
+        .or_else(|| open.into_iter().find_map(|w| w.downcast::<KimboWindow>()))
 }
 
 /// The Dock icon was clicked: with no window open, a fresh one.

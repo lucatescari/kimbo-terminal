@@ -143,7 +143,28 @@ pub fn run_cli_to(
         folders.push(OsStr::new("."));
     }
     for folder in folders {
+        let too_long = |p: &Path| p.as_os_str().len() > crate::os::MAX_PATH_LEN;
+        if too_long(&cwd.join(folder)) {
+            let _ = writeln!(
+                err,
+                "{CLI_NAME}: path too long (over {} bytes): {}",
+                crate::os::MAX_PATH_LEN,
+                shown(folder)
+            );
+            failed = true;
+            continue;
+        }
         match folder_at(cwd, folder) {
+            // The app refuses longer paths: say so here, open nothing.
+            Some(dir) if too_long(&dir) => {
+                let _ = writeln!(
+                    err,
+                    "{CLI_NAME}: path too long (over {} bytes): {}",
+                    crate::os::MAX_PATH_LEN,
+                    shown(folder)
+                );
+                failed = true;
+            }
             Some(dir) => dirs.push(dir),
             None => {
                 let _ = writeln!(err, "{CLI_NAME}: not a folder: {}", shown(folder));
@@ -305,6 +326,9 @@ pub enum CliStatus {
 pub enum CliInstallError {
     /// This copy has no launcher (not run from a bundle).
     NoLauncher(PathBuf),
+    /// This copy runs from a place the link would not outlive: a disk
+    /// image or other volume (`/Volumes`), or App Translocation.
+    Location(PathBuf),
     /// Another program's file is at the link's place.
     Foreign(PathBuf),
     /// The folder is not writable without an administrator.
@@ -324,6 +348,13 @@ impl std::fmt::Display for CliInstallError {
                     p.display()
                 )
             }
+            CliInstallError::Location(p) => write!(
+                f,
+                "{app} is running from {}. Move {app} to the Applications folder, open it \
+                 from there, then install the command line tool.",
+                p.display(),
+                app = crate::APP_NAME
+            ),
             CliInstallError::Foreign(p) => write!(f, "Another program uses {}.", p.display()),
             CliInstallError::NotWritable(p) => write!(f, "{} is not writable.", p.display()),
             CliInstallError::Admin(e) => write!(f, "{e}"),
@@ -351,11 +382,33 @@ pub fn cli_status(link_dir: &Path, launcher: &Path) -> CliStatus {
     }
 }
 
+/// The bundle around `launcher` when it runs from a place a link would
+/// dangle from later: a disk image or other volume under `/Volumes`, or a
+/// randomized App Translocation copy (a quarantined app opened where it
+/// was downloaded).
+pub fn transient_location(launcher: &Path) -> Option<PathBuf> {
+    let transient = launcher.starts_with("/Volumes")
+        || launcher
+            .components()
+            .any(|c| c.as_os_str() == "AppTranslocation");
+    if !transient {
+        return None;
+    }
+    let bundle = launcher
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+        .unwrap_or(launcher);
+    Some(bundle.to_path_buf())
+}
+
 /// Links `<link_dir>/<CLI_NAME>` to `launcher`. Already ours: done.
 /// Something else there: [`CliInstallError::Foreign`], untouched.
 pub fn install_cli(link_dir: &Path, launcher: &Path) -> Result<PathBuf, CliInstallError> {
     if !launcher.is_file() {
         return Err(CliInstallError::NoLauncher(launcher.to_path_buf()));
+    }
+    if let Some(bundle) = transient_location(launcher) {
+        return Err(CliInstallError::Location(bundle));
     }
     let link = link_path(link_dir);
     match cli_status(link_dir, launcher) {
@@ -517,13 +570,14 @@ impl CliPaths {
 }
 
 /// The AppleScript that makes the link as an administrator (macOS asks
-/// for the password): `mkdir -p` the folder, then `ln -s` (no `-f`, so a
-/// file that appeared meanwhile is never replaced). `None` for a path with
+/// for the password): `mkdir -p` the folder, then `ln -sh` (no `-f`, so a
+/// file that appeared meanwhile is never replaced; `-h`, so a link to a
+/// folder that appeared there is not followed into that folder). `None` for a path with
 /// a control character.
 fn admin_script(link: &Path, launcher: &Path) -> Option<String> {
     let dir = link.parent()?;
     let command = format!(
-        "/bin/mkdir -p {} && /bin/ln -s {} {}",
+        "/bin/mkdir -p {} && /bin/ln -sh {} {}",
         sh_quote(dir)?,
         sh_quote(launcher)?,
         sh_quote(link)?
@@ -833,11 +887,151 @@ mod tests {
         .expect("a script");
         assert_eq!(
             script,
-            "do shell script \"/bin/mkdir -p '/usr/local/bin' && /bin/ln -s \
+            "do shell script \"/bin/mkdir -p '/usr/local/bin' && /bin/ln -sh \
              '/Apps/It'\\\\''s \\\"Kimbo\\\" \\\\ Next.app/Contents/Resources/bin/kimbo-next' \
              '/usr/local/bin/kimbo-next'\" with administrator privileges"
         );
         assert!(admin_script(Path::new("/usr/local/bin/k"), Path::new("/a\nb")).is_none());
+    }
+
+    #[test]
+    fn a_path_too_long_for_the_app_is_refused() {
+        let t = Temp::new("long");
+        std::fs::create_dir_all(t.0.join("ok")).unwrap();
+        // macOS paths stop at 1024 bytes, so the long one is typed: the
+        // app would refuse it, and so does the tool, with a clear message.
+        let long = "./".repeat(crate::os::MAX_PATH_LEN / 2 + 1);
+        let (code, _, err, opened) = run(&[&long, "ok"], &t.0);
+        assert_eq!(code, 1);
+        assert_eq!(opened, [CliOpen::Folder(t.0.join("ok"))]);
+        assert_eq!(
+            err,
+            format!(
+                "{CLI_NAME}: path too long (over {} bytes): {long}\n",
+                crate::os::MAX_PATH_LEN
+            )
+        );
+    }
+
+    #[test]
+    fn install_refuses_a_transient_location() {
+        assert_eq!(
+            transient_location(Path::new(
+                "/Volumes/Kimbo Next/Kimbo Next.app/Contents/Resources/bin/kimbo-next"
+            )),
+            Some(PathBuf::from("/Volumes/Kimbo Next/Kimbo Next.app"))
+        );
+        assert_eq!(
+            transient_location(Path::new(
+                "/Applications/Kimbo Next.app/Contents/Resources/bin/kimbo-next"
+            )),
+            None
+        );
+        let t = Temp::new("transloc");
+        let bin = t.0.join("bin");
+        let app = t.0.join("AppTranslocation/1234/d/Kimbo Next.app");
+        let launcher = app.join("Contents/Resources/bin/kimbo-next");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
+        let error = install_cli(&bin, &launcher).expect_err("refused");
+        assert!(
+            matches!(&error, CliInstallError::Location(p) if *p == app),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Kimbo Next is running from {}. Move Kimbo Next to the Applications folder, \
+                 open it from there, then install the command line tool.",
+                app.display()
+            )
+        );
+        assert!(
+            std::fs::symlink_metadata(bin.join(CLI_NAME)).is_err(),
+            "no link"
+        );
+    }
+
+    /// A fake bundle with the packaged launcher and an app binary that
+    /// prints its arguments (or `print`).
+    fn fake_bundle(root: &Path, print: &str) -> PathBuf {
+        let contents = root.join("Fake.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        std::fs::create_dir_all(contents.join(LAUNCHER_IN_CONTENTS)).unwrap();
+        let app = contents.join("MacOS/kimbo-next");
+        std::fs::write(&app, format!("#!/bin/sh\n{print}\n")).unwrap();
+        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo-next");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        std::fs::copy(&source, &launcher).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for f in [&app, &launcher] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        launcher
+    }
+
+    /// Runs `cmd`, killing it after 10 s; `None` when it had to be killed.
+    fn output_within(mut cmd: std::process::Command) -> Option<std::process::Output> {
+        use std::time::{Duration, Instant};
+        let mut child = cmd
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("runs");
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(10) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Some(child.wait_with_output().unwrap())
+    }
+
+    #[test]
+    fn launcher_stops_on_a_link_loop() {
+        let t = Temp::new("loop");
+        std::os::unix::fs::symlink(t.0.join("b"), t.0.join("a")).unwrap();
+        std::os::unix::fs::symlink(t.0.join("a"), t.0.join("b")).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        // `sh -c '. launcher' <link>`: `$0` is the looping link, as when
+        // the launcher runs through it.
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(format!(". '{}'", source.display()))
+            .arg(t.0.join("a"));
+        let output = output_within(cmd).expect("ends instead of looping forever");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("too many levels of links"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn launcher_ignores_cdpath() {
+        let t = Temp::new("cdpath");
+        fake_bundle(&t.0, "printf '%s\\n' \"$@\"");
+        // A decoy bundle CDPATH would find for a relative folder.
+        let decoy = t.0.join("decoy");
+        fake_bundle(&decoy, "echo decoy");
+        std::fs::create_dir_all(decoy.join("bin")).unwrap();
+        // bin/kimbo-next -> ../Fake.app/...: a relative link, run as a
+        // relative path, so the launcher's folder starts with `bin/`.
+        let bin = t.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(
+            "../Fake.app/Contents/Resources/bin/kimbo-next",
+            bin.join("kimbo-next"),
+        )
+        .unwrap();
+        let mut cmd = std::process::Command::new("bin/kimbo-next");
+        cmd.arg("x").current_dir(&t.0).env("CDPATH", &decoy);
+        let output = output_within(cmd).expect("ends");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "--cli\nx\n");
     }
 
     #[test]
