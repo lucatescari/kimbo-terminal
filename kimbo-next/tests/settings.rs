@@ -533,6 +533,191 @@ async fn tab_moves_focus_through_controls(cx: &mut TestAppContext) {
     assert!(settings(&mut vcx, handle).is_some(), "still open");
     let inside = vcx.update(|window, cx| view.focus_handle(cx).contains_focused(window, cx));
     assert!(inside, "the keys stay in the dialog");
+    let on_close = vcx.update(|window, cx| view.read(cx).close_focused(window));
+    assert!(on_close, "Shift-Tab from the first control lands on Close");
     let front = front_view(&mut vcx, handle);
     assert!(!focused(&mut vcx, &front));
+}
+
+// ---------------------------------------------------------------------------
+// T8 review: the page switch, the palette over Settings, the scrim
+// ---------------------------------------------------------------------------
+
+/// A palette row's page action switches an open dialog (no toggle), and
+/// ⌘K over Settings replaces it with the palette (ruling S8-2): the
+/// palette's field has the keys, and typed letters reach it, not the
+/// terminal.
+#[gpui::test]
+async fn page_action_switches_and_cmd_k_replaces_settings(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| has(r, "ready"));
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::Font), window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::OpenSettingsKeybinds), cx));
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, handle).is_some(),
+        "still open (no toggle)"
+    );
+    assert_eq!(page(&mut vcx, handle), SettingsPage::Keybinds);
+
+    vcx.simulate_keystrokes("cmd-k");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none(), "⌘K closed Settings");
+    let palette = handle
+        .update(&mut vcx, |root, _, _| root.palette().cloned())
+        .unwrap()
+        .expect("⌘K opened the palette");
+    let field_focused =
+        vcx.update(|window, cx| palette.read(cx).focus_handle(cx).is_focused(window));
+    assert!(field_focused, "the palette's field has the keys");
+    vcx.simulate_input("zq");
+    settle(&mut vcx);
+    let query = vcx.update(|_, cx| palette.read(cx).query(cx));
+    assert_eq!(query, "zq", "the letters reached the palette");
+    let rows = shown(&mut vcx, &view);
+    assert!(!has(&rows, "zq"), "the terminal got nothing: {rows:#?}");
+}
+
+fn wheel(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>, lines: f32) {
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(point(0.0, lines)),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(vcx);
+}
+
+/// A point in the content of the General page below its rows: nothing
+/// there scrolls.
+fn blank_page_point(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let dialog = bounds(vcx, "settings-dialog");
+    let content = bounds(vcx, "settings-content");
+    point(content.center().x, dialog.bottom() - px(40.0))
+}
+
+/// The board's window size, so the scrim beside the dialog lies over
+/// the terminal (in a 900 x 600 window it is a 16 px strip over the
+/// pane's padding).
+fn board_size(vcx: &mut VisualTestContext) {
+    vcx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    settle(vcx);
+}
+
+fn assert_over_terminal(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    at: gpui::Point<Pixels>,
+) {
+    let view = front_view(vcx, handle);
+    let first = vcx
+        .update(|_, cx| view.read(cx).cell_bounds(0, 0))
+        .expect("the terminal drew");
+    assert!(
+        at.x > first.left() && at.y > first.top(),
+        "{at:?} is over the terminal (its first cell: {first:?})"
+    );
+}
+
+/// Every byte the hex dump program received, as hex (the rows after
+/// `ready`).
+fn received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String {
+    shown(vcx, view)[1..].concat().trim().to_string()
+}
+
+/// With any-motion tracking on (1003, SGR 1006), the wheel and the
+/// pointer moving over the scrim and over a page with nothing to scroll
+/// send the program nothing. Once Settings is closed, the wheel is
+/// reported, so the mode was on.
+#[gpui::test]
+async fn wheel_and_motion_over_settings_never_reach_the_terminal(cx: &mut TestAppContext) {
+    let script = "stty raw -echo; printf '\\033[?1003h\\033[?1006h'; printf 'ready\\r\\n'; \
+         while :; do b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         printf '%s' \"$b\"; done";
+    install_command(cx, vec!["/bin/sh".into(), "-c".into(), script.into()]);
+    let (handle, mut vcx) = open(cx).await;
+    board_size(&mut vcx);
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| {
+        r.first().map(String::as_str) == Some("ready")
+    });
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::General), window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    let scrim = scrim_point(&mut vcx);
+    assert_over_terminal(&mut vcx, handle, scrim);
+    let page = blank_page_point(&mut vcx);
+    for at in [scrim, page] {
+        wheel(&mut vcx, at, 3.0);
+        wheel(&mut vcx, at, -3.0);
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        vcx.simulate_mouse_move(at + point(px(3.0), px(5.0)), None, Modifiers::none());
+    }
+    let until = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < until {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(received(&mut vcx, &view), "", "the program received bytes");
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, handle).is_none());
+    wheel(&mut vcx, scrim, 1.0);
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !received(&mut vcx, &view).starts_with("1b5b3c3634") {
+        assert!(
+            Instant::now() < deadline,
+            "no wheel report after closing: {}",
+            received(&mut vcx, &view)
+        );
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// With history and no mouse mode, the wheel over the scrim and over a
+/// page with nothing to scroll leaves the terminal at its bottom. Once
+/// Settings is closed the same wheel scrolls it back.
+#[gpui::test]
+async fn wheel_over_settings_never_scrolls_the_terminal(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    board_size(&mut vcx);
+    let view = front_view(&mut vcx, handle);
+    wait_shown(&mut vcx, &view, "ready", |r| has(r, "ready"));
+    let text: String = (0..200).map(|i| format!("line {i}\\n\n")).collect();
+    vcx.update(|_, cx| view.read(cx).pane().write(text.as_bytes()));
+    wait_shown(&mut vcx, &view, "line 199", |r| has(r, "line 199"));
+    let offset = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).viewport_offset());
+    assert_eq!(offset(&mut vcx), 0);
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(Some(SettingsPage::General), window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    let scrim = scrim_point(&mut vcx);
+    assert_over_terminal(&mut vcx, handle, scrim);
+    let page = blank_page_point(&mut vcx);
+    for at in [scrim, page] {
+        wheel(&mut vcx, at, 5.0);
+    }
+    assert_eq!(offset(&mut vcx), 0, "the terminal did not scroll");
+
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    wheel(&mut vcx, scrim, 5.0);
+    assert!(offset(&mut vcx) > 0, "closed, the wheel scrolls back");
 }

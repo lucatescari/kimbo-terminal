@@ -209,6 +209,8 @@ pub struct SettingsView {
     page: SettingsPage,
     body: Box<dyn PageBody>,
     focus: FocusHandle,
+    /// The Close button's tab stop.
+    close_focus: FocusHandle,
     content_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
     /// Where a primary press on the scrim landed, until its release or
@@ -252,6 +254,9 @@ impl SettingsView {
             page,
             body,
             focus,
+            // A tracked handle keeps its own tab stop flag (gpui applies
+            // `tab_index` only to the handles it makes itself).
+            close_focus: cx.focus_handle().tab_stop(true),
             content_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             scrim_press: None,
@@ -283,6 +288,11 @@ impl SettingsView {
     /// The page heading as last drawn.
     pub fn heading_shown(&self) -> SharedString {
         self.heading_shown.clone()
+    }
+
+    /// The Close button has the keys.
+    pub fn close_focused(&self, window: &Window) -> bool {
+        self.close_focus.is_focused(window)
     }
 
     /// The label of the page control that has the keys, if any.
@@ -373,6 +383,7 @@ impl SettingsView {
             .debug_selector(|| "settings-close".into())
             .role(Role::Button)
             .aria_label("Close")
+            .track_focus(&self.close_focus)
             .tab_index(0)
             .relative()
             .flex()
