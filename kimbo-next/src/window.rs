@@ -235,9 +235,8 @@ enum Opening {
     /// The main window: the saved session's tabs and the session autosave
     /// (with a `Startup` global).
     Session,
-    /// File > New Window: one tab in the launch's default folder, no
-    /// autosave. Two windows writing one `session.json` would overwrite
-    /// each other; per-window sessions are the session block's.
+    /// File > New Window: one tab in the launch's default folder and the
+    /// session autosave under a free key ([`free_window_key`]).
     Fresh,
     /// Saved window `n` of the [`Startup`] global (`Startup::windows`):
     /// its tabs with their split trees and scrollback, and the session
@@ -284,16 +283,17 @@ impl KimboWindow {
                 Opening::Fresh => TabsPlan::Dirs(vec![s.launch_dir(None)], 0),
             }
         });
-        let live_keys = SessionBook::live_keys(cx);
+        let taken = SessionBook::taken_keys(cx);
         let key = match (opening, &startup) {
             (Opening::Restore(0), _) => MAIN_WINDOW.to_string(),
             (Opening::Restore(_), Some(TabsPlan::Saved { entry, .. }))
-                if is_later_window_key(&entry.key) && !live_keys.contains(&entry.key) =>
+                if is_later_window_key(&entry.key) && !taken.contains(&entry.key) =>
             {
                 entry.key.clone()
             }
-            _ => free_window_key(&live_keys),
+            _ => free_window_key(&taken),
         };
+        SessionBook::claim_key(cx, &key);
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
@@ -351,6 +351,7 @@ impl KimboWindow {
             if let Some(view) = this.settings.take() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
+            SessionBook::release_key(cx, &this.key);
         });
         let focus_handle = cx.focus_handle();
         let mut tabs = Tabs::new();
@@ -409,7 +410,6 @@ impl KimboWindow {
         }
         let autosave = cx
             .try_global::<Startup>()
-            .filter(|_| opening != Opening::Fresh)
             .map(|s| s.data.clone())
             .map(|data| {
                 SessionSaver::ensure(cx, data);
@@ -2106,8 +2106,9 @@ fn restored_window_options(
 }
 
 /// Opens a fresh window (File > New Window, ⌘N, the Dock menu): one tab in
-/// the launch's default folder, whatever the saved session holds, and no
-/// session autosave. Centred: used when no window is in front.
+/// the launch's default folder, whatever the saved session holds, keyed
+/// `win-<n>` (or `main` when free) with its own session entry. Centred:
+/// used when no window is in front.
 pub(crate) fn open_fresh_window(cx: &mut App) -> Task<Result<WindowHandle<KimboWindow>>> {
     let options = main_window_options(cx);
     open_window_as(Opening::Fresh, false, options, cx)
@@ -2162,15 +2163,15 @@ fn is_later_window_key(key: &str) -> bool {
         .is_some_and(|n| n >= 2)
 }
 
-/// `main` when no open window has it, else `win-<n>`, the lowest `n` from
-/// 2 not in `live` (today's labels).
-pub(crate) fn free_window_key(live: &[String]) -> String {
-    if !live.iter().any(|k| k == MAIN_WINDOW) {
+/// `main` when no open or saved window has it, else `win-<n>`, the lowest
+/// `n` from 2 not in `taken` (today's labels).
+pub(crate) fn free_window_key(taken: &[String]) -> String {
+    if !taken.iter().any(|k| k == MAIN_WINDOW) {
         return MAIN_WINDOW.to_string();
     }
     (2..)
         .map(|n| format!("win-{n}"))
-        .find(|k| !live.contains(k))
+        .find(|k| !taken.contains(k))
         .expect("a free number")
 }
 

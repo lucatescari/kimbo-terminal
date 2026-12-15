@@ -87,6 +87,9 @@ pub struct SessionBook {
     /// quitting): their entries hold the scrollback names of their final
     /// save and no pane handles, so their engines and PTYs are gone.
     frozen: HashSet<String>,
+    /// The keys of the open windows, saved or not (a window with no tab
+    /// yet has no entry but keeps its key).
+    claimed: HashSet<String>,
 }
 
 impl gpui::Global for SessionBook {}
@@ -116,15 +119,34 @@ impl SessionBook {
             .is_some_and(|b| b.windows.keys().any(|k| k != key && !b.frozen.contains(k)))
     }
 
-    /// The keys of the open windows that save a session.
-    pub fn live_keys(cx: &App) -> Vec<String> {
+    /// Keys no new window may take: those of the open windows and those
+    /// the session holds (a closed window kept frozen).
+    pub fn taken_keys(cx: &App) -> Vec<String> {
         cx.try_global::<SessionBook>().map_or(Vec::new(), |b| {
-            b.order
-                .iter()
-                .filter(|k| !b.frozen.contains(*k))
-                .cloned()
-                .collect()
+            let mut keys: Vec<String> = b.claimed.iter().cloned().collect();
+            keys.extend(
+                b.windows
+                    .keys()
+                    .filter(|k| !b.claimed.contains(*k))
+                    .cloned(),
+            );
+            keys
         })
+    }
+
+    /// A window opened with `key` (see [`SessionBook::taken_keys`]).
+    pub fn claim_key(cx: &mut App, key: &str) {
+        cx.default_global::<SessionBook>()
+            .claimed
+            .insert(key.to_string());
+    }
+
+    /// The window keyed `key` is gone: a new window may take the key once
+    /// the session no longer holds it.
+    pub fn release_key(cx: &mut App, key: &str) {
+        if cx.has_global::<SessionBook>() {
+            cx.global_mut::<SessionBook>().claimed.remove(key);
+        }
     }
 
     /// Window `key` came to the front: its panes save first under the cap.

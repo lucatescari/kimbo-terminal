@@ -852,9 +852,10 @@ fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
     })
 }
 
-/// ⌘N opens a fresh window: one tab, whatever the saved session holds, and
-/// no session autosave (two windows writing one session.json would
-/// overwrite each other). The first window keeps its restored tabs.
+/// ⌘N opens a fresh window: one tab, whatever the saved session holds,
+/// keyed `win-2` with a session entry of its own (plan 5 Task 14 retired
+/// plan 2's session-less fresh window). The first window keeps its
+/// restored tabs, in its own entry.
 #[gpui::test]
 async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
     let home = install(cx);
@@ -879,7 +880,7 @@ async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
         1,
         "a fresh window: one tab"
     );
-    // A change in the fresh window would save at once with an autosave.
+    // A change in the fresh window saves its own entry.
     fresh
         .update(&mut fresh_vcx, |_, window, cx| {
             window.dispatch_action(Box::new(kimbo_next::NewTab), cx)
@@ -889,11 +890,26 @@ async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut fresh_vcx, fresh), 2, "setup: the new tab");
     cx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 2);
     settle(&mut fresh_vcx);
-    let writes = fresh
-        .update(&mut fresh_vcx, |root, _, _| root.session_writes_run())
+    let key = fresh
+        .update(&mut fresh_vcx, |root, _, _| root.key().to_string())
         .unwrap();
-    assert_eq!(writes, 0, "the fresh window writes no session");
+    assert_eq!(key, "win-2");
     assert_eq!(tab_count(&mut vcx, first), 3, "the first window keeps 3");
+    let path = DataPaths::from_home(&home)
+        .own_path("session.json")
+        .expect("own session path");
+    let session = kimbo_next::session::parse(&std::fs::read(&path).expect("session.json"))
+        .expect("session parses");
+    let saved: Vec<(&str, usize)> = session
+        .windows
+        .iter()
+        .map(|w| (w.key.as_str(), w.tabs.len()))
+        .collect();
+    assert_eq!(
+        saved,
+        vec![("main", 3), ("win-2", 2)],
+        "each window's own entry"
+    );
 }
 
 /// A menu item dispatches through `App::dispatch_action`, which reaches

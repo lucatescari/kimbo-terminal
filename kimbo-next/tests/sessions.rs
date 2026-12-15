@@ -869,3 +869,189 @@ async fn restore_stops_replaying_past_the_launch_budget(cx: &mut TestAppContext)
         "{second:#?}"
     );
 }
+
+// A session per window (Task 14).
+
+/// ⌘N in `from`'s window: the window it opened.
+fn cmd_n(cx: &mut TestAppContext, from: &mut VisualTestContext) -> WindowHandle<KimboWindow> {
+    let before = kimbo_windows(cx);
+    from.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::NewWindow), cx));
+    from.run_until_parked();
+    kimbo_windows(cx)
+        .into_iter()
+        .find(|w| !before.contains(w))
+        .expect("⌘N opened a window")
+}
+
+fn key_of(cx: &mut TestAppContext, w: WindowHandle<KimboWindow>) -> String {
+    w.update(cx, |root, _, _| root.key().to_string()).unwrap()
+}
+
+/// Every leaf's folder in the saved window, all tabs.
+fn saved_cwds(window: &kimbo_next::session::WindowEntry) -> Vec<String> {
+    window
+        .tabs
+        .iter()
+        .flat_map(|t| t.tree.leaves())
+        .filter_map(|l| match l {
+            ShapeNode::Leaf { cwd, .. } => cwd.clone(),
+            _ => None,
+        })
+        .collect()
+}
+
+fn holds(cwds: &[String], name: &str) -> bool {
+    let tail = format!("/dirs/{name}");
+    cwds.iter().any(|c| c.ends_with(&tail))
+}
+
+/// Waits until own session.json satisfies `pred`.
+fn wait_saved(
+    cx: &mut TestAppContext,
+    root: &Path,
+    what: &str,
+    pred: impl Fn(&SessionFile) -> bool,
+) -> SessionFile {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        cx.run_until_parked();
+        if root.join("own/session.json").exists() {
+            let session = saved(root);
+            if pred(&session) {
+                return session;
+            }
+            assert!(Instant::now() < deadline, "never {what}: {session:#?}");
+        } else {
+            assert!(Instant::now() < deadline, "never {what}: no session.json");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// main and a ⌘N window (win-2) each open a tab in a folder of its own in
+/// the same tick; after the 2 s autosave session.json holds both windows,
+/// each with its own folder and not the other's.
+#[gpui::test]
+async fn two_windows_save_both_entries(cx: &mut TestAppContext) {
+    let root = root("two-windows");
+    install(cx, &root);
+    let (main, mut vcx) = open(cx).await;
+    let win2 = cmd_n(cx, &mut vcx);
+    assert_eq!(key_of(cx, main), "main");
+    assert_eq!(key_of(cx, win2), "win-2");
+    let (a, b) = (dir(&root, "a"), dir(&root, "b"));
+    cx.update(|cx| {
+        main.update(cx, |root, window, cx| root.new_tab_in(Some(a), window, cx))
+            .unwrap();
+        win2.update(cx, |root, window, cx| root.new_tab_in(Some(b), window, cx))
+            .unwrap();
+    });
+    cx.executor()
+        .advance_clock(kimbo_next::AUTOSAVE_EVERY + Duration::from_millis(100));
+    let session = wait_saved(cx, &root, "two windows saved", |s| s.windows.len() == 2);
+    let keys: Vec<&str> = session.windows.iter().map(|w| w.key.as_str()).collect();
+    assert_eq!(keys, vec!["main", "win-2"]);
+    let (m, w) = (
+        saved_cwds(&session.windows[0]),
+        saved_cwds(&session.windows[1]),
+    );
+    assert_eq!(session.windows[0].tabs.len(), 2, "main: {m:?}");
+    assert_eq!(session.windows[1].tabs.len(), 2, "win-2: {w:?}");
+    assert!(holds(&m, "a") && !holds(&m, "b"), "main's folders: {m:?}");
+    assert!(holds(&w, "b") && !holds(&w, "a"), "win-2's folders: {w:?}");
+    assert!(!root.join("legacy").exists(), "today's folder untouched");
+}
+
+/// Closing win-2 (CloseWindow) while main stays open drops win-2 from
+/// session.json and leaves main's tabs as they were; Quit then still saves
+/// main.
+#[gpui::test]
+async fn closing_one_window_keeps_the_other(cx: &mut TestAppContext) {
+    let root = root("close-keeps-other");
+    install(cx, &root);
+    cx.update(|cx| cx.set_global(WindowControls::Native));
+    let (main, mut vcx) = open(cx).await;
+    let win2 = cmd_n(cx, &mut vcx);
+    let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
+    let (a, b) = (dir(&root, "a"), dir(&root, "b"));
+    cx.update(|cx| {
+        main.update(cx, |root, window, cx| root.new_tab_in(Some(a), window, cx))
+            .unwrap();
+        win2.update(cx, |root, window, cx| root.new_tab_in(Some(b), window, cx))
+            .unwrap();
+    });
+    let before = wait_saved(cx, &root, "both windows saved", |s| s.windows.len() == 2);
+    let main_before = before.windows[0].clone();
+    assert_eq!(main_before.key, "main");
+
+    vcx2.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::CloseWindow), cx));
+    let after = wait_saved(cx, &root, "win-2 dropped", |s| s.windows.len() == 1);
+    assert_eq!(after.windows[0].key, "main");
+    assert_eq!(
+        after.windows[0].tabs, main_before.tabs,
+        "main's tabs unchanged"
+    );
+    assert_eq!(kimbo_windows(cx), vec![main], "win-2 closed, main open");
+
+    vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
+    let quit = saved(&root);
+    let keys: Vec<&str> = quit.windows.iter().map(|w| w.key.as_str()).collect();
+    assert_eq!(keys, vec!["main"], "Quit keeps main: {quit:#?}");
+    let m = saved_cwds(&quit.windows[0]);
+    assert!(holds(&m, "a") && !holds(&m, "b"), "main's folders: {m:?}");
+}
+
+/// The red light on the only window (the app quits next): its entry stays
+/// in session.json, as Quit leaves it.
+#[gpui::test]
+async fn last_window_close_keeps_its_entry(cx: &mut TestAppContext) {
+    let root = root("last-close");
+    install(cx, &root);
+    cx.update(|cx| cx.set_global(WindowControls::Native));
+    let (main, mut vcx) = open(cx).await;
+    let a = dir(&root, "a");
+    main.update(&mut vcx, |root, window, cx| {
+        root.new_tab_in(Some(a), window, cx)
+    })
+    .unwrap();
+    vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::CloseWindow), cx));
+    let session = saved(&root);
+    assert_eq!(session.windows.len(), 1, "{session:#?}");
+    assert_eq!(session.windows[0].key, "main");
+    assert_eq!(session.windows[0].tabs.len(), 2);
+    assert!(holds(&saved_cwds(&session.windows[0]), "a"));
+}
+
+/// After restoring main and win-2, ⌘N opens win-3, and a second ⌘N win-4;
+/// each saves under its own key, and the restored windows keep theirs.
+#[gpui::test]
+async fn new_window_after_restore_gets_a_free_key(cx: &mut TestAppContext) {
+    let root = root("free-key");
+    write_session(&root, two_window_session(&root));
+    install(cx, &root);
+    let restored = open_launch(cx).await;
+    let main = restored[0];
+    let mut vcx = VisualTestContext::from_window(main.into(), cx);
+    let win3 = cmd_n(cx, &mut vcx);
+    assert_eq!(key_of(cx, win3), "win-3");
+    let win4 = cmd_n(cx, &mut vcx);
+    assert_eq!(key_of(cx, win4), "win-4");
+    let (c, d) = (dir(&root, "w3"), dir(&root, "w4"));
+    cx.update(|cx| {
+        win3.update(cx, |root, window, cx| root.new_tab_in(Some(c), window, cx))
+            .unwrap();
+        win4.update(cx, |root, window, cx| root.new_tab_in(Some(d), window, cx))
+            .unwrap();
+    });
+    let session = wait_saved(cx, &root, "four windows saved", |s| s.windows.len() == 4);
+    let keys: Vec<&str> = session.windows.iter().map(|w| w.key.as_str()).collect();
+    assert_eq!(keys, vec!["main", "win-2", "win-3", "win-4"]);
+    assert_eq!(session.windows[0].tabs.len(), 2, "main keeps its two tabs");
+    assert!(
+        holds(&saved_cwds(&session.windows[1]), "w"),
+        "win-2's folder"
+    );
+    assert!(holds(&saved_cwds(&session.windows[2]), "w3"));
+    assert!(!holds(&saved_cwds(&session.windows[2]), "w4"));
+    assert!(holds(&saved_cwds(&session.windows[3]), "w4"));
+}
