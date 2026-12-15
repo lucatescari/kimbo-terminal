@@ -279,11 +279,6 @@ impl Tabs {
         self.tabs[ix].hibernate_took
     }
 
-    /// The folder each tab was opened in, in tab order.
-    pub fn cwds(&self) -> Vec<Option<PathBuf>> {
-        self.tabs.iter().map(|tab| tab.opened_in.clone()).collect()
-    }
-
     /// Tab `ix`'s shell's live folder (from the OS), `None` when it cannot
     /// be read.
     pub fn live_cwd(&self, ix: usize, cx: &gpui::App) -> Option<PathBuf> {

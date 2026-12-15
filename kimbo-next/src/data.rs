@@ -11,7 +11,6 @@
 //! socket, the Claude settings hooks). Never touch `~/.kimbo`, `~/.claude`
 //! or `~/Library/WebKit/com.kimbo.terminal` from here.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -19,15 +18,12 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use kimbo_config::bridge::BridgeSession;
 use kimbo_config::look::ThemeDirs;
-use kimbo_config::{AppConfig, JsonResolvedTheme, JsonTheme};
+use kimbo_config::{AppConfig, JsonTheme};
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
-pub const FALLBACK_THEME: &str = "kimbo-dark";
-
-const BUILTIN_THEMES: [&str; 2] = ["kimbo-dark", "kimbo-light"];
 
 #[derive(Clone, Debug)]
 pub struct DataPaths {
@@ -40,10 +36,6 @@ fn valid_rel(rel: &str) -> bool {
         && Path::new(rel)
             .components()
             .all(|c| matches!(c, Component::Normal(_)))
-}
-
-fn valid_theme_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains("..")
 }
 
 fn invalid(rel: &str) -> io::Error {
@@ -183,81 +175,27 @@ impl DataPaths {
         result
     }
 
-    /// Built-ins first, then the sorted union of both `themes/*.json` stems.
-    pub fn theme_names(&self) -> Vec<String> {
-        let mut found = BTreeSet::new();
-        for root in [&self.own, &self.legacy] {
-            let Ok(entries) = fs::read_dir(root.join(THEMES_DIR)) else {
-                continue;
-            };
-            for e in entries.flatten() {
-                let path = e.path();
-                if path.extension().and_then(|x| x.to_str()) != Some("json") {
-                    continue;
-                }
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if !BUILTIN_THEMES.contains(&stem)
-                        && !stem.starts_with('.')
-                        && valid_theme_name(stem)
-                    {
-                        found.insert(stem.to_string());
-                    }
-                }
-            }
-        }
-        BUILTIN_THEMES
-            .iter()
-            .map(|s| s.to_string())
-            .chain(found)
-            .collect()
-    }
-
-    /// Own file, then legacy file, then a built-in.
-    pub fn load_theme(&self, name: &str) -> Option<JsonTheme> {
-        if !valid_theme_name(name) {
-            return None;
-        }
-        let rel = format!("{THEMES_DIR}/{name}.json");
-        for root in [&self.own, &self.legacy] {
-            if let Ok(bytes) = fs::read(root.join(&rel)) {
-                if let Ok(t) = serde_json::from_slice::<JsonTheme>(&bytes) {
-                    return Some(t);
-                }
-            }
-        }
-        JsonTheme::builtin(name)
-    }
-
-    pub fn theme_for(&self, config: &AppConfig) -> JsonResolvedTheme {
-        self.load_theme(&config.theme.name)
-            .or_else(|| JsonTheme::builtin(FALLBACK_THEME))
-            .expect("the fallback theme is built in")
-            .resolve()
-    }
-
     /// Validates `src` as a theme and copies its bytes to `own/themes`.
     /// Returns the theme's name (the sanitized file stem).
     pub fn import_theme(&self, src: &Path) -> Result<String> {
         let bytes = fs::read(src).with_context(|| format!("could not read {}", src.display()))?;
         serde_json::from_slice::<JsonTheme>(&bytes).context("not a valid theme file")?;
         let raw = src.file_stem().and_then(|s| s.to_str()).unwrap_or("theme");
-        let mut stem: String = raw
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        // Collapse dot runs so the stem never holds "..", which
-        // `load_theme` rejects.
-        while stem.contains("..") {
-            stem = stem.replace("..", ".");
+        // A slug the theme loader lists (`kimbo_config::look::list`):
+        // letters, digits, `-` and `_`. Anything else (dots, spaces,
+        // separators) becomes `-`, and runs of `-` collapse to one.
+        let mut stem = String::new();
+        for c in raw.chars() {
+            let c = if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            };
+            if !(c == '-' && (stem.is_empty() || stem.ends_with('-'))) {
+                stem.push(c);
+            }
         }
-        stem = stem.trim_start_matches('.').to_string();
-        if stem.is_empty() {
+        if stem.trim_end_matches('-').is_empty() {
             stem = "theme".into();
         }
         self.write(&format!("{THEMES_DIR}/{stem}.json"), &bytes)?;
@@ -371,33 +309,6 @@ mod tests {
         assert_eq!(
             p.read("../x").unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
-        );
-    }
-
-    #[test]
-    fn theme_union_own_wins_on_clash() {
-        let (_t, p, legacy, own) = setup("union");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        fs::create_dir_all(own.join("themes")).unwrap();
-        fs::write(legacy.join("themes/a.json"), theme_json("A-legacy")).unwrap();
-        fs::write(legacy.join("themes/b.json"), theme_json("B-legacy")).unwrap();
-        fs::write(own.join("themes/b.json"), theme_json("B-own")).unwrap();
-        let names = p.theme_names();
-        assert_eq!(names.iter().filter(|n| *n == "b").count(), 1);
-        assert!(names.contains(&"a".into()) && names.contains(&"kimbo-dark".into()));
-        assert_eq!(p.load_theme("b").unwrap().name, "B-own");
-        assert_eq!(p.load_theme("a").unwrap().name, "A-legacy");
-        assert!(p.load_theme("../a").is_none());
-    }
-
-    #[test]
-    fn unknown_theme_falls_back_to_kimbo_dark() {
-        let (_t, p, _l, _o) = setup("fallback");
-        let mut config = AppConfig::default();
-        config.theme.name = "does-not-exist".into();
-        assert_eq!(
-            p.theme_for(&config).name,
-            JsonTheme::builtin("kimbo-dark").unwrap().resolve().name
         );
     }
 
@@ -549,35 +460,20 @@ mod tests {
     }
 
     #[test]
-    fn theme_names_skip_names_load_theme_rejects() {
-        let (_t, p, legacy, _o) = setup("badnames");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        for f in ["ok.json", "a..b.json", "back\\slash.json"] {
-            fs::write(legacy.join("themes").join(f), theme_json("X")).unwrap();
-        }
-        let names = p.theme_names();
-        assert!(names.contains(&"ok".into()));
-        for n in &names {
-            assert!(
-                p.load_theme(n).is_some(),
-                "{n:?} is listed but does not load"
-            );
-        }
-        assert!(!names.iter().any(|n| n.contains("..") || n.contains('\\')));
-    }
-
-    #[test]
-    fn import_theme_never_makes_a_dot_dot_stem() {
+    fn import_theme_makes_a_slug_the_theme_loader_lists() {
         let (t, p, _l, own) = setup("dotdot");
         let dir = t.0.join("in");
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("my...theme..x.json");
         fs::write(&src, theme_json("Dots")).unwrap();
         let stem = p.import_theme(&src).unwrap();
-        assert_eq!(stem, "my.theme.x");
-        assert!(own.join("themes/my.theme.x.json").exists());
-        assert!(p.theme_names().contains(&stem));
-        assert!(p.load_theme(&stem).is_some());
+        assert_eq!(stem, "my-theme-x");
+        assert!(own.join("themes/my-theme-x.json").exists());
+        let dirs = p.theme_dirs();
+        assert!(kimbo_config::look::list(&dirs)
+            .iter()
+            .any(|e| e.slug == stem));
+        assert_eq!(kimbo_config::look::load(&stem, &dirs).name, "Dots");
     }
 
     #[test]
