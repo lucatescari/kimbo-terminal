@@ -12,6 +12,7 @@ pub mod images;
 pub mod keys;
 pub mod links;
 pub mod look;
+pub mod mascot;
 mod menus;
 pub mod palette;
 pub mod pane;
