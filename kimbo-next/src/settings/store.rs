@@ -358,13 +358,16 @@ pub(crate) fn wrote_bytes(cx: &App, rel: &str, bytes: &[u8]) -> bool {
         .is_some_and(|s| s.issued.iter().any(|b| b == bytes))
 }
 
-/// A save of `rel` is still on its way to disk: what the file holds now
-/// may be an older save of the store's, so the hot reload waits.
+/// A save of `rel` is still on its way to disk, or the last one failed:
+/// what the file holds now may be older than the settings in effect, so
+/// the hot reload waits (and looks again) until a save lands.
 pub(crate) fn write_pending(cx: &App, rel: &str) -> bool {
     let (Some(store), Some(file)) = (cx.try_global::<SettingsStore>(), File::of(rel)) else {
         return false;
     };
-    store.saver(file).is_some_and(|s| s.writer.pending())
+    store
+        .saver(file)
+        .is_some_and(|s| s.writer.pending() || s.dirty)
 }
 
 /// The read-error toasts of the launch, once: the first window shows

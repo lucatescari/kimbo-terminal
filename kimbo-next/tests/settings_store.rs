@@ -1026,3 +1026,42 @@ async fn broken_config_at_launch_toasts_and_is_backed_up(cx: &mut TestAppContext
         "bar"
     );
 }
+
+/// After a failed save the own config.toml holds older bytes (here a hand
+/// edit the store never wrote). An event on ui-prefs.json alone must not
+/// reload that stale config over the newer setting still waiting to be
+/// saved.
+#[gpui::test]
+async fn failed_save_is_not_reverted_by_a_reload(cx: &mut TestAppContext) {
+    let home = new_home();
+    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    install(cx, &home);
+    let (_h, _vcx) = open(cx).await;
+    assert_eq!(
+        cx.read(|cx| settings::current(cx).config.scrollback.lines),
+        5000
+    );
+    // A folder where the save's temp file goes: only config.toml fails.
+    let blocker = own(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(&blocker).unwrap();
+    update(cx, |s| s.config.scrollback.lines = 7000);
+    wait_saved(cx);
+    assert_eq!(own_config(&home).scrollback.lines, 5000, "the save failed");
+    start_watch(cx);
+
+    write_own(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
+    wait_for(cx, RELOAD_WITHIN, "ui-prefs.json reloaded", |cx| {
+        cx.read(|cx| settings::current(cx).prefs.density == Density::Roomy)
+    });
+    let end = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < end {
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| settings::current(cx).config.scrollback.lines),
+            7000,
+            "the stale config.toml came back"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_dir(&blocker).unwrap();
+}

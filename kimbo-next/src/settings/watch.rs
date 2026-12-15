@@ -105,7 +105,7 @@ pub fn start(cx: &mut App) {
         while ready.recv().await.is_ok() {
             let again = cx.update(reload_files);
             if again {
-                // A save of ours was still on its way: look again after
+                // A save of ours was still on its way, or failed: look again after
                 // another quiet spell (its own event may have come first).
                 let _ = poke.send(());
             }
@@ -168,7 +168,7 @@ pub fn reload(cx: &mut App) {
 }
 
 /// [`reload`]; `true` when a file was skipped because a save of the
-/// store's is still pending (look again later).
+/// store's is still pending or failed (look again later).
 fn reload_files(cx: &mut App) -> bool {
     let Some(data) = store::data(cx).cloned() else {
         return false;
