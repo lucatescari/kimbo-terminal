@@ -1310,6 +1310,11 @@ impl TerminalView {
         false
     }
 
+    /// Whether the thumb is being dragged.
+    pub(crate) fn scrollbar_dragging(&self) -> bool {
+        self.scrollbar.drag.is_some()
+    }
+
     /// A release ends a thumb drag; returns whether there was one.
     pub(crate) fn scrollbar_up(&mut self, cx: &mut Context<Self>) -> bool {
         if self.scrollbar.drag.take().is_some() {

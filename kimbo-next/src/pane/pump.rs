@@ -231,6 +231,10 @@ fn queue_events(shared: &Shared, events: &mut Vec<EngineEvent>) {
 
 /// Append `events` to `queue`: the newest clipboard write of a kind
 /// replaces the older ones, and past `max` the oldest events are dropped.
+/// Image clears are never dropped: every clear in the queue and the batch
+/// becomes one `ImagesCleared` with all their tokens, last in the queue and
+/// outside the count cap. Last is safe because a token names one image and
+/// its clear always comes after the image's event.
 ///
 /// Linear in the batch: one release-all can produce over 100k events, and
 /// this runs with the queue's lock held.
@@ -239,9 +243,30 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
     // the newest clipboard write of each kind.
     let mut seen: Vec<ClipboardKind> = Vec::new();
     let mut kept: Vec<EngineEvent> = Vec::with_capacity(events.len().min(max));
+    let mut cleared: Vec<u64> = Vec::new();
+    // Clears already queued, oldest first (the queue holds at most one).
+    if queue
+        .iter()
+        .any(|e| matches!(e, EngineEvent::ImagesCleared(_)))
+    {
+        queue.retain_mut(|e| match e {
+            EngineEvent::ImagesCleared(tokens) => {
+                cleared.append(tokens);
+                false
+            }
+            _ => true,
+        });
+    }
+    let first_new_clear = cleared.len();
     for ev in events.drain(..).rev() {
+        if let EngineEvent::ImagesCleared(mut tokens) = ev {
+            // Gathered newest first; put back in order below.
+            tokens.reverse();
+            cleared.append(&mut tokens);
+            continue;
+        }
         if kept.len() == max {
-            break;
+            continue;
         }
         if let EngineEvent::Clipboard { kind, .. } = &ev {
             if seen.contains(kind) {
@@ -262,6 +287,10 @@ fn merge_events(queue: &mut VecDeque<EngineEvent>, events: &mut Vec<EngineEvent>
     queue.extend(kept.into_iter().rev());
     let excess = queue.len().saturating_sub(max);
     queue.drain(..excess);
+    if !cleared.is_empty() {
+        cleared[first_new_clear..].reverse();
+        queue.push_back(EngineEvent::ImagesCleared(cleared));
+    }
 }
 
 /// Past `max` payload bytes, the oldest inline images lose their data and
@@ -406,6 +435,38 @@ mod tests {
                 clip(ClipboardKind::Standard, 4),
             ]
         );
+    }
+
+    /// T21 follow-up: clears are never dropped by the count cap. Every
+    /// clear (queued earlier or in the batch, kept or past the cap) ends
+    /// up in one `ImagesCleared` after all other events, so it follows
+    /// the images it names.
+    #[test]
+    fn clears_survive_the_cap_as_one_event() {
+        let mut queue: VecDeque<EngineEvent> = VecDeque::new();
+        queue.push_back(EngineEvent::ImagesCleared(vec![1]));
+        queue.push_back(EngineEvent::Bell);
+        let mut batch = vec![tagged_image(7), EngineEvent::ImagesCleared(vec![2, 3])];
+        batch.extend((0..MAX_QUEUED_EVENTS + 10).map(|_| EngineEvent::Bell));
+        batch.push(EngineEvent::ImagesCleared(vec![4]));
+        batch.push(EngineEvent::Title("t".into()));
+        merge_events(&mut queue, &mut batch, MAX_QUEUED_EVENTS);
+        assert!(batch.is_empty());
+        let clears: Vec<_> = queue
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::ImagesCleared(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clears, [vec![1, 2, 3, 4]], "one clear with every token");
+        assert_eq!(
+            queue.back(),
+            Some(&EngineEvent::ImagesCleared(vec![1, 2, 3, 4])),
+            "the clear comes last"
+        );
+        assert_eq!(queue.len(), MAX_QUEUED_EVENTS + 1, "outside the count cap");
+        assert_eq!(queue[MAX_QUEUED_EVENTS - 1], EngineEvent::Title("t".into()));
     }
 
     /// Images past the byte cap lose their data, oldest first, and keep

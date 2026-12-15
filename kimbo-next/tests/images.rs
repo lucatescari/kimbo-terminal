@@ -4,7 +4,8 @@
 //! `HOME` and a fixed `PATH`, with today's `kimbo-init.zsh` sourced so
 //! `imgcat` is the shell function Kimbo ships. Echo is off, and each line
 //! the test writes is either `img:<path>` (runs `imgcat <path>`),
-//! `seq:<n>` (runs `seq 1 <n>`) or a `printf` format. The assertions read
+//! `seq:<n>` (runs `seq 1 <n>`), `clear-bells:<n>` (ED 2, `<n>` bells and
+//! `done` in one printf) or a `printf` format. The assertions read
 //! what the view keeps and drew (`TerminalView::images`,
 //! `TerminalView::drawn_images`) and the engine's grid; the pixels of the
 //! same frames are covered by `tests/parity6_pixels.rs`.
@@ -29,6 +30,7 @@ const SCRIPT: &str = "source \"$KIMBO_INIT\"; stty -echo; printf 'ready\\n'; \
     while IFS= read -r l; do case \"$l\" in \
     img:*) imgcat \"${l#img:}\";; \
     seq:*) seq 1 \"${l#seq:}\";; \
+    clear-bells:*) n=${l#clear-bells:}; b=${(pl:$n::\\a:)}; printf '\\033[2J%s\\033[20;1Hdone\\n' \"$b\";; \
     *) printf \"$l\";; esac; done";
 
 struct TempHome(std::path::PathBuf);
@@ -371,6 +373,18 @@ async fn erase_line_over_the_image_removes_it(cx: &mut TestAppContext) {
         &format!("\\033[{};1H\\033[2K\\033[20;1Hdone\\n", y + 1),
     );
     assert_image_cleared(&mut vcx, &view, "after EL 2");
+}
+
+/// T21 follow-up: a clear followed by more events than the pane's queue
+/// holds (2000 bells in the same burst) still reaches the view. The queue
+/// used to drop its oldest events past the cap, the clear among them, and
+/// the image stayed drawn over the cleared text.
+#[gpui::test]
+async fn clear_survives_an_event_burst(cx: &mut TestAppContext) {
+    let (mut vcx, view) = open_with_image(cx, None).await;
+    // One line: the tty's line limit (1024) cuts a longer input line.
+    send(&mut vcx, &view, "clear-bells:2000");
+    assert_image_cleared(&mut vcx, &view, "after ED 2 and 2000 bells");
 }
 
 /// Text erased next to the image (EL 0 right of column 10 on its row)

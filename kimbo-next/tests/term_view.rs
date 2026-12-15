@@ -747,3 +747,142 @@ impl gpui::Render for Host {
         self.view.clone()
     }
 }
+
+/// Waits until `view`'s program turned on mouse tracking.
+fn wait_tracking(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while vcx.update(|_, cx| {
+        view.read(cx).pane().engine().mouse_mode().0 == kimbo_next::engine::MouseTracking::None
+    }) {
+        assert!(Instant::now() < deadline, "mouse tracking never came on");
+        std::thread::sleep(Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+/// Whether a mouse report reached `view`'s program (its tty echoes it as
+/// `^[[M`), after letting the echo arrive.
+fn reported(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
+    std::thread::sleep(Duration::from_millis(200));
+    vcx.run_until_parked();
+    screen_text(vcx, view).iter().any(|r| r.contains("^[[M"))
+}
+
+/// T21 review. Both programs track every motion (mode 1003) and echo what
+/// they get. A thumb drag that leaves the strip into the grid, its own or
+/// the other pane's, at a live row, and is released there sends no report
+/// to either program, and selects or hovers nothing. Plain motion over a
+/// grid afterwards is reported, so the check can see one.
+#[gpui::test]
+async fn thumb_drag_into_the_grid_reports_nothing(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+    install_with(
+        cx,
+        "stty -icanon echo echoctl; seq 1 200; printf '\\033[?1003h'; exec cat >/dev/null",
+        None,
+        false,
+    );
+    let (handle, mut vcx, left) = open(cx).await;
+    seq_screen(&mut vcx, &left);
+    let right = split_right(handle, &mut vcx, &left);
+    wait_tracking(&mut vcx, &left);
+    wait_tracking(&mut vcx, &right);
+
+    // Shows the left thumb at the bottom (offset 0: every row is live).
+    let show = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            left.update(cx, |v, cx| {
+                v.scroll_lines(1);
+                v.scroll_lines(-1);
+                cx.notify();
+            })
+        });
+        draw(vcx);
+        assert_eq!(offset(vcx, &left), 0);
+        scrollbar(vcx, &left).expect("scroll_lines shows the thumb")
+    };
+    let cell_x = |vcx: &mut VisualTestContext, view: &Entity<TerminalView>| {
+        vcx.update(|_, cx| view.read(cx).cell_bounds(20, 0))
+            .expect("a frame")
+            .center()
+            .x
+    };
+    let quiet = |vcx: &mut VisualTestContext, what: &str| {
+        for (name, view) in [("left", &left), ("right", &right)] {
+            assert!(
+                !reported(vcx, view),
+                "{what}: a report reached the {name} program: {:#?}",
+                screen_text(vcx, view)
+            );
+            let (selection, link) = vcx.update(|_, cx| {
+                let v = view.read(cx);
+                (v.has_selection(), v.hovered_link().is_some())
+            });
+            assert!(!selection, "{what}: the {name} pane selected text");
+            assert!(!link, "{what}: the {name} pane hovers a link");
+        }
+    };
+
+    // Into its own grid.
+    let bar = show(&mut vcx);
+    let y = bar.thumb.center().y;
+    let own = point(cell_x(&mut vcx, &left), y);
+    vcx.simulate_mouse_down(bar.thumb.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(own, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(own, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    quiet(&mut vcx, "drag into its own grid");
+
+    // Across the other pane's grid.
+    let bar = show(&mut vcx);
+    let y = bar.thumb.center().y;
+    let other = point(cell_x(&mut vcx, &right), y);
+    vcx.simulate_mouse_down(bar.thumb.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(other, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(other, MouseButton::Left, Modifiers::none());
+    draw(&mut vcx);
+    quiet(&mut vcx, "drag across the other pane");
+
+    // Plain motion over each grid is reported.
+    for view in [&left, &right] {
+        let at = vcx
+            .update(|_, cx| view.read(cx).cell_bounds(30, 5))
+            .expect("a frame")
+            .center();
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        let deadline = Instant::now() + OUTPUT_WAIT;
+        while !reported(&mut vcx, view) {
+            assert!(Instant::now() < deadline, "plain motion was not reported");
+        }
+    }
+}
+
+/// T21 review minor. The alternate screen has no scrollbar, even right
+/// after a scroll request.
+#[gpui::test]
+async fn no_scrollbar_on_the_alternate_screen(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx, view) = open(cx).await;
+    seq_screen(&mut vcx, &view);
+    wheel(&mut vcx, &view, 10.0);
+    assert!(scrollbar(&mut vcx, &view).is_some(), "shown on the primary");
+    vcx.update(|_, cx| {
+        view.read(cx)
+            .pane()
+            .write(b"\\033[?1049h\\033[Halt screen\n")
+    });
+    wait_shown(&mut vcx, &view, "the alternate screen", |rows| {
+        rows[0] == "alt screen"
+    });
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.scroll_lines(5);
+            cx.notify();
+        })
+    });
+    draw(&mut vcx);
+    assert!(
+        scrollbar(&mut vcx, &view).is_none(),
+        "the alternate screen has no scrollbar"
+    );
+}

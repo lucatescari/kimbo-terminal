@@ -111,7 +111,8 @@ impl Fade {
         } else if now.saturating_duration_since(self.last) > SCROLLBAR_IDLE_HIDE {
             // Mid fade out: start the fade in at the same opacity.
             let a = self.alpha(now);
-            self.shown = now - SCROLLBAR_FADE.mul_f32(a);
+            // Checked: an `Instant` that early cannot underflow and panic.
+            self.shown = now.checked_sub(SCROLLBAR_FADE.mul_f32(a)).unwrap_or(now);
         }
         self.last = now;
     }

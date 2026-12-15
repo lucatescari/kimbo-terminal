@@ -164,6 +164,25 @@ impl Element for TerminalElement {
                 cx.stop_propagation();
             }
         });
+        // A thumb drag owns the pointer until its release, wherever it
+        // goes: caught in the capture phase, before any pane's grid (this
+        // one or another) sees the motion or the release.
+        let view = self.view.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Capture || !view.read(cx).scrollbar_dragging() {
+                return;
+            }
+            view.update(cx, |view, cx| view.scrollbar_move(event.position, cx));
+            cx.stop_propagation();
+        });
+        let view = self.view.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+            if phase != DispatchPhase::Capture || !view.read(cx).scrollbar_dragging() {
+                return;
+            }
+            view.update(cx, |view, cx| view.scrollbar_up(cx));
+            cx.stop_propagation();
+        });
         let view = self.view.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
             if phase != DispatchPhase::Bubble {

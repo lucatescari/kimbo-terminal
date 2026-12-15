@@ -55,6 +55,8 @@ pub(crate) struct ImageSpan {
     token: u64,
     anchor: crate::storage::row::RowId,
     rows: u16,
+    /// Placed on the alternate screen.
+    alt: bool,
 }
 
 /// An OSC 1337 multipart image being received.
@@ -350,6 +352,7 @@ impl Core {
             token,
             anchor,
             rows: 1,
+            alt: self.alt_active,
         });
         match advance {
             ImageAdvance::Cells(rows) => {
@@ -378,11 +381,14 @@ impl Core {
         let pages = &self.screen.pages;
         let base = pages.scrollback_rows();
         let (lo, hi) = (base + usize::from(ys.start), base + usize::from(ys.end));
+        let alt = self.alt_active;
         let mut cleared = Vec::new();
         self.image_spans.retain(|span| {
-            // A row of the other screen, or one gone, is not here.
             let Some(top) = pages.find_row(span.anchor) else {
-                return true;
+                // A row of the other screen is not here. One of this
+                // screen that is gone took its image along (the view drops
+                // it with its rows): forget it, so erases stay cheap.
+                return span.alt != alt;
             };
             if top < hi && lo < top + usize::from(span.rows) {
                 cleared.push(span.token);
@@ -916,6 +922,32 @@ mod tests {
         assert_eq!(cleared(&mut t), [] as [u64; 0]);
         t.feed(b"\x1b[?1049l\x1b[2J");
         assert_eq!(cleared(&mut t), [1]);
+    }
+
+    /// T21 review minor: an image whose rows left the history is
+    /// forgotten at the next full-row erase (the view drops it with its
+    /// rows), so erases stay cheap. Primary images survive an erase on the
+    /// alternate screen, where their rows cannot be found either.
+    #[test]
+    fn evicted_image_spans_are_pruned() {
+        let mut t = Terminal::new(
+            20,
+            10,
+            Config {
+                scrollback_lines: 5,
+                ..Config::default()
+            },
+        );
+        t.feed(b"\x1b]1337;File=inline=1;width=4;height=2:QUJD\x07");
+        t.feed(b"\x1b]1337;File=inline=1;width=4;height=2:QUJD\x07");
+        assert_eq!(images(&mut t).len(), 2);
+        t.feed(b"\x1b[?1049h\x1b[2J");
+        assert_eq!(t.core.image_spans.len(), 2, "kept on the alternate");
+        t.feed(b"\x1b[?1049l");
+        t.feed("x\r\n".repeat(100).as_bytes());
+        t.feed(b"\x1b[2K");
+        assert_eq!(cleared(&mut t), [] as [u64; 0]);
+        assert!(t.core.image_spans.is_empty(), "both rows left the history");
     }
 
     #[test]
