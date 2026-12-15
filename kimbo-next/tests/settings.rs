@@ -2555,3 +2555,72 @@ async fn auto_detect_toggle_saves(cx: &mut TestAppContext) {
         "{text}"
     );
 }
+
+/// Ruling S14-1: a focused control that vanishes (its row removed from
+/// outside the page) leaves the focus on nothing. That is not the focus
+/// leaving the dialog: Settings stays open and keeps the keys.
+#[gpui::test]
+async fn a_vanishing_focused_row_keeps_settings_open(cx: &mut TestAppContext) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kimbo-next-test-settings-vanish-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("in");
+    install_command(
+        cx,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("stty raw -echo; cat > '{}'", file.display()),
+        ],
+    );
+    let (a, mut vcx) = open(cx).await;
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "cat never started");
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    set_scan_dirs(&mut vcx, &["~/Projects", "/tmp/a", "/tmp/b"]);
+    let view = open_workspaces(&mut vcx, a);
+    for _ in 0..20 {
+        if focused_control(&mut vcx, &view).as_deref() == Some("scan-dir-2-remove") {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        draw(&mut vcx);
+    }
+    assert_eq!(
+        focused_control(&mut vcx, &view).as_deref(),
+        Some("scan-dir-2-remove")
+    );
+
+    // Another window (or a hot reload) shortens the list.
+    set_scan_dirs(&mut vcx, &["~/Projects"]);
+    settle(&mut vcx);
+    assert!(
+        settings(&mut vcx, a).is_some(),
+        "Settings stays open when its focused row vanishes"
+    );
+    let dialog_has_keys =
+        vcx.update(|window, cx| view.read(cx).focus_handle(cx).contains_focused(window, cx));
+    assert!(dialog_has_keys, "the dialog has the keys");
+    vcx.simulate_input("abc");
+    vcx.simulate_keystrokes("enter");
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        draw(&mut vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let got = std::fs::read(&file).unwrap();
+    assert!(got.is_empty(), "the terminal received {got:?}");
+
+    // Focus moving to another element outside the dialog still closes it.
+    vcx.simulate_keystrokes("cmd-t");
+    settle(&mut vcx);
+    assert!(settings(&mut vcx, a).is_none(), "⌘T closes Settings");
+    let _ = std::fs::remove_dir_all(&dir);
+}

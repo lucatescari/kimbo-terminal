@@ -249,8 +249,21 @@ impl SettingsView {
         // The focus leaving the dialog while the window is key (a command
         // key focused a terminal, the palette opened) closes it. A window
         // that stops being key keeps it, as the palette does.
-        let focus_out = cx.on_focus_out(&focus, window, |_, _, window, cx| {
-            if window.is_window_active() {
+        // A focused control that vanished (its row removed by another
+        // window or a hot reload) leaves the focus on nothing: the focus
+        // did not move, so the dialog takes the keys back (ruling S14-1).
+        let focus_out = cx.on_focus_out(&focus, window, |this, event, window, cx| {
+            if !window.is_window_active() {
+                return;
+            }
+            let now = window.focused(cx);
+            let vanished = match &now {
+                None => true,
+                Some(now) => event.blurred.upgrade().as_ref() == Some(now),
+            };
+            if vanished {
+                window.focus(&this.focus, cx);
+            } else {
                 cx.emit(SettingsEvent::Dismiss)
             }
         });
