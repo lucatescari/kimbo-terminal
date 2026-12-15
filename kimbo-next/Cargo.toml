@@ -59,6 +59,9 @@ url = "2"
 # Already in the lock through gpui's tree.
 unicode-segmentation = "1"
 raw-window-handle = "0.6"
+# Inline image decoding (src/images). Already in the lock through gpui's
+# tree; same four formats as the link preview, nothing else.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
 # so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
 # 1b can measure both engines. Build with `--features engine-alacritty` and
