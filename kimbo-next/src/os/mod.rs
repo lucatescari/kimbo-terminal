@@ -333,6 +333,9 @@ pub fn open_requests(urls: &[String]) -> Vec<OpenRequest> {
 struct Launch {
     started: bool,
     pending: Vec<OpenRequest>,
+    /// Batches handed over before the first window whose parse is still
+    /// running: they count as waiting, so the launch skips the welcome.
+    parsing: usize,
 }
 
 impl gpui::Global for Launch {}
@@ -342,13 +345,15 @@ pub fn begin_launch(cx: &mut App) {
     cx.set_global(Launch {
         started: false,
         pending: Vec::new(),
+        parsing: 0,
     });
 }
 
-/// Whether URLs are waiting for the first window.
+/// Whether URLs are waiting for the first window, parsed or still being
+/// parsed.
 pub(crate) fn has_pending(cx: &App) -> bool {
     cx.try_global::<Launch>()
-        .is_some_and(|l| !l.started && !l.pending.is_empty())
+        .is_some_and(|l| !l.started && (!l.pending.is_empty() || l.parsing > 0))
 }
 
 /// Opens the launch windows ([`open_launch_windows`]: every saved window,
@@ -389,12 +394,25 @@ pub fn handle_open_urls(urls: Vec<String>, cx: &mut App) {
 
 /// Parses `batches` in a background task, then routes them, in order.
 fn parse_then_route(batches: Vec<Vec<String>>, cx: &mut App) -> Task<()> {
+    // Before the first window the batch counts as waiting until it is
+    // routed, so a launch that starts meanwhile shows no welcome.
+    let counted = match cx.try_global::<Launch>() {
+        Some(l) if !l.started => {
+            cx.global_mut::<Launch>().parsing += 1;
+            true
+        }
+        _ => false,
+    };
     let parsing = cx
         .background_executor()
         .spawn(async move { batches.iter().map(|b| open_requests(b)).collect::<Vec<_>>() });
     cx.spawn(async move |cx| {
         let parsed = parsing.await;
         cx.update(|cx| {
+            if counted {
+                let launch = cx.global_mut::<Launch>();
+                launch.parsing = launch.parsing.saturating_sub(1);
+            }
             for requests in parsed {
                 route(requests, cx);
             }
@@ -523,6 +541,8 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
     let dir = request.dir.clone();
     let asked = window.update(cx, |root, win, cx| {
         win.activate_window();
+        // The launch welcome alone gives way to the question.
+        root.close_lone_welcome(win, cx);
         root.ask(
             spec,
             move |yes, root, win, cx| {
@@ -586,6 +606,8 @@ fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
             match target {
                 Some(window) => {
                     let opened = window.update(cx, |root, window, cx| {
+                        // The launch welcome alone gives way to the folder.
+                        root.close_lone_welcome(window, cx);
                         let opened = root.open_folder_tab(request.dir.clone(), window, cx);
                         window.activate_window();
                         opened

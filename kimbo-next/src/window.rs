@@ -1916,6 +1916,20 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// Closes the welcome popup when it is the only dialog up (the launch
+    /// welcome): a folder or link that arrives then opens instead of
+    /// being dropped under it. Under Settings, the palette or a question
+    /// nothing changes.
+    pub(crate) fn close_lone_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.welcome.is_some()
+            && self.settings.is_none()
+            && self.palette.is_none()
+            && self.confirm.is_none()
+        {
+            self.close_welcome(window, cx);
+        }
+    }
+
     /// Closes the welcome popup. When it had the keys they go back to
     /// Settings if that is open, else to the focused pane of the tab in
     /// front (or the window). When the focus already left it, it stays

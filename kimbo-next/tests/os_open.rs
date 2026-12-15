@@ -367,6 +367,18 @@ fn consent(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> Option
         .expect("window open")
 }
 
+/// The welcome shows at launch (the default, set so the test never
+/// depends on it).
+fn welcome_on(cx: &mut TestAppContext) {
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.welcome.show_on_startup = true));
+}
+
+fn no_welcome(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> bool {
+    handle
+        .update(cx, |root, _, _| root.welcome().is_none())
+        .expect("window open")
+}
+
 /// Clicks the dialog's `Open` (`yes`) or `Cancel` button where it is
 /// drawn.
 fn answer(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>, yes: bool) {
@@ -542,17 +554,18 @@ async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
     });
     std::fs::write(own.join("session.json"), session.to_string()).unwrap();
 
-    cx.update(os::begin_launch);
-    cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
-    cx.run_until_parked();
-    assert!(kimbo_windows(cx).is_empty(), "nothing opens before startup");
-
     cx.update(|cx| {
         cx.set_global(kimbo_next::startup::Startup::load(
             kimbo_next::data::DataPaths::new(home.join("legacy"), own.clone()),
             &kimbo_next::settings::model::Settings::defaults(),
         ));
     });
+    welcome_on(cx);
+    // As `run` does: the URLs AppKit handed over before launch go in, and
+    // the launch follows at once, while their parse is still running.
+    cx.update(os::begin_launch);
+    cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
+    assert!(kimbo_windows(cx).is_empty(), "nothing opens before startup");
     let launched = cx.update(os::launch);
     let window = launched.await.expect("the launch window opened");
     cx.run_until_parked();
@@ -564,6 +577,7 @@ async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
         "the session's two tabs and the folder"
     );
     assert_eq!(active_tab(cx, window), 2, "the folder tab is in front");
+    assert!(no_welcome(cx, window), "no welcome over the folder tab");
     assert_eq!(shell_cwd(cx, window, 0), canonical(&one));
     assert_eq!(shell_cwd(cx, window, 1), canonical(&two));
     assert_eq!(shell_cwd(cx, window, 2), canonical(&dir));
@@ -825,18 +839,55 @@ async fn cold_launch_link_asks_after_the_window(cx: &mut TestAppContext) {
     let home = install(cx);
     let dir = home.join("from link");
     std::fs::create_dir_all(&dir).unwrap();
+    welcome_on(cx);
     cx.update(os::begin_launch);
     cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
-    cx.run_until_parked();
     assert!(kimbo_windows(cx).is_empty(), "nothing before startup");
     let window = cx.update(os::launch).await.expect("launch window");
     cx.run_until_parked();
     assert_eq!(kimbo_windows(cx), vec![window]);
+    assert!(
+        no_welcome(cx, window),
+        "no welcome over the link's question"
+    );
     assert_eq!(tab_count(cx, window), 1, "the default tab first");
     assert!(consent(cx, window).is_some(), "then the question");
     answer(cx, window, true);
     assert_eq!(tab_count(cx, window), 2);
     assert_eq!(shell_cwd(cx, window, 1), canonical(&dir));
+}
+
+/// Backstop: a folder or link that arrives while the launch welcome is
+/// the only dialog closes the welcome instead of being dropped under it.
+#[gpui::test]
+async fn an_open_closes_a_lone_welcome(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let dir = home.join("d");
+    std::fs::create_dir_all(&dir).unwrap();
+    welcome_on(cx);
+    let a = cx
+        .update(kimbo_next::open_launch_window)
+        .await
+        .expect("launch window");
+    activate(cx, a);
+    assert!(!no_welcome(cx, a), "the welcome is up");
+    cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
+    cx.run_until_parked();
+    assert!(no_welcome(cx, a), "the folder closed the welcome");
+    assert_eq!(tab_count(cx, a), 2);
+    assert_eq!(shell_cwd(cx, a, 1), canonical(&dir));
+
+    let link = home.join("l");
+    std::fs::create_dir_all(&link).unwrap();
+    a.update(cx, |root, window, cx| root.show_welcome(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| handle_open_urls(vec![open_url(&link)], cx));
+    assert!(consent(cx, a).is_some(), "the link asks over no welcome");
+    assert!(no_welcome(cx, a));
+    answer(cx, a, true);
+    assert_eq!(tab_count(cx, a), 3);
+    assert_eq!(shell_cwd(cx, a, 2), canonical(&link));
 }
 
 /// The file system checks of an open (canonicalize, metadata) run in a
