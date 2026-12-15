@@ -10,8 +10,8 @@
 //! Steps, all within [`TIMEOUT`] (exit code 3 when it runs out):
 //! 1. For each tab: bring it to the front, wait for its first frame, ask
 //!    the shell for its folder as the tab title (OSC 2), wait for the label.
-//! 2. Switch the theme through `cycle_theme` (the settings store saves own
-//!    `config.toml`).
+//! 2. Switch to the next installed theme through `settings::update` (the
+//!    settings store saves own `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file.
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
@@ -40,6 +40,7 @@ use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, WindowHandle};
 
 use crate::settings;
 use crate::startup::Startup;
+use crate::themes::library::ThemeLibrary;
 use crate::KimboWindow;
 
 /// The whole self-test, from start to quit.
@@ -224,7 +225,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
             )
         })?;
 
-    let theme_after = window.update(cx, |root, _, cx| root.cycle_theme(cx))?;
+    let theme_after = cx.update(switch_to_next_theme);
 
     window.update(cx, |root, window, cx| root.new_tab(window, cx))?;
     let opened = window.read_with(cx, |root, _| root.tabs().len())?;
@@ -508,6 +509,26 @@ async fn wait_for_label(
         }
         cx.background_executor().timer(POLL).await;
     }
+}
+
+/// The theme step: the installed theme after the one in use (wrapping),
+/// made the configured theme through the settings, as the palette's
+/// Themes mode does. Returns the slug the look then draws.
+fn switch_to_next_theme(cx: &mut App) -> String {
+    let current = crate::look::current(cx).theme.slug.clone();
+    let slugs: Vec<String> = ThemeLibrary::installed(cx)
+        .iter()
+        .map(|t| t.slug.clone())
+        .collect();
+    if let Some(next) = slugs
+        .iter()
+        .position(|s| *s == current)
+        .map_or(slugs.first(), |i| slugs.get((i + 1) % slugs.len()))
+        .cloned()
+    {
+        settings::update(cx, |s| s.config.theme.name = next);
+    }
+    crate::look::current(cx).theme.slug.clone()
 }
 
 #[cfg(test)]

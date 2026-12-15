@@ -95,9 +95,6 @@ actions!(
         FocusPaneLeft,
         /// The next pane, wrapping (⌘→).
         FocusPaneRight,
-        /// Debug: switch to the next theme of the look's list. No key: ⌘⇧T
-        /// is Reopen Closed Tab, as today.
-        CycleTheme,
         /// Paste the clipboard into the focused terminal (⌘V).
         Paste,
         /// Open a new window with no session (File > New Window, ⌘N).

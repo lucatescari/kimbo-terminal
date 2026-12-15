@@ -10,6 +10,8 @@ mod font;
 mod general;
 mod keybinds;
 mod kimbo;
+
+pub(crate) use appearance::active_pill;
 mod workspaces;
 
 pub use font::font_choices;

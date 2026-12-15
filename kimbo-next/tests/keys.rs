@@ -276,13 +276,6 @@ async fn cmd_shift_t_no_longer_cycles_theme(cx: &mut TestAppContext) {
                 .unwrap()
                 .unparse(OperatingSystem::Mac)
         );
-        assert!(
-            keymap
-                .bindings_for_action(&kimbo_next::CycleTheme)
-                .next()
-                .is_none(),
-            "CycleTheme has no key"
-        );
         assert_eq!(
             keymap::chord_for_action(cx, &kimbo_next::ReopenClosedTab),
             Some(chord("cmd-shift-t"))
@@ -291,7 +284,6 @@ async fn cmd_shift_t_no_longer_cycles_theme(cx: &mut TestAppContext) {
             keymap::chord_for_action(cx, &kimbo_next::SelectTab3),
             Some(chord("cmd-3"))
         );
-        assert_eq!(keymap::chord_for_action(cx, &kimbo_next::CycleTheme), None);
     });
 }
 

@@ -35,7 +35,7 @@ use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::{
-    ClearBuffer, ClosePane, CloseTab, CloseWindow, CycleTheme, Find, FocusPaneDown, FocusPaneLeft,
+    ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,
     FocusPaneRight, FocusPaneUp, MinimizeWindow, NewTab, NewWindow, NextTab, OpenSettings,
     OpenSettingsAppearance, OpenSettingsFont, OpenSettingsKeybinds, PrevTab, Quit, SelectTab1,
     SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9,
@@ -1078,17 +1078,6 @@ impl KimboWindow {
         self.focused
     }
 
-    /// Debug key: the next theme of the shared look
-    /// ([`look::cycle_theme`]), saved through the settings store (Kimbo
-    /// Next's own `config.toml`). Returns the new theme's slug.
-    pub(crate) fn cycle_theme(&mut self, cx: &mut Context<Self>) -> String {
-        look::cycle_theme(cx);
-        let slug = look::current(cx).theme.slug.clone();
-        let name = slug.clone();
-        settings::update(cx, |s| s.config.theme.name = name);
-        slug
-    }
-
     /// What the status bar (and the focused pane's head) show: the
     /// override when one is set, else the focused pane's of the tab in
     /// front; `None` with no terminal.
@@ -1220,6 +1209,11 @@ impl KimboWindow {
                 // Mascot hook: the mascot block plays "excited" here.
                 this.new_tab_in(Some(path.clone()), window, cx);
                 settings::update(cx, |s| s.prefs.last_workspace = Some(path));
+            }
+            PaletteEvent::ApplyTheme(slug) => {
+                let slug = slug.clone();
+                this.close_palette(window, cx);
+                settings::update(cx, |s| s.config.theme.name = slug);
             }
             PaletteEvent::ActivateTab(id) => {
                 // By identity: a tab may have closed since the palette
@@ -1660,9 +1654,6 @@ impl Render for KimboWindow {
             .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
                 let display = window.display(cx).map(|d| (d.id(), d.visible_bounds()));
                 open_fresh_window_from(window.bounds(), display, cx).detach_and_log_err(cx);
-            }))
-            .on_action(cx.listener(|this, _: &CycleTheme, _, cx| {
-                this.cycle_theme(cx);
             }))
             .on_action(cx.listener(|this, _: &ClearBuffer, _, cx| {
                 if let Some(view) = this.tabs.active_view() {

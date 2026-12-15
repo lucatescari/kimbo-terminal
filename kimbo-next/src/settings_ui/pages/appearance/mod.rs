@@ -7,6 +7,8 @@
 mod gallery;
 mod grid;
 
+pub(crate) use grid::active_pill;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subscription, Window};
 

@@ -496,8 +496,8 @@ pub(super) fn preview(p: &PreviewColors, look: &Look, bottom_line: bool) -> impl
         )
 }
 
-/// The `Active` pill.
-fn active_pill(slug: &str, look: &Look) -> impl IntoElement {
+/// The `Active` pill (the palette's Themes rows show it too).
+pub(crate) fn active_pill(slug: &str, look: &Look) -> impl IntoElement {
     let selector = format!("theme-active:{slug}");
     div()
         .debug_selector(move || selector)

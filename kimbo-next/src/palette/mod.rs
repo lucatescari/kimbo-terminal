@@ -2,7 +2,7 @@
 //! with a query field, the mode chips, a ranked list and a footer.
 //!
 //! The palette never runs anything itself. It hands a gpui action (or a
-//! project path, or a tab index) back to its window through
+//! project path, a tab index or a theme slug) back to its window through
 //! [`PaletteEvent`]; the window closes it, gives the focus back to the
 //! pane, and dispatches the action through the same handlers as the keys
 //! and the menus.
@@ -16,6 +16,7 @@
 pub mod field;
 pub mod model;
 pub mod projects;
+pub mod themes;
 
 use std::path::PathBuf;
 
@@ -51,6 +52,9 @@ use model::{
     PaletteCommand, PaletteMode, Project,
 };
 use projects::ProjectSource;
+use themes::{base_word, filter_themes, theme_rows};
+
+use crate::themes::library::InstalledTheme;
 
 /// The key context the palette's bindings use
 /// ([`crate::keys::keymap`]'s `fixed_bindings`).
@@ -85,6 +89,9 @@ pub enum PaletteEvent {
     /// Close the palette and bring this tab to the front (nothing more
     /// when it closed meanwhile).
     ActivateTab(TabId),
+    /// Close the palette and make this theme the configured one (every
+    /// window follows).
+    ApplyTheme(String),
 }
 
 /// Projects mode while the scan runs.
@@ -136,8 +143,10 @@ pub struct CommandPalette {
     /// The project scan; dropped with the palette, so a result arriving
     /// after the palette closed goes nowhere.
     _scan: Option<Task<()>>,
-    /// The rows shown, in order: indices into `commands`, `projects` or
-    /// `tabs`, by mode.
+    /// The themes Themes mode lists, read when the mode is entered.
+    themes: Vec<InstalledTheme>,
+    /// The rows shown, in order: indices into `commands`, `projects`,
+    /// `tabs` or `themes`, by mode.
     rows: Vec<usize>,
     /// The rows are the whole list under group labels (empty query).
     grouped: bool,
@@ -191,6 +200,7 @@ impl CommandPalette {
             project_home: None,
             loading: false,
             _scan: None,
+            themes: Vec::new(),
             rows: Vec::new(),
             grouped: false,
             selected: 0,
@@ -200,6 +210,9 @@ impl CommandPalette {
         };
         if mode == PaletteMode::Projects {
             this.load_projects(cx);
+        }
+        if mode == PaletteMode::Themes {
+            this.themes = theme_rows(cx);
         }
         this.refilter(cx);
         this
@@ -253,12 +266,16 @@ impl CommandPalette {
         self.mode
     }
 
-    /// Switches to `mode`: the query empties, the first row is selected and
-    /// the field shows the mode's placeholder.
+    /// Switches to `mode`: the query empties, the first row (in Themes the
+    /// active theme) is selected and the field shows the mode's
+    /// placeholder.
     pub fn set_mode(&mut self, mode: PaletteMode, _window: &mut Window, cx: &mut Context<Self>) {
         self.mode = mode;
         if mode == PaletteMode::Projects {
             self.load_projects(cx);
+        }
+        if mode == PaletteMode::Themes {
+            self.themes = theme_rows(cx);
         }
         self.field.update(cx, |field, cx| {
             field.set_placeholder(mode.placeholder().into(), cx);
@@ -270,6 +287,11 @@ impl CommandPalette {
     /// The query field.
     pub fn field(&self) -> &Entity<QueryField> {
         &self.field
+    }
+
+    /// The placeholder the query field shows.
+    pub fn placeholder(&self, cx: &App) -> SharedString {
+        self.field.read(cx).placeholder().clone()
     }
 
     pub fn query(&self, cx: &App) -> String {
@@ -293,6 +315,7 @@ impl CommandPalette {
             PaletteMode::Commands => self.commands[ix].label.clone(),
             PaletteMode::Projects => self.project(ix).name.clone().into(),
             PaletteMode::Tabs => self.tabs[ix].1.clone().into(),
+            PaletteMode::Themes => self.themes[ix].name.clone().into(),
         }
     }
 
@@ -322,6 +345,7 @@ impl CommandPalette {
                 _ => NO_PROJECTS_TEXT,
             },
             PaletteMode::Tabs => "No matching tabs.",
+            PaletteMode::Themes => "No matching themes.",
         })
     }
 
@@ -358,6 +382,7 @@ impl CommandPalette {
             PaletteMode::Tabs => Self::tab_chord(ix, cx)
                 .map(|c| c.display_parts())
                 .unwrap_or_default(),
+            PaletteMode::Themes => vec![base_word(self.themes[ix].base).to_string()],
         }
     }
 
@@ -428,9 +453,27 @@ impl CommandPalette {
                 self.rows = rank(&scores);
                 self.grouped = false;
             }
+            PaletteMode::Themes => {
+                self.rows = filter_themes(&self.themes, &q);
+                self.grouped = false;
+            }
         }
-        self.selected = 0;
-        self.scroll.scroll_to_item(0);
+        // Themes with an empty query: the theme in use, as the mode opens.
+        let active = look::current(cx).theme.slug.clone();
+        self.selected = match self.mode {
+            PaletteMode::Themes if q.is_empty() => self
+                .rows
+                .iter()
+                .position(|&ix| self.themes[ix].slug == active)
+                .unwrap_or(0),
+            _ => 0,
+        };
+        let item = if self.rows.is_empty() {
+            0
+        } else {
+            self.child_index(self.selected)
+        };
+        self.scroll.scroll_to_item(item);
         cx.notify();
     }
 
@@ -491,6 +534,10 @@ impl CommandPalette {
             }
             PaletteMode::Tabs => {
                 cx.emit(PaletteEvent::ActivateTab(self.tabs[ix].0));
+                return;
+            }
+            PaletteMode::Themes => {
+                cx.emit(PaletteEvent::ApplyTheme(self.themes[ix].slug.clone()));
                 return;
             }
             PaletteMode::Commands => {}
@@ -751,6 +798,18 @@ impl CommandPalette {
         (number, look.color(TokenKey::Fg), hint)
     }
 
+    /// A theme row: the swatch, the name, `Active` on the theme in use and
+    /// `Dark` or `Light`.
+    fn theme_row_parts(&self, row: usize, look: &Look) -> (AnyElement, Hsla, AnyElement) {
+        let theme = &self.themes[self.rows[row]];
+        let active = theme.slug == look.theme.slug;
+        (
+            themes::swatch(row, &theme.preview, look),
+            look.color(TokenKey::Fg),
+            themes::trailing(theme, active, look),
+        )
+    }
+
     fn row(&self, row: usize, look: &Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let selected = row == self.selected;
         let label = self.label_of(row);
@@ -758,6 +817,7 @@ impl CommandPalette {
             PaletteMode::Commands => self.command_row_parts(row, look, window, cx),
             PaletteMode::Projects => self.project_row_parts(row, look),
             PaletteMode::Tabs => self.tab_row_parts(row, look, cx),
+            PaletteMode::Themes => self.theme_row_parts(row, look),
         };
         div()
             .id(("palette-row", row))

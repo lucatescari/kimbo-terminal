@@ -346,8 +346,17 @@ async fn set_theme_recolours_without_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn cycle_theme_cycles_builtin_themes(cx: &mut TestAppContext) {
+async fn switching_themes_recolours_the_title_bar(cx: &mut TestAppContext) {
     install(cx);
+    // A store over the temp HOME, so the settings know the theme in use
+    // (without one they always start from the defaults' kimbo-dark).
+    cx.update(|cx| {
+        let home = cx.global::<TempHome>().0.clone();
+        kimbo_next::settings::store::install(
+            cx,
+            Some(kimbo_next::data::DataPaths::from_home(&home)),
+        );
+    });
     let (handle, mut vcx) = open(cx).await;
     let names = BUILTIN_SLUGS;
     let current = |vcx: &mut VisualTestContext| {
@@ -367,9 +376,11 @@ async fn cycle_theme_cycles_builtin_themes(cx: &mut TestAppContext) {
         .expect("starts on a builtin theme");
     assert_eq!(names[start], "kimbo-dark");
     for step in 1..=names.len() {
-        // No key: ⌘⇧T is Reopen Closed Tab now (tests/keys.rs).
-        vcx.dispatch_action(kimbo_next::CycleTheme);
-        let expected = theme(names[(start + step) % names.len()], 1.0);
+        // Through the settings, as the palette's Themes mode does.
+        let slug = names[(start + step) % names.len()];
+        vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.config.theme.name = slug.into()));
+        vcx.run_until_parked();
+        let expected = theme(slug, 1.0);
         let (name, bg) = current(&mut vcx);
         assert_eq!(name, expected.theme.name);
         assert_eq!(bg, bar_background(&expected));
