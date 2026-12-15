@@ -186,8 +186,6 @@ pub struct KimboWindow {
     /// The tabs closed in this window that ⌘⇧T can reopen (in memory
     /// only), and the captures of tabs still closing.
     closed: ClosedTabs,
-    /// A reopen is building: another ⌘⇧T meanwhile does nothing.
-    reopening: bool,
 }
 
 /// Set once the prompt-jump hint was shown in this app run.
@@ -542,7 +540,6 @@ impl KimboWindow {
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
             closed: ClosedTabs::default(),
-            reopening: false,
         };
         // A config.toml or ui-prefs.json that did not parse at launch:
         // the first window says so, once.
@@ -742,7 +739,7 @@ impl KimboWindow {
             return;
         }
         if let Some(taken) = self.tabs.take_tab(ix, window, cx) {
-            self.capture_closed(taken, cx);
+            self.capture_closed(taken, window, cx);
         }
         self.after_focus_change(window, cx);
         self.autosave_now(cx);
@@ -752,66 +749,82 @@ impl KimboWindow {
     /// off the UI thread ([`capture_leaves`]: scrollback and the Claude
     /// probe, within [`CLAUDE_PROBE_BUDGET`]), then dropped, which ends
     /// their shells; the entry goes on the window's closed stack.
-    fn capture_closed(&mut self, mut taken: crate::tabs::TakenTab, cx: &mut Context<Self>) {
+    /// A ⌘⇧T pressed meanwhile waits for it ([`ClosedTabs::request_reopen`]).
+    fn capture_closed(
+        &mut self,
+        mut taken: crate::tabs::TakenTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let seq = self.closed.begin();
         let sources = std::mem::take(&mut taken.sources);
         let capture = cx
             .background_executor()
             .spawn(async move { capture_leaves(sources, CLAUDE_PROBE_BUDGET, probe_claude) });
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let leaves = capture.await;
-            let entry = ClosedTab {
-                shape: taken.shape.clone(),
-                leaves,
-                name: taken.name.clone(),
-                user_name: taken.user_name.clone(),
-                title_override: taken.title_override.clone(),
-                original_index: taken.index,
-                focused_leaf: taken.focused_leaf,
-            };
-            // The panes end here (their views drop on the UI thread).
-            drop(taken);
-            let _ = this.update(cx, |this, cx| {
-                this.closed.finish(seq, entry);
-                // The menu item and the key follow the stack.
-                cx.notify();
-            });
-        })
+        cx.spawn_in(
+            window,
+            async move |this: WeakEntity<Self>, cx: &mut gpui::AsyncWindowContext| {
+                let leaves = capture.await;
+                let entry = ClosedTab {
+                    shape: taken.shape.clone(),
+                    leaves,
+                    name: taken.name.clone(),
+                    user_name: taken.user_name.clone(),
+                    title_override: taken.title_override.clone(),
+                    original_index: taken.index,
+                    focused_leaf: taken.focused_leaf,
+                };
+                // The panes end here (their views drop on the UI thread).
+                drop(taken);
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.closed.finish(seq, entry);
+                    this.run_reopens(window, cx);
+                    // The menu item and the key follow the stack.
+                    cx.notify();
+                });
+            },
+        )
         .detach();
     }
 
     /// ⌘⇧T: reopens the tab closed last in this window ([`Tabs::insert_tab_at`])
-    /// where it was, in front. Nothing when the stack is empty or a reopen
-    /// is still building. A tab that cannot be rebuilt goes back on the
-    /// stack and the bell rings.
+    /// where it was, in front. While a close is still being captured the
+    /// press waits for it, so the tab closed a moment ago comes back;
+    /// presses queue in order, at most one per entry. Nothing when the
+    /// stack is empty and no capture runs. A tab that cannot be rebuilt
+    /// goes back on the stack and the bell rings.
     pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reopening {
-            return;
+        if self.closed.request_reopen() {
+            self.run_reopens(window, cx);
         }
-        let Some(entry) = self.closed.pop() else {
-            return;
-        };
-        self.reopening = true;
-        let look = look::current(cx).clone();
-        let home = cx.try_global::<Startup>().and_then(|s| s.home.clone());
-        let result = self.tabs.insert_tab_at(
-            &entry,
-            entry.original_index,
-            home.as_deref(),
-            &look,
-            window,
-            cx,
-        );
-        self.reopening = false;
-        if let Err(error) = result {
-            log::error!("could not reopen the tab: {error:#}");
-            self.closed.push_back(entry);
-            window.play_system_bell();
-            cx.notify();
-            return;
+    }
+
+    /// Serves the reopens whose captures have ended.
+    fn run_reopens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut reopened = false;
+        while let Some(entry) = self.closed.next_reopen() {
+            let look = look::current(cx).clone();
+            let home = cx.try_global::<Startup>().and_then(|s| s.home.clone());
+            let result = self.tabs.insert_tab_at(
+                &entry,
+                entry.original_index,
+                home.as_deref(),
+                &look,
+                window,
+                cx,
+            );
+            if let Err(error) = result {
+                log::error!("could not reopen the tab: {error:#}");
+                self.closed.push_back(entry);
+                window.play_system_bell();
+                break;
+            }
+            reopened = true;
         }
-        self.after_focus_change(window, cx);
-        self.autosave_now(cx);
+        if reopened {
+            self.after_focus_change(window, cx);
+            self.autosave_now(cx);
+        }
         cx.notify();
     }
 
@@ -1938,14 +1951,18 @@ impl Render for KimboWindow {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
-            // Only while this window has a closed tab: File > Reopen Closed
-            // Tab shows disabled otherwise (gpui validates menu items with
+            // Only while this window has a closed tab or a close still
+            // being captured: File > Reopen Closed Tab shows disabled
+            // otherwise (gpui validates menu items with
             // `is_action_available`).
-            .when(!self.closed.is_empty(), |root| {
-                root.on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
-                    this.reopen_closed_tab(window, cx)
-                }))
-            })
+            .when(
+                !self.closed.is_empty() || self.closed.pending() > 0,
+                |root| {
+                    root.on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
+                        this.reopen_closed_tab(window, cx)
+                    }))
+                },
+            )
             .on_action(cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)))
             // Only while the bar is open: otherwise Escape in the terminal
             // finds no handler and reaches the program.

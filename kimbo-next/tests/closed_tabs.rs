@@ -541,3 +541,74 @@ async fn menu_item_follows_the_stack(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&mut vcx, handle).len(), 2);
     assert!(!available(&mut vcx), "disabled after the reopen");
 }
+
+/// Closes tab `ix` and, before its capture can end (no executor run in
+/// between), draws the next frame and presses ⌘⇧T, as a user does who
+/// presses it at once. Then lets everything finish.
+fn close_and_reopen_at_once(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    ix: usize,
+) {
+    handle
+        .update(vcx, |root, window, cx| root.close_tab(ix, window, cx))
+        .expect("window open");
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            window.is_action_available(&ReopenClosedTab, cx),
+            "⌘⇧T is live while the close is captured"
+        );
+        window.dispatch_action(Box::new(ReopenClosedTab), cx);
+    });
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
+/// The active tab's first pane holds `marker`.
+fn active_has(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, marker: &str) {
+    let ix = active(vcx, handle);
+    let pane = views(vcx, handle, ix).remove(0);
+    wait_row(vcx, &pane, SEPARATOR_ROW);
+    let rows = engine_rows(vcx, &pane);
+    assert!(
+        row_index(&rows, marker).is_some(),
+        "the reopened tab is {marker}: {rows:#?}"
+    );
+}
+
+/// ⌘⇧T pressed while the tab just closed is still being captured brings
+/// that tab back, not the one closed before it.
+#[gpui::test]
+async fn reopen_during_capture_brings_back_the_tab_just_closed(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    for name in ["older-b", "newest-c"] {
+        vcx.simulate_keystrokes("cmd-t");
+        vcx.run_until_parked();
+        let ix = active(&mut vcx, handle);
+        let pane = views(&mut vcx, handle, ix).remove(0);
+        print_marker(&mut vcx, &pane, name);
+    }
+    close_tab(&mut vcx, handle, 1);
+    wait_closed(&mut vcx, handle, 1);
+    close_and_reopen_at_once(&mut vcx, handle, 1);
+    wait_closed(&mut vcx, handle, 1);
+    assert_eq!(tab_ids(&mut vcx, handle).len(), 2);
+    active_has(&mut vcx, handle, "newest-c");
+}
+
+/// With nothing closed before, the press during the capture is not lost.
+#[gpui::test]
+async fn reopen_during_first_capture_is_not_lost(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_keystrokes("cmd-t");
+    vcx.run_until_parked();
+    let pane = views(&mut vcx, handle, 1).remove(0);
+    print_marker(&mut vcx, &pane, "only-c");
+    close_and_reopen_at_once(&mut vcx, handle, 1);
+    wait_closed(&mut vcx, handle, 0);
+    assert_eq!(tab_ids(&mut vcx, handle).len(), 2, "the tab came back");
+    active_has(&mut vcx, handle, "only-c");
+}
