@@ -39,6 +39,10 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How long a key gets to act (and a second dispatch to show) before the
 /// state is read.
 const SETTLE_MS: u64 = 300;
+/// The repeats a held key sends after its key down: macOS sends one
+/// every 83 ms after a 500 ms delay by default, so a press held a little
+/// over half a second sends one or two.
+const REPEATS: usize = 2;
 
 /// `NSEventModifierFlagCommand`, `NSEventModifierFlagShift`.
 const CMD: usize = 1 << 20;
@@ -60,9 +64,11 @@ const KEY_RIGHT: u16 = 124;
 const KEY_DOWN: u16 = 125;
 const KEY_UP: u16 = 126;
 
-const TESTS: [&str; 6] = [
+const TESTS: [&str; 8] = [
     "cmd_d_through_appkit_splits_once",
     "cmd_w_through_appkit_closes_one_pane",
+    "cmd_w_held_after_cmd_d_closes_right_pane_only",
+    "cmd_w_held_after_cmd_d_closes_left_pane_only",
     "cmd_arrows_through_appkit_move_focus",
     "cmd_shift_w_through_appkit_closes_tab",
     "cmd_n_through_appkit_opens_one_window",
@@ -227,6 +233,19 @@ impl Win {
 
     fn press(&self, code: u16, chars: &str, modifiers: usize) {
         ime::press_key(&self.ns_window, code, chars, modifiers);
+    }
+
+    /// Holds a key down as a person does who keeps it pressed a moment:
+    /// one key down, then [`REPEATS`] repeats (`isARepeat`), through this
+    /// app's event queue, waiting [`SETTLE_MS`] after the lot.
+    async fn hold(&self, cx: &mut AsyncApp, code: u16, chars: &str, modifiers: usize) {
+        ime::post_key(&self.ns_window, code, chars, modifiers, false);
+        wait(cx, 50).await;
+        for _ in 0..REPEATS {
+            ime::post_key(&self.ns_window, code, chars, modifiers, true);
+            wait(cx, 50).await;
+        }
+        wait(cx, SETTLE_MS).await;
     }
 
     fn is_open(&self, cx: &mut AsyncApp) -> bool {
@@ -417,6 +436,116 @@ async fn cmd_w_through_appkit_closes_one_pane(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
+/// How many times each two pane ⌘W test splits and closes.
+const ROUNDS: usize = 3;
+
+/// Two tabs, the front one split by a real ⌘D into [left | right], the
+/// focus moved to `close_left`'s pane, then ⌘W held down a moment (its
+/// repeats with it), [`ROUNDS`] times: each time exactly the focused pane
+/// goes, the other stays with the keys, both tabs stay and the window
+/// stays open. A second tab makes a tab closed by mistake show without
+/// closing the window. The repeats of a held ⌘W closed the pane left
+/// too, and with it the tab, only when the press lasted long enough to
+/// repeat: "sometimes" ⌘W closed the whole tab.
+async fn cmd_w_held_after_cmd_d_closes_one_of_two(
+    cx: &mut AsyncApp,
+    name: &str,
+    close_left: bool,
+) -> TestResult {
+    let win = Win::open(cx, name).await?;
+    win.window
+        .update(cx, |root, window, cx| root.new_tab(window, cx))
+        .map_err(closed)?;
+    win.wait_all_ready(cx).await?;
+    for round in 1..=ROUNDS {
+        let (_, tabs) = win.tab_panes(cx)?;
+        expect_eq(tabs.len(), 2, &format!("round {round}: tabs before ⌘D"))?;
+        let left = win.panes(cx)?;
+        expect_eq(left.len(), 1, &format!("round {round}: panes before ⌘D"))?;
+        let left = left[0];
+        win.press(KEY_D, "d", CMD);
+        wait_for(cx, "⌘D to split", |cx| {
+            win.panes(cx).map(|p| p.len() == 2).unwrap_or(false)
+        })
+        .await?;
+        win.wait_all_ready(cx).await?;
+        let panes = win.panes(cx)?;
+        expect_eq(
+            panes[0],
+            left,
+            &format!("round {round}: left pane after ⌘D"),
+        )?;
+        let right = panes[1];
+        expect_eq(
+            win.focused(cx)?,
+            (right, true),
+            &format!("round {round}: focus after ⌘D"),
+        )?;
+        let (doomed, kept) = if close_left {
+            win.press(KEY_LEFT, "\u{F702}", CMD | ARROW);
+            wait(cx, SETTLE_MS).await;
+            expect_eq(
+                win.focused(cx)?,
+                (left, true),
+                &format!("round {round}: focus after ⌘←"),
+            )?;
+            (left, right)
+        } else {
+            (right, left)
+        };
+        win.hold(cx, KEY_W, "w", CMD).await;
+        if !win.is_open(cx) {
+            return Err(format!(
+                "round {round}: one held ⌘W closed the whole window"
+            ));
+        }
+        let (front, tabs) = win.tab_panes(cx)?;
+        expect_eq(
+            tabs.len(),
+            2,
+            &format!("round {round}: tabs after one held ⌘W"),
+        )?;
+        expect_eq(
+            front,
+            1,
+            &format!("round {round}: the tab in front after ⌘W"),
+        )?;
+        expect_eq(
+            &tabs[1],
+            &vec![kept],
+            &format!("round {round}: panes after ⌘W closed {doomed:?}"),
+        )?;
+        expect_eq(
+            win.focused(cx)?,
+            (kept, true),
+            &format!("round {round}: focus after ⌘W"),
+        )?;
+    }
+    win.probe.expect_all_empty(cx, "⌘D and ⌘W").await?;
+    win.close(cx);
+    Ok(())
+}
+
+/// [left | right] by ⌘D, right focused: a held ⌘W closes right alone.
+async fn cmd_w_held_after_cmd_d_closes_right_pane_only(cx: &mut AsyncApp) -> TestResult {
+    cmd_w_held_after_cmd_d_closes_one_of_two(
+        cx,
+        "cmd_w_held_after_cmd_d_closes_right_pane_only",
+        false,
+    )
+    .await
+}
+
+/// [left | right] by ⌘D, then ⌘← to left: a held ⌘W closes left alone.
+async fn cmd_w_held_after_cmd_d_closes_left_pane_only(cx: &mut AsyncApp) -> TestResult {
+    cmd_w_held_after_cmd_d_closes_one_of_two(
+        cx,
+        "cmd_w_held_after_cmd_d_closes_left_pane_only",
+        true,
+    )
+    .await
+}
+
 /// [A | B | C], C focused: ⌘← B, ⌘↑ A, ⌘↑ C (wraps back), ⌘→ A (wraps
 /// forward), ⌘↓ B, ⌘→ C, with the keys following each time, and no
 /// program reads a byte. Three panes make the previous and the next pane
@@ -468,9 +597,10 @@ async fn cmd_arrows_through_appkit_move_focus(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
-/// Two tabs, the front one split in two: one ⌘⇧W closes that whole tab
-/// (Close Pane would close one of its panes and keep both tabs), the
-/// other tab is the one left and the window stays open.
+/// Two tabs, the front one split in two: one ⌘⇧W, held down a moment,
+/// closes that whole tab (Close Pane would close one of its panes and
+/// keep both tabs), the other tab is the one left and the window stays
+/// open (a repeat closing the last tab would close it).
 async fn cmd_shift_w_through_appkit_closes_tab(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "cmd_shift_w_through_appkit_closes_tab").await?;
     win.window
@@ -483,10 +613,9 @@ async fn cmd_shift_w_through_appkit_closes_tab(cx: &mut AsyncApp) -> TestResult 
     expect_eq(front, 1, "the new tab is in front")?;
     expect_eq(before[1].len(), 2, "panes of the front tab before ⌘⇧W")?;
     let other = before[0].clone();
-    win.press(KEY_W, "W", CMD | SHIFT);
-    wait(cx, SETTLE_MS).await;
+    win.hold(cx, KEY_W, "W", CMD | SHIFT).await;
     if !win.is_open(cx) {
-        return Err("one ⌘⇧W closed the whole window".into());
+        return Err("one held ⌘⇧W closed the whole window".into());
     }
     let (front, after) = win.tab_panes(cx)?;
     expect_eq(after.len(), 1, "tabs after one ⌘⇧W")?;
@@ -559,6 +688,12 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "cmd_d_through_appkit_splits_once" => cmd_d_through_appkit_splits_once(cx).await,
         "cmd_w_through_appkit_closes_one_pane" => cmd_w_through_appkit_closes_one_pane(cx).await,
+        "cmd_w_held_after_cmd_d_closes_right_pane_only" => {
+            cmd_w_held_after_cmd_d_closes_right_pane_only(cx).await
+        }
+        "cmd_w_held_after_cmd_d_closes_left_pane_only" => {
+            cmd_w_held_after_cmd_d_closes_left_pane_only(cx).await
+        }
         "cmd_arrows_through_appkit_move_focus" => cmd_arrows_through_appkit_move_focus(cx).await,
         "cmd_shift_w_through_appkit_closes_tab" => cmd_shift_w_through_appkit_closes_tab(cx).await,
         "cmd_n_through_appkit_opens_one_window" => cmd_n_through_appkit_opens_one_window(cx).await,
