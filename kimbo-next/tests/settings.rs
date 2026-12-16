@@ -4073,8 +4073,9 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
 
 /// Every page, section and row follows today's `src-ui/settings.ts`, the
 /// page list too. The differences kept on purpose are only settings that
-/// today's app does not have: Advanced's "Command line" section and
-/// About's "Update channel" and "Releases" rows. Today's "Tab style" row
+/// today's app does not have: Appearance's "Choose your Kimbo" section,
+/// Advanced's "Command line" section and About's "Update channel" and
+/// "Releases" rows. Today's "Tab style" row
 /// has no Kimbo Next setting yet, so it is not drawn.
 #[gpui::test]
 async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
@@ -4129,7 +4130,13 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             ],
         ),
         SettingsPage::Appearance => (
-            &["Appearance", "Notifications", "Theme", "Community gallery"],
+            &[
+                "Appearance",
+                "Notifications",
+                "Choose your Kimbo",
+                "Theme",
+                "Community gallery",
+            ],
             &["Density", "Notification position"],
         ),
         SettingsPage::Font => (
@@ -4180,5 +4187,76 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             &["Updates", "Links"],
             &["Update channel", "Updates", "Auto-update", "Releases"],
         ),
+    }
+}
+
+// ---- Choose your Kimbo ------------------------------------------------------
+
+/// A second skin made of the bundled pictures, each expression showing
+/// another one, so a switch shows in what the mascot draws.
+static MIRROR: kimbo_next::mascot::Skin = kimbo_next::mascot::Skin {
+    id: "test-mirror",
+    name: "Mirror",
+    pictures: [
+        "mascot/kimbo_happy.png",
+        "mascot/kimbo_surprised.png",
+        "mascot/kimbo_normal.png",
+    ],
+};
+
+/// What window `handle`'s mascot drew last: its picture's source and the
+/// source `skin` has for that expression.
+fn mascot_source(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    skin: &kimbo_next::mascot::Skin,
+) -> (Option<&'static str>, Option<&'static str>) {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| {
+            let m = root.mascot().read(cx);
+            (m.shown_source(), m.shown_image().map(|p| skin.path(p)))
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+async fn choosing_a_skin_switches_the_mascot_in_both_windows(cx: &mut TestAppContext) {
+    use kimbo_next::mascot::skin;
+    skin::register(&MIRROR);
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    board_size(&mut vcx_b);
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let classic = skin::skin("classic");
+    let (drawn, want) = mascot_source(&mut vcx_b, b, classic);
+    assert!(drawn.is_some(), "B draws its mascot");
+    assert_eq!(drawn, want, "B starts in Classic");
+    let view = open_page(&mut vcx_a, a, SettingsPage::Appearance);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Choose your Kimbo").as_deref(),
+        Some("Classic"),
+        "Classic is the one selected"
+    );
+    let saves = saves_run(&mut vcx_a);
+    click_on(&mut vcx_a, "skin-card:test-mirror");
+    wait_saved(&mut vcx_a);
+    assert_eq!(current_settings(&mut vcx_a).prefs.kimbo_skin, "test-mirror");
+    assert_eq!(own_prefs(&home)["kimboSkin"], "test-mirror");
+    assert!(saves_run(&mut vcx_a) > saves);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Choose your Kimbo").as_deref(),
+        Some("Mirror")
+    );
+    // A's badge is not drawn under Settings: close it to see A's too.
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert!(settings(&mut vcx_a, a).is_none(), "Settings closed");
+    for (name, handle, vcx) in [("A", a, &mut vcx_a), ("B", b, &mut vcx_b)] {
+        let (drawn, want) = mascot_source(vcx, handle, &MIRROR);
+        assert!(drawn.is_some(), "{name} draws its mascot");
+        assert_eq!(drawn, want, "{name}'s mascot switched to the new skin");
     }
 }

@@ -4,12 +4,14 @@
 
 pub mod milestones;
 pub mod motion;
+pub mod skin;
 pub mod sprite;
 pub mod state;
 pub mod view;
 
 pub use milestones::{default_mood, overlay_for, Milestones, BUBBLES};
 pub use motion::OverlayKind;
+pub use skin::{Skin, DEFAULT_SKIN, SKINS};
 pub use sprite::Picture;
 pub use state::{Mood, MoodMachine, IDLE_AFTER};
 pub use view::{emit, Mascot};

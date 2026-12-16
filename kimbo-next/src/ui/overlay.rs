@@ -220,6 +220,7 @@ pub struct PickCard {
     selected: bool,
     selector: Option<String>,
     on_pick: Option<ClickHandler>,
+    focus: Option<gpui::FocusHandle>,
     children: Vec<AnyElement>,
 }
 
@@ -234,6 +235,7 @@ pub fn pick_card(
         selected,
         selector: None,
         on_pick: None,
+        focus: None,
         children: Vec::new(),
     }
 }
@@ -251,6 +253,13 @@ impl PickCard {
         self.on_pick = Some(Rc::new(f));
         self
     }
+
+    /// Takes the keys through `handle` (the owner's Tab order) instead of
+    /// a handle of its own.
+    pub fn track_focus(mut self, handle: &gpui::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
 }
 
 impl ParentElement for PickCard {
@@ -262,7 +271,10 @@ impl ParentElement for PickCard {
 impl RenderOnce for PickCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = motion::state(self.id.clone(), window, cx);
-        let focus = super::own_focus(&self.id, window, cx);
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| super::own_focus(&self.id, window, cx));
         let ring_on = super::keyboard_focused(&focus, window);
         let look = current(cx).clone();
         let (hover, picked, ring) = state.update(cx, |m, cx| {

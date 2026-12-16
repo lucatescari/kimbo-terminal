@@ -667,6 +667,84 @@ fn mascot_picture_in_two_windows() {
     }
 }
 
+/// A second skin made of the bundled pictures: its normal picture is
+/// today's happy one, so Idle in it draws other eyes.
+static MIRROR: kimbo_next::mascot::Skin = kimbo_next::mascot::Skin {
+    id: "test-mirror",
+    name: "Mirror",
+    pictures: [
+        "mascot/kimbo_happy.png",
+        "mascot/kimbo_surprised.png",
+        "mascot/kimbo_normal.png",
+    ],
+};
+
+/// Choosing a skin redraws the mascot in both windows from that skin's
+/// pictures: Idle in two windows draws the Classic eyes, then after the
+/// switch both draw other eyes (the skin's normal picture), while the
+/// mascot still shows its Normal expression.
+fn skin_switch_redraws_the_mascot_in_two_windows() {
+    kimbo_next::mascot::skin::register(&MIRROR);
+    let mut cx = headless();
+    launch(&mut cx, "mascot-skin", None);
+    let home = support::test_home("mascot-skin-prefs");
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(
+            cx,
+            Some(kimbo_next::data::DataPaths::from_home(&home)),
+        );
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+    });
+    cx.run_until_parked();
+    let a = open(&mut cx);
+    let b = open(&mut cx);
+    let size_of = |cx: &mut HeadlessAppContext, w: WindowHandle<KimboWindow>| {
+        cx.update_window(w.into(), |_, w, _| w.viewport_size())
+            .expect("window open")
+    };
+    let eyes = |cx: &mut HeadlessAppContext, w: WindowHandle<KimboWindow>| {
+        activate(cx, w);
+        let image = capture(cx, w);
+        let scale = scale_factor(cx, w);
+        let size = size_of(cx, w);
+        eye_region(&image, scale, size)
+    };
+    let differ = |p: &[[u8; 4]], q: &[[u8; 4]]| {
+        p.iter()
+            .zip(q)
+            .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 60))
+            .count()
+    };
+    let before = [eyes(&mut cx, a), eyes(&mut cx, b)];
+    assert!(
+        differ(&before[0], &before[1]) < 20,
+        "both windows start with the same picture"
+    );
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.kimbo_skin = "test-mirror".into()));
+    cx.run_until_parked();
+    for (i, (name, w)) in [("A", a), ("B", b)].into_iter().enumerate() {
+        let after = eyes(&mut cx, w);
+        let changed = differ(&before[i], &after);
+        assert!(
+            changed > 150,
+            "window {name}: the new skin's picture shows ({changed} pixels differ)"
+        );
+        let m = cx.update(|cx| w.read(cx).expect("window open").mascot().clone());
+        assert_eq!(
+            cx.update(|cx| m.read(cx).shown_source()),
+            Some("mascot/kimbo_happy.png"),
+            "window {name}: drawn from the skin's normal picture"
+        );
+        assert_eq!(
+            cx.update(|cx| m.read(cx).shown_image()),
+            Some(kimbo_next::mascot::Picture::Normal),
+            "window {name}: still the Normal expression"
+        );
+    }
+}
+
 /// The body's motion moves the picture's pixels: Happy's bounce draws the
 /// yellow light 12 px higher at 30 % of its 1.2 s loop, and Wave's shake
 /// turns it 10 degrees at 20 %, where the frame at rest had it elsewhere.
@@ -718,7 +796,11 @@ fn mascot_motion_moves_the_picture() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
+        (
+            "skin_switch_redraws_the_mascot_in_two_windows",
+            skin_switch_redraws_the_mascot_in_two_windows,
+        ),
         (
             "image_pixels_land_on_their_cells",
             image_pixels_land_on_their_cells,

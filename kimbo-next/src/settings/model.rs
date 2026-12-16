@@ -62,6 +62,10 @@ pub struct UiPrefs {
     pub bell_sound: bool,
     pub theme_picker_mode: ThemePickerMode,
     pub last_workspace: Option<PathBuf>,
+    /// The mascot's skin id (`kimboSkin`, Kimbo Next only). Kept as
+    /// written: an id this build does not know draws the default skin
+    /// (`mascot::skin::skin`) but is not overwritten.
+    pub kimbo_skin: String,
 }
 
 impl Default for UiPrefs {
@@ -85,6 +89,7 @@ impl Default for UiPrefs {
             bell_sound: false,
             theme_picker_mode: ThemePickerMode::All,
             last_workspace: None,
+            kimbo_skin: crate::mascot::skin::DEFAULT_SKIN.into(),
         }
     }
 }
@@ -150,6 +155,9 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
         .and_then(ThemePickerMode::parse)
         .unwrap_or(d.theme_picker_mode);
     p.last_workspace = e("lastWorkspace").map(PathBuf::from);
+    if let Some(skin) = e("kimboSkin").filter(|s| !s.is_empty()) {
+        p.kimbo_skin = skin.into();
+    }
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -209,6 +217,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     if let Some(w) = &prefs.last_workspace {
         o.insert("lastWorkspace".into(), json!(w.to_string_lossy()));
     }
+    o.insert("kimboSkin".into(), json!(prefs.kimbo_skin));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -453,6 +462,22 @@ mod tests {
         fs::create_dir_all(&own).unwrap();
         let p = DataPaths::new(legacy.clone(), own.clone());
         (TempDir(dir), p, legacy, own)
+    }
+
+    #[test]
+    fn kimbo_skin_defaults_to_classic_and_round_trips() {
+        assert_eq!(UiPrefs::default().kimbo_skin, "classic");
+        let (p, _) = prefs_from_json(b"{}");
+        assert_eq!(p.kimbo_skin, "classic", "missing: the default");
+        let (p, _) = prefs_from_json(br#"{"kimboSkin": ""}"#);
+        assert_eq!(p.kimbo_skin, "classic", "empty: the default");
+        // An id this build does not know is kept (a newer build may know
+        // it); the mascot draws the default skin for it.
+        let (p, _) = prefs_from_json(br#"{"kimboSkin": "space"}"#);
+        assert_eq!(p.kimbo_skin, "space");
+        assert_eq!(crate::mascot::skin::skin(&p.kimbo_skin).id, "classic");
+        let (back, _) = prefs_from_json(&prefs_to_json(&p));
+        assert_eq!(back.kimbo_skin, "space");
     }
 
     #[test]

@@ -252,6 +252,7 @@ pub struct Mascot {
     /// What the last frame drew (`None`: no badge).
     shown_mood: Option<Mood>,
     shown_picture: Option<Picture>,
+    shown_source: Option<&'static str>,
     shown_bubble: Option<String>,
     shown_overlays: Vec<OverlayKind>,
     shown_dragging: bool,
@@ -268,6 +269,7 @@ pub struct Mascot {
     /// Redraws when the window shows or hides (gpui redraws on focus
     /// changes by itself), so the motion stops and starts with it.
     _visibility: Option<gpui::Subscription>,
+    _settings: gpui::Subscription,
     /// The local hour and the wall clock minute it was read in.
     hour_cache: std::cell::Cell<Option<(u64, u8)>>,
 }
@@ -299,6 +301,7 @@ impl Mascot {
             timer: None,
             shown_mood: None,
             shown_picture: None,
+            shown_source: None,
             shown_bubble: None,
             shown_overlays: Vec::new(),
             shown_dragging: false,
@@ -309,6 +312,9 @@ impl Mascot {
             last_pose: Rc::new(std::cell::Cell::new(Transform::IDENTITY)),
             hour_cache: Default::default(),
             _visibility: Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())),
+            // A new skin shows at once, in every window.
+            _settings: cx
+                .observe_global::<crate::settings::store::SettingsStore>(|_, cx| cx.notify()),
         };
         this.schedule(cx);
         this
@@ -385,6 +391,12 @@ impl Mascot {
         self.shown_picture
     }
 
+    /// The asset the last frame's picture came from (its skin's PNG for
+    /// that expression); `None` when no badge was drawn.
+    pub fn shown_source(&self) -> Option<&'static str> {
+        self.shown_source
+    }
+
     /// How many frames the badge's motion has drawn so far.
     pub fn motion_frames(&self) -> u64 {
         self.motion_frames.get()
@@ -414,6 +426,7 @@ impl Mascot {
     pub(crate) fn not_drawn(&mut self) {
         self.shown_mood = None;
         self.shown_picture = None;
+        self.shown_source = None;
         self.shown_bubble = None;
         self.shown_overlays.clear();
         self.shown_dragging = false;
@@ -621,6 +634,7 @@ impl Mascot {
         let mix = Ease::EASE.at((now - since) as f32 / length as f32);
         Some((
             Dress {
+                skin: dress.skin,
                 picture: dress.picture,
                 ..from
             },
@@ -878,10 +892,12 @@ impl Render for Mascot {
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();
         let dragging = self.press.is_some();
-        let dress = Dress::new(mood, dragging);
+        let dress =
+            Dress::new(mood, dragging).in_skin(&crate::settings::current(cx).prefs.kimbo_skin);
         let from = self.dress_now(dress, now, still);
         self.shown_mood = Some(mood);
         self.shown_picture = Some(dress.picture);
+        self.shown_source = Some(dress.path());
         self.shown_dragging = dragging;
         self.shown_bubble = self.bubble.as_ref().map(|b| b.text.clone());
         self.shown_overlays = self.overlays.iter().map(|o| o.kind).collect();
