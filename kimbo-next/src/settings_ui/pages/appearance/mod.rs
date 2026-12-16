@@ -1,5 +1,5 @@
 //! Appearance: density, the app icon, notifications and the themes
-//! (today's page, plus App icon, a Kimbo Next setting). The mascot's
+//! (today's page, plus App icon and Pane border, Kimbo Next settings). The mascot's
 //! skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
@@ -17,7 +17,7 @@ use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subsc
 
 use super::{PageBody, Row, Section};
 use crate::look;
-use crate::look::widgets::{chips, Select, SelectEvent};
+use crate::look::widgets::{chips, switch, Select, SelectEvent};
 use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
@@ -33,11 +33,14 @@ pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
 } else {
     "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo Next is open."
 };
+/// The single pane border switch (a Kimbo Next setting).
+pub const PANE_BORDER: &str = "Border around a single pane";
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
 pub(super) struct Appearance {
     position: gpui::Entity<Select>,
+    pane_border_focus: FocusHandle,
     grid: Grid,
     gallery: Gallery,
     _subscriptions: Vec<Subscription>,
@@ -73,6 +76,7 @@ impl Appearance {
         })];
         Appearance {
             position,
+            pane_border_focus: cx.focus_handle(),
             grid: Grid::new(cx),
             gallery: Gallery::new(cx),
             _subscriptions: subscriptions,
@@ -122,7 +126,17 @@ impl PageBody for Appearance {
         .into_any_element();
         // Today's order: Appearance (density), Notifications, then the
         // theme grid, then the community gallery (with create and import).
-        // App icon (not in today's app) sits after Density.
+        let pane_border = switch(
+            "appearance-pane-border",
+            current.prefs.pane_border_always,
+            false,
+            PANE_BORDER,
+        )
+        .track_focus(&self.pane_border_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.pane_border_always = on))
+        .into_any_element();
+        // App icon and the pane border (not in today's app) sit after
+        // Density.
         vec![
             Section {
                 label: Some("Appearance".into()),
@@ -135,6 +149,11 @@ impl PageBody for Appearance {
                         density,
                     ),
                     row(APP_ICON, APP_ICON_DESC, app_icon),
+                    row(
+                        PANE_BORDER,
+                        "Outlines the focused pane even when the tab has only one.",
+                        pane_border,
+                    ),
                 ],
             },
             Section {
@@ -173,7 +192,10 @@ impl PageBody for Appearance {
     }
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
-        let mut out = vec![(POSITION.into(), self.position.focus_handle(cx))];
+        let mut out = vec![
+            (PANE_BORDER.into(), self.pane_border_focus.clone()),
+            (POSITION.into(), self.position.focus_handle(cx)),
+        ];
         out.extend(self.grid.controls(cx));
         out.extend(self.gallery.controls());
         out

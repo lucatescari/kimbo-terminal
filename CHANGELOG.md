@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Kimbo 2: a rebuilt Kimbo, native and faster.** Your settings, themes and tabs come along.
+- **Kimbo 2: a border around a single pane, if you like it.** Settings, Appearance, Border around a single pane outlines the focused pane even when the tab has only one. It is off by default.
 - **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
 - **Kimbo Next preview: right-click in the terminal shows Copy, Paste and more.** The menu also has Select All, Clear, Split Right, Split Down and Find, each with its shortcut. With mouse reporting on, the right-click still goes to the program; hold Shift to open the menu.
 

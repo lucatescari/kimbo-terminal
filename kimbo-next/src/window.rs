@@ -2516,17 +2516,20 @@ impl Render for KimboWindow {
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);
         self.find_leaf_box.set(None);
+        let ring_always = settings::current(cx).prefs.pane_border_always;
         let ring = if self.tabs.is_empty() {
             FocusRing::default()
         } else {
             let ix = self.tabs.active();
             let panes = self.tabs.panes(ix);
             let animate = !cx.reduce_motion() && !reduce_motion(cx);
+            let outlined = panes.len() > 1 || ring_always;
             self.focus_ring
-                .observe(self.tabs.id(ix), panes.active(), panes.len(), animate)
+                .observe(self.tabs.id(ix), panes.active(), outlined, animate)
         };
         let overlays = PaneOverlays {
             ring,
+            ring_always,
             drop,
             drop_hint_box: self.drop_hint_box.clone(),
             find_bar: self

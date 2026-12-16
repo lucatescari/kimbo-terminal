@@ -766,6 +766,55 @@ fn single_pane_has_no_outline() {
     }
 }
 
+/// With "Border around a single pane" on, a single pane is outlined in
+/// accent; turned off again, the outline goes.
+fn single_pane_outlined_with_the_setting() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let accent = composite(t.accent, bg);
+        let mut cx = app_in(&theme, &format!("ring-always-{slug}"));
+        // A settings store, so the setting can change; installing it
+        // applies its theme, so the test's theme goes back on after.
+        let home = support::test_home(&format!("ring-always-prefs-{slug}"));
+        std::fs::create_dir_all(&home).expect("temp HOME");
+        cx.update(|cx| {
+            kimbo_next::settings::store::install(
+                cx,
+                Some(kimbo_next::data::DataPaths::from_home(&home)),
+            );
+            look::install(
+                cx,
+                Look {
+                    theme: theme.clone(),
+                    ..Look::builtin_default()
+                },
+            );
+            cx.set_reduce_motion(true);
+        });
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        let only = ids(&mut cx, window)[0];
+        let views = [pane_view(&mut cx, window, only)];
+        wait_for_blocks(&mut cx, window, &views);
+        let scale = scale_factor(&mut cx, window);
+        cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.pane_border_always = true));
+        cx.run_until_parked();
+        let image = capture(&mut cx, window);
+        let (l, r, _) = outline_at(&image, scale, 0.0, BOARD_WIDTH);
+        assert_within(l, accent, 1, &format!("{slug}: setting on, left edge"));
+        assert_within(r, accent, 1, &format!("{slug}: setting on, right edge"));
+        cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.pane_border_always = false));
+        cx.run_until_parked();
+        let image = capture(&mut cx, window);
+        let (l, r, _) = outline_at(&image, scale, 0.0, BOARD_WIDTH);
+        assert_within(l, bg, 1, &format!("{slug}: setting off, left edge"));
+        assert_within(r, bg, 1, &format!("{slug}: setting off, right edge"));
+    }
+}
+
 /// The outline follows a theme switch at once.
 fn outline_follows_a_theme_switch() {
     let dark = builtin("kimbo-dark").expect("built in");
@@ -787,7 +836,11 @@ fn outline_follows_a_theme_switch() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 14] = [
+        (
+            "single_pane_outlined_with_the_setting",
+            single_pane_outlined_with_the_setting,
+        ),
         ("divider_is_one_line_px", divider_is_one_line_px),
         (
             "focused_head_has_dot_unfocused_has_none",
