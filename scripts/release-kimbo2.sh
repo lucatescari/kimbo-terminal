@@ -441,7 +441,7 @@ scripts/dmg/bundle_dmg.sh \
   --app-drop-link 480 200 \
   --window-size 660 432 \
   --hide-extension "Kimbo.app" \
-  "${DMG_ARGS[@]}" \
+  ${DMG_ARGS[@]+"${DMG_ARGS[@]}"} \
   "$DMG_PATH" \
   "$DMG_STAGE"
 [[ -f "$DMG_PATH" ]] || { echo -e "${RED}DMG bundling failed.${NC}" >&2; exit 1; }
