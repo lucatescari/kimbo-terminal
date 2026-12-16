@@ -430,6 +430,13 @@ impl KimboWindow {
             if let Some(view) = this.settings.take() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
+            // The window's panes are gone for the Claude watchers.
+            for ix in 0..this.tabs.len() {
+                for pane in this.tabs.panes(ix).ids() {
+                    crate::claude::monitor::ClaudeMonitor::forget_pane(cx, pane);
+                    crate::claude::lineage::forget(cx, pane);
+                }
+            }
             SessionBook::release_key(cx, &this.key);
         });
         let focus_handle = cx.focus_handle();

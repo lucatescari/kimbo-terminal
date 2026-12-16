@@ -1148,6 +1148,12 @@ impl Tabs {
         }
         let (entry, _) = self.session_tab(ix, cx);
         let tab = self.tabs.remove(ix);
+        // Its panes are gone for the Claude watchers (a reopen makes new
+        // ones).
+        for pane in tab.panes.ids() {
+            ClaudeMonitor::forget_pane(cx, pane);
+            crate::claude::lineage::forget(cx, pane);
+        }
         if self.hovered == Some(tab.id) {
             self.hovered = None;
         }

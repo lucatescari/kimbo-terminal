@@ -279,6 +279,11 @@ impl LineageWatcher {
         self.handled.insert(key).then_some(event)
     }
 
+    /// Whether pane `pane` has state here (test seam).
+    pub fn knows(&self, pane: PaneId) -> bool {
+        self.last_seen.contains_key(&pane) || self.pending_origin.contains_key(&pane)
+    }
+
     /// Pane `pane` closed.
     pub fn forget(&mut self, pane: PaneId) {
         self.last_seen.remove(&pane);
@@ -347,11 +352,44 @@ pub fn start(cx: &mut App) {
     });
 }
 
-/// Pane `pane` closed: the watcher forgets it before its next batch.
+/// Pane `pane` closed (alone, with its tab or with its window): the
+/// watcher forgets it before its next batch, or at once in the background
+/// when no batch runs (a tick runs a batch only with a Claude session in
+/// view, so the list never waits on one).
 pub fn forget(cx: &mut App, pane: PaneId) {
-    if cx.has_global::<Lineage>() {
-        cx.global_mut::<Lineage>().closed.push(pane);
+    if !cx.has_global::<Lineage>() {
+        return;
     }
+    let state = cx.global_mut::<Lineage>();
+    state.closed.push(pane);
+    if state.busy {
+        return;
+    }
+    let closed = std::mem::take(&mut state.closed);
+    let watcher = state.watcher.clone();
+    cx.background_executor()
+        .spawn(async move {
+            let mut w = watcher.lock().unwrap_or_else(|e| e.into_inner());
+            for pane in closed {
+                w.forget(pane);
+            }
+        })
+        .detach();
+}
+
+/// Test seam: panes closed and not yet forgotten by the watcher, and
+/// whether the watcher still knows pane `pane` (blocks on its lock).
+#[doc(hidden)]
+pub fn pending_forgets(cx: &App, pane: PaneId) -> (usize, bool) {
+    let Some(state) = cx.try_global::<Lineage>() else {
+        return (0, false);
+    };
+    let knows = state
+        .watcher
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .knows(pane);
+    (state.closed.len(), knows)
 }
 
 fn on_tick(cx: &mut App, sessions: Vec<(PaneId, String, Option<PathBuf>)>) {

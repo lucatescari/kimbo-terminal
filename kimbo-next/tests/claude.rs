@@ -1195,6 +1195,57 @@ async fn a_late_split_into_a_tab_in_the_back_is_hidden(cx: &mut TestAppContext) 
     assert!(visible(&mut vcx, 0, new), "back in front, the split shows");
 }
 
+/// The branch watcher forgets a pane that closes with its tab or its
+/// window, even with no Claude session left in view (no tick batch runs
+/// then); a second window's pane is kept.
+#[gpui::test]
+async fn lineage_forgets_panes_of_closed_tabs_and_windows(cx: &mut TestAppContext) {
+    let fx = install_lineage(cx, |_| {});
+    let (a, mut avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    let (a_pane, a_shell) = panes(&mut avcx, a, 0)[0];
+    let (b_pane, b_shell) = panes(&mut bvcx, b, 0)[0];
+    claude_session(&fx, a_shell, SESSION_A);
+    claude_session(&fx, b_shell, "6523937f-34ba-4eec-b5f8-0000000000bb");
+    tick(&mut avcx);
+    let watcher = |vcx: &mut VisualTestContext, pane: PaneId| {
+        vcx.update(|_, cx| kimbo_next::claude::lineage::pending_forgets(cx, pane))
+    };
+    assert_eq!(watcher(&mut avcx, a_pane), (0, true));
+    assert_eq!(watcher(&mut avcx, b_pane), (0, true));
+
+    // A's tab closes behind a new one; B's session ends, so no tick batch
+    // runs from here on.
+    a.update(&mut avcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    avcx.run_until_parked();
+    fx.table.rows.lock().unwrap().clear();
+    a.update(&mut avcx, |root, window, cx| root.close_tab(0, window, cx))
+        .unwrap();
+    avcx.run_until_parked();
+    tick(&mut avcx);
+    assert_eq!(
+        watcher(&mut avcx, a_pane),
+        (0, false),
+        "the closed tab's pane"
+    );
+    assert_eq!(
+        watcher(&mut bvcx, b_pane),
+        (0, true),
+        "the other window's pane"
+    );
+
+    // B's window closes.
+    b.update(&mut bvcx, |_, window, _| window.remove_window())
+        .unwrap();
+    avcx.run_until_parked();
+    assert_eq!(
+        watcher(&mut avcx, b_pane),
+        (0, false),
+        "the closed window's pane"
+    );
+}
+
 #[gpui::test]
 async fn fork_target_tab(cx: &mut TestAppContext) {
     let fx = install_lineage(cx, |s| {
