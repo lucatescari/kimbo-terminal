@@ -53,17 +53,9 @@ impl Picture {
         }
     }
 
-    /// The asset path [`KimboAssets`] serves it at.
+    /// The asset path [`KimboAssets`] serves it at, in the Classic skin.
     pub fn path(self) -> &'static str {
-        match self {
-            Picture::Normal => "mascot/kimbo_normal.png",
-            Picture::Happy => "mascot/kimbo_happy.png",
-            Picture::Surprised => "mascot/kimbo_surprised.png",
-        }
-    }
-
-    fn index(self) -> usize {
-        self as usize
+        super::skin::skin(super::skin::DEFAULT_SKIN).path(self)
     }
 }
 
@@ -142,24 +134,41 @@ impl Shadow {
 /// its shadow.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dress {
+    /// The skin's index in [`super::skin::all`].
+    pub skin: usize,
     pub picture: Picture,
     pub filter: Filter,
     pub shadow: Shadow,
 }
 
 impl Dress {
+    /// In the default skin.
     pub fn new(mood: Mood, dragging: bool) -> Dress {
         Dress {
+            skin: super::skin::index_of(super::skin::DEFAULT_SKIN),
             picture: Picture::for_mood(mood),
             filter: Filter::for_mood(mood),
             shadow: if dragging { Shadow::DRAG } else { Shadow::REST },
         }
     }
 
+    /// In the skin `id` names (the default for an unknown id).
+    pub fn in_skin(self, id: &str) -> Dress {
+        Dress {
+            skin: super::skin::index_of(id),
+            ..self
+        }
+    }
+
+    /// The asset path of its picture.
+    pub fn path(self) -> &'static str {
+        super::skin::at(self.skin).path(self.picture)
+    }
+
     fn key(self, scale: f32) -> BaseKey {
         let q = |v: f32| (v * 1000.0).round() as i32;
         BaseKey(
-            self.picture,
+            self.path(),
             [
                 q(self.filter.saturate),
                 q(self.filter.brightness),
@@ -173,7 +182,7 @@ impl Dress {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BaseKey(Picture, [i32; 6]);
+struct BaseKey(&'static str, [i32; 6]);
 
 /// Premultiplied RGBA, 0 to 1.
 type Px = [f32; 4];
@@ -185,28 +194,35 @@ struct Decoded {
     px: Vec<Px>,
 }
 
-fn decoded(picture: Picture) -> &'static Decoded {
-    static ALL: [OnceLock<Decoded>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    ALL[picture.index()].get_or_init(|| {
-        let bytes = KimboAssets
-            .load(picture.path())
-            .ok()
-            .flatten()
-            .expect("the mascot PNGs are bundled");
-        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .expect("the bundled mascot PNG decodes")
-            .into_rgba8();
-        let (w, h) = (img.width() as usize, img.height() as usize);
-        let px = img
-            .pixels()
-            .map(|p| {
-                let a = f32::from(p.0[3]) / 255.0;
-                let c = |v: u8| f32::from(v) / 255.0 * a;
-                [c(p.0[0]), c(p.0[1]), c(p.0[2]), a]
-            })
-            .collect();
-        Decoded { w, h, px }
-    })
+fn decoded(path: &'static str) -> &'static Decoded {
+    static ALL: OnceLock<Mutex<HashMap<&'static str, &'static Decoded>>> = OnceLock::new();
+    let all = ALL.get_or_init(Default::default);
+    if let Some(d) = all.lock().ok().and_then(|a| a.get(path).copied()) {
+        return d;
+    }
+    let bytes = KimboAssets
+        .load(path)
+        .ok()
+        .flatten()
+        .expect("the mascot PNGs are bundled");
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .expect("the bundled mascot PNG decodes")
+        .into_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let px = img
+        .pixels()
+        .map(|p| {
+            let a = f32::from(p.0[3]) / 255.0;
+            let c = |v: u8| f32::from(v) / 255.0 * a;
+            [c(p.0[0]), c(p.0[1]), c(p.0[2]), a]
+        })
+        .collect();
+    // Decoded once per picture for the life of the app (a few skins).
+    let d: &'static Decoded = Box::leak(Box::new(Decoded { w, h, px }));
+    if let Ok(mut a) = all.lock() {
+        a.insert(path, d);
+    }
+    d
 }
 
 /// A dressed picture in its box at one scale, before any transform.
@@ -251,9 +267,19 @@ impl Base {
 /// Where the contained picture lies in its box: (x, y, width, height) in
 /// points from the box's top left (`background-size: contain`, centred).
 pub fn contained_rect() -> (f32, f32, f32, f32) {
-    let (w, h) = (PNG_SIZE.0 as f32, PNG_SIZE.1 as f32);
-    let height = BOX * h / w;
-    (0.0, (BOX - height) / 2.0, BOX, height)
+    contained_in_box(PNG_SIZE.0 as f32, PNG_SIZE.1 as f32)
+}
+
+/// [`contained_rect`] for a picture `w` x `h` (a skin's PNGs may have
+/// their own size).
+pub fn contained_in_box(w: f32, h: f32) -> (f32, f32, f32, f32) {
+    if w >= h {
+        let height = BOX * h / w;
+        (0.0, (BOX - height) / 2.0, BOX, height)
+    } else {
+        let width = BOX * w / h;
+        ((BOX - width) / 2.0, 0.0, width, BOX)
+    }
 }
 
 /// Area-averages `src` into a `w` x `h` image (the browser's high
@@ -345,16 +371,17 @@ fn blur(a: &[f32], n: usize, sigma: f32) -> Vec<f32> {
 
 fn build_base(dress: Dress, scale: f32) -> Base {
     let n = ((BOX + 2.0 * SHADOW_ROOM) * scale).round() as usize;
-    let (_, top, width, height) = contained_rect();
+    let source = decoded(dress.path());
+    let (left, top, width, height) = contained_in_box(source.w as f32, source.h as f32);
     let (rw, rh) = (
         (width * scale).round() as usize,
         (height * scale).round() as usize,
     );
     let (x0, y0) = (
-        (SHADOW_ROOM * scale).round() as usize,
+        ((SHADOW_ROOM + left) * scale).round() as usize,
         ((SHADOW_ROOM + top) * scale).round() as usize,
     );
-    let picture = resample(decoded(dress.picture), rw, rh);
+    let picture = resample(source, rw, rh);
     let mut img = vec![[0.0f32; 4]; n * n];
     for y in 0..rh {
         for x in 0..rw {
@@ -492,7 +519,7 @@ mod tests {
     #[test]
     fn every_picture_is_bundled_and_decodes() {
         for p in Picture::ALL {
-            let d = decoded(p);
+            let d = decoded(p.path());
             assert_eq!((d.w as u32, d.h as u32), PNG_SIZE, "{p:?}");
         }
         assert_eq!(Picture::for_mood(Mood::Idle), Picture::Normal);

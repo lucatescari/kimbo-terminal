@@ -130,8 +130,16 @@ macro_rules! mascot {
     };
 }
 
+/// The app icon (today's `src-ui/public/app-icon.png`, 256 x 256): where
+/// Kimbo the app is meant, as in the About page and the welcome popup.
+pub const APP_ICON: &str = "app-icon.png";
+
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 33] = [
+const ASSETS: [(&str, &[u8]); 34] = [
+    (
+        APP_ICON,
+        include_bytes!("../../assets/app-icon.png") as &[u8],
+    ),
     mascot!("kimbo_normal.png"),
     mascot!("kimbo_happy.png"),
     mascot!("kimbo_surprised.png"),
@@ -208,6 +216,11 @@ mod tests {
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
         assert_eq!(KimboAssets.list("icons/").unwrap().len(), 30);
         assert_eq!(KimboAssets.list("mascot/").unwrap().len(), 3);
+        let icon = KimboAssets
+            .load(APP_ICON)
+            .unwrap()
+            .expect("the app icon is bundled");
+        assert_eq!(&icon[1..4], b"PNG");
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

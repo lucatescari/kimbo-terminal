@@ -37,6 +37,7 @@ pub mod term_view;
 pub mod text;
 pub mod themes;
 pub mod toast;
+pub mod ui;
 pub mod updater;
 pub mod version;
 pub mod welcome;

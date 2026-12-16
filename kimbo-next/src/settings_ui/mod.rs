@@ -33,7 +33,8 @@ use gpui::{
 
 use crate::controls::{perform, WindowControl};
 use crate::look::metrics::{
-    LINE, RADIUS_DIALOG, RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV_WIDTH, SETTINGS_WIDTH,
+    LINE, RADIUS_DIALOG, RADIUS_PILL, SETTINGS_HEIGHT, SETTINGS_NAV_WIDTH,
+    SETTINGS_ROW_STACK_BELOW, SETTINGS_WIDTH,
 };
 use crate::look::ui::{floating_layer, key_cap};
 use crate::look::widgets::{self, nav_item, section_label, settings_row_code, Probe};
@@ -248,6 +249,8 @@ pub struct SettingsView {
     rows_shown: Vec<(SharedString, Option<SharedString>)>,
     /// The section labels as last drawn.
     sections_shown: Vec<SharedString>,
+    /// The scrim and dialog entering.
+    modal: widgets::ModalMotion,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -306,6 +309,7 @@ impl SettingsView {
             heading_shown: SharedString::default(),
             rows_shown: Vec::new(),
             sections_shown: Vec::new(),
+            modal: widgets::ModalMotion::new(),
             _subscriptions: vec![focus_out, store],
         }
     }
@@ -547,8 +551,9 @@ impl SettingsView {
             .child(close)
     }
 
-    fn content(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn content(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look::current(cx).clone();
+        let stacked = rows_stack(width);
         let density = settings::current(cx).prefs.density;
         let title = self.page.title();
         self.heading_shown = title.into();
@@ -624,6 +629,7 @@ impl SettingsView {
                         row.control,
                         r + 1 == count,
                         density,
+                        stacked,
                     )
                     .debug_selector(move || row_selector(ix))
                     .probe(row_selector(ix)),
@@ -651,6 +657,13 @@ impl SettingsView {
             .px(px(CONTENT_PAD_X))
             .children(children)
     }
+}
+
+/// Whether a dialog `width` wide stacks its rows: its content (the
+/// dialog less the nav and the content's side padding) is narrower than
+/// [`SETTINGS_ROW_STACK_BELOW`].
+pub fn rows_stack(width: f32) -> bool {
+    width - SETTINGS_NAV_WIDTH - 2.0 * CONTENT_PAD_X < SETTINGS_ROW_STACK_BELOW
 }
 
 /// `description` cut into the pieces it wraps at, each with whether it is
@@ -693,12 +706,13 @@ fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
         let look = look::current(cx).clone();
         let viewport = window.viewport_size();
         let (w, h) = dialog_size(f32::from(viewport.width), f32::from(viewport.height));
         let nav = self.nav(cx);
         self.body.before_draw(window, cx);
-        let content = self.content(cx);
+        let content = self.content(w, cx);
         let dialog = floating_layer(
             &look,
             div()
@@ -753,6 +767,7 @@ impl Render for SettingsView {
         .children(self.overlay.clone().map(|overlay| {
             deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay)).with_priority(2)
         }));
+        let dialog = widgets::dialog_card(dialog, presence);
         // The scrim over the whole window: nothing under it (terminal,
         // title bar, tab row) sees the pointer while the dialog is open.
         div()
@@ -764,7 +779,7 @@ impl Render for SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(look.color(TokenKey::Scrim))
+            .bg(widgets::scrim(&look, presence))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -790,6 +805,16 @@ impl Render for SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_stack_only_in_a_narrow_dialog() {
+        // 920 wide: 620 of content, rows side by side.
+        assert!(!rows_stack(dialog_size(1280.0, 800.0).0));
+        // The narrowest window: 568 wide, 268 of content, rows stacked.
+        assert!(rows_stack(dialog_size(600.0, 400.0).0));
+        assert!(!rows_stack(220.0 + 80.0 + 440.0));
+        assert!(rows_stack(220.0 + 80.0 + 439.0));
+    }
 
     #[test]
     fn dialog_size_fits_the_window() {

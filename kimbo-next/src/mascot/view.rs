@@ -30,9 +30,9 @@ use super::sprite::{self, Dress, Filter, Picture, BOX, ROOM};
 use super::{on_mood, react, KimboEvent, Milestones, Mood, MoodMachine, Now, Reaction};
 use crate::chrome::mascot::{badge_origin, LABEL};
 use crate::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH, LISTBOX_WINDOW_MARGIN};
-use crate::look::widgets::swallow_mouse;
 use crate::look::{self, Look, TokenKey};
 use crate::settings_ui::SettingsPage;
+use crate::ui::{entering, menu_item, menu_panel};
 use crate::KimboWindow;
 
 /// How long a bubble stays (`setTimeout(.., 2500)`).
@@ -59,13 +59,7 @@ const BUBBLE_PAD_Y: f32 = 4.0;
 const BUBBLE_RADIUS: f32 = 10.0;
 const BUBBLE_GAP: f32 = 6.0;
 const BUBBLE_TAIL: f32 = 4.0;
-/// `.kimbo-menu`: 13 px, radius 6, padding 4 0, items 6 14, at least
-/// 160 wide, `box-shadow: 0 4px 12px rgba(0,0,0,0.4)`.
-const MENU_TEXT: f32 = 13.0;
-const MENU_RADIUS: f32 = 6.0;
-const MENU_PAD_Y: f32 = 4.0;
-const MENU_ITEM_PAD_X: f32 = 14.0;
-const MENU_ITEM_PAD_Y: f32 = 6.0;
+/// The menu is at least as wide as today's `.kimbo-menu`.
 const MENU_MIN_WIDTH: f32 = 160.0;
 /// CSS's `line-height: normal` for the system font, near enough.
 const LINE_NORMAL: f32 = 1.2;
@@ -258,6 +252,7 @@ pub struct Mascot {
     /// What the last frame drew (`None`: no badge).
     shown_mood: Option<Mood>,
     shown_picture: Option<Picture>,
+    shown_source: Option<&'static str>,
     shown_bubble: Option<String>,
     shown_overlays: Vec<OverlayKind>,
     shown_dragging: bool,
@@ -274,6 +269,7 @@ pub struct Mascot {
     /// Redraws when the window shows or hides (gpui redraws on focus
     /// changes by itself), so the motion stops and starts with it.
     _visibility: Option<gpui::Subscription>,
+    _settings: gpui::Subscription,
     /// The local hour and the wall clock minute it was read in.
     hour_cache: std::cell::Cell<Option<(u64, u8)>>,
 }
@@ -305,6 +301,7 @@ impl Mascot {
             timer: None,
             shown_mood: None,
             shown_picture: None,
+            shown_source: None,
             shown_bubble: None,
             shown_overlays: Vec::new(),
             shown_dragging: false,
@@ -315,6 +312,9 @@ impl Mascot {
             last_pose: Rc::new(std::cell::Cell::new(Transform::IDENTITY)),
             hour_cache: Default::default(),
             _visibility: Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())),
+            // A new skin shows at once, in every window.
+            _settings: cx
+                .observe_global::<crate::settings::store::SettingsStore>(|_, cx| cx.notify()),
         };
         this.schedule(cx);
         this
@@ -391,6 +391,12 @@ impl Mascot {
         self.shown_picture
     }
 
+    /// The asset the last frame's picture came from (its skin's PNG for
+    /// that expression); `None` when no badge was drawn.
+    pub fn shown_source(&self) -> Option<&'static str> {
+        self.shown_source
+    }
+
     /// How many frames the badge's motion has drawn so far.
     pub fn motion_frames(&self) -> u64 {
         self.motion_frames.get()
@@ -420,6 +426,7 @@ impl Mascot {
     pub(crate) fn not_drawn(&mut self) {
         self.shown_mood = None;
         self.shown_picture = None;
+        self.shown_source = None;
         self.shown_bubble = None;
         self.shown_overlays.clear();
         self.shown_dragging = false;
@@ -627,6 +634,7 @@ impl Mascot {
         let mix = Ease::EASE.at((now - since) as f32 / length as f32);
         Some((
             Dress {
+                skin: dress.skin,
                 picture: dress.picture,
                 ..from
             },
@@ -884,10 +892,12 @@ impl Render for Mascot {
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();
         let dragging = self.press.is_some();
-        let dress = Dress::new(mood, dragging);
+        let dress =
+            Dress::new(mood, dragging).in_skin(&crate::settings::current(cx).prefs.kimbo_skin);
         let from = self.dress_now(dress, now, still);
         self.shown_mood = Some(mood);
         self.shown_picture = Some(dress.picture);
+        self.shown_source = Some(dress.path());
         self.shown_dragging = dragging;
         self.shown_bubble = self.bubble.as_ref().map(|b| b.text.clone());
         self.shown_overlays = self.overlays.iter().map(|o| o.kind).collect();
@@ -1066,93 +1076,46 @@ fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
     )
 }
 
-/// The right click menu, as today's `.kimbo-menu`.
+/// The right click menu: the kit's menu (the tab menu's look), entering
+/// as a popover does.
 fn menu(
     look: &Look,
     at: Point<Pixels>,
     mascot: &Entity<Mascot>,
     root: &WeakEntity<KimboWindow>,
 ) -> AnyElement {
-    // `:hover` paints `--active-border` with `--bg` text: the accent and
-    // the theme's own ground (without the window's opacity).
-    let bg = look.tokens().get(TokenKey::Bg);
-    let on_hover: Hsla = Rgba {
-        r: f32::from(bg.r) / 255.0,
-        g: f32::from(bg.g) / 255.0,
-        b: f32::from(bg.b) / 255.0,
-        a: 1.0,
-    }
-    .into();
-    let accent = look.color(TokenKey::Accent);
-    let item = |label: &'static str| {
-        div()
-            .id(label)
-            .debug_selector(move || format!("mascot-menu-item:{label}"))
-            .role(Role::MenuItem)
-            .aria_label(label)
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(px(MENU_ITEM_PAD_X))
-            .py(px(MENU_ITEM_PAD_Y))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .text_color(look.color(TokenKey::Fg))
-            .hover(move |style| style.bg(accent).text_color(on_hover))
-            .child(label)
-    };
     let hide = mascot.downgrade();
     let open = mascot.downgrade();
     let outside = mascot.downgrade();
     let window_root = root.clone();
-    let list = swallow_mouse(
-        div()
-            .id("mascot-menu")
-            .debug_selector(|| "mascot-menu".into())
-            .role(Role::Menu)
-            .aria_label("Kimbo menu")
-            .occlude()
-            .flex()
-            .flex_col()
-            .min_w(px(MENU_MIN_WIDTH))
-            .py(px(MENU_PAD_Y))
-            .rounded(px(MENU_RADIUS))
-            .border_1()
-            .border_color(look.color(TokenKey::Line))
-            .bg(look.color(TokenKey::Surface))
-            .shadow(vec![BoxShadow {
-                color: Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 0.0,
-                    a: 0.4,
-                },
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(12.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-            .font_family(SYSTEM_FONT)
-            .text_size(px(MENU_TEXT))
-            .line_height(px(MENU_TEXT * LINE_NORMAL)),
-    )
-    .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-        let _ = outside.update(cx, |m, cx| m.close_menu(cx));
-    })
-    .child(item(HIDE_ITEM).on_click(move |_, _, cx| {
-        let _ = hide.update(cx, |m, cx| m.hide_for_session(cx));
-    }))
-    .child(item(SETTINGS_ITEM).on_click(move |_, window, cx| {
-        let _ = open.update(cx, |m, cx| m.close_menu(cx));
-        let _ = window_root.update(cx, |w, cx| {
-            w.open_settings(Some(SettingsPage::Kimbo), window, cx)
-        });
-    }));
+    let list = menu_panel(look, "mascot-menu", "Kimbo menu")
+        .debug_selector(|| "mascot-menu".into())
+        .min_w(px(MENU_MIN_WIDTH))
+        .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
+            let _ = outside.update(cx, |m, cx| m.close_menu(cx));
+        })
+        .child(
+            menu_item(HIDE_ITEM, HIDE_ITEM)
+                .selector(format!("mascot-menu-item:{HIDE_ITEM}"))
+                .on_click(move |_, cx| {
+                    let _ = hide.update(cx, |m, cx| m.hide_for_session(cx));
+                }),
+        )
+        .child(
+            menu_item(SETTINGS_ITEM, SETTINGS_ITEM)
+                .selector(format!("mascot-menu-item:{SETTINGS_ITEM}"))
+                .on_click(move |window, cx| {
+                    let _ = open.update(cx, |m, cx| m.close_menu(cx));
+                    let _ = window_root.update(cx, |w, cx| {
+                        w.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                    });
+                }),
+        );
     deferred(
         anchored()
             .position(point(at.x, at.y))
             .snap_to_window_with_margin(px(LISTBOX_WINDOW_MARGIN))
-            .child(list),
+            .child(entering("mascot-menu-entering", list)),
     )
     .with_priority(1)
     .into_any_element()

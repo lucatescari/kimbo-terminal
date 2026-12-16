@@ -1918,7 +1918,7 @@ impl KimboWindow {
     /// Dismisses a toast: it plays its exit (none with reduce motion), then
     /// goes. An unknown or already leaving id does nothing.
     pub fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
-        let reduce = cx.reduce_motion();
+        let reduce = crate::ui::motion::reduced(cx);
         let Some(ix) = self
             .toasts
             .entries
@@ -2826,7 +2826,7 @@ impl Render for KimboWindow {
             // Last of all, and deferred above the other deferred layers:
             // over the palette, Settings, the welcome (also when Settings
             // draws it) and an open listbox.
-            .children(toast_layer(&self.toasts, cx))
+            .children(toast_layer(&mut self.toasts, window, cx))
     }
 }
 

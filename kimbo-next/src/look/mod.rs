@@ -12,14 +12,15 @@ pub mod metrics;
 pub mod sources;
 pub mod text;
 pub mod ui;
-pub mod widgets;
+/// The UI kit's components, under their old path.
+pub use crate::ui as widgets;
 
 use crate::themes::builtin::{builtin, BUILTIN_SLUGS};
 use gpui::{App, Global, Hsla, Rgba};
 pub use kimbo_config::look::{Base, Color, TokenKey, Tokens};
 use kimbo_config::look::{LookTheme, MascotSettings, TerminalFont, ThemeDirs, ThemeEntry};
 
-pub use icons::{Icon, KimboAssets};
+pub use icons::{Icon, KimboAssets, APP_ICON};
 
 /// The look every window draws with.
 #[derive(Clone, Debug, PartialEq)]

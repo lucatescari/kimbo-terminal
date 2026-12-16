@@ -999,7 +999,7 @@ fn welcome_where_the_board_has_it() {
             .update(&mut cx, |root, window, cx| root.show_welcome(window, cx))
             .expect("window open");
         cx.run_until_parked();
-        let image = frame(&mut cx, window);
+        let image = icon_drawn(&mut cx, window, "welcome-logo");
         let card = bounds(window, "welcome");
         assert_eq!(
             (left(card), f32::from(card.size.width), top(card)),
@@ -1007,16 +1007,27 @@ fn welcome_where_the_board_has_it() {
             "{slug}: the welcome card's x, width and top"
         );
         let card_surface = |x: f32, y: f32| surface_of(t, px_at(&before, scale, x, y));
-        // The logo tile: 44 px, after the 1 px edge and the 28 px pad.
-        let (lx, ly) = (
-            left(card) + LINE + 28.0 + 4.0,
-            top(card) + LINE + 28.0 + 22.0,
+        // The logo: 44 px, after the 1 px edge and the 28 px pad. It is
+        // the app icon now (was an accent tile with `>_<`): its light
+        // frame at the left edge, its dark screen inside.
+        let logo = bounds(window, "welcome-logo");
+        assert_eq!(
+            (left(logo), top(logo), f32::from(logo.size.width)),
+            (left(card) + LINE + 28.0, top(card) + LINE + 28.0, 44.0),
+            "{slug}: the logo's place and size"
         );
         assert_within(
-            px_at(&image, scale, lx, ly),
-            composite(t.accent, card_surface(lx, ly)),
-            1,
-            &format!("{slug}: the logo tile is accent"),
+            px_at(&image, scale, left(logo) + 4.0, top(logo) + 22.0),
+            ICON_FRAME,
+            8,
+            &format!("{slug}: the logo's light frame"),
+        );
+        let (sx, sy) = icon_screen(logo);
+        assert_within(
+            px_at(&image, scale, sx, sy),
+            ICON_SCREEN,
+            8,
+            &format!("{slug}: the logo's dark screen"),
         );
         let ok = bounds(window, "welcome-ok");
         let (ox, oy) = (left(ok) + 6.0, centre_y(ok));
@@ -1065,6 +1076,439 @@ fn settings_fit_the_min_window() {
     );
 }
 
+/// Every pixel of `image` in the box `x0..x1` by `y0..y1` (points) is
+/// `want`, give or take 1.
+fn assert_blank(
+    image: &RgbaImage,
+    scale: f32,
+    (x0, x1): (f32, f32),
+    (y0, y1): (f32, f32),
+    want: [u8; 4],
+    what: &str,
+) {
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            assert_within(
+                px_at(image, scale, x, y),
+                want,
+                1,
+                &format!("{what} at ({x}, {y})"),
+            );
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+}
+
+const CRASH: &str = "Send anonymous crash reports";
+
+/// The crash report row's long description wraps inside its column: it
+/// takes more than one line, the gap before the switch and everything
+/// under the switch stay the content's surface (it ran on under the
+/// switch, cut off at the edge), and the switch sits centred on the text.
+fn long_description_wraps_beside_its_control() {
+    for_themes(
+        "wrap",
+        BOARD,
+        SettingsPage::Advanced,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let scale = scale_factor(cx, window);
+            let row_name = row_selector(6);
+            let image = reveal(cx, window, &row_name);
+            let surface = content_surface(&image, scale);
+            let row = bounds(window, &row_name);
+            let control = bounds(window, &format!("switch:{CRASH}"));
+            // Pad 14 twice, the 18 px title, 2, then 16 px lines.
+            assert!(
+                f32::from(row.size.height) >= 28.0 + 18.0 + 2.0 + 2.0 * 16.0,
+                "{slug}: the description takes two lines or more ({row:?})"
+            );
+            assert!(
+                (centre_y(control) - centre_y(row)).abs() <= 1.0,
+                "{slug}: the switch {control:?} is centred on the row {row:?}"
+            );
+            assert!(
+                (right(control) - right(row)).abs() <= 0.5,
+                "{slug}: the switch ends the row"
+            );
+            let gap = kimbo_next::look::metrics::SETTINGS_ROW_GAP;
+            assert_blank(
+                &image,
+                scale,
+                (left(control) - gap + 1.0, left(control) - 1.0),
+                (top(row) + 1.0, bottom(row) - 2.0),
+                surface,
+                &format!("{slug}: the gap before the switch"),
+            );
+            assert_blank(
+                &image,
+                scale,
+                (left(control), right(control)),
+                (bottom(control) + 3.0, bottom(row) - 2.0),
+                surface,
+                &format!("{slug}: under the switch"),
+            );
+            assert_blank(
+                &image,
+                scale,
+                (left(control), right(control)),
+                (top(row) + 1.0, top(control) - 3.0),
+                surface,
+                &format!("{slug}: over the switch"),
+            );
+        },
+    );
+}
+
+/// In the smallest window every row of every page stacks its control
+/// under its text and nothing runs past it: the content's right padding
+/// beside each row is the surface, and each row's control lies inside it.
+fn no_row_overflows_the_narrowest_settings() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("narrow-{slug}"));
+        let window = board(&mut cx, MIN_WINDOW);
+        for page in SettingsPage::ALL {
+            open_settings(&mut cx, window, page);
+            let view = settings_view(&mut cx, window);
+            let count = cx.update(|cx| view.read(cx).rows_shown().len());
+            let scale = scale_factor(&mut cx, window);
+            for ix in 0..count {
+                let name = row_selector(ix);
+                let image = reveal(&mut cx, window, &name);
+                let surface = content_surface_narrow(&image, scale, window);
+                let row = bounds(window, &name);
+                let content = bounds(window, "settings-content");
+                assert!(
+                    right(row) <= right(content),
+                    "{slug} {page:?} row {ix}: {row:?} inside {content:?}"
+                );
+                assert_blank(
+                    &image,
+                    scale,
+                    (right(row) + 2.0, right(content) - 8.0),
+                    (top(row) + 1.0, bottom(row) - 1.0),
+                    surface,
+                    &format!("{slug} {page:?} row {ix}: right of the row"),
+                );
+            }
+        }
+    }
+}
+
+/// The content's surface in a narrow window: a point of its top padding.
+fn content_surface_narrow(
+    image: &RgbaImage,
+    scale: f32,
+    window: WindowHandle<KimboWindow>,
+) -> [u8; 4] {
+    let content = bounds(window, "settings-content");
+    px_at(image, scale, right(content) - 8.0, top(content) + 8.0)
+}
+
+/// The app icon's light frame and dark screen: colours of the PNG that
+/// no theme token has.
+const ICON_FRAME: [u8; 4] = [237, 237, 234, 255];
+const ICON_SCREEN: [u8; 4] = [39, 47, 58, 255];
+
+/// A point of the icon's dark screen in the box `logo`.
+fn icon_screen(logo: Bounds<Pixels>) -> (f32, f32) {
+    let size = f32::from(logo.size.width);
+    (left(logo) + 0.35 * size, top(logo) + 0.40 * size)
+}
+
+/// Frames until the app icon in the probed box `name` shows (the PNG
+/// decodes off the main thread), and that frame.
+fn icon_drawn(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    name: &str,
+) -> RgbaImage {
+    let scale = scale_factor(cx, window);
+    let mut image = frame(cx, window);
+    for _ in 0..50 {
+        let (x, y) = icon_screen(bounds(window, name));
+        let got = px_at(&image, scale, x, y);
+        if (0..3).all(|i| got[i].abs_diff(ICON_SCREEN[i]) <= 8) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        image = frame(cx, window);
+    }
+    image
+}
+
+/// The About page's icon box shows the app icon's PNG, not text: its
+/// light frame near the top left corner and its dark screen inside (the
+/// old box was an accent tile with `>_<`).
+fn about_icon_is_the_app_icon() {
+    for_themes(
+        "about-icon",
+        BOARD,
+        SettingsPage::About,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let scale = scale_factor(cx, window);
+            let image = icon_drawn(cx, window, "about-logo");
+            let logo = bounds(window, "about-logo");
+            assert_eq!(
+                f32::from(logo.size.width),
+                44.0,
+                "{slug}: the icon box is 44 px"
+            );
+            let (x, y) = icon_screen(logo);
+            assert_within(
+                px_at(&image, scale, x, y),
+                ICON_SCREEN,
+                8,
+                &format!("{slug}: the icon's dark screen"),
+            );
+            let size = f32::from(logo.size.width);
+            assert_within(
+                px_at(
+                    &image,
+                    scale,
+                    left(logo) + 0.14 * size,
+                    top(logo) + 0.14 * size,
+                ),
+                ICON_FRAME,
+                8,
+                &format!("{slug}: the icon's light frame"),
+            );
+        },
+    );
+}
+
+// ---- The kit's motion in real frames ----------------------------------------
+
+/// Turns the kit's motion on (the suite runs reduced) for the window in
+/// front, which is active: ruling P6C-2 lets it move.
+fn motion_on(cx: &mut HeadlessAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(false);
+        cx.set_global(kimbo_next::tab_drag::ReduceMotion(false));
+    });
+}
+
+/// Moves the test clock on by `ms` and draws a fresh frame.
+fn after(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, ms: u64) -> RgbaImage {
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+    frame(cx, window)
+}
+
+/// The knob's centre, from the track's left edge.
+fn knob_centre(window: WindowHandle<KimboWindow>, label: &str) -> f32 {
+    let track = bounds(window, &format!("switch:{label}"));
+    let knob = bounds(window, &format!("switch-knob:{label}"));
+    left(knob) + f32::from(knob.size.width) / 2.0 - left(track)
+}
+
+/// A click on a switch glides its knob: 40 ms in, the knob is drawn
+/// between its two rests; once the glide has played it rests on the other
+/// side, and the track is accent when on.
+fn switch_knob_glides_mid_frame() {
+    for_themes(
+        "glide",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            motion_on(cx);
+            let image = reveal(cx, window, &format!("switch:{SHOW_WELCOME}"));
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let start = knob_centre(window, SHOW_WELCOME);
+            let (off, on) = (
+                SWITCH_INSET + SWITCH_KNOB / 2.0,
+                SWITCH_WIDTH - SWITCH_INSET - SWITCH_KNOB / 2.0,
+            );
+            assert!(
+                (start - off).abs() < 0.5 || (start - on).abs() < 0.5,
+                "{slug}: the knob rests at a side ({start})"
+            );
+            let end = if (start - off).abs() < 0.5 { on } else { off };
+            let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+            click(cx, window, track.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let mid = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                mid > off + 1.0 && mid < on - 1.0,
+                "{slug}: 40 ms in, the knob is on its way ({mid}, rests {off} and {on})"
+            );
+            let image = after(cx, window, 400);
+            let rest = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                (rest - end).abs() < 0.5,
+                "{slug}: the knob came to rest at {end} ({rest})"
+            );
+            if end == on {
+                let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+                assert_within(
+                    px_at(&image, scale, left(track) + 5.0, centre_y(track)),
+                    composite(t.accent, surface),
+                    2,
+                    &format!("{slug}: the track is accent once on"),
+                );
+            }
+        },
+    );
+}
+
+/// With reduced motion the same click puts the knob at its new rest in
+/// the very next frame, no clock moved.
+fn reduced_motion_makes_the_kit_instant() {
+    for_themes(
+        "instant",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let _ = reveal(cx, window, &format!("switch:{SHOW_WELCOME}"));
+            let start = knob_centre(window, SHOW_WELCOME);
+            let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+            click(cx, window, track.center());
+            let _ = frame(cx, window);
+            let now = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                (now - start).abs() > SWITCH_WIDTH - 2.0 * SWITCH_INSET - SWITCH_KNOB - 0.5,
+                "{slug}: the knob moved all the way at once ({start} to {now})"
+            );
+        },
+    );
+}
+
+const DENSITY_ID: &str = "appearance-density";
+
+/// The segmented control's accent pill slides from Comfortable to Roomy:
+/// between them 40 ms in, under Roomy once at rest, where Roomy's left
+/// edge is accent and Comfortable's the track's raised fill.
+fn segmented_pill_slides_mid_frame() {
+    for_themes(
+        "segmented",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            motion_on(cx);
+            let pill = format!("segmented-pill:{DENSITY_ID}");
+            let image = reveal(cx, window, &pill);
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let start = left(bounds(window, &pill));
+            let comfortable = bounds(window, "chip:Comfortable");
+            assert!(
+                (start - left(comfortable)).abs() < 1.0,
+                "{slug}: the pill starts under Comfortable"
+            );
+            let roomy = bounds(window, "chip:Roomy");
+            click(cx, window, roomy.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let mid = left(bounds(window, &pill));
+            assert!(
+                mid > start + 1.0 && mid < left(roomy) - 1.0,
+                "{slug}: 40 ms in, the pill is between ({start} < {mid} < {})",
+                left(roomy)
+            );
+            let image = after(cx, window, 400);
+            let rest = bounds(window, &pill);
+            assert!(
+                (left(rest) - left(roomy)).abs() < 1.0,
+                "{slug}: the pill rests under Roomy"
+            );
+            assert_within(
+                px_at(&image, scale, left(roomy) + 3.0, centre_y(roomy)),
+                composite(t.accent, surface),
+                2,
+                &format!("{slug}: under Roomy is accent"),
+            );
+            assert_within(
+                px_at(
+                    &image,
+                    scale,
+                    left(comfortable) + 3.0,
+                    centre_y(comfortable),
+                ),
+                composite(t.raised, surface),
+                2,
+                &format!("{slug}: Comfortable shows the track's raised fill"),
+            );
+        },
+    );
+}
+
+const POSITION_LABEL: &str = "Notification position";
+
+/// The select's menu opens from its anchor: 40 ms in, its panel is
+/// smaller than the menu's box and partly see-through over the content;
+/// once open, it fills the box.
+fn select_menu_opening_frames() {
+    for_themes(
+        "select-open",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            motion_on(cx);
+            let trigger_name = format!("select:{POSITION_LABEL}");
+            let _ = reveal(cx, window, &trigger_name);
+            let trigger = bounds(window, &trigger_name);
+            click(cx, window, trigger.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
+            let panel = bounds(window, &format!("listbox-panel:{POSITION_LABEL}"));
+            assert!(
+                f32::from(panel.size.height) < f32::from(full.size.height) - 1.0
+                    && f32::from(panel.size.width) < f32::from(full.size.width) - 1.0,
+                "{slug}: 40 ms in, the panel {panel:?} is still growing inside {full:?}"
+            );
+            let _ = after(cx, window, 400);
+            let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
+            let panel = bounds(window, &format!("listbox-panel:{POSITION_LABEL}"));
+            assert!(
+                (f32::from(panel.size.height) - f32::from(full.size.height)).abs() < 1.0
+                    && (left(panel) - left(full)).abs() < 1.0
+                    && (top(panel) - top(full)).abs() < 1.0,
+                "{slug}: open, the panel {panel:?} fills its box {full:?}"
+            );
+        },
+    );
+}
+
+/// The skin picker's single Classic card is selected: ringed in accent
+/// just outside its edge, in both themes.
+fn skin_card_ring_is_accent() {
+    for_themes(
+        "skin-card",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let image = reveal(cx, window, "skin-card:classic");
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let card = bounds(window, "skin-card:classic");
+            assert_within(
+                px_at(&image, scale, left(card) - 1.0, centre_y(card)),
+                composite(t.accent, surface),
+                2,
+                &format!("{slug}: the selected card's ring is accent"),
+            );
+        },
+    );
+}
+
 fn theme_switch_recolours_open_settings_in_both_windows() {
     let [dark, light] = themes();
     let mut cx = app_in(&dark, "switch-both");
@@ -1104,7 +1548,27 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 15] = [
+    let tests: [(&str, fn()); 23] = [
+        ("switch_knob_glides_mid_frame", switch_knob_glides_mid_frame),
+        (
+            "reduced_motion_makes_the_kit_instant",
+            reduced_motion_makes_the_kit_instant,
+        ),
+        (
+            "segmented_pill_slides_mid_frame",
+            segmented_pill_slides_mid_frame,
+        ),
+        ("select_menu_opening_frames", select_menu_opening_frames),
+        ("skin_card_ring_is_accent", skin_card_ring_is_accent),
+        ("about_icon_is_the_app_icon", about_icon_is_the_app_icon),
+        (
+            "long_description_wraps_beside_its_control",
+            long_description_wraps_beside_its_control,
+        ),
+        (
+            "no_row_overflows_the_narrowest_settings",
+            no_row_overflows_the_narrowest_settings,
+        ),
         (
             "dialog_sits_where_the_board_has_it",
             dialog_sits_where_the_board_has_it,

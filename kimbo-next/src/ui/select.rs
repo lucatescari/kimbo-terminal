@@ -13,12 +13,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, canvas, deferred, div, point, px, App, Bounds, ClickEvent, Context,
-    ElementId, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseDownEvent, Pixels, Render,
-    Role, SharedString, Subscription, Window,
+    actions, anchored, canvas, deferred, div, point, px, radians, svg, App, Bounds, ClickEvent,
+    Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseDownEvent, Pixels,
+    Render, Role, SharedString, Subscription, Transformation, Window,
 };
 
-use super::{context, swallow_mouse, FocusNext, FocusPrev, Probe};
+use super::motion::{self, MotionState};
+use super::{context, swallow_mouse, tokens, FocusNext, FocusPrev, Probe};
 use crate::look::metrics::{
     ICON_SIZE, LINE, LISTBOX_OFFSET, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD, LISTBOX_WINDOW_MARGIN,
     RADIUS_PILL, RADIUS_POPOVER, RADIUS_ROW_TIGHT, SELECT_GAP, SELECT_HEIGHT, SELECT_PAD_LEFT,
@@ -85,6 +86,13 @@ pub struct Select {
     highlight: usize,
     /// Where the closed box was last drawn, in window coordinates.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The box's hover, press, focus ring and chevron.
+    motion: MotionState,
+    /// The listbox's entry and exit and its sliding highlight.
+    listbox_motion: MotionState,
+    /// Where the listbox was last placed (its top, and whether above the
+    /// box), for its exit frames.
+    placed: Option<(f32, bool)>,
     _blur: Option<Subscription>,
 }
 
@@ -127,6 +135,9 @@ impl Select {
             compact: false,
             highlight: 0,
             bounds: Rc::new(Cell::new(None)),
+            motion: MotionState::new(),
+            listbox_motion: MotionState::new(),
+            placed: None,
             _blur: None,
         }
     }
@@ -178,6 +189,8 @@ impl Select {
         }
         self.open = true;
         self.highlight = self.selected_index().unwrap_or(0);
+        // It enters anew: from nothing, its highlight already in place.
+        self.listbox_motion.reset();
         cx.notify();
     }
 
@@ -204,57 +217,85 @@ impl Select {
     }
 
     fn render_listbox(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.open {
+        let open = self.open;
+        let height = self.listbox_height();
+        // Open: placed from the box's bounds. Closing: where it was, until
+        // its exit has played.
+        let (top, above) = if open {
+            let Some(select) = self.bounds.get() else {
+                // Not drawn yet: the next frame has its bounds.
+                window.request_animation_frame();
+                return None;
+            };
+            let top = listbox_top(select, height, f32::from(window.viewport_size().height));
+            let above = top < f32::from(select.top());
+            self.placed = Some((top, above));
+            (top, above)
+        } else {
+            self.placed?
+        };
+        let select = self.bounds.get()?;
+        let highlight = self.highlight;
+        let (presence, lit_y) = {
+            let mut f = self.listbox_motion.frame_entering(window, cx);
+            let spec = if open { tokens::ENTER } else { tokens::EXIT };
+            let presence = f.value_from("presence", 0.0, if open { 1.0 } else { 0.0 }, spec);
+            let lit_y = f.value(
+                "highlight",
+                highlight as f32 * LISTBOX_OPTION_HEIGHT,
+                tokens::SLIDE,
+            );
+            f.finish(window);
+            (presence, lit_y)
+        };
+        if !open && presence <= 0.001 {
+            self.placed = None;
             return None;
         }
-        let Some(select) = self.bounds.get() else {
-            // Not drawn yet: the next frame has its bounds.
-            window.request_animation_frame();
-            return None;
-        };
         let look = current(cx).clone();
-        let top = listbox_top(
-            select,
-            self.listbox_height(),
-            f32::from(window.viewport_size().height),
-        );
         let selected = self.selected_index();
         let label = self.aria_label.clone();
-        let mut list = floating_layer(
+        let frame = listbox_frame(presence, height, above);
+        // The panel that shows: it grows from the box's edge and fades in,
+        // inside the listbox's own (still) bounds.
+        let mut panel = floating_layer(
             &look,
             div()
-                .id("listbox")
                 .debug_selector({
                     let label = label.clone();
-                    move || format!("listbox:{label}")
+                    move || format!("listbox-panel:{label}")
                 })
-                .probe_bordered(format!("listbox:{label}"), LINE)
-                .role(Role::ListBox)
-                .aria_label(self.aria_label.clone())
-                .occlude()
-                .flex()
-                .flex_col()
-                .w(px(SELECT_WIDTH))
+                .probe_bordered(format!("listbox-panel:{label}"), LINE)
+                .absolute()
+                .left(px(frame.left))
+                .top(px(frame.top))
+                .w(px(frame.width))
+                .h(px(frame.height))
+                .overflow_hidden()
                 .p(px(LISTBOX_PAD))
                 .rounded(px(RADIUS_POPOVER))
                 .bg(look.color(TokenKey::Surface)),
+        )
+        .opacity(frame.opacity);
+        let mut options = div().relative().flex().flex_col().flex_none().child(
+            // The highlight slides from option to option.
+            div()
+                .debug_selector({
+                    let label = label.clone();
+                    move || format!("listbox-highlight:{label}")
+                })
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(lit_y))
+                .h(px(LISTBOX_OPTION_HEIGHT))
+                .rounded(px(RADIUS_ROW_TIGHT))
+                .bg(look.color(TokenKey::Hover)),
         );
-        let select_bounds = self.bounds.clone();
-        list = swallow_mouse(list).on_mouse_down_out(cx.listener(
-            move |this, event: &MouseDownEvent, _, cx| {
-                // A press on the select itself toggles it there.
-                let on_select = select_bounds
-                    .get()
-                    .is_some_and(|b| b.contains(&event.position));
-                if !on_select {
-                    this.close(cx);
-                }
-            },
-        ));
         for (ix, (_, option_label)) in self.options.iter().enumerate() {
             let is_selected = selected == Some(ix);
             let lit = ix == self.highlight;
@@ -264,12 +305,8 @@ impl Select {
                 TokenKey::Fg2
             };
             let fg = look.color(fg);
-            let option = text::desc(div())
+            let mut option = text::desc(div())
                 .id(ElementId::NamedInteger("option".into(), ix as u64))
-                .role(Role::ListBoxOption)
-                .aria_label(option_label.clone())
-                .aria_selected(is_selected)
-                .when(lit, |el| el.aria_active_descendant())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -278,7 +315,6 @@ impl Select {
                 .px(px(10.0))
                 .rounded(px(RADIUS_ROW_TIGHT))
                 .text_color(fg)
-                .when(lit, |el| el.bg(look.color(TokenKey::Hover)))
                 .child(
                     div()
                         .flex_1()
@@ -290,16 +326,59 @@ impl Select {
                 )
                 .when(is_selected, |el| {
                     el.child(icon(Icon::Check, px(ICON_SIZE), fg))
-                })
-                .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if this.highlight != ix {
-                        this.highlight = ix;
-                        cx.notify();
-                    }
-                }))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(ix, cx)));
-            list = list.child(option);
+                });
+            if open {
+                option = option
+                    .role(Role::ListBoxOption)
+                    .aria_label(option_label.clone())
+                    .aria_selected(is_selected)
+                    .when(lit, |el| el.aria_active_descendant())
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.highlight != ix {
+                            this.highlight = ix;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(ix, cx)));
+            }
+            options = options.child(option);
         }
+        panel = panel.child(options);
+        // The listbox's own box: its final place and size from the first
+        // frame, so what measures or hits it never waits for the motion.
+        let mut list = div()
+            .id("listbox")
+            .relative()
+            .flex_none()
+            .w(px(SELECT_WIDTH))
+            .h(px(height));
+        if open {
+            let select_bounds = self.bounds.clone();
+            list = swallow_mouse(
+                list.debug_selector({
+                    let label = label.clone();
+                    move || format!("listbox:{label}")
+                })
+                .probe_bordered(format!("listbox:{label}"), LINE)
+                .role(Role::ListBox)
+                .aria_label(self.aria_label.clone())
+                .occlude(),
+            )
+            .on_mouse_down_out(cx.listener(
+                move |this, event: &MouseDownEvent, _, cx| {
+                    // A press on the select itself toggles it there.
+                    let on_select = select_bounds
+                        .get()
+                        .is_some_and(|b| b.contains(&event.position));
+                    if !on_select {
+                        this.close(cx);
+                    }
+                },
+            ));
+        }
+        // A closing listbox is only drawn: it takes no press, no hover and
+        // no key, so what is under it works at once.
+        let list = list.child(panel);
         Some(
             deferred(
                 anchored()
@@ -309,6 +388,36 @@ impl Select {
             )
             .with_priority(1),
         )
+    }
+}
+
+/// How a listbox `presence` of the way in (0 to 1) is drawn inside its own
+/// box `height` high: its opacity, and the panel's place and size. It
+/// grows from [`tokens::ENTER_SCALE`] at the box's edge nearest the
+/// select (its top below it, its bottom above it) and moves
+/// [`tokens::ENTER_RISE`] toward the select's side as it fades.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListboxFrame {
+    pub opacity: f32,
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub fn listbox_frame(presence: f32, height: f32, above: bool) -> ListboxFrame {
+    let p = presence.clamp(0.0, 1.0);
+    let scale = tokens::ENTER_SCALE + (1.0 - tokens::ENTER_SCALE) * p;
+    let width = SELECT_WIDTH * scale;
+    let h = height * scale;
+    let rise = tokens::ENTER_RISE * (1.0 - p);
+    let top = if above { height - h + rise } else { -rise };
+    ListboxFrame {
+        opacity: p,
+        left: (SELECT_WIDTH - width) / 2.0,
+        top,
+        width,
+        height: h,
     }
 }
 
@@ -323,6 +432,27 @@ impl Render for Select {
         let aria = self.aria_label.clone();
         let cell = self.bounds.clone();
         let open = self.open;
+        let ring_on = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let (hover, opened, ring) = {
+            let hovered = self.motion.hovered;
+            let mut f = self.motion.frame(window, cx);
+            let hover = f.toggle("hover", hovered || open, tokens::COLOUR);
+            let opened = f.toggle("open", open, tokens::SLIDE);
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (hover, opened, ring)
+        };
+        let fill = motion::mix(
+            look.color(TokenKey::Raised),
+            look.color(TokenKey::Hover),
+            hover * 0.6,
+        );
+        let edge = if compact {
+            look.color(TokenKey::Line)
+        } else {
+            look.color(TokenKey::LineStrong)
+        };
+        let edge = motion::mix(edge, look.color(TokenKey::Accent), ring.max(opened) * 0.8);
         let mut select = text::desc(div())
             .id("select")
             .debug_selector({
@@ -345,7 +475,6 @@ impl Render for Select {
                     .pl(px(SELECT_PAD_LEFT))
                     .pr(px(SELECT_PAD_RIGHT))
                     .rounded(px(RADIUS_ROW_TIGHT))
-                    .border_color(look.color(TokenKey::LineStrong))
             })
             .when(compact, |el| {
                 el.gap(px(COMPACT_GAP))
@@ -354,10 +483,15 @@ impl Render for Select {
                     .pl(px(COMPACT_PAD_LEFT))
                     .pr(px(COMPACT_PAD_RIGHT))
                     .rounded(px(RADIUS_PILL))
-                    .border_color(look.color(TokenKey::Line))
             })
-            .bg(look.color(TokenKey::Raised))
+            .bg(fill)
             .border(px(LINE))
+            .border_color(edge)
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            )
             .text_color(look.color(TokenKey::Fg))
             .child(
                 div()
@@ -368,11 +502,17 @@ impl Render for Select {
                     .text_ellipsis()
                     .child(label),
             )
-            .child(icon(
-                Icon::ChevronDown,
-                px(ICON_SIZE),
-                look.color(TokenKey::Fg3),
-            ));
+            .child(
+                // The chevron turns over as the listbox opens.
+                svg()
+                    .path(Icon::ChevronDown.path())
+                    .flex_none()
+                    .size(px(ICON_SIZE))
+                    .text_color(look.color(TokenKey::Fg3))
+                    .with_transformation(Transformation::rotate(radians(
+                        std::f32::consts::PI * opened,
+                    ))),
+            );
         {
             select = select
                 .track_focus(&self.focus)
@@ -399,6 +539,10 @@ impl Render for Select {
                 .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
                     this.close(cx);
                     window.focus_prev(cx);
+                }))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.motion.hovered = *hovered;
+                    cx.notify();
                 }))
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     if event.is_keyboard() {

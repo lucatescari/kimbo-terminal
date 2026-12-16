@@ -29,10 +29,12 @@ use gpui::{
 };
 
 use super::{ConfirmCopy, CANCEL, DONT_ASK_AGAIN};
-use crate::look::metrics::{LINE, RADIUS_DIALOG, RADIUS_PILL};
-use crate::look::ui::{floating_layer, icon};
+use crate::look::metrics::{LINE, RADIUS_DIALOG};
+use crate::look::ui::floating_layer;
 use crate::look::widgets::{self, button, ButtonKind, Probe};
-use crate::look::{self, text, Icon, TokenKey};
+use crate::look::{self, text, TokenKey};
+use crate::ui::motion::MotionState;
+use crate::ui::{checkbox_box, dialog_card, scrim, tokens, ModalMotion};
 
 /// The key context of the dialog's bindings.
 pub const KEY_CONTEXT: &str = "Confirm";
@@ -73,12 +75,7 @@ const BUTTON_HEIGHT: f32 = 36.0;
 const CANCEL_PAD_X: f32 = 16.0;
 const CONFIRM_PAD_X: f32 = 20.0;
 const BUTTONS_GAP: f32 = 8.0;
-const CHECKBOX: f32 = 16.0;
-const CHECKBOX_RADIUS: f32 = 4.0;
 const CHECKBOX_GAP: f32 = 8.0;
-/// The focus ring: 1.5 px `fg`, 2 px outside the control.
-const RING: f32 = 1.5;
-const RING_OFFSET: f32 = 2.0;
 
 /// One of the dialog's two buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +164,10 @@ pub struct ConfirmDialog {
     scrim_pressed: bool,
     /// Keys but Escape are ignored until then.
     keys_from: Instant,
+    /// The scrim and card entering.
+    modal: ModalMotion,
+    /// The checkbox's tick and focus ring.
+    motion: MotionState,
     _focus_out: Subscription,
 }
 
@@ -201,6 +202,8 @@ impl ConfirmDialog {
             answered: false,
             scrim_pressed: false,
             keys_from,
+            modal: ModalMotion::new(),
+            motion: MotionState::new(),
             _focus_out: focus_out,
         };
         window.focus(this.default_handle(), cx);
@@ -304,33 +307,20 @@ impl ConfirmDialog {
     }
 }
 
-/// `control` with the focus ring around it while `focused`.
-fn ringed(control: impl IntoElement, focused: bool, radius: f32, ring: gpui::Hsla) -> gpui::Div {
-    let out = RING + RING_OFFSET;
-    div()
-        .relative()
-        .flex_none()
-        .child(control)
-        .when(focused, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .top(px(-out))
-                    .left(px(-out))
-                    .right(px(-out))
-                    .bottom(px(-out))
-                    .rounded(px(radius + out))
-                    .border(px(RING))
-                    .border_color(ring),
-            )
-        })
-}
-
 impl Render for ConfirmDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
+        let (ticked, check_ring) = {
+            let on = self.dont_ask_again;
+            let focused = self.checkbox.is_focused(window);
+            let mut f = self.motion.frame(window, cx);
+            let ticked = f.toggle("tick", on, tokens::COLOUR);
+            let ring = f.toggle("ring", focused, tokens::FOCUS);
+            f.finish(window);
+            (ticked, ring)
+        };
         let look = look::current(cx).clone();
         let viewport = window.viewport_size();
-        let ring = look.color(TokenKey::Fg);
         let title = text::title(div())
             .text_color(look.color(TokenKey::Fg))
             .child(self.spec.title.clone());
@@ -347,6 +337,7 @@ impl Render for ConfirmDialog {
             BUTTON_HEIGHT,
         )
         .pad_x(CANCEL_PAD_X)
+        .ring_on_focus()
         .track_focus(&self.cancel)
         .on_click(move |_, cx| {
             let _ = this.update(cx, |this, cx| this.answer(false, cx));
@@ -359,6 +350,7 @@ impl Render for ConfirmDialog {
             BUTTON_HEIGHT,
         )
         .pad_x(CONFIRM_PAD_X)
+        .ring_on_focus()
         .track_focus(&self.confirm)
         .on_click(move |_, cx| {
             let _ = this.update(cx, |this, cx| this.answer(true, cx));
@@ -369,40 +361,21 @@ impl Render for ConfirmDialog {
             .justify_end()
             .gap(px(BUTTONS_GAP))
             .child(
-                ringed(cancel, self.cancel.is_focused(window), RADIUS_PILL, ring)
-                    .debug_selector(|| "confirm-cancel".into()),
+                div()
+                    .flex_none()
+                    .debug_selector(|| "confirm-cancel".into())
+                    .child(cancel),
             )
             .child(
-                ringed(confirm, self.confirm.is_focused(window), RADIUS_PILL, ring)
-                    .debug_selector(|| "confirm-ok".into()),
+                div()
+                    .flex_none()
+                    .debug_selector(|| "confirm-ok".into())
+                    .child(confirm),
             );
 
         let checkbox = self.spec.checkbox.clone().map(|label| {
             let on = self.dont_ask_again;
-            let mut square = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(CHECKBOX))
-                .rounded(px(CHECKBOX_RADIUS));
-            square = if on {
-                square.bg(look.color(TokenKey::Accent)).child(icon(
-                    Icon::Check,
-                    px(CHECKBOX - 2.0 * LINE),
-                    look.color(TokenKey::OnAccent),
-                ))
-            } else {
-                square
-                    .border(px(LINE))
-                    .border_color(look.color(TokenKey::LineStrong))
-            };
-            let square = ringed(
-                square,
-                self.checkbox.is_focused(window),
-                CHECKBOX_RADIUS,
-                ring,
-            );
+            let square = checkbox_box(&look, ticked, check_ring);
             let row = div()
                 .id("confirm-checkbox")
                 .debug_selector(|| "confirm-checkbox".into())
@@ -493,6 +466,7 @@ impl Render for ConfirmDialog {
         .child(body)
         .children(checkbox)
         .child(buttons);
+        let card = dialog_card(card, presence);
 
         // The scrim over the whole window, the card centred. A click on it
         // answers on the release, which it also keeps, so nothing beneath
@@ -505,7 +479,7 @@ impl Render for ConfirmDialog {
             .flex_col()
             .items_center()
             .justify_center()
-            .bg(look.color(TokenKey::Scrim))
+            .bg(scrim(&look, presence))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,

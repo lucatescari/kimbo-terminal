@@ -226,6 +226,14 @@ pub const SLIDER_KNOB_RING: f32 = 1.5;
 
 pub const SETTINGS_ROW_PAD_Y: f32 = 14.0;
 pub const SETTINGS_ROW_GAP: f32 = 24.0;
+/// A row description's widest line (today's `.hint { max-width: 480px }`).
+pub const SETTINGS_ROW_DESC_MAX_WIDTH: f32 = 480.0;
+/// Below this content width a row stacks its control under its text
+/// (today's `.row.stacked`): beside a 210 px select the text would keep
+/// barely 200 px.
+pub const SETTINGS_ROW_STACK_BELOW: f32 = 440.0;
+/// The gap between a stacked row's text and its control.
+pub const SETTINGS_ROW_STACKED_GAP: f32 = 10.0;
 
 pub const LIST_ROW_HEIGHT: f32 = 40.0;
 pub const LIST_ROW_PAD_X: f32 = 12.0;

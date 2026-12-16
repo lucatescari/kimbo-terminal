@@ -19,8 +19,7 @@ use super::grid::{
 };
 use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::widgets::{
-    button, context, section_label, swallow_mouse, tab_moves, ButtonKind, Press, Probe,
-    BUTTON_CONTEXT,
+    button, context, swallow_mouse, tab_moves, ButtonKind, Press, Probe, BUTTON_CONTEXT,
 };
 use crate::look::{self, text, Look, TokenKey};
 use crate::settings::{self, model::ThemePickerMode};
@@ -56,9 +55,7 @@ fn all_installed(n: usize) -> String {
     )
 }
 
-// The board's section label and gallery card.
-const LABEL_MARGIN_TOP: f32 = 28.0;
-const LABEL_MARGIN_BOTTOM: f32 = 8.0;
+// The gallery card.
 const PILL_INSET: f32 = 10.0;
 const PILL_HEIGHT: f32 = 26.0;
 const PILL_PAD_X: f32 = 12.0;
@@ -206,7 +203,8 @@ impl Gallery {
             .clone()
     }
 
-    /// The section label, the cards or the status line, and the actions.
+    /// The cards or the status line, and the actions (the page draws the
+    /// section label, as for every section).
     pub(super) fn body(
         &mut self,
         query: &str,
@@ -285,11 +283,6 @@ impl Gallery {
         div()
             .flex()
             .flex_col()
-            .child(
-                section_label(GALLERY)
-                    .mt(px(LABEL_MARGIN_TOP))
-                    .mb(px(LABEL_MARGIN_BOTTOM)),
-            )
             .child(grid)
             .child(actions)
             .into_any_element()
