@@ -1430,20 +1430,37 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
         row.contains(&tag.center()),
         "the tag sits in the row: {tag:?} in {row:?}"
     );
-    // The bell rows show theirs (on and off by default) with the tag.
+    // The bell rows (plan 6 Task 7: the bell exists now) show their
+    // values (on and off by default) without the tag.
     assert!(!switch_off(&mut vcx, "Flash on bell"));
     assert!(switch_off(&mut vcx, "Play sound on bell"));
-    bounds(&mut vcx, "coming-soon:Flash on bell");
-    bounds(&mut vcx, "coming-soon:Play sound on bell");
+    assert!(vcx.debug_bounds("coming-soon:Flash on bell").is_none());
+    assert!(vcx.debug_bounds("coming-soon:Play sound on bell").is_none());
 
     let saves = saves_run(&mut vcx);
     click_on(&mut vcx, &format!("switch:{CONFIRM}"));
-    click_on(&mut vcx, "switch:Play sound on bell");
     assert!(switch_off(&mut vcx, CONFIRM), "still off");
-    assert!(switch_off(&mut vcx, "Play sound on bell"));
     assert!(!current_settings(&mut vcx).prefs.confirm_quit);
-    assert!(!current_settings(&mut vcx).prefs.bell_sound);
     assert_eq!(saves_run(&mut vcx), saves, "no save");
+}
+
+#[gpui::test]
+async fn bell_rows_save(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    open_general(&mut vcx, handle);
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, "switch:Play sound on bell");
+    wait_saved(&mut vcx);
+    assert!(!switch_off(&mut vcx, "Play sound on bell"), "now on");
+    assert!(current_settings(&mut vcx).prefs.bell_sound);
+    assert_eq!(own_prefs(&home)["bellSound"], true);
+    click_on(&mut vcx, "switch:Flash on bell");
+    wait_saved(&mut vcx);
+    assert!(switch_off(&mut vcx, "Flash on bell"), "now off");
+    assert!(!current_settings(&mut vcx).prefs.bell_visual);
+    assert_eq!(own_prefs(&home)["bellVisual"], false);
+    assert!(saves_run(&mut vcx) > saves);
 }
 
 #[gpui::test]

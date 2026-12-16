@@ -29,9 +29,10 @@
 //! `setTabTitle` does (else the basename of the focused pane's cwd, else
 //! the shell's name; a title's activity glyph is stripped by
 //! [`classify_title`]), an OSC 7 folder is kept for its pane, a bell in a
-//! hidden tab gives it [`Badge::Bell`] (a dot in the tab row, see
-//! [`Tabs::dot`]) until it is shown, an OSC 52 clipboard write goes to the
-//! system clipboard (reads are answered empty by the engine, ruling P6), a
+//! pane flashes and may beep ([`crate::bell`]) and, unless the user was
+//! looking at that pane, gives its tab [`Badge::Bell`] (a dot in the tab
+//! row, see [`Tabs::dot`]) until it is selected, an OSC 52 clipboard
+//! write goes to the system clipboard (reads are answered empty by the engine, ruling P6), a
 //! notification is logged. A shell that exited leaves its pane open with
 //! "[Process exited]" under its output (the view writes it, as today's
 //! app does, ruling P1-6); the pane closes only when the user closes it.
@@ -47,6 +48,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::bell;
 use crate::claude::activity::{Activity, PaneActivity};
 use crate::claude::monitor::ClaudeMonitor;
 use crate::claude::title::classify_title;
@@ -849,7 +851,9 @@ impl Tabs {
             view
         });
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
-            this.tabs_mut().on_terminal_event(tab, pane_id, event, cx);
+            let window_active = window.is_window_active();
+            this.tabs_mut()
+                .on_terminal_event(tab, pane_id, event, window_active, cx);
             // The view forwards these only with shell integration on;
             // starts and ends need not pair up.
             if let TerminalEvent::Engine(EngineEvent::Command(command)) = event {
@@ -866,6 +870,7 @@ impl Tabs {
             osc7: None,
             polled: start_cwd,
             badge: None,
+            flash: None,
             _events: events,
         }
     }
@@ -1306,11 +1311,14 @@ impl Tabs {
         None
     }
 
+    /// `window_active`: the window is the key window (a bell in its
+    /// focused pane in front badges nothing).
     fn on_terminal_event(
         &mut self,
         id: TabId,
         pane: PaneId,
         event: &TerminalEvent,
+        window_active: bool,
         cx: &mut Context<KimboWindow>,
     ) {
         let Some(ix) = self.index_of(id) else {
@@ -1331,11 +1339,69 @@ impl Tabs {
             TerminalEvent::Exited(code) => {
                 log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
             }
+            TerminalEvent::Engine(EngineEvent::Bell) => {
+                self.on_bell(id, ix, pane, window_active, cx)
+            }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
             // For the find bar (Task 8); the tab has nothing to do.
             TerminalEvent::FindUpdated => {}
             // The window shows the hint (`KimboWindow::prompt_hint`).
             TerminalEvent::PromptJumpUnavailable => {}
+        }
+    }
+
+    /// Pane `pane` of tab `ix` (id `id`) rang the bell: it flashes for
+    /// [`bell::FLASH`] with "Flash on bell" on (another bell restarts it),
+    /// beeps with "Play sound on bell" on ([`bell::beep`]), and its tab
+    /// gets [`Badge::Bell`] unless the pane is the focused one of the tab
+    /// in front of the key window. A bell gives no pane badge.
+    fn on_bell(
+        &mut self,
+        id: TabId,
+        ix: usize,
+        pane: PaneId,
+        window_active: bool,
+        cx: &mut Context<KimboWindow>,
+    ) {
+        let prefs = &crate::settings::current(cx).prefs;
+        let (visual, sound) = (prefs.bell_visual, prefs.bell_sound);
+        if visual {
+            let until = cx.background_executor().now() + bell::FLASH;
+            let timer = cx.spawn(
+                async move |this: WeakEntity<KimboWindow>, cx: &mut AsyncApp| {
+                    cx.background_executor().timer(bell::FLASH).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let tabs = this.tabs_mut();
+                        let Some(ix) = tabs.index_of(id) else {
+                            return;
+                        };
+                        let Some(slot) = tabs.tabs[ix].panes.slot_mut(pane) else {
+                            return;
+                        };
+                        // Only this flash's own end: a later bell put
+                        // its own deadline.
+                        if slot.flash.as_ref().is_some_and(|(t, _)| *t == until) {
+                            if let Some((_, timer)) = slot.flash.take() {
+                                timer.detach();
+                            }
+                            cx.notify();
+                        }
+                    });
+                },
+            );
+            if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {
+                // Replacing the timer cancels the earlier flash's end.
+                slot.flash = Some((until, timer));
+            }
+            cx.notify();
+        }
+        if sound {
+            bell::beep(cx);
+        }
+        let tab = &self.tabs[ix];
+        let watched = window_active && ix == self.active && tab.panes.active() == pane;
+        if !watched && self.set_badge(ix, Badge::Bell) {
+            cx.notify();
         }
     }
 
@@ -1360,12 +1426,8 @@ impl Tabs {
                     cx.notify();
                 }
             }
-            EngineEvent::Bell => {
-                if tab.hidden.is_some() && tab.badge.is_none_or(|b| b < Badge::Bell) {
-                    tab.badge = Some(Badge::Bell);
-                    cx.notify();
-                }
-            }
+            // `on_bell`.
+            EngineEvent::Bell => {}
             EngineEvent::Clipboard { kind, data } => match kind {
                 ClipboardKind::Standard => {
                     let text = String::from_utf8_lossy(data).into_owned();

@@ -10,7 +10,9 @@ mod tree;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{App, Entity, Subscription};
+use std::time::Instant;
+
+use gpui::{App, Entity, Subscription, Task};
 
 use crate::tabs::Badge;
 use crate::term_view::TerminalView;
@@ -34,6 +36,9 @@ pub(crate) struct PaneSlot {
     pub(crate) polled: Option<PathBuf>,
     /// What its head's badge dot shows; cleared when it takes the focus.
     pub(crate) badge: Option<Badge>,
+    /// While a bell flashes it: when the flash ends, and the timer that
+    /// ends it.
+    pub(crate) flash: Option<(Instant, Task<()>)>,
     pub(crate) _events: Subscription,
 }
 
@@ -178,7 +183,6 @@ impl PaneGroup {
         self.panes.get(&id)
     }
 
-    #[cfg(test)]
     pub(crate) fn slot_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot> {
         self.panes.get_mut(&id)
     }
@@ -207,6 +211,11 @@ impl PaneGroup {
         if let Some(slot) = self.panes.get_mut(&id) {
             slot.badge = badge;
         }
+    }
+
+    /// When pane `id`'s bell flash ends; `None` while it does not flash.
+    pub fn flash_until(&self, id: PaneId) -> Option<Instant> {
+        self.panes.get(&id)?.flash.as_ref().map(|(until, _)| *until)
     }
 
     /// Pane `id`'s badge, if any.

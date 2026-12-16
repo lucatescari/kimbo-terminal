@@ -26,7 +26,9 @@
 //! tinted and shows the hint ([`PaneOverlays::drop`]).
 //!
 //! The find bar ([`PaneOverlays::find_bar`]) sits over the focused leaf
-//! of the tab in front.
+//! of the tab in front. A bell's flash ([`crate::bell`]) tints a leaf's
+//! terminal while [`super::PaneGroup::flash_until`] is set (lookup key
+//! `pane-flash-<id>`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -43,8 +45,10 @@ use crate::claude::hud_view::hud_strip;
 use crate::file_drop::drop_hint;
 use crate::look::metrics::{
     DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
-    FIND_BAR_RIGHT, FIND_BAR_WIDTH, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT, RADIUS_PILL,
+    FIND_BAR_RIGHT, FIND_BAR_WIDTH, HUD_HEIGHT, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT,
+    PANE_HEAD_HEIGHT, RADIUS_PILL,
 };
+use crate::look::widgets::probe::Probe;
 use crate::look::{text, ui, Look, TokenKey};
 use crate::tabs::{PaneInfo, Tabs};
 use crate::KimboWindow;
@@ -203,6 +207,24 @@ impl Ctx<'_> {
                 ))
         });
         let hud = self.hud(id, !focused_pane);
+        // A bell's flash tints the terminal, under the head and the strip.
+        let flash = panes.flash_until(id).map(|_| {
+            let top = head.as_ref().map_or(0.0, |_| PANE_HEAD_HEIGHT)
+                + hud.as_ref().map_or(0.0, |_| HUD_HEIGHT);
+            let mut tint = self.look.color(TokenKey::Fg);
+            tint.a *= crate::bell::FLASH_ALPHA;
+            let name = format!("pane-flash-{}", id.0);
+            let key = name.clone();
+            div()
+                .debug_selector(move || key)
+                .probe(name)
+                .absolute()
+                .top(px(top))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(tint)
+        });
         let name = format!("pane-{}", id.0);
         let root = self.root.clone();
         let drag_root = self.root.clone();
@@ -262,6 +284,7 @@ impl Ctx<'_> {
             // a program may change), at the window opacity, over its
             // padding (2 top, 14 left and right) too.
             .children(panes.view(id).cloned())
+            .children(flash)
             .children(drop)
             .children(find_bar)
             .into_any_element()

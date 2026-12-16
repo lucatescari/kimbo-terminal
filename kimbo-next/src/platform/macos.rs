@@ -115,6 +115,30 @@ pub(super) fn show_about_panel() {
     app.orderFrontStandardAboutPanel(None);
 }
 
+thread_local! {
+    /// The sound playing: `NSSound` stops when its last reference goes,
+    /// so the latest one is kept until the next replaces it.
+    static PLAYING: std::cell::RefCell<Option<Retained<objc2_app_kit::NSSound>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Plays `wav` with `NSSound initWithData:` then `play` (asynchronous).
+/// Nothing off the main thread or for data AppKit cannot read.
+pub(super) fn play_wav(wav: Vec<u8>) {
+    use objc2::AllocAnyThread as _;
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let data = objc2_foundation::NSData::from_vec(wav);
+    let Some(sound) = objc2_app_kit::NSSound::initWithData(objc2_app_kit::NSSound::alloc(), &data)
+    else {
+        log::debug!("bell: AppKit could not read the beep");
+        return;
+    };
+    sound.play();
+    PLAYING.with(|p| *p.borrow_mut() = Some(sound));
+}
+
 /// Whether AppKit is dispatching a key down that repeats because the key
 /// is held (`NSApp.currentEvent.isARepeat`). gpui hands such a repeat to
 /// the keymap as a fresh press. False off the main thread.

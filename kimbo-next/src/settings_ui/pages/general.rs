@@ -1,6 +1,6 @@
 //! General: window behaviour and startup (today's General page).
-//! Startup, Window and Bell; the confirmation and bell rows are "Coming
-//! soon" (their features land in later blocks) and show the stored value.
+//! Startup, Window and Bell; the confirmation row is "Coming soon" (its
+//! feature lands in a later block) and shows the stored value.
 
 use std::path::Path;
 
@@ -35,6 +35,8 @@ pub(super) struct General {
     preview_focus: FocusHandle,
     show_welcome_focus: FocusHandle,
     transparent_black_focus: FocusHandle,
+    bell_visual_focus: FocusHandle,
+    bell_sound_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -130,6 +132,8 @@ impl General {
             preview_focus: cx.focus_handle(),
             show_welcome_focus: cx.focus_handle(),
             transparent_black_focus: cx.focus_handle(),
+            bell_visual_focus: cx.focus_handle(),
+            bell_sound_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -247,12 +251,24 @@ impl PageBody for General {
                     row(
                         BELL_VISUAL,
                         "Briefly flash the pane when a BEL character (0x07) is received.",
-                        soon_switch("general-bell-visual", BELL_VISUAL, current.prefs.bell_visual),
+                        setting_switch(
+                            "general-bell-visual",
+                            BELL_VISUAL,
+                            current.prefs.bell_visual,
+                            &self.bell_visual_focus,
+                            |s, on| s.prefs.bell_visual = on,
+                        ),
                     ),
                     row(
                         BELL_SOUND,
                         "Play a short beep when a BEL character is received.",
-                        soon_switch("general-bell-sound", BELL_SOUND, current.prefs.bell_sound),
+                        setting_switch(
+                            "general-bell-sound",
+                            BELL_SOUND,
+                            current.prefs.bell_sound,
+                            &self.bell_sound_focus,
+                            |s, on| s.prefs.bell_sound = on,
+                        ),
                     ),
                 ],
             },
@@ -286,6 +302,8 @@ impl PageBody for General {
                 TRANSPARENT_BLACK.into(),
                 self.transparent_black_focus.clone(),
             ),
+            (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
+            (BELL_SOUND.into(), self.bell_sound_focus.clone()),
         ]
     }
 

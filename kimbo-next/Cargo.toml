@@ -120,6 +120,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSValue",
     "NSArray",
+    "NSData",
 ] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
@@ -134,6 +135,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSEvent",
     "NSImage",
     "NSResponder",
+    "NSSound",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",

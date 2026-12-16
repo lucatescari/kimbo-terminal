@@ -33,3 +33,13 @@ pub fn key_is_held() -> bool {
     #[cfg(not(target_os = "macos"))]
     false
 }
+
+/// Plays `wav` (a WAV file's bytes) through AppKit's `NSSound`, which
+/// returns at once and plays in the background. Does nothing off the main
+/// thread (gpui's test platform) and on other platforms.
+pub fn play_wav(wav: Vec<u8>) {
+    #[cfg(target_os = "macos")]
+    macos::play_wav(wav);
+    #[cfg(not(target_os = "macos"))]
+    drop(wav);
+}

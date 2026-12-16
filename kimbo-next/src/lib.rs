@@ -1,6 +1,7 @@
 //! Kimbo on GPUI. Every GPUI call stays behind Kimbo's own modules so GPUI
 //! upgrades are batched in one place.
 
+pub mod bell;
 pub mod bench;
 pub mod chrome;
 pub mod claude;
@@ -286,6 +287,8 @@ pub fn run() {
         // HUD strips and tab dots for every window, polled off the UI
         // thread.
         claude::monitor::ClaudeMonitor::start(cx);
+        // The bell's beep reaches the speaker in the app only.
+        bell::enable_sound(cx);
         themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);

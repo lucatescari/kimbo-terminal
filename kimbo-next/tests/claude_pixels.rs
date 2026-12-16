@@ -1,5 +1,6 @@
 //! Claude's chrome on the real Metal renderer: the HUD strip's colours,
-//! the faded stale limits, the waiting tab dot with and without motion. Each test opens two windows and checks the one
+//! the faded stale limits, the waiting tab dot with and without motion,
+//! and the bell's flash. Each test opens two windows and checks the one
 //! it did not touch as well.
 //!
 //! The strips show fixture segments built by the real model
@@ -473,9 +474,77 @@ fn reduced_motion_waiting_has_a_ring() {
     assert_no_dot(&mut cx, b, "ring");
 }
 
+fn bell_flash_tints_only_its_pane() {
+    let t = dark().tokens;
+    let mut cx = app("flash");
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    let pane = first_pane(&mut cx, a);
+    let view = cx.update(|cx| a.read(cx).expect("open").tabs().view(0).clone());
+    assert!(
+        cx.update(|cx| view.read(cx).pane().write(b"\\007\n")),
+        "the pane took the bell"
+    );
+    let flashing = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| {
+            a.read(cx)
+                .expect("open")
+                .tabs()
+                .panes(0)
+                .flash_until(pane)
+                .is_some()
+        })
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !flashing(&mut cx) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the bell never arrived"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    let image = frame(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+    let area = bounds(a, &format!("pane-flash-{}", pane.0));
+    let head = kimbo_next::look::metrics::PANE_TOP + kimbo_next::look::metrics::PANE_HEAD_HEIGHT;
+    assert_eq!(
+        f32::from(area.origin.y),
+        head,
+        "the flash starts under the head"
+    );
+    let bg = composite(t.bg, CLEAR);
+    let tinted = tint(t.fg, 0.08, bg);
+    let at = area.center();
+    assert_within(
+        pixel(&image, scale, at),
+        tinted,
+        2,
+        "the flashing terminal is fg at 8 % over bg",
+    );
+    // The head is not tinted.
+    let in_head = gpui::point(at.x, px(head - 10.0));
+    assert_within(
+        pixel(&image, scale, in_head),
+        bg,
+        2,
+        "the head is not flashed",
+    );
+
+    // Window B, untouched, shows its plain ground there.
+    let other = frame(&mut cx, b);
+    assert_within(pixel(&other, scale, at), bg, 2, "window B flashed");
+
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    let after = frame(&mut cx, a);
+    assert_within(pixel(&after, scale, at), bg, 2, "the flash outlived 140 ms");
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         ("hud_colours_in_pixels", hud_colours_in_pixels),
         ("stale_limits_are_dimmed", stale_limits_are_dimmed),
         (
@@ -485,6 +554,10 @@ fn main() -> ExitCode {
         (
             "reduced_motion_waiting_has_a_ring",
             reduced_motion_waiting_has_a_ring,
+        ),
+        (
+            "bell_flash_tints_only_its_pane",
+            bell_flash_tints_only_its_pane,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
