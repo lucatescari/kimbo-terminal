@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Kimbo 2: block characters and powerline separators fill their cells.** Prompt themes with arrow segments no longer show a fringe where a segment ends, block art (like the Claude Code mascot) has no lines through it, and box-drawing lines meet across rows at any line height.
 - **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.
 - **Kimbo Next preview: pasting text with Windows line endings.** Each line now presses Enter once, as in this app, not twice. Inside a bracketed paste, line endings are now sent the way this app sends them.
 - **Kimbo Next preview: pasting into the find bar, palette and Settings fields.** A copied line that ends in a line break no longer leaves spaces at the end of the field.

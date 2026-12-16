@@ -68,6 +68,7 @@
 //! their row leaves the scrollback, past the pane's caps, or when the view
 //! goes. An image Kimbo cannot draw prints its fallback line instead.
 
+pub mod cell_glyphs;
 pub mod element;
 mod finding;
 pub mod font;
@@ -246,6 +247,9 @@ pub(crate) enum CursorPaint {
         bounds: Bounds<Pixels>,
         color: Hsla,
         glyph: Option<Box<ShapedLine>>,
+        /// A character drawn as a shape ([`cell_glyphs`]), in its colour on
+        /// the cursor, in place of `glyph`.
+        shape: Option<(char, Hsla)>,
     },
     /// The cell outline: a block cursor in an inactive window.
     Hollow { bounds: Bounds<Pixels>, color: Hsla },
@@ -1856,6 +1860,7 @@ impl TerminalView {
         }
         Some(match cursor.shape {
             CursorShape::Block => {
+                let mut shape = None;
                 let glyph = cell.and_then(|cell| {
                     // A concealed (SGR 8) character stays hidden under
                     // the cursor too.
@@ -1876,6 +1881,19 @@ impl TerminalView {
                         cell_colors(&cell.style, &self.colors, self.options.transparent_black)
                             .bg
                             .unwrap_or_else(|| rgb_to_rgba(self.colors.background));
+                    if let crate::engine::CellText::Char(c) = cell.text {
+                        if cell_glyphs::is_drawn(c) {
+                            shape = Some((
+                                c,
+                                Rgba {
+                                    a: alpha,
+                                    ..on_cursor
+                                }
+                                .into(),
+                            ));
+                            return None;
+                        }
+                    }
                     let flags = cell.style.flags;
                     let run = TextRun {
                         len: text.len(),
@@ -1905,6 +1923,7 @@ impl TerminalView {
                     bounds,
                     color,
                     glyph,
+                    shape,
                 }
             }
             CursorShape::Bar => CursorPaint::Rect {

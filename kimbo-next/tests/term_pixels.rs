@@ -1333,6 +1333,78 @@ fn cells(
     )
 }
 
+/// Geist Mono at 13 px is 7.8 px wide, so cell edges fall between device
+/// pixels, and line height 1.6 makes the cell taller than the font's own
+/// ink. Block elements and powerline separators fill their cell anyway,
+/// as in iTerm2 and Ghostty: a row of `█` is solid red with no seam and no
+/// gap above or below, and a `` after two red cells meets them with no
+/// fringe, its point reaching the cell's right edge and its corners left
+/// clear.
+fn block_and_powerline_glyphs_fill_their_cells() {
+    let mut cx = headless();
+    let geist = TerminalFont {
+        family: "Geist Mono".into(),
+        size: 13.0,
+        line_height: 1.6,
+    };
+    // Row 0: six red full blocks. Row 1: two red cells, then U+E0B0 in red.
+    let format = "\\033[?25l\\033[31m\\342\\226\\210\\342\\226\\210\\342\\226\\210\\342\\226\\210\\342\\226\\210\\342\\226\\210\\033[0m\\n\\033[41m  \\033[0;31m\\356\\202\\260\\033[0m";
+    let window = open_term(&mut cx, "cell-glyphs", 20, 4, format, geist);
+    let image = wait_and_capture(&mut cx, window, "blocks and a separator", |rows, _| {
+        rows[0].starts_with("██████") && rows[1].contains('\u{e0b0}')
+    });
+    let scale = scale_factor(&mut cx, window);
+    let theme = theme();
+    let red = hex(theme.ansi[1]);
+    let background = hex(theme.bg);
+    let width = f32::from(cell(&mut cx, window, 0, 0).size.width) * scale;
+    assert!(
+        (width - width.round()).abs() > 0.1,
+        "setup: the cell is {width} device pixels wide, not a whole number"
+    );
+
+    // The blocks: one solid red rectangle, seams and all.
+    let first = cell(&mut cx, window, 0, 0);
+    let last = cell(&mut cx, window, 5, 0);
+    let blocks = Bounds::from_corners(first.origin, last.bottom_right());
+    assert_cell_is(&image, scale, blocks, red, "six full blocks");
+
+    // The separator: the red cells reach the edge on the device pixel
+    // grid, and the triangle's base stands on it at full height (all but
+    // its antialiased corner pixels) with no fringe between them.
+    let base = cell(&mut cx, window, 2, 1);
+    let edge_x = (f32::from(base.origin.x) * scale).round() as u32;
+    let top = (f32::from(base.origin.y) * scale).ceil() as u32;
+    let bottom = (f32::from(base.bottom_right().y) * scale).floor() as u32;
+    for (x, from, to, what) in [
+        (edge_x - 1, top, bottom, "the red cell's last column"),
+        (edge_x, top + 2, bottom - 2, "the separator's base"),
+    ] {
+        for y in from..to {
+            let p = image.get_pixel(x, y).0;
+            assert!(
+                matches(p, red),
+                "{what}: device pixel ({x}, {y}) is rgba{p:?}"
+            );
+        }
+    }
+    // Its point reaches the right edge of the cell, at mid height.
+    let right = (f32::from(base.bottom_right().x) * scale).floor() as u32 - 2;
+    let mid = ((f32::from(base.center().y)) * scale).floor() as u32;
+    assert_pixel(image.get_pixel(right, mid).0, red, "the separator's point");
+    // The corners beside the point are clear.
+    assert_pixel(
+        image.get_pixel(right, top + 1).0,
+        background,
+        "top right corner",
+    );
+    assert_pixel(
+        image.get_pixel(right, bottom - 2).0,
+        background,
+        "bottom right corner",
+    );
+}
+
 /// With the transparent black background (the default) and the window at
 /// half opacity, an SGR 40 cell shows what an empty cell shows; with the
 /// setting off it is the palette's opaque black.
@@ -1498,7 +1570,11 @@ fn font_change_redraws_open_panes_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 19] = [
+    let tests: [(&str, fn()); 20] = [
+        (
+            "block_and_powerline_glyphs_fill_their_cells",
+            block_and_powerline_glyphs_fill_their_cells,
+        ),
         (
             "black_background_shows_the_ground",
             black_background_shows_the_ground,

@@ -8,6 +8,9 @@ use gpui::{point, size, Bounds, Hsla, Pixels, Point, ShapedLine};
 use crate::images::paint::ImagePaint;
 use crate::text::select::Span;
 
+/// A character drawn as shapes: its cell, the character and its colour.
+pub type DrawnAt = (Bounds<Pixels>, char, Hsla);
+
 /// The overlay of one frame. Paint order: cell backgrounds, `matches`,
 /// the selection, `current`, the text, `current_glyphs` (clipped to
 /// `current`), `images`, link underlines, the cursor. The selection is
@@ -27,6 +30,10 @@ pub struct OverlayPaint {
     /// `on-match-current` (as the block cursor's glyph), drawn over the
     /// text clipped to `current`.
     pub current_glyphs: Vec<(Point<Pixels>, ShapedLine)>,
+    /// The current match's characters drawn as shapes (block elements,
+    /// box lines, powerline separators): each cell's bounds, character and
+    /// colour, painted with `current_glyphs`.
+    pub current_drawn: Vec<DrawnAt>,
     /// The `match` token, with a dimmed pane's alpha applied.
     pub match_color: Hsla,
     /// The `match-current` token, with a dimmed pane's alpha applied.

@@ -130,11 +130,22 @@ pub struct TextSegment {
     pub wide: bool,
 }
 
+/// A cell whose character is drawn as shapes ([`super::cell_glyphs`]),
+/// not by the font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnCell {
+    pub col: u16,
+    pub c: char,
+    pub color: Rgba,
+}
+
 /// A row ready to paint.
 #[derive(Clone, Debug, Default)]
 pub struct ShapedRow {
     pub backgrounds: Vec<BgRun>,
     pub text: Vec<TextSegment>,
+    /// Block elements, box lines and powerline separators.
+    pub drawn: Vec<DrawnCell>,
 }
 
 /// `c` with its alpha multiplied by `alpha`.
@@ -286,6 +297,7 @@ pub fn shape_row(
     let mut shaped = ShapedRow {
         backgrounds: background_runs_at(row, colors, how.alpha, how.transparent_black),
         text: Vec::new(),
+        drawn: Vec::new(),
     };
     let mut current: Option<Run> = None;
     let flush = |run: Option<Run>, out: &mut Vec<TextSegment>, wide: bool| {
@@ -326,6 +338,23 @@ pub fn shape_row(
                     || cell.style.flags.contains(StyleFlags::INVISIBLE)
                     || matches!(cell.text, CellText::Char(' '));
                 let decorated = attrs.underline.is_some() || attrs.strikethrough;
+                if let Some(c) = drawn_char(cell) {
+                    // Drawn as shapes: the font draws nothing here but a
+                    // line under or through it, as for a blank.
+                    shaped.text_drawn(col, c, attrs.fg);
+                    flush(current.take(), &mut shaped.text, false);
+                    if decorated {
+                        current = Some(Run {
+                            col,
+                            cols: 1,
+                            text: " ".into(),
+                            attrs,
+                            visible: true,
+                            cluster: false,
+                        });
+                    }
+                    continue;
+                }
                 match &mut current {
                     Some(run) if run.attrs == attrs && run.col + run.cols == col => {
                         push_cell_text(&mut run.text, cell);
@@ -356,6 +385,23 @@ pub fn shape_row(
     }
     flush(current.take(), &mut shaped.text, false);
     shaped
+}
+
+impl ShapedRow {
+    fn text_drawn(&mut self, col: u16, c: char, color: Rgba) {
+        self.drawn.push(DrawnCell { col, c, color });
+    }
+}
+
+/// The character of a visible cell drawn as shapes, if it is one.
+fn drawn_char(cell: &RenderCell) -> Option<char> {
+    if cell.style.flags.contains(StyleFlags::INVISIBLE) {
+        return None;
+    }
+    match cell.text {
+        CellText::Char(c) if super::cell_glyphs::is_drawn(c) => Some(c),
+        _ => None,
+    }
 }
 
 fn is_cluster(cell: &RenderCell) -> bool {
