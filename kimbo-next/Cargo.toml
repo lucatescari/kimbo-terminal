@@ -45,8 +45,9 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 kimbo-workspace = { path = "../crates/kimbo-workspace" }
 # Claude Code's status line cache and hook events, shared with the shipping
 # app (src/claude, src/crossover). Their dependencies are already in the lock.
+# The hook crate names today's notify socket: crossover build only.
 kimbo-claude-statusline = { path = "../crates/kimbo-claude-statusline" }
-kimbo-claude-notify = { path = "../crates/kimbo-claude-notify" }
+kimbo-claude-notify = { path = "../crates/kimbo-claude-notify", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -101,7 +102,7 @@ engine-alacritty = ["dep:alacritty_terminal"]
 # today's notify socket lives in src/crossover/ and is compiled only with
 # this feature. The preview release never enables it
 # (scripts/check-data-rule.sh fails if it does).
-crossover = []
+crossover = ["dep:kimbo-claude-notify"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.

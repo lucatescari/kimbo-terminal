@@ -357,3 +357,29 @@ fn crossover_in_default_features_fails() {
     let (code, out) = tree.check();
     assert_eq!(code, 0, "{out}");
 }
+
+/// The hook helper's crate (it names today's notify socket) is linked
+/// only into the crossover build: an optional dependency that only the
+/// crossover feature turns on.
+#[test]
+fn notify_crate_only_in_the_crossover_build() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let dep = &manifest["dependencies"]["kimbo-claude-notify"];
+    assert_eq!(
+        dep.get("optional").and_then(|v| v.as_bool()),
+        Some(true),
+        "{dep}"
+    );
+    let features = manifest["features"].as_table().unwrap();
+    for (name, list) in features {
+        let names_it = list.as_array().unwrap().iter().any(|v| {
+            v.as_str()
+                .is_some_and(|s| s.contains("kimbo-claude-notify"))
+        });
+        assert_eq!(names_it, name == "crossover", "feature {name}: {list}");
+    }
+}
