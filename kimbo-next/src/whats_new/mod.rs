@@ -54,10 +54,7 @@ impl WhatsNewEnv {
             return None;
         }
         let data = DataPaths::from_env()?;
-        let first_run = data.load_session().is_none()
-            && !data
-                .read(crate::data::CONFIG_FILE)
-                .is_ok_and(|c| c.is_some());
+        let first_run = first_run(&data);
         Some(WhatsNewEnv {
             current_version,
             base: fetch::NOTES_BASE.to_string(),
@@ -81,6 +78,22 @@ impl WhatsNewEnv {
             fetch::fetch_image(&url, &net).ok()
         })
     }
+}
+
+/// Nothing was saved in `data` before this launch: a fresh install. Any
+/// session, config, ui-prefs or themes folder, in either data folder and
+/// readable or not, means Kimbo ran here before (a 1.x user may have only
+/// some of them).
+pub fn first_run(data: &DataPaths) -> bool {
+    const SAVED: [&str; 4] = [
+        crate::data::SESSION_FILE,
+        crate::data::CONFIG_FILE,
+        crate::data::UI_PREFS_FILE,
+        "themes",
+    ];
+    ![data.legacy(), data.own()]
+        .iter()
+        .any(|dir| SAVED.iter().any(|name| dir.join(name).exists()))
 }
 
 #[derive(Default)]
@@ -187,4 +200,35 @@ fn show(
     let _ = handle.update(cx, |root, window, cx| {
         root.show_whats_new_then(entries, images, on_close, window, cx)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("kimbo-whats-new-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A 1.x user who never changed a setting and has no session Kimbo 2
+    /// accepts still has a data folder: not a fresh install.
+    #[test]
+    fn any_saved_file_means_not_a_first_run() {
+        let dir = temp("first-run");
+        let data = DataPaths::shared(dir.clone());
+        assert!(first_run(&data), "an empty folder is a first run");
+        std::fs::write(dir.join(crate::data::UI_PREFS_FILE), b"{}").unwrap();
+        assert!(!first_run(&data), "ui-prefs.json alone");
+        std::fs::remove_file(dir.join(crate::data::UI_PREFS_FILE)).unwrap();
+        std::fs::write(dir.join(crate::data::SESSION_FILE), b"not a session").unwrap();
+        assert!(!first_run(&data), "a session Kimbo 2 cannot read");
+        std::fs::remove_file(dir.join(crate::data::SESSION_FILE)).unwrap();
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        assert!(!first_run(&data), "a themes folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

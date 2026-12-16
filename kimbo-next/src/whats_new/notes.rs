@@ -188,9 +188,10 @@ impl Parse {
         let mut spans = std::mem::take(&mut self.spans);
         let images = std::mem::take(&mut self.para_images);
         let blank = spans.iter().all(|s| s.text.trim().is_empty());
-        if blank && images.len() == 1 {
-            let (src, alt) = images.into_iter().next().unwrap_or_default();
-            self.push_block(Block::Image { src, alt });
+        if blank && !images.is_empty() {
+            for (src, alt) in images {
+                self.push_block(Block::Image { src, alt });
+            }
             return;
         }
         if let Some(last) = spans.last_mut() {
@@ -316,6 +317,26 @@ mod tests {
         assert!(unstable.iter().all(|e| e.version.starts_with("2.")));
         let stable = parse(include_str!("../../../whats-new/stable.md"));
         assert!(stable.iter().all(|e| e.version.starts_with("2.")));
+    }
+
+    /// Image lines with no blank line between them are one Markdown
+    /// paragraph: each still becomes an image.
+    #[test]
+    fn consecutive_image_lines_each_show() {
+        let e = parse("## 1.0.0\n![a](images/a.png)\n![b](images/b.png)\n");
+        assert_eq!(
+            e[0].blocks,
+            [
+                Block::Image {
+                    src: "images/a.png".into(),
+                    alt: "a".into()
+                },
+                Block::Image {
+                    src: "images/b.png".into(),
+                    alt: "b".into()
+                },
+            ]
+        );
     }
 
     #[test]

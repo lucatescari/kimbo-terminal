@@ -71,7 +71,10 @@ const BULLET_GAP: f32 = 4.0;
 /// What the dialog asks its window to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhatsNewEvent {
+    /// The user closed it (Got it, Enter, Escape, the scrim).
     Dismiss,
+    /// Something else took the keys: it closes, but was not read.
+    FocusLost,
 }
 
 /// An image block's state.
@@ -115,7 +118,7 @@ impl WhatsNewView {
         let ok = cx.focus_handle().tab_stop(true);
         let focus_out = cx.on_focus_out(&focus, window, |_, _, window, cx| {
             if window.is_window_active() {
-                cx.emit(WhatsNewEvent::Dismiss)
+                cx.emit(WhatsNewEvent::FocusLost)
             }
         });
         window.focus(&ok, cx);

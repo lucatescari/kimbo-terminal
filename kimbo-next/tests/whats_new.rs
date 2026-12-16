@@ -396,3 +396,35 @@ async fn about_reopens_the_newest_five(cx: &mut TestAppContext) {
     click_on(&mut vcx, "button:Got it");
     assert!(seen_file(&home).unwrap().contains(&format!("{U}7")));
 }
+
+/// A folder opened from Finder (or anything else that takes the keys)
+/// closes the launch dialog, but the notes were not read: nothing is
+/// recorded, so they come back next launch.
+#[gpui::test]
+async fn losing_the_keys_closes_without_recording(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[5, 4]);
+    write_seen(&home, 4);
+    let e = env(srv.base(), &home, 5);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            let focus = root
+                .tabs()
+                .active_view()
+                .map(|v| v.read(cx).focus_handle().clone())
+                .unwrap();
+            window.focus(&focus, cx);
+        })
+        .unwrap();
+    settle(&mut vcx);
+    assert_eq!(shown(&mut vcx, handle), None, "it closes");
+    quiet(&mut vcx);
+    assert!(
+        seen_file(&home).unwrap().contains(&format!("{U}4")),
+        "not recorded: {:?}",
+        seen_file(&home)
+    );
+}

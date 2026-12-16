@@ -2448,6 +2448,8 @@ impl KimboWindow {
                 }
                 this.close_whats_new(window, cx);
             }
+            // Not read: closed without its `on_close`.
+            WhatsNewEvent::FocusLost => this.close_whats_new(window, cx),
         });
         self.whats_new_on_close = on_close;
         if let Some(dialog) = &self.settings {
