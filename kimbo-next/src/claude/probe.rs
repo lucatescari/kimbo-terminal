@@ -4,7 +4,8 @@
 //!
 //! Everything read here is written by another program, so it is treated
 //! as untrusted: every file is size-capped before it is read, only regular
-//! files are opened (a FIFO would block the reader), JSON is parsed into
+//! files are read, checked on the opened file and opened without waiting
+//! (a FIFO would block the reader), JSON is parsed into
 //! typed shapes and a line that does not fit is skipped, and no id read
 //! from disk becomes a path component unless it has a fixed safe shape.
 //!
@@ -113,18 +114,36 @@ pub fn read_process_table(budget: Duration) -> Option<ProcessTable> {
 // Capped, strict reads
 // ---------------------------------------------------------------------------
 
+/// `O_NONBLOCK` from `<fcntl.h>`.
+#[cfg(target_vendor = "apple")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_vendor = "apple"))]
+const O_NONBLOCK: i32 = 0o4000;
+
+/// `path` opened for reading when it is a regular file (a symlink
+/// followed), with its size. The open never waits (`O_NONBLOCK`: a FIFO
+/// swapped in has no writer to wait for) and the type is checked on the
+/// file opened, not on the path before it, so nothing can be swapped in
+/// between.
+fn open_regular(path: &Path) -> Option<(File, u64)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some((file, meta.len()))
+}
+
 /// The whole of `path` when it is a regular file of at most `cap` bytes.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > cap {
+    let (file, len) = open_regular(path)?;
+    if len > cap {
         return None;
     }
     let mut body = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(cap + 1)
-        .read_to_end(&mut body)
-        .ok()?;
+    file.take(cap + 1).read_to_end(&mut body).ok()?;
     (body.len() as u64 <= cap).then_some(body)
 }
 
@@ -268,13 +287,7 @@ struct Block {
 /// permission mode are the last seen. Lines that do not parse are skipped.
 fn read_stats(path: &Path) -> Stats {
     let mut stats = Stats::default();
-    let Ok(meta) = std::fs::metadata(path) else {
-        return stats;
-    };
-    if !meta.is_file() {
-        return stats;
-    }
-    let Ok(file) = File::open(path) else {
+    let Some((file, _)) = open_regular(path) else {
         return stats;
     };
     for_each_line(BufReader::new(file), TRANSCRIPT_CAP, LINE_CAP, |line| {
@@ -507,13 +520,9 @@ pub fn session_origin(home: &ClaudeHome, session_id: &str) -> Option<String> {
     let entries = std::fs::read_dir(home.projects_dir()).ok()?;
     for entry in entries.flatten().take(MAX_PROJECTS) {
         let path = entry.path().join(&name);
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Some((file, _)) = open_regular(&path) else {
             continue;
         };
-        if !meta.is_file() {
-            continue;
-        }
-        let file = File::open(&path).ok()?;
         let mut first = Vec::new();
         BufReader::new(file.take(ORIGIN_CAP))
             .read_until(b'\n', &mut first)
@@ -535,6 +544,63 @@ mod tests {
 
     const SESSION: &str = "6523937f-34ba-4eec-b5f8-615d4958802f";
     const PARENT: &str = "cec656bf-4b84-4a9f-aba5-91aa97dad6e1";
+
+    /// A file swapped for a FIFO between a check and the open must not
+    /// block the reader: the open does not wait for a writer and the type
+    /// is checked on the file it opened. A swapper renames regular files
+    /// and FIFOs over the path while a reader reads it; the reads all
+    /// return within the deadline.
+    #[test]
+    fn a_fifo_swapped_in_never_blocks_the_reader() {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kimbo-probe-fifo-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        const SWAPS: usize = 600;
+        let fifos: Vec<PathBuf> = (0..SWAPS).map(|i| dir.join(format!("f{i}"))).collect();
+        let made = std::process::Command::new("/usr/bin/mkfifo")
+            .args(&fifos)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let target = dir.join("state.json");
+        std::fs::write(&target, b"{}").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let swapper = {
+            let (dir, target, stop) = (dir.clone(), target.clone(), stop.clone());
+            std::thread::spawn(move || {
+                for (i, fifo) in fifos.iter().enumerate() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let file = dir.join(format!("r{i}"));
+                    std::fs::write(&file, b"{}").unwrap();
+                    std::fs::rename(&file, &target).unwrap();
+                    std::fs::rename(fifo, &target).unwrap();
+                }
+            })
+        };
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        {
+            let (target, stop) = (target.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    let _ = read_capped(&target, 1024);
+                    let _ = read_stats(&target);
+                }
+                let _ = done_tx.send(());
+            });
+        }
+        swapper.join().unwrap();
+        stop.store(true, Ordering::SeqCst);
+        let finished = done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(finished, "a read blocked on a FIFO opened after the check");
+    }
 
     /// A temp home holding a copy of `tests/fixtures/claude` as `.claude`,
     /// removed on drop. Never the user's home.
