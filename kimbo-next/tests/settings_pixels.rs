@@ -54,7 +54,9 @@ const NAV_BLANK: (f32, f32) = (190.0, 400.0);
 
 const SHOW_WELCOME: &str = "Show welcome on startup";
 const TRANSPARENT_BLACK: &str = "Transparent black background";
-const CONFIRM_QUIT: &str = "Confirm before quitting with active panes";
+/// A "Coming soon" row (the bell lands later; the confirm row is live
+/// since plan 6 Task 14).
+const BELL_VISUAL: &str = "Flash on bell";
 const OPEN_ON_LAUNCH: &str = "Open on launch";
 const DEFAULT_SHELL: &str = "Default shell";
 const OPACITY: &str = "Background opacity";
@@ -645,12 +647,12 @@ fn coming_soon_tag_and_dimmed_control() {
             let slug = &theme.slug;
             let t = &theme.tokens;
             let scale = scale_factor(cx, window);
-            let name = format!("switch:{CONFIRM_QUIT}");
+            let name = format!("switch:{BELL_VISUAL}");
             let image = reveal(cx, window, &name);
             let surface = content_surface(&image, scale);
             let switch = bounds(window, &name);
             assert!(
-                cx.update(|cx| settings::current(cx).prefs.confirm_quit),
+                cx.update(|cx| settings::current(cx).prefs.bell_visual),
                 "the stored value is on"
             );
             assert_within(
@@ -659,7 +661,7 @@ fn coming_soon_tag_and_dimmed_control() {
                 2,
                 &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
             );
-            let tag = bounds(window, &format!("coming-soon:{CONFIRM_QUIT}"));
+            let tag = bounds(window, &format!("coming-soon:{BELL_VISUAL}"));
             assert_within(
                 pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
                 composite(t.line_strong, surface),

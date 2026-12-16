@@ -1412,6 +1412,9 @@ async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut Tes
     assert!((opacity - 0.4).abs() < 1e-6);
 }
 
+/// The bell rows are "Coming soon": they show the stored value and refuse
+/// input. "Confirm before quitting" is live since plan 6 Task 14: it
+/// shows today's value, has no tag, and a click turns it on and saves.
 #[gpui::test]
 async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) {
     install_with(cx, |home| {
@@ -1424,11 +1427,11 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
     open_general(&mut vcx, handle);
     const CONFIRM: &str = "Confirm before quitting with active panes";
     assert!(switch_off(&mut vcx, CONFIRM), "shows today's value");
-    let row = bounds(&mut vcx, "settings-row-2");
-    let tag = bounds(&mut vcx, &format!("coming-soon:{CONFIRM}"));
+    bounds(&mut vcx, "settings-row-2");
     assert!(
-        row.contains(&tag.center()),
-        "the tag sits in the row: {tag:?} in {row:?}"
+        vcx.debug_bounds("coming-soon:Confirm before quitting with active panes")
+            .is_none(),
+        "the confirm row is live, no Coming soon tag"
     );
     // The bell rows show theirs (on and off by default) with the tag.
     assert!(!switch_off(&mut vcx, "Flash on bell"));
@@ -1437,13 +1440,15 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
     bounds(&mut vcx, "coming-soon:Play sound on bell");
 
     let saves = saves_run(&mut vcx);
-    click_on(&mut vcx, &format!("switch:{CONFIRM}"));
     click_on(&mut vcx, "switch:Play sound on bell");
-    assert!(switch_off(&mut vcx, CONFIRM), "still off");
     assert!(switch_off(&mut vcx, "Play sound on bell"));
-    assert!(!current_settings(&mut vcx).prefs.confirm_quit);
     assert!(!current_settings(&mut vcx).prefs.bell_sound);
     assert_eq!(saves_run(&mut vcx), saves, "no save");
+
+    click_on(&mut vcx, &format!("switch:{CONFIRM}"));
+    assert!(!switch_off(&mut vcx, CONFIRM), "the click turned it on");
+    assert!(current_settings(&mut vcx).prefs.confirm_quit);
+    assert_eq!(saves_run(&mut vcx), saves + 1, "one save");
 }
 
 #[gpui::test]

@@ -173,9 +173,9 @@ pub fn init(cx: &mut App) {
     // Offline until `run` installs the real catalog: tests and `--bench`
     // never reach the network.
     themes::catalog::init_offline(cx);
-    // The window saves its session first (`KimboWindow`'s Quit handler,
-    // which then lets the action bubble up to here).
-    cx.on_action(|_: &Quit, cx| quit_saving(cx));
+    // Quit with no Kimbo window in front (a window in front handles it
+    // itself, `KimboWindow::request_quit`, and stops it there).
+    cx.on_action(|_: &Quit, cx| request_quit_app(cx));
     // File > New Window, ⌘N and the Dock menu with no window in front: a
     // fresh window, no session, centred. With a window in front its own
     // handler opens it cascaded from that window.
@@ -194,14 +194,97 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// What Quit does once the window it was dispatched to saved itself:
-/// saves every window's session and the scrollback, flushes the settings
-/// and quits.
+/// A quit is being asked (its busy check runs or its dialog shows): every
+/// other close and quit request, in any window, is dropped meanwhile.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub(crate) enum QuitPending {
+    #[default]
+    None,
+    /// The busy check or the question runs in this window. It ends with
+    /// the window, however the window goes.
+    In(gpui::AnyWindowHandle),
+    /// The app-level busy check runs (no Kimbo window was in front).
+    App,
+    /// The quit is decided and under way: the app is ending, so nothing
+    /// asks or quits again.
+    Quitting,
+}
+
+impl gpui::Global for QuitPending {}
+
+/// A quit question is up or its busy check runs (in a window still open).
+pub(crate) fn quit_pending(cx: &App) -> bool {
+    match cx.try_global::<QuitPending>().copied().unwrap_or_default() {
+        QuitPending::None => false,
+        QuitPending::In(window) => cx.windows().contains(&window),
+        QuitPending::App | QuitPending::Quitting => true,
+    }
+}
+
+pub(crate) fn set_quit_pending(cx: &mut App, pending: QuitPending) {
+    cx.set_global(pending);
+}
+
+/// Quit with no Kimbo window in front: asks first in the window in front
+/// when "Confirm before quitting" is on and a pane runs a program, then
+/// quits ([`quit_saving`]).
+fn request_quit_app(cx: &mut App) {
+    if quit_pending(cx) {
+        return;
+    }
+    if !settings::current(cx).prefs.confirm_quit {
+        quit_saving(cx);
+        return;
+    }
+    let found = {
+        let app: &App = cx;
+        let list = window::quit_panes(None, app);
+        match confirm::busy_now(list.iter().map(|(id, l, p)| (*id, l.clone(), *p))) {
+            Some(busy) => Ok(busy),
+            None => Err(confirm::busy_panes(list.into_iter(), app)),
+        }
+    };
+    match found {
+        Ok(busy) if busy.is_empty() => quit_saving(cx),
+        Ok(busy) => window::ask_quit_in_front(busy, cx),
+        Err(check) => {
+            set_quit_pending(cx, QuitPending::App);
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                let busy = check.await;
+                cx.update(|cx| {
+                    set_quit_pending(cx, QuitPending::None);
+                    if busy.is_empty() {
+                        quit_saving(cx);
+                    } else {
+                        window::ask_quit_in_front(busy, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+}
+
+/// Quits with nothing handed over: [`quit_saving_with`].
 pub(crate) fn quit_saving(cx: &mut App) {
+    quit_saving_with(Vec::new(), cx);
+}
+
+/// What Quit does once it is decided (and the window it was dispatched
+/// to, if any, saved itself): saves every window's session and the
+/// scrollback, flushes the settings, then ends every shell's process
+/// tree (`killers`: those of the window gpui has out, which the app
+/// cannot reach) and quits.
+pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut App) {
     save_for_exit(cx);
+    window::kill_all_panes(cx);
+    for killer in killers {
+        killer.kill_tree();
+    }
     if cx.has_global::<QuitRequests>() {
         cx.global_mut::<QuitRequests>().0 += 1;
     }
+    set_quit_pending(cx, QuitPending::Quitting);
     cx.quit();
 }
 

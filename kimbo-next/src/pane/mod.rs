@@ -368,6 +368,12 @@ impl Pane {
         self.killer.kill_tree();
     }
 
+    /// A handle that ends the shell's process tree ([`Pane::kill_tree`])
+    /// and may outlive the pane (Quit collects them before it saves).
+    pub fn killer(&self) -> PtyKiller {
+        self.killer.clone()
+    }
+
     /// A handle on the pane's engine and output counter that other threads
     /// may hold (the session saver serialises through it). It keeps the
     /// engine alive after the pane is gone.
@@ -377,6 +383,13 @@ impl Pane {
             pty: self.pty.clone(),
             wake_tx: self.wake_tx.clone(),
         }
+    }
+
+    /// A handle that asks whether a program runs in the foreground
+    /// ([`BusyProbe::is_busy`]); other threads may hold it, so the check
+    /// can run off the UI thread.
+    pub fn busy_probe(&self) -> BusyProbe {
+        BusyProbe(Arc::downgrade(&self.pty), self.shared.reader_done.clone())
     }
 
     /// The shell's process id.
@@ -422,6 +435,58 @@ fn shell_cwd(
     match start {
         Some(dir) if !spoken => Some(dir.clone()),
         _ => ask(),
+    }
+}
+
+/// Asks a pane's PTY whether a program other than the shell has the
+/// foreground ([`Pane::busy_probe`]). It does not keep the PTY alive.
+/// A pane whose output has ended (every process let go of the terminal,
+/// "[Process exited]") is never busy: on macOS `tcgetpgrp` then answers a
+/// group that is not the shell's.
+#[derive(Clone)]
+pub struct BusyProbe(std::sync::Weak<Mutex<PtySession>>, Arc<AtomicBool>);
+
+impl BusyProbe {
+    /// [`BusyProbe::is_busy`] without waiting: `None` when the PTY lock is
+    /// taken right now. One `tcgetpgrp`, so the UI thread may ask.
+    pub fn try_now(&self) -> Option<bool> {
+        if self.1.load(Ordering::SeqCst) {
+            return Some(false);
+        }
+        let Some(pty) = self.0.upgrade() else {
+            return Some(false);
+        };
+        let busy = match pty.try_lock() {
+            Ok(guard) => Some(guard.is_busy()),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().is_busy()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        busy
+    }
+
+    /// The shell waits on a foreground job (`tcgetpgrp` on the PTY is
+    /// not the shell's group). False once the pane is gone, and when the
+    /// PTY lock stays taken until `deadline`: the check never waits
+    /// longer than that.
+    pub fn is_busy(&self, deadline: Instant) -> bool {
+        if self.1.load(Ordering::SeqCst) {
+            return false;
+        }
+        let Some(pty) = self.0.upgrade() else {
+            return false;
+        };
+        loop {
+            match pty.try_lock() {
+                Ok(guard) => return guard.is_busy(),
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().is_busy(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
     }
 }
 
