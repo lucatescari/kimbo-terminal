@@ -1042,6 +1042,80 @@ fn bundle_carries_the_launcher() {
     assert_eq!(mode & 0o111, 0o111, "executable: {mode:o}");
 }
 
+/// The bundle carries the appearance aware app icon: Assets.car in
+/// Contents/Resources (compiled from packaging/KimboNext.icon by actool)
+/// holds the icon for the light, dark and tintable appearances, Info.plist
+/// names it (CFBundleIconName), and the light KimboNext.icns stays the
+/// icon for macOS before 26 (CFBundleIconFile). Needs Xcode; nothing is
+/// launched.
+#[test]
+fn bundle_carries_the_appearance_icons() {
+    let tmp = Temp::new("bundle-icons");
+    let fake = tmp.path().join("bin");
+    std::fs::write(&fake, "not a real binary").unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::process::Command::new(root.join("scripts/bundle-app.sh"))
+        .arg(&fake)
+        .arg("1.2.3")
+        .arg("test")
+        .arg(tmp.path().join("out"))
+        .env_remove("KIMBO_NEXT_SKIP_ICON_CATALOG")
+        .output()
+        .expect("bundle-app runs");
+    assert!(out.status.success(), "{out:?}");
+    let contents = tmp.path().join("out/Kimbo Next.app/Contents");
+    let plist = |key: &str| {
+        let out = std::process::Command::new("plutil")
+            .args(["-extract", key, "raw"])
+            .arg(contents.join("Info.plist"))
+            .output()
+            .expect("plutil runs");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(plist("CFBundleIconName"), "KimboNext");
+    assert_eq!(plist("CFBundleIconFile"), "KimboNext");
+    assert_eq!(
+        std::fs::read(contents.join("Resources/KimboNext.icns")).expect("the .icns"),
+        std::fs::read(root.join("packaging/KimboNext.icns")).unwrap(),
+        "the fallback is the packaged light icon"
+    );
+    let car = contents.join("Resources/Assets.car");
+    assert!(car.is_file(), "no Assets.car");
+    let info = std::process::Command::new("xcrun")
+        .args(["assetutil", "--info"])
+        .arg(&car)
+        .output()
+        .expect("assetutil runs");
+    let info: serde_json::Value = serde_json::from_slice(&info.stdout).expect("assetutil JSON");
+    let stacks: Vec<&str> = info
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["AssetType"] == "IconImageStack" && r["Name"] == "KimboNext")
+        .filter_map(|r| r["Appearance"].as_str())
+        .collect();
+    for appearance in [
+        "NSAppearanceNameAqua",
+        "NSAppearanceNameDarkAqua",
+        "ISAppearanceTintable",
+    ] {
+        assert!(
+            stacks.contains(&appearance),
+            "{appearance} missing: {stacks:?}"
+        );
+    }
+    let images: Vec<&str> = info
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["AssetType"] == "Image")
+        .filter_map(|r| r["Name"].as_str())
+        .collect();
+    for name in ["KimboNext_Assets/light", "KimboNext_Assets/dark"] {
+        assert!(images.contains(&name), "{name} missing: {images:?}");
+    }
+}
+
 /// Without a helper folder (the preview), bundle-app.sh scans the copied
 /// binary for the shared paths and refuses a binary that names one: a
 /// crossover build never ships as the preview by mistake. A clean binary
