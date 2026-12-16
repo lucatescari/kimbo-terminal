@@ -353,6 +353,7 @@ fn tab(
         .justify_center()
         .size(px(TAB_CLOSE))
         .rounded_full()
+        .cursor_pointer()
         .opacity(slot.close)
         .hover(move |style| style.bg(close_hover))
         .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
@@ -395,6 +396,8 @@ fn tab(
         look,
         content,
     )
+    // Today's `.tab { cursor: pointer }`.
+    .cursor_pointer()
     // The dragged tab lifts (today's `.tab.dragging`).
     .when(dragging, |el| {
         el.opacity(DRAGGED_OPACITY).shadow(vec![BoxShadow {
@@ -485,6 +488,7 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
         .justify_center()
         .size(px(NEW_TAB_BUTTON))
         .rounded_full()
+        .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(icon(Icon::Plus, px(ICON_SIZE), look.color(TokenKey::Fg3)))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTab), cx))
@@ -520,6 +524,7 @@ fn scroll_arrow(
         .opacity(opacity.clamp(0.0, 1.0))
         .when(live, |el| {
             el.hover(move |style| style.bg(hover))
+                .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     let _ = root.update(cx, |this, cx| this.scroll_tabs(right, cx));
                 })
