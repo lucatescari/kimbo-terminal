@@ -36,7 +36,7 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 11] = [
+const TESTS: [&str; 12] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
@@ -48,6 +48,7 @@ const TESTS: [&str; 11] = [
     "confirm_dialog_is_exposed_to_voiceover",
     "claude_page_is_exposed_to_voiceover",
     "new_surfaces_are_labelled",
+    "badges_are_labelled",
 ];
 
 type TestResult = Result<(), String>;
@@ -1323,6 +1324,63 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
+/// The tab's dot and the pane head's badge dot read as what they say;
+/// the other window (no badges) reads neither.
+async fn badges_are_labelled(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::tabs::Badge;
+    let (_other, other_view) = open(cx).await?;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    let set = |cx: &mut AsyncApp, badge: Badge| {
+        window
+            .update(cx, |root, _, cx| {
+                let pane = root.tabs().panes(0).active();
+                root.set_tab_badge(0, badge, cx);
+                root.set_pane_badge(0, pane, Some(badge), cx);
+            })
+            .map_err(|e| format!("window closed: {e}"))
+    };
+    set(cx, Badge::Stop)?;
+    let stop = |tree: &[(Node, Retained<AnyObject>)]| {
+        tree.iter()
+            .filter(|(n, _)| n.role == "AXImage" && n.label == "Claude finished")
+            .count()
+            == 2
+    };
+    let tree = tree_when(cx, window, &view, stop).await;
+    if !stop(&tree) {
+        return Err(format!(
+            "no tab dot and pane badge read \"Claude finished\": {}",
+            dump(&tree)
+        ));
+    }
+    set(cx, Badge::Perm)?;
+    let perm = |tree: &[(Node, Retained<AnyObject>)]| {
+        tree.iter()
+            .filter(|(n, _)| n.role == "AXImage" && n.label == "Claude needs permission")
+            .count()
+            == 2
+    };
+    let tree = tree_when(cx, window, &view, perm).await;
+    if !perm(&tree) {
+        return Err(format!(
+            "no tab dot and pane badge read \"Claude needs permission\": {}",
+            dump(&tree)
+        ));
+    }
+    let other = walk(&other_view);
+    if other
+        .iter()
+        .any(|(n, _)| n.label.starts_with("Claude ") && n.role == "AXImage")
+    {
+        return Err(format!("the other window reads a badge: {}", dump(&other)));
+    }
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "palette_is_exposed_to_voiceover" => palette_is_exposed_to_voiceover(cx).await,
@@ -1342,6 +1400,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         }
         "claude_page_is_exposed_to_voiceover" => claude_page_is_exposed_to_voiceover(cx).await,
         "new_surfaces_are_labelled" => new_surfaces_are_labelled(cx).await,
+        "badges_are_labelled" => badges_are_labelled(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

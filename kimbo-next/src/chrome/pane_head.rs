@@ -9,7 +9,7 @@
 //! stop, `yellow` for permission. Test lookup key `pane-badge-<N>`.
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement};
+use gpui::{div, px, AnyElement, Role};
 
 use super::status_bar::{home, tilde, SEPARATOR};
 use crate::look::metrics::{PANE_DOT, PANE_HEAD_GAP, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X};
@@ -34,10 +34,13 @@ pub fn pane_head(
     badge: Option<Badge>,
     look: &Look,
 ) -> AnyElement {
-    let badge_colour = match badge {
-        Some(Badge::Perm) => Some(look.color(TokenKey::Yellow)),
-        Some(Badge::Stop) => Some(look.color(TokenKey::Green)),
-        Some(Badge::Bell) | None => None,
+    let (badge_colour, badge_label) = match badge {
+        Some(Badge::Perm) => (
+            Some(look.color(TokenKey::Yellow)),
+            "Claude needs permission",
+        ),
+        Some(Badge::Stop) => (Some(look.color(TokenKey::Green)), "Claude finished"),
+        Some(Badge::Bell) | None => (None, ""),
     };
     let fg3 = look.color(TokenKey::Fg3);
     let text_colour = if focused {
@@ -63,8 +66,11 @@ pub fn pane_head(
             let key = name.clone();
             el.child(
                 div()
+                    .id(gpui::SharedString::from(name.clone()))
                     .debug_selector(move || key)
                     .probe(name)
+                    .role(Role::Image)
+                    .aria_label(badge_label)
                     .flex_none()
                     .size(px(PANE_DOT))
                     .rounded_full()

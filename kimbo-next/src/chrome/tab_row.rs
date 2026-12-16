@@ -130,6 +130,8 @@ fn dot_slot(
             .id(("tab-dot", ix))
             .debug_selector(move || key)
             .probe(name)
+            .role(Role::Image)
+            .aria_label(dot_label(dot))
             .relative()
             .flex_none()
             .flex()
@@ -143,6 +145,19 @@ fn dot_slot(
             })
             .into_any_element(),
     )
+}
+
+/// What VoiceOver reads for a tab's dot.
+pub fn dot_label(dot: TabDot) -> &'static str {
+    match dot {
+        TabDot::None => "",
+        TabDot::Idle => "Claude idle",
+        TabDot::Busy => "Busy",
+        TabDot::Bell => "Bell rang",
+        TabDot::Stop => "Claude finished",
+        TabDot::Perm => "Claude needs permission",
+        TabDot::Waiting => "Claude waiting for input",
+    }
 }
 
 /// A ring drawn over its parent: like CSS `box-shadow: inset 0 0 0 1px`, it
