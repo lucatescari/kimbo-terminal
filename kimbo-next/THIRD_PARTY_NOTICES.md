@@ -25,6 +25,12 @@ ported from the projects listed under Code.
 - Also the fallback for Private Use Area glyphs (Nerd Font icons).
 - Licence: SIL Open Font License 1.1, full text in `assets/fonts/JetBrainsMonoNerdFont-OFL.txt` (SHA-256 `30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad`).
 
+## Lucide icons
+
+- Upstream: https://lucide.dev (`lucide-static` 1.93.0, https://github.com/lucide-icons/lucide)
+- Used in: `assets/icons/info.svg`, `circle-check.svg`, `circle-alert.svg` and `shield-alert.svg`, the toast icons. Copyright (c) Lucide Contributors. The stroke width is changed to 1.5 and the colour left to the app.
+- Licence: ISC (https://github.com/lucide-icons/lucide/blob/main/LICENSE).
+
 ## Code
 
 ### gpui text input example
