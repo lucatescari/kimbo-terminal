@@ -24,7 +24,8 @@
 //! its first frame. Later, each frame computes the columns and rows the
 //! bounds hold, and once that size has not changed for [`RESIZE_DEBOUNCE`]
 //! the pane (engine and PTY together) is resized, once per settled size.
-//! A grid the program resized itself (DECCOLM) is fitted back the same way.
+//! A grid the program resized itself (DECCOLM) is fitted back the same way,
+//! its debounce starting on the frame that first reads the new size.
 //!
 //! While a program holds synchronized output (mode 2026) the view reads
 //! nothing and draws its last frame again, for at most
@@ -1234,7 +1235,13 @@ impl TerminalView {
         }
         // Sized first, so a new window's first frame reads the fitted grid.
         self.track_size(bounds.size, cx);
+        let grid = self.grid;
         self.sync(cx);
+        if self.grid != grid {
+            // The engine changed its own size (DECCOLM): start the fit-back
+            // from this frame, not from a later one that may never come.
+            self.track_size(bounds.size, cx);
+        }
         self.check_link_rows();
 
         let text_system = window.text_system().clone();
