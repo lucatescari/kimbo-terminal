@@ -415,8 +415,8 @@ async fn two_windows_keep_separate_focus_and_share_the_theme(cx: &mut TestAppCon
     );
 }
 
-/// A point in the tab row's empty space: right of the new tab button,
-/// left of the command pill, at the row's vertical centre.
+/// A point in the tab row's empty space: right of the new tab button, at
+/// the row's vertical centre.
 fn empty_tab_row_space() -> Point<Pixels> {
     point(px(300.0), px(TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0))
 }
@@ -440,8 +440,8 @@ async fn double_click_on_empty_tab_row_calls_titlebar_double_click_once(cx: &mut
     );
 }
 
-/// The Split pane and Settings buttons, the tab, the new tab button and
-/// the command pill are controls: a press on them never moves the window.
+/// The Split pane and Settings buttons and the tab are controls: a press
+/// on them never moves the window.
 /// The two title bar buttons do nothing yet (phase 2).
 #[gpui::test]
 async fn presses_on_chrome_controls_do_not_move_the_window(cx: &mut TestAppContext) {
@@ -455,8 +455,6 @@ async fn presses_on_chrome_controls_do_not_move_the_window(cx: &mut TestAppConte
         point(width - px(12.0 + 32.0 + 2.0 + 16.0), px(22.0)),
         // The first tab, 4 px into its pill.
         point(px(8.0 + 4.0), centre_y),
-        // The command pill, 4 px into it from the left.
-        point(width - px(8.0 + 260.0 - 4.0), centre_y),
     ];
     for at in points {
         vcx.simulate_click(at, Modifiers::none());

@@ -1022,7 +1022,6 @@ async fn tooltips_show_the_live_shortcut(cx: &mut TestAppContext) {
         ("split-pane", "tooltip:Split pane (⌘D)"),
         ("settings", "tooltip:Settings (⌘,)"),
         ("new-tab", "tooltip:New tab (⌘T)"),
-        ("run-command", "tooltip:Command palette (⌘K)"),
     ] {
         hover(&mut vcx, selector);
         assert!(vcx.debug_bounds(tip).is_some(), "{selector} shows {tip}");
@@ -1038,33 +1037,23 @@ async fn tooltips_show_the_live_shortcut(cx: &mut TestAppContext) {
     );
 }
 
-/// A rebind made from A's context reaches B's tooltips and run pill, and
-/// A's own.
+/// A rebind made from A's context reaches B's tooltips, and A's own.
 #[gpui::test]
-async fn rebinding_reaches_tooltips_and_the_pill_in_both_windows(cx: &mut TestAppContext) {
+async fn rebinding_reaches_tooltips_in_both_windows(cx: &mut TestAppContext) {
     install(cx);
     let (_a, mut vcx_a) = open(cx, IDLE_SCRIPT).await;
     let (_b, mut vcx_b) = open(cx, IDLE_SCRIPT).await;
     vcx_a.update(|_, cx| {
         keymap::rebind(cx, "split_vertical", &chord("cmd-alt-d")).expect("rebind split");
-        keymap::rebind(cx, "command_palette", &chord("cmd-alt-k")).expect("rebind palette");
     });
     hover(&mut vcx_b, "split-pane");
     assert!(
         vcx_b.debug_bounds("tooltip:Split pane (⌘⌥D)").is_some(),
         "B's tooltip follows the rebind"
     );
-    draw(&mut vcx_b);
-    assert!(
-        vcx_b.debug_bounds("run-command-key:⌘⌥K").is_some(),
-        "B's pill cap shows ⌘⌥K"
-    );
+    unhover(&mut vcx_b);
     vcx_a.update(|window, _| window.activate_window());
     draw(&mut vcx_a);
-    assert!(
-        vcx_a.debug_bounds("run-command-key:⌘⌥K").is_some(),
-        "A's pill cap shows ⌘⌥K"
-    );
     hover(&mut vcx_a, "split-pane");
     assert!(vcx_a.debug_bounds("tooltip:Split pane (⌘⌥D)").is_some());
 }

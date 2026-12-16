@@ -830,19 +830,6 @@ async fn hints_follow_the_live_bindings(cx: &mut TestAppContext) {
     assert_eq!(hint(&mut vcx_b, &pb, "Change theme…"), ["Themes"]);
 }
 
-#[gpui::test]
-async fn run_pill_opens_the_palette(cx: &mut TestAppContext) {
-    install(cx);
-    let (handle, mut vcx) = open(cx).await;
-    let pill = bounds(&mut vcx, "run-command".into());
-    vcx.simulate_click(pill.center(), Modifiers::none());
-    settle(&mut vcx);
-    assert!(
-        palette(&mut vcx, handle).is_some(),
-        "the pill opens the palette"
-    );
-}
-
 /// T7 review: with any-motion tracking on (1003, SGR 1006), the pointer
 /// moving over the open palette (the scrim and a row) sends the program
 /// nothing. Once the palette is closed, motion is reported again, so the
