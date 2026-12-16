@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Kimbo 2: no more "U" squares in Settings, Workspaces.** Each scan directory had a square with a letter meant to stand for the folder. For folders stored as full paths it showed "U" (from `/Users`) on every row. The square is gone; each row shows the folder name and its path.
 - **Kimbo 2: ⌘W closes the pane, not the whole tab.** Some config files from early Kimbo versions bind Close tab to ⌘W. Kimbo 2 then gave ⌘W to Close tab and left Close pane with no shortcut, so ⌘W in a split closed every pane. A shortcut in the config file can no longer take a key from an action you did not change, the same rule the Keybindings page follows. ⌘W closes the pane again and ⌘⇧W the tab.
 - **Kimbo 2 reports its cell size in real pixels.** On a Retina screen it told programs each cell was half as big as it is. Images that programs size to the cell, like Claude Code's thumbnails, now come out at the screen's full sharpness, as in Ghostty.
 - **Kimbo 2 tells programs its real name and version.** Asked which terminal it is (XTVERSION), it answered with an internal engine name, `kimbo-vt 0.0.0`. It now answers `kimbo` and the app's version.

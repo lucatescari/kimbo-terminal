@@ -2493,11 +2493,9 @@ fn scan_dirs(vcx: &mut VisualTestContext) -> Vec<String> {
     current_settings(vcx).config.workspace.scan_dirs
 }
 
-/// What the page drew for each scan directory row: (tile, title, path).
-fn scan_rows(
-    vcx: &mut VisualTestContext,
-    view: &Entity<SettingsView>,
-) -> Vec<(String, String, String)> {
+/// What the page drew for each scan directory row: (title, path). Each
+/// row's Remove button lies wholly inside its row.
+fn scan_rows(vcx: &mut VisualTestContext, view: &Entity<SettingsView>) -> Vec<(String, String)> {
     draw(vcx);
     let mut out = Vec::new();
     for n in 0.. {
@@ -2506,9 +2504,14 @@ fn scan_rows(
         };
         // Each row is really drawn (scrolled into view to be measured).
         reveal(vcx, &format!("scan-dir-{n}"));
-        let tile = value_shown(vcx, view, &format!("scan-dir-{n}-tile")).unwrap();
         let path = value_shown(vcx, view, &format!("scan-dir-{n}-path")).unwrap();
-        out.push((tile, title, path));
+        let row = bounds(vcx, &format!("scan-dir-{n}"));
+        let remove = bounds(vcx, &format!("scan-dir-{n}-remove"));
+        assert!(
+            remove.left() >= row.left() && remove.right() <= row.right(),
+            "row {n}'s Remove {remove:?} is cut off by its row {row:?}"
+        );
+        out.push((title, path));
     }
     out
 }
@@ -2521,8 +2524,8 @@ fn enabled(vcx: &mut VisualTestContext, view: &Entity<SettingsView>, name: &str)
     }
 }
 
-fn row3(tile: &str, title: &str, path: &str) -> (String, String, String) {
-    (tile.into(), title.into(), path.into())
+fn row2(title: &str, path: &str) -> (String, String) {
+    (title.into(), path.into())
 }
 
 #[gpui::test]
@@ -2546,9 +2549,9 @@ async fn scan_dirs_list_move_change_remove(cx: &mut TestAppContext) {
     assert_eq!(
         scan_rows(&mut vcx, &view),
         [
-            row3("P", "Projects", "~/Projects"),
-            row3("T", "a", "/tmp/a"),
-            row3("T", "b", "/tmp/b"),
+            row2("Projects", "~/Projects"),
+            row2("a", "/tmp/a"),
+            row2("b", "/tmp/b"),
         ]
     );
     assert!(!enabled(&mut vcx, &view, "scan-dir-0-up"));
@@ -2569,9 +2572,9 @@ async fn scan_dirs_list_move_change_remove(cx: &mut TestAppContext) {
     assert_eq!(
         scan_rows(&mut vcx, &view),
         [
-            row3("T", "a", "/tmp/a"),
-            row3("P", "Projects", "~/Projects"),
-            row3("T", "b", "/tmp/b"),
+            row2("a", "/tmp/a"),
+            row2("Projects", "~/Projects"),
+            row2("b", "/tmp/b"),
         ]
     );
     wait_saved(&mut vcx);
@@ -2656,8 +2659,8 @@ async fn add_and_change_use_the_folder_picker(cx: &mut TestAppContext) {
     assert_eq!(scan_dirs(&mut vcx), ["~/Projects", new_s.as_str()]);
     assert_eq!(
         scan_rows(&mut vcx, &view)[1],
-        row3("P", "new", &new_s),
-        "the tile shows the first folder of the path"
+        row2("new", &new_s),
+        "the row shows the folder name and full path"
     );
     wait_saved(&mut vcx);
     assert_eq!(
@@ -2676,7 +2679,7 @@ async fn add_and_change_use_the_folder_picker(cx: &mut TestAppContext) {
     click_on(&mut vcx, "scan-dir-0-change");
     answer_picker(&mut vcx, "Choose", Some(other.clone()));
     assert_eq!(scan_dirs(&mut vcx), [other_s.as_str(), new_s.as_str()]);
-    assert_eq!(scan_rows(&mut vcx, &view)[0].1, "other");
+    assert_eq!(scan_rows(&mut vcx, &view)[0].0, "other");
     wait_saved(&mut vcx);
     assert_eq!(
         own_config(&home).workspace.scan_dirs,
