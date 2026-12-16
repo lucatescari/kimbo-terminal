@@ -557,81 +557,57 @@ fn toast_in(
     id
 }
 
-/// Claude's notification toasts carry a stripe at the left inside the
-/// pill: `yellow` for permission, `green` for finished. Window B's plain
-/// toast, at the same place, shows the pill's own fill.
-fn toast_accent_stripes() {
-    use kimbo_next::toast::{Toast, ToastAccent};
+/// Toasts show one Lucide icon coloured by meaning, no filled ball behind
+/// it and no stripe: `yellow` for permission, `green` for finished.
+fn toast_icons_are_coloured_by_meaning() {
+    use kimbo_next::toast::Toast;
     let t = dark().tokens;
     let mut cx = app("accent");
     let a = window(&mut cx);
-    let b = window(&mut cx);
     activate(&mut cx, a);
     let perm = toast_in(
         &mut cx,
         a,
-        Toast::info("Claude needs permission in t")
-            .accent(ToastAccent::Perm)
-            .sticky(),
+        Toast::needs_permission("Claude needs permission in t").sticky(),
     );
-    let plain = toast_in(
-        &mut cx,
-        b,
-        Toast::info("Claude needs permission in t").sticky(),
-    );
-
     let image = frame(&mut cx, a);
     let scale = scale_factor(&mut cx, a);
-    let stripe = bounds(a, &format!("toast-accent-{}", perm.0));
-    assert_eq!(f32::from(stripe.size.width), 3.0, "3 px wide");
-    let pill = bounds(a, &format!("toast-{}", perm.0));
     assert!(
-        pill.contains(&stripe.origin) && pill.contains(&stripe.bottom_right()),
-        "inside the pill"
+        probe::bounds(a.window_id(), &format!("toast-accent-{}", perm.0)).is_none(),
+        "no accent stripe"
     );
-    let at = stripe.center();
-    assert_within(
-        pixel(&image, scale, at),
-        rgb(t.ansi[3]),
-        2,
-        "the perm stripe is yellow",
+    let pill = bounds(a, &format!("toast-{}", perm.0));
+    let icon = bounds(a, &format!("toast-icon-{}", perm.0));
+    assert!(
+        pill.contains(&icon.origin) && pill.contains(&icon.bottom_right()),
+        "the icon is inside the pill"
     );
-    // Just right of the stripe: the pill's fill.
-    let fill = pixel(&image, scale, gpui::point(at.x + px(6.0), at.y));
+    // The pill's fill, taken at the icon box's corner (nothing is drawn
+    // there: no ball).
+    let fill = pixel(&image, scale, icon.origin + gpui::point(px(1.0), px(1.0)));
+    // A 1.25 px stroke is anti-aliased: the closest pixel gets near the
+    // colour, never exactly on it.
+    let closest = |image: &RgbaImage, icon: Bounds<Pixels>, want: [u8; 4]| {
+        pixels_in(image, scale, icon)
+            .into_iter()
+            .map(|p| distance(p, want))
+            .min()
+            .expect("the icon has pixels")
+    };
+    assert!(
+        closest(&image, icon, rgb(t.ansi[3])) <= 60,
+        "the permission icon is drawn in yellow"
+    );
     assert!(
         distance(fill, rgb(t.ansi[3])) > 40,
-        "the stripe is 3 px only"
+        "no filled yellow ball behind the icon"
     );
 
-    let other = frame(&mut cx, b);
-    assert!(
-        probe::bounds(b.window_id(), &format!("toast-accent-{}", plain.0)).is_none(),
-        "window B's plain toast has no stripe"
-    );
-    let b_pill = bounds(b, &format!("toast-{}", plain.0));
-    assert_eq!(b_pill.origin, pill.origin, "same place in both windows");
-    assert_within(
-        pixel(&other, scale, at),
-        fill,
-        2,
-        "window B shows the pill's fill",
-    );
-
-    let stop = toast_in(
-        &mut cx,
-        b,
-        Toast::info("Claude finished in t")
-            .accent(ToastAccent::Stop)
-            .sticky(),
-    );
-    let image = frame(&mut cx, b);
-    let stripe = bounds(b, &format!("toast-accent-{}", stop.0));
-    assert_within(
-        pixel(&image, scale, stripe.center()),
-        rgb(t.ansi[2]),
-        2,
-        "the stop stripe is green",
-    );
+    let stop = toast_in(&mut cx, a, Toast::finished("Claude finished in t").sticky());
+    let image = frame(&mut cx, a);
+    let icon = bounds(a, &format!("toast-icon-{}", stop.0));
+    let best = closest(&image, icon, rgb(t.ansi[2]));
+    assert!(best <= 60, "the finished icon is drawn in green");
 }
 
 fn main() -> ExitCode {
@@ -651,7 +627,10 @@ fn main() -> ExitCode {
             "bell_flash_tints_only_its_pane",
             bell_flash_tints_only_its_pane,
         ),
-        ("toast_accent_stripes", toast_accent_stripes),
+        (
+            "toast_icons_are_coloured_by_meaning",
+            toast_icons_are_coloured_by_meaning,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

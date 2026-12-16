@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui::{App, Context, Task, Window};
 
+use crate::look::{Icon, TokenKey};
 use crate::window::KimboWindow;
 use gpui::SharedString;
 
@@ -26,6 +27,24 @@ pub enum ToastKind {
     Success,
     Info,
     Error,
+    /// Claude finished a turn.
+    Finished,
+    /// Claude waits for a permission.
+    NeedsPermission,
+}
+
+impl ToastKind {
+    /// The one icon a toast of this kind shows, and the theme token it is
+    /// drawn in: its meaning, in colour.
+    pub fn icon(self) -> (Icon, TokenKey) {
+        match self {
+            ToastKind::Success => (Icon::CircleCheck, TokenKey::Accent),
+            ToastKind::Info => (Icon::Info, TokenKey::Fg2),
+            ToastKind::Error => (Icon::CircleAlert, TokenKey::Red),
+            ToastKind::Finished => (Icon::CircleCheck, TokenKey::Green),
+            ToastKind::NeedsPermission => (Icon::ShieldAlert, TokenKey::Yellow),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,15 +54,6 @@ pub struct ToastId(pub u64);
 pub enum ToastPosition {
     Bottom,
     Top,
-}
-
-/// A coloured stripe at the left inside the pill, for Claude's
-/// notifications: `Perm` (needs permission) `yellow`, `Stop` (finished)
-/// `green`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToastAccent {
-    Perm,
-    Stop,
 }
 
 /// What a click on a toast runs.
@@ -57,7 +67,6 @@ pub struct Toast {
     /// `None`: stays until clicked.
     pub duration: Option<Duration>,
     pub on_click: Option<ToastAction>,
-    pub accent: Option<ToastAccent>,
 }
 
 impl Toast {
@@ -68,7 +77,6 @@ impl Toast {
             detail: None,
             duration: Some(DEFAULT_DURATION),
             on_click: None,
-            accent: None,
         }
     }
 
@@ -78,6 +86,16 @@ impl Toast {
 
     pub fn info(message: impl Into<SharedString>) -> Self {
         Self::new(ToastKind::Info, message)
+    }
+
+    /// Claude finished: a green check.
+    pub fn finished(message: impl Into<SharedString>) -> Self {
+        Self::new(ToastKind::Finished, message)
+    }
+
+    /// Claude needs a permission: a yellow shield.
+    pub fn needs_permission(message: impl Into<SharedString>) -> Self {
+        Self::new(ToastKind::NeedsPermission, message)
     }
 
     pub fn error(message: impl Into<SharedString>) -> Self {
@@ -100,11 +118,6 @@ impl Toast {
         self
     }
 
-    pub fn accent(mut self, accent: ToastAccent) -> Self {
-        self.accent = Some(accent);
-        self
-    }
-
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
         self
@@ -118,7 +131,6 @@ pub struct ToastInfo {
     pub kind: ToastKind,
     pub message: String,
     pub detail: Option<String>,
-    pub accent: Option<ToastAccent>,
 }
 
 pub(crate) struct Entry {
@@ -157,7 +169,6 @@ impl ToastState {
                 kind: e.toast.kind,
                 message: e.toast.message.to_string(),
                 detail: e.toast.detail.as_ref().map(|d| d.to_string()),
-                accent: e.toast.accent,
             })
             .collect()
     }
@@ -202,4 +213,32 @@ pub fn show(cx: &mut App, toast: Toast) -> Option<ToastId> {
             root.show_toast(toast, cx)
         })
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_has_its_own_icon_and_token() {
+        assert_eq!(
+            ToastKind::Success.icon(),
+            (Icon::CircleCheck, TokenKey::Accent)
+        );
+        assert_eq!(ToastKind::Info.icon(), (Icon::Info, TokenKey::Fg2));
+        assert_eq!(ToastKind::Error.icon(), (Icon::CircleAlert, TokenKey::Red));
+        assert_eq!(
+            ToastKind::Finished.icon(),
+            (Icon::CircleCheck, TokenKey::Green)
+        );
+        assert_eq!(
+            ToastKind::NeedsPermission.icon(),
+            (Icon::ShieldAlert, TokenKey::Yellow)
+        );
+        assert_eq!(Toast::finished("x").kind, ToastKind::Finished);
+        assert_eq!(
+            Toast::needs_permission("x").kind,
+            ToastKind::NeedsPermission
+        );
+    }
 }
