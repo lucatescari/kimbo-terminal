@@ -433,6 +433,73 @@ fn waiting_dot_is_yellow_and_tinted() {
     assert_no_dot(&mut cx, b, "waiting");
 }
 
+/// The breathing dot's shape in one frame: its area in device pixels with
+/// the fade divided out, and the centre of that area, in device pixels.
+fn dot_shape(
+    image: &RgbaImage,
+    scale: f32,
+    dot: Bounds<Pixels>,
+    ground: [u8; 4],
+) -> (f32, f32, f32) {
+    let x0 = (f32::from(dot.origin.x) * scale).floor() as u32 - 3;
+    let y0 = (f32::from(dot.origin.y) * scale).floor() as u32 - 3;
+    let side = (f32::from(dot.size.width) * scale).ceil() as u32 + 6;
+    let mut weights = Vec::new();
+    for y in y0..y0 + side {
+        for x in x0..x0 + side {
+            let w = f32::from(distance(image.get_pixel(x, y).0, ground));
+            weights.push((x as f32 + 0.5, y as f32 + 0.5, w));
+        }
+    }
+    let peak = weights.iter().map(|w| w.2).fold(0.0, f32::max);
+    assert!(peak > 0.0, "no dot drawn");
+    let sum: f32 = weights.iter().map(|w| w.2).sum();
+    let cx = weights.iter().map(|w| w.0 * w.2).sum::<f32>() / sum;
+    let cy = weights.iter().map(|w| w.1 * w.2).sum::<f32>() / sum;
+    (sum / peak, cx, cy)
+}
+
+/// The waiting dot breathes about its centre and smoothly: over one breath
+/// its shape stays centred in its slot and takes many sizes. Animating the
+/// element's size snapped it to whole device pixels, so a 12 px dot took
+/// four sizes and the odd ones sat half a pixel up and left.
+fn waiting_dot_breathes_smoothly_about_its_centre() {
+    let t = dark().tokens;
+    let mut cx = app_with("smooth", false);
+    let a = window(&mut cx);
+    activate(&mut cx, a);
+    waiting_hidden_tab(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+    let _ = frame(&mut cx, a);
+    let dot = bounds(a, "tab-dot-0");
+    let ground = tint(t.ansi[3], 0.14, composite(t.chrome, CLEAR));
+    let (mid_x, mid_y) = (
+        f32::from(dot.center().x) * scale,
+        f32::from(dot.center().y) * scale,
+    );
+    let mut areas = Vec::new();
+    for _ in 0..20 {
+        cx.background_executor()
+            .advance_clock(std::time::Duration::from_millis(45));
+        let image = frame(&mut cx, a);
+        let (area, x, y) = dot_shape(&image, scale, dot, ground);
+        assert!(
+            (x - mid_x).abs() <= 0.2 && (y - mid_y).abs() <= 0.2,
+            "the dot's centre ({x:.2}, {y:.2}) left its slot's ({mid_x:.2}, {mid_y:.2})"
+        );
+        areas.push((area * 10.0).round() as i32);
+    }
+    areas.sort_unstable();
+    areas.dedup();
+    // The breath is symmetric, so 20 samples of one cycle give at most 11
+    // sizes; snapped to whole pixels it took 4.
+    assert!(
+        areas.len() >= 8,
+        "the dot took only {} sizes in one breath: {areas:?}",
+        areas.len()
+    );
+}
+
 fn reduced_motion_waiting_has_a_ring() {
     let t = dark().tokens;
     let mut cx = app_with("ring", true);
@@ -612,12 +679,16 @@ fn toast_icons_are_coloured_by_meaning() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         ("hud_colours_in_pixels", hud_colours_in_pixels),
         ("stale_limits_are_dimmed", stale_limits_are_dimmed),
         (
             "waiting_dot_is_yellow_and_tinted",
             waiting_dot_is_yellow_and_tinted,
+        ),
+        (
+            "waiting_dot_breathes_smoothly_about_its_centre",
+            waiting_dot_breathes_smoothly_about_its_centre,
         ),
         (
             "reduced_motion_waiting_has_a_ring",
