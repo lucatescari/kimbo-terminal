@@ -23,6 +23,10 @@ pub struct Progress {
 pub struct Net {
     pub allow_http: bool,
     pub extra_hosts: Vec<String>,
+    /// When set, these hosts instead of [`ALLOWED_HOSTS`].
+    pub only_hosts: Option<Vec<String>>,
+    /// When set, a URL's path must start with it.
+    pub path_prefix: Option<String>,
 }
 
 impl Net {
@@ -31,15 +35,20 @@ impl Net {
         Net::default()
     }
 
-    fn allows(&self, url: &url::Url) -> bool {
+    pub(crate) fn allows(&self, url: &url::Url) -> bool {
         let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
         let Some(host) = url.host_str() else {
             return false;
         };
-        scheme_ok
-            && url.username().is_empty()
-            && url.password().is_none()
-            && (ALLOWED_HOSTS.contains(&host) || self.extra_hosts.iter().any(|h| h == host))
+        let host_ok = match &self.only_hosts {
+            Some(hosts) => hosts.iter().any(|h| h == host),
+            None => ALLOWED_HOSTS.contains(&host),
+        } || self.extra_hosts.iter().any(|h| h == host);
+        let path_ok = self
+            .path_prefix
+            .as_ref()
+            .is_none_or(|prefix| url.path().starts_with(prefix.as_str()));
+        scheme_ok && url.username().is_empty() && url.password().is_none() && host_ok && path_ok
     }
 }
 
@@ -113,17 +122,28 @@ pub fn fetch_manifest(url: &str) -> Result<Vec<u8>, UpdateError> {
 }
 
 pub fn fetch_manifest_with(url: &str, net: &Net) -> Result<Vec<u8>, UpdateError> {
-    let agent = agent(net, Some(MANIFEST_TIMEOUT));
+    fetch_capped(url, net, MAX_MANIFEST_BYTES, MANIFEST_TIMEOUT)
+}
+
+/// The body at `url`, at most `cap` bytes, within `timeout`, every hop
+/// checked against `net`.
+pub fn fetch_capped(
+    url: &str,
+    net: &Net,
+    cap: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, UpdateError> {
+    let agent = agent(net, Some(timeout));
     let mut resp = get(&agent, url, net).map_err(UpdateError::Offline)?;
     let mut body = Vec::new();
     resp.body_mut()
         .as_reader()
-        .take(MAX_MANIFEST_BYTES + 1)
+        .take(cap + 1)
         .read_to_end(&mut body)
         .map_err(|e| UpdateError::Offline(e.to_string()))?;
-    if body.len() as u64 > MAX_MANIFEST_BYTES {
+    if body.len() as u64 > cap {
         return Err(UpdateError::Manifest(format!(
-            "the manifest is larger than {MAX_MANIFEST_BYTES} bytes"
+            "the answer is larger than {cap} bytes"
         )));
     }
     Ok(body)

@@ -206,6 +206,7 @@ pub fn env_for(server_base: &str, home: &Path, current: &str) -> UpdaterEnv {
         net: Net {
             allow_http: true,
             extra_hosts: vec!["127.0.0.1".into()],
+            ..Net::default()
         },
         verify: test_verify,
         open: record_open as PathFn,

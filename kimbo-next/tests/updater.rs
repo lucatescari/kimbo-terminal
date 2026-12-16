@@ -105,6 +105,7 @@ fn local_net() -> Net {
     Net {
         allow_http: true,
         extra_hosts: vec!["127.0.0.1".into()],
+        ..Net::default()
     }
 }
 
