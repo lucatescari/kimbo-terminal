@@ -1412,8 +1412,12 @@ async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut Tes
     assert!((opacity - 0.4).abs() < 1e-6);
 }
 
+/// No General row is "Coming soon" any more. "Confirm before quitting" is
+/// live since plan 6 Task 14: it shows today's value, has no tag, and a
+/// click turns it on and saves. The bell rows (Task 7) show their values
+/// without the tag.
 #[gpui::test]
-async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) {
+async fn general_rows_are_live_and_show_values(cx: &mut TestAppContext) {
     install_with(cx, |home| {
         let today = home.join("Library/Application Support/kimbo");
         std::fs::create_dir_all(&today).unwrap();
@@ -1424,11 +1428,11 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
     open_general(&mut vcx, handle);
     const CONFIRM: &str = "Confirm before quitting with active panes";
     assert!(switch_off(&mut vcx, CONFIRM), "shows today's value");
-    let row = bounds(&mut vcx, "settings-row-2");
-    let tag = bounds(&mut vcx, &format!("coming-soon:{CONFIRM}"));
+    bounds(&mut vcx, "settings-row-2");
     assert!(
-        row.contains(&tag.center()),
-        "the tag sits in the row: {tag:?} in {row:?}"
+        vcx.debug_bounds("coming-soon:Confirm before quitting with active panes")
+            .is_none(),
+        "the confirm row is live, no Coming soon tag"
     );
     // The bell rows (plan 6 Task 7: the bell exists now) show their
     // values (on and off by default) without the tag.
@@ -1439,9 +1443,9 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
 
     let saves = saves_run(&mut vcx);
     click_on(&mut vcx, &format!("switch:{CONFIRM}"));
-    assert!(switch_off(&mut vcx, CONFIRM), "still off");
-    assert!(!current_settings(&mut vcx).prefs.confirm_quit);
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
+    assert!(!switch_off(&mut vcx, CONFIRM), "the click turned it on");
+    assert!(current_settings(&mut vcx).prefs.confirm_quit);
+    assert_eq!(saves_run(&mut vcx), saves + 1, "one save");
 }
 
 #[gpui::test]

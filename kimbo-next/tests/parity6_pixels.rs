@@ -337,13 +337,19 @@ fn thumb_pixels() {
     let mut cx = headless();
     let mut launch = TerminalLaunch::isolated_sh(support::test_home("thumb"));
     launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SEQ_SCRIPT.into()]);
-    // No greeting: its bubble's shadow falls on the right pane's scrollbar
-    // inset in the bottom-right corner.
+    // No mascot: its greeting and its reaction to the split (a bubble with
+    // a shadow) fall on the right pane's scrollbar inset in the
+    // bottom-right corner, depending on timing. The scrollbar is under test.
     cx.update(|cx| {
         cx.set_global(launch);
         kimbo_next::mascot::view::take_app_start(cx);
     });
     let window = open(&mut cx);
+    cx.update(|cx| {
+        let mut look = kimbo_next::look::current(cx).clone();
+        look.mascot.enabled = false;
+        kimbo_next::look::install(cx, look);
+    });
     activate(&mut cx, window);
     support::resize(&mut cx, window, size(px(1280.0), px(800.0)));
     let has_300 = |v: &TerminalView| v.visible_text().iter().any(|r| r == "300");

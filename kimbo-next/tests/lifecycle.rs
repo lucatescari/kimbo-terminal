@@ -27,12 +27,23 @@ use support::runner::Selection;
 
 const QUIT_MARKER: &str = "kimbo-lifecycle: app quit";
 const STILL_RUNNING_MARKER: &str = "kimbo-lifecycle: still running";
+/// A busy Quit's child prints this once the question showed, before it
+/// answers: an app that quit without asking never prints it.
+const ASKED_MARKER: &str = "kimbo-lifecycle: quit asked";
 const CHILD_TIMEOUT: Duration = Duration::from_secs(20);
 
-const TESTS: [&str; 3] = [
+const TESTS: [&str; 5] = [
     "closing_last_window_quits_the_app",
     "quit_action_quits_the_app",
     "closing_one_of_two_windows_keeps_the_app",
+    "busy_quit_asks_then_quits_on_confirm",
+    "busy_quit_cancel_keeps_the_app",
+];
+
+/// The tests whose child must stay up.
+const KEEPS_RUNNING: [&str; 2] = [
+    "closing_one_of_two_windows_keeps_the_app",
+    "busy_quit_cancel_keeps_the_app",
 ];
 
 fn watch_quit(cx: &mut App) -> Subscription {
@@ -72,6 +83,38 @@ fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
         .expect("window open");
 }
 
+/// Runs `sleep 30` in the window's pane, dispatches Quit as ⌘Q does and
+/// checks the confirm dialog came up (exit 6 if not), then answers it.
+async fn busy_quit(window: WindowHandle<KimboWindow>, confirmed: bool, cx: &mut AsyncApp) {
+    window
+        .update(cx, |root, _, cx| {
+            let view = root.tabs().active_view().expect("a pane").clone();
+            view.read(cx).pane().write(b"sleep 30\n");
+        })
+        .expect("window open");
+    wait(cx, 1500).await;
+    // Twice, as the menu and the window dispatch it: the second arrives
+    // while the question shows and must be dropped, not quit.
+    cx.update(|cx| cx.dispatch_action(&Quit));
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(Quit), cx)
+        })
+        .expect("window open");
+    wait(cx, 500).await;
+    let dialog = window
+        .update(cx, |root, _, _| root.confirm().cloned())
+        .expect("window open");
+    let Some(dialog) = dialog else {
+        println!("no confirm dialog for a busy Quit");
+        let _ = std::io::stdout().flush();
+        support::exit(6);
+    };
+    println!("{ASKED_MARKER}");
+    let _ = std::io::stdout().flush();
+    cx.update(|cx| dialog.update(cx, |d, cx| d.answer(confirmed, cx)));
+}
+
 /// Runs inside the child process. Never returns.
 fn child(name: &str) -> ! {
     let name = name.to_string();
@@ -101,6 +144,19 @@ fn child(name: &str) -> ! {
                 let a = open(cx).await;
                 let _b = open(cx).await;
                 close(a, cx);
+                wait(cx, 2000).await;
+                let open_windows = cx.update(|cx| cx.windows().len());
+                println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
+                let _ = std::io::stdout().flush();
+                support::exit(if open_windows == 1 { 0 } else { 4 });
+            }
+            "busy_quit_asks_then_quits_on_confirm" => {
+                let window = open(cx).await;
+                busy_quit(window, true, cx).await;
+            }
+            "busy_quit_cancel_keeps_the_app" => {
+                let window = open(cx).await;
+                busy_quit(window, false, cx).await;
                 wait(cx, 2000).await;
                 let open_windows = cx.update(|cx| cx.windows().len());
                 println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
@@ -145,7 +201,10 @@ fn run_child(name: &str) -> Result<(), String> {
                 .join("\n")
         )
     };
-    let expect_quit = name != "closing_one_of_two_windows_keeps_the_app";
+    let expect_quit = !KEEPS_RUNNING.contains(&name);
+    if name.starts_with("busy_quit") && !stdout.contains(ASKED_MARKER) {
+        return Err(format!("{name}: Quit did not ask first\n  {}", detail()));
+    }
     match (expect_quit, quit, still_running, status.success()) {
         (true, true, false, true) => Ok(()),
         (true, _, _, _) => Err(format!(
@@ -154,8 +213,7 @@ fn run_child(name: &str) -> Result<(), String> {
         )),
         (false, false, true, true) => Ok(()),
         (false, _, _, _) => Err(format!(
-            "closing one of two windows quit the app or lost a window \
-             (quit observer ran: {quit})\n  {}",
+            "{name}: the app quit or lost a window (quit observer ran: {quit})\n  {}",
             detail()
         )),
     }

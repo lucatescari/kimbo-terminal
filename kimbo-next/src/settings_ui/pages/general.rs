@@ -1,6 +1,5 @@
 //! General: window behaviour and startup (today's General page).
-//! Startup, Window and Bell; the confirmation row is "Coming soon" (its
-//! feature lands in a later block) and shows the stored value.
+//! Startup, Window and Bell; every row is live.
 
 use std::path::Path;
 
@@ -9,9 +8,7 @@ use gpui::{App, Context, Entity, FocusHandle, Focusable, SharedString, Subscript
 
 use super::{PageBody, Row, Section};
 use crate::look;
-use crate::look::widgets::{
-    button, coming_soon_for, switch, ButtonKind, Select, SelectEvent, Slider, SliderEvent,
-};
+use crate::look::widgets::{button, switch, ButtonKind, Select, SelectEvent, Slider, SliderEvent};
 use crate::settings::model::{detect_shell, shell_path, OpenOnLaunch, ShellChoice};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::{SettingsEvent, SettingsView};
@@ -33,6 +30,7 @@ pub(super) struct General {
     shell: Entity<Select>,
     opacity: Entity<Slider>,
     preview_focus: FocusHandle,
+    confirm_quit_focus: FocusHandle,
     show_welcome_focus: FocusHandle,
     transparent_black_focus: FocusHandle,
     bell_visual_focus: FocusHandle,
@@ -130,6 +128,7 @@ impl General {
             shell,
             opacity,
             preview_focus: cx.focus_handle(),
+            confirm_quit_focus: cx.focus_handle(),
             show_welcome_focus: cx.focus_handle(),
             transparent_black_focus: cx.focus_handle(),
             bell_visual_focus: cx.focus_handle(),
@@ -151,11 +150,6 @@ fn setting_switch(
         .track_focus(focus)
         .on_toggle(move |on, _, cx| settings::update(cx, |s| set(s, on)))
         .into_any_element()
-}
-
-/// A "Coming soon" switch: the stored value, no input.
-fn soon_switch(id: &'static str, label: &'static str, on: bool) -> gpui::AnyElement {
-    coming_soon_for(label, switch(id, on, true, label)).into_any_element()
 }
 
 fn row(title: &'static str, description: &'static str, control: gpui::AnyElement) -> Row {
@@ -204,7 +198,13 @@ impl PageBody for General {
                     row(
                         CONFIRM_QUIT,
                         "Asks before closing a window with running processes.",
-                        soon_switch("general-confirm-quit", CONFIRM_QUIT, current.prefs.confirm_quit),
+                        setting_switch(
+                            "general-confirm-quit",
+                            CONFIRM_QUIT,
+                            current.prefs.confirm_quit,
+                            &self.confirm_quit_focus,
+                            |s, on| s.prefs.confirm_quit = on,
+                        ),
                     ),
                     row(
                         SHOW_WELCOME,
@@ -295,6 +295,7 @@ impl PageBody for General {
         vec![
             (OPEN_ON_LAUNCH.into(), self.open_on_launch.focus_handle(cx)),
             (DEFAULT_SHELL.into(), self.shell.focus_handle(cx)),
+            (CONFIRM_QUIT.into(), self.confirm_quit_focus.clone()),
             (SHOW_WELCOME.into(), self.show_welcome_focus.clone()),
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
             (OPACITY.into(), self.opacity.focus_handle(cx)),

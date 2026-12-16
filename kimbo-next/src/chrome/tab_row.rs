@@ -306,7 +306,7 @@ fn tab(
                 .on_click(move |_, window, cx| {
                     let _ = on_close.update(cx, |this, cx| {
                         if !this.activating_press() {
-                            this.close_tab(ix, window, cx);
+                            this.request_close_tab_at(ix, window, cx);
                         }
                     });
                 }),
