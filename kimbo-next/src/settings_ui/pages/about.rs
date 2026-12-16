@@ -259,6 +259,17 @@ impl PageBody for About {
             )
             .on_click(move |_, cx| cx.open_url(page)),
         );
+        if crate::whats_new::available(cx) {
+            releases = releases.child(
+                button(
+                    "about-whats-new",
+                    "What's new",
+                    ButtonKind::Ghost,
+                    BUTTON_HEIGHT,
+                )
+                .on_click(|window, cx| crate::whats_new::open_latest(window.window_handle(), cx)),
+            );
+        }
         if !preview {
             releases = releases.child(
                 button(

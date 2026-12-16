@@ -69,6 +69,7 @@ notify = { version = "9", features = ["macos_kqueue"] }
 # Find (plan 4 task 6) and link detection (task 9).
 regex = "1"
 url = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
 # Scrollback files (src/session/scrollback_file.rs): checksum and LZ4 block.
 crc32fast = "1"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Kimbo 2: What's new.** After an update, Kimbo shows the notes written for the new version, with pictures. Notes are read from the repository, so they can be fixed without a new release. Settings, About opens them again.
 - **Kimbo 2: a rebuilt Kimbo, native and faster.** Your settings, themes and tabs come along.
 - **Kimbo 2: smaller tabs, if you like them.** Settings, Appearance, Fit tabs to their titles makes each tab only as wide as its title needs. Tabs never get wider than they are now. It is off by default.
 - **Kimbo 2: images from Claude Code are drawn in the terminal.** When Claude Code reads an image, like a screenshot, Kimbo 2 now shows a thumbnail of it inline, as Ghostty and kitty do. This needs Claude Code's fullscreen view (`/tui fullscreen`). Other programs that send images with the kitty graphics protocol, like `kitten icat`, work too. Images move with the text as it scrolls and go when the screen is cleared.

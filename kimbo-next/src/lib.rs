@@ -42,6 +42,7 @@ pub mod ui;
 pub mod updater;
 pub mod version;
 pub mod welcome;
+pub mod whats_new;
 mod window;
 
 use gpui::{actions, App, Application, QuitMode, TaskExt as _};
@@ -411,6 +412,9 @@ pub fn run() {
         // tests install their own environment or none.
         if let Some(env) = updater::UpdaterEnv::production() {
             updater::state::install(cx, env);
+        }
+        if let Some(env) = whats_new::WhatsNewEnv::production() {
+            whats_new::install(cx, env);
         }
         // Every saved window (`OpenOnLaunch::Last`), else one; the first
         // shows the welcome while it is on. Then the folders and links that
