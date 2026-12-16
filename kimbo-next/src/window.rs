@@ -39,7 +39,7 @@ use crate::session::closed::{
 };
 use crate::session::restore::{fit_bounds, saved_bounds};
 use crate::session::{SavedBounds, WindowEntry};
-use crate::settings::{self, store::SettingsStore};
+use crate::settings::{self, model::SplitTarget, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
@@ -1805,6 +1805,55 @@ impl KimboWindow {
         self.mascot_event(KimboEvent::PaneSplit, cx);
         self.after_focus_change(window, cx);
         self.autosave_now(cx);
+    }
+
+    /// A Claude branch or fork of pane `pane` (`crate::claude::lineage`):
+    /// `command` runs in a split beside it (right or down, the focus
+    /// staying where it was) or in a new tab in front, at the pane's
+    /// folder. Under a dialog a tab does not open (it would take the keys
+    /// the dialog holds). Gives whether it opened.
+    pub fn open_lineage(
+        &mut self,
+        pane: PaneId,
+        command: Vec<String>,
+        target: SplitTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ix) = self.tabs.tab_of_pane(pane) else {
+            return false;
+        };
+        let cwd = self.tabs.panes(ix).cwd(pane, cx);
+        let direction = match target {
+            SplitTarget::Vertical => SplitDirection::Right,
+            SplitTarget::Horizontal => SplitDirection::Down,
+            SplitTarget::Tab => {
+                if self.dialog_open() {
+                    return false;
+                }
+                let look = look::current(cx).clone();
+                if let Err(error) =
+                    self.tabs
+                        .new_tab_with_command(cwd, Some(command), &look, window, cx)
+                {
+                    log::error!("could not open the Claude tab: {error:#}");
+                    return false;
+                }
+                self.after_focus_change(window, cx);
+                self.autosave_now(cx);
+                self.mascot_event(KimboEvent::TabCreated, cx);
+                return true;
+            }
+        };
+        if let Err(error) =
+            self.tabs
+                .split_leaf_with_command(pane, direction, cwd, Some(command), window, cx)
+        {
+            log::error!("could not open the Claude split: {error:#}");
+            return false;
+        }
+        self.autosave_now(cx);
+        true
     }
 
     pub fn is_focused(&self) -> bool {

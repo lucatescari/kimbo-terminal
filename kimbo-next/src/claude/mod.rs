@@ -23,6 +23,7 @@ pub mod activity;
 pub mod hud;
 pub mod hud_view;
 pub mod limits;
+pub mod lineage;
 pub mod monitor;
 pub mod notify;
 pub mod pricing;

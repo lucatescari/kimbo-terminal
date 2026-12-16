@@ -378,6 +378,8 @@ pub fn run() {
         // HUD strips and tab dots for every window, polled off the UI
         // thread.
         claude::monitor::ClaudeMonitor::start(cx);
+        // Claude branches and forks open beside their pane.
+        claude::lineage::start(cx);
         // Claude's hook events on today's socket (crossover build only).
         #[cfg(feature = "crossover")]
         crossover::notify_socket::start(cx);

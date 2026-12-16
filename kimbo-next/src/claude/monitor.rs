@@ -82,6 +82,11 @@ pub enum MonitorEvent {
         session: String,
         cwd: Option<PathBuf>,
     },
+    /// A HUD tick ran: every front pane running a session, with the
+    /// session and the folder from its session file (changed or not).
+    HudTick {
+        sessions: Vec<(PaneId, String, Option<PathBuf>)>,
+    },
 }
 
 /// A session status and the folder from its session file.
@@ -487,6 +492,7 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
     }
     let mut seen_jobs = monitor.seen_jobs.borrow().clone();
     let mut any_claude = None;
+    let mut hud_tick = None;
     update_shown(cx, |shown| {
         // Panes that closed with their tab or window.
         shown.huds.retain(|id, _| plan.live.contains(id));
@@ -510,9 +516,11 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
             }
         };
         if let Some(statuses) = found.statuses {
+            let mut polled = Vec::new();
             for (pane, status) in statuses {
                 match status {
                     Some((status, cwd)) => {
+                        polled.push((pane, status.session_id.clone(), cwd.clone()));
                         seen(shown, pane, &status.session_id, cwd);
                         let segments = hud_segments(
                             Some(&status),
@@ -527,6 +535,9 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
                         shown.huds.remove(&pane);
                     }
                 }
+            }
+            if !polled.is_empty() {
+                hud_tick = Some(MonitorEvent::HudTick { sessions: polled });
             }
         }
         if let Some(states) = found.states {
@@ -555,6 +566,7 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
         }
     });
     *cx.global::<ClaudeMonitor>().seen_jobs.borrow_mut() = seen_jobs;
+    events.extend(hud_tick);
     (events, any_claude)
 }
 

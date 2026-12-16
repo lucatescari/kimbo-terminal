@@ -403,7 +403,9 @@ async fn closing_a_pane_forgets_its_session(cx: &mut TestAppContext) {
     let log = seen.clone();
     vcx.update(|_, cx| {
         ClaudeMonitor::subscribe(cx, move |event, _| {
-            let MonitorEvent::SessionSeen { pane, session, cwd } = event;
+            let MonitorEvent::SessionSeen { pane, session, cwd } = event else {
+                return;
+            };
             log.lock()
                 .unwrap()
                 .push((*pane, session.clone(), cwd.clone()));
@@ -885,4 +887,255 @@ async fn pane_badge_clears_on_focus(cx: &mut TestAppContext) {
         None,
         "the other pane untouched"
     );
+}
+
+// Branches and forks (Task 11). The fake `claude` answers `agents --json`
+// from `$HOME/agents.json`; run any other way (as the new pane's command)
+// it writes its argv, one per line, to `$HOME/claude-argv`.
+
+const LINEAGE_CLAUDE: &str = r#"#!/bin/sh
+case "$1 $2" in
+  "agents --json") cat "$HOME/agents.json" 2>/dev/null || echo '[]'; exit 0 ;;
+  "auth status") echo '{"loggedIn":false}'; exit 0 ;;
+esac
+: > "$HOME/claude-argv.tmp"
+for a in "$@"; do printf '%s\n' "$a" >> "$HOME/claude-argv.tmp"; done
+mv "$HOME/claude-argv.tmp" "$HOME/claude-argv"
+"#;
+
+/// [`install`] with the lineage fake `claude` (also first on the panes'
+/// `PATH`), a settings store in the temp home and the watcher started.
+fn install_lineage(
+    cx: &mut TestAppContext,
+    prefs: impl FnOnce(&mut kimbo_next::settings::model::Settings),
+) -> Fixture {
+    let fx = install(cx);
+    let bin = fx.home.join("bin");
+    std::fs::write(bin.join("claude"), LINEAGE_CLAUDE).unwrap();
+    let h = fx.home.clone();
+    cx.update(|cx| {
+        let mut launch = TerminalLaunch::isolated_sh(h.clone());
+        launch
+            .pane
+            .env
+            .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
+        cx.set_global(launch);
+        kimbo_next::settings::store::install(cx, Some(kimbo_next::data::DataPaths::from_home(&h)));
+        kimbo_next::settings::update(cx, prefs);
+        kimbo_next::claude::lineage::start(cx);
+    });
+    fx
+}
+
+/// A fake Claude process under shell `shell` running `session`: returns
+/// its pid, whose session file [`switch_session`] rewrites.
+fn claude_session(fx: &Fixture, shell: u32, session: &str) -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(950_000);
+    let pid = NEXT.fetch_add(1, Ordering::SeqCst);
+    switch_session(fx, pid, session);
+    fx.table
+        .rows
+        .lock()
+        .unwrap()
+        .push((pid, shell, "claude".into()));
+    pid
+}
+
+fn switch_session(fx: &Fixture, pid: u32, session: &str) {
+    fx.put(
+        &format!(".claude/sessions/{pid}.json"),
+        &format!(
+            r#"{{"pid":{pid},"sessionId":"{session}","cwd":"/work/proj","startedAt":{},"status":"idle"}}"#,
+            now_ms() - 60_000
+        ),
+    );
+}
+
+/// `new`'s transcript, its first line naming `origin` in `forkedFrom`.
+fn branched(fx: &Fixture, new: &str, origin: &str) {
+    fx.put(
+        &format!(".claude/projects/-work-proj/{new}.jsonl"),
+        &format!(
+            "{}\n",
+            serde_json::json!({"type":"user","forkedFrom":{"sessionId":origin}})
+        ),
+    );
+}
+
+fn argv(fx: &Fixture) -> Option<Vec<String>> {
+    std::fs::read_to_string(fx.home.join("claude-argv"))
+        .ok()
+        .map(|s| s.lines().map(String::from).collect())
+}
+
+fn focused(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, tab: usize) -> PaneId {
+    handle
+        .update(vcx, |root, _, _| root.tabs().panes(tab).active())
+        .unwrap()
+}
+
+const SESSION_A: &str = "6523937f-34ba-4eec-b5f8-00000000000a";
+const SESSION_B: &str = "6523937f-34ba-4eec-b5f8-00000000000b";
+
+#[gpui::test]
+async fn branch_opens_the_original_in_a_split(cx: &mut TestAppContext) {
+    let fx = install_lineage(cx, |_| {});
+    let (a, mut avcx) = open(cx).await;
+    let (b, mut bvcx) = open(cx).await;
+    let (pane, shell) = panes(&mut avcx, a, 0)[0];
+    let (b_pane, b_shell) = panes(&mut bvcx, b, 0)[0];
+    let pid = claude_session(&fx, shell, SESSION_A);
+    // Window B runs a session too, which never changes.
+    claude_session(&fx, b_shell, "6523937f-34ba-4eec-b5f8-0000000000bb");
+    tick(&mut avcx);
+    assert_eq!(panes(&mut avcx, a, 0).len(), 1, "a first sighting split");
+
+    switch_session(&fx, pid, SESSION_B);
+    branched(&fx, SESSION_B, SESSION_A);
+    tick(&mut avcx);
+    let now = panes(&mut avcx, a, 0);
+    assert_eq!(now.len(), 2, "the branch opened no split");
+    assert_eq!(now[0].0, pane, "the pane keeps the first half");
+    assert_eq!(focused(&mut avcx, a, 0), pane, "the focus moved");
+    let shown: Vec<_> = toasts(&mut avcx, a)
+        .into_iter()
+        .map(|t| (t.kind, t.message))
+        .collect();
+    assert_eq!(
+        shown,
+        [(
+            ToastKind::Info,
+            "Branched. Opened the original conversation in a split.".to_string()
+        )]
+    );
+    wait_for(&mut avcx, "the new pane ran claude", |_| {
+        argv(&fx).is_some()
+    });
+    assert_eq!(argv(&fx).unwrap(), ["--resume", SESSION_A]);
+    // The split is right of the pane.
+    let root_node = a
+        .update(&mut avcx, |root, _, _| {
+            root.tabs().panes(0).tree().root().clone()
+        })
+        .unwrap();
+    match root_node {
+        kimbo_next::panes::Node::Split(s) => assert_eq!(s.direction, SplitDirection::Right),
+        other => panic!("no split: {other:?}"),
+    }
+
+    // The other window is untouched.
+    assert_eq!(panes(&mut bvcx, b, 0), [(b_pane, b_shell)]);
+    assert!(toasts(&mut bvcx, b).is_empty());
+
+    // Acted on once.
+    tick(&mut avcx);
+    tick(&mut avcx);
+    assert_eq!(panes(&mut avcx, a, 0).len(), 2);
+}
+
+#[gpui::test]
+async fn fork_target_tab(cx: &mut TestAppContext) {
+    let fx = install_lineage(cx, |s| {
+        s.prefs.claude_split_target = kimbo_next::settings::model::SplitTarget::Tab
+    });
+    let (a, mut avcx) = open(cx).await;
+    let (_, shell) = panes(&mut avcx, a, 0)[0];
+    fx.put(
+        "agents.json",
+        r#"[{"sessionId":"old-bg","kind":"background","cwd":"/work/proj","name":null,"state":"running"}]"#,
+    );
+    claude_session(&fx, shell, SESSION_A);
+    tick(&mut avcx);
+    fx.put(
+        "agents.json",
+        r#"[{"sessionId":"old-bg","kind":"background","cwd":"/work/proj","name":null,"state":"running"},
+            {"sessionId":"elsewhere","kind":"background","cwd":"/other","name":null,"state":"running"},
+            {"sessionId":"new-bg","kind":"background","cwd":"/work/proj","name":null,"state":"running"}]"#,
+    );
+    // The listing is asked again once AGENTS_MIN_INTERVAL passed.
+    for _ in 0..4 {
+        tick(&mut avcx);
+    }
+    let (count, front) = a
+        .update(&mut avcx, |root, _, _| {
+            (root.tabs().len(), root.tabs().active())
+        })
+        .unwrap();
+    assert_eq!(count, 2, "the fork opened no tab");
+    assert_eq!(front, 1, "the new tab is in front");
+    assert_eq!(panes(&mut avcx, a, 0).len(), 1, "the first tab split");
+    let shown: Vec<_> = toasts(&mut avcx, a)
+        .into_iter()
+        .map(|t| t.message)
+        .collect();
+    assert_eq!(
+        shown,
+        ["Forked. Opened the background session in a new tab."]
+    );
+    wait_for(&mut avcx, "the new tab ran claude", |_| argv(&fx).is_some());
+    assert_eq!(argv(&fx).unwrap(), ["agents"]);
+    for _ in 0..4 {
+        tick(&mut avcx);
+    }
+    let count = a.update(&mut avcx, |root, _, _| root.tabs().len()).unwrap();
+    assert_eq!(count, 2, "the fork opened twice");
+}
+
+#[gpui::test]
+async fn pref_off_never_splits(cx: &mut TestAppContext) {
+    let fx = install_lineage(cx, |s| s.prefs.claude_auto_split_branches = false);
+    let (a, mut avcx) = open(cx).await;
+    let (_, shell) = panes(&mut avcx, a, 0)[0];
+    let pid = claude_session(&fx, shell, SESSION_A);
+    tick(&mut avcx);
+    switch_session(&fx, pid, SESSION_B);
+    branched(&fx, SESSION_B, SESSION_A);
+    tick(&mut avcx);
+    tick(&mut avcx);
+    assert_eq!(panes(&mut avcx, a, 0).len(), 1);
+    assert!(toasts(&mut avcx, a).is_empty());
+    // Turned on later, the branch seen while off is not a fresh one.
+    avcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| s.prefs.claude_auto_split_branches = true)
+    });
+    tick(&mut avcx);
+    tick(&mut avcx);
+    assert_eq!(panes(&mut avcx, a, 0).len(), 1);
+    assert_eq!(argv(&fx), None);
+}
+
+#[gpui::test]
+async fn hostile_session_ids_are_quoted(cx: &mut TestAppContext) {
+    let fx = install_lineage(cx, |_| {});
+    let (a, mut avcx) = open(cx).await;
+    let (pane, shell) = panes(&mut avcx, a, 0)[0];
+    let hostile = "x'; touch pwned #";
+    // A transcript naming a hostile origin is not a branch.
+    let pid = claude_session(&fx, shell, SESSION_A);
+    tick(&mut avcx);
+    switch_session(&fx, pid, SESSION_B);
+    branched(&fx, SESSION_B, hostile);
+    for _ in 0..5 {
+        tick(&mut avcx);
+    }
+    assert_eq!(panes(&mut avcx, a, 0).len(), 1);
+    // A command holding it reaches the program as one literal argument.
+    let opened = a
+        .update(&mut avcx, |root, window, cx| {
+            root.open_lineage(
+                pane,
+                vec!["claude".into(), "--resume".into(), hostile.into()],
+                kimbo_next::settings::model::SplitTarget::Horizontal,
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    assert!(opened);
+    wait_for(&mut avcx, "the new pane ran claude", |_| {
+        argv(&fx).is_some()
+    });
+    assert_eq!(argv(&fx).unwrap(), ["--resume", hostile]);
+    assert!(!fx.home.join("pwned").exists(), "the id ran as shell code");
+    assert_eq!(focused(&mut avcx, a, 0), pane);
 }

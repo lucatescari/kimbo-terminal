@@ -565,7 +565,20 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) -> anyhow::Result<()> {
-        let (pane, font, shell) = spawn_pane_with(window, look, cx, cwd.clone(), None)?;
+        self.new_tab_with_command(cwd, None, look, window, cx)
+    }
+
+    /// [`Tabs::new_tab_at`], its shell running `command` first (today's
+    /// `createTab` with a command: a Claude fork's `claude agents`).
+    pub fn new_tab_with_command(
+        &mut self,
+        cwd: Option<PathBuf>,
+        command: Option<Vec<String>>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<()> {
+        let (pane, font, shell) = spawn_pane_with(window, look, cx, cwd.clone(), None, command)?;
         self.shell_name = shell_name(shell.as_deref());
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -758,7 +771,7 @@ impl Tabs {
                 first_dir = dir.clone();
             }
             let (pane, font, shell) =
-                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload)?;
+                spawn_pane_preloaded(window, look, cx, dir.clone(), None, preload, None)?;
             let pane_id = PaneId::next();
             let label = shell_name(shell.as_deref());
             shell_label.get_or_insert(label.clone());
@@ -891,27 +904,80 @@ impl Tabs {
             .tabs
             .get(ix)
             .ok_or_else(|| anyhow::anyhow!("no tab to split"))?;
-        let (tab_id, target) = (tab.id, tab.panes.active());
+        let target = tab.panes.active();
         let cwd = tab.panes.cwd(target, cx);
-        let grid = {
-            let view = tab.panes.active_view().read(cx);
+        let new = self.split_pane(ix, target, direction, cwd, None, window, cx)?;
+        self.dim_unfocused(ix, cx);
+        self.focus_active(window, cx);
+        cx.notify();
+        Ok(new)
+    }
+
+    /// The tab holding pane `pane`.
+    pub fn tab_of_pane(&self, pane: PaneId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.panes.slot(pane).is_some())
+    }
+
+    /// Splits pane `pane` (in whichever tab holds it) in `direction`: a
+    /// new pane in `cwd` running `command` first takes the second half,
+    /// as today's `splitLeaf`. The focus stays where it was, and so do the
+    /// tab in front and the keys. On error (no such pane, or the shell
+    /// could not start) nothing changes.
+    pub fn split_leaf_with_command(
+        &mut self,
+        pane: PaneId,
+        direction: SplitDirection,
+        cwd: Option<PathBuf>,
+        command: Option<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<PaneId> {
+        let ix = self
+            .tab_of_pane(pane)
+            .ok_or_else(|| anyhow::anyhow!("no such pane"))?;
+        let focused = self.tabs[ix].panes.active();
+        let new = self.split_pane(ix, pane, direction, cwd, command, window, cx)?;
+        self.tabs[ix].panes.focus(focused);
+        self.dim_unfocused(ix, cx);
+        cx.notify();
+        Ok(new)
+    }
+
+    /// Puts a new pane (its own shell in `cwd`, running `command` first,
+    /// at the grid its half will hold) in the second half of pane
+    /// `target` of tab `ix`, split in `direction`; the group focuses it.
+    #[allow(clippy::too_many_arguments)]
+    fn split_pane(
+        &mut self,
+        ix: usize,
+        target: PaneId,
+        direction: SplitDirection,
+        cwd: Option<PathBuf>,
+        command: Option<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<KimboWindow>,
+    ) -> anyhow::Result<PaneId> {
+        let tab = self
+            .tabs
+            .get(ix)
+            .ok_or_else(|| anyhow::anyhow!("no tab to split"))?;
+        let tab_id = tab.id;
+        let grid = tab.panes.view(target).and_then(|view| {
+            let view = view.read(cx);
             view.fits_bounds()
                 .then(|| view.grid_area())
                 .flatten()
                 .map(|area| predicted_grid(area, view.cell_size(), direction))
-        };
+        });
         let look = look::current(cx).clone();
-        let (pane, font, shell) = spawn_pane_with(window, &look, cx, cwd, grid)?;
+        let (pane, font, shell) = spawn_pane_with(window, &look, cx, cwd, grid, command)?;
         let new = PaneId::next();
         let shell = shell_name(shell.as_deref());
         let slot = Self::make_slot(tab_id, new, pane, shell, &font, &look, window, cx);
         let panes = &mut self.tabs[ix].panes;
         if !panes.split(target, direction, new, SplitId::next(), slot) {
-            anyhow::bail!("the focused pane is not in its tab");
+            anyhow::bail!("the pane is not in its tab");
         }
-        self.dim_unfocused(ix, cx);
-        self.focus_active(window, cx);
-        cx.notify();
         Ok(new)
     }
 
@@ -1034,6 +1100,7 @@ impl Tabs {
             self.focus_active(window, cx);
         }
         ClaudeMonitor::forget_pane(cx, pane);
+        crate::claude::lineage::forget(cx, pane);
         cx.notify();
         drop(slot);
         false

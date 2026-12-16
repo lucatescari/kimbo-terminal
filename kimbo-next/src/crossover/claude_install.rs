@@ -855,8 +855,9 @@ pub fn start(cx: &mut App, sidecars: PathBuf) {
         notify_attempted: false,
     });
     ClaudeMonitor::subscribe(cx, |event, cx| {
-        let MonitorEvent::SessionSeen { .. } = event;
-        on_session_seen(cx);
+        if let MonitorEvent::SessionSeen { .. } = event {
+            on_session_seen(cx);
+        }
     });
 }
 
