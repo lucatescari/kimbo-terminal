@@ -1,5 +1,6 @@
 //! Appearance: density, the app icon, notifications and the themes
-//! (today's page, plus App icon and Pane border, Kimbo Next settings). The mascot's
+//! (today's page, plus App icon, Pane border and Fit tabs, Kimbo Next
+//! settings). The mascot's
 //! skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
@@ -35,12 +36,15 @@ pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
 };
 /// The single pane border switch (a Kimbo Next setting).
 pub const PANE_BORDER: &str = "Border around a single pane";
+/// The fitted tabs switch (a Kimbo Next setting).
+pub const FIT_TABS: &str = "Fit tabs to their titles";
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
 pub(super) struct Appearance {
     position: gpui::Entity<Select>,
     pane_border_focus: FocusHandle,
+    fit_tabs_focus: FocusHandle,
     grid: Grid,
     gallery: Gallery,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +81,7 @@ impl Appearance {
         Appearance {
             position,
             pane_border_focus: cx.focus_handle(),
+            fit_tabs_focus: cx.focus_handle(),
             grid: Grid::new(cx),
             gallery: Gallery::new(cx),
             _subscriptions: subscriptions,
@@ -135,8 +140,17 @@ impl PageBody for Appearance {
         .track_focus(&self.pane_border_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.pane_border_always = on))
         .into_any_element();
-        // App icon and the pane border (not in today's app) sit after
-        // Density.
+        let fit_tabs = switch(
+            "appearance-fit-tabs",
+            current.prefs.tabs_fit_titles,
+            false,
+            FIT_TABS,
+        )
+        .track_focus(&self.fit_tabs_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.tabs_fit_titles = on))
+        .into_any_element();
+        // App icon, the pane border and fitted tabs (not in today's app)
+        // sit after Density.
         vec![
             Section {
                 label: Some("Appearance".into()),
@@ -153,6 +167,11 @@ impl PageBody for Appearance {
                         PANE_BORDER,
                         "Outlines the focused pane even when the tab has only one.",
                         pane_border,
+                    ),
+                    row(
+                        FIT_TABS,
+                        "Makes each tab only as wide as its title needs, never wider than now.",
+                        fit_tabs,
                     ),
                 ],
             },
@@ -194,6 +213,7 @@ impl PageBody for Appearance {
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         let mut out = vec![
             (PANE_BORDER.into(), self.pane_border_focus.clone()),
+            (FIT_TABS.into(), self.fit_tabs_focus.clone()),
             (POSITION.into(), self.position.focus_handle(cx)),
         ];
         out.extend(self.grid.controls(cx));

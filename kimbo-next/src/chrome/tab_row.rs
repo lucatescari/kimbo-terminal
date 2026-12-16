@@ -18,9 +18,9 @@ use gpui::{
     div, point, px, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, Entity,
     FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Window,
 };
-use kimbo_config::look::GEIST_MONO;
+use kimbo_config::look::{GEIST, GEIST_MONO};
 
-use super::tab_motion::{strip_room, Ghost, LiveTab, Slot};
+use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::{chord_for_action, with_chord};
@@ -377,6 +377,7 @@ fn tab(
             Some(editor) => editor.flex_shrink(1.0).min_w_0().into_any_element(),
             None => name(label, label_colour)
                 .debug_selector(move || tab_label_selector(ix))
+                .probe(tab_label_selector(ix))
                 .into_any_element(),
         },
         // The dot's place is kept too.
@@ -612,15 +613,37 @@ pub fn tab_row(
             .unwrap_or(0.0)
     };
     let dragged = preview.as_ref().map(|p| p.from);
+    // "Fit tabs to their titles": each tab needs its number and name at
+    // their shaped widths (a tab being renamed keeps the shared width, so
+    // the field has room).
+    let fit_titles = crate::settings::current(cx).prefs.tabs_fit_titles;
+    let fit = |ix: usize, label: &str| {
+        if !fit_titles || rename.is_some_and(|r| r.tab() == tabs.id(ix)) {
+            return None;
+        }
+        let number = text::shaped_width(
+            window,
+            &(ix + 1).to_string(),
+            GEIST_MONO,
+            11.0,
+            FontWeight::NORMAL,
+        );
+        let label = text::shaped_width(window, label, GEIST, 13.0, FontWeight::NORMAL);
+        Some(fitted_width(f32::from(number), f32::from(label)))
+    };
     let live: Vec<LiveTab> = (0..tabs.len())
-        .map(|ix| LiveTab {
-            id: tabs.id(ix),
-            label: tabs.label(ix),
-            active: ix == tabs.active(),
-            hovered: tabs.is_hovered(ix),
-            show_close: show_close(tabs, ix),
-            shift: shift(ix),
-            dragged: dragged == Some(ix),
+        .map(|ix| {
+            let label = tabs.label(ix);
+            LiveTab {
+                id: tabs.id(ix),
+                fit: fit(ix, &label),
+                label,
+                active: ix == tabs.active(),
+                hovered: tabs.is_hovered(ix),
+                show_close: show_close(tabs, ix),
+                shift: shift(ix),
+                dragged: dragged == Some(ix),
+            }
         })
         .collect();
     // Whether the tabs fit and how wide they are comes from the window's

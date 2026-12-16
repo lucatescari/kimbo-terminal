@@ -75,6 +75,10 @@ pub struct UiPrefs {
     /// (`paneBorderAlways`, Kimbo Next only). Off: the outline shows only
     /// in a split, as in today's app.
     pub pane_border_always: bool,
+    /// Each tab only as wide as its number, name, dot and close button
+    /// need, never wider than the shared width (`tabsFitTitles`, Kimbo
+    /// Next only). Off: every tab is as wide as the others.
+    pub tabs_fit_titles: bool,
 }
 
 impl Default for UiPrefs {
@@ -101,6 +105,7 @@ impl Default for UiPrefs {
             kimbo_skin: crate::mascot::skin::DEFAULT_SKIN.into(),
             app_icon: AppIcon::Automatic,
             pane_border_always: false,
+            tabs_fit_titles: false,
         }
     }
 }
@@ -208,6 +213,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     }
     p.app_icon = e("appIcon").and_then(AppIcon::parse).unwrap_or(d.app_icon);
     p.pane_border_always = b("paneBorderAlways", d.pane_border_always);
+    p.tabs_fit_titles = b("tabsFitTitles", d.tabs_fit_titles);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -270,6 +276,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("kimboSkin".into(), json!(prefs.kimbo_skin));
     o.insert("appIcon".into(), json!(prefs.app_icon.as_str()));
     o.insert("paneBorderAlways".into(), json!(prefs.pane_border_always));
+    o.insert("tabsFitTitles".into(), json!(prefs.tabs_fit_titles));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -596,6 +603,16 @@ mod tests {
         assert_eq!(crate::mascot::skin::skin(&p.kimbo_skin).id, "classic");
         let (back, _) = prefs_from_json(&prefs_to_json(&p));
         assert_eq!(back.kimbo_skin, "space");
+    }
+
+    #[test]
+    fn tabs_fit_titles_defaults_off_and_round_trips() {
+        assert!(!UiPrefs::default().tabs_fit_titles);
+        assert!(!prefs_from_json(b"{}").0.tabs_fit_titles);
+        let p = prefs_from_json(br#"{"tabsFitTitles": true}"#).0;
+        assert!(p.tabs_fit_titles);
+        let v: Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
+        assert_eq!(v["tabsFitTitles"], true, "camelCase key");
     }
 
     #[test]
