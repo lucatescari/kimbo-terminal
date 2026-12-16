@@ -392,17 +392,55 @@ async fn alt_screen_while_scrolled_back_shows_the_program(cx: &mut TestAppContex
 /// Review minor 2. A program that resizes the grid itself (DECCOLM to 132
 /// columns, allowed by mode 40) is fitted back to the window after the
 /// debounce. alacritty ignores DECCOLM, so there the grid never changes.
+///
+/// As in the app, the pane's wake for the program's output draws one
+/// frame and then nothing draws: the fit-back must not wait for a later
+/// frame (more output, a cursor blink) to start its debounce.
 #[gpui::test]
 async fn grid_the_program_resized_is_fitted_back(cx: &mut TestAppContext) {
     install_with(cx, SEQ_SCRIPT, None, true);
     let (_handle, mut vcx, view) = open(cx).await;
     let size =
         |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).pane().engine().size());
-    draw(&mut vcx);
+    wait_shown(&mut vcx, &view, "seq's last line", |rows| {
+        rows.iter()
+            .rev()
+            .find(|r| !r.is_empty())
+            .map(String::as_str)
+            == Some("200")
+    });
     let fitted = size(&mut vcx);
     assert_ne!(fitted.0, 132, "the window does not hold 132 columns");
-    vcx.update(|_, cx| view.read(cx).pane().write(b"\\033[?40h\\033[?3hdone\n"));
-    wait_shown(&mut vcx, &view, "the marker", |rows| rows[0] == "done");
+    // DECCOLM clears and homes the screen; the explicit clear and home do
+    // the same on an engine that ignores it, so on both the cursor ends
+    // after the marker, at (4, 0), once the engine has read the whole
+    // write (and only then: seq left it on the last row).
+    vcx.update(|_, cx| {
+        view.read(cx)
+            .pane()
+            .write(b"\\033[?40h\\033[?3h\\033[2J\\033[Hdone\n")
+    });
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        let cursor = vcx.update(|_, cx| view.read(cx).pane().engine().cursor());
+        if (cursor.x, cursor.y) == (4, 0) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the engine never read the marker"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The pane's wake for that output (owed for at most a frame interval)
+    // draws the one frame; nothing else draws until the clock moves.
+    std::thread::sleep(kimbo_next::pane::FRAME_INTERVAL * 4);
+    vcx.run_until_parked();
+    assert_eq!(
+        shown(&mut vcx, &view)[0],
+        "done",
+        "the wake drew the marker"
+    );
     if size(&mut vcx).0 != 132 {
         println!("skipped: this engine ignores DECCOLM");
         return;
