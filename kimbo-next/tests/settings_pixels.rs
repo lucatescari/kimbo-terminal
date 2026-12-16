@@ -1045,7 +1045,9 @@ fn settings_fit_the_min_window() {
     for_themes(
         "minwin",
         MIN_WINDOW,
-        SettingsPage::General,
+        // The longest page of rows (nine): its last row starts below the
+        // fold of a 600 x 400 window.
+        SettingsPage::Appearance,
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let _ = frame(cx, window);
