@@ -57,6 +57,14 @@ pub struct KimboVtEngine {
     hold_started: Option<Instant>,
 }
 
+/// What XTVERSION (`CSI > q`) answers: the app and its version, as
+/// Ghostty answers `ghostty 1.4.0`, not the engine crate's own name.
+/// Read from the bundle once.
+pub fn xtversion_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| format!("kimbo {}", crate::version::current().version))
+}
+
 impl KimboVtEngine {
     /// A blank `cols` x `rows` terminal keeping `scrollback_lines` of
     /// history, with the built-in dark theme's colours.
@@ -66,6 +74,7 @@ impl KimboVtEngine {
             // Image files a program names (kitty graphics `t=f`, `t=t`),
             // as the Ghostty app reads them.
             kitty_graphics_files: true,
+            xtversion: Some(xtversion_name().to_string()),
             ..Config::default()
         };
         let mut engine = KimboVtEngine {
@@ -453,6 +462,17 @@ mod tests {
     use super::*;
 
     /// A row pushed out of a small scrollback stops resolving.
+    #[test]
+    fn xtversion_names_the_app_and_its_version() {
+        let mut e = KimboVtEngine::new(80, 5, 20);
+        e.feed(b"\x1b[>q");
+        let reply = String::from_utf8(e.take_pty_output()).expect("utf-8");
+        assert_eq!(
+            reply,
+            format!("\x1bP>|kimbo {}\x1b\\", crate::version::DEV_VERSION)
+        );
+    }
+
     #[test]
     fn evicted_rows_stop_resolving() {
         let mut e = KimboVtEngine::new(80, 5, 20);
