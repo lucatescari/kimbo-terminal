@@ -1,7 +1,6 @@
 //! The tab row under the title bar (spec 9): pill tabs with their index,
 //! name, dot slot ([`TabDot`]: Claude's activity and the tab's badge) and
-//! close button, the new tab button and the
-//! "Run a command" pill. Drawn from the window's [`Tabs`] every frame;
+//! close button, and the new tab button. Drawn from the window's [`Tabs`] every frame;
 //! which tab is hovered lives in `Tabs`, the tabs' widths and motion in
 //! the window's [`TabStrip`] ([`super::tab_motion`]). Every tab is as wide
 //! as the others and keeps the places of its dot and close button, so
@@ -23,23 +22,19 @@ use kimbo_config::look::{GEIST, GEIST_MONO};
 use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
 use super::{drag_press, hairline};
-use crate::keys::keymap::{chord_for_action, with_chord};
+use crate::keys::keymap::with_chord;
 use crate::look::metrics::{
     ACTIVITY_DOT, ACTIVITY_DOT_RING, ACTIVITY_DOT_RING_ALPHA, BREATH_MIN_OPACITY, BREATH_MIN_SCALE,
-    BUSY_BREATH_MS, ICON_SIZE, LINE, NEW_TAB_BUTTON, RUN_PILL_GAP, RUN_PILL_HEIGHT,
-    RUN_PILL_PAD_LEFT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
+    BUSY_BREATH_MS, ICON_SIZE, LINE, NEW_TAB_BUTTON, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
     TAB_CLOSE_ICON, TAB_GAP, TAB_HEIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT,
     TAB_ROW_PAD_X, TAB_WAITING_FILL_ALPHA, WAITING_BREATH_MS,
 };
-use crate::look::ui::{icon, key_cap, tooltip};
+use crate::look::ui::{icon, tooltip};
 use crate::look::widgets::probe::Probe;
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::tab_drag::{TabStrip, ARROW_BUTTON};
 use crate::tabs::{TabDot, Tabs};
-use crate::{CloseTab, KimboWindow, NewTab, ToggleCommandPalette};
-
-/// The text of the command pill.
-pub const RUN_COMMAND_TEXT: &str = "Run a command";
+use crate::{CloseTab, KimboWindow, NewTab};
 
 /// Test lookup key of a closed tab while it shrinks out.
 pub const TAB_CLOSING: &str = "tab-closing";
@@ -536,58 +531,6 @@ fn scroll_arrow(
         .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
 }
 
-/// The command pill: a click opens the command palette, as ⌘K does.
-fn run_pill(look: &Look, cx: &App) -> Stateful<Div> {
-    let key = chord_for_action(cx, &ToggleCommandPalette)
-        .map(|chord| chord.display())
-        .unwrap_or_default();
-    let fg2 = look.color(TokenKey::Fg2);
-    stop_press(
-        div()
-            .id("run-command")
-            .debug_selector(|| "run-command".into()),
-    )
-    .role(Role::Button)
-    .aria_label(RUN_COMMAND_TEXT)
-    .tooltip(|_, cx| {
-        tooltip(
-            with_chord(cx, "Command palette", &ToggleCommandPalette).into(),
-            cx,
-        )
-    })
-    .relative()
-    .flex()
-    .flex_none()
-    .flex_row()
-    .items_center()
-    .gap(px(RUN_PILL_GAP))
-    .w(px(RUN_PILL_WIDTH))
-    .h(px(RUN_PILL_HEIGHT))
-    .pl(px(RUN_PILL_PAD_LEFT))
-    .pr(px(RUN_PILL_PAD_RIGHT))
-    .rounded_full()
-    .bg(look.color(TokenKey::Surface))
-    .child(icon(Icon::Search, px(ICON_SIZE), fg2))
-    .child(
-        text::desc(div())
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(fg2)
-            .child(RUN_COMMAND_TEXT),
-    )
-    .child(
-        div()
-            .debug_selector({
-                let key = key.clone();
-                move || format!("run-command-key:{key}")
-            })
-            .child(key_cap(key)),
-    )
-    .child(ring(look.color(TokenKey::LineStrong)))
-    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleCommandPalette), cx))
-}
-
 /// The tab row and its bottom line, for `root`'s `tabs`. The tabs scroll
 /// sideways in their strip, with arrows at its ends when they do not fit
 /// (`strip`).
@@ -769,9 +712,7 @@ pub fn tab_row(
                     drag_press(event.click_count, window, cx)
                 })
                 .child(tab_strip)
-                .child(new_tab_button(look))
-                .child(div().flex_1())
-                .child(run_pill(look, cx)),
+                .child(new_tab_button(look)),
         )
         .child(hairline(look))
         .into_any_element()

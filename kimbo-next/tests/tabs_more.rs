@@ -1036,8 +1036,8 @@ fn sideways_wheel(vcx: &mut VisualTestContext, at: Point<Pixels>, dx: f32) {
 
 /// Final review: a tab press whose release was lost (here `b` pressed and
 /// never released) is forgotten by the next press, so that press's own
-/// release (a click on the command pill) is not taken for the old tab's:
-/// `b` does not come to the front and the pill opens the palette.
+/// release (a click on the new tab button) is not taken for the old
+/// tab's: `b` does not come to the front and the button opens a tab.
 #[gpui::test]
 async fn a_new_press_forgets_a_stale_tab_press(cx: &mut TestAppContext) {
     let (handle, mut vcx, _) = three_tabs(cx).await;
@@ -1045,20 +1045,22 @@ async fn a_new_press_forgets_a_stale_tab_press(cx: &mut TestAppContext) {
     let tab1 = bounds(&mut vcx, tab_selector(1));
     vcx.simulate_mouse_down(tab1.center(), MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
-    let pill = bounds(&mut vcx, "run-command".into()).center();
-    vcx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
+    let plus = bounds(&mut vcx, "new-tab".into()).center();
+    vcx.simulate_mouse_down(plus, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(plus, MouseButton::Left, Modifiers::none());
     draw(&mut vcx);
+    let after = tab_ids(&mut vcx, handle);
+    assert_eq!(
+        after.len(),
+        4,
+        "the click on the new tab button did not reach it"
+    );
+    assert_eq!(after[..3], before[..], "the tabs moved");
     assert_eq!(
         active_id(&mut vcx, handle),
-        before[0],
-        "the old tab press activated b"
+        after[3],
+        "the new tab is not in front (the old tab press activated b?)"
     );
-    assert_eq!(tab_ids(&mut vcx, handle), before);
-    let palette = handle
-        .update(&mut vcx, |root, _, _| root.palette().is_some())
-        .expect("window open");
-    assert!(palette, "the click on the pill did not reach it");
 }
 
 /// Merge of plans 3 and 6: no tab drag under the Settings scrim. A tab

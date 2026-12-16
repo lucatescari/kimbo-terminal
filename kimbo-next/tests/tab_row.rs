@@ -130,9 +130,8 @@ async fn single_tab_has_no_close_button(cx: &mut TestAppContext) {
 /// Review Focus 5: at the minimum window size (600 x 400) with eight tabs
 /// whose titles are 80 characters, the title ends before the Split pane
 /// button, every name is cut at 200 px, and the tab list ends before the
-/// new tab button and the command pill: a tab that does not fit starts
-/// inside the list and is cut by it (no tab is laid out under the pill
-/// except past the list's clipping edge).
+/// new tab button, which ends at the row's padding: a tab that does not
+/// fit starts inside the list and is cut by it.
 #[gpui::test]
 async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
     let title = format!("{:x<80}", "long-title-");
@@ -171,14 +170,17 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
         "the title {title_box:?} runs into the Split pane button {split:?}"
     );
 
-    let pill = bounds(&mut vcx, "run-command").expect("command pill drawn");
     let new_tab = bounds(&mut vcx, "new-tab").expect("new tab button drawn");
     let list = bounds(&mut vcx, "tab-list").expect("tab list drawn");
-    assert_eq!(pill.right(), px(600.0 - 8.0), "the pill keeps its place");
-    assert_eq!(pill.size, size(px(260.0), px(30.0)));
+    assert_eq!(
+        new_tab.right(),
+        px(600.0 - 8.0),
+        "the new tab button ends at the row's padding"
+    );
+    assert_eq!(new_tab.size, size(px(30.0), px(30.0)));
     assert!(
-        list.right() <= new_tab.left() && new_tab.right() <= pill.left(),
-        "list {list:?}, new tab {new_tab:?}, pill {pill:?} overlap"
+        list.right() <= new_tab.left(),
+        "list {list:?} and new tab {new_tab:?} overlap"
     );
     assert!(list.left() >= px(8.0));
 

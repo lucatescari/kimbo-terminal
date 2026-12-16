@@ -7,7 +7,7 @@
 //!   differs from its neighbours by more than 3 levels. Every pixel of a
 //!   run must be within 1 level per channel.
 //! - `edges`: the hairline rows, the light centres, the title buttons, the
-//!   active tab, the command pill and the badge. Within 1 px.
+//!   active tab and the badge. Within 1 px.
 //! - `text`: per text line (title, tab labels, pane head, the 22 terminal
 //!   rows, the status bar's right text) the ink box against the line's own
 //!   ground, within 1 px on every side, and the ink mass, from 10 % lighter
@@ -40,9 +40,14 @@
 //! [`TabLayout`]). The active tab's box is the board's top, bottom and
 //! left edge with the layout's width; each tab label's ink box, region
 //! and colour box are the board's, moved by how far the layout moves that
-//! tab (same text, same font, same tolerance); the board's flat runs left
-//! of the command pill in the row are replaced by the layout's ground and
-//! the active tab's fill, in the board's colours.
+//! tab (same text, same font, same tolerance); the board's flat runs in
+//! the row are replaced by the layout's ground and the active tab's fill,
+//! in the board's colours.
+//!
+//! Spec change (owner ruling, 2026-12-16): the "Run a command" pill at
+//! the right of the tab row is gone (⌘K still opens the palette). The
+//! board's pill is superseded: its edge is not checked, and the row right
+//! of the new tab button must be the row's ground.
 //!
 //! `harness = false`, same runner as `tests/look_pixels.rs`.
 
@@ -58,9 +63,9 @@ use image::{Rgb, RgbImage, RgbaImage};
 use kimbo_config::look::{builtin, Base, LookTheme, GEIST, GEIST_MONO};
 use kimbo_next::chrome::tab_motion::{strip_room, tab_width};
 use kimbo_next::look::metrics::{
-    ACTIVITY_DOT, BOARD_HEIGHT, BOARD_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_GAP, TAB_HEIGHT,
-    TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X,
-    TAB_ROW_TOP,
+    ACTIVITY_DOT, BOARD_HEIGHT, BOARD_WIDTH, NEW_TAB_BUTTON, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
+    TAB_GAP, TAB_HEIGHT, TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT,
+    TAB_ROW_PAD_X, TAB_ROW_TOP,
 };
 use kimbo_next::look::{self, text, Look};
 use kimbo_next::{KimboWindow, PaneInfo, TerminalLaunch};
@@ -462,14 +467,6 @@ fn edges(img: &RgbImage, masks: &Masks) -> BTreeMap<String, Vec<f64>> {
         "active tab".into(),
         boxes(
             shape_box(img, rect(0, 46, 140, 89), masks)
-                .into_iter()
-                .collect(),
-        ),
-    );
-    e.insert(
-        "command pill".into(),
-        boxes(
-            shape_box(img, rect(900, 46, W, 89), masks)
                 .into_iter()
                 .collect(),
         ),
@@ -906,9 +903,9 @@ impl TabLayout {
         (top as u32, (top + TAB_HEIGHT) as u32)
     }
 
-    /// Where the row's board-measured runs stop being checked: right of
-    /// the new tab button in either layout, left of the command pill.
-    const ROW_END: u32 = 860;
+    /// Where the row's board-measured runs stop being checked: the whole
+    /// row, since the board's pill at its right end is superseded.
+    const ROW_END: u32 = W;
 
     /// The tab row's rows between its hairlines.
     fn row_y() -> (u32, u32) {
@@ -980,6 +977,9 @@ fn tab_row_ground(measures: &Value, cap: &RgbImage, layout: &TabLayout) -> Vec<S
         };
         gaps.push((right as u32, next as u32));
     }
+    // Right of the new tab button, where the board drew the pill.
+    let new_tab_right = last_right + TAB_GAP + NEW_TAB_BUTTON;
+    gaps.push((new_tab_right.ceil() as u32 + 1, W));
     for y in pill_top..pill_bottom {
         for &(x0, x1) in &gaps {
             ground_px.extend((x0..x1).map(|x| (x, y)));
@@ -1091,6 +1091,10 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
             .collect(),
     );
     for (name, want) in measures["edges"].as_object().expect("edges") {
+        // Superseded by the 2026-12-16 ruling (see the module docs).
+        if name == "command pill" {
+            continue;
+        }
         let mut want: Vec<f64> = want
             .as_array()
             .unwrap()

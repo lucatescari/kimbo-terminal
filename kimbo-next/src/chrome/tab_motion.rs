@@ -21,9 +21,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::look::metrics::{
-    NEW_TAB_BUTTON, RUN_PILL_WIDTH, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_ROW_PAD_X,
-};
+use crate::look::metrics::{NEW_TAB_BUTTON, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_ROW_PAD_X};
 use crate::tab_drag::ARROW_BUTTON;
 use crate::tabs::TabId;
 
@@ -33,10 +31,9 @@ pub const TAB_SLIDE: Duration = Duration::from_millis(150);
 pub const TAB_FADE: Duration = Duration::from_millis(120);
 
 /// The room the tab strip has in a window `viewport_width` wide: the row
-/// less its padding, the new tab button, the command pill and the three
-/// gaps between the row's four parts.
+/// less its padding, the new tab button and the gap before it.
 pub fn strip_room(viewport_width: f32) -> f32 {
-    viewport_width - 2.0 * TAB_ROW_PAD_X - NEW_TAB_BUTTON - RUN_PILL_WIDTH - 3.0 * TAB_GAP
+    viewport_width - 2.0 * TAB_ROW_PAD_X - NEW_TAB_BUTTON - TAB_GAP
 }
 
 /// The width of each of `n` tabs in `room`: they share it equally, from
@@ -716,7 +713,7 @@ mod tests {
                 assert!(w * n as f32 + TAB_GAP * (n - 1) as f32 <= 700.0);
             }
         }
-        assert_eq!(strip_room(1280.0), 1280.0 - 16.0 - 30.0 - 260.0 - 12.0);
+        assert_eq!(strip_room(1280.0), 1280.0 - 16.0 - 30.0 - 4.0);
     }
 
     #[test]

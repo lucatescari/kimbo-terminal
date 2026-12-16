@@ -31,14 +31,14 @@ use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo_next::look::metrics::{
     status_line_y, ACTIVITY_DOT, BADGE_HEIGHT, BADGE_WIDTH, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE,
-    KEY_CAP_HEIGHT, LINE, NEW_TAB_BUTTON, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP,
-    RADIUS_KBD, RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH,
+    NEW_TAB_BUTTON, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP, RADIUS_POPOVER,
     STATUS_BAR_HEIGHT, STATUS_PAD_X, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_GAP, TAB_HEIGHT,
     TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y, TAB_ROW_PAD_X, TAB_ROW_TOP,
     TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
 };
 use kimbo_next::look::ui::floating_layer;
 use kimbo_next::look::{self, Look, TokenKey};
+use kimbo_next::tab_drag::ARROW_BUTTON;
 use kimbo_next::term_view::font::{cell_font, no_ligatures};
 use kimbo_next::PaneInfo;
 use kimbo_next::{KimboWindow, TerminalLaunch, TerminalView};
@@ -633,19 +633,8 @@ fn shaped_width(
     .expect("window open")
 }
 
-/// The pill of the "Run a command" button, from the metrics: right-aligned
-/// in the row's 8 px padding, vertically centred in the row.
-fn run_pill_bounds(window_width: f32) -> Bounds<Pixels> {
-    let top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - RUN_PILL_HEIGHT) / 2.0;
-    Bounds::new(
-        at(window_width - TAB_ROW_PAD_X - RUN_PILL_WIDTH, top),
-        gpui::size(px(RUN_PILL_WIDTH), px(RUN_PILL_HEIGHT)),
-    )
-}
-
 /// Window 1280 x 800, two tabs, the first in front: the grounds and lines
-/// of both rows, the active tab's fill and ring, the command pill's fill
-/// and ring, and a light at rest, each within 1 level of its token (over
+/// of both rows, the active tab's fill and ring, and a light at rest, each within 1 level of its token (over
 /// what lies beneath it).
 fn title_and_tab_rows_match_tokens() {
     for theme in four_themes() {
@@ -663,12 +652,9 @@ fn title_and_tab_rows_match_tokens() {
         let chrome = composite(t.chrome, CLEAR);
         let line = composite(t.line, chrome);
         let hover = composite(t.hover, chrome);
-        let surface = composite(t.surface, chrome);
         let row_centre = TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0;
         let pill_top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - TAB_HEIGHT) / 2.0;
         let first_tab_left = TAB_ROW_PAD_X;
-        let run = run_pill_bounds(BOARD_WIDTH);
-        let run_left = f32::from(run.origin.x);
         let samples = [
             ("title bar ground (640, 6)", at(640.0, 6.0), chrome),
             (
@@ -691,19 +677,6 @@ fn title_and_tab_rows_match_tokens() {
                 composite(t.line, hover),
             ),
             (
-                "command pill fill, 4 px inside its left edge",
-                at(run_left + 4.0, row_centre),
-                surface,
-            ),
-            (
-                "command pill ring, 1 px inside its top edge",
-                at(
-                    run_left + RUN_PILL_HEIGHT / 2.0 + 4.0,
-                    f32::from(run.origin.y) + 0.25,
-                ),
-                composite(t.line_strong, surface),
-            ),
-            (
                 "close light centre at rest",
                 light_bounds(TrafficLight::Close).center(),
                 composite(t.active, chrome),
@@ -720,11 +693,9 @@ fn title_and_tab_rows_match_tokens() {
     }
 }
 
-/// The components drawn first in this task, on the real renderer: the
-/// `⌘K` key cap (`raised` fill, 1 px `line`) in the command pill, and the
-/// Split pane icon button (16 px icon in `fg-2`; `hover` fill under the
-/// pointer).
-fn key_cap_and_icon_button_match_tokens() {
+/// The Split pane icon button on the real renderer: 16 px icon in
+/// `fg-2`; `hover` fill under the pointer.
+fn icon_button_matches_tokens() {
     for theme in four_themes() {
         let slug = theme.slug.clone();
         let mut cx = app_in(&theme, &format!("parts-{slug}"), "exec cat >/dev/null", "");
@@ -734,35 +705,7 @@ fn key_cap_and_icon_button_match_tokens() {
         let scale = scale_factor(&mut cx, window);
         let t = &theme.tokens;
         let chrome = composite(t.chrome, CLEAR);
-        let surface = composite(t.surface, chrome);
-        let raised = composite(t.raised, surface);
-
-        // The key cap: right-aligned in the pill's 6 px right padding,
-        // KEY_CAP_HEIGHT tall, centred.
-        let run = run_pill_bounds(BOARD_WIDTH);
-        let cap_right = f32::from(run.origin.x + run.size.width) - RUN_PILL_PAD_RIGHT;
-        let cap_top = f32::from(run.center().y) - KEY_CAP_HEIGHT / 2.0;
         let image = capture(&mut cx, window);
-        assert_within(
-            pixel(
-                &image,
-                scale,
-                at(cap_right - LINE - 2.0, f32::from(run.center().y)),
-            ),
-            raised,
-            1,
-            &format!("{slug}: key cap fill, in its right padding"),
-        );
-        assert_within(
-            pixel(
-                &image,
-                scale,
-                at(cap_right - RADIUS_KBD - 1.0, cap_top + 0.25),
-            ),
-            composite(t.line, raised),
-            1,
-            &format!("{slug}: key cap ring, 1 px inside its top edge"),
-        );
 
         // The Split pane button: 32 px, 12 px right padding, 2 px gap
         // before Settings, centred in the bar.
@@ -1158,8 +1101,9 @@ fn activity_dot_replaces_bell_mark() {
 }
 
 /// Review Focus 5, pixels: at 600 x 400 with eight tabs whose titles are
-/// 80 characters, the command pill (and the 4 px gap before it) looks
-/// exactly as it does with one short tab: no tab ink reaches it.
+/// 80 characters, the end of the row (the gap before the right arrow,
+/// the arrow, the new tab button and the padding) looks exactly as it
+/// does with eight short titles: no tab ink reaches past the strip.
 fn narrow_window_clips_tabs_and_title() {
     let theme = builtin("kimbo-dark").expect("built in");
     let narrow = gpui::size(px(600.0), px(400.0));
@@ -1187,17 +1131,17 @@ fn narrow_window_clips_tabs_and_title() {
             std::thread::sleep(std::time::Duration::from_millis(20));
             cx.run_until_parked();
         }
-        let image = capture(&mut cx, window);
+        let image = settled(&mut cx, window);
         let scale = scale_factor(&mut cx, window);
         (image, scale)
     };
-    let (reference, scale) = capture_row(1, "short", "narrow-one");
-    let (crowded, _) = capture_row(8, &title, "narrow-eight");
+    let (reference, scale) = capture_row(8, "short", "narrow-short");
+    let (crowded, _) = capture_row(8, &title, "narrow-long");
 
-    let pill = run_pill_bounds(600.0);
+    let end = TAB_ROW_PAD_X + NEW_TAB_BUTTON + ARROW_BUTTON + 2.0 * TAB_GAP;
     let region = Bounds::new(
-        at(f32::from(pill.origin.x) - TAB_GAP, TAB_ROW_TOP),
-        gpui::size(pill.size.width + px(TAB_GAP), px(TAB_ROW_HEIGHT)),
+        at(600.0 - end, TAB_ROW_TOP),
+        gpui::size(px(end), px(TAB_ROW_HEIGHT)),
     );
     let a = inner(&reference, scale, region);
     let b = inner(&crowded, scale, region);
@@ -1208,7 +1152,7 @@ fn narrow_window_clips_tabs_and_title() {
         .count();
     assert_eq!(
         differing, 0,
-        "{differing} pixels of the command pill changed with eight long tabs"
+        "{differing} pixels at the end of the row changed with long titles"
     );
 }
 
@@ -1901,10 +1845,7 @@ fn main() -> ExitCode {
             "title_and_tab_rows_match_tokens",
             title_and_tab_rows_match_tokens,
         ),
-        (
-            "key_cap_and_icon_button_match_tokens",
-            key_cap_and_icon_button_match_tokens,
-        ),
+        ("icon_button_matches_tokens", icon_button_matches_tokens),
         (
             "floating_layer_draws_edge_ring_and_shadow",
             floating_layer_draws_edge_ring_and_shadow,

@@ -91,11 +91,6 @@ pub const WAITING_BREATH_MS: u64 = 900;
 pub const BREATH_MIN_OPACITY: f32 = 0.4;
 pub const BREATH_MIN_SCALE: f32 = 0.78;
 pub const NEW_TAB_BUTTON: f32 = 30.0;
-pub const RUN_PILL_WIDTH: f32 = 260.0;
-pub const RUN_PILL_HEIGHT: f32 = 30.0;
-pub const RUN_PILL_PAD_LEFT: f32 = 12.0;
-pub const RUN_PILL_PAD_RIGHT: f32 = 6.0;
-pub const RUN_PILL_GAP: f32 = 10.0;
 
 // ---- 9 Pane ----------------------------------------------------------------
 
