@@ -84,6 +84,9 @@ pub(crate) struct PaneOverlays {
     pub hud_shown: Rc<std::cell::RefCell<std::collections::HashMap<super::PaneId, Vec<String>>>>,
     /// How the focused pane's outline moves in this frame.
     pub ring: FocusRing,
+    /// The focused pane is outlined even when it is its tab's only pane
+    /// (the `paneBorderAlways` setting).
+    pub ring_always: bool,
 }
 
 /// How the focused pane's outline is drawn in a frame: `serial` counts the
@@ -100,15 +103,16 @@ pub struct FocusRing {
 /// [`FocusRing`].
 #[derive(Debug, Default)]
 pub struct FocusRingState {
-    /// The tab in front, its focused pane and whether it had more than
-    /// one pane when last drawn.
+    /// The tab in front, its focused pane and whether it was outlined
+    /// when last drawn.
     seen: Option<(TabId, super::PaneId, bool)>,
     ring: FocusRing,
 }
 
 impl FocusRingState {
     /// The outline for a frame where pane `pane` of tab `tab` has the
-    /// focus among its tab's `count` panes; `animate` is false with
+    /// focus and is `outlined` (its tab has more than one pane, or the
+    /// setting outlines a single pane too); `animate` is false with
     /// reduced motion. A move within the tab fades the outline from the
     /// pane it left into the new one; a split that makes the outline
     /// appear fades it in; another tab coming to the front shows its
@@ -118,10 +122,10 @@ impl FocusRingState {
         &mut self,
         tab: TabId,
         pane: super::PaneId,
-        count: usize,
+        outlined: bool,
         animate: bool,
     ) -> FocusRing {
-        let split = count > 1;
+        let split = outlined;
         let now = (tab, pane, split);
         if self.seen == Some(now) {
             return self.ring;
@@ -334,7 +338,8 @@ impl Ctx<'_> {
             None
         }
         .map(|bar| self.find_overlay(bar));
-        let ring = self.ring(id, focused_pane, panes.len());
+        let outlined = panes.len() > 1 || self.overlays.ring_always;
+        let ring = self.ring(id, focused_pane, outlined);
         div()
             .debug_selector(move || name)
             .relative()
@@ -387,10 +392,12 @@ impl Ctx<'_> {
             .into_any_element()
     }
 
-    /// Leaf `id`'s outline: on the focused pane when its tab has more than
-    /// one, fading in after a move (and out of the pane the focus left).
-    fn ring(&self, id: super::PaneId, focused: bool, count: usize) -> Option<AnyElement> {
-        if count < 2 {
+    /// Leaf `id`'s outline: on the focused pane when it is `outlined`
+    /// (its tab has more than one pane, or the setting outlines a single
+    /// pane too), fading in after a move (and out of the pane the focus
+    /// left).
+    fn ring(&self, id: super::PaneId, focused: bool, outlined: bool) -> Option<AnyElement> {
+        if !outlined {
             return None;
         }
         let ring = self.overlays.ring;
@@ -680,27 +687,27 @@ mod tests {
         let (a, b) = (TabId::test(1), TabId::test(2));
         let (p, q) = (PaneId(1), PaneId(2));
         let mut s = FocusRingState::default();
-        let first = s.observe(a, p, 1, true);
+        let first = s.observe(a, p, false, true);
         assert!(!first.animate, "a single pane has no outline to fade");
         // A split focuses the new pane: its outline fades in, nothing
         // fades out (the single pane had none).
-        let split = s.observe(a, q, 2, true);
+        let split = s.observe(a, q, true, true);
         assert!(split.animate && split.from.is_none());
         assert!(split.serial > first.serial);
         // Nothing changed: the same frame state, no restart.
-        assert_eq!(s.observe(a, q, 2, true), split);
+        assert_eq!(s.observe(a, q, true, true), split);
         // A third pane closing beside the focused one restarts nothing.
-        s.observe(a, q, 3, true);
-        assert_eq!(s.observe(a, q, 2, true).serial, split.serial);
+        s.observe(a, q, true, true);
+        assert_eq!(s.observe(a, q, true, true).serial, split.serial);
         // The focus moves: out of q, into p.
-        let moved = s.observe(a, p, 2, true);
+        let moved = s.observe(a, p, true, true);
         assert_eq!(moved.from, Some(q));
         assert!(moved.animate && moved.serial > split.serial);
         // Another tab in front: at once.
-        let other = s.observe(b, PaneId(7), 2, true);
+        let other = s.observe(b, PaneId(7), true, true);
         assert!(!other.animate && other.from.is_none());
         // Reduced motion: never animated.
-        let still = s.observe(b, PaneId(8), 2, false);
+        let still = s.observe(b, PaneId(8), true, false);
         assert!(!still.animate);
         assert_eq!(still.from, Some(PaneId(7)));
     }

@@ -4132,7 +4132,12 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
         ),
         SettingsPage::Appearance => (
             &["Appearance", "Notifications", "Theme", "Community gallery"],
-            &["Density", "App icon", "Notification position"],
+            &[
+                "Density",
+                "App icon",
+                "Border around a single pane",
+                "Notification position",
+            ],
         ),
         SettingsPage::Font => (
             &["Family", "Rendering", "Preview"],

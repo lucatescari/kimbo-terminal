@@ -71,6 +71,10 @@ pub struct UiPrefs {
     /// macOS (the bundle's icon follows the Mac's appearance); Light and
     /// Dark set the running app's icon (`crate::app_icon`).
     pub app_icon: AppIcon,
+    /// Outline the focused pane even when it is its tab's only pane
+    /// (`paneBorderAlways`, Kimbo Next only). Off: the outline shows only
+    /// in a split, as in today's app.
+    pub pane_border_always: bool,
 }
 
 impl Default for UiPrefs {
@@ -96,6 +100,7 @@ impl Default for UiPrefs {
             last_workspace: None,
             kimbo_skin: crate::mascot::skin::DEFAULT_SKIN.into(),
             app_icon: AppIcon::Automatic,
+            pane_border_always: false,
         }
     }
 }
@@ -202,6 +207,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
         p.kimbo_skin = skin.into();
     }
     p.app_icon = e("appIcon").and_then(AppIcon::parse).unwrap_or(d.app_icon);
+    p.pane_border_always = b("paneBorderAlways", d.pane_border_always);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -263,6 +269,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     }
     o.insert("kimboSkin".into(), json!(prefs.kimbo_skin));
     o.insert("appIcon".into(), json!(prefs.app_icon.as_str()));
+    o.insert("paneBorderAlways".into(), json!(prefs.pane_border_always));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -589,6 +596,22 @@ mod tests {
         assert_eq!(crate::mascot::skin::skin(&p.kimbo_skin).id, "classic");
         let (back, _) = prefs_from_json(&prefs_to_json(&p));
         assert_eq!(back.kimbo_skin, "space");
+    }
+
+    #[test]
+    fn pane_border_always_defaults_off_and_round_trips() {
+        assert!(!UiPrefs::default().pane_border_always);
+        assert!(!prefs_from_json(b"{}").0.pane_border_always);
+        assert!(
+            !prefs_from_json(br#"{"paneBorderAlways": "yes"}"#)
+                .0
+                .pane_border_always
+        );
+        let p = prefs_from_json(br#"{"paneBorderAlways": true}"#).0;
+        assert!(p.pane_border_always);
+        let v: Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
+        assert_eq!(v["paneBorderAlways"], true, "camelCase key");
+        assert!(prefs_from_json(&prefs_to_json(&p)).0.pane_border_always);
     }
 
     #[test]
