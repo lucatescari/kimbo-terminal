@@ -54,9 +54,6 @@ const NAV_BLANK: (f32, f32) = (190.0, 400.0);
 
 const SHOW_WELCOME: &str = "Show welcome on startup";
 const TRANSPARENT_BLACK: &str = "Transparent black background";
-/// A "Coming soon" row (the bell lands later; the confirm row is live
-/// since plan 6 Task 14).
-const BELL_VISUAL: &str = "Flash on bell";
 const OPEN_ON_LAUNCH: &str = "Open on launch";
 const DEFAULT_SHELL: &str = "Default shell";
 const OPACITY: &str = "Background opacity";
@@ -638,38 +635,88 @@ fn theme_cards_preview_their_theme() {
     );
 }
 
+/// A test-only Settings row whose control is "Coming soon": every row of
+/// the app went live (the bell rows in plan 6 Task 8), but the widget stays
+/// for the next one, so its look is checked on a fixture row drawn with the
+/// app's own `settings_row`, `coming_soon_for` and `switch` on `surface`.
+struct ComingSoonFixture;
+
+/// The fixture row's title (and its switch's label).
+const SOON_FIXTURE: &str = "Fixture row";
+/// A blank point of the fixture's `surface`, below the row.
+const SOON_BLANK: (f32, f32) = (20.0, 140.0);
+
+impl gpui::Render for ComingSoonFixture {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{div, ParentElement, Styled};
+        use kimbo_next::look::widgets::{coming_soon_for, settings_row, switch};
+        let surface = kimbo_next::look::current(cx).color(kimbo_config::look::TokenKey::Surface);
+        div()
+            .size_full()
+            .bg(surface)
+            .p(px(24.0))
+            .child(settings_row(
+                SOON_FIXTURE,
+                None,
+                coming_soon_for(
+                    SOON_FIXTURE,
+                    switch("soon-fixture", true, true, SOON_FIXTURE),
+                ),
+                true,
+                Density::Comfortable,
+            ))
+    }
+}
+
 fn coming_soon_tag_and_dimmed_control() {
-    for_themes(
-        "soon",
-        BOARD,
-        SettingsPage::General,
-        |theme, cx, window, _| {
-            let slug = &theme.slug;
-            let t = &theme.tokens;
-            let scale = scale_factor(cx, window);
-            let name = format!("switch:{BELL_VISUAL}");
-            let image = reveal(cx, window, &name);
-            let surface = content_surface(&image, scale);
-            let switch = bounds(window, &name);
-            assert!(
-                cx.update(|cx| settings::current(cx).prefs.bell_visual),
-                "the stored value is on"
-            );
-            assert_within(
-                px_at(&image, scale, left(switch) + 4.0, centre_y(switch)),
-                composite(dimmed(t.accent, DISABLED_OPACITY), surface),
-                2,
-                &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
-            );
-            let tag = bounds(window, &format!("coming-soon:{BELL_VISUAL}"));
-            assert_within(
-                pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
-                composite(t.line_strong, surface),
-                1,
-                &format!("{slug}: the Coming soon tag's ring is line-strong, not dimmed"),
-            );
-        },
-    );
+    for theme in themes() {
+        let slug = &theme.slug;
+        let t = &theme.tokens;
+        let mut cx = app_in(&theme, &format!("soon-{slug}"));
+        let window = cx
+            .open_window(gpui::size(px(600.0), px(200.0)), |_, cx| {
+                gpui::AppContext::new(cx, |_| ComingSoonFixture)
+            })
+            .expect("fixture window opens");
+        cx.run_until_parked();
+        probe::clear();
+        let _ = capture(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let surface = px_at(&image, scale, SOON_BLANK.0, SOON_BLANK.1);
+        assert_within(
+            surface,
+            composite(t.surface, CLEAR),
+            1,
+            &format!("{slug}: the fixture's ground is surface"),
+        );
+        let found = |name: &str| {
+            probe::bounds(window.window_id(), name)
+                .unwrap_or_else(|| panic!("{name} was not drawn"))
+        };
+        let switch = found(&format!("switch:{SOON_FIXTURE}"));
+        assert_within(
+            px_at(&image, scale, left(switch) + 4.0, centre_y(switch)),
+            composite(dimmed(t.accent, DISABLED_OPACITY), surface),
+            2,
+            &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
+        );
+        let tag = found(&format!("coming-soon:{SOON_FIXTURE}"));
+        assert!(
+            left(tag) < left(switch),
+            "{slug}: the tag sits before the control"
+        );
+        assert_within(
+            pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
+            composite(t.line_strong, surface),
+            1,
+            &format!("{slug}: the Coming soon tag's ring is line-strong, not dimmed"),
+        );
+    }
 }
 
 /// The Claude Code page on Metal: an on switch is accent; the rate-limit

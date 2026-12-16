@@ -2982,10 +2982,8 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         Some("https://github.com/lucatescari/kimbo-terminal")
     );
 
-    // Task 28: the updates rows are live (no "Coming soon" tag). The
-    // preview follows only the next channel: its chips stay disabled,
-    // with the note, whatever the config says. With no updater
-    // environment (tests) Check for updates reaches nothing.
+    // Task 28: the updates rows are live (no "Coming soon" tag). With no
+    // updater environment (tests) Check for updates reaches nothing.
     assert!(
         vcx.debug_bounds("coming-soon:Updates").is_none(),
         "no Coming soon tag"
@@ -2994,28 +2992,55 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         description_of(&mut vcx, &view, "Updates"),
         "Click 'Check for updates' to check."
     );
-    let saves = saves_run(&mut vcx);
     click_on(&mut vcx, "button:Check for updates");
-    click_on(&mut vcx, "chip:Unstable");
-    assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
-    let note = "Kimbo Next previews update from the next channel.";
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
-    vcx.update(|_, cx| {
-        kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
-    });
-    draw(&mut vcx);
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+    let release_page = if cfg!(feature = "crossover") {
+        // The crossover build is today's app (plan 6 decision 14): the
+        // channel chips are live and save, Unstable shows today's note,
+        // the release page follows the channel, and Reinstall latest
+        // stable is offered.
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
+        let saves = saves_run(&mut vcx);
+        click_on(&mut vcx, "chip:Unstable");
+        wait_saved(&mut vcx);
+        assert_eq!(
+            current_settings(&mut vcx).config.updates.channel,
+            "unstable"
+        );
+        assert!(saves_run(&mut vcx) > saves, "the channel saved");
+        assert_eq!(
+            description_of(&mut vcx, &view, "Update channel"),
+            "Unstable builds are preview releases and may be rough."
+        );
+        bounds(&mut vcx, "button:Reinstall latest stable");
+        "https://github.com/lucatescari/kimbo-terminal/releases/tag/unstable"
+    } else {
+        // The preview follows only the next channel: its chips stay
+        // disabled, with the note, whatever the config says, and it never
+        // replaces itself.
+        let saves = saves_run(&mut vcx);
+        click_on(&mut vcx, "chip:Unstable");
+        assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
+        assert_eq!(saves_run(&mut vcx), saves, "no save");
+        let note = "Kimbo Next previews update from the next channel.";
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+        vcx.update(|_, cx| {
+            kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
+        });
+        draw(&mut vcx);
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+        assert!(
+            vcx.debug_bounds("button:Reinstall latest stable").is_none(),
+            "the preview offers no reinstall"
+        );
+        "https://github.com/lucatescari/kimbo-terminal/releases/tag/next"
+    };
 
     // Auto-update saves.
     click_on(&mut vcx, "switch:Auto-update");
     wait_saved(&mut vcx);
     assert!(!current_settings(&mut vcx).config.updates.auto_check);
     click_on(&mut vcx, "button:Release page");
-    assert_eq!(
-        vcx.opened_url().as_deref(),
-        Some("https://github.com/lucatescari/kimbo-terminal/releases/tag/next")
-    );
+    assert_eq!(vcx.opened_url().as_deref(), Some(release_page));
 }
 
 /// Today's rows of the Claude Code page, in order (the preview's copy
