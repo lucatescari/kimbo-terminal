@@ -886,6 +886,11 @@ junk junk
     // newest_jsonl_uuid_in_dir
     // -----------------------------------------------------------------
 
+    /// Tests that point HOME at a temp folder hold this, because HOME is
+    /// process-wide and the test harness runs tests in parallel: without it
+    /// one test reads another's fake `~/.claude`.
+    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn unique_temp_subdir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1150,6 +1155,7 @@ not-json-at-all\n\
             "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"claude-opus-4-7\",\"usage\":{\"input_tokens\":10,\"output_tokens\":4},\"content\":[]}}\n",
         ).unwrap();
 
+        let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
         unsafe {
             std::env::set_var("HOME", &dir);
@@ -1172,6 +1178,7 @@ not-json-at-all\n\
     #[test]
     fn probe_claude_status_for_pid_missing_sessions_file() {
         let dir = unique_temp_subdir("status-missing");
+        let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
         unsafe {
             std::env::set_var("HOME", &dir);
@@ -1217,6 +1224,7 @@ not-json-at-all\n\
         )
         .unwrap();
 
+        let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
         unsafe {
             std::env::set_var("HOME", &dir);
