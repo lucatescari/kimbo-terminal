@@ -69,6 +69,40 @@ if [ -n "$SIDECARS" ]; then
 fi
 cp "$PACKAGING/KimboNext.icns" "$APP/Contents/Resources/KimboNext.icns"
 cp "$PACKAGING/Info.plist" "$APP/Contents/Info.plist"
+# The app icon. KimboNext.icns (CFBundleIconFile) is the light icon macOS
+# before 26 shows. macOS 26 and later read CFBundleIconName from
+# Contents/Resources/Assets.car, which actool compiles from the Icon
+# Composer document packaging/KimboNext.icon: the light and dark artwork,
+# and the tinted looks macOS derives from them, so the Dock and Finder
+# follow the Mac's appearance. scripts/make-app-icon.sh regenerates the
+# document.
+# Needs Xcode 26 or later (xcrun actool): the release machine has it. On a
+# machine without Xcode, KIMBO_NEXT_SKIP_ICON_CATALOG=1 bundles with the
+# .icns only (and drops CFBundleIconName); never for a release.
+if [ "${KIMBO_NEXT_SKIP_ICON_CATALOG:-}" = "1" ]; then
+  plutil -remove CFBundleIconName "$APP/Contents/Info.plist"
+else
+  if ! xcrun --find actool >/dev/null 2>&1; then
+    rm -rf "$APP"
+    echo "bundle-app: actool not found (needs Xcode 26 or later; KIMBO_NEXT_SKIP_ICON_CATALOG=1 skips the dark icon)" >&2
+    exit 1
+  fi
+  ICON_WORK="$(mktemp -d)"
+  # actool also writes a KimboNext.icns of its own: it stays in the work
+  # folder, the packaged one is the fallback.
+  if ! xcrun actool --compile "$ICON_WORK" --platform macosx \
+    --minimum-deployment-target "$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")" \
+    --app-icon KimboNext --output-partial-info-plist "$ICON_WORK/partial.plist" \
+    --errors --warnings "$PACKAGING/KimboNext.icon" >"$ICON_WORK/actool.log" 2>&1 ||
+    [ ! -f "$ICON_WORK/Assets.car" ]; then
+    cat "$ICON_WORK/actool.log" >&2
+    rm -rf "$APP" "$ICON_WORK"
+    echo "bundle-app: actool could not compile packaging/KimboNext.icon" >&2
+    exit 1
+  fi
+  cp "$ICON_WORK/Assets.car" "$APP/Contents/Resources/Assets.car"
+  rm -rf "$ICON_WORK"
+fi
 # The command line tool's launcher (Settings > Advanced links it).
 mkdir -p "$APP/Contents/Resources/bin"
 cp "$PACKAGING/bin/kimbo-next" "$APP/Contents/Resources/bin/kimbo-next"

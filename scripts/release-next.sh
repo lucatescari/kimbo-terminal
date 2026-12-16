@@ -96,6 +96,12 @@ if [[ ! -f "$NOTARY_KEY" ]]; then
   MISSING+=("notary key at ${NOTARY_KEY}")
 fi
 
+# bundle-app.sh compiles the appearance aware app icon (Assets.car, signed
+# with the rest of Contents/Resources in step 7) with Xcode's actool.
+if ! xcrun --find actool >/dev/null 2>&1; then
+  MISSING+=("Xcode 26 or later (xcrun actool, for the app icon)")
+fi
+
 HAVE_UPDATER_KEY=1
 UPDATER_KEY="${TAURI_SIGNING_PRIVATE_KEY:-}"
 if [[ -z "$UPDATER_KEY" && -f "${HOME}/.tauri/kimbo_updater.key" ]]; then

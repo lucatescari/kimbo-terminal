@@ -41,6 +41,7 @@ choice!(SplitTarget { Vertical => "vertical", Horizontal => "horizontal", Tab =>
 choice!(ThemePickerMode { All => "all", Dark => "dark", Light => "light" });
 choice!(ShellChoice { Zsh => "zsh", Bash => "bash", Fish => "fish", Nushell => "nushell" });
 choice!(Tri { Unset => "unset", On => "on", Off => "off", Dismissed => "dismissed" });
+choice!(AppIcon { Automatic => "automatic", Light => "light", Dark => "dark" });
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiPrefs {
@@ -66,6 +67,10 @@ pub struct UiPrefs {
     /// written: an id this build does not know draws the default skin
     /// (`mascot::skin::skin`) but is not overwritten.
     pub kimbo_skin: String,
+    /// The Dock icon (`appIcon`, Kimbo Next only): Automatic leaves it to
+    /// macOS (the bundle's icon follows the Mac's appearance); Light and
+    /// Dark set the running app's icon (`crate::app_icon`).
+    pub app_icon: AppIcon,
 }
 
 impl Default for UiPrefs {
@@ -90,6 +95,7 @@ impl Default for UiPrefs {
             theme_picker_mode: ThemePickerMode::All,
             last_workspace: None,
             kimbo_skin: crate::mascot::skin::DEFAULT_SKIN.into(),
+            app_icon: AppIcon::Automatic,
         }
     }
 }
@@ -158,6 +164,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     if let Some(skin) = e("kimboSkin").filter(|s| !s.is_empty()) {
         p.kimbo_skin = skin.into();
     }
+    p.app_icon = e("appIcon").and_then(AppIcon::parse).unwrap_or(d.app_icon);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -218,6 +225,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
         o.insert("lastWorkspace".into(), json!(w.to_string_lossy()));
     }
     o.insert("kimboSkin".into(), json!(prefs.kimbo_skin));
+    o.insert("appIcon".into(), json!(prefs.app_icon.as_str()));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -478,6 +486,36 @@ mod tests {
         assert_eq!(crate::mascot::skin::skin(&p.kimbo_skin).id, "classic");
         let (back, _) = prefs_from_json(&prefs_to_json(&p));
         assert_eq!(back.kimbo_skin, "space");
+    }
+
+    #[test]
+    fn app_icon_defaults_to_automatic_and_round_trips() {
+        assert_eq!(UiPrefs::default().app_icon, AppIcon::Automatic);
+        assert_eq!(prefs_from_json(b"{}").0.app_icon, AppIcon::Automatic);
+        for bad in [
+            r#"{"appIcon": "blue"}"#,
+            r#"{"appIcon": 1}"#,
+            r#"{"appIcon": "Dark"}"#,
+        ] {
+            assert_eq!(
+                prefs_from_json(bad.as_bytes()).0.app_icon,
+                AppIcon::Automatic,
+                "{bad}: the default"
+            );
+        }
+        let v: Value = serde_json::from_slice(&prefs_to_json(&UiPrefs::default())).unwrap();
+        assert_eq!(v["appIcon"], "automatic", "camelCase key, default written");
+        for icon in AppIcon::ALL.iter().copied() {
+            let p = UiPrefs {
+                app_icon: icon,
+                ..UiPrefs::default()
+            };
+            let v: Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
+            assert_eq!(v["appIcon"], icon.as_str());
+            assert_eq!(prefs_from_json(&prefs_to_json(&p)).0, p);
+        }
+        let (p, _) = prefs_from_json(br#"{"appIcon": "dark"}"#);
+        assert_eq!(p.app_icon, AppIcon::Dark);
     }
 
     #[test]

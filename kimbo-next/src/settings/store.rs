@@ -143,7 +143,8 @@ impl SettingsStore {
 
 /// Loads the settings from `data` (defaults without), makes them the store
 /// and applies them: the [`look::Look`], the [`crate::term_view::TerminalOptions`],
-/// the shell and history new panes start with, and the keymap.
+/// the shell and history new panes start with, the keymap and the app
+/// icon (Light or Dark; Automatic leaves it to macOS).
 pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
     let loaded = match &data {
         Some(data) => model::load(data),
@@ -161,6 +162,7 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
     cx.set_global(terminal_options(&settings));
     apply::set_launch(&settings, cx);
     keymap::install(cx, &settings.config.keybindings.bindings);
+    crate::app_icon::apply_at_launch(settings.prefs.app_icon, cx);
     let config_broken = loaded.config_source == Some(Source::Own) && loaded.config_error.is_some();
     let backup = config_broken.then(|| loaded.config_raw.clone()).flatten();
     let mut launch_toasts = Vec::new();
