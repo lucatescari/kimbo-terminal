@@ -252,6 +252,29 @@ pub struct LiveTab {
     pub shift: f32,
     /// It is the tab being dragged (it follows the pointer, no easing).
     pub dragged: bool,
+    /// With "Fit tabs to their titles" on: the width its number, name,
+    /// dot and close button need ([`fitted_width`]). The tab is never
+    /// wider than that, nor wider than the others' shared width.
+    pub fit: Option<f32>,
+}
+
+/// The width a tab needs for its number (`number` px wide), its name
+/// (`label` px wide), the dot and the close button, with the tab's
+/// padding and gaps, in whole pixels.
+pub fn fitted_width(number: f32, label: f32) -> f32 {
+    use crate::look::metrics::{
+        ACTIVITY_DOT, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_INDEX_GAP, TAB_PAD_LEFT,
+    };
+    (TAB_PAD_LEFT
+        + number
+        + TAB_INDEX_GAP
+        + label
+        + TAB_INDEX_GAP
+        + ACTIVITY_DOT
+        + TAB_INDEX_GAP
+        + TAB_CLOSE
+        + TAB_ACTIVE_PAD_RIGHT)
+        .ceil()
 }
 
 /// A tab that closed, drawn while it shrinks out: what it showed last.
@@ -408,6 +431,7 @@ impl TabMotion {
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
+                let width = tab.fit.map_or(width, |fit| fit.min(width));
                 let mut item = match old.iter().find(|item| item.id == tab.id) {
                     // A closing tab that comes back grows in again from
                     // where it got to.
@@ -625,8 +649,34 @@ mod tests {
                 show_close: ix == active,
                 shift: 0.0,
                 dragged: false,
+                fit: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn fitted_tabs_are_never_wider_than_the_shared_width() {
+        let ids = ids(3);
+        let mut tabs = live(&ids, 0);
+        // A short name, a long one and none fitted.
+        tabs[0].fit = Some(fitted_width(7.0, 20.0));
+        tabs[1].fit = Some(fitted_width(7.0, 400.0));
+        let mut motion = TabMotion::default();
+        let f = motion.frame(&tabs, 180.0, 1000.0, Instant::now(), false);
+        let short = fitted_width(7.0, 20.0);
+        assert!(short < 180.0, "setup: the short tab fits in less");
+        assert_eq!(widths(&f), vec![short, 180.0, 180.0]);
+        // The name grows: the tab grows with it, up to the shared width.
+        tabs[0].fit = Some(fitted_width(7.0, 60.0));
+        let f = motion.frame(&tabs, 180.0, 1000.0, Instant::now(), false);
+        assert_eq!(widths(&f)[0], fitted_width(7.0, 60.0));
+    }
+
+    #[test]
+    fn fitted_width_holds_every_part() {
+        // 12 + 7 + 8 + 50 + 8 + 6 + 8 + 18 + 8.
+        assert_eq!(fitted_width(7.0, 50.0), 125.0);
+        assert_eq!(fitted_width(7.0, 50.2), 126.0, "whole pixels, rounded up");
     }
 
     fn widths(f: &Frame) -> Vec<f32> {

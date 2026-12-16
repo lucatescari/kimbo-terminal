@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use gpui::{px, Bounds, HeadlessAppContext, Pixels, Size, WindowHandle};
 use image::RgbaImage;
 use kimbo_config::look::Tokens;
-use kimbo_next::chrome::tab_row::{tab_dot_selector, tab_selector};
+use kimbo_next::chrome::tab_row::{tab_dot_selector, tab_label_selector, tab_selector};
 use kimbo_next::look::metrics::{
     BOARD_HEIGHT, BOARD_WIDTH, TAB_HEIGHT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_ROW_TOP,
 };
@@ -271,6 +271,85 @@ fn four_tabs_share_the_row() {
             TAB_ROW_PAD_X + ix as f32 * (WIDTH + 4.0),
             "tab {ix} is {b:?}"
         );
+    }
+}
+
+/// "Fit tabs to their titles": with the setting on, a tab named "api" is
+/// narrower than the shared width and still shows its whole name; a tab
+/// with a long title stays at the shared width, never wider; the setting
+/// off again, every tab is as wide as the others.
+fn fitted_tabs_hug_their_titles() {
+    let mut cx = app("tab-fit", true);
+    let home = support::test_home("tab-fit-prefs");
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(
+            cx,
+            Some(kimbo_next::data::DataPaths::from_home(&home)),
+        )
+    });
+    let window = with_tabs(&mut cx, 3);
+    let names = [
+        "api",
+        "logs",
+        "a much longer title than any tab has room for",
+    ];
+    for (ix, name) in names.iter().enumerate() {
+        write(
+            &mut cx,
+            window,
+            ix,
+            format!("\\033]0;{name}\\007\n").as_bytes(),
+        );
+    }
+    wait(&mut cx, "the three titles", |cx| {
+        (0..3).all(|ix| label(cx, window, ix) == names[ix])
+    });
+    let _ = settle(&mut cx, window);
+    for ix in 0..3 {
+        assert_eq!(
+            width(tab(window, ix)),
+            WIDTH,
+            "setup: tab {ix} is shared width"
+        );
+    }
+
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.tabs_fit_titles = true));
+    let image = settle(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    save_row(&image, scale, "tab-row-fitted");
+    let shaped = |cx: &mut HeadlessAppContext, text: &str| {
+        cx.update_window(window.into(), |_, window, _| {
+            f32::from(kimbo_next::look::text::shaped_width(
+                window,
+                text,
+                kimbo_config::look::GEIST,
+                13.0,
+                gpui::FontWeight::NORMAL,
+            ))
+        })
+        .expect("window open")
+    };
+    let (api, logs, long) = (tab(window, 0), tab(window, 1), tab(window, 2));
+    assert!(width(api) < WIDTH - 50.0, "api fits in less: {api:?}");
+    assert!(width(logs) < WIDTH - 50.0, "logs fits in less: {logs:?}");
+    assert!(width(api) < width(logs), "a shorter name, a narrower tab");
+    assert_eq!(width(long), WIDTH, "never wider than the shared width");
+    for (ix, name) in names.iter().enumerate().take(2) {
+        let room = width(bounds(window, &tab_label_selector(ix)));
+        let need = shaped(&mut cx, name);
+        assert!(
+            room >= need,
+            "tab {ix}'s name needs {need} px and has {room}"
+        );
+    }
+    // Tabs follow one another with the usual gap.
+    assert_eq!(left(logs), left(api) + width(api) + 4.0);
+
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.tabs_fit_titles = false));
+    let _ = settle(&mut cx, window);
+    for ix in 0..3 {
+        assert_eq!(width(tab(window, ix)), WIDTH, "setting off: tab {ix}");
     }
 }
 
@@ -562,7 +641,8 @@ fn motion_only_in_the_window_in_front() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 9] = [
+        ("fitted_tabs_hug_their_titles", fitted_tabs_hug_their_titles),
         ("four_tabs_share_the_row", four_tabs_share_the_row),
         (
             "a_title_change_moves_no_other_tab",
