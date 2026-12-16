@@ -1041,3 +1041,41 @@ fn bundle_carries_the_launcher() {
     let mode = std::fs::metadata(&launcher).unwrap().permissions().mode();
     assert_eq!(mode & 0o111, 0o111, "executable: {mode:o}");
 }
+
+/// Without a helper folder (the preview), bundle-app.sh scans the copied
+/// binary for the shared paths and refuses a binary that names one: a
+/// crossover build never ships as the preview by mistake. A clean binary
+/// bundles.
+#[test]
+fn preview_bundle_refuses_a_binary_naming_shared_paths() {
+    let tmp = Temp::new("bundle-scan");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bundle = |name: &str, body: &[u8]| {
+        let fake = tmp.path().join(name);
+        std::fs::write(&fake, body).unwrap();
+        std::process::Command::new(root.join("scripts/bundle-app.sh"))
+            .arg(&fake)
+            .arg("1.2.3")
+            .arg("test")
+            .arg(tmp.path().join(format!("out-{name}")))
+            .output()
+            .expect("bundle-app runs")
+    };
+    for (name, needle) in [
+        ("sock", "/Users/x/.kimbo/notify.sock"),
+        ("kimbo", "%s/.kimbo/bin"),
+        ("settings", "~/.claude/settings.json"),
+    ] {
+        let mut body = b"\x7fELF\0binary bytes\0".to_vec();
+        body.extend_from_slice(needle.as_bytes());
+        body.extend_from_slice(b"\0more\0");
+        let out = bundle(name, &body);
+        assert!(!out.status.success(), "{needle} was bundled: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("shared path"),
+            "{out:?}"
+        );
+    }
+    let out = bundle("clean", b"\x7fELF\0a clean binary\0");
+    assert!(out.status.success(), "{out:?}");
+}

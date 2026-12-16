@@ -9,6 +9,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CFG: &str = "#[cfg(feature = \"crossover\")]";
+/// The preview release's bundle step, as scripts/release-next.sh has it:
+/// four arguments, no helper folder.
+const BUNDLE_LINE: &str = "APP_PATH=$(\"$NEXT_DIR/scripts/bundle-app.sh\" \"$NEXT_DIR/target/release/kimbo-next\" \"$VERSION\" \"$BUILD_ID\" \"$OUT_DIR\")";
 const LIB_OK: &str = "#[cfg(feature = \"crossover\")]\npub mod crossover;\npub mod data;\n";
 
 /// A temp folder holding `kimbo-next/src` and `scripts/` (with a clean
@@ -29,7 +32,7 @@ impl Tree {
         // A clean release script, so a planted violation is the only one.
         std::fs::write(
             dir.join("scripts/release-next.sh"),
-            "#!/bin/sh\ncargo build --release\n",
+            format!("#!/bin/sh\ncargo build --release\n{BUNDLE_LINE}\n"),
         )
         .unwrap();
         Tree(dir)
@@ -182,7 +185,7 @@ fn release_script_enabling_crossover_fails() {
 
     std::fs::write(
         tree.release(),
-        "#!/bin/sh\n(cd \"$NEXT_DIR\" && cargo build --release)\n",
+        format!("#!/bin/sh\n(cd \"$NEXT_DIR\" && cargo build --release)\n{BUNDLE_LINE}\n"),
     )
     .unwrap();
     let (code, out) = tree.check();
@@ -284,11 +287,47 @@ fn release_script_feature_flags_fail() {
     tree.put("lib.rs", "pub mod data;\n");
     std::fs::write(
         tree.release(),
-        "#!/bin/sh\n# Never the crossover build.\n  # nor --features here\ncargo build --release\n",
+        format!("#!/bin/sh\n# Never the crossover build.\n  # nor --features here\ncargo build --release\n{BUNDLE_LINE}\n"),
     )
     .unwrap();
     let (code, out) = tree.check();
     assert_eq!(code, 0, "{out}");
+}
+
+/// The preview release bundles with exactly four arguments: a fifth (the
+/// helper folder) would bundle the crossover helpers, and without any
+/// bundle call the check cannot tell, so it fails closed. A comment and a
+/// call split over lines are read as the shell reads them.
+#[test]
+fn release_bundle_call_takes_exactly_four_arguments() {
+    for (body, want) in [
+        (BUNDLE_LINE.to_string(), 0),
+        (
+            "APP_PATH=$(\"$NEXT_DIR/scripts/bundle-app.sh\" \"$BIN\" \"$VERSION\" \"$BUILD_ID\" \"$OUT_DIR\" \"$SIDECARS\")".to_string(),
+            1,
+        ),
+        (
+            "APP_PATH=$(\"$NEXT_DIR/scripts/bundle-app.sh\" \"$BIN\" \"$VERSION\" \\\n  \"$BUILD_ID\" \"$OUT_DIR\" helpers)".to_string(),
+            1,
+        ),
+        (
+            "scripts/bundle-app.sh \"$BIN\" \"$VERSION\" \"$BUILD_ID\"".to_string(),
+            1,
+        ),
+        (format!("{BUNDLE_LINE}\nscripts/bundle-app.sh a b c d e"), 1),
+        ("# scripts/bundle-app.sh a b c d e\necho none".to_string(), 1),
+        (format!("# scripts/bundle-app.sh a b c d e\n{BUNDLE_LINE}"), 0),
+    ] {
+        let tree = Tree::new();
+        tree.put("lib.rs", "pub mod data;\n");
+        std::fs::write(
+            tree.release(),
+            format!("#!/bin/sh\ncargo build --release\n{body}\n"),
+        )
+        .unwrap();
+        let (code, out) = tree.check();
+        assert_eq!(code, want, "{body}\n{out}");
+    }
 }
 
 /// The crossover feature on by default fails, on one line or several.

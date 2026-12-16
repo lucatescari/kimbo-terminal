@@ -2,7 +2,9 @@
 # Assembles "Kimbo Next.app" without launching it.
 # Usage: bundle-app.sh <binary> <version> <build_id> <out_dir> [sidecar_dir]
 # sidecar_dir (the crossover build): a folder holding kimbo-claude-notify
-# and kimbo-claude-statusline, copied into Contents/MacOS/.
+# and kimbo-claude-statusline, copied into Contents/MacOS/. Without it
+# (the preview) the binary is scanned for the shared paths and a hit
+# fails the bundle.
 # Prints the path of the bundle. An existing bundle in <out_dir> is replaced.
 set -euo pipefail
 
@@ -47,6 +49,18 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/kimbo-next"
 chmod 755 "$APP/Contents/MacOS/kimbo-next"
+# The preview (no helper folder): the copied binary must not name today's
+# shared paths (the notify socket, ~/.kimbo, Claude's settings), which
+# only the crossover build may touch. A hit fails the bundle.
+if [ -z "$SIDECARS" ]; then
+  for needle in notify.sock /.kimbo .claude/settings; do
+    if LC_ALL=C grep -a -q -F -e "$needle" "$APP/Contents/MacOS/kimbo-next"; then
+      rm -rf "$APP"
+      echo "bundle-app: the preview binary names the shared path $needle (a crossover build?)" >&2
+      exit 1
+    fi
+  done
+fi
 if [ -n "$SIDECARS" ]; then
   for name in "${SIDECAR_NAMES[@]}"; do
     cp "$SIDECARS/$name" "$APP/Contents/MacOS/$name"

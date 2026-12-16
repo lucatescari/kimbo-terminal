@@ -46,6 +46,8 @@
 #   ../../scripts/release-next.sh) must exist, and outside comment lines
 #   never names `crossover`, `--all-features`, `--features`, `-F`,
 #   `CARGO_FEATURE_` or `RUSTFLAGS`;
+# - the preview release script calls bundle-app.sh at least once, and
+#   every call passes exactly four arguments (no helper folder);
 # - Cargo.toml next to src/ (when present) never lists `crossover` in
 #   its `default` features.
 #
@@ -125,6 +127,41 @@ if [ ! -f "$RELEASE" ]; then
 elif grep -nE "$RELEASE_PATTERN" "$RELEASE" | grep -vE '^[0-9]+:[[:space:]]*#'; then
   echo "check-data-rule: $RELEASE enables a feature (or names crossover); the preview release builds the default features only" >&2
   gate=1
+fi
+
+# The preview release bundles without the helper folder: every
+# bundle-app.sh call (comment lines left out, `\` continuations joined)
+# passes exactly four arguments, and there is at least one (fail closed).
+if [ -f "$RELEASE" ]; then
+  bundle_calls=$(awk -v q="'" '
+    BEGIN { word = "^(\"[^\"]*\"|" q "[^" q "]*" q "|[^ \t\"" q ");|&]+)+" }
+    {
+      line = buf $0; buf = ""
+      if (line ~ /\\$/) { buf = substr(line, 1, length(line) - 1) " "; next }
+      t = line; sub(/^[ \t]+/, "", t)
+      if (t ~ /^#/) next
+      at = index(line, "bundle-app.sh")
+      if (at == 0) next
+      rest = substr(line, at + length("bundle-app.sh"))
+      sub("^[\"" q "]", "", rest)
+      n = 0
+      while (1) {
+        sub(/^[ \t]+/, "", rest)
+        if (rest == "" || rest ~ /^[);|&#]/) break
+        if (!match(rest, word)) break
+        n++
+        rest = substr(rest, RLENGTH + 1)
+      }
+      print NR ":" n
+    }
+  ' "$RELEASE")
+  if [ -z "$bundle_calls" ]; then
+    echo "check-data-rule: no bundle-app.sh call in $RELEASE; cannot check that it bundles without the helpers" >&2
+    gate=1
+  elif printf '%s\n' "$bundle_calls" | grep -vE ':4$'; then
+    echo "check-data-rule: $RELEASE calls bundle-app.sh with other than four arguments (line:count above); the preview bundles without the helper folder" >&2
+    gate=1
+  fi
 fi
 
 # Cargo.toml never turns crossover on by default.
