@@ -1793,6 +1793,48 @@ async fn front_tab_bell_badge_clears_when_its_pane_is_watched(cx: &mut TestAppCo
     assert_eq!(badge(&mut vcx), None);
 }
 
+/// A burst of bells re-arms the flash at most once per 16 ms (one
+/// frame): a bell 5 ms after the last keeps its end, one 20 ms after
+/// moves it.
+#[gpui::test]
+async fn bell_flash_rearms_at_most_once_a_frame(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = active_pane(&mut vcx, handle);
+    let view = view(&mut vcx, handle, 0, pane);
+    // Rings, then prints `mark`: once `mark` shows, the bell before it
+    // was handled.
+    let ring_then = |vcx: &mut VisualTestContext, mark: &str| {
+        let line = format!("\\007{mark}\n");
+        let wrote = vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+        assert!(wrote);
+        let mark = mark.to_string();
+        wait_until(vcx, &mark.clone(), |vcx| {
+            vcx.update(|_, cx| {
+                view.read(cx)
+                    .visible_text()
+                    .iter()
+                    .any(|l| l.contains(&mark))
+            })
+        });
+    };
+    ring_then(&mut vcx, "first");
+    let first = flash_until(&mut vcx, handle, 0, pane).expect("the flash");
+    vcx.executor().advance_clock(Duration::from_millis(5));
+    ring_then(&mut vcx, "second");
+    assert_eq!(
+        flash_until(&mut vcx, handle, 0, pane),
+        Some(first),
+        "a bell 5 ms later re-armed the flash"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(15));
+    ring_then(&mut vcx, "third");
+    assert!(
+        flash_until(&mut vcx, handle, 0, pane).is_some_and(|t| t > first),
+        "a bell 20 ms later kept the old end"
+    );
+}
+
 #[gpui::test]
 async fn visual_off_no_flash(cx: &mut TestAppContext) {
     bell_app(cx);

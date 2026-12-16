@@ -65,6 +65,10 @@ use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Task, WeakEntity, Window};
 use kimbo_config::look::TerminalFont;
 
+/// The shortest time between two re-arms of a pane's bell flash (one
+/// frame at 60 Hz).
+const FLASH_REARM: Duration = Duration::from_millis(16);
+
 /// Something that happened in a tab or pane the user has not looked at
 /// since, least to most urgent (the order is the priority).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1437,7 +1441,8 @@ impl Tabs {
     }
 
     /// Pane `pane` of tab `ix` (id `id`) rang the bell: it flashes for
-    /// [`bell::FLASH`] with "Flash on bell" on (another bell restarts it),
+    /// [`bell::FLASH`] with "Flash on bell" on (another bell restarts it,
+    /// at most once per [`FLASH_REARM`]),
     /// beeps with "Play sound on bell" on ([`bell::beep`]), and its tab
     /// gets [`Badge::Bell`] unless the pane is the focused one of the tab
     /// in front of the key window. A bell gives no pane badge.
@@ -1451,8 +1456,16 @@ impl Tabs {
     ) {
         let prefs = &crate::settings::current(cx).prefs;
         let (visual, sound) = (prefs.bell_visual, prefs.bell_sound);
-        if visual {
-            let until = cx.background_executor().now() + bell::FLASH;
+        let now = cx.background_executor().now();
+        // A burst of bells re-arms the flash (a timer and a redraw) at
+        // most once a frame.
+        let armed_lately = self.tabs[ix]
+            .panes
+            .slot(pane)
+            .and_then(|slot| slot.flash.as_ref())
+            .is_some_and(|(until, _)| now < *until - bell::FLASH + FLASH_REARM);
+        if visual && !armed_lately {
+            let until = now + bell::FLASH;
             let timer = cx.spawn(
                 async move |this: WeakEntity<KimboWindow>, cx: &mut AsyncApp| {
                     cx.background_executor().timer(bell::FLASH).await;
