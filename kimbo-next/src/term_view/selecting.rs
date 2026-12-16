@@ -314,7 +314,11 @@ impl TerminalView {
                     .as_ref()
                     .is_some_and(|s| s.contains(&**engine, at));
                 if !inside {
-                    self.selection = Selection::new(&**engine, at, Side::Left, SelectionMode::Word);
+                    // The word under the pointer; on blanks nothing, as
+                    // xterm.js selects no whitespace-only word on a right
+                    // click (so the menu's Copy is dimmed there).
+                    self.selection = Selection::new(&**engine, at, Side::Left, SelectionMode::Word)
+                        .filter(|s| s.text(&**engine).is_some_and(|t| !t.trim().is_empty()));
                 }
                 drop(engine);
                 cx.notify();

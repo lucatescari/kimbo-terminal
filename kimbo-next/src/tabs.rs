@@ -880,7 +880,11 @@ impl Tabs {
             view.set_link_cwd(link_cwd);
             view
         });
-        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+        let events = cx.subscribe_in(&view, window, move |this, view, event, window, cx| {
+            if let TerminalEvent::ContextMenu(at) = event {
+                this.open_terminal_menu(view, *at, cx);
+                return;
+            }
             let window_active = window.is_window_active();
             this.tabs_mut()
                 .on_terminal_event(tab, pane_id, event, window_active, cx);
@@ -1023,7 +1027,8 @@ impl Tabs {
     /// Files dropped on pane `pane` of the tab in front: their quoted
     /// paths ([`crate::file_drop::join_paths_for_paste`]) are pasted into
     /// it (bracketed when its program asked; a refused paste rings the
-    /// bell), and it takes focus. An unknown pane does nothing.
+    /// bell), and it takes focus. An unknown pane, or no path, does
+    /// nothing (today's `drag-drop.ts`).
     pub fn drop_paths(
         &mut self,
         pane: PaneId,
@@ -1031,6 +1036,9 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) {
+        if paths.is_empty() {
+            return;
+        }
         let Some(view) = self
             .tabs
             .get(self.active)
@@ -1445,6 +1453,8 @@ impl Tabs {
             TerminalEvent::FindUpdated => {}
             // The window shows the hint (`KimboWindow::prompt_hint`).
             TerminalEvent::PromptJumpUnavailable => {}
+            // The window opens the menu (`KimboWindow::open_terminal_menu`).
+            TerminalEvent::ContextMenu(_) => {}
         }
     }
 

@@ -231,11 +231,20 @@ pub fn encode_key_with(key: &KeyInput, mut opts: KeyOptions, out: &mut Vec<u8>) 
 }
 
 /// Append a paste, wrapped in the bracketed paste markers when the
-/// program set mode 2004 (`bracketed`), with newlines as CR otherwise.
-/// ESC and the other control bytes that act on the tty become spaces, so a
-/// paste can never end its own bracket. Shared by every engine.
+/// program set mode 2004 (`bracketed`). Every line ending (CRLF, LF)
+/// becomes one CR in both modes, as xterm.js pastes
+/// (`prepareTextForTerminal`). ESC and the other control bytes that act on
+/// the tty become spaces, so a paste can never end its own bracket. Shared
+/// by every engine.
 pub fn encode_paste_with(text: &str, bracketed: bool, out: &mut Vec<u8>) {
-    encode_paste(text.as_bytes(), PasteOptions { bracketed }, out);
+    let normalized;
+    let data = if text.contains('\n') {
+        normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+        normalized.as_bytes()
+    } else {
+        text.as_bytes()
+    };
+    encode_paste(data, PasteOptions { bracketed }, out);
 }
 
 /// Kimbo's own key bindings, which win over the encoding. Ctrl+[ only
@@ -460,6 +469,31 @@ mod tests {
             ..KeyInput::default()
         };
         assert_eq!(legacy(key, LegacyKeyModes::default()), "日本".as_bytes());
+    }
+
+    fn pasted(text: &str, bracketed: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_paste_with(text, bracketed, &mut out);
+        out
+    }
+
+    /// Line endings become CR in both modes, CRLF as one CR, as xterm.js
+    /// pastes (`prepareTextForTerminal`): text copied with Windows line
+    /// endings presses Enter once per line, not twice.
+    #[test]
+    fn paste_line_endings_become_one_cr() {
+        let text = "a\r\nb\nc\rd\r\n";
+        assert_eq!(pasted(text, false), b"a\rb\rc\rd\r");
+        assert_eq!(
+            pasted(text, true),
+            b"\x1b[200~a\rb\rc\rd\r\x1b[201~".to_vec()
+        );
+        // The markers inside pasted text are still defused (ESC as a
+        // space), and a lone CR stays one CR.
+        assert_eq!(
+            pasted("x\x1b[201~\r\ny", true),
+            b"\x1b[200~x [201~\ry\x1b[201~".to_vec()
+        );
     }
 
     #[test]

@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
+- **Kimbo Next preview: right-click in the terminal shows Copy, Paste and more.** The menu also has Select All, Clear, Split Right, Split Down and Find, each with its shortcut. With mouse reporting on, the right-click still goes to the program; hold Shift to open the menu.
+
+### Fixed
+
+- **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.
+- **Kimbo Next preview: pasting text with Windows line endings.** Each line now presses Enter once, as in this app, not twice. Inside a bracketed paste, line endings are now sent the way this app sends them.
+- **Kimbo Next preview: pasting into the find bar, palette and Settings fields.** A copied line that ends in a line break no longer leaves spaces at the end of the field.
+- **Kimbo Next preview: copying from the find bar, palette and Settings fields.** ⌘C now copies the selected text of the field, as in this app.
 
 ## 1.2.9 - 2026-12-16
 

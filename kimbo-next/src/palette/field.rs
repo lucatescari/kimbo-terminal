@@ -18,11 +18,11 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, fill, point, px, relative, size, App, Bounds, ContentMask, Context, CursorStyle,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ShapedLine, SharedString,
-    Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, px, relative, size, App, Bounds, ClipboardItem, ContentMask,
+    Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -268,13 +268,22 @@ impl QueryField {
         self.replace_text_in_range(None, "", window, cx)
     }
 
-    /// Clipboard text with every `\r`, `\n` and `\t` made a space, at the
+    /// Copies the selected text (⌘C, Edit > Copy). Registered only while
+    /// text is selected, so the menu item follows the selection.
+    fn copy(&mut self, _: &crate::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.content.get(self.selected_range.clone()) {
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            }
+        }
+    }
+
+    /// Clipboard text, flattened to one line ([`flatten_paste`]), at the
     /// caret (replacing the selection).
     fn paste(&mut self, _: &crate::Paste, window: &mut Window, cx: &mut Context<Self>) {
         self.paste_dispatches += 1;
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let flat = text.replace(['\r', '\n', '\t'], " ");
-            self.replace_text_in_range(None, &flat, window, cx);
+            self.replace_text_in_range(None, &flatten_paste(&text), window, cx);
         }
     }
 
@@ -790,6 +799,9 @@ impl Render for QueryField {
             .on_action(cx.listener(Self::delete_to_start))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::paste))
+            .when(!self.selected_range.is_empty(), |node| {
+                node.on_action(cx.listener(Self::copy))
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -797,6 +809,17 @@ impl Render for QueryField {
             .child(LineElement { field: cx.entity() })
     }
 }
+
+/// Pasted text as one line, as WebKit pastes into today's text fields
+/// (`TextFieldInputType::handleBeforeTextInsertedEvent`): trailing line
+/// breaks are dropped, then each CRLF, CR and LF becomes one space. A tab
+/// becomes a space too, since the field draws no tab stops.
+pub fn flatten_paste(text: &str) -> String {
+    text.trim_end_matches(['\r', '\n'])
+        .replace("\r\n", " ")
+        .replace(['\r', '\n', '\t'], " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,14 +925,47 @@ mod tests {
         assert_eq!(text(&host, vcx), "");
     }
 
+    /// As WebKit pastes into today's text fields: trailing line breaks
+    /// dropped, then CRLF, CR and LF each one space. A tab is a space too
+    /// (the field draws no tab stops).
     #[gpui::test]
     fn paste_flattens_newlines(cx: &mut TestAppContext) {
         let (host, vcx) = host(cx);
-        vcx.write_to_clipboard(ClipboardItem::new_string("foo\nbar\tbaz\r\n".into()));
+        vcx.write_to_clipboard(ClipboardItem::new_string(
+            "foo\nbar\tbaz\r\nqux\rend\r\n\n".into(),
+        ));
         vcx.simulate_keystrokes("cmd-v");
-        assert_eq!(text(&host, vcx), "foo bar baz  ");
+        assert_eq!(text(&host, vcx), "foo bar baz qux end");
         assert_eq!(changes(&host, vcx), 1, "exactly one Changed");
-        assert_eq!(caret(&host, vcx), "foo bar baz  ".len());
+        assert_eq!(caret(&host, vcx), "foo bar baz qux end".len());
+    }
+
+    /// ⌘C copies the field's selected text (today's fields are inputs,
+    /// whose Edit > Copy copies their selection). Without a selection
+    /// Copy has no handler here: the menu item is disabled and the
+    /// clipboard keeps what it held.
+    #[gpui::test]
+    fn copy_copies_the_selected_text(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        vcx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        vcx.simulate_input("hello world");
+        let copy_available = |vcx: &mut VisualTestContext| {
+            vcx.update(|w, cx| w.is_action_available(&crate::Copy, cx))
+        };
+        assert!(!copy_available(vcx), "no selection: no Copy");
+        vcx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some("before")
+        );
+        vcx.simulate_keystrokes("cmd-a");
+        assert!(copy_available(vcx), "a selection: Copy");
+        vcx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some("hello world")
+        );
+        assert_eq!(text(&host, vcx), "hello world", "Copy leaves the text");
     }
 
     #[gpui::test]

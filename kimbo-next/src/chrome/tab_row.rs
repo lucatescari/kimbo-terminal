@@ -496,12 +496,15 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
 
 /// An overflow arrow at one end of the tab strip (the new tab button's
 /// look): scrolls the strip by one tab toward its side. Drawn at
-/// `opacity`; at 0 (its end of the scroll) it keeps its place but is no
-/// control: no hover, no click, no tooltip.
+/// `opacity` (its fade). It is a control exactly while it `shown`s, as
+/// today's arrow is clickable the moment it gets `.visible`: also while
+/// it fades in, never while it fades out or at its end of the scroll,
+/// where it keeps its place with no hover, click or pointer.
 fn scroll_arrow(
     look: &Look,
     right: bool,
     opacity: f32,
+    shown: bool,
     root: &Entity<KimboWindow>,
 ) -> Stateful<Div> {
     let hover = look.color(TokenKey::Hover);
@@ -511,7 +514,7 @@ fn scroll_arrow(
         ("tab-scroll-left", "Scroll tabs left", Icon::ChevronLeft)
     };
     let root = root.downgrade();
-    let live = opacity > 0.0;
+    let live = shown;
     stop_press(div().id(id).debug_selector(move || id.into()))
         .role(Role::Button)
         .aria_label(label)
@@ -704,6 +707,7 @@ pub fn tab_row(
     if fading {
         window.request_animation_frame();
     }
+    let shown = [strip.arrow_shown(false), strip.arrow_shown(true)];
     let tab_strip = div()
         .id("tab-strip")
         .flex()
@@ -714,11 +718,11 @@ pub fn tab_row(
         // While the tabs overflow both arrows keep their room, shown or
         // not, so an arrow fading in or out never moves a tab.
         .when(overflow, |el| {
-            el.child(scroll_arrow(look, false, fades[0], root))
+            el.child(scroll_arrow(look, false, fades[0], shown[0], root))
         })
         .child(tab_list)
         .when(overflow, |el| {
-            el.child(scroll_arrow(look, true, fades[1], root))
+            el.child(scroll_arrow(look, true, fades[1], shown[1], root))
         });
     div()
         .flex_none()

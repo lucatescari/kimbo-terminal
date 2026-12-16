@@ -48,11 +48,12 @@
 //! held, the viewport scrolls through history.
 
 use gpui::{
-    Context, KeyDownEvent, Modifiers, MouseButton as GpuiButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, Window,
+    ClipboardEntry, ClipboardItem, Context, KeyDownEvent, Modifiers, MouseButton as GpuiButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window,
 };
 
 use super::TerminalView;
+use crate::engine::keys::encode_paste_with;
 use crate::engine::{
     KeyCode, KeyInput, KeyMods, MouseAction, MouseButton, MouseFormat, MouseInput, MouseTracking,
     OptionAsAlt,
@@ -288,11 +289,11 @@ impl TerminalView {
     }
 
     /// Pastes `text`, bracketed when the program asked for it. Returns
-    /// `false` when the pane refused it (see `Pane::write`).
+    /// `false` when the pane refused it (see `Pane::write`). The empty
+    /// text still sends the bracketed paste markers, as xterm.js does:
+    /// Claude Code reads an empty bracketed paste as "attach the
+    /// clipboard's image". Unbracketed it sends nothing.
     pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if text.is_empty() {
-            return true;
-        }
         let mut out = Vec::new();
         self.pane.engine().encode_paste(text, &mut out);
         self.send_input(&out, cx)
@@ -303,14 +304,14 @@ impl TerminalView {
         self.paste_dispatches
     }
 
-    /// Pastes the clipboard's text (⌘V). A refused paste plays the system
-    /// bell (the pane also logs it once).
+    /// Pastes the clipboard (⌘V, Edit > Paste): the text
+    /// [`clipboard_paste_text`] reads from it. A refused paste plays the
+    /// system bell (the pane also logs it once).
     pub(crate) fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.paste_dispatches += 1;
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            if !self.paste(&text, cx) {
-                window.play_system_bell();
-            }
+        let text = clipboard_paste_text(cx.read_from_clipboard().as_ref());
+        if !self.paste(&text, cx) {
+            window.play_system_bell();
         }
     }
 
@@ -401,7 +402,14 @@ impl TerminalView {
         if !tracks || event.modifiers.shift {
             // The terminal's own press: Shift forces a selection in a
             // program that tracks the mouse, and is never reported.
-            return self.selection_press(event, tracks, cx);
+            let taken = self.selection_press(event, tracks, cx);
+            if taken && event.button == GpuiButton::Right {
+                // The word under the pointer is selected (or the
+                // selection it is in kept): the window opens the context
+                // menu there.
+                cx.emit(super::TerminalEvent::ContextMenu(event.position));
+            }
+            return taken;
         }
         self.mouse.held[i] = true;
         let Some((input, cell)) = self.mouse_input(
@@ -528,5 +536,157 @@ impl TerminalView {
         let before = self.offset;
         self.scroll_lines(rows);
         self.offset != before
+    }
+}
+
+/// The text ⌘V pastes from the clipboard `item`: what today's app reads,
+/// the `text/plain` of WebKit's paste event (xterm.js
+/// `handlePasteEvent`). That is the clipboard's plain text flavour, and
+/// the empty text when it has none: an image only, rich text only, or an
+/// empty clipboard. While Finder's copied files are on it WebKit hides
+/// `text/plain` (so a page never learns a path), so files paste the empty
+/// text too, neither the names Finder writes as text nor the paths
+/// (gpui's own `ClipboardItem::text` would give either).
+pub fn clipboard_paste_text(item: Option<&ClipboardItem>) -> String {
+    let Some(item) = item else {
+        return String::new();
+    };
+    let entries = item.entries();
+    if entries
+        .iter()
+        .any(|e| matches!(e, ClipboardEntry::ExternalPaths(_)))
+    {
+        return String::new();
+    }
+    entries
+        .iter()
+        .filter_map(|e| match e {
+            ClipboardEntry::String(s) => Some(s.text().as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bytes ⌘V sends for the clipboard `item` to a program with
+/// bracketed paste (mode 2004) on or off: the paste encoding every engine
+/// shares, of [`clipboard_paste_text`].
+pub fn clipboard_paste_bytes(item: Option<&ClipboardItem>, bracketed: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_paste_with(&clipboard_paste_text(item), bracketed, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
+
+    use super::clipboard_paste_bytes;
+
+    const START: &[u8] = b"\x1b[200~";
+    const END: &[u8] = b"\x1b[201~";
+
+    fn image() -> ClipboardEntry {
+        ClipboardEntry::Image(Image::from_bytes(
+            ImageFormat::Png,
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+        ))
+    }
+
+    fn text(s: &str) -> ClipboardEntry {
+        ClipboardEntry::String(gpui::ClipboardString::new(s.into()))
+    }
+
+    /// What gpui reads for Finder's copied files: the paths, then the
+    /// file names Finder also writes as plain text.
+    fn finder_files() -> Vec<ClipboardEntry> {
+        vec![
+            ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![
+                    PathBuf::from("/Users/me/Desktop/shot one.png"),
+                    PathBuf::from("/Users/me/notes.txt"),
+                ]
+                .into(),
+            )),
+            text("shot one.png\rnotes.txt"),
+        ]
+    }
+
+    fn item(entries: Vec<ClipboardEntry>) -> ClipboardItem {
+        ClipboardItem { entries }
+    }
+
+    fn bracketed(inner: &[u8]) -> Vec<u8> {
+        [START, inner, END].concat()
+    }
+
+    /// The owner's report: an image on the clipboard, ⌘V into Claude
+    /// Code. Today's app (xterm.js) pastes the empty `text/plain` and
+    /// still writes the bracketed paste markers, which Claude Code reads
+    /// as "attach the clipboard's image".
+    #[test]
+    fn image_only_clipboard_sends_the_empty_bracketed_pair() {
+        let image_only = item(vec![image()]);
+        assert_eq!(
+            clipboard_paste_bytes(Some(&image_only), true),
+            bracketed(b"")
+        );
+    }
+
+    /// Without mode 2004 xterm.js pastes the empty text: no byte at all.
+    #[test]
+    fn image_only_clipboard_sends_nothing_without_bracketed_paste() {
+        let image_only = item(vec![image()]);
+        assert_eq!(clipboard_paste_bytes(Some(&image_only), false), b"");
+    }
+
+    /// An empty clipboard and an empty string read as the empty text too.
+    #[test]
+    fn empty_clipboard_and_empty_text_paste_the_empty_text() {
+        let empty = item(vec![text("")]);
+        for clip in [None, Some(&empty)] {
+            assert_eq!(clipboard_paste_bytes(clip, true), bracketed(b""));
+            assert_eq!(clipboard_paste_bytes(clip, false), b"");
+        }
+    }
+
+    #[test]
+    fn text_pastes_as_before() {
+        let clip = item(vec![text("echo hi")]);
+        assert_eq!(
+            clipboard_paste_bytes(Some(&clip), true),
+            bracketed(b"echo hi")
+        );
+        assert_eq!(clipboard_paste_bytes(Some(&clip), false), b"echo hi");
+    }
+
+    /// An image with a plain text flavour (a browser's image with its
+    /// URL, an app that writes both) pastes the text, as `text/plain`
+    /// holds it.
+    #[test]
+    fn image_with_text_pastes_the_text() {
+        let both = item(vec![text("caption"), image()]);
+        assert_eq!(
+            clipboard_paste_bytes(Some(&both), true),
+            bracketed(b"caption")
+        );
+        assert_eq!(clipboard_paste_bytes(Some(&both), false), b"caption");
+    }
+
+    /// Finder's copied files: WebKit hides `text/plain` while files are
+    /// on the clipboard (so a page never learns a path), so today's app
+    /// pastes the empty text: neither the names nor the paths.
+    #[test]
+    fn finder_files_paste_the_empty_text() {
+        let files = item(finder_files());
+        assert_eq!(clipboard_paste_bytes(Some(&files), true), bracketed(b""));
+        assert_eq!(clipboard_paste_bytes(Some(&files), false), b"");
+        let paths_only = item(finder_files()[..1].to_vec());
+        assert_eq!(
+            clipboard_paste_bytes(Some(&paths_only), true),
+            bracketed(b"")
+        );
+        assert_eq!(clipboard_paste_bytes(Some(&paths_only), false), b"");
     }
 }

@@ -23,10 +23,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, ClipboardItem, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
-    VisualTestContext, WindowHandle,
+    point, ClipboardEntry, ClipboardItem, ClipboardString, Entity, ExternalPaths, Image,
+    ImageFormat, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+    WindowHandle,
 };
+use kimbo_next::chrome::terminal_menu::MenuRow;
 use kimbo_next::engine::{EngineKind, MouseFormat, OptionAsAlt};
 use kimbo_next::term_view::input::key_input_from;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
@@ -319,6 +321,8 @@ fn key_table() {
         ("ctrl-c", b"\x03"),
         ("ctrl-a", b"\x01"),
         ("ctrl-d", b"\x04"),
+        // Claude Code reads the clipboard's image on Ctrl+V.
+        ("ctrl-v", b"\x16"),
         ("alt-b->∫", b"\x1bb"),
         ("alt-shift-b->ı", b"\x1bB"),
         ("alt-!->⁄", b"\x1b!"),
@@ -360,6 +364,16 @@ fn key_table() {
     assert_eq!(
         encoded_after(b"\x1b[>1u", "ctrl-[", both).as_deref(),
         Some(kitty_ctrl_bracket)
+    );
+    // Ctrl+V with kitty flags: kimbo-vt's `CSI 118;5u`, the form the
+    // program asked for.
+    let kitty_ctrl_v: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[118;5u",
+        EngineKind::Alacritty => b"\x16",
+    };
+    assert_eq!(
+        encoded_after(b"\x1b[>1u", "ctrl-v", both).as_deref(),
+        Some(kitty_ctrl_v)
     );
     // A modifier on its own is no key press for the program.
     assert_eq!(encoded("shift", both), None);
@@ -445,24 +459,199 @@ async fn option_as_alt_still_sends_escape_when_chosen(cx: &mut TestAppContext) {
 }
 
 /// ⌘V pastes the clipboard, bracketed when the program asked (mode 2004).
-/// A newline stays a newline inside the brackets.
+/// A newline is a CR inside the brackets too, and CRLF one CR, as
+/// xterm.js pastes (`prepareTextForTerminal`).
 #[gpui::test]
 async fn cmd_v_pastes_bracketed(cx: &mut TestAppContext) {
     install(cx, &hex_script("\\033[?2004h"));
     let (_handle, mut vcx, view) = open_hex(cx).await;
-    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\nyou".into())));
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\nyou\r\n".into())));
     vcx.simulate_keystrokes("cmd-v");
-    expect_received(&mut vcx, &view, b"\x1b[200~hi\nyou\x1b[201~");
+    expect_received(&mut vcx, &view, b"\x1b[200~hi\ryou\r\x1b[201~");
 }
 
-/// Without bracketed paste a newline is sent as Enter (CR).
+/// Without bracketed paste a newline is sent as Enter (CR), and CRLF as
+/// one Enter.
 #[gpui::test]
 async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
     install(cx, &hex_script(""));
     let (_handle, mut vcx, view) = open_hex(cx).await;
-    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb".into())));
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb\r\nc".into())));
     vcx.simulate_keystrokes("cmd-v");
-    expect_received(&mut vcx, &view, b"a\rb");
+    expect_received(&mut vcx, &view, b"a\rb\rc");
+    expect_nothing_more(&mut vcx, &view, b"a\rb\rc");
+}
+
+/// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): today's app
+/// (xterm.js) pastes the empty `text/plain` and still writes the
+/// bracketed paste markers, which Claude Code reads as "attach the
+/// clipboard's image". The clipboard is the test platform's, never the
+/// user's.
+#[gpui::test]
+async fn cmd_v_with_an_image_only_clipboard_sends_the_empty_bracketed_pair(
+    cx: &mut TestAppContext,
+) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+}
+
+/// Without bracketed paste the empty text sends nothing: the key typed
+/// after ⌘V is the only byte the program reads.
+#[gpui::test]
+async fn cmd_v_with_an_image_only_clipboard_sends_nothing_without_mode_2004(
+    cx: &mut TestAppContext,
+) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    vcx.simulate_keystrokes("cmd-v a");
+    expect_received(&mut vcx, &view, b"a");
+    expect_nothing_more(&mut vcx, &view, b"a");
+}
+
+/// Finder's copied files: WebKit hides `text/plain` while files are on
+/// the clipboard, so today's app pastes the empty text, neither the
+/// names Finder writes nor the paths.
+#[gpui::test]
+async fn cmd_v_with_finder_files_pastes_the_empty_text(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let files = ClipboardItem {
+        entries: vec![
+            ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![std::path::PathBuf::from("/Users/me/Desktop/shot.png")].into(),
+            )),
+            ClipboardEntry::String(ClipboardString::new("shot.png".into())),
+        ],
+    };
+    vcx.update(|_, cx| cx.write_to_clipboard(files));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+}
+
+/// Control+V reaches the program (Claude Code reads the clipboard's
+/// image on it): 0x16 in the legacy encoding, and kimbo-vt's
+/// `CSI 118;5u` once the program set kitty keyboard flags (it asked for
+/// Ctrl+V in that form; alacritty has no kitty encoder). No Kimbo binding
+/// takes it.
+#[gpui::test]
+async fn ctrl_v_reaches_the_program(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("ctrl-v");
+    expect_received(&mut vcx, &view, b"\x16");
+    expect_nothing_more(&mut vcx, &view, b"\x16");
+
+    relaunch(cx, &hex_script("\\033[>1u"));
+    let (_handle, mut kitty, kitty_view) = open_hex(cx).await;
+    kitty.simulate_keystrokes("ctrl-v");
+    let want: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[118;5u",
+        EngineKind::Alacritty => b"\x16",
+    };
+    expect_received(&mut kitty, &kitty_view, want);
+    expect_nothing_more(&mut kitty, &kitty_view, want);
+}
+
+/// The rows of the open terminal menu (labels, separators as `---`),
+/// with `!` before a disabled item; `None` with no menu.
+fn menu(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<Vec<String>> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, window, cx| root.terminal_menu(window, cx))
+        .expect("window open")
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| match row {
+                    MenuRow::Separator => "---".to_string(),
+                    MenuRow::Item { label, enabled, .. } => {
+                        format!("{}{label}", if enabled { "" } else { "!" })
+                    }
+                })
+                .collect()
+        })
+}
+
+fn right_click(vcx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
+    vcx.simulate_mouse_down(at, MouseButton::Right, modifiers);
+    vcx.simulate_mouse_up(at, MouseButton::Right, modifiers);
+    draw(vcx);
+}
+
+/// Clicks the terminal menu's item `label`.
+fn pick(vcx: &mut VisualTestContext, label: &str) {
+    draw(vcx);
+    let at = vcx
+        .debug_bounds(Box::leak(
+            format!("terminal-menu-item:{label}").into_boxed_str(),
+        ))
+        .unwrap_or_else(|| panic!("menu item {label} was not laid out"))
+        .center();
+    vcx.simulate_click(at, Modifiers::none());
+    draw(vcx);
+}
+
+/// Paste from the terminal's right click menu goes through the same path
+/// as ⌘V: an image-only clipboard sends the empty bracketed pair (Claude
+/// Code attaches the image), and text pastes bracketed. The menu closes.
+#[gpui::test]
+async fn menu_paste_sends_what_cmd_v_sends(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    let ready = cell_center(&mut vcx, &view, 1, 0);
+    right_click(&mut vcx, ready, Modifiers::none());
+    assert!(menu(&mut vcx, handle).is_some(), "the menu opened");
+    pick(&mut vcx, "Paste");
+    assert_eq!(menu(&mut vcx, handle), None, "the menu closed");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\n".into())));
+    right_click(&mut vcx, ready, Modifiers::none());
+    pick(&mut vcx, "Paste");
+    let both = b"\x1b[200~\x1b[201~\x1b[200~hi\r\x1b[201~";
+    expect_received(&mut vcx, &view, both);
+    expect_nothing_more(&mut vcx, &view, both);
+}
+
+/// With mouse reporting on, a right click is the program's (as in
+/// today's app) and opens no menu; Shift+right click opens the menu and
+/// sends nothing.
+#[gpui::test]
+async fn right_click_under_mouse_reporting_is_the_programs(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (handle, mut vcx, view) = open_hex(cx).await;
+    let at = cell_center(&mut vcx, &view, 4, 2);
+    right_click(&mut vcx, at, Modifiers::none());
+    let report = b"\x1b[<2;5;3M\x1b[<2;5;3m";
+    expect_received(&mut vcx, &view, report);
+    assert_eq!(
+        menu(&mut vcx, handle),
+        None,
+        "no menu under mouse reporting"
+    );
+
+    right_click(&mut vcx, at, Modifiers::shift());
+    assert!(
+        menu(&mut vcx, handle).is_some(),
+        "Shift+right click opens it"
+    );
+    expect_nothing_more(&mut vcx, &view, report);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(menu(&mut vcx, handle), None, "Escape closes it");
+    expect_nothing_more(&mut vcx, &view, report);
+}
+
+fn image_only_clipboard() -> ClipboardItem {
+    ClipboardItem::new_image(&Image::from_bytes(
+        ImageFormat::Png,
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+    ))
 }
 
 async fn paste_into_a_slow_reader(cx: &mut TestAppContext, lines: usize) {

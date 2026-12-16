@@ -19,6 +19,7 @@ use gpui::{
     point, px, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, WindowHandle,
 };
+use kimbo_next::chrome::terminal_menu::MenuRow;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 /// How long a pane gets to show its output.
@@ -1014,4 +1015,121 @@ async fn cmd_a_without_marks_selects_everything(cx: &mut TestAppContext) {
         all.starts_with("earlier output\n~ $ echo hi there"),
         "⌘A did not select everything: {all:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The right click menu
+
+/// The open terminal menu's rows: `label shortcut`, `!` before a disabled
+/// item, `---` for a separator; `None` with no menu.
+fn menu(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<Vec<String>> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, window, cx| root.terminal_menu(window, cx))
+        .expect("window open")
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| match row {
+                    MenuRow::Separator => "---".to_string(),
+                    MenuRow::Item {
+                        label,
+                        shortcut,
+                        enabled,
+                    } => format!(
+                        "{}{label} {}",
+                        if enabled { "" } else { "!" },
+                        shortcut.unwrap_or_default()
+                    ),
+                })
+                .collect()
+        })
+}
+
+fn right_click(vcx: &mut VisualTestContext, at: Point<Pixels>) {
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    draw(vcx);
+}
+
+fn pick(vcx: &mut VisualTestContext, label: &str) {
+    draw(vcx);
+    let at = vcx
+        .debug_bounds(Box::leak(
+            format!("terminal-menu-item:{label}").into_boxed_str(),
+        ))
+        .unwrap_or_else(|| panic!("menu item {label} was not laid out"))
+        .center();
+    vcx.simulate_click(at, Modifiers::none());
+    draw(vcx);
+}
+
+/// A right click on a word selects it and opens the menu with its live
+/// shortcuts, Copy enabled; on an empty row there is nothing to copy and
+/// Copy is dimmed.
+#[gpui::test]
+async fn right_click_menu_items_follow_the_selection(cx: &mut TestAppContext) {
+    install(cx, "hello world");
+    let (handle, mut vcx, view) = open(cx).await;
+    hello(&mut vcx, &view);
+    assert_eq!(menu(&mut vcx, handle), None);
+    let word = at(&mut vcx, &view, 8, 0, CENTRE);
+    right_click(&mut vcx, word);
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("world"));
+    assert_eq!(
+        menu(&mut vcx, handle).expect("the menu opened"),
+        [
+            "Copy ⌘C",
+            "Paste ⌘V",
+            "Select All ⌘A",
+            "---",
+            "Clear ⌘L",
+            "---",
+            "Split Right ⌘D",
+            "Split Down ⌘⇧D",
+            "Find… ⌘F",
+        ]
+    );
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(menu(&mut vcx, handle), None, "Escape closes it");
+
+    let empty = at(&mut vcx, &view, 40, 12, CENTRE);
+    right_click(&mut vcx, empty);
+    assert!(
+        !has_selection(&mut vcx, &view),
+        "nothing selected on blanks"
+    );
+    let rows = menu(&mut vcx, handle).expect("the menu opened");
+    assert_eq!(rows[0], "!Copy ⌘C", "Copy is dimmed without a selection");
+    assert_eq!(rows[1], "Paste ⌘V");
+}
+
+/// Copy from the menu copies the word the right click selected and
+/// keeps the selection; a click outside closes the menu.
+#[gpui::test]
+async fn right_click_copy_copies_the_word_and_keeps_it(cx: &mut TestAppContext) {
+    install(cx, "hello world");
+    let (handle, mut vcx, view) = open(cx).await;
+    hello(&mut vcx, &view);
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    let p = at(&mut vcx, &view, 1, 0, CENTRE);
+    right_click(&mut vcx, p);
+    pick(&mut vcx, "Copy");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("hello"));
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"), "kept");
+    assert_eq!(menu(&mut vcx, handle), None, "picking closes it");
+
+    // A right click inside the selection keeps it; Select All from the
+    // menu then selects everything.
+    let p = at(&mut vcx, &view, 2, 0, CENTRE);
+    right_click(&mut vcx, p);
+    assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"));
+    pick(&mut vcx, "Select All");
+    assert!(text(&mut vcx, &view).is_some_and(|t| t.contains("hello world")));
+
+    let p = at(&mut vcx, &view, 1, 0, CENTRE);
+    right_click(&mut vcx, p);
+    assert!(menu(&mut vcx, handle).is_some());
+    let outside = at(&mut vcx, &view, 60, 15, CENTRE);
+    vcx.simulate_click(outside, Modifiers::none());
+    assert_eq!(menu(&mut vcx, handle), None, "a click outside closes it");
 }

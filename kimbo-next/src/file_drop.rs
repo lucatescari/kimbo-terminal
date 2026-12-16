@@ -10,8 +10,8 @@
 //! further: every control character except the newline, and every byte
 //! that is not UTF-8, is written as an ANSI-C quoted octal escape
 //! (`$'\001'`) between the single-quoted runs. No control byte other than
-//! the newline is ever sent; a newline inside single quotes only
-//! continues the quoted word.
+//! the newline is ever sent (as CR, the line ending every paste sends); a
+//! newline inside single quotes only continues the quoted word.
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

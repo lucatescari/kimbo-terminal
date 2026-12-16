@@ -195,6 +195,8 @@ pub struct KimboWindow {
     /// ([`crate::chrome::tab_rename`]).
     pub(crate) tab_rename: Option<crate::chrome::tab_rename::TabRename>,
     pub(crate) tab_menu: Option<crate::chrome::tab_rename::TabMenu>,
+    /// The terminal's open context menu (`chrome::terminal_menu`).
+    pub(crate) terminal_menu: Option<crate::chrome::terminal_menu::TerminalMenu>,
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -592,6 +594,7 @@ impl KimboWindow {
             asked_app_start: false,
             tab_rename: None,
             tab_menu: None,
+            terminal_menu: None,
             _find_events: None,
             find_leaf_box: Rc::default(),
             _activation: activation,
@@ -2338,6 +2341,7 @@ impl KimboWindow {
             m.close_menu(cx);
         });
         self.close_tab_menu(cx);
+        self.close_terminal_menu(cx);
         let view = cx.new(|cx| ConfirmDialog::new(spec, window, cx));
         let mut answer = Some(answer);
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
@@ -2572,6 +2576,15 @@ impl Render for KimboWindow {
             crate::chrome::tab_rename::menu_overlay(self.tab_menu.as_ref(), look, &root, |id| {
                 self.tabs.index_of(id)
             });
+        let menu_view = self.live_terminal_menu(window, cx);
+        let terminal_menu = crate::chrome::terminal_menu::overlay(
+            self.terminal_menu.as_ref(),
+            menu_view,
+            look,
+            &root,
+            window,
+            cx,
+        );
         let panes = pane_area(
             &self.tabs,
             look,
@@ -2613,6 +2626,14 @@ impl Render for KimboWindow {
             .track_focus(&self.focus_handle)
             // Escape ends a tab drag before the terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // Any key closes the terminal menu; Escape only does that.
+                if !event.keystroke.is_modifier_key()
+                    && this.close_terminal_menu(cx)
+                    && event.keystroke.key == "escape"
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "escape"
                     && (this.tab_strip.cancel()
                         || this.close_tab_menu(cx)
@@ -2803,6 +2824,7 @@ impl Render for KimboWindow {
             .child(status)
             .children(mascot)
             .children(tab_menu)
+            .children(terminal_menu)
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
