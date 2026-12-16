@@ -31,6 +31,8 @@ const SCRIPT: &str = "source \"$KIMBO_INIT\"; stty -echo; printf 'ready\\n'; \
     img:*) imgcat \"${l#img:}\";; \
     seq:*) seq 1 \"${l#seq:}\";; \
     clear-bells:*) n=${l#clear-bells:}; b=${(pl:$n::\\a:)}; printf '\\033[2J%s\\033[20;1Hdone\\n' \"$b\";; \
+    cat:*) cat \"${l#cat:}\";; \
+    env:*) printf '%s\\n' \"${(P)${l#env:}}\";; \
     *) printf \"$l\";; esac; done";
 
 struct TempHome(std::path::PathBuf);
@@ -438,4 +440,78 @@ async fn resize_keeps_the_image(cx: &mut TestAppContext) {
             "drawn at {cols} x {rows}"
         );
     }
+}
+
+/// The kitty graphics Claude Code 2.1.348 writes for an `<Image>` (captured
+/// from its output): a PNG placed virtually over 6 x 2 cells (`U=1`), then
+/// two rows of placeholder cells, the image id in a 256-colour foreground
+/// and the row and column in diacritics.
+fn claude_code_image_bytes(png: &[u8]) -> Vec<u8> {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let marks = [
+        '\u{305}', '\u{30D}', '\u{30E}', '\u{310}', '\u{312}', '\u{33D}',
+    ];
+    let mut out = format!("\x1b_Ga=T,U=1,q=2,f=100,i=214,c=6,r=2,p=1;{b64}\x1b\\");
+    for (row, row_mark) in marks[..2].iter().enumerate() {
+        out.push_str("\x1b[38;5;214m");
+        for col_mark in &marks {
+            out.push('\u{10EEEE}');
+            out.push(*row_mark);
+            out.push(*col_mark);
+        }
+        out.push_str("\x1b[39m");
+        out.push_str(if row == 0 {
+            "\r\n"
+        } else {
+            "\r\nkitty done\r\n"
+        });
+    }
+    out.into_bytes()
+}
+
+// What a user sees when Claude Code shows an image: the shell gets the
+// variable that turns Claude Code's images on, and the placeholder cells
+// draw the image over exactly their 6 x 2 cells, not as text.
+#[gpui::test]
+async fn claude_code_kitty_image_draws_over_its_placeholder_cells(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    send(&mut vcx, &view, "env:CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
+    wait_for(&mut vcx, &view, "the variable", |v| {
+        v.visible_text().get(1).is_some_and(|r| r == "1")
+    });
+
+    let cell = vcx.update(|_, cx| view.read(cx).cell_size());
+    let png_path = write_png(
+        &home,
+        "claude.png",
+        (f32::from(cell.width) * 6.0) as u32,
+        (f32::from(cell.height) * 2.0) as u32,
+    );
+    let png = std::fs::read(&png_path).expect("png");
+    let bytes_path = home.join("claude.bin");
+    std::fs::write(&bytes_path, claude_code_image_bytes(&png)).expect("bytes");
+    send(&mut vcx, &view, &format!("cat:{}", bytes_path.display()));
+    wait_for(&mut vcx, &view, "the kitty image drawn", |v| {
+        v.drawn_images().len() == 2
+    });
+
+    let drawn = vcx.update(|_, cx| view.read(cx).drawn_images());
+    let text = vcx.update(|_, cx| view.read(cx).visible_text());
+    let first = text
+        .iter()
+        .position(|r| r.starts_with('\u{10EEEE}'))
+        .expect("placeholder row");
+    assert_eq!(text[first + 2], "kitty done", "{text:#?}");
+    let (cw, ch) = (f32::from(cell.width), f32::from(cell.height));
+    for (i, rect) in drawn.iter().enumerate() {
+        assert!(
+            (f32::from(rect.size.width) - 6.0 * cw).abs() < 0.5
+                && (f32::from(rect.size.height) - ch).abs() < 0.5,
+            "run {i} covers 6 x 1 cells: {rect:?}"
+        );
+    }
+    assert_eq!(drawn[0].origin.x, drawn[1].origin.x);
+    assert!((f32::from(drawn[1].origin.y - drawn[0].origin.y) - ch).abs() < 0.5);
 }

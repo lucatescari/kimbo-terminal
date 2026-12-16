@@ -63,6 +63,9 @@ impl KimboVtEngine {
     pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
         let config = Config {
             scrollback_lines,
+            // Image files a program names (kitty graphics `t=f`, `t=t`),
+            // as the Ghostty app reads them.
+            kitty_graphics_files: true,
             ..Config::default()
         };
         let mut engine = KimboVtEngine {
@@ -390,6 +393,7 @@ impl TerminalEngine for KimboVtEngine {
             prompt_marks: true,
             cwd_osc7: true,
             compression: true,
+            kitty_graphics: true,
         }
     }
 
@@ -413,6 +417,14 @@ impl TerminalEngine for KimboVtEngine {
 
     fn image_hold(&self) -> Option<u64> {
         self.term.image_hold()
+    }
+
+    fn kitty_graphics(&self) -> kimbo_vt::KittyGraphics {
+        self.term.kitty_graphics()
+    }
+
+    fn kitty_generation(&self) -> u64 {
+        self.term.kitty_generation()
     }
 
     fn advance_for_image(&mut self, id: u64, rows: u16, fallback: Option<&str>) {

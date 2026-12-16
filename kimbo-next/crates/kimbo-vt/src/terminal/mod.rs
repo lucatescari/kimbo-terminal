@@ -43,6 +43,7 @@ mod cursor;
 mod dcs;
 mod edit;
 mod input;
+mod kitty;
 mod modes;
 mod osc;
 mod osc_color;
@@ -56,6 +57,8 @@ mod tabstops;
 mod terminfo;
 mod x11_colors;
 
+#[cfg(test)]
+mod kitty_tests;
 #[cfg(test)]
 mod mode_tests;
 #[cfg(test)]
@@ -135,6 +138,10 @@ pub struct Config {
     /// off by default: a program that sets a title and reads it back can
     /// inject input).
     pub title_report: bool,
+    /// Kitty graphics may read image files the program names (`t=f`,
+    /// `t=t`), as the Ghostty app allows; off by default, as in
+    /// libghostty-vt, whose embedders may not want file reads.
+    pub kitty_graphics_files: bool,
 }
 
 impl Default for Config {
@@ -147,6 +154,7 @@ impl Default for Config {
             xtversion: None,
             device_attributes: DeviceAttributes::default(),
             title_report: false,
+            kitty_graphics_files: false,
         }
     }
 }
@@ -494,6 +502,13 @@ impl Terminal {
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
             + self.core.multipart.as_ref().map_or(0, |m| m.memory_bytes())
+            + self.core.apc.memory_bytes()
+            + self.core.screen.kitty.memory_bytes()
+            + self
+                .core
+                .other
+                .as_ref()
+                .map_or(0, |screen| screen.kitty.memory_bytes())
             + self.core.lock_links().memory_bytes()
             + self.core.screen.pages.memory_bytes()
             + self
@@ -543,6 +558,10 @@ pub(crate) struct Core {
     pub(crate) pause_for_images: bool,
     /// The DCS being received (see `dcs`).
     pub(crate) dcs: dcs::DcsState,
+    /// The APC being received (see `kitty`).
+    pub(crate) apc: kitty::Apc,
+    /// Kitty graphics may read files ([`Config::kitty_graphics_files`]).
+    pub(crate) kitty_files: bool,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
     /// screen unless set.
     region: Region,
@@ -609,6 +628,8 @@ impl Core {
             image_spans: std::collections::VecDeque::new(),
             pause_for_images: false,
             dcs: dcs::DcsState::default(),
+            apc: kitty::Apc::Idle,
+            kitty_files: config.kitty_graphics_files,
             region: Region::full(cols, rows),
             print_plain: true,
             previous_char: None,

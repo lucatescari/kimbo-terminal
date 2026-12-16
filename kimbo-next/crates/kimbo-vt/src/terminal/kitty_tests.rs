@@ -1,0 +1,423 @@
+// Ported in part from Ghostty (MIT), src/terminal/kitty/graphics_exec.zig
+// tests at 573c4a2; the Claude Code cases are Kimbo's own.
+
+//! Kitty graphics through the whole terminal: bytes in, replies, image
+//! state and placements out.
+
+use super::*;
+use crate::kitty::placeholder::{self, diacritic_index, DIACRITICS, PLACEHOLDER};
+use crate::kitty::{Format, KittyLocation};
+use crate::render::RenderRow;
+
+/// A 4 x 2 red PNG.
+const PNG_4X2: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+
+fn term() -> Terminal {
+    let mut t = Terminal::new(20, 10, Config::default());
+    t.resize_with_cell_size(20, 10, 10, 20);
+    t.take_pty_output();
+    t
+}
+
+fn apc(control: &str, payload: &str) -> Vec<u8> {
+    format!("\x1b_G{control};{payload}\x1b\\").into_bytes()
+}
+
+fn b64(bytes: &[u8]) -> String {
+    String::from_utf8(crate::osc::encode_base64(bytes)).unwrap()
+}
+
+fn reply(t: &mut Terminal) -> String {
+    String::from_utf8(t.take_pty_output()).unwrap()
+}
+
+/// One row of placeholder cells as Claude Code writes them: image id in a
+/// 256-colour foreground, row and column diacritics on every cell.
+fn placeholder_row(image_id: u8, row: usize, cols: usize) -> String {
+    let mut s = format!("\x1b[38;5;{image_id}m");
+    for col in &DIACRITICS[..cols] {
+        s.push(PLACEHOLDER);
+        s.push(DIACRITICS[row]);
+        s.push(*col);
+    }
+    s.push_str("\x1b[39m");
+    s
+}
+
+fn row(t: &Terminal, y: isize) -> RenderRow {
+    let mut out = RenderRow::default();
+    assert!(t.read_row(y, &mut out));
+    out
+}
+
+// What Claude Code 2.1.348 asks to learn whether the terminal draws kitty
+// graphics (captured from its output): a 1x1 RGB image, direct.
+#[test]
+fn claude_code_graphics_query_is_answered_ok() {
+    let mut t = term();
+    t.feed(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+    assert_eq!(reply(&mut t), "\x1b_Gi=31;OK\x1b\\");
+    assert!(
+        t.kitty_graphics().images.is_empty(),
+        "a query keeps nothing"
+    );
+    assert_eq!(t.kitty_generation(), 0);
+}
+
+// What Claude Code draws an `<Image>` with (captured from its output): a
+// PNG sent and placed virtually in one quiet command, then placeholder
+// cells.
+#[test]
+fn claude_code_image_is_stored_placed_virtually_and_found_from_its_cells() {
+    let mut t = term();
+    t.feed(&apc("a=T,U=1,q=2,f=100,i=214,c=6,r=2,p=1", PNG_4X2));
+    assert_eq!(reply(&mut t), "", "q=2 answers nothing");
+    assert_eq!(t.cursor().x, 0, "a virtual placement leaves the cursor");
+    let g = t.kitty_graphics();
+    assert_ne!(g.generation, 0);
+    let img = g.image(214).expect("the image is stored");
+    assert_eq!(
+        (img.width, img.height, img.format),
+        (4, 2, Format::Png),
+        "the size comes from the PNG header"
+    );
+    assert_eq!(g.placements.len(), 1);
+    let p = g.placements[0];
+    assert_eq!(p.location, KittyLocation::Virtual);
+    assert_eq!((p.columns, p.rows, p.placement_id), (6, 2, 1));
+
+    t.feed(placeholder_row(214, 0, 6).as_bytes());
+    t.feed(b"\r\n");
+    t.feed(placeholder_row(214, 1, 6).as_bytes());
+    let runs0 = placeholder::runs(&row(&t, 0).cells);
+    let runs1 = placeholder::runs(&row(&t, 1).cells);
+    assert_eq!(runs0.len(), 1, "{runs0:?}");
+    assert_eq!(
+        (runs0[0].col, runs0[0].width, runs0[0].image_id),
+        (0, 6, 214)
+    );
+    assert_eq!((runs0[0].image_row, runs0[0].image_col), (0, 0));
+    assert_eq!((runs1[0].image_row, runs1[0].width), (1, 6));
+    let target = g.placeholder_target(214, runs0[0].placement_id).unwrap();
+    assert_eq!(target.placement_id, 1, "no placement id in the cells: p=1");
+}
+
+// Ghostty: "kittygfx more chunks with q=0".
+#[test]
+fn chunked_transmission_answers_once_at_the_end() {
+    let mut t = term();
+    // 2 x 1 RGB: 6 bytes in two chunks.
+    t.feed(&apc("a=t,i=5,f=24,s=2,v=1,m=1", &b64(&[1, 2, 3])));
+    assert_eq!(reply(&mut t), "", "no reply before the last chunk");
+    assert!(t.kitty_graphics().image(5).is_none());
+    t.feed(&apc("m=0", &b64(&[4, 5, 6])));
+    assert_eq!(reply(&mut t), "\x1b_Gi=5;OK\x1b\\");
+    let g = t.kitty_graphics();
+    let img = g.image(5).unwrap();
+    assert_eq!(&*img.data, &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(img.format, Format::Rgb);
+}
+
+// Ghostty: "kittygfx more chunks with chunk increasing q".
+#[test]
+fn a_later_chunk_can_quiet_the_reply() {
+    let mut t = term();
+    t.feed(&apc("a=t,i=5,f=24,s=2,v=1,m=1", &b64(&[1, 2, 3])));
+    t.feed(&apc("m=0,q=1", &b64(&[4, 5, 6])));
+    assert_eq!(reply(&mut t), "", "q=1 drops the OK");
+    assert!(t.kitty_graphics().image(5).is_some());
+}
+
+// Ghostty: "kittygfx delete aborts chunked image load".
+#[test]
+fn a_delete_abandons_a_chunked_load() {
+    let mut t = term();
+    t.feed(&apc("a=t,i=5,f=24,s=2,v=1,m=1", &b64(&[1, 2, 3])));
+    t.feed(&apc("a=d,d=a", ""));
+    t.feed(&apc("m=0", &b64(&[4, 5, 6])));
+    assert!(
+        t.kitty_graphics().image(5).is_none(),
+        "the last chunk starts a new 0x0 load, which fails"
+    );
+}
+
+// Ghostty: "kittygfx placement moves cursor past a tall image".
+#[test]
+fn a_placement_at_the_cursor_moves_the_cursor_below_and_after_it() {
+    let mut t = term();
+    t.feed(b"\x1b[2;3H");
+    // 25 x 45 px in 10 x 20 px cells: 3 columns, 3 rows.
+    let pixels = vec![0u8; 25 * 45 * 3];
+    t.feed(&apc("a=T,i=1,f=24,s=25,v=45", &b64(&pixels)));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;OK\x1b\\");
+    let c = t.cursor();
+    assert_eq!((c.x, c.y), (5, 3), "after the last column, on the last row");
+    let g = t.kitty_graphics();
+    let anchor = t.row_id_at(1).unwrap();
+    assert_eq!(
+        g.placements[0].location,
+        KittyLocation::Pin {
+            row: anchor,
+            col: 2
+        }
+    );
+}
+
+// Ghostty: kitty's `C=1`.
+#[test]
+fn c1_keeps_the_cursor() {
+    let mut t = term();
+    t.feed(&apc(
+        "a=T,i=1,f=24,s=25,v=45,C=1",
+        &b64(&vec![0u8; 25 * 45 * 3]),
+    ));
+    assert_eq!((t.cursor().x, t.cursor().y), (0, 0));
+}
+
+#[test]
+fn a_placement_follows_its_row_into_history_and_leaves_with_it() {
+    let mut t = Terminal::new(
+        10,
+        3,
+        Config {
+            scrollback_lines: 2,
+            ..Config::default()
+        },
+    );
+    t.resize_with_cell_size(10, 3, 10, 20);
+    t.feed(&apc("a=T,i=1,f=24,s=1,v=1,C=1", "AAAA"));
+    let KittyLocation::Pin { row: anchor, .. } = t.kitty_graphics().placements[0].location else {
+        panic!("not a pin");
+    };
+    t.feed(b"\r\n\r\n\r\n");
+    assert_eq!(
+        t.row_y(anchor),
+        Some(0),
+        "one row into history, the first row"
+    );
+    t.feed(b"\r\n\r\n\r\n\r\n");
+    assert_eq!(t.row_y(anchor), None, "evicted");
+    // The next placement reaps it.
+    t.feed(&apc("a=p,i=1,C=1", ""));
+    assert_eq!(t.kitty_graphics().placements.len(), 1);
+}
+
+// Ghostty: graphics_storage.zig delete tests ("storage: delete all
+// placements and images", "delete by id").
+#[test]
+fn deletes_by_id_lower_and_upper_case() {
+    let mut t = term();
+    t.feed(&apc("a=T,i=1,f=24,s=1,v=1,C=1,q=2", "AAAA"));
+    t.feed(&apc("a=p,i=1,U=1,q=2", ""));
+    assert_eq!(t.kitty_graphics().placements.len(), 2);
+    t.feed(&apc("a=d,d=i,i=1", ""));
+    assert_eq!(reply(&mut t), "", "deletes never answer");
+    let g = t.kitty_graphics();
+    assert!(g.placements.is_empty());
+    assert!(g.image(1).is_some(), "lowercase keeps the image");
+    t.feed(&apc("a=d,d=I,i=1", ""));
+    assert!(t.kitty_graphics().image(1).is_none());
+    assert_eq!(
+        t.memory_bytes(),
+        term().memory_bytes(),
+        "its bytes are freed"
+    );
+}
+
+#[test]
+fn delete_all_takes_visible_pins_but_not_virtual_placements() {
+    let mut t = term();
+    t.feed(&apc("a=T,i=1,f=24,s=1,v=1,C=1,q=2", "AAAA"));
+    t.feed(&apc("a=T,i=2,f=24,s=1,v=1,U=1,q=2", "AAAA"));
+    t.feed(&apc("a=d,d=A", ""));
+    let g = t.kitty_graphics();
+    assert_eq!(g.placements.len(), 1);
+    assert_eq!(g.placements[0].image_id, 2);
+    assert!(g.image(1).is_none(), "uppercase freed the unused image");
+    assert!(g.image(2).is_some());
+}
+
+#[test]
+fn delete_at_a_cell_and_by_z() {
+    let mut t = term();
+    // 2 x 2 cells at row 1, column 1 (1-based).
+    t.feed(&apc(
+        "a=T,i=1,f=24,s=20,v=40,C=1,z=3,q=2",
+        &b64(&vec![0u8; 20 * 40 * 3]),
+    ));
+    t.feed(&apc("a=d,d=p,x=3,y=1", ""));
+    assert_eq!(
+        t.kitty_graphics().placements.len(),
+        1,
+        "column 3 is outside"
+    );
+    t.feed(&apc("a=d,d=q,x=2,y=2,z=4", ""));
+    assert_eq!(t.kitty_graphics().placements.len(), 1, "another z");
+    t.feed(&apc("a=d,d=p,x=2,y=2", ""));
+    assert!(t.kitty_graphics().placements.is_empty());
+    t.feed(&apc("a=p,i=1,C=1,z=3,q=2", ""));
+    t.feed(&apc("a=d,d=z,z=3", ""));
+    assert!(t.kitty_graphics().placements.is_empty());
+}
+
+// Ghostty: Terminal.zig ED 2 "clears visible placements but preserves
+// graphics that are wholly in scrollback", and clearScreen freeing
+// unused images.
+#[test]
+fn clearing_the_screen_removes_pins_and_unused_images_only() {
+    let mut t = term();
+    t.feed(&apc("a=T,i=1,f=24,s=1,v=1,C=1,q=2", "AAAA"));
+    t.feed(&apc("a=T,i=2,f=24,s=1,v=1,U=1,q=2", "AAAA"));
+    t.feed(&apc("a=t,i=3,f=24,s=1,v=1,q=2", "AAAA"));
+    t.feed(b"\x1b[2J");
+    let g = t.kitty_graphics();
+    assert!(g.image(1).is_none() && g.image(3).is_none());
+    assert!(g.image(2).is_some(), "a virtual placement keeps its image");
+    assert_eq!(g.placements.len(), 1);
+}
+
+#[test]
+fn each_screen_keeps_its_own_graphics_and_ris_drops_them() {
+    let mut t = term();
+    t.feed(&apc("a=t,i=1,f=24,s=1,v=1,q=2", "AAAA"));
+    t.feed(b"\x1b[?1049h");
+    assert!(
+        t.kitty_graphics().images.is_empty(),
+        "the alternate starts empty"
+    );
+    let primary = t.kitty_generation();
+    t.feed(&apc("a=T,i=7,f=24,s=1,v=1,U=1,q=2", "AAAA"));
+    assert_ne!(t.kitty_generation(), primary);
+    t.feed(b"\x1b[?1049l");
+    assert!(t.kitty_graphics().image(1).is_some());
+    assert!(t.kitty_graphics().image(7).is_none());
+    t.feed(b"\x1bc");
+    assert!(t.kitty_graphics().images.is_empty());
+}
+
+// Ghostty: "kittygfx image id and number are mutually exclusive",
+// "kittygfx unknown format responds with EINVAL", display of a missing
+// image.
+#[test]
+fn errors_are_answered() {
+    let mut t = term();
+    t.feed(&apc("a=t,i=1,I=2,f=24,s=1,v=1", "AAAA"));
+    assert_eq!(
+        reply(&mut t),
+        "\x1b_Gi=1,I=2;EINVAL: image ID and number are mutually exclusive\x1b\\"
+    );
+    t.feed(&apc("a=t,i=1,f=7,s=1,v=1", "AAAA"));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;EINVAL: unsupported format\x1b\\");
+    t.feed(&apc("a=p,i=9", ""));
+    assert_eq!(reply(&mut t), "\x1b_Gi=9;ENOENT: image not found\x1b\\");
+    t.feed(&apc("a=t,i=1,f=24,s=2,v=1", "AAAA"));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;EINVAL: invalid data\x1b\\");
+    t.feed(&apc("a=q,i=1,t=s,f=24,s=1,v=1", &b64(b"/kimbo")));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;EINVAL: unsupported medium\x1b\\");
+    t.feed(&apc("a=t,i=1,f=100", &b64(b"not a png at all, no")));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;EINVAL: invalid data\x1b\\");
+    t.feed(&apc("a=t,i=1,f=24,s=10001,v=1", ""));
+    assert_eq!(
+        reply(&mut t),
+        "\x1b_Gi=1;EINVAL: dimensions too large\x1b\\"
+    );
+    t.feed(&apc("a=t,i=1,f=24,s=1,v=1,q=1", "AAAA"));
+    assert_eq!(reply(&mut t), "", "q=1 hides an OK");
+    // A number gets a fresh id; the reply names both.
+    t.feed(&apc("a=t,I=4,f=24,s=1,v=1", "AAAA"));
+    assert_eq!(reply(&mut t), "\x1b_Gi=2,I=4;OK\x1b\\");
+    // No id and no number: stored, never answered.
+    t.feed(&apc("a=t,f=24,s=1,v=1", "AAAA"));
+    assert_eq!(reply(&mut t), "");
+    assert_eq!(t.kitty_graphics().images.len(), 3);
+}
+
+#[test]
+fn other_apcs_and_broken_commands_do_nothing() {
+    let mut t = term();
+    t.feed(b"\x1b_Xsomething\x1b\\");
+    t.feed(b"\x1b_Ga=t,i=1;!!!!\x1b\\");
+    t.feed(b"\x1b_G;\x1b\\");
+    assert_eq!(reply(&mut t), "");
+    assert_eq!(t.kitty_generation(), 0);
+    // An APC cut by CAN is dropped.
+    t.feed(b"\x1b_Ga=q,i=1,f=24,s=1,v=1;AAAA\x18");
+    assert_eq!(reply(&mut t), "");
+    t.feed(b"after");
+    assert_eq!(row(&t, 0).cells[0].text, crate::render::CellText::Char('a'));
+}
+
+#[test]
+fn files_are_read_only_when_allowed() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!(
+        "kimbo-vt-tty-graphics-protocol-{}.rgb",
+        std::process::id()
+    ));
+    std::fs::write(&path, [9u8, 8, 7]).unwrap();
+    let name = b64(path.to_str().unwrap().as_bytes());
+
+    let mut t = term();
+    t.feed(&apc("a=t,i=1,t=f,f=24,s=1,v=1", &name));
+    assert_eq!(
+        reply(&mut t),
+        "\x1b_Gi=1;EINVAL: unsupported medium\x1b\\",
+        "files are off by default"
+    );
+
+    let mut t = Terminal::new(
+        20,
+        10,
+        Config {
+            kitty_graphics_files: true,
+            ..Config::default()
+        },
+    );
+    t.feed(&apc("a=t,i=1,t=f,f=24,s=1,v=1", &name));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;OK\x1b\\");
+    assert_eq!(&*t.kitty_graphics().image(1).unwrap().data, &[9, 8, 7]);
+    assert!(path.exists(), "t=f leaves the file");
+    t.feed(&apc("a=t,i=2,t=t,f=24,s=1,v=1", &name));
+    assert_eq!(reply(&mut t), "\x1b_Gi=2;OK\x1b\\");
+    assert!(!path.exists(), "t=t deletes the temporary file");
+    t.feed(&apc("a=t,i=3,t=f,f=24,s=1,v=1", &b64(b"/dev/zero")));
+    assert_eq!(reply(&mut t), "\x1b_Gi=3;EINVAL: invalid data\x1b\\");
+    t.feed(&apc("a=t,i=4,t=t,f=24,s=1,v=1", &b64(b"/etc/hosts")));
+    assert_eq!(
+        reply(&mut t),
+        "\x1b_Gi=4;EINVAL: temporary file not in temp dir\x1b\\"
+    );
+}
+
+#[test]
+fn diacritics_round_trip() {
+    for (i, c) in DIACRITICS.iter().enumerate() {
+        assert_eq!(diacritic_index(*c), Some(i as u32));
+    }
+    assert_eq!(diacritic_index('a'), None);
+}
+
+// Ghostty: graphics_unicode.zig run building: a cell without diacritics
+// continues the one to its left; a third diacritic is the id's high byte;
+// a gap or another image ends the run.
+#[test]
+fn placeholder_runs_continue_and_break() {
+    let mut t = term();
+    let p = PLACEHOLDER;
+    let (r0, c0, c1, h1) = (DIACRITICS[0], DIACRITICS[0], DIACRITICS[1], DIACRITICS[1]);
+    let line =
+        format!("\x1b[38;5;5m{p}{r0}{c0}{p}{p}\x1b[39m \x1b[38;2;0;0;9m{p}{r0}{c1}{h1}{p}\x1b[39m");
+    t.feed(line.as_bytes());
+    let runs = placeholder::runs(&row(&t, 0).cells);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!((runs[0].col, runs[0].width, runs[0].image_id), (0, 3, 5));
+    assert_eq!(
+        (
+            runs[1].col,
+            runs[1].width,
+            runs[1].image_id,
+            runs[1].image_col
+        ),
+        (4, 2, 9 | 1 << 24, 1)
+    );
+}

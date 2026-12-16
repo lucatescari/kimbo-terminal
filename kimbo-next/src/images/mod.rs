@@ -9,6 +9,7 @@
 //! [`MAX_EDGE`]. It blocks: run it on the background executor, never on the
 //! UI thread.
 
+pub mod kitty;
 pub mod paint;
 
 use std::io::Cursor;
@@ -184,16 +185,26 @@ pub fn decode_counted(
         return Err(Refusal::DownloadOnly);
     }
     let bytes = decode_base64(b64, MAX_BYTES as usize, read)?;
-    let Some(format) = sniff(&bytes) else {
-        return Err(if looks_like_other_format(&bytes) {
+    decode_bytes(&bytes)
+}
+
+/// [`decode`] of bytes already decoded from base64 (kitty graphics sends
+/// its PNGs that way): the same formats, caps and downscale. Refuses more
+/// than [`MAX_BYTES`].
+pub fn decode_bytes(bytes: &[u8]) -> Result<DecodedImage, Refusal> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Refusal::TooLarge);
+    }
+    let Some(format) = sniff(bytes) else {
+        return Err(if looks_like_other_format(bytes) {
             Refusal::Unsupported
         } else {
             Refusal::Invalid
         });
     };
     // The header first: a few bytes can promise a gigantic image.
-    checked_dimensions(format, &bytes)?;
-    let mut decoder = ImageReader::with_format(Cursor::new(&bytes), image_format(format))
+    checked_dimensions(format, bytes)?;
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), image_format(format))
         .into_decoder()
         .map_err(|_| Refusal::DecodeFailed)?;
     let mut limits = Limits::default();
