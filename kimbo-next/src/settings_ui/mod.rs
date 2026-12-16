@@ -248,6 +248,8 @@ pub struct SettingsView {
     rows_shown: Vec<(SharedString, Option<SharedString>)>,
     /// The section labels as last drawn.
     sections_shown: Vec<SharedString>,
+    /// The scrim and dialog entering.
+    modal: widgets::ModalMotion,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -306,6 +308,7 @@ impl SettingsView {
             heading_shown: SharedString::default(),
             rows_shown: Vec::new(),
             sections_shown: Vec::new(),
+            modal: widgets::ModalMotion::new(),
             _subscriptions: vec![focus_out, store],
         }
     }
@@ -693,6 +696,7 @@ fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
         let look = look::current(cx).clone();
         let viewport = window.viewport_size();
         let (w, h) = dialog_size(f32::from(viewport.width), f32::from(viewport.height));
@@ -753,6 +757,7 @@ impl Render for SettingsView {
         .children(self.overlay.clone().map(|overlay| {
             deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay)).with_priority(2)
         }));
+        let dialog = widgets::dialog_card(dialog, presence);
         // The scrim over the whole window: nothing under it (terminal,
         // title bar, tab row) sees the pointer while the dialog is open.
         div()
@@ -764,7 +769,7 @@ impl Render for SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(look.color(TokenKey::Scrim))
+            .bg(widgets::scrim(&look, presence))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,

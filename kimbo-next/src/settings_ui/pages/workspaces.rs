@@ -8,18 +8,14 @@ use std::cell::RefCell;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, ClickEvent, Context, FocusHandle, PathPromptOptions, Role,
-    SharedString, Window,
+    div, px, AnyElement, App, Context, FocusHandle, PathPromptOptions, SharedString, Window,
 };
 
 use super::{PageBody, Row, Section};
 use crate::look::icons::Icon;
-use crate::look::metrics::{DISABLED_OPACITY, ICON_SIZE, LINE, RADIUS_ROW_TIGHT, RADIUS_SM};
-use crate::look::ui::{icon, tooltip};
-use crate::look::widgets::{
-    button, context, density_row_pad, swallow_mouse, switch, tab_moves, ButtonKind, Press,
-    BUTTON_CONTEXT,
-};
+use crate::look::metrics::{LINE, RADIUS_ROW_TIGHT};
+use crate::look::ui::tooltip;
+use crate::look::widgets::{button, density_row_pad, icon_button, switch, ButtonKind};
 use crate::look::{self, text, TokenKey};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
@@ -206,7 +202,6 @@ impl Workspaces {
                     .items_center()
                     .gap(px(ACTION_GAP))
                     .child(move_button(
-                        &look,
                         n,
                         "up",
                         Icon::ChevronUp,
@@ -216,7 +211,6 @@ impl Workspaces {
                         move |s| s.config.workspace.scan_dirs.swap(n - 1, n),
                     ))
                     .child(move_button(
-                        &look,
                         n,
                         "down",
                         Icon::ChevronDown,
@@ -281,9 +275,7 @@ fn pick_folder(
 /// A Move up / Move down icon button of row `n`: debug selector
 /// `scan-dir-<n>-<which>`, Click, Space or Enter runs `apply`; disabled
 /// it is drawn at [`DISABLED_OPACITY`], ignores input and is no tab stop.
-#[allow(clippy::too_many_arguments)]
 fn move_button(
-    look: &look::Look,
     n: usize,
     which: &'static str,
     glyph: Icon,
@@ -292,46 +284,19 @@ fn move_button(
     focus: &FocusHandle,
     apply: impl Fn(&mut Settings) + Clone + 'static,
 ) -> AnyElement {
-    let hover = look.color(TokenKey::Hover);
-    let active = look.color(TokenKey::Active);
-    let mut el = div()
-        .id(SharedString::from(format!("scan-dir-{n}-{which}")))
-        .debug_selector(move || format!("scan-dir-{n}-{which}"))
-        .role(Role::Button)
-        .aria_label(label)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(MOVE_BUTTON))
-        .rounded(px(RADIUS_SM))
-        .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg2)));
-    if enabled {
-        let press = apply.clone();
-        el = tab_moves(
-            el.track_focus(&focus.clone().tab_stop(true))
-                .tab_index(0)
-                .key_context(context(BUTTON_CONTEXT)),
-        )
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(active))
-        .on_action(move |_: &Press, _, cx| {
-            let f = press.clone();
-            settings::update(cx, move |s| f(s))
-        })
-        .on_click(move |event: &ClickEvent, _, cx| {
-            if !event.is_keyboard() {
-                let f = apply.clone();
-                settings::update(cx, move |s| f(s))
-            }
-        });
-    } else {
-        el = el.opacity(DISABLED_OPACITY);
-    }
-    swallow_mouse(div().flex_none())
-        .child(el)
-        .into_any_element()
+    icon_button(
+        SharedString::from(format!("scan-dir-{n}-{which}")),
+        glyph,
+        MOVE_BUTTON,
+        label,
+    )
+    .disabled(!enabled)
+    .track_focus(focus)
+    .on_click(move |_, cx| {
+        let f = apply.clone();
+        settings::update(cx, move |s| f(s))
+    })
+    .into_any_element()
 }
 
 impl PageBody for Workspaces {

@@ -6,7 +6,6 @@ use gpui::prelude::*;
 use gpui::{div, px, App, Context, FocusHandle, FontWeight, SharedString, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::metrics::DISABLED_OPACITY;
 use crate::look::widgets::{button, chips, switch, ButtonKind};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
@@ -234,14 +233,7 @@ impl PageBody for About {
             };
             settings::update(cx, |s| s.config.updates.channel = value.into());
         });
-        let channel_control = if preview {
-            div()
-                .opacity(DISABLED_OPACITY)
-                .child(chips)
-                .into_any_element()
-        } else {
-            chips.into_any_element()
-        };
+        let channel_control = crate::ui::dimmed(chips, preview);
         let channel_note = if preview {
             Some(PREVIEW_CHANNEL_NOTE)
         } else {

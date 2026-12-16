@@ -133,6 +133,8 @@ pub struct WelcomeView {
     rows_shown: Vec<(String, Vec<String>)>,
     /// The body's cap as last drawn.
     body_cap_shown: Option<String>,
+    /// The scrim and card entering.
+    modal: crate::ui::ModalMotion,
     _focus_out: Subscription,
 }
 
@@ -165,6 +167,7 @@ impl WelcomeView {
             scrim_press: false,
             rows_shown: Vec::new(),
             body_cap_shown: None,
+            modal: crate::ui::ModalMotion::new(),
             _focus_out: focus_out,
         }
     }
@@ -214,6 +217,7 @@ fn caps(cx: &App, id: &str) -> Vec<String> {
 
 impl Render for WelcomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
         let look = look::current(cx).clone();
         let viewport = window.viewport_size();
         let top = card_top(f32::from(viewport.height));
@@ -365,6 +369,7 @@ impl Render for WelcomeView {
         .child(body)
         .child(div().flex().flex_col().children(rows))
         .child(buttons);
+        let card = crate::ui::dialog_card(card, presence);
 
         // The scrim over the whole window.
         div()
@@ -374,7 +379,7 @@ impl Render for WelcomeView {
             .flex()
             .flex_col()
             .items_center()
-            .bg(look.color(TokenKey::Scrim))
+            .bg(crate::ui::scrim(&look, presence))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,

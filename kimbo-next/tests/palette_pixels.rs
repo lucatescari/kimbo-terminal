@@ -80,7 +80,15 @@ fn app_in(theme: &LookTheme, tag: &str) -> HeadlessAppContext {
         "-c".into(),
         "exec cat >/dev/null".into(),
     ]);
-    cx.update(|cx| cx.set_global(launch));
+    cx.update(|cx| {
+        cx.set_global(launch);
+        // These frames check where things rest. The palette now fades
+        // and rises in, and its selection fades between rows, on a clock
+        // these frames never advance; reduced motion puts them at rest at
+        // once (the motion has tests of its own, in settings_pixels and
+        // the kit's lib tests).
+        cx.set_reduce_motion(true);
+    });
     cx
 }
 

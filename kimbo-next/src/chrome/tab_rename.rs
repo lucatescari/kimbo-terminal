@@ -20,15 +20,11 @@ use gpui::{
 };
 use kimbo_config::look::GEIST;
 
-use crate::look::metrics::{
-    LINE, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD, LISTBOX_WINDOW_MARGIN, RADIUS_POPOVER,
-    RADIUS_ROW_TIGHT, TAB_LABEL_MAX_WIDTH,
-};
-use crate::look::ui::floating_layer;
-use crate::look::widgets::swallow_mouse;
+use crate::look::metrics::{LINE, LISTBOX_WINDOW_MARGIN, TAB_LABEL_MAX_WIDTH};
 use crate::look::{text, Look, TokenKey};
 use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::tabs::TabId;
+use crate::ui::{entering, menu_item, menu_panel};
 use crate::KimboWindow;
 
 /// The key context of the field's box.
@@ -290,47 +286,21 @@ pub fn menu_overlay(
     let ix = index_of(menu.tab)?;
     let pick = root.downgrade();
     let outside = root.downgrade();
-    let item = text::desc(div())
-        .id("tab-menu-item")
-        .debug_selector(|| format!("tab-menu-item:{RENAME_ITEM}"))
-        .role(Role::MenuItem)
-        .aria_label(RENAME_ITEM)
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(LISTBOX_OPTION_HEIGHT))
-        .px(px(10.0))
-        .rounded(px(RADIUS_ROW_TIGHT))
-        .text_color(look.color(TokenKey::Fg))
-        .hover({
-            let hover = look.color(TokenKey::Hover);
-            move |style| style.bg(hover)
-        })
-        .child(RENAME_ITEM)
-        .on_click(move |_, window, cx| {
+    let item = menu_item("tab-menu-item", RENAME_ITEM)
+        .selector(format!("tab-menu-item:{RENAME_ITEM}"))
+        .on_click(move |window, cx| {
             let _ = pick.update(cx, |this, cx| this.start_rename(ix, window, cx));
         });
-    let list = swallow_mouse(floating_layer(
-        look,
-        div()
-            .id("tab-menu")
-            .debug_selector(|| "tab-menu".into())
-            .role(Role::Menu)
-            .aria_label("Tab menu")
-            .occlude()
-            .flex()
-            .flex_col()
-            .w(px(MENU_WIDTH))
-            .p(px(LISTBOX_PAD))
-            .rounded(px(RADIUS_POPOVER))
-            .bg(look.color(TokenKey::Surface)),
-    ))
-    .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-        let _ = outside.update(cx, |this, cx| {
-            this.close_tab_menu(cx);
-        });
-    })
-    .child(item);
+    let list = menu_panel(look, "tab-menu", "Tab menu")
+        .debug_selector(|| "tab-menu".into())
+        .w(px(MENU_WIDTH))
+        .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
+            let _ = outside.update(cx, |this, cx| {
+                this.close_tab_menu(cx);
+            });
+        })
+        .child(item);
+    let list = entering("tab-menu-entering", list);
     Some(
         deferred(
             anchored()

@@ -382,6 +382,7 @@ pub struct Button {
     focus: Option<FocusHandle>,
     pad_x: Option<f32>,
     text_color: Option<TokenKey>,
+    ring_always: bool,
 }
 
 pub fn button(
@@ -401,6 +402,7 @@ pub fn button(
         focus: None,
         pad_x: None,
         text_color: None,
+        ring_always: false,
     }
 }
 
@@ -434,6 +436,14 @@ impl Button {
         self
     }
 
+    /// Its focus ring shows whenever it has the keys, not only when the
+    /// keyboard brought them: a dialog's default button, so it is clear
+    /// what Enter presses.
+    pub fn ring_on_focus(mut self) -> Self {
+        self.ring_always = true;
+        self
+    }
+
     /// Label colour other than the kind's own.
     pub fn text_color(mut self, token: TokenKey) -> Self {
         self.text_color = Some(token);
@@ -457,7 +467,12 @@ impl RenderOnce for Button {
             .focus
             .clone()
             .unwrap_or_else(|| own_focus(&self.id, window, cx));
-        let ring_on = !self.disabled && keyboard_focused(&focus, window);
+        let ring_on = !self.disabled
+            && if self.ring_always {
+                focus.is_focused(window)
+            } else {
+                keyboard_focused(&focus, window)
+            };
         let look = current(cx).clone();
         let (hover, press, ring) = motion.update(cx, |m, cx| {
             let hovered = m.hovered && !self.disabled;
@@ -552,6 +567,146 @@ fn button_fill(
             let hovered = motion::fade(look.color(TokenKey::Hover), hover);
             Some(motion::mix(hovered, look.color(TokenKey::Active), press))
         }
+    }
+}
+
+// ---- Icon button ------------------------------------------------------------
+
+/// A square icon button: a 16 px icon in `fg-2`, its `hover` and `active`
+/// fills fading in, the focus ring for keyboard focus. Click, Space or
+/// Enter presses it; disabled it is drawn at [`DISABLED_OPACITY`], takes
+/// nothing and is no tab stop. The debug selector is the id.
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: ElementId,
+    glyph: Icon,
+    size: f32,
+    radius: f32,
+    aria_label: SharedString,
+    disabled: bool,
+    focus: Option<FocusHandle>,
+    on_click: Option<ClickHandler>,
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    size: f32,
+    aria_label: impl Into<SharedString>,
+) -> IconButton {
+    IconButton {
+        id: id.into(),
+        glyph,
+        size,
+        radius: crate::look::metrics::RADIUS_SM,
+        aria_label: aria_label.into(),
+        disabled: false,
+        focus: None,
+        on_click: None,
+    }
+}
+
+impl IconButton {
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = motion::state(self.id.clone(), window, cx);
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| own_focus(&self.id, window, cx));
+        let ring_on = !self.disabled && keyboard_focused(&focus, window);
+        let look = current(cx).clone();
+        let (hover, press, ring) = motion.update(cx, |m, cx| {
+            let hovered = m.hovered && !self.disabled;
+            let pressed = m.pressed && hovered;
+            let mut f = m.frame(window, cx);
+            let hover = f.toggle("hover", hovered, tokens::COLOUR);
+            let press = f.toggle("press", pressed, tokens::COLOUR);
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (hover, press, ring)
+        });
+        let fill = motion::mix(
+            motion::fade(look.color(TokenKey::Hover), hover),
+            look.color(TokenKey::Active),
+            press,
+        );
+        let selector = self.id.to_string();
+        let mut el = div()
+            .id(self.id)
+            .debug_selector(move || selector.clone())
+            .role(Role::Button)
+            .aria_label(self.aria_label)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(self.size))
+            .rounded(px(self.radius))
+            .bg(fill)
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            )
+            .child(icon(self.glyph, px(ICON_SIZE), look.color(TokenKey::Fg2)));
+        if self.disabled {
+            el = el.opacity(DISABLED_OPACITY);
+        } else {
+            el = tab_moves(
+                el.track_focus(&focus.tab_stop(true))
+                    .tab_index(0)
+                    .key_context(context(BUTTON_CONTEXT)),
+            )
+            .cursor_pointer();
+            el = track_pointer(el, &motion);
+            if let Some(f) = self.on_click {
+                let g = f.clone();
+                el = el
+                    .on_action(move |_: &Press, window, cx| f(window, cx))
+                    .on_click(move |event: &ClickEvent, window, cx| {
+                        if !event.is_keyboard() {
+                            g(window, cx)
+                        }
+                    });
+            }
+        }
+        swallow_mouse(div().flex_none()).child(el)
+    }
+}
+
+/// `el` dimmed to [`DISABLED_OPACITY`] when `disabled` (a control that
+/// draws no dimming of its own).
+pub fn dimmed(el: impl IntoElement, disabled: bool) -> gpui::AnyElement {
+    if disabled {
+        div()
+            .flex_none()
+            .opacity(DISABLED_OPACITY)
+            .child(el)
+            .into_any_element()
+    } else {
+        el.into_any_element()
     }
 }
 
@@ -831,6 +986,35 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
     }
 }
 
+// ---- Checkbox ----------------------------------------------------------------
+
+/// A checkbox's box, 16 square: `on` of the way ticked (its `accent` fill
+/// and the check fade in, its edge turns `accent`) and `ring` of the way
+/// into its focus ring. The owner keeps the motion and the handlers.
+pub fn checkbox_box(look: &crate::look::Look, on: f32, ring: f32) -> Div {
+    let accent = look.color(TokenKey::Accent);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(CHECKBOX_SIZE))
+        .rounded(px(CHECKBOX_RADIUS))
+        .bg(motion::fade(accent, on))
+        .border(px(LINE))
+        .border_color(motion::mix(look.color(TokenKey::LineStrong), accent, on))
+        .shadow(motion::focus_ring(accent, ring).into_iter().collect())
+        .child(div().opacity(on).child(icon(
+            Icon::Check,
+            px(CHECKBOX_SIZE - 2.0 * LINE),
+            look.color(TokenKey::OnAccent),
+        )))
+}
+
+/// A checkbox's size and corner radius.
+pub const CHECKBOX_SIZE: f32 = 16.0;
+pub const CHECKBOX_RADIUS: f32 = 4.0;
+
 // ---- Layout pieces ---------------------------------------------------------
 
 /// A settings row's vertical padding: 10 / 14 / 18.
@@ -984,7 +1168,6 @@ pub fn nav_item(
     let label = label.into();
     div()
         .id(id)
-        .group(NAV_GROUP)
         .role(Role::Tab)
         .aria_label(label.clone())
         .aria_selected(current_page)
@@ -999,8 +1182,6 @@ pub fn nav_item(
         })
 }
 
-const NAV_GROUP: &str = "kimbo-nav-item";
-
 /// What a nav item shows; reads the look when drawn.
 #[derive(IntoElement)]
 struct NavFace {
@@ -1010,15 +1191,26 @@ struct NavFace {
 }
 
 impl RenderOnce for NavFace {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = current(cx);
-        let fg = look.color(if self.current_page {
-            TokenKey::Fg
-        } else {
-            TokenKey::Fg2
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = ElementId::Name(format!("nav-face:{}", self.label).into());
+        let state = motion::state(id.clone(), window, cx);
+        let (hover, current_page) = state.update(cx, |m, cx| {
+            let hovered = m.hovered;
+            let mut f = m.frame(window, cx);
+            let hover = f.toggle("hover", hovered, tokens::COLOUR);
+            let current_page = f.toggle("current", self.current_page, tokens::COLOUR);
+            f.finish(window);
+            (hover, current_page)
         });
-        let hover = look.color(TokenKey::Hover);
-        text::body(div())
+        let look = current(cx);
+        let fg = motion::mix(
+            look.color(TokenKey::Fg2),
+            look.color(TokenKey::Fg),
+            current_page,
+        );
+        let fill = motion::fade(look.color(TokenKey::Hover), hover.max(current_page));
+        let el = text::body(div())
+            .id(id)
             .flex()
             .flex_1()
             .items_center()
@@ -1026,10 +1218,19 @@ impl RenderOnce for NavFace {
             .px(px(NAV_ITEM_PAD_X))
             .rounded(px(RADIUS_ROW_TIGHT))
             .text_color(fg)
-            .group_hover(NAV_GROUP, move |s| s.bg(hover))
-            .when(self.current_page, |el| el.bg(hover))
+            .bg(fill)
             .child(icon(self.glyph, px(ICON_SIZE), fg))
-            .child(self.label)
+            .child(self.label);
+        el.on_hover({
+            let state = state.downgrade();
+            move |h, _, cx| {
+                let h = *h;
+                let _ = state.update(cx, |m, cx| {
+                    m.hovered = h;
+                    cx.notify();
+                });
+            }
+        })
     }
 }
 

@@ -22,7 +22,6 @@ use gpui::{
 
 use super::{PageBody, Row, Section};
 use crate::claude::monitor::ClaudeMonitor;
-use crate::look::metrics::DISABLED_OPACITY;
 use crate::look::widgets::{button, switch, ButtonKind, Probe, Select, SelectEvent};
 use crate::look::{self, text, TokenKey};
 use crate::settings::model::{Settings, SplitTarget, Tri};
@@ -165,15 +164,7 @@ fn row(title: &'static str, description: impl Into<SharedString>, control: AnyEl
 /// A disabled control is drawn at [`DISABLED_OPACITY`] (the switch draws
 /// no dimming of its own).
 fn dim(el: impl IntoElement, disabled: bool) -> AnyElement {
-    if disabled {
-        div()
-            .flex_none()
-            .opacity(DISABLED_OPACITY)
-            .child(el)
-            .into_any_element()
-    } else {
-        el.into_any_element()
-    }
+    crate::ui::dimmed(el, disabled)
 }
 
 fn redraw(view: &WeakEntity<SettingsView>, cx: &mut App) {

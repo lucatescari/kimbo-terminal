@@ -1262,6 +1262,12 @@ fn click_on(vcx: &mut VisualTestContext, name: &str) {
 /// The switch labelled `label` is drawn off: its knob sits 2 px from the
 /// track's left edge (18 when on).
 fn switch_off(vcx: &mut VisualTestContext, label: &str) -> bool {
+    // The knob glides to its new place (the kit's switch motion, in an
+    // active window): read where it lands, once the glide has played on
+    // the test clock.
+    vcx.executor()
+        .advance_clock(kimbo_next::ui::tokens::DURATION_BASE + Duration::from_millis(20));
+    vcx.run_until_parked();
     let track = bounds(vcx, &format!("switch:{label}"));
     let knob = bounds(vcx, &format!("switch-knob:{label}"));
     let inset = f32::from(knob.left() - track.left());
