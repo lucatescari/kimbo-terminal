@@ -273,7 +273,16 @@ pub struct Slot {
     pub ghost: Option<Ghost>,
     /// Its left edge in the strip as laid out (drag shift left out).
     pub left: f32,
+    /// Its footprint: the full width times how far it has grown in, from
+    /// exactly 0 to `full_width` (no padding floor: the content is laid
+    /// out at `full_width` inside and clipped).
     pub width: f32,
+    /// The width its content is laid out at.
+    pub full_width: f32,
+    /// Its content's opacity (fill, ring, number, name, dot, close
+    /// button), 0 to 1: a closing tab's content is gone by about 60 % of
+    /// the slide, an opening tab's shows once it is about 40 % open.
+    pub content: f32,
     /// Negative margins that take up the gap of a tab growing in or
     /// shrinking out, so the row does not jump by a gap at either end.
     pub margin_left: f32,
@@ -524,6 +533,8 @@ impl TabMotion {
                 ghost: item.ghost.clone(),
                 left: *left,
                 width: item.width.value(now) * item.presence.value(now),
+                full_width: item.width.value(now),
+                content: content_opacity(item.presence.value(now), item.presence.target()),
                 margin_left: *ml,
                 margin_right: *mr,
                 shift,
@@ -542,6 +553,28 @@ impl TabMotion {
             extent,
             running,
         }
+    }
+}
+
+/// Where a closing tab's content is gone: `TAB_SLIDE`'s ease-out has
+/// covered about 78 % of the way at 60 % of its time, so the presence
+/// left then is about 0.22.
+const CLOSING_CONTENT_GONE: f32 = 0.22;
+/// Where an opening tab's content starts to show: 40 % open.
+const OPENING_CONTENT_FROM: f32 = 0.4;
+
+/// A tab's content opacity at `presence` on its way to `target` (1 open,
+/// 0 closing).
+fn content_opacity(presence: f32, target: f32) -> f32 {
+    let from = if target < 0.5 {
+        CLOSING_CONTENT_GONE
+    } else {
+        OPENING_CONTENT_FROM
+    };
+    if presence >= 1.0 {
+        1.0
+    } else {
+        ((presence - from) / (1.0 - from)).clamp(0.0, 1.0)
     }
 }
 
@@ -939,5 +972,85 @@ mod tests {
             keep_in_view(300.0, 1000.0, 400.0, Some((250.0, 350.0))),
             250.0
         );
+    }
+
+    /// The owner's close bug (Kimbo Next UI bugs, follow-up): tab 2 of 5
+    /// closes, sampled every 16 ms. Its footprint goes steadily to exactly
+    /// 0 with no floor, its content is gone by 60 % of the slide, and the
+    /// tabs after it slide steadily and land on the settled layout.
+    #[test]
+    fn a_close_runs_smoothly_to_the_end() {
+        let t0 = Instant::now();
+        let id = ids(5);
+        let rest: Vec<TabId> = id.iter().copied().filter(|t| *t != id[1]).collect();
+        let mut m = TabMotion::new();
+        m.frame(&live(&id, 1), W, ROOM, t0, true);
+        let settled = {
+            let mut s = TabMotion::new();
+            lefts(&s.frame(&live(&rest, 1), W, ROOM, t0, true))
+        };
+        let mut ghost_widths = Vec::new();
+        let mut neighbour_lefts: Vec<Vec<f32>> = Vec::new();
+        let mut last = None;
+        for k in 0..=12 {
+            let at = t0 + Duration::from_millis(16 * k);
+            let f = m.frame(&live(&rest, 1), W, ROOM, at, true);
+            let all = lefts(&f);
+            let live_lefts: Vec<f32> = f
+                .slots
+                .iter()
+                .zip(&all)
+                .filter(|(s, _)| s.tab.is_some())
+                .map(|(_, l)| *l)
+                .collect();
+            if let Some(ghost) = f.slots.iter().find(|s| s.ghost.is_some()) {
+                ghost_widths.push(ghost.width);
+                assert_eq!(ghost.full_width, W, "its content keeps its width");
+                let t = (16 * k) as f32 / TAB_SLIDE.as_millis() as f32;
+                if t >= 0.6 {
+                    assert_eq!(ghost.content, 0.0, "content still shows at {t}");
+                }
+            } else {
+                ghost_widths.push(0.0);
+            }
+            neighbour_lefts.push(live_lefts[1..].to_vec());
+            last = Some(f);
+        }
+        let last = last.unwrap();
+        assert!(!last.running);
+        assert_eq!(
+            lefts(&last),
+            settled,
+            "the last frame is the settled layout"
+        );
+        assert!(
+            ghost_widths.windows(2).all(|w| w[1] <= w[0]),
+            "{ghost_widths:?}"
+        );
+        assert_eq!(*ghost_widths.last().unwrap(), 0.0);
+        for n in 0..3 {
+            let xs: Vec<f32> = neighbour_lefts.iter().map(|l| l[n]).collect();
+            assert!(
+                xs.windows(2).all(|w| w[1] <= w[0] + 0.001),
+                "tab {n}: {xs:?}"
+            );
+            let steps: Vec<f32> = xs.windows(2).map(|w| w[0] - w[1]).collect();
+            let moved = xs[0] - xs[xs.len() - 1];
+            assert!(moved > 0.0, "tab {n} did not slide");
+            let moving: Vec<f32> = steps.iter().copied().filter(|s| *s > 0.001).collect();
+            let average = moving.iter().sum::<f32>() / moving.len() as f32;
+            let largest = moving.iter().copied().fold(0.0, f32::max);
+            assert!(largest <= 3.0 * average, "tab {n} jumps: {steps:?}");
+        }
+    }
+
+    #[test]
+    fn content_fades_in_after_the_tab_opened_40_percent() {
+        assert_eq!(content_opacity(0.3, 1.0), 0.0);
+        assert_eq!(content_opacity(0.4, 1.0), 0.0);
+        assert!(content_opacity(0.7, 1.0) > 0.0);
+        assert_eq!(content_opacity(1.0, 1.0), 1.0);
+        assert_eq!(content_opacity(0.2, 0.0), 0.0);
+        assert!(content_opacity(0.9, 0.0) > 0.0 && content_opacity(0.9, 0.0) < 1.0);
     }
 }

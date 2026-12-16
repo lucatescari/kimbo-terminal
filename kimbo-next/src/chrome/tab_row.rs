@@ -212,29 +212,47 @@ fn faded(mut colour: Hsla, t: f32) -> Hsla {
     colour
 }
 
-/// The shell every tab, open or closing, is drawn in: `slot`'s width,
-/// margins and drag shift, the pill's fill and ring, its content clipped
-/// while it grows in or shrinks out.
-fn tab_shell(el: Stateful<Div>, slot: &Slot, fill: Option<Hsla>, look: &Look) -> Stateful<Div> {
+/// The shell every tab, open or closing, is drawn in: `slot`'s width
+/// (its whole footprint, from exactly 0: the shell has no padding of its
+/// own), margins and drag shift, the pill's fill and ring. `content` is
+/// laid out inside at the tab's full width, with the padding, and
+/// clipped by the shell while it grows in or shrinks out, so nothing is
+/// squashed; it and the fill and ring fade with `slot.content`.
+fn tab_shell(
+    el: Stateful<Div>,
+    slot: &Slot,
+    fill: Option<Hsla>,
+    look: &Look,
+    content: Vec<AnyElement>,
+) -> Stateful<Div> {
+    let shown = slot.content;
     el.relative()
         .when(slot.shift != 0.0, |el| el.left(px(slot.shift)))
         .when(slot.margin_left != 0.0, |el| el.ml(px(slot.margin_left)))
         .when(slot.margin_right != 0.0, |el| el.mr(px(slot.margin_right)))
         .flex_none()
         .w(px(slot.width))
-        .overflow_hidden()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(TAB_INDEX_GAP))
         .h(px(TAB_HEIGHT))
-        .pl(px(TAB_PAD_LEFT))
-        .pr(px(TAB_CLOSE_PAD_RIGHT))
+        .overflow_hidden()
         .rounded_full()
-        .when_some(fill, |el, fill| el.bg(fill))
-        .when(slot.active > 0.0, |el| {
-            el.child(ring(faded(look.color(TokenKey::Line), slot.active)))
+        .when_some(fill, |el, fill| el.bg(faded(fill, shown)))
+        .when(slot.active * shown > 0.0, |el| {
+            el.child(ring(faded(look.color(TokenKey::Line), slot.active * shown)))
         })
+        .child(
+            div()
+                .flex_none()
+                .w(px(slot.full_width))
+                .h_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(TAB_INDEX_GAP))
+                .pl(px(TAB_PAD_LEFT))
+                .pr(px(TAB_CLOSE_PAD_RIGHT))
+                .when(shown < 1.0, |el| el.opacity(shown))
+                .children(content),
+        )
 }
 
 /// The tab's number at its shaped width (`text::exact_width`).
@@ -319,7 +337,6 @@ fn tab(
     let on_press = root.downgrade();
     let on_close = root.downgrade();
     let on_menu = root.downgrade();
-    let editing = editor.is_some();
     let close = show_close.then(|| {
         stop_press(
             div()
@@ -352,6 +369,22 @@ fn tab(
     });
     // A button going away fades out without being one any more.
     let fading = (!show_close && slot.close > 0.0).then_some((slot.close, look));
+    let content: Vec<AnyElement> = vec![
+        number(ix + 1, look, window).into_any_element(),
+        // The rename field may shrink to the room the tab has.
+        match editor {
+            Some(editor) => editor.flex_shrink(1.0).min_w_0().into_any_element(),
+            None => name(label, label_colour)
+                .debug_selector(move || tab_label_selector(ix))
+                .into_any_element(),
+        },
+        // The dot's place is kept too.
+        match dot_el {
+            Some(dot) => dot,
+            None => div().flex_none().size(px(ACTIVITY_DOT)).into_any_element(),
+        },
+        close_slot(close, fading).into_any_element(),
+    ];
     tab_shell(
         div()
             .id(("tab", ix))
@@ -360,6 +393,7 @@ fn tab(
         slot,
         Some(fill),
         look,
+        content,
     )
     // The dragged tab lifts (today's `.tab.dragging`).
     .when(dragging, |el| {
@@ -398,20 +432,6 @@ fn tab(
         let at = event.position;
         let _ = on_menu.update(cx, |this, cx| this.open_tab_menu(ix, at, cx));
     })
-    .child(number(ix + 1, look, window))
-    // The rename field may shrink to the room the tab has.
-    .children(editor.map(|editor| editor.flex_shrink(1.0).min_w_0().into_any_element()))
-    .children(if editing {
-        None
-    } else {
-        Some(name(label, label_colour).debug_selector(move || tab_label_selector(ix)))
-    })
-    // The dot's place is kept too.
-    .child(match dot_el {
-        Some(dot) => dot,
-        None => div().flex_none().size(px(ACTIVITY_DOT)).into_any_element(),
-    })
-    .child(close_slot(close, fading))
 }
 
 /// A closed tab shrinking out: what it showed last, not a control.
@@ -423,6 +443,16 @@ fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stat
     );
     let fill = faded(look.color(TokenKey::Hover), ghost.highlight);
     let fading = (ghost.close > 0.0).then_some((ghost.close, look));
+    // Its number keeps its place but is not drawn: the tabs after it
+    // were renumbered at once, so it would repeat its neighbour's.
+    let content: Vec<AnyElement> = vec![
+        number(ghost.number, look, window)
+            .opacity(0.0)
+            .into_any_element(),
+        name(ghost.label.clone(), label_colour).into_any_element(),
+        div().flex_none().size(px(ACTIVITY_DOT)).into_any_element(),
+        close_slot(None, fading).into_any_element(),
+    ];
     tab_shell(
         stop_press(
             div()
@@ -433,11 +463,8 @@ fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stat
         slot,
         Some(fill),
         look,
+        content,
     )
-    .child(number(ghost.number, look, window))
-    .child(name(ghost.label.clone(), label_colour))
-    .child(div().flex_none().size(px(ACTIVITY_DOT)))
-    .child(close_slot(None, fading))
 }
 
 /// Whether tab `ix` shows its close button: in front or hovered, and not
