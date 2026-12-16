@@ -381,6 +381,10 @@ pub fn run() {
         // Claude's hook events on today's socket (crossover build only).
         #[cfg(feature = "crossover")]
         crossover::notify_socket::start(cx);
+        // Claude's hooks and statusLine: the wrappers rewritten, and the
+        // first Claude session installs them (crossover build only).
+        #[cfg(feature = "crossover")]
+        crossover::claude_install::start_from_bundle(cx);
         // The bell's beep reaches the speaker in the app only.
         bell::enable_sound(cx);
         claude::notify::enable_sound(cx);

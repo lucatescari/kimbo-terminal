@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Assembles "Kimbo Next.app" without launching it.
-# Usage: bundle-app.sh <binary> <version> <build_id> <out_dir>
+# Usage: bundle-app.sh <binary> <version> <build_id> <out_dir> [sidecar_dir]
+# sidecar_dir (the crossover build): a folder holding kimbo-claude-notify
+# and kimbo-claude-statusline, copied into Contents/MacOS/.
 # Prints the path of the bundle. An existing bundle in <out_dir> is replaced.
 set -euo pipefail
 
-if [ "$#" -ne 4 ]; then
-  echo "usage: $0 <binary> <version> <build_id> <out_dir>" >&2
+if [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; then
+  echo "usage: $0 <binary> <version> <build_id> <out_dir> [sidecar_dir]" >&2
   exit 2
 fi
 BINARY=$1
 VERSION=$2
 BUILD_ID=$3
 OUT_DIR=$4
+SIDECARS=${5:-}
 
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "bundle-app: version must look like 1.2.3, got: $VERSION" >&2
@@ -25,6 +28,15 @@ if [ ! -f "$BINARY" ]; then
   echo "bundle-app: no such binary: $BINARY" >&2
   exit 1
 fi
+SIDECAR_NAMES=(kimbo-claude-notify kimbo-claude-statusline)
+if [ -n "$SIDECARS" ]; then
+  for name in "${SIDECAR_NAMES[@]}"; do
+    if [ ! -f "$SIDECARS/$name" ]; then
+      echo "bundle-app: no $name in $SIDECARS" >&2
+      exit 1
+    fi
+  done
+fi
 
 PACKAGING="$(cd "$(dirname "$0")/.." && pwd)/packaging"
 mkdir -p "$OUT_DIR"
@@ -35,6 +47,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/kimbo-next"
 chmod 755 "$APP/Contents/MacOS/kimbo-next"
+if [ -n "$SIDECARS" ]; then
+  for name in "${SIDECAR_NAMES[@]}"; do
+    cp "$SIDECARS/$name" "$APP/Contents/MacOS/$name"
+    chmod 755 "$APP/Contents/MacOS/$name"
+  done
+fi
 cp "$PACKAGING/KimboNext.icns" "$APP/Contents/Resources/KimboNext.icns"
 cp "$PACKAGING/Info.plist" "$APP/Contents/Info.plist"
 # The command line tool's launcher (Settings > Advanced links it).

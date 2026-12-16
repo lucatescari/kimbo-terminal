@@ -1213,3 +1213,704 @@ mod notify_socket {
         assert!(!path.exists(), "the quit left the socket behind");
     }
 }
+
+// ---------------------------------------------------------------------
+// Claude's hooks, statusLine and wrappers. Every Claude home is a temp
+// folder given to the installer through `ClaudeHome::new`; the processes
+// run here get a temp HOME and CFFIXED_USER_HOME. Nothing reads or
+// writes the user's real home.
+
+mod claude_install {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use gpui::{TestAppContext, VisualTestContext};
+    use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
+    use kimbo_next::claude::probe::ProcessTable;
+    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
+    use kimbo_next::crossover::claude_install::{
+        ClaudeInstaller, HookStatus, HooksOutcome, StatusLineAction, NOTIFY_SIDECAR,
+        STATUSLINE_SIDECAR,
+    };
+    use kimbo_next::data::DataPaths;
+    use kimbo_next::settings::{self, model::Settings, model::Tri};
+    use kimbo_next::toast::{ToastInfo, ToastKind};
+    use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
+
+    /// A fresh short temp folder (a socket path must stay under 104
+    /// bytes), removed on drop.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Self {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kci{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            // The real path (macOS /var is a link to /private/var), so
+            // paths compare with what the installer resolves.
+            Tmp(std::fs::canonicalize(&dir).unwrap())
+        }
+
+        fn claude(&self) -> PathBuf {
+            self.0.join(".claude")
+        }
+
+        fn settings(&self) -> PathBuf {
+            self.claude().join("settings.json")
+        }
+
+        fn own(&self) -> PathBuf {
+            DataPaths::from_home(&self.0).own().to_path_buf()
+        }
+
+        /// Stand-in helpers (never run) in `<tmp>/sidecars`.
+        fn sidecars(&self) -> PathBuf {
+            let dir = self.0.join("sidecars");
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
+                std::fs::write(dir.join(name), "stand-in, never run").unwrap();
+            }
+            dir
+        }
+
+        fn installer(&self) -> ClaudeInstaller {
+            ClaudeInstaller::new(
+                ClaudeHome::new(&self.0),
+                &DataPaths::from_home(&self.0),
+                self.sidecars(),
+            )
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Every file under `dir` (links not followed), relative, sorted.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = entry.path();
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(path.strip_prefix(dir).unwrap().display().to_string());
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path).unwrap().mode() & 0o7777
+    }
+
+    fn json(path: &Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// A settings file with other keys and other tools' hooks.
+    const OTHERS: &str = r#"{
+  "model": "opus",
+  "permissions": { "allow": ["Bash(ls:*)"], "deny": [] },
+  "hooks": {
+    "Stop": [
+      { "matcher": "", "hooks": [{ "type": "command", "command": "/opt/other/stop.sh", "timeout": 5 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "/opt/other/pre.sh" }] }
+    ]
+  },
+  "env": { "FOO": "bar" }
+}"#;
+
+    #[test]
+    fn installer_writes_only_inside_the_temp_home_and_own() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        for p in [
+            inst.settings_path(),
+            inst.notify_wrapper_path(),
+            inst.statusline_wrapper_path(),
+            inst.backup_path(),
+        ] {
+            assert!(
+                p.starts_with(&tmp.0),
+                "{} is outside the temp home",
+                p.display()
+            );
+        }
+        assert_eq!(inst.hooks_status(), HookStatus::NotInstalled);
+        assert_eq!(inst.install_hooks().unwrap(), HooksOutcome::Installed);
+        assert_eq!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::InstallSilently
+        );
+        assert_eq!(inst.hooks_status(), HookStatus::Installed);
+        assert_eq!(
+            files(&tmp.0),
+            [
+                ".claude/kimbo-notify.sh",
+                ".claude/kimbo-statusline.sh",
+                ".claude/settings.json",
+                "sidecars/kimbo-claude-notify",
+                "sidecars/kimbo-claude-statusline",
+            ],
+            "nothing else is created, no temp file is left"
+        );
+        assert_eq!(mode(&inst.notify_wrapper_path()), 0o755);
+        assert_eq!(mode(&inst.statusline_wrapper_path()), 0o755);
+        let v = json(&tmp.settings());
+        let wrapper = inst.notify_wrapper_path().display().to_string();
+        for event in ["Stop", "Notification"] {
+            assert_eq!(
+                v.pointer(&format!("/hooks/{event}/0/hooks/0/command")),
+                Some(&serde_json::Value::from(wrapper.clone()))
+            );
+        }
+        assert_eq!(
+            v.pointer("/statusLine/command").and_then(|c| c.as_str()),
+            Some(inst.statusline_wrapper_path().to_str().unwrap())
+        );
+        // Again: nothing changes, not even the file's inode.
+        let ino = std::fs::metadata(tmp.settings()).unwrap().ino();
+        assert_eq!(inst.install_hooks().unwrap(), HooksOutcome::NoOp);
+        assert_eq!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::AlreadyOurs
+        );
+        assert_eq!(std::fs::metadata(tmp.settings()).unwrap().ino(), ino);
+    }
+
+    #[test]
+    fn merge_keeps_other_tools_and_the_mode_and_is_idempotent() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        std::fs::write(tmp.settings(), OTHERS).unwrap();
+        std::fs::set_permissions(tmp.settings(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        inst.install_hooks().unwrap();
+        inst.install_statusline(false).unwrap();
+        let once = std::fs::read(tmp.settings()).unwrap();
+        inst.install_hooks().unwrap();
+        inst.install_statusline(false).unwrap();
+        assert_eq!(std::fs::read(tmp.settings()).unwrap(), once, "idempotent");
+        assert_eq!(mode(&tmp.settings()), 0o600, "the mode is kept");
+
+        let v = json(&tmp.settings());
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["model", "permissions", "hooks", "env", "statusLine"]);
+        let stop = v.pointer("/hooks/Stop").unwrap().as_array().unwrap();
+        assert_eq!(stop.len(), 2);
+        assert_eq!(
+            stop[0],
+            serde_json::json!({ "matcher": "", "hooks": [{ "type": "command", "command": "/opt/other/stop.sh", "timeout": 5 }] })
+        );
+
+        // Removing Kimbo's gives back exactly the other tools' settings.
+        inst.uninstall_hooks().unwrap();
+        inst.uninstall_statusline().unwrap();
+        assert_eq!(
+            json(&tmp.settings()),
+            serde_json::from_str::<serde_json::Value>(OTHERS).unwrap()
+        );
+        assert_eq!(mode(&tmp.settings()), 0o600);
+        assert!(!inst.notify_wrapper_path().exists());
+        assert!(!inst.statusline_wrapper_path().exists());
+    }
+
+    #[test]
+    fn malformed_settings_are_never_written() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        for bad in ["{ \"model\": \"opus\", ", "[1, 2]", "\"text\""] {
+            std::fs::write(tmp.settings(), bad).unwrap();
+            assert!(inst.install_hooks().is_err(), "{bad}");
+            assert!(inst.install_statusline(false).is_err(), "{bad}");
+            assert!(inst.install_statusline(true).is_err(), "{bad}");
+            assert!(inst.uninstall_hooks().is_err(), "{bad}");
+            assert!(inst.uninstall_statusline().is_err(), "{bad}");
+            assert_eq!(std::fs::read_to_string(tmp.settings()).unwrap(), bad);
+            if serde_json::from_str::<serde_json::Value>(bad).is_err() {
+                assert_eq!(inst.hooks_status(), HookStatus::Unknown);
+            }
+        }
+        assert_eq!(
+            files(&tmp.claude()),
+            ["settings.json"],
+            "no wrapper was written"
+        );
+    }
+
+    #[test]
+    fn a_symlinked_settings_file_is_followed_as_today() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        let dotfiles = tmp.0.join("dotfiles");
+        std::fs::create_dir_all(&dotfiles).unwrap();
+        let target = dotfiles.join("claude-settings.json");
+        std::fs::write(&target, r#"{"model":"opus"}"#).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        std::os::unix::fs::symlink(&target, tmp.settings()).unwrap();
+        inst.install_hooks().unwrap();
+        assert!(
+            std::fs::symlink_metadata(tmp.settings())
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link stays"
+        );
+        let v = json(&target);
+        assert_eq!(v["model"], "opus");
+        assert!(
+            v.pointer("/hooks/Stop").is_some(),
+            "the target holds the hooks"
+        );
+        assert_eq!(mode(&target), 0o640);
+        assert_eq!(
+            files(&dotfiles),
+            ["claude-settings.json"],
+            "no temp file left"
+        );
+    }
+
+    #[test]
+    fn foreign_statusline_asks_first() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        let theirs =
+            r#"{"theme":"dark","statusLine":{"type":"command","command":"other.sh","padding":0}}"#;
+        std::fs::write(tmp.settings(), theirs).unwrap();
+        assert_eq!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::AskFirst("other.sh".into())
+        );
+        assert_eq!(std::fs::read_to_string(tmp.settings()).unwrap(), theirs);
+        assert!(!inst.statusline_wrapper_path().exists());
+        assert!(!inst.backup_path().exists());
+
+        // Asked: theirs is saved in the own folder, then replaced.
+        assert_eq!(
+            inst.install_statusline(true).unwrap(),
+            StatusLineAction::AskFirst("other.sh".into())
+        );
+        let backup = json(&inst.backup_path());
+        assert_eq!(
+            backup["original_status_line"],
+            serde_json::json!({"type":"command","command":"other.sh","padding":0})
+        );
+        assert!(inst.backup_path().starts_with(tmp.own()));
+        assert_eq!(
+            json(&tmp.settings())
+                .pointer("/statusLine/command")
+                .and_then(|c| c.as_str()),
+            Some(inst.statusline_wrapper_path().to_str().unwrap())
+        );
+        // Removed: theirs is back, the backup gone.
+        inst.uninstall_statusline().unwrap();
+        assert_eq!(
+            json(&tmp.settings()),
+            serde_json::from_str::<serde_json::Value>(theirs).unwrap()
+        );
+        assert!(!inst.backup_path().exists());
+    }
+
+    #[test]
+    fn removing_never_drops_a_statusline_the_user_set_since() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        inst.install_statusline(false).unwrap();
+        let newer = r#"{"statusLine":{"type":"command","command":"/u/newer.sh"}}"#;
+        std::fs::write(tmp.settings(), newer).unwrap();
+        inst.uninstall_statusline().unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.settings()).unwrap(), newer);
+        assert!(!inst.statusline_wrapper_path().exists());
+    }
+
+    #[test]
+    fn a_missing_helper_installs_nothing() {
+        let tmp = Tmp::new();
+        let empty = tmp.0.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let inst = ClaudeInstaller::new(
+            ClaudeHome::new(&tmp.0),
+            &DataPaths::from_home(&tmp.0),
+            &empty,
+        );
+        assert!(inst.install_hooks().is_err());
+        assert!(inst.install_statusline(false).is_err());
+        assert!(
+            !tmp.claude().exists(),
+            "no hook may point at a missing helper"
+        );
+    }
+
+    #[test]
+    fn wrappers_point_at_the_bundle() {
+        let tmp = Tmp::new();
+        let bundle = "/A/Kimbo.app/Contents/MacOS";
+        let inst = ClaudeInstaller::new(
+            ClaudeHome::new(&tmp.0),
+            &DataPaths::from_home(&tmp.0),
+            bundle,
+        );
+        // Not installed: nothing is created.
+        inst.rewrite_wrappers_if_present().unwrap();
+        assert!(!tmp.claude().exists());
+
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        for p in [inst.notify_wrapper_path(), inst.statusline_wrapper_path()] {
+            std::fs::write(&p, "#!/bin/sh\nexec /old/place \"$@\"\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        inst.rewrite_wrappers_if_present().unwrap();
+        let notify = std::fs::read_to_string(inst.notify_wrapper_path()).unwrap();
+        assert!(notify.starts_with("#!/bin/sh\n"));
+        assert!(
+            notify.contains(&format!("exec \"{bundle}/kimbo-claude-notify\" \"$@\"")),
+            "{notify}"
+        );
+        let status = std::fs::read_to_string(inst.statusline_wrapper_path()).unwrap();
+        assert!(
+            status.contains(&format!("KIMBO_APP_DATA=\"{}\"", tmp.own().display())),
+            "{status}"
+        );
+        assert!(
+            status.contains(&format!("exec \"{bundle}/kimbo-claude-statusline\" \"$@\"")),
+            "{status}"
+        );
+        assert!(!notify.contains('\u{2014}') && !status.contains('\u{2014}'));
+        assert_eq!(mode(&inst.notify_wrapper_path()), 0o755);
+        assert_eq!(mode(&inst.statusline_wrapper_path()), 0o755);
+    }
+
+    /// Builds the real `kimbo-claude-notify` (its own target folder in the
+    /// temp home), installs the hooks with it, and runs the wrapper as
+    /// Claude would, with HOME and CFFIXED_USER_HOME the temp home and a
+    /// Stop payload on stdin: the event reaches the notify listener.
+    #[test]
+    fn real_sidecar_reaches_the_socket() {
+        use kimbo_next::crossover::notify_socket::{socket_path, NotifyListener};
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let tmp = Tmp::new();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let target = tmp.0.join("target");
+        let built = Command::new(option_env!("CARGO").unwrap_or("cargo"))
+            .args([
+                "build",
+                "--offline",
+                "--quiet",
+                "--bin",
+                NOTIFY_SIDECAR,
+                "--manifest-path",
+            ])
+            .arg(repo.join("crates/kimbo-claude-notify/Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target)
+            .env_remove("RUSTFLAGS")
+            .output()
+            .expect("cargo runs");
+        assert!(built.status.success(), "the sidecar builds: {built:?}");
+        let sidecars = target.join("debug");
+        let inst = ClaudeInstaller::new(
+            ClaudeHome::new(&tmp.0),
+            &DataPaths::from_home(&tmp.0),
+            &sidecars,
+        );
+        assert_eq!(inst.install_hooks().unwrap(), HooksOutcome::Installed);
+        let command = json(&tmp.settings())
+            .pointer("/hooks/Stop/0/hooks/0/command")
+            .and_then(|c| c.as_str())
+            .unwrap()
+            .to_string();
+        assert_eq!(command, inst.notify_wrapper_path().to_str().unwrap());
+
+        let (tx, rx) = async_channel::bounded(8);
+        let _listener = NotifyListener::spawn(socket_path(&tmp.0), tx).expect("binds");
+        let mut child = Command::new(&command)
+            .env_clear()
+            .env("HOME", &tmp.0)
+            .env("CFFIXED_USER_HOME", &tmp.0)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("the wrapper runs");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(br#"{"session_id":"real-sidecar-1","hook_event_name":"Stop","cwd":"/w"}"#)
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let ev = loop {
+            if let Ok(ev) = rx.try_recv() {
+                break ev;
+            }
+            assert!(Instant::now() < deadline, "no event from the real sidecar");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(ev.session_id, "real-sidecar-1");
+        assert_eq!(ev.kind, kimbo_next::claude::notify::NotifyKind::Stop);
+    }
+
+    #[test]
+    fn bundle_carries_the_sidecars() {
+        let tmp = Tmp::new();
+        let fake = tmp.0.join("bin");
+        std::fs::write(&fake, "not a real binary").unwrap();
+        let sidecars = tmp.sidecars();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let out = std::process::Command::new(root.join("scripts/bundle-app.sh"))
+            .arg(&fake)
+            .args(["1.2.3", "test"])
+            .arg(tmp.0.join("out"))
+            .arg(&sidecars)
+            .output()
+            .expect("bundle-app runs");
+        assert!(out.status.success(), "{out:?}");
+        let macos = tmp.0.join("out/Kimbo Next.app/Contents/MacOS");
+        for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
+            assert_eq!(
+                std::fs::read(macos.join(name)).unwrap(),
+                std::fs::read(sidecars.join(name)).unwrap()
+            );
+            assert_eq!(mode(&macos.join(name)), 0o755);
+        }
+        // A folder without them is refused.
+        let out = std::process::Command::new(root.join("scripts/bundle-app.sh"))
+            .arg(&fake)
+            .args(["1.2.3", "test"])
+            .arg(tmp.0.join("out2"))
+            .arg(tmp.0.join("nowhere"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+    }
+
+    // The auto-install, on the gpui test platform.
+
+    struct App {
+        tmp: Tmp,
+        handle: gpui::WindowHandle<KimboWindow>,
+        vcx: VisualTestContext,
+        pid: u32,
+    }
+
+    impl App {
+        /// Claude in the first pane as session `session` (its session file
+        /// rewritten), then one monitor tick.
+        fn session(&mut self, session: &str) {
+            let dir = self.tmp.claude().join("sessions");
+            std::fs::create_dir_all(&dir).unwrap();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            std::fs::write(
+                dir.join("710001.json"),
+                format!(
+                    r#"{{"pid":710001,"sessionId":"{session}","cwd":"/work/proj","startedAt":{},"status":"idle"}}"#,
+                    now - 60_000
+                ),
+            )
+            .unwrap();
+            self.vcx.executor().advance_clock(HUD_POLL);
+            self.vcx.run_until_parked();
+        }
+
+        fn toasts(&mut self) -> Vec<ToastInfo> {
+            self.handle
+                .update(&mut self.vcx, |r, _, _| r.toasts())
+                .unwrap()
+        }
+
+        fn prefs(&mut self) -> (Tri, Tri, Tri) {
+            self.vcx.update(|_, cx| {
+                let p = &settings::current(cx).prefs;
+                (
+                    p.claude_rate_limits_enabled,
+                    p.notify_on_stop,
+                    p.notify_on_permission,
+                )
+            })
+        }
+    }
+
+    async fn app(cx: &mut TestAppContext, prefs: impl FnOnce(&mut Settings)) -> App {
+        // Why: the panes' reader threads wake the views from outside the
+        // test scheduler.
+        cx.executor().allow_parking();
+        let tmp = Tmp::new();
+        let h = tmp.0.clone();
+        let sidecars = tmp.sidecars();
+        let rows: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>> = Default::default();
+        let source = rows.clone();
+        cx.update(|cx| {
+            kimbo_next::init(cx);
+            cx.set_global(TerminalLaunch::isolated_sh(h.clone()));
+            kimbo_next::claude::install(
+                cx,
+                ClaudeEnv {
+                    home: Some(ClaudeHome::new(&h)),
+                    path: h.join("bin").into_os_string(),
+                    shell: "/bin/sh".into(),
+                },
+            );
+            ClaudeMonitor::start(cx);
+            ClaudeMonitor::set_table_source(
+                cx,
+                Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
+            );
+            settings::store::install(cx, Some(DataPaths::from_home(&h)));
+            settings::update(cx, prefs);
+            kimbo_next::crossover::claude_install::start(cx, sidecars);
+        });
+        let handle = cx.update(open_main_window).await.expect("window opens");
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        let pid = handle
+            .update(&mut vcx, |root, _, cx| {
+                let g = root.tabs().panes(0);
+                g.view(g.ids()[0]).unwrap().read(cx).pane().pid()
+            })
+            .unwrap();
+        rows.lock().unwrap().push((710_001, pid, "claude".into()));
+        App {
+            tmp,
+            handle,
+            vcx,
+            pid,
+        }
+    }
+
+    #[gpui::test]
+    async fn first_session_auto_installs_once(cx: &mut TestAppContext) {
+        let mut app = app(cx, |_| {}).await;
+        assert_eq!(app.prefs(), (Tri::Unset, Tri::Unset, Tri::Unset));
+        assert!(!app.tmp.settings().exists(), "nothing before a session");
+        app.session("6523937f-34ba-4eec-b5f8-000000710001");
+        let first = app.toasts();
+        let mut messages: Vec<(ToastKind, String, Option<String>)> = first
+            .iter()
+            .map(|t| (t.kind, t.message.clone(), t.detail.clone()))
+            .collect();
+        messages.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(
+            messages,
+            [
+                (
+                    ToastKind::Success,
+                    "Kimbo enabled Claude notifications.".to_string(),
+                    Some("Disable in Settings → Claude Code → Notifications.".to_string())
+                ),
+                (
+                    ToastKind::Success,
+                    "Kimbo enabled rate-limit display in Claude.".to_string(),
+                    Some("Disable in Settings → Claude Code → HUD.".to_string())
+                ),
+            ]
+        );
+        assert_eq!(app.prefs(), (Tri::On, Tri::On, Tri::On));
+        let v = json(&app.tmp.settings());
+        let notify = app.tmp.claude().join("kimbo-notify.sh");
+        let status = app.tmp.claude().join("kimbo-statusline.sh");
+        for event in ["Stop", "Notification"] {
+            assert_eq!(
+                v.pointer(&format!("/hooks/{event}/0/hooks/0/command"))
+                    .and_then(|c| c.as_str()),
+                Some(notify.to_str().unwrap())
+            );
+        }
+        assert_eq!(
+            v.pointer("/statusLine/command").and_then(|c| c.as_str()),
+            Some(status.to_str().unwrap())
+        );
+        let written = std::fs::read(app.tmp.settings()).unwrap();
+
+        // A second session: no second install, no new toast.
+        let last = first.iter().map(|t| t.id.0).max().unwrap();
+        app.session("6523937f-34ba-4eec-b5f8-000000710002");
+        assert!(
+            app.toasts().iter().all(|t| t.id.0 <= last),
+            "a second install ran: {:?}",
+            app.toasts()
+        );
+        assert_eq!(std::fs::read(app.tmp.settings()).unwrap(), written);
+        let _ = app.pid;
+    }
+
+    #[gpui::test]
+    async fn decided_prefs_are_left_alone(cx: &mut TestAppContext) {
+        let mut app = app(cx, |s| s.prefs.notify_on_stop = Tri::Off).await;
+        app.session("6523937f-34ba-4eec-b5f8-000000710003");
+        let v = json(&app.tmp.settings());
+        assert!(v.get("hooks").is_none(), "hooks written: {v}");
+        assert!(!app.tmp.claude().join("kimbo-notify.sh").exists());
+        assert_eq!(app.prefs(), (Tri::On, Tri::Off, Tri::Unset));
+        let toasts = app.toasts();
+        assert_eq!(toasts.len(), 1, "{toasts:?}");
+        assert_eq!(
+            toasts[0].message,
+            "Kimbo enabled rate-limit display in Claude."
+        );
+    }
+
+    #[gpui::test]
+    async fn a_foreign_statusline_is_kept_and_dismissed(cx: &mut TestAppContext) {
+        let mut app = app(cx, |s| s.prefs.notify_on_permission = Tri::Dismissed).await;
+        std::fs::create_dir_all(app.tmp.claude()).unwrap();
+        let theirs = r#"{"statusLine":{"type":"command","command":"~/bar.sh"}}"#;
+        std::fs::write(app.tmp.settings(), theirs).unwrap();
+        app.session("6523937f-34ba-4eec-b5f8-000000710004");
+        assert_eq!(std::fs::read_to_string(app.tmp.settings()).unwrap(), theirs);
+        assert_eq!(app.prefs().0, Tri::Dismissed);
+        let toasts = app.toasts();
+        assert_eq!(toasts.len(), 1, "{toasts:?}");
+        assert_eq!(toasts[0].kind, ToastKind::Info);
+        assert_eq!(toasts[0].message, "Enable rate-limit display in Claude?");
+        assert_eq!(
+            toasts[0].detail.as_deref(),
+            Some("Your current statusLine (~/bar.sh) would be replaced. Toggle in Settings → Claude Code → HUD if you'd like to enable it.")
+        );
+    }
+
+    #[gpui::test]
+    async fn a_failed_hook_install_is_tried_again(cx: &mut TestAppContext) {
+        let mut app = app(cx, |s| s.prefs.claude_rate_limits_enabled = Tri::Off).await;
+        std::fs::create_dir_all(app.tmp.claude()).unwrap();
+        std::fs::write(app.tmp.settings(), "{ broken").unwrap();
+        app.session("6523937f-34ba-4eec-b5f8-000000710005");
+        let toasts = app.toasts();
+        assert_eq!(toasts.len(), 1, "{toasts:?}");
+        assert_eq!(toasts[0].kind, ToastKind::Error);
+        assert_eq!(toasts[0].message, "Couldn't enable Claude notifications");
+        assert_eq!(
+            std::fs::read_to_string(app.tmp.settings()).unwrap(),
+            "{ broken"
+        );
+        assert_eq!(app.prefs(), (Tri::Off, Tri::Unset, Tri::Unset));
+        // Fixed, the next session installs.
+        std::fs::write(app.tmp.settings(), "{}").unwrap();
+        app.session("6523937f-34ba-4eec-b5f8-000000710006");
+        assert_eq!(app.prefs(), (Tri::Off, Tri::On, Tri::On));
+        assert!(json(&app.tmp.settings()).pointer("/hooks/Stop").is_some());
+    }
+}
