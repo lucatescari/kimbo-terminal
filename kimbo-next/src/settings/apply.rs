@@ -127,6 +127,9 @@ pub(crate) fn apply(old: &Settings, new: &Settings, cx: &mut App) {
     if mascot_of(old) != mascot_of(new) {
         look::set_mascot(cx, mascot_of(new));
     }
+    if old.prefs.app_icon != new.prefs.app_icon {
+        crate::app_icon::set(new.prefs.app_icon, cx);
+    }
     let options = terminal_options(new);
     if terminal_options(old) != options || cx.try_global::<TerminalOptions>() != Some(&options) {
         cx.set_global(options);

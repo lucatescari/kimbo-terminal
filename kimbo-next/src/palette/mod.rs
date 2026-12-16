@@ -42,6 +42,8 @@ use crate::look::metrics::{
 use crate::look::ui::{floating_layer, icon, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
 use crate::tabs::TabId;
+use crate::ui::motion::{self, MotionState};
+use crate::ui::{scrim, tokens, ModalMotion};
 use crate::{
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTab9, ToggleProjects,
@@ -156,6 +158,18 @@ pub struct CommandPalette {
     /// moving under a still pointer (the list scrolled after a key) does
     /// not take the selection.
     last_pointer: Option<Point<Pixels>>,
+    /// The dialog entering.
+    modal: ModalMotion,
+    /// The selected row's fill fading over from the row before: the
+    /// row it left, and how many times the selection moved (the motion
+    /// eases toward that count, so its fraction is the fade).
+    row_motion: MotionState,
+    fade_from: Option<usize>,
+    shown_selected: usize,
+    /// The rows the selection last moved among: a new list (another
+    /// query, another mode) takes its selection at once.
+    shown_rows: Vec<usize>,
+    moves: u32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -206,6 +220,12 @@ impl CommandPalette {
             selected: 0,
             scroll: ScrollHandle::new(),
             last_pointer: None,
+            modal: ModalMotion::new(),
+            row_motion: MotionState::new(),
+            fade_from: None,
+            shown_selected: 0,
+            shown_rows: Vec::new(),
+            moves: 0,
             _subscriptions: vec![changed, focus_out],
         };
         if mode == PaletteMode::Projects {
@@ -674,6 +694,7 @@ impl CommandPalette {
             .when(!selected, |el| {
                 el.child(ring(look.color(TokenKey::LineStrong)))
             })
+            .cursor(crate::ui::cursor::control(false))
             .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
     }
 
@@ -810,8 +831,22 @@ impl CommandPalette {
         )
     }
 
-    fn row(&self, row: usize, look: &Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        row: usize,
+        look: &Look,
+        fill: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = row == self.selected;
+        let fill = if selected {
+            fill
+        } else if self.fade_from == Some(row) {
+            1.0 - fill
+        } else {
+            0.0
+        };
         let label = self.label_of(row);
         let (leading, label_colour, hint) = match self.mode {
             PaletteMode::Commands => self.command_row_parts(row, look, window, cx),
@@ -835,7 +870,9 @@ impl CommandPalette {
             .px(px(LIST_ROW_PAD_X))
             .gap(px(LIST_ROW_GAP))
             .rounded(px(RADIUS_ROW))
-            .when(selected, |el| el.bg(look.color(TokenKey::Hover)))
+            .when(fill > 0.0, |el| {
+                el.bg(motion::fade(look.color(TokenKey::Hover), fill))
+            })
             .child(leading)
             .child(
                 text::body(div())
@@ -846,6 +883,7 @@ impl CommandPalette {
                     .child(label),
             )
             .child(hint)
+            .cursor(crate::ui::cursor::control(false))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.hover_row(row, event, cx)
             }))
@@ -856,13 +894,35 @@ impl CommandPalette {
             .into_any_element()
     }
 
+    /// How far the selected row's fill has faded in (the row it left
+    /// fades out by as much).
+    fn selection_fade(&mut self, window: &Window, cx: &App) -> f32 {
+        if self.rows != self.shown_rows {
+            self.shown_rows = self.rows.clone();
+            self.fade_from = None;
+            self.shown_selected = self.selected;
+            self.row_motion.reset();
+        } else if self.selected != self.shown_selected {
+            self.fade_from = Some(self.shown_selected);
+            self.shown_selected = self.selected;
+            self.moves += 1;
+        }
+        let target = self.moves as f32;
+        let mut f = self.row_motion.frame(window, cx);
+        let at = f.value("moves", target, tokens::COLOUR);
+        f.finish(window);
+        // The fraction of the latest move done: 1 when at rest.
+        (1.0 - (target - at)).clamp(0.0, 1.0)
+    }
+
     fn list(
-        &self,
+        &mut self,
         height: f32,
         look: &Look,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let fill = self.selection_fade(window, cx);
         let mut children: Vec<AnyElement> = Vec::with_capacity(self.rows.len() + 3);
         let mut group = None;
         let mut groups = 0;
@@ -875,7 +935,7 @@ impl CommandPalette {
                     group = Some(g);
                 }
             }
-            children.push(self.row(row, look, window, cx));
+            children.push(self.row(row, look, fill, window, cx));
         }
         if let Some(empty) = self.empty_text() {
             children.push(
@@ -949,6 +1009,7 @@ fn ring(colour: Hsla) -> Div {
 
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
         let look = look::current(cx).clone();
         let viewport = window.viewport_size();
         let (left, width, list_height) =
@@ -973,7 +1034,9 @@ impl Render for CommandPalette {
                 .on_action(cx.listener(Self::prev_mode))
                 .absolute()
                 .left(px(left))
-                .top(px(PALETTE_TOP))
+                // It rises into place as it fades in.
+                .top(px(PALETTE_TOP + tokens::ENTER_RISE * (1.0 - presence)))
+                .opacity(presence)
                 .w(px(width))
                 .flex()
                 .flex_col()
@@ -1001,7 +1064,7 @@ impl Render for CommandPalette {
             .top_0()
             .left_0()
             .size_full()
-            .bg(look.color(TokenKey::Scrim))
+            .bg(scrim(&look, presence))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-config"
-version = "1.2.8"
+version = "1.2.9"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-terminal"
-version = "1.2.8"
+version = "1.2.9"
 dependencies = [
  "anyhow",
  "libc",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-workspace"
-version = "1.2.8"
+version = "1.2.9"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",

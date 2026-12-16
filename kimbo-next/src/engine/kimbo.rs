@@ -275,6 +275,10 @@ impl TerminalEngine for KimboVtEngine {
             .collect()
     }
 
+    fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
+        self.term.command_input()
+    }
+
     fn alt_screen(&self) -> bool {
         self.term.alt_screen_active()
     }

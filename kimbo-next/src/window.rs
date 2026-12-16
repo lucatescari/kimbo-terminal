@@ -31,7 +31,7 @@ use crate::mascot::{KimboEvent, Mascot};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::pane::Pane;
-use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
+use crate::panes::render::{pane_area, DraggedDivider, FocusRing, FocusRingState, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
 use crate::session::closed::{
@@ -119,6 +119,9 @@ pub struct KimboWindow {
     divider_press: Option<DraggedDivider>,
     /// The divider being dragged (only while gpui has a drag active).
     divider_drag: Option<DraggedDivider>,
+    /// Where the focused pane's outline was last drawn, to fade it when
+    /// the focus moves.
+    focus_ring: FocusRingState,
     /// The pane of the tab in front under a file drag from the Finder, and
     /// how many paths it carries.
     drop_target: Option<(PaneId, usize)>,
@@ -550,6 +553,7 @@ impl KimboWindow {
             pane_info_override: None,
             divider_press: None,
             divider_drag: None,
+            focus_ring: FocusRingState::default(),
             drop_target: None,
             drop_paths: None,
             drop_hint_shown: None,
@@ -1914,7 +1918,7 @@ impl KimboWindow {
     /// Dismisses a toast: it plays its exit (none with reduce motion), then
     /// goes. An unknown or already leaving id does nothing.
     pub fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
-        let reduce = cx.reduce_motion();
+        let reduce = crate::ui::motion::reduced(cx);
         let Some(ix) = self
             .toasts
             .entries
@@ -2508,7 +2512,17 @@ impl Render for KimboWindow {
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);
         self.find_leaf_box.set(None);
+        let ring = if self.tabs.is_empty() {
+            FocusRing::default()
+        } else {
+            let ix = self.tabs.active();
+            let panes = self.tabs.panes(ix);
+            let animate = !cx.reduce_motion() && !reduce_motion(cx);
+            self.focus_ring
+                .observe(self.tabs.id(ix), panes.active(), panes.len(), animate)
+        };
         let overlays = PaneOverlays {
+            ring,
             drop,
             drop_hint_box: self.drop_hint_box.clone(),
             find_bar: self
@@ -2545,10 +2559,9 @@ impl Render for KimboWindow {
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let root = cx.entity();
-        self.tab_strip.follow_active(&self.tabs);
         let row = tab_row(
             &self.tabs,
-            &self.tab_strip,
+            &mut self.tab_strip,
             self.tab_rename.as_ref(),
             look,
             &root,
@@ -2566,6 +2579,7 @@ impl Render for KimboWindow {
             self.pane_info_override.as_ref(),
             self.divider_drag(cx).map(|d| d.split),
             overlays,
+            self.dialog_open(),
             &root,
             cx,
         );
@@ -2583,9 +2597,10 @@ impl Render for KimboWindow {
             self.mascot.update(cx, |m, _| m.not_drawn());
             None
         };
-        // The app's first window greets, after its first frame.
+        // Every window greets once, after its first frame (today each
+        // window runs its own Kimbo, which greets when it mounts).
         if !std::mem::replace(&mut self.asked_app_start, true)
-            && crate::mascot::view::take_app_start(cx)
+            && crate::mascot::view::window_greets(cx)
         {
             let greeter = self.mascot.downgrade();
             cx.defer(move |cx| {
@@ -2811,7 +2826,7 @@ impl Render for KimboWindow {
             // Last of all, and deferred above the other deferred layers:
             // over the palette, Settings, the welcome (also when Settings
             // draws it) and an open listbox.
-            .children(toast_layer(&self.toasts, cx))
+            .children(toast_layer(&mut self.toasts, window, cx))
     }
 }
 

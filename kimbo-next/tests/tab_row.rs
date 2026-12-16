@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{px, size, Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
-use kimbo_next::look::metrics::TAB_LABEL_MAX_WIDTH;
+use kimbo_next::look::metrics::{TAB_LABEL_MAX_WIDTH, TAB_MIN_WIDTH};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
 /// Deletes a test's temporary `HOME` when the test's app is dropped.
@@ -61,7 +61,14 @@ async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTest
     (handle, vcx)
 }
 
+/// A frame with the tab row's motion played out: a frame (which starts
+/// it), the clock past a tab's slide, a frame.
 fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(kimbo_next::chrome::tab_motion::TAB_SLIDE + Duration::from_millis(20));
+    vcx.run_until_parked();
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
 }
@@ -175,10 +182,11 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
     );
     assert!(list.left() >= px(8.0));
 
-    // Tabs keep their order and width (they do not shrink); those past
-    // the list's right edge are cut by it. The first tab in front scrolls
-    // the list back to its start (the last tab opened, in front until
-    // now, was scrolled into view).
+    // Tabs keep their order and share the room down to their least
+    // width, every one as wide as the others; those past the list's right
+    // edge are cut by it. The first tab in front scrolls the list back to
+    // its start (the last tab opened, in front until now, was scrolled
+    // into view).
     vcx.simulate_keystrokes("cmd-1");
     let mut fully_shown = 0;
     let mut previous_right = list.left();
@@ -188,6 +196,11 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
         assert!(
             label.size.width <= px(TAB_LABEL_MAX_WIDTH),
             "tab {ix}'s name is {label:?} wide"
+        );
+        assert_eq!(
+            tab.size.width,
+            px(TAB_MIN_WIDTH),
+            "tab {ix} is not at the least width"
         );
         assert!(
             tab.left() >= previous_right,
@@ -199,9 +212,8 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
         }
     }
     // Task 19: the tabs overflow, so the strip shows its scroll arrows
-    // (30 px each), and at 600 px the list is then narrower than one tab
-    // with a 200 px name: the first tab starts at the list's left edge
-    // and is cut at its right, where it used to fit whole.
+    // (30 px each): the first tab starts at the list's left edge and the
+    // ones that do not fit are cut at its right.
     assert!(
         vcx.debug_bounds("tab-scroll-left").is_some(),
         "no left arrow"
@@ -420,4 +432,243 @@ async fn losing_focus_clears_tab_hover(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(!hovered(&mut vcx));
     assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
+}
+
+/// One frame drawn with the clock where it is: a width that eased instead
+/// of following the window would show here as a tab between widths.
+fn frame_now(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+/// The strip's scroll offset and its most, as last drawn.
+fn scroll_state(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+) -> (f32, f32, bool, bool) {
+    handle
+        .update(vcx, |root, _, _| {
+            let s = root.tab_strip();
+            (
+                s.scrolled(),
+                s.max_scroll(),
+                s.arrow_shown(false),
+                s.arrow_shown(true),
+            )
+        })
+        .unwrap()
+}
+
+/// The owner's bug (Kimbo Next UI bugs, 1): eleven tabs while the window
+/// is resized, narrower then wider, a few pixels a frame. In every frame
+/// the tab in front (the sixth) is shown whole inside the tab list, every
+/// tab is the width the layout gives that window at once (no ease runs),
+/// and the arrows' room comes or goes at most once each way. While the
+/// tabs overflow, < is hidden at the start of the scroll and > at its end
+/// (today's rule), and an arrow showing or hiding moves no tab.
+#[gpui::test]
+async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
+    use kimbo_next::chrome::tab_motion::{strip_layout, strip_room};
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    for _ in 1..11 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-6");
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 11);
+    assert_eq!(active_tab(&mut vcx, handle), 5);
+
+    let narrowing: Vec<f32> = (0..=110).map(|k| 1600.0 - k as f32 * 9.0).collect();
+    let widening: Vec<f32> = narrowing.iter().rev().copied().collect();
+    let mut overflow_prev = None::<bool>;
+    for (sweep, widths) in [("narrowing", narrowing), ("widening", widening)] {
+        let mut arrows: Option<bool> = None;
+        let mut toggles = 0;
+        for width in widths {
+            vcx.simulate_resize(size(px(width), px(500.0)));
+            frame_now(&mut vcx);
+            let shown = vcx.debug_bounds("tab-scroll-right").is_some();
+            assert_eq!(
+                shown,
+                vcx.debug_bounds("tab-scroll-left").is_some(),
+                "{sweep} at {width}: only one arrow"
+            );
+            if arrows.is_some_and(|a| a != shown) {
+                toggles += 1;
+            }
+            arrows = Some(shown);
+            let layout = strip_layout(strip_room(width), 11, overflow_prev.unwrap_or(false));
+            overflow_prev = Some(layout.overflow);
+            assert_eq!(shown, layout.overflow, "{sweep} at {width}: arrows");
+            let list = vcx.debug_bounds("tab-list").expect("tab list drawn");
+            let active = vcx.debug_bounds("tab-5").expect("tab 6 drawn");
+            assert!(
+                active.left() >= list.left() - px(0.01)
+                    && active.right() <= list.right() + px(0.01),
+                "{sweep} at {width}: the tab in front {active:?} is cut by the list {list:?}"
+            );
+            if layout.overflow {
+                let (x, max, left, right) = scroll_state(&mut vcx, handle);
+                if x <= 0.5 {
+                    assert!(!left, "{sweep} at {width}: < shows at offset 0");
+                }
+                if x >= max - 0.5 {
+                    assert!(
+                        !right,
+                        "{sweep} at {width}: > shows at the end ({x} of {max})"
+                    );
+                }
+            }
+            for (ix, name) in [(0, "tab-0"), (5, "tab-5"), (10, "tab-10")] {
+                if let Some(tab) = vcx.debug_bounds(name) {
+                    assert_eq!(
+                        tab.size.width,
+                        px(layout.tab_width),
+                        "{sweep} at {width}: tab {ix} eases its width"
+                    );
+                }
+            }
+        }
+        assert!(toggles <= 1, "{sweep}: the arrows changed {toggles} times");
+    }
+
+    // At one overflowing width: from the start (< hidden) to the end (>
+    // hidden) and back with the wheel. The list keeps its box and every
+    // tab its place in the strip (drawn left plus the scroll) while the
+    // arrows show and hide.
+    vcx.simulate_resize(size(px(900.0), px(500.0)));
+    draw(&mut vcx);
+    vcx.simulate_keystrokes("cmd-1");
+    draw(&mut vcx);
+    let (x, max, left, right) = scroll_state(&mut vcx, handle);
+    assert_eq!(x, 0.0, "cmd-1 scrolls to the start");
+    assert!(max > 0.0, "the tabs overflow at 900 px");
+    assert!(!left && right, "at the start: < hidden, > shown");
+    let list0 = vcx.debug_bounds("tab-list").expect("tab list drawn");
+    let placed = |vcx: &mut VisualTestContext, x: f32| -> Vec<f32> {
+        TAB.iter()
+            .map(|name| f32::from(vcx.debug_bounds(name).expect("tab drawn").left()) + x)
+            .collect()
+    };
+    let at_start = placed(&mut vcx, x);
+    let wheel = |vcx: &mut VisualTestContext, dx: f32| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: list0.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(0.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        draw(vcx);
+    };
+    wheel(&mut vcx, -40.0);
+    let (x, _, left, right) = scroll_state(&mut vcx, handle);
+    assert!(x > 0.0 && left && right, "mid-way both show ({x})");
+    assert_eq!(
+        vcx.debug_bounds("tab-list"),
+        Some(list0),
+        "< showing moved the list"
+    );
+    let mid = placed(&mut vcx, x);
+    for (a, b) in at_start.iter().zip(&mid) {
+        assert!(
+            (a - b).abs() < 0.01,
+            "< showing moved a tab: {at_start:?} then {mid:?}"
+        );
+    }
+    wheel(&mut vcx, -100_000.0);
+    let (x, max, left, right) = scroll_state(&mut vcx, handle);
+    assert!((x - max).abs() < 0.5, "at the end ({x} of {max})");
+    assert!(left && !right, "at the end: < shown, > hidden");
+    assert_eq!(
+        vcx.debug_bounds("tab-list"),
+        Some(list0),
+        "> hiding moved the list"
+    );
+    let end = placed(&mut vcx, x);
+    for (a, b) in at_start.iter().zip(&end) {
+        assert!(
+            (a - b).abs() < 0.01,
+            "> hiding moved a tab: {at_start:?} then {end:?}"
+        );
+    }
+}
+
+/// The owner's close bug: tab 2 of 5 closed from its close button,
+/// sampled every 16 ms on the test clock (tabs at their widest, so only
+/// the closing tab changes width). The closing tab's box shrinks steadily
+/// to nothing (no pill of padding left at the end), the tabs after it
+/// slide left steadily (no frame jumps more than 3x the average step),
+/// and the last frame is the settled layout.
+#[gpui::test]
+async fn closing_a_tab_runs_smoothly_to_the_end(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_resize(size(px(1400.0), px(500.0)));
+    for _ in 1..5 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-2");
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 5);
+    let close = centre_of(&mut vcx, TAB_CLOSE[1]);
+    vcx.simulate_click(close, gpui::Modifiers::none());
+    assert_eq!(tab_count(&mut vcx, handle), 4, "the tab closed");
+
+    let mut closing = Vec::new();
+    let mut lefts: Vec<[f32; 3]> = Vec::new();
+    for _ in 0..=12 {
+        frame_now(&mut vcx);
+        closing.push(
+            vcx.debug_bounds(kimbo_next::chrome::tab_row::TAB_CLOSING)
+                .map_or(0.0, |b| f32::from(b.size.width)),
+        );
+        let mut row = [0.0; 3];
+        for (k, name) in ["tab-1", "tab-2", "tab-3"].into_iter().enumerate() {
+            row[k] = f32::from(vcx.debug_bounds(name).expect("tab drawn").left());
+        }
+        lefts.push(row);
+        vcx.executor().advance_clock(Duration::from_millis(16));
+    }
+    assert!(
+        closing.windows(2).all(|w| w[1] <= w[0] + 0.01),
+        "the closing tab grew: {closing:?}"
+    );
+    assert!(
+        closing[0] > 20.0,
+        "the closing tab was not drawn: {closing:?}"
+    );
+    assert_eq!(*closing.last().unwrap(), 0.0, "a leftover: {closing:?}");
+    for k in 0..3 {
+        let xs: Vec<f32> = lefts.iter().map(|r| r[k]).collect();
+        assert!(
+            xs.windows(2).all(|w| w[1] <= w[0] + 0.01),
+            "tab {} moved back: {xs:?}",
+            k + 2
+        );
+        let steps: Vec<f32> = xs
+            .windows(2)
+            .map(|w| w[0] - w[1])
+            .filter(|s| *s > 0.01)
+            .collect();
+        assert!(!steps.is_empty(), "tab {} did not slide: {xs:?}", k + 2);
+        let average = steps.iter().sum::<f32>() / steps.len() as f32;
+        let largest = steps.iter().copied().fold(0.0, f32::max);
+        assert!(
+            largest <= 3.0 * average,
+            "tab {} jumps: {steps:?} ({xs:?})",
+            k + 2
+        );
+    }
+    // The last frame is the settled layout.
+    draw(&mut vcx);
+    for (k, name) in ["tab-1", "tab-2", "tab-3"].into_iter().enumerate() {
+        let settled = f32::from(vcx.debug_bounds(name).expect("tab drawn").left());
+        assert!(
+            (settled - lefts.last().unwrap()[k]).abs() < 0.01,
+            "{name} jumped at the end: {} then {settled}",
+            lefts.last().unwrap()[k]
+        );
+    }
 }

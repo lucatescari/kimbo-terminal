@@ -139,6 +139,14 @@ pub struct PaneInfo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(u64);
 
+impl TabId {
+    /// A made-up id for unit tests.
+    #[cfg(test)]
+    pub(crate) fn test(n: u64) -> TabId {
+        TabId(n)
+    }
+}
+
 /// The hibernation state of a hidden tab.
 struct Hidden {
     since: Instant,

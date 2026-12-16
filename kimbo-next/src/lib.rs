@@ -1,6 +1,7 @@
 //! Kimbo on GPUI. Every GPUI call stays behind Kimbo's own modules so GPUI
 //! upgrades are batched in one place.
 
+pub mod app_icon;
 pub mod bell;
 pub mod bench;
 pub mod chrome;
@@ -37,6 +38,7 @@ pub mod term_view;
 pub mod text;
 pub mod themes;
 pub mod toast;
+pub mod ui;
 pub mod updater;
 pub mod version;
 pub mod welcome;

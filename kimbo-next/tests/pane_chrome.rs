@@ -103,8 +103,8 @@ fn set_info(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, info
 }
 
 /// The default 900 x 600 window: the head under the tab row, the terminal
-/// grid inside its padding, the status bar at the bottom, the badge 16 px
-/// from the right and 40 from the bottom.
+/// grid inside its padding, the status bar at the bottom, the badge's
+/// 56 x 56 box 16 px from the right and 14 above the status bar.
 #[gpui::test]
 async fn pane_head_status_bar_grid_and_badge_are_laid_out(cx: &mut TestAppContext) {
     install(cx, Some("exec cat >/dev/null"));

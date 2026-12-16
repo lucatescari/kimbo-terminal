@@ -20,6 +20,7 @@ use kimbo_config::look::Corner;
 use kimbo_next::chrome::mascot::badge_origin;
 use kimbo_next::data::DataPaths;
 use kimbo_next::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH};
+use kimbo_next::mascot::{Mood, OverlayKind, Picture};
 use kimbo_next::settings_ui::SettingsPage;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -91,16 +92,32 @@ fn advance(vcx: &mut VisualTestContext, by: Duration) {
     draw(vcx);
 }
 
-/// The face the badge drew in the last frame; `None` when no badge was
-/// drawn.
-fn face(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<String> {
+/// The mood the badge drew in the last frame; `None` when no badge was
+/// drawn. The picture drawn is checked to be that mood's (today's
+/// `kimbo_normal`, `kimbo_happy` or `kimbo_surprised`).
+fn face(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<Mood> {
     draw(vcx);
     let drawn = vcx.debug_bounds("mascot-badge").is_some();
-    let face = handle
-        .update(vcx, |root, _, cx| root.mascot().read(cx).face_shown())
+    let picture_drawn = vcx.debug_bounds("mascot-picture").is_some();
+    let (mood, picture) = handle
+        .update(vcx, |root, _, cx| {
+            let m = root.mascot().read(cx);
+            (m.mood_shown(), m.shown_image())
+        })
         .expect("window open");
-    assert_eq!(drawn, face.is_some(), "the badge and its face agree");
-    face.map(str::to_owned)
+    assert_eq!(drawn, mood.is_some(), "the badge and its mood agree");
+    assert_eq!(drawn, picture_drawn, "the badge draws its picture");
+    assert_eq!(picture, mood.map(Picture::for_mood), "the mood's picture");
+    mood
+}
+
+fn overlays(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<OverlayKind> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| {
+            root.mascot().read(cx).overlays_shown().to_vec()
+        })
+        .expect("window open")
 }
 
 fn bubble(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<String> {
@@ -181,13 +198,19 @@ fn right_click(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
 async fn app_start_waves_then_idles(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^/"), "it waves");
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Wave), "it waves");
     assert!(bubble(&mut vcx, handle).is_some(), "with a greeting");
     advance(&mut vcx, Duration::from_millis(1900));
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
-    // The second window opened in this run does not wave.
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
+    // Today every window runs its own Kimbo, which greets when it opens:
+    // the second window waves too.
     let (b, mut vcx_b) = open(cx).await;
-    assert_eq!(face(&mut vcx_b, b).as_deref(), Some(">_<"));
+    assert_eq!(
+        face(&mut vcx_b, b),
+        Some(Mood::Wave),
+        "the second window waves"
+    );
+    assert!(bubble(&mut vcx_b, b).is_some(), "with its own greeting");
 }
 
 #[gpui::test]
@@ -204,11 +227,11 @@ async fn command_end_happy_or_sad(cx: &mut TestAppContext) {
         "\\033]133;C\\007\\033]133;D;0\\007OK_ONE\n",
         "OK_ONE",
     );
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Happy));
     // A stray end with no start since the last end is no command (the
     // precmd mark before a prompt): nothing changes.
     print_and_wait(&mut vcx, &view, "\\033]133;D;1\\007STRAY\n", "STRAY");
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Happy));
     // A failure is sad.
     print_and_wait(
         &mut vcx,
@@ -216,13 +239,13 @@ async fn command_end_happy_or_sad(cx: &mut TestAppContext) {
         "\\033]133;C\\007\\033]133;D;1\\007OK_TWO\n",
         "OK_TWO",
     );
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some(";_;"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Sad));
     // A start alone holds focused until an end comes, however late.
     advance(&mut vcx, Duration::from_millis(2000));
     print_and_wait(&mut vcx, &view, "\\033]133;C\\007OK_THREE\n", "OK_THREE");
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("\u{2022}_\u{2022}"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Focused));
     advance(&mut vcx, Duration::from_secs(30));
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("\u{2022}_\u{2022}"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Focused));
 }
 
 /// Each shell marks a successful end before its first prompt (precmd's
@@ -274,14 +297,14 @@ async fn idle_two_minutes_is_sleepy_typing_wakes(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     advance(&mut vcx, Duration::from_secs(120));
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("-_-"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
     vcx.simulate_keystrokes("a");
     assert_eq!(bubble(&mut vcx, handle).as_deref(), Some("welcome back!"));
     // Waking up is happy (Task 16) for 1.2 s, then idle; the bubble
     // stays its 2.5 s.
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^_^"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Happy));
     advance(&mut vcx, Duration::from_millis(1300));
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
     assert_eq!(bubble(&mut vcx, handle).as_deref(), Some("welcome back!"));
     advance(&mut vcx, Duration::from_millis(1300));
     assert_eq!(bubble(&mut vcx, handle), None, "the bubble went");
@@ -293,6 +316,8 @@ async fn events_reach_only_the_active_window(cx: &mut TestAppContext) {
     let (a, mut vcx_a) = open(cx).await;
     past_greeting(&mut vcx_a);
     let (b, mut vcx_b) = open(cx).await;
+    // B greets when it opens, as every window does.
+    past_greeting(&mut vcx_b);
     vcx_b.update(|window, _| window.activate_window());
     vcx_b.run_until_parked();
     vcx_b.simulate_keystrokes("cmd-t");
@@ -302,16 +327,16 @@ async fn events_reach_only_the_active_window(cx: &mut TestAppContext) {
         2,
         "⌘T opened a tab in B"
     );
-    assert_eq!(face(&mut vcx_b, b).as_deref(), Some("^o^"));
-    assert_eq!(face(&mut vcx_a, a).as_deref(), Some(">_<"));
+    assert_eq!(face(&mut vcx_b, b), Some(Mood::Excited));
+    assert_eq!(face(&mut vcx_a, a), Some(Mood::Idle));
     assert_eq!(bubble(&mut vcx_a, a), None);
     // Typing in B does not reach A either.
     advance(&mut vcx_b, Duration::from_secs(120));
-    assert_eq!(face(&mut vcx_a, a).as_deref(), Some("-_-"));
-    assert_eq!(face(&mut vcx_b, b).as_deref(), Some("-_-"));
+    assert_eq!(face(&mut vcx_a, a), Some(Mood::Sleepy));
+    assert_eq!(face(&mut vcx_b, b), Some(Mood::Sleepy));
     vcx_b.simulate_keystrokes("a");
-    assert_eq!(face(&mut vcx_b, b).as_deref(), Some("^_^"));
-    assert_eq!(face(&mut vcx_a, a).as_deref(), Some("-_-"));
+    assert_eq!(face(&mut vcx_b, b), Some(Mood::Happy));
+    assert_eq!(face(&mut vcx_a, a), Some(Mood::Sleepy));
 }
 
 #[gpui::test]
@@ -338,8 +363,8 @@ async fn drag_snaps_and_saves_the_corner(cx: &mut TestAppContext) {
     assert_eq!(end.origin, badge_origin(Corner::TopLeft, viewport));
     assert_eq!(end.size, gpui::size(px(BADGE_WIDTH), px(BADGE_HEIGHT)));
     assert_eq!(
-        face(&mut vcx, handle).as_deref(),
-        Some(">_<"),
+        face(&mut vcx, handle),
+        Some(Mood::Idle),
         "no click reaction (love) after the drag"
     );
     vcx.update(|_, cx| kimbo_next::settings::store::flush_blocking(cx));
@@ -351,7 +376,7 @@ async fn drag_snaps_and_saves_the_corner(cx: &mut TestAppContext) {
     // A plain click (no drag) is a click: love.
     let b = badge(&mut vcx);
     vcx.simulate_click(b.center(), Modifiers::none());
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("^3^"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Love));
     assert_eq!(badge(&mut vcx).origin, b.origin, "a click does not move it");
 }
 
@@ -473,7 +498,7 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     past_greeting(&mut vcx);
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
     assert!(
         frames_over_half_a_second(&mut vcx, handle) >= 3,
         "an active window breathes"
@@ -485,11 +510,7 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
         0,
         "an inactive window draws no motion frames"
     );
-    assert_eq!(
-        face(&mut vcx, handle).as_deref(),
-        Some(">_<"),
-        "still shown"
-    );
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle), "still shown");
 
     vcx.update(|window, _| window.activate_window());
     assert!(
@@ -690,7 +711,7 @@ async fn typing_does_not_redraw_the_mascot(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
     past_greeting(&mut vcx);
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some(">_<"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
     let mascot = handle
         .update(&mut vcx, |root, _, _| root.mascot().clone())
         .expect("window open");
@@ -709,12 +730,12 @@ async fn typing_does_not_redraw_the_mascot(cx: &mut TestAppContext) {
     assert_eq!(notified.get(), 0, "typing redrew the mascot");
     advance(&mut vcx, Duration::from_secs(110));
     assert_eq!(
-        face(&mut vcx, handle).as_deref(),
-        Some(">_<"),
+        face(&mut vcx, handle),
+        Some(Mood::Idle),
         "the keys restarted the sleepy timer"
     );
     advance(&mut vcx, Duration::from_secs(11));
-    assert_eq!(face(&mut vcx, handle).as_deref(), Some("-_-"));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
 }
 
 /// T17 review 4: a window asks for the app's greeting once, not on every
@@ -735,4 +756,129 @@ async fn a_window_asks_for_the_greeting_once(cx: &mut TestAppContext) {
         2,
         "one ask per window"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Parity with today's kimbo.ts and kimbo-dom.ts
+// ---------------------------------------------------------------------------
+
+fn dragging(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> bool {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| root.mascot().read(cx).dragging_shown())
+        .expect("window open")
+}
+
+/// `mousedown` adds `dragging` (the deeper shadow) at once; a press that
+/// moves 4 px or less is still a click (love), and the picture goes back
+/// to its corner. A move follows the pointer centred on it.
+#[gpui::test]
+async fn a_small_move_is_a_click_and_the_press_shows_the_drag_shadow(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    let start = badge(&mut vcx);
+    assert!(!dragging(&mut vcx, handle));
+    vcx.simulate_mouse_down(start.center(), MouseButton::Left, Modifiers::none());
+    assert!(
+        dragging(&mut vcx, handle),
+        "the press shows the drag shadow"
+    );
+    let nudge = start.center() + point(px(3.0), px(2.0));
+    vcx.simulate_mouse_move(nudge, MouseButton::Left, Modifiers::none());
+    assert_eq!(badge(&mut vcx).center(), nudge, "centred on the pointer");
+    vcx.simulate_mouse_up(nudge, MouseButton::Left, Modifiers::none());
+    assert!(!dragging(&mut vcx, handle), "the release ends it");
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Love), "a click: love");
+    assert_eq!(badge(&mut vcx).origin, start.origin, "back in its corner");
+}
+
+/// The corner is the window quarter the pointer is released in (today's
+/// `nearestCorner(clientX, clientY)`), for each of the four.
+#[gpui::test]
+async fn a_drag_snaps_to_the_quarter_it_ends_in(cx: &mut TestAppContext) {
+    install(cx);
+    let (_handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    let viewport = vcx.update(|w, _| w.viewport_size());
+    let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
+    for (to, corner) in [
+        (point(px(w * 0.3), px(h * 0.3)), Corner::TopLeft),
+        (point(px(w * 0.7), px(h * 0.3)), Corner::TopRight),
+        (point(px(w * 0.3), px(h * 0.7)), Corner::BottomLeft),
+        (point(px(w * 0.7), px(h * 0.7)), Corner::BottomRight),
+    ] {
+        let from = badge(&mut vcx).center();
+        vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        draw(&mut vcx);
+        assert_eq!(
+            badge(&mut vcx).origin,
+            badge_origin(corner, viewport),
+            "released at {to:?}"
+        );
+    }
+}
+
+/// Today's subscriber runs on the sleepy timer too: falling asleep shows
+/// the zzz overlay (sleepy has no bubbles). Overlays go after 1.6 s.
+#[gpui::test]
+async fn falling_asleep_shows_zzz(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    advance(&mut vcx, Duration::from_secs(120));
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
+    assert_eq!(overlays(&mut vcx, handle), vec![OverlayKind::Zzz]);
+    assert!(
+        vcx.debug_bounds("mascot-overlay").is_some(),
+        "the glyph is drawn"
+    );
+    advance(&mut vcx, Duration::from_millis(1700));
+    assert!(overlays(&mut vcx, handle).is_empty(), "gone after 1.6 s");
+}
+
+/// Today's `parseOsc133` reads a bare `133;D` as exit 0: happy.
+#[gpui::test]
+async fn a_bare_command_end_is_a_success(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    let view = front_view(&mut vcx, handle);
+    vcx.update(|_, cx| view.update(cx, |v, _| v.set_shell_integration(true)));
+    print_and_wait(
+        &mut vcx,
+        &view,
+        "\\033]133;C\\007\\033]133;D\\007BARE_END\n",
+        "BARE_END",
+    );
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Happy));
+}
+
+/// The body moves while the window is active: two frames 300 ms apart
+/// draw different poses of today's keyframes (idle's breathe rises and
+/// grows).
+#[gpui::test]
+async fn the_body_follows_the_keyframes(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    past_greeting(&mut vcx);
+    assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
+    let pose = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, cx| root.mascot().read(cx).last_pose())
+            .expect("window open")
+    };
+    // Halfway through a breath (1.5 s of 3 s) it is up 1.5 px and 5 %
+    // larger, within the slow loop's 15 fps steps.
+    let mut seen = Vec::new();
+    for _ in 0..30 {
+        vcx.executor().advance_clock(Duration::from_millis(100));
+        vcx.run_until_parked();
+        seen.push(pose(&mut vcx));
+    }
+    let top = seen.iter().map(|p| p.ty).fold(f32::INFINITY, f32::min);
+    let big = seen.iter().map(|p| p.sx).fold(0.0, f32::max);
+    assert!((-1.5..-1.4).contains(&top), "breathe rises 1.5 px: {top}");
+    assert!(big > 1.045 && big <= 1.05 + 1e-6, "and grows 5 %: {big}");
 }

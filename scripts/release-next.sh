@@ -13,6 +13,8 @@ set -euo pipefail
 # briefly missing, and two overlapping runs could pick the same version.
 #
 # Environment: KIMBO_ALLOW_DIRTY=1, KIMBO_SKIP_AUDIT=1 (as release.sh),
+# KIMBO_NEXT_SKIP_TESTS=1 (skips only `cargo test`, whose GUI targets open
+# windows; fmt, clippy and the data rule still run),
 # KIMBO_NEXT_MANIFEST_URL (file:// allowed, for tests; --dry-run only).
 
 RED='\033[0;31m'
@@ -96,6 +98,12 @@ if [[ ! -f "$NOTARY_KEY" ]]; then
   MISSING+=("notary key at ${NOTARY_KEY}")
 fi
 
+# bundle-app.sh compiles the appearance aware app icon (Assets.car, signed
+# with the rest of Contents/Resources in step 7) with Xcode's actool.
+if ! xcrun --find actool >/dev/null 2>&1; then
+  MISSING+=("Xcode 26 or later (xcrun actool, for the app icon)")
+fi
+
 HAVE_UPDATER_KEY=1
 UPDATER_KEY="${TAURI_SIGNING_PRIVATE_KEY:-}"
 if [[ -z "$UPDATER_KEY" && -f "${HOME}/.tauri/kimbo_updater.key" ]]; then
@@ -155,7 +163,11 @@ echo -e "${CYAN}Running gates...${NC}"
   cd "$NEXT_DIR"
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo test
+  if [[ "${KIMBO_NEXT_SKIP_TESTS:-}" == "1" ]]; then
+    echo -e "${YELLOW}Skipping cargo test (KIMBO_NEXT_SKIP_TESTS=1). This preview is untested.${NC}"
+  else
+    cargo test
+  fi
   scripts/check-data-rule.sh
 )
 

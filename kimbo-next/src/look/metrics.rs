@@ -24,11 +24,9 @@ pub const RADIUS_PILL: f32 = 9999.0;
 
 /// `line` and `line-strong` hairlines: 1 logical px.
 pub const LINE: f32 = 1.0;
-/// Floating layers: a ring in `fg` at this alpha...
+/// Floating layers: a ring in `fg` at this alpha, plus the kit's two
+/// layered shadows (`ui::tokens::FLOATING_SHADOWS`).
 pub const SHADOW_RING_ALPHA: f32 = 0.04;
-/// ...plus `0 24px 64px` in `shadow`.
-pub const SHADOW_OFFSET_Y: f32 = 24.0;
-pub const SHADOW_BLUR: f32 = 64.0;
 
 // ---- Window ----------------------------------------------------------------
 
@@ -70,6 +68,16 @@ pub const TAB_INACTIVE_PAD_RIGHT: f32 = 14.0;
 pub const TAB_CLOSE: f32 = 18.0;
 pub const TAB_CLOSE_ICON: f32 = 12.0;
 pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
+/// Every tab is as wide as the others: they share the strip's room, no
+/// wider than this (today's `.tab { max-width: 240px }` held the index,
+/// a 24-character name and the close button; the boards' tabs are
+/// narrower, so a full row stays compact)...
+pub const TAB_MAX_WIDTH: f32 = 200.0;
+/// ...and no narrower than this: the index, the first letters of the
+/// name, the dot and the close button (today's tabs shrink to their
+/// number and a short name before the bar scrolls); past it the strip
+/// scrolls.
+pub const TAB_MIN_WIDTH: f32 = 100.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
 /// Reduced motion: the waiting dot's ring, outside the dot.
 pub const ACTIVITY_DOT_RING: f32 = 2.0;
@@ -107,6 +115,16 @@ pub const PANE_DIVIDER_HIT: f32 = 7.0;
 pub const MIN_PANE: f32 = 80.0;
 /// Phase 2 splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
+/// With more than one pane, the focused one is outlined (today's
+/// `.pane.active`): a `PANE_RING` line in the theme's accent
+/// (`panel.activeBorder`) at its edge, square, and inside it a second
+/// line of the accent at `PANE_RING_TINT_ALPHA` (today's
+/// `box-shadow: inset 0 0 0 1px var(--accent-tint)`, the accent at 14 %).
+pub const PANE_RING: f32 = LINE;
+pub const PANE_RING_TINT_ALPHA: f32 = 0.14;
+/// How long the outline takes to fade out of the pane that lost the
+/// focus and into the one that took it.
+pub const PANE_RING_FADE_MS: u64 = 150;
 
 // ---- Claude HUD strip (plan 6, spike 1c section 10) -------------------------
 
@@ -134,16 +152,20 @@ pub const STATUS_PAD_X: f32 = 14.0;
 
 // ---- 9 Mascot badge --------------------------------------------------------
 
-pub const BADGE_WIDTH: f32 = 48.0;
-pub const BADGE_HEIGHT: f32 = 38.0;
-pub const BADGE_RADIUS: f32 = RADIUS_ROW_TIGHT;
-pub const BADGE_TEXT: f32 = 13.0;
-/// From the window's right (or left) edge.
+/// Today's picture box (`.kimbo`, 56 x 56); the picture is contained in it.
+pub const BADGE_WIDTH: f32 = 56.0;
+pub const BADGE_HEIGHT: f32 = 56.0;
+/// From the window's right (or left) edge (today's 16 px).
 pub const BADGE_MARGIN_X: f32 = 16.0;
-/// From the window's bottom edge: 12 above the status bar.
-pub const BADGE_MARGIN_BOTTOM: f32 = 40.0;
-/// From the pane's top, for the top corners.
-pub const BADGE_MARGIN_TOP: f32 = 12.0;
+/// Today's gap between the picture and the bar next to it: 14 px above
+/// the 22 px status bar (`bottom: 36px`) and 14 px under the 36 + 38 px
+/// title and tab bars (`top: 88px`). Kimbo Next's bars are taller, so the
+/// gap is kept rather than the window offsets.
+pub const BADGE_GAP: f32 = 14.0;
+/// From the window's bottom edge: the gap above the status bar's line.
+pub const BADGE_MARGIN_BOTTOM: f32 = STATUS_LINE_FROM_BOTTOM + BADGE_GAP;
+/// From the pane's top (under the tab row), for the top corners.
+pub const BADGE_MARGIN_TOP: f32 = BADGE_GAP;
 
 // ---- 10.4 Components -------------------------------------------------------
 
@@ -202,6 +224,14 @@ pub const SLIDER_KNOB_RING: f32 = 1.5;
 
 pub const SETTINGS_ROW_PAD_Y: f32 = 14.0;
 pub const SETTINGS_ROW_GAP: f32 = 24.0;
+/// A row description's widest line (today's `.hint { max-width: 480px }`).
+pub const SETTINGS_ROW_DESC_MAX_WIDTH: f32 = 480.0;
+/// Below this content width a row stacks its control under its text
+/// (today's `.row.stacked`): beside a 210 px select the text would keep
+/// barely 200 px.
+pub const SETTINGS_ROW_STACK_BELOW: f32 = 440.0;
+/// The gap between a stacked row's text and its control.
+pub const SETTINGS_ROW_STACKED_GAP: f32 = 10.0;
 
 pub const LIST_ROW_HEIGHT: f32 = 40.0;
 pub const LIST_ROW_PAD_X: f32 = 12.0;

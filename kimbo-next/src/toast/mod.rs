@@ -17,8 +17,9 @@ pub(crate) use stack::toast_layer;
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(2500);
 /// At most this many toasts at once; one more drops the oldest.
 pub const MAX_TOASTS: usize = 4;
-/// The slide and fade, in and out.
-pub(crate) const MOTION: Duration = Duration::from_millis(200);
+/// The slide and fade in (the kit's enter), and out (its exit): a
+/// leaving toast is removed once this has passed.
+pub(crate) const MOTION: Duration = crate::ui::tokens::DURATION_ENTER;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
@@ -127,6 +128,8 @@ pub(crate) struct Entry {
     pub(crate) leaving: bool,
     /// The time-out, then (once leaving) the removal.
     pub(crate) timer: Option<Task<()>>,
+    /// Its slide and fade, in and out.
+    pub(crate) motion: crate::ui::motion::MotionState,
 }
 
 /// A window's toasts, oldest first.
@@ -172,6 +175,7 @@ impl ToastState {
             toast,
             leaving: false,
             timer,
+            motion: Default::default(),
         });
         while self.entries.len() > MAX_TOASTS {
             self.entries.remove(0);

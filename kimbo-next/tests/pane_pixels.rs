@@ -256,8 +256,9 @@ fn head_text(left: f32) -> Bounds<Pixels> {
 
 // ---------------------------------------------------------------------------
 
-/// The divider is one logical pixel of `line` over the ground; the pixels
-/// on either side are the panes' ground.
+/// The divider is one logical pixel of `line` over the ground; the pixel
+/// on the unfocused pane's side is its ground, the one on the focused
+/// pane's side its outline (`accent`, Kimbo Next UI bugs, 3).
 fn divider_is_one_line_px() {
     for theme in themes() {
         let slug = theme.slug.clone();
@@ -275,14 +276,18 @@ fn divider_is_one_line_px() {
             1,
             &format!("{slug}: right split, the divider at x 640"),
         );
-        for x in [DIVIDER_X - 1.0, DIVIDER_X + 1.0] {
-            assert_within(
-                pixel(&image, scale, at(x, 400.0)),
-                bg,
-                1,
-                &format!("{slug}: right split, the ground at x {x}"),
-            );
-        }
+        assert_within(
+            pixel(&image, scale, at(DIVIDER_X - 1.0, 400.0)),
+            bg,
+            1,
+            &format!("{slug}: right split, the ground left of the divider"),
+        );
+        assert_within(
+            pixel(&image, scale, at(DIVIDER_X + 1.0, 400.0)),
+            composite(t.accent, bg),
+            1,
+            &format!("{slug}: right split, the focused pane's outline right of it"),
+        );
 
         let mut cx = app_in(&theme, &format!("line-down-{slug}"));
         let (window, _) = split_window(&mut cx, kimbo_next::SplitDown);
@@ -306,14 +311,18 @@ fn divider_is_one_line_px() {
             (y - expected).abs() <= 1.0,
             "{slug}: down split, the divider row {y} is not within 1 px of {expected}"
         );
-        for y in [y - 1.0, y + 1.0] {
-            assert_within(
-                pixel(&image, scale, at(300.0, y)),
-                bg,
-                1,
-                &format!("{slug}: down split, the ground at y {y}"),
-            );
-        }
+        assert_within(
+            pixel(&image, scale, at(300.0, y - 1.0)),
+            bg,
+            1,
+            &format!("{slug}: down split, the ground above the divider"),
+        );
+        assert_within(
+            pixel(&image, scale, at(300.0, y + 1.0)),
+            composite(t.accent, bg),
+            1,
+            &format!("{slug}: down split, the focused pane's outline below it"),
+        );
     }
 }
 
@@ -589,9 +598,196 @@ fn closed_pane_survivor_is_not_dimmed() {
     }
 }
 
+/// Kimbo Next UI bugs, 2: with two panes, the divider is drawn below every
+/// dialog. Where the line would run through Settings (its content's top
+/// padding) and through the palette (its input's top padding), the
+/// pixels are the dialog's own colour, as a little to the right; with
+/// the dialog closed the divider is back.
+fn dialogs_cover_the_divider() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("covered-{slug}"));
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
+        let scale = scale_factor(&mut cx, window);
+
+        // Settings: 920 x 640 centred (180, 80); its content starts at
+        // x 400 with 32 px of padding, so y 90 to 110 is blank there.
+        dispatch(&mut cx, window, kimbo_next::OpenSettings);
+        let image = capture(&mut cx, window);
+        for y in [92.0, 100.0, 108.0] {
+            let panel = pixel(&image, scale, at(DIVIDER_X + 60.0, y));
+            assert_within(
+                pixel(&image, scale, at(DIVIDER_X, y)),
+                panel,
+                1,
+                &format!("{slug}: Settings at the divider's x, y {y}"),
+            );
+            assert_within(
+                pixel(&image, scale, at(DIVIDER_X, y)),
+                pixel(&image, scale, at(DIVIDER_X - 60.0, y)),
+                1,
+                &format!("{slug}: Settings either side of the divider's x, y {y}"),
+            );
+        }
+        cx.update_window(window.into(), |root, window, cx| {
+            let root = root.downcast::<KimboWindow>().expect("a Kimbo window");
+            root.update(cx, |root, cx| root.close_settings(window, cx));
+        })
+        .expect("window open");
+        cx.run_until_parked();
+
+        // The palette: 640 wide, centred, from y 112; its input's top
+        // padding (18 px) is blank across.
+        dispatch(&mut cx, window, kimbo_next::ToggleCommandPalette);
+        let image = capture(&mut cx, window);
+        for y in [116.0, 120.0, 126.0] {
+            assert_within(
+                pixel(&image, scale, at(DIVIDER_X, y)),
+                pixel(&image, scale, at(DIVIDER_X + 60.0, y)),
+                1,
+                &format!("{slug}: the palette at the divider's x, y {y}"),
+            );
+        }
+        dispatch(&mut cx, window, kimbo_next::ToggleCommandPalette);
+
+        let image = capture(&mut cx, window);
+        assert_within(
+            pixel(&image, scale, at(DIVIDER_X, 400.0)),
+            composite(t.line, bg),
+            1,
+            &format!("{slug}: the divider once the dialogs closed"),
+        );
+    }
+}
+
+/// The outline of the pane whose left edge is at `left` and right edge at
+/// `right` (logical px), sampled at mid height on both sides: its outer
+/// line's pixels, then its inner line's.
+fn outline_at(image: &RgbaImage, scale: f32, left: f32, right: f32) -> ([u8; 4], [u8; 4], [u8; 4]) {
+    (
+        pixel(image, scale, at(left + 0.5, 400.0)),
+        pixel(image, scale, at(right - 0.5, 400.0)),
+        pixel(image, scale, at(left + 1.5, 400.0)),
+    )
+}
+
+fn tinted(c: Color, alpha: f32) -> Color {
+    Color {
+        a: (f32::from(c.a) * alpha).round() as u8,
+        ..c
+    }
+}
+
+/// Kimbo Next UI bugs, 3: with two panes the focused one is outlined in
+/// its theme's `panel.activeBorder` (the `accent`): one pixel at its edge
+/// and, inside it, one of the accent at 14 %; the other pane has none.
+/// A light and a dark theme each use their own colour.
+fn focused_pane_has_the_accent_outline() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let accent = composite(t.accent, bg);
+        let mut cx = app_in(&theme, &format!("ring-{slug}"));
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
+        let scale = scale_factor(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let (outer_l, outer_r, inner) = outline_at(&image, scale, RIGHT_LEFT, BOARD_WIDTH);
+        assert_within(outer_l, accent, 1, &format!("{slug}: focused, left edge"));
+        assert_within(outer_r, accent, 1, &format!("{slug}: focused, right edge"));
+        assert_within(
+            inner,
+            composite(tinted(t.accent, 0.14), bg),
+            2,
+            &format!("{slug}: focused, the inner line"),
+        );
+        let bottom = status_line_y(BOARD_HEIGHT);
+        assert_within(
+            pixel(&image, scale, at(900.0, bottom - 0.5)),
+            accent,
+            1,
+            &format!("{slug}: focused, bottom edge"),
+        );
+        let (l, r, _) = outline_at(&image, scale, 0.0, DIVIDER_X);
+        assert_within(l, bg, 1, &format!("{slug}: unfocused, left edge"));
+        assert_within(r, bg, 1, &format!("{slug}: unfocused, right edge"));
+    }
+}
+
+/// Moving the focus moves the outline, through its fade (motion on): once
+/// it settled, the left pane has it and the right one does not.
+fn focus_change_moves_the_outline() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let accent = composite(t.accent, bg);
+        let mut cx = app_in(&theme, &format!("ring-move-{slug}"));
+        let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
+        let scale = scale_factor(&mut cx, window);
+        dispatch(&mut cx, window, kimbo_next::FocusPaneLeft);
+        // The fade runs on the real clock here.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = capture(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let (l, r, _) = outline_at(&image, scale, 0.0, DIVIDER_X);
+        assert_within(l, accent, 1, &format!("{slug}: now focused, left edge"));
+        assert_within(r, accent, 1, &format!("{slug}: now focused, right edge"));
+        let (l, r, _) = outline_at(&image, scale, RIGHT_LEFT, BOARD_WIDTH);
+        assert_within(l, bg, 1, &format!("{slug}: left the focus, left edge"));
+        assert_within(r, bg, 1, &format!("{slug}: left the focus, right edge"));
+    }
+}
+
+/// A single pane has no outline.
+fn single_pane_has_no_outline() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        let bg = composite(t.bg, CLEAR);
+        let mut cx = app_in(&theme, &format!("ring-single-{slug}"));
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = open(&mut cx);
+        activate(&mut cx, window);
+        support::resize(&mut cx, window, BOARD);
+        let only = ids(&mut cx, window)[0];
+        let views = [pane_view(&mut cx, window, only)];
+        wait_for_blocks(&mut cx, window, &views);
+        let scale = scale_factor(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let (l, r, inner) = outline_at(&image, scale, 0.0, BOARD_WIDTH);
+        assert_within(l, bg, 1, &format!("{slug}: single pane, left edge"));
+        assert_within(r, bg, 1, &format!("{slug}: single pane, right edge"));
+        assert_within(inner, bg, 1, &format!("{slug}: single pane, inside"));
+    }
+}
+
+/// The outline follows a theme switch at once.
+fn outline_follows_a_theme_switch() {
+    let dark = builtin("kimbo-dark").expect("built in");
+    let light = builtin("kimbo-light").expect("built in");
+    assert_ne!(dark.tokens.accent, light.tokens.accent);
+    let mut cx = app_in(&dark, "ring-switch");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
+    let scale = scale_factor(&mut cx, window);
+    cx.update(|cx| look::set_theme(cx, light.clone()));
+    cx.run_until_parked();
+    let bg = composite(light.tokens.bg, CLEAR);
+    let image = capture(&mut cx, window);
+    let (l, r, _) = outline_at(&image, scale, RIGHT_LEFT, BOARD_WIDTH);
+    let accent = composite(light.tokens.accent, bg);
+    assert_within(l, accent, 1, "after the switch: left edge");
+    assert_within(r, accent, 1, "after the switch: right edge");
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 13] = [
         ("divider_is_one_line_px", divider_is_one_line_px),
         (
             "focused_head_has_dot_unfocused_has_none",
@@ -617,6 +813,20 @@ fn main() -> ExitCode {
         (
             "closed_pane_survivor_is_not_dimmed",
             closed_pane_survivor_is_not_dimmed,
+        ),
+        ("dialogs_cover_the_divider", dialogs_cover_the_divider),
+        (
+            "focused_pane_has_the_accent_outline",
+            focused_pane_has_the_accent_outline,
+        ),
+        (
+            "focus_change_moves_the_outline",
+            focus_change_moves_the_outline,
+        ),
+        ("single_pane_has_no_outline", single_pane_has_no_outline),
+        (
+            "outline_follows_a_theme_switch",
+            outline_follows_a_theme_switch,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

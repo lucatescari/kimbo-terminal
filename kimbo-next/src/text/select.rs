@@ -406,6 +406,43 @@ pub fn select_all(engine: &dyn TerminalEngine) -> Option<Selection> {
     Some(sel)
 }
 
+/// The command line being typed at a marked prompt (see
+/// [`TerminalEngine::command_input`]), selected cell by cell; `None`
+/// without one.
+pub fn select_input(engine: &dyn TerminalEngine) -> Option<Selection> {
+    let ((sy, sx), (ey, ex)) = engine.command_input()?;
+    let mut sel = Selection::new(
+        engine,
+        GridPoint { y: sy, col: sx },
+        Side::Left,
+        SelectionMode::Cell,
+    )?;
+    sel.extend(engine, GridPoint { y: ey, col: ex }, Side::Right);
+    Some(sel)
+}
+
+/// What ⌘A selects with `current` selected: the command line being typed
+/// at a marked prompt ([`select_input`]), unless exactly that is selected
+/// already (a second press); otherwise, and without a command line, the
+/// whole buffer ([`select_all`]).
+pub fn select_all_step(
+    engine: &dyn TerminalEngine,
+    current: Option<&Selection>,
+) -> Option<Selection> {
+    let input = select_input(engine);
+    let shown = match (&input, current) {
+        (Some(input), Some(current)) => {
+            let span = input.span(engine);
+            span.is_some() && span == current.span(engine)
+        }
+        _ => false,
+    };
+    match input {
+        Some(input) if !shown => Some(input),
+        _ => select_all(engine),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,6 +701,48 @@ mod tests {
             s.extend(e, gp(0, 3), Side::Left);
             assert_eq!(s.span(e), None);
         }
+    }
+
+    /// ⌘A (owner ruling, Kimbo Next UI bugs 5): at a marked prompt the
+    /// first press selects the command line only, the second the whole
+    /// buffer; without marks, or once the command runs, the whole buffer.
+    #[test]
+    fn cmd_a_selects_the_command_line_then_everything() {
+        let marked = "old output\r\n\x1b]133;A\x07~ $ \x1b]133;B\x07echo hi there\x1b[3D";
+        let mut e = KimboVtEngine::new(40, 4, 100);
+        e.feed(marked.as_bytes());
+        let e: &dyn TerminalEngine = &e;
+        let first = select_all_step(e, None).expect("a selection");
+        assert_eq!(first.text(e).as_deref(), Some("echo hi there"));
+        assert_eq!(first.mode, SelectionMode::Cell);
+        let second = select_all_step(e, Some(&first)).expect("a selection");
+        assert_eq!(
+            second.mode,
+            SelectionMode::Line,
+            "the second press selects all"
+        );
+        assert!(second
+            .text(e)
+            .unwrap()
+            .starts_with("old output\n~ $ echo hi there"));
+        // Any other selection: the first press is the command line again.
+        let third = select_all_step(e, Some(&second)).expect("a selection");
+        assert_eq!(third.text(e).as_deref(), Some("echo hi there"));
+
+        // No marks: everything at once, on every engine.
+        for e in fed(40, 4, 100, "old output\r\n~ $ echo hi") {
+            let e = &*e;
+            let s = select_all_step(e, None).expect("a selection");
+            assert_eq!(s.mode, SelectionMode::Line);
+            assert_eq!(s.text(e).unwrap().trim_end(), "old output\n~ $ echo hi");
+        }
+
+        // A command running (133;C, as Claude Code's input box is): all.
+        let mut e = KimboVtEngine::new(40, 4, 100);
+        e.feed(marked.as_bytes());
+        e.feed(b"\r\n\x1b]133;C\x07> type here");
+        let e: &dyn TerminalEngine = &e;
+        assert_eq!(select_all_step(e, None).unwrap().mode, SelectionMode::Line);
     }
 
     #[test]

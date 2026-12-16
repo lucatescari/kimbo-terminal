@@ -1262,6 +1262,12 @@ fn click_on(vcx: &mut VisualTestContext, name: &str) {
 /// The switch labelled `label` is drawn off: its knob sits 2 px from the
 /// track's left edge (18 when on).
 fn switch_off(vcx: &mut VisualTestContext, label: &str) -> bool {
+    // The knob glides to its new place (the kit's switch motion, in an
+    // active window): read where it lands, once the glide has played on
+    // the test clock.
+    vcx.executor()
+        .advance_clock(kimbo_next::ui::tokens::DURATION_BASE + Duration::from_millis(20));
+    vcx.run_until_parked();
     let track = bounds(vcx, &format!("switch:{label}"));
     let knob = bounds(vcx, &format!("switch-knob:{label}"));
     let inset = f32::from(knob.left() - track.left());
@@ -4061,4 +4067,243 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
+}
+
+// ---- Order: every page follows today's Settings ---------------------------
+
+/// Every page, section and row follows today's `src-ui/settings.ts`, the
+/// page list too. The differences kept on purpose are only settings that
+/// today's app does not have: Appearance's "App icon" row and "Choose
+/// your Kimbo" section,
+/// Advanced's "Command line" section and About's "Update channel" and
+/// "Releases" rows. Today's "Tab style" row
+/// has no Kimbo Next setting yet, so it is not drawn.
+#[gpui::test]
+async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let pages: Vec<&str> = SettingsPage::ALL.iter().map(|p| p.label()).collect();
+    assert_eq!(
+        pages,
+        [
+            "General",
+            "Appearance",
+            "Font",
+            "Workspaces",
+            "Keybinds",
+            "Kimbo",
+            "Claude Code",
+            "Advanced",
+            "About"
+        ]
+    );
+    for page in SettingsPage::ALL {
+        let view = open_page(&mut vcx, a, page);
+        let sections: Vec<String> = view.read_with(&vcx, |v, _| {
+            v.sections_shown().iter().map(|s| s.to_string()).collect()
+        });
+        let rows: Vec<String> = rows_shown(&mut vcx, &view)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        let (want_sections, want_rows): (&[&str], &[&str]) = order_of(page);
+        assert_eq!(sections, want_sections, "{}: sections", page.label());
+        assert_eq!(rows, want_rows, "{}: rows", page.label());
+    }
+}
+
+/// Today's sections and setting rows per page (Workspaces' directories,
+/// Keybinds' actions and About's links are lists, not setting rows).
+fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
+    match page {
+        SettingsPage::General => (
+            &["Startup", "Window", "Bell"],
+            &[
+                "Open on launch",
+                "Default shell",
+                "Confirm before quitting with active panes",
+                "Show welcome on startup",
+                "Preview welcome popup",
+                "Background opacity",
+                "Transparent black background",
+                "Flash on bell",
+                "Play sound on bell",
+            ],
+        ),
+        SettingsPage::Appearance => (
+            &[
+                "Appearance",
+                "Notifications",
+                "Choose your Kimbo",
+                "Theme",
+                "Community gallery",
+            ],
+            &["Density", "App icon", "Notification position"],
+        ),
+        SettingsPage::Font => (
+            &["Family", "Rendering", "Preview"],
+            &["Terminal font", "Size", "Line height", "Enable ligatures"],
+        ),
+        SettingsPage::Workspaces => (
+            &["Auto-detection", "Scan directories"],
+            &["Auto-detect projects"],
+        ),
+        SettingsPage::Keybinds => (
+            &["Application", "Tabs", "Panes", "Navigation", "Editing"],
+            &[],
+        ),
+        SettingsPage::Kimbo => (
+            &["Widget", "Shell integration"],
+            &["Show Kimbo", "Corner", "Enable shell integration"],
+        ),
+        SettingsPage::ClaudeCode => (
+            &["HUD", "Branches & forks", "Notifications", "Account"],
+            &[
+                "Show Claude HUD when claude is running",
+                "Show extended fields",
+                "Show subscription plan",
+                "Show Claude rate limits",
+                "Open branches and forks automatically",
+                "Open it in",
+                "Notify on turn finished",
+                "Notify on permission needed",
+                "Play sound on macOS notification",
+                "Hooks install state",
+                "Account info",
+            ],
+        ),
+        SettingsPage::Advanced => (
+            &["Performance", "Cursor", "Config", "Command line", "Privacy"],
+            &[
+                "Scrollback lines",
+                "Cursor style",
+                "Cursor blink",
+                "Config file",
+                "Reset all settings",
+                "Command line tool",
+                "Send anonymous crash reports",
+            ],
+        ),
+        SettingsPage::About => (
+            &["Updates", "Links"],
+            &["Update channel", "Updates", "Auto-update", "Releases"],
+        ),
+    }
+}
+
+// ---- App icon ----------------------------------------------------------------
+
+/// Settings > Appearance > App icon: Dark saves `appIcon` in the own
+/// ui-prefs.json and hands Dark to the platform icon seam (AppKit's
+/// `applicationIconImage` in the app); Automatic hands the icon back.
+#[gpui::test]
+async fn app_icon_dark_sets_the_dock_icon(cx: &mut TestAppContext) {
+    use kimbo_next::settings::model::AppIcon;
+    use std::sync::{Arc, Mutex};
+    let set: Arc<Mutex<Vec<AppIcon>>> = Arc::default();
+    let seen = set.clone();
+    cx.update(|cx| kimbo_next::app_icon::set_seam(cx, move |icon| seen.lock().unwrap().push(icon)));
+    let home = install(cx);
+    assert!(
+        set.lock().unwrap().is_empty(),
+        "Automatic at launch sets nothing"
+    );
+    let (handle, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, handle);
+    click_on(&mut vcx, "chip:Dark");
+    wait_saved(&mut vcx);
+    assert_eq!(current_settings(&mut vcx).prefs.app_icon, AppIcon::Dark);
+    assert_eq!(own_prefs(&home)["appIcon"], "dark");
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Dark]);
+    click_on(&mut vcx, "chip:Automatic");
+    wait_saved(&mut vcx);
+    assert_eq!(own_prefs(&home)["appIcon"], "automatic");
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Dark, AppIcon::Automatic]);
+}
+
+/// A saved Light is set once at launch, before any window opens.
+#[gpui::test]
+async fn app_icon_light_is_set_at_launch(cx: &mut TestAppContext) {
+    use kimbo_next::settings::model::AppIcon;
+    use std::sync::{Arc, Mutex};
+    let set: Arc<Mutex<Vec<AppIcon>>> = Arc::default();
+    let seen = set.clone();
+    cx.update(|cx| kimbo_next::app_icon::set_seam(cx, move |icon| seen.lock().unwrap().push(icon)));
+    install_with(cx, |home| {
+        let own = home.join("Library/Application Support/kimbo-next");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("ui-prefs.json"), r#"{"appIcon": "light"}"#).unwrap();
+    });
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Light]);
+}
+
+// ---- Choose your Kimbo ------------------------------------------------------
+
+/// A second skin made of the bundled pictures, each expression showing
+/// another one, so a switch shows in what the mascot draws.
+static MIRROR: kimbo_next::mascot::Skin = kimbo_next::mascot::Skin {
+    id: "test-mirror",
+    name: "Mirror",
+    pictures: [
+        "mascot/kimbo_happy.png",
+        "mascot/kimbo_surprised.png",
+        "mascot/kimbo_normal.png",
+    ],
+};
+
+/// What window `handle`'s mascot drew last: its picture's source and the
+/// source `skin` has for that expression.
+fn mascot_source(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    skin: &kimbo_next::mascot::Skin,
+) -> (Option<&'static str>, Option<&'static str>) {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| {
+            let m = root.mascot().read(cx);
+            (m.shown_source(), m.shown_image().map(|p| skin.path(p)))
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+async fn choosing_a_skin_switches_the_mascot_in_both_windows(cx: &mut TestAppContext) {
+    use kimbo_next::mascot::skin;
+    skin::register(&MIRROR);
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    board_size(&mut vcx_b);
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    let classic = skin::skin("classic");
+    let (drawn, want) = mascot_source(&mut vcx_b, b, classic);
+    assert!(drawn.is_some(), "B draws its mascot");
+    assert_eq!(drawn, want, "B starts in Classic");
+    let view = open_page(&mut vcx_a, a, SettingsPage::Appearance);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Choose your Kimbo").as_deref(),
+        Some("Classic"),
+        "Classic is the one selected"
+    );
+    let saves = saves_run(&mut vcx_a);
+    click_on(&mut vcx_a, "skin-card:test-mirror");
+    wait_saved(&mut vcx_a);
+    assert_eq!(current_settings(&mut vcx_a).prefs.kimbo_skin, "test-mirror");
+    assert_eq!(own_prefs(&home)["kimboSkin"], "test-mirror");
+    assert!(saves_run(&mut vcx_a) > saves);
+    assert_eq!(
+        value_shown(&mut vcx_a, &view, "Choose your Kimbo").as_deref(),
+        Some("Mirror")
+    );
+    // A's badge is not drawn under Settings: close it to see A's too.
+    vcx_a.simulate_keystrokes("escape");
+    settle(&mut vcx_a);
+    assert!(settings(&mut vcx_a, a).is_none(), "Settings closed");
+    for (name, handle, vcx) in [("A", a, &mut vcx_a), ("B", b, &mut vcx_b)] {
+        let (drawn, want) = mascot_source(vcx, handle, &MIRROR);
+        assert!(drawn.is_some(), "{name} draws its mascot");
+        assert_eq!(drawn, want, "{name}'s mascot switched to the new skin");
+    }
 }

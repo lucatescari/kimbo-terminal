@@ -42,20 +42,6 @@ impl Mood {
             Mood::Love | Mood::Sad | Mood::Wave => Some(1800),
         }
     }
-
-    pub fn face(self) -> &'static str {
-        match self {
-            Mood::Idle => ">_<",
-            Mood::Sleepy => "-_-",
-            Mood::Focused => "\u{2022}_\u{2022}",
-            Mood::Curious => "o_o",
-            Mood::Happy => "^_^",
-            Mood::Excited => "^o^",
-            Mood::Love => "^3^",
-            Mood::Sad => ";_;",
-            Mood::Wave => "^_^/",
-        }
-    }
 }
 
 pub struct MoodMachine {
@@ -161,30 +147,6 @@ mod tests {
 
     fn at(ms: u64) -> Now {
         Now { ms, hour: 12 }
-    }
-
-    #[test]
-    fn faces_differ_per_mood() {
-        let all = [
-            Mood::Idle,
-            Mood::Sleepy,
-            Mood::Focused,
-            Mood::Curious,
-            Mood::Happy,
-            Mood::Excited,
-            Mood::Love,
-            Mood::Sad,
-            Mood::Wave,
-        ];
-        let mut seen = std::collections::HashSet::new();
-        for m in all {
-            let f = m.face();
-            assert!(f.chars().count() <= 4, "{f}");
-            assert!(seen.insert(f), "duplicate {f}");
-        }
-        assert_eq!(seen.len(), 9);
-        assert_eq!(Mood::Idle.face(), ">_<");
-        assert_eq!(Mood::Wave.face(), "^_^/");
     }
 
     #[test]

@@ -1,6 +1,6 @@
-//! The Kimbo badge's place (spec 9, ruling 4): a text badge in the corner
-//! the settings name, over the pane. It replaces today's PNG mascot; the
-//! face follows the mood ([`crate::mascot::view`] draws it).
+//! The Kimbo badge's place: today's 56 x 56 picture box in the corner the
+//! settings name, over the pane ([`crate::mascot::view`] draws the picture
+//! for the mood).
 
 use gpui::{point, px, Pixels, Point, Size};
 use kimbo_config::look::Corner;
@@ -9,15 +9,13 @@ use crate::look::metrics::{
     BADGE_HEIGHT, BADGE_MARGIN_BOTTOM, BADGE_MARGIN_TOP, BADGE_MARGIN_X, BADGE_WIDTH, PANE_TOP,
 };
 
-/// The badge's resting face (the idle mood's).
-pub const FACE: &str = ">_<";
 /// What VoiceOver reads for the badge.
 pub const LABEL: &str = "Kimbo";
 
 /// The badge's distance from the window's edges in `corner`: (left, top,
 /// right, bottom), each `None` when that edge does not place it. The
-/// bottom corners sit 40 px up (12 above the status bar), the top ones
-/// 12 px under the tab row.
+/// bottom corners sit 14 px above the status bar, the top ones 14 px under
+/// the tab row, 16 px from the side (today's gaps).
 fn insets(corner: Corner) -> [Option<f32>; 4] {
     let top = Some(PANE_TOP + BADGE_MARGIN_TOP);
     let bottom = Some(BADGE_MARGIN_BOTTOM);
@@ -50,9 +48,10 @@ mod tests {
             let p = badge_origin(corner, window);
             (f32::from(p.x), f32::from(p.y))
         };
-        assert_eq!(at(Corner::BottomRight), (1216.0, 722.0));
-        assert_eq!(at(Corner::BottomLeft), (16.0, 722.0));
-        assert_eq!(at(Corner::TopRight), (1216.0, 102.0));
-        assert_eq!(at(Corner::TopLeft), (16.0, 102.0));
+        // 1280 - 16 - 56; 800 - (28 + 1 + 14) - 56; 90 + 14.
+        assert_eq!(at(Corner::BottomRight), (1208.0, 701.0));
+        assert_eq!(at(Corner::BottomLeft), (16.0, 701.0));
+        assert_eq!(at(Corner::TopRight), (1208.0, 104.0));
+        assert_eq!(at(Corner::TopLeft), (16.0, 104.0));
     }
 }

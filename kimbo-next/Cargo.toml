@@ -224,6 +224,13 @@ name = "settings_pixels"
 path = "tests/settings_pixels.rs"
 harness = false
 
+# The tab row's layout and motion in real Metal frames: same runner as
+# look_pixels.
+[[test]]
+name = "tab_pixels"
+path = "tests/tab_pixels.rs"
+harness = false
+
 # Live theme switches across two windows in real Metal frames: same
 # runner as settings_pixels.
 [[test]]

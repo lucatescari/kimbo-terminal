@@ -261,7 +261,7 @@ pub struct Frame {
     pub(crate) cursor: Option<CursorPaint>,
     /// Text an input method is composing, drawn over the cursor.
     pub(crate) marked: Option<ime::MarkedPaint>,
-    /// The selection, painted over the text and under the cursor.
+    /// The selection, painted under the text and the cursor.
     pub(crate) overlay: OverlayPaint,
     /// The program tracks the mouse: the pointer is an arrow over the grid
     /// unless Shift is held.

@@ -12,6 +12,8 @@
 	<string>kimbo-next</string>
 	<key>CFBundleIconFile</key>
 	<string>KimboNext</string>
+	<key>CFBundleIconName</key>
+	<string>KimboNext</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

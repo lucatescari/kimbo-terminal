@@ -15,7 +15,8 @@ use gpui::{
 };
 use kimbo_config::look::GEIST_MONO;
 
-use super::{context, swallow_mouse, tab_moves};
+use super::motion::{self, MotionState};
+use super::{context, swallow_mouse, tab_moves, tokens};
 use crate::look::metrics::{
     LINE, NUMBER_FIELD_WIDTH, RADIUS_ROW_TIGHT, SELECT_HEIGHT, SELECT_PAD_LEFT, SELECT_PAD_RIGHT,
 };
@@ -94,7 +95,10 @@ pub struct NumberField {
     step: f64,
     decimals: usize,
     value: f64,
+    /// The focus ring and the edge's colour.
+    motion: MotionState,
     _blur: Option<Subscription>,
+    _focus: Option<Subscription>,
 }
 
 impl EventEmitter<NumberFieldEvent> for NumberField {}
@@ -132,7 +136,9 @@ impl NumberField {
             step,
             decimals,
             value,
+            motion: MotionState::new(),
             _blur: None,
+            _focus: None,
         }
     }
 
@@ -194,10 +200,29 @@ impl Render for NumberField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._blur.is_none() {
             let handle = self.field.focus_handle(cx);
-            self._blur = Some(cx.on_blur(&handle, window, |this, _, cx| this.commit(cx)));
+            self._blur = Some(cx.on_blur(&handle, window, |this, _, cx| {
+                this.commit(cx);
+                cx.notify();
+            }));
+            self._focus = Some(cx.on_focus(&handle, window, |_, _, cx| cx.notify()));
         }
+        // A text field rings whenever it has the keys (Bitforge's
+        // `focus:`, not only `focus-visible`): the caret is there.
+        let focused = self.field.focus_handle(cx).is_focused(window);
+        let ring = {
+            let mut f = self.motion.frame(window, cx);
+            let ring = f.toggle("ring", focused, tokens::FOCUS);
+            f.finish(window);
+            ring
+        };
         let look = current(cx);
+        let edge = motion::mix(
+            look.color(TokenKey::LineStrong),
+            look.color(TokenKey::Accent),
+            ring,
+        );
         let label = self.aria_label.clone();
+        let cursor_name = format!("number:{label}");
         let field = self.field.clone();
         let el = div()
             .id("number")
@@ -235,9 +260,15 @@ impl Render for NumberField {
             .rounded(px(RADIUS_ROW_TIGHT))
             .bg(look.color(TokenKey::Raised))
             .border(px(LINE))
-            .border_color(look.color(TokenKey::LineStrong))
+            .border_color(edge)
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            )
             .overflow_hidden()
             .child(self.field.clone());
+        let el = super::cursor::set(el, super::cursor::FIELD, cursor_name, window);
         swallow_mouse(div().flex_none()).child(tab_moves(el))
     }
 }

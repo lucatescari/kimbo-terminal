@@ -4,9 +4,8 @@
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
-//! the element, with find matches under the text, the current match's
-//! text redrawn over it, the selection over the text and under the cursor,
-//! and registers the view as the window's text input handler
+//! the element, with find matches and the selection under the text, the
+//! current match's text redrawn over it, and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
 use gpui::{
@@ -120,23 +119,33 @@ impl Element for TerminalElement {
         let bounds = grid_bounds(bounds);
         // A pointing hand over a hovered link; else an I-beam over the
         // grid; an arrow while the program tracks the
-        // mouse and Shift is up (a press is then the program's).
+        // mouse and Shift is up (a press is then the program's); a
+        // crosshair while Option is held where a press would start a
+        // block selection (today's xterm `column-select`).
         if let Some(hitbox) = &frame.hitbox {
+            let modifiers = window.modifiers();
+            let program_owns = frame.program_mouse && !modifiers.shift;
             let style = if frame.pointing {
                 CursorStyle::PointingHand
-            } else if frame.program_mouse && !window.modifiers().shift {
+            } else if program_owns {
                 CursorStyle::Arrow
+            } else if modifiers.alt {
+                CursorStyle::Crosshair
             } else {
                 CursorStyle::IBeam
             };
             window.set_cursor_style(style, hitbox);
+            // Option and Shift change the pointer: draw again when they
+            // change over the grid.
+            let hovered = hitbox.clone();
+            window.on_modifiers_changed(move |_, window, _| {
+                if hovered.is_hovered(window) {
+                    window.refresh();
+                }
+            });
         }
         if let Some(hitbox) = &frame.scrollbar_hitbox {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
-        }
-        if frame.program_mouse {
-            // Shift changes the pointer: draw again when it does.
-            window.on_modifiers_changed(|_, window, _| window.refresh());
         }
         // IME and dead keys reach the view through this, while it has focus.
         let focus = self.view.read(cx).focus_handle().clone();
@@ -258,6 +267,13 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     for bounds in &frame.overlay.matches {
         window.paint_quad(fill(*bounds, frame.overlay.match_color).corner_radii(radius));
     }
+    // The selection, in the theme's `terminal.selectionBackground`, under
+    // the text as xterm draws it: the glyphs keep their colours over it.
+    // Painted over the text, an opaque selection colour (Kimbo Dark's
+    // #404040) hid every selected glyph.
+    for bounds in &frame.overlay.selection {
+        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
+    }
     for bounds in &frame.overlay.current {
         window.paint_quad(fill(*bounds, frame.overlay.current_color).corner_radii(radius));
     }
@@ -318,11 +334,6 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     // The hovered link's underline, over the text.
     for (bounds, color) in &frame.overlay.link_underlines {
         window.paint_quad(fill(*bounds, *color));
-    }
-
-    // The selection, over the text and under the cursor (spike 1c).
-    for bounds in &frame.overlay.selection {
-        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
     }
 
     match &frame.cursor {

@@ -189,6 +189,71 @@ impl Terminal {
         true
     }
 
+    /// The command line being typed at the shell's prompt, as OSC 133
+    /// marks it: from the cell after the prompt (where `133;B` ended it)
+    /// to the last cell typed, as `(row, column)` pairs numbered like
+    /// [`Self::read_row`]'s rows, both inclusive. `None` on the alternate
+    /// screen, when the cursor is not writing input (no marks, or a
+    /// program's output after `133;C`), when no prompt cell precedes the
+    /// cursor within [`INPUT_SCAN_ROWS`] rows, or when nothing is typed.
+    pub fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
+        use crate::storage::cell::SemanticContent;
+        if self.core.alt_active {
+            return None;
+        }
+        let cursor = &self.core.screen.cursor;
+        if cursor.semantic_content != SemanticContent::Input {
+            return None;
+        }
+        let list = &self.core.screen.pages;
+        let base = list.scrollback_rows();
+        let cursor_row = base + usize::from(cursor.y);
+        if cursor_row >= list.total_rows() {
+            return None;
+        }
+        // The input starts after the last prompt cell before the cursor.
+        let mut start = None;
+        'back: for index in (cursor_row.saturating_sub(INPUT_SCAN_ROWS)..=cursor_row).rev() {
+            let row = list.row(index);
+            let cells = row.cells();
+            let upto = if index == cursor_row {
+                usize::from(cursor.x).min(cells.len())
+            } else {
+                cells.len()
+            };
+            for x in (0..upto).rev() {
+                if cells[x].semantic_content() == SemanticContent::Prompt {
+                    start = Some(if x + 1 < cells.len() {
+                        (index, x + 1)
+                    } else {
+                        (index + 1, 0)
+                    });
+                    break 'back;
+                }
+            }
+        }
+        let (start_row, start_x) = start?;
+        // It ends at the last typed cell from there, before any prompt
+        // cell (a right prompt, or the next prompt).
+        let mut end = None;
+        'forward: for index in start_row..list.total_rows() {
+            let row = list.row(index);
+            let from = if index == start_row { start_x } else { 0 };
+            for (x, cell) in row.cells().iter().enumerate().skip(from) {
+                match cell.semantic_content() {
+                    SemanticContent::Prompt => break 'forward,
+                    SemanticContent::Input if !matches!(cell.content(), CellContent::Empty) => {
+                        end = Some((index, x));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (end_row, end_x) = end?;
+        let y = |index: usize| index as isize - base as isize;
+        Some(((y(start_row), start_x as u16), (y(end_row), end_x as u16)))
+    }
+
     /// Rows of history on the active screen: [`Self::read_row`] reads
     /// rows `-history_len()` to `-1` there.
     pub fn history_len(&self) -> usize {
@@ -210,6 +275,10 @@ impl Terminal {
         })
     }
 }
+
+/// How far above the cursor [`Terminal::command_input`] looks for the end
+/// of the prompt: a command line longer than this many rows is not one.
+pub const INPUT_SCAN_ROWS: usize = 200;
 
 /// A pruning pass waits for at least this many new links.
 pub(crate) const MIN_PRUNE: usize = 1024;
@@ -522,5 +591,31 @@ mod tests {
             decoded <= 2 * added,
             "{decoded} rows decoded for {added} new links"
         );
+    }
+
+    #[test]
+    fn command_input_is_what_was_typed_after_the_prompt() {
+        let mut t = Terminal::new(20, 4, Config::default());
+        // No marks: no input.
+        t.feed(b"$ ls");
+        assert_eq!(t.command_input(), None);
+        // A marked prompt, then typed input; the cursor moved back into it.
+        t.feed(b"\r\n\x1b]133;A\x07~ $ \x1b]133;B\x07echo hi\x1b[3D");
+        assert_eq!(t.command_input(), Some(((1, 4), (1, 10))));
+        // Nothing typed at a fresh prompt.
+        let mut empty = Terminal::new(20, 4, Config::default());
+        empty.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(empty.command_input(), None);
+        // Input wrapping onto the next row.
+        let mut long = Terminal::new(10, 4, Config::default());
+        long.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijk");
+        assert_eq!(long.command_input(), Some(((0, 2), (1, 2))));
+        // Once the command runs (133;C) its output is not input.
+        t.feed(b"\r\n\x1b]133;C\x07hi\r\n");
+        assert_eq!(t.command_input(), None);
+        // The alternate screen has none.
+        let mut alt = Terminal::new(20, 4, Config::default());
+        alt.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07vim\x1b[?1049h");
+        assert_eq!(alt.command_input(), None);
     }
 }

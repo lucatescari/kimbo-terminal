@@ -33,6 +33,17 @@
 //! writes the board, the capture, their difference and the masks to
 //! `docs/spike-1c-board-{dark,light}.png` for the owner (not an assertion).
 //!
+//! Spec change (owner ruling, 2026-12-16): every tab is as wide as the
+//! others (`chrome::tab_motion`), where the boards draw each tab as wide
+//! as its content. The board's own tab geometry is superseded, nothing
+//! else: the tab row's checks follow the equal-width layout (see
+//! [`TabLayout`]). The active tab's box is the board's top, bottom and
+//! left edge with the layout's width; each tab label's ink box, region
+//! and colour box are the board's, moved by how far the layout moves that
+//! tab (same text, same font, same tolerance); the board's flat runs left
+//! of the command pill in the row are replaced by the layout's ground and
+//! the active tab's fill, in the board's colours.
+//!
 //! `harness = false`, same runner as `tests/look_pixels.rs`.
 
 mod support;
@@ -44,9 +55,14 @@ use std::process::ExitCode;
 
 use gpui::{px, HeadlessAppContext, WindowHandle};
 use image::{Rgb, RgbImage, RgbaImage};
-use kimbo_config::look::{builtin, Base, LookTheme};
-use kimbo_next::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH};
-use kimbo_next::look::{self, Look};
+use kimbo_config::look::{builtin, Base, LookTheme, GEIST, GEIST_MONO};
+use kimbo_next::chrome::tab_motion::{strip_room, tab_width};
+use kimbo_next::look::metrics::{
+    ACTIVITY_DOT, BOARD_HEIGHT, BOARD_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_GAP, TAB_HEIGHT,
+    TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X,
+    TAB_ROW_TOP,
+};
+use kimbo_next::look::{self, text, Look};
 use kimbo_next::{KimboWindow, PaneInfo, TerminalLaunch};
 use serde_json::{json, Value};
 
@@ -709,7 +725,7 @@ fn downsample(image: &RgbaImage) -> RgbImage {
 /// server, logs, api), a bell from the hidden logs tab, the first tab in
 /// front showing pane 1 with the cursor after the last prompt, and the
 /// pane head and status bar showing `pty1`, `zsh`, pid 1 and `~/demo-app`.
-fn scene(theme: &LookTheme) -> RgbImage {
+fn scene(theme: &LookTheme) -> (RgbImage, TabLayout) {
     let mut cx = headless();
     cx.update(|cx| {
         look::install(
@@ -788,7 +804,7 @@ fn scene(theme: &LookTheme) -> RgbImage {
             let labels: Vec<String> = (0..tabs.len()).map(|i| tabs.label(i)).collect();
             let ready = rows.get(ROWS - 1).is_some_and(|r| r.ends_with("main ❯"))
                 && tabs.badge(2) == Some(kimbo_next::tabs::Badge::Bell)
-                && labels == ["demo-app", "dev server", "logs", "api"];
+                && labels == TAB_NAMES;
             (ready, format!("labels {labels:?}, rows {rows:#?}"))
         });
         if ready {
@@ -812,7 +828,196 @@ fn scene(theme: &LookTheme) -> RgbImage {
         mascot.update(cx, |m, cx| m.force_mood(kimbo_next::mascot::Mood::Idle, cx));
     });
     cx.run_until_parked();
-    downsample(&capture(&mut cx, window))
+    // The tabs' numbers and names as the tab row shapes them.
+    let shaped = |cx: &mut HeadlessAppContext, text: &str, family: &'static str, size: f32| {
+        cx.update_window(window.into(), |_, window, _| {
+            f32::from(text::shaped_width(
+                window,
+                text,
+                family,
+                size,
+                gpui::FontWeight::NORMAL,
+            ))
+        })
+        .expect("window open")
+    };
+    let mut index = [0.0; 4];
+    let mut label = [0.0; 4];
+    for (k, name) in TAB_NAMES.iter().enumerate() {
+        index[k] = shaped(&mut cx, &(k + 1).to_string(), GEIST_MONO, 11.0);
+        label[k] = shaped(&mut cx, name, GEIST, 13.0);
+    }
+    (
+        downsample(&capture(&mut cx, window)),
+        TabLayout::new(index, label),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The tab row: the boards' content-sized tabs against the equal-width
+// layout (the spec change in the module doc).
+
+/// The scene's four tab titles, the first in front, the third with the
+/// bell's dot.
+const TAB_NAMES: [&str; 4] = ["demo-app", "dev server", "logs", "api"];
+const TAB_WITH_DOT: usize = 2;
+
+/// Where the boards put each tab and where the equal-width layout does.
+struct TabLayout {
+    /// Each tab's width in the layout.
+    width: f32,
+    /// How far (px) the layout moves tab `k` from where the board draws it.
+    shifts: [f64; 4],
+}
+
+impl TabLayout {
+    /// From the shaped widths of the tabs' numbers and names (`index`,
+    /// `label`): the board lays each tab out as its content (the padding,
+    /// the number, the name, the dot when it has one, the close button on
+    /// the tab in front); the layout gives every tab the same width.
+    fn new(index: [f32; 4], label: [f32; 4]) -> Self {
+        let width = tab_width(strip_room(BOARD_WIDTH), TAB_NAMES.len());
+        let mut board_left = TAB_ROW_PAD_X;
+        let mut shifts = [0.0; 4];
+        for k in 0..4 {
+            let layout_left = TAB_ROW_PAD_X + k as f32 * (width + TAB_GAP);
+            shifts[k] = f64::from(layout_left - board_left);
+            let end = if k == 0 {
+                TAB_INDEX_GAP + TAB_CLOSE + TAB_ACTIVE_PAD_RIGHT
+            } else if k == TAB_WITH_DOT {
+                TAB_INDEX_GAP + ACTIVITY_DOT + TAB_INACTIVE_PAD_RIGHT
+            } else {
+                TAB_INACTIVE_PAD_RIGHT
+            };
+            board_left += TAB_PAD_LEFT + index[k] + TAB_INDEX_GAP + label[k] + end + TAB_GAP;
+        }
+        TabLayout { width, shifts }
+    }
+
+    /// Tab `k`'s left and right edges in the layout.
+    fn tab_x(&self, k: usize) -> (f32, f32) {
+        let left = TAB_ROW_PAD_X + k as f32 * (self.width + TAB_GAP);
+        (left, left + self.width)
+    }
+
+    /// The pills' top and bottom rows.
+    fn pill_y() -> (u32, u32) {
+        let top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - TAB_HEIGHT) / 2.0;
+        (top as u32, (top + TAB_HEIGHT) as u32)
+    }
+
+    /// Where the row's board-measured runs stop being checked: right of
+    /// the new tab button in either layout, left of the command pill.
+    const ROW_END: u32 = 860;
+
+    /// The tab row's rows between its hairlines.
+    fn row_y() -> (u32, u32) {
+        (
+            TAB_ROW_TOP as u32 + 1,
+            (TAB_ROW_TOP + TAB_ROW_HEIGHT) as u32,
+        )
+    }
+
+    /// The tab whose label a text line or colour box `name` measures.
+    fn label_tab(name: &str) -> Option<usize> {
+        let rest = name.strip_prefix("tab ")?;
+        let (n, what) = rest.split_once(' ')?;
+        let n: usize = n.parse().ok()?;
+        (what == "label" && (1..=4).contains(&n)).then(|| n - 1)
+    }
+
+    fn moved(r: Rect, by: f64) -> Rect {
+        let m = |x: u32| (f64::from(x) + by).round().max(0.0) as u32;
+        rect(m(r.x0), r.y0, m(r.x1), r.y1)
+    }
+}
+
+/// The board's flat-run colour of row `y` at `x`, if a run holds it.
+fn board_colour_at(measures: &Value, x: u32, y: u32) -> Option<[u8; 3]> {
+    measures["flat"][y.to_string()]
+        .as_array()?
+        .iter()
+        .find(|run| {
+            let (x0, x1) = (
+                run[0].as_u64().unwrap() as u32,
+                run[1].as_u64().unwrap() as u32,
+            );
+            (x0..x1).contains(&x)
+        })
+        .map(|run| unhex(run[2].as_str().unwrap()))
+}
+
+/// The tab row left of [`TabLayout::ROW_END`], against the layout: the
+/// row's ground (the board's, right of every tab) above and below the
+/// pills, beside them, between them and inside the tabs behind; the tab in
+/// front's fill (the board's) inside its pill, above its text. Within 1
+/// level, as the flat runs.
+fn tab_row_ground(measures: &Value, cap: &RgbImage, layout: &TabLayout) -> Vec<String> {
+    let mut failures = Vec::new();
+    let (row_top, row_bottom) = TabLayout::row_y();
+    let (pill_top, pill_bottom) = TabLayout::pill_y();
+    let Some(ground) = board_colour_at(measures, 900, (row_top + row_bottom) / 2) else {
+        return vec!["tab row: the board has no ground at x 900".into()];
+    };
+    let fill_y = pill_top + 4;
+    let Some(fill) = board_colour_at(measures, 60, fill_y) else {
+        return vec![format!(
+            "tab row: the board has no active fill at (60, {fill_y})"
+        )];
+    };
+    let mut ground_px: Vec<(u32, u32)> = Vec::new();
+    for y in (row_top..pill_top).chain(pill_bottom..row_bottom) {
+        ground_px.extend((0..TabLayout::ROW_END).map(|x| (x, y)));
+    }
+    let (_, last_right) = layout.tab_x(3);
+    let mut gaps = vec![(0, TAB_ROW_PAD_X as u32)];
+    for k in 0..4 {
+        let (_, right) = layout.tab_x(k);
+        let next = if k < 3 {
+            layout.tab_x(k + 1).0
+        } else {
+            last_right + TAB_GAP
+        };
+        gaps.push((right as u32, next as u32));
+    }
+    for y in pill_top..pill_bottom {
+        for &(x0, x1) in &gaps {
+            ground_px.extend((x0..x1).map(|x| (x, y)));
+        }
+    }
+    // Inside the tabs behind, clear of their rounded ends, above the text.
+    let end = (TAB_HEIGHT / 2.0) as u32 + 1;
+    for k in 1..4 {
+        let (l, r) = layout.tab_x(k);
+        for y in pill_top + 2..fill_y + 1 {
+            ground_px.extend((l as u32 + end..r as u32 - end).map(|x| (x, y)));
+        }
+    }
+    let off: Vec<(u32, u32)> = ground_px
+        .into_iter()
+        .filter(|&(x, y)| diff(at(cap, x, y), ground) > 1)
+        .collect();
+    if let Some(&(x, y)) = off.first() {
+        failures.push(format!(
+            "tab row ground #{}: {} pixels off, first ({x}, {y}) #{}",
+            hex(ground),
+            off.len(),
+            hex(at(cap, x, y))
+        ));
+    }
+    let (l, r) = layout.tab_x(0);
+    let off: Vec<u32> = (l as u32 + end..r as u32 - end)
+        .filter(|&x| diff(at(cap, x, fill_y), fill) > 1)
+        .collect();
+    if let Some(&x) = off.first() {
+        failures.push(format!(
+            "active tab fill #{} at y {fill_y}: {} pixels off, first x {x} #{}",
+            hex(fill),
+            off.len(),
+            hex(at(cap, x, fill_y))
+        ));
+    }
+    failures
 }
 
 // ---------------------------------------------------------------------------
@@ -825,20 +1030,29 @@ fn as_rect(v: &Value) -> Rect {
 
 /// Compares `cap` with `board`'s measures; returns one message per region
 /// outside its tolerance.
-fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
+fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) -> Vec<String> {
     let masks = Masks::new();
     let mut failures = Vec::new();
 
     // Flat runs: every pixel within 1 level.
+    // In the tab row, left of `TabLayout::ROW_END`, the board's runs draw
+    // its content-sized tabs: `tab_row_ground` checks that part instead.
+    let (row_top, row_bottom) = TabLayout::row_y();
     let mut bad_runs = Vec::new();
     let mut bad_pixels = 0usize;
     for (y, runs) in measures["flat"].as_object().expect("flat rows") {
         let y: u32 = y.parse().expect("row number");
         for run in runs.as_array().expect("runs") {
-            let (x0, x1) = (
+            let (mut x0, x1) = (
                 run[0].as_u64().unwrap() as u32,
                 run[1].as_u64().unwrap() as u32,
             );
+            if (row_top..row_bottom).contains(&y) {
+                x0 = x0.max(TabLayout::ROW_END);
+                if x0 >= x1 {
+                    continue;
+                }
+            }
             let want = unhex(run[2].as_str().unwrap());
             let off: Vec<u32> = (x0..x1)
                 .filter(|&x| diff(at(cap, x, y), want) > 1)
@@ -862,15 +1076,30 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
         ));
     }
 
-    // Edges and boxes: within 1 px.
-    let got = edges(cap, &masks);
+    failures.extend(tab_row_ground(measures, cap, tabs));
+
+    // Edges and boxes: within 1 px. The active tab: the board's top,
+    // bottom and left edge, the layout's right edge, measured over the
+    // layout's first tab (the next starts after a 4 px gap).
+    let mut got = edges(cap, &masks);
+    let (_, active_right) = tabs.tab_x(0);
+    got.insert(
+        "active tab".into(),
+        shape_box(cap, rect(0, 46, active_right as u32 + 2, 89), &masks)
+            .into_iter()
+            .flat_map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from))
+            .collect(),
+    );
     for (name, want) in measures["edges"].as_object().expect("edges") {
-        let want: Vec<f64> = want
+        let mut want: Vec<f64> = want
             .as_array()
             .unwrap()
             .iter()
             .map(|v| v.as_f64().unwrap())
             .collect();
+        if name == "active tab" && want.len() == 4 {
+            want[2] = f64::from(active_right);
+        }
         let have = got.get(name).cloned().unwrap_or_default();
         let ok =
             have.len() == want.len() && have.iter().zip(&want).all(|(h, w)| (h - w).abs() <= 1.0);
@@ -886,20 +1115,27 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
     let text_masks = Masks::for_text();
     for line in measures["text"].as_array().expect("text") {
         let name = line["name"].as_str().unwrap();
-        let r = as_rect(&line["region"]);
-        let want = as_rect(&line["ink"]);
+        // A tab label: the board's region and ink moved with its tab.
+        let shift = TabLayout::label_tab(name).map_or(0.0, |k| tabs.shifts[k]);
+        let r = TabLayout::moved(as_rect(&line["region"]), shift);
+        let board_ink = as_rect(&line["ink"]);
+        let want = TabLayout::moved(board_ink, shift);
         let want_mass = line["mass"].as_u64().unwrap();
         let g = ground(cap, r, &text_masks);
         match ink_box(cap, r, g, INK, &text_masks) {
             None => failures.push(format!("text {name}: no ink in {r:?} (board {want:?})")),
             Some(have) => {
+                // Against the unrounded move: the same tolerance as
+                // every other line.
+                let x =
+                    |board: u32, have: u32| (f64::from(have) - (f64::from(board) + shift)).abs();
                 let sides = [
-                    have.x0.abs_diff(want.x0),
-                    have.y0.abs_diff(want.y0),
-                    have.x1.abs_diff(want.x1),
-                    have.y1.abs_diff(want.y1),
+                    x(board_ink.x0, have.x0),
+                    f64::from(have.y0.abs_diff(want.y0)),
+                    x(board_ink.x1, have.x1),
+                    f64::from(have.y1.abs_diff(want.y1)),
                 ];
-                if sides.iter().any(|&d| d > 1) {
+                if sides.iter().any(|&d| d > 1.0) {
                     failures.push(format!(
                         "text {name}: ink box {:?} vs board {:?} (±1 px)",
                         [have.x0, have.y0, have.x1, have.y1],
@@ -923,6 +1159,10 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
 
     // Chrome text colours: within 16 levels per channel, as the runs.
     for (name, r) in text_colour_boxes() {
+        let r = TabLayout::moved(
+            r,
+            TabLayout::label_tab(name).map_or(0.0, |k| tabs.shifts[k]),
+        );
         let want = unhex(
             measures["text_colours"][name]
                 .as_str()
@@ -998,11 +1238,11 @@ fn board_matches(board: &Board) {
     });
     let measures: Value = serde_json::from_str(&text).expect("measures JSON");
     let theme = builtin(board.slug).expect("built in");
-    let cap = scene(&theme);
+    let (cap, tabs) = scene(&theme);
     if let Some(img) = load_board(board) {
         write_comparison(board, &img, &cap);
     }
-    let failures = compare(board, &measures, &cap);
+    let failures = compare(board, &measures, &cap, &tabs);
     assert!(
         failures.is_empty(),
         "{} ({}) differs from {} in {} regions:\n{}",
