@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Kimbo 2 uses less CPU while Claude runs.** Watching for Claude branches and forks no longer starts a login shell every few seconds. Kimbo finds `claude` once and asks it for the session list only when Claude's sessions changed.
 - **Kimbo 2 uses less CPU while idle.** The Claude panel no longer lists every process on your Mac every two seconds. It looks only at the programs running in your panes, and reads Claude's settings file again only when it changed.
 - **Kimbo 2: calmer notifications.** Toasts now show a single clear icon coloured by meaning instead of a filled ball: a green check for done, a red alert for errors, an info circle for notes. Claude's notifications lose the coloured stripe: finished shows a green check and needs permission shows a yellow shield.
 - **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
