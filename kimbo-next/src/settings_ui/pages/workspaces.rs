@@ -13,7 +13,7 @@ use gpui::{
 
 use super::{PageBody, Row, Section};
 use crate::look::icons::Icon;
-use crate::look::metrics::{LINE, RADIUS_ROW_TIGHT};
+use crate::look::metrics::LINE;
 use crate::look::ui::tooltip;
 use crate::look::widgets::{button, density_row_pad, icon_button, switch, ButtonKind};
 use crate::look::{self, text, TokenKey};
@@ -23,32 +23,18 @@ use crate::settings_ui::SettingsView;
 const AUTO_DETECT: &str = "Auto-detect projects";
 const ADD: &str = "Add directory";
 const EMPTY: &str = "No scan directories.";
-/// The tile at a row's left.
-const TILE: f32 = 28.0;
 /// The Move up / Move down buttons.
 const MOVE_BUTTON: f32 = 28.0;
 /// The small ghost buttons (the board's smallest size).
 const ROW_BUTTON_HEIGHT: f32 = 30.0;
 /// The primary `Add directory` button.
 const ADD_HEIGHT: f32 = 32.0;
-/// Between the tile, the text and the actions (my call).
+/// Between the text and the actions (my call).
 const ROW_GAP: f32 = 12.0;
 /// Between the action buttons (my call).
 const ACTION_GAP: f32 = 4.0;
 /// Above `Add directory` (today's 12).
 const ADD_MARGIN_TOP: f32 = 12.0;
-
-/// A row's tile letter: the first letter of the first path component
-/// after a leading `~`, upper-cased; `·` when there is none (today's).
-pub fn tile_letter(dir: &str) -> String {
-    dir.strip_prefix('~')
-        .unwrap_or(dir)
-        .split('/')
-        .find(|c| !c.is_empty())
-        .and_then(|c| c.chars().next())
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_else(|| "·".to_string())
-}
 
 /// A row's title: the last path component, `~` when there is none
 /// (today's).
@@ -61,7 +47,6 @@ pub fn dir_title(dir: &str) -> String {
 
 /// What a row drew, for the test seam.
 struct Shown {
-    tile: String,
     title: String,
     path: String,
     up: bool,
@@ -99,10 +84,8 @@ impl Workspaces {
         let density = settings.prefs.density;
         let focus = &self.rows_focus[n];
         let (up, down) = (n > 0, n + 1 < count);
-        let tile = tile_letter(dir);
         let title = dir_title(dir);
         self.shown.borrow_mut().push(Shown {
-            tile: tile.clone(),
             title: title.clone(),
             path: dir.to_string(),
             up,
@@ -159,18 +142,6 @@ impl Workspaces {
             .items_center()
             .gap(px(ROW_GAP))
             .py(px(density_row_pad(density)))
-            .child(
-                text::desc(div())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(TILE))
-                    .rounded(px(RADIUS_ROW_TIGHT))
-                    .bg(look.color(TokenKey::Raised))
-                    .text_color(look.color(TokenKey::Fg2))
-                    .child(tile),
-            )
             .child(
                 div()
                     .flex()
@@ -422,7 +393,6 @@ impl PageBody for Workspaces {
         let state = |on: bool| if on { "enabled" } else { "disabled" }.to_string();
         match part {
             None => Some(row.title.clone()),
-            Some("tile") => Some(row.tile.clone()),
             Some("path") => Some(row.path.clone()),
             Some("up") => Some(state(row.up)),
             Some("down") => Some(state(row.down)),
@@ -436,11 +406,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tiles_and_titles_follow_todays_rules() {
-        assert_eq!(tile_letter("~/Projects"), "P");
-        assert_eq!(tile_letter("/tmp/a"), "T");
-        assert_eq!(tile_letter("~"), "·");
-        assert_eq!(tile_letter("/"), "·");
+    fn titles_follow_todays_rules() {
         assert_eq!(dir_title("~/Projects"), "Projects");
         assert_eq!(dir_title("/tmp/a/"), "a");
         assert_eq!(dir_title("/"), "~");
