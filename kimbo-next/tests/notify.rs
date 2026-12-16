@@ -233,7 +233,32 @@ async fn hidden_session(
     PaneId,
     String,
 ) {
+    hidden_session_in(cx, sound, None).await
+}
+
+/// [`hidden_session`], the first pane's shell started in `<home>/<cwd>`
+/// when `cwd` is given.
+async fn hidden_session_in(
+    cx: &mut TestAppContext,
+    sound: bool,
+    cwd: Option<&str>,
+) -> (
+    Fixture,
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    PaneId,
+    String,
+) {
     let fx = install(cx, sound);
+    if let Some(cwd) = cwd {
+        let dir = fx.home.join(cwd);
+        std::fs::create_dir_all(&dir).unwrap();
+        cx.update(|cx| {
+            let mut launch = cx.global::<TerminalLaunch>().clone();
+            launch.pane.cwd = Some(dir);
+            cx.set_global(launch);
+        });
+    }
     let (handle, mut vcx) = open(cx).await;
     let (pane, pid) = panes(&mut vcx, handle, 0)[0];
     handle
@@ -316,24 +341,21 @@ async fn permission_in_front_tab_badges_the_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn unfocused_window_gets_a_system_notification(cx: &mut TestAppContext) {
-    let (_fx, handle, mut vcx, pane, session) = hidden_session(cx, false).await;
+    // A known folder for the pane and a known tab name: the body is a
+    // literal.
+    let (_fx, handle, mut vcx, pane, session) =
+        hidden_session_in(cx, false, Some("pinned-proj")).await;
+    handle
+        .update(&mut vcx, |root, _, cx| {
+            root.set_tab_names(0, Some("Agent".into()), None, cx)
+        })
+        .unwrap();
     vcx.deactivate_window();
     send(&mut vcx, event(&session, NotifyKind::Notification, 1000));
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1, "{shown:?}");
-    let tab = label(&mut vcx, handle, 0);
-    let cwd = handle
-        .update(&mut vcx, |root, _, _| root.tabs().pane_info_for(0, pane))
-        .unwrap()
-        .and_then(|i| i.cwd)
-        .and_then(|c| c.file_name().map(|n| n.to_string_lossy().into_owned()));
-    let body = match cwd {
-        Some(cwd) => format!("{tab} · {cwd}"),
-        None => tab.clone(),
-    };
     assert_eq!(shown[0].title.as_ref(), "Claude needs permission");
-    assert_eq!(shown[0].body.as_ref(), body);
-    assert!(shown[0].body.starts_with(&tab));
+    assert_eq!(shown[0].body.as_ref(), "Agent · pinned-proj");
     assert_eq!(shown[0].tag.as_ref(), format!("claude-{}-1000", pane.0));
     assert!(shown[0].actions.is_empty());
 }

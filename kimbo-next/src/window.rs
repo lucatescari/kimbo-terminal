@@ -199,9 +199,9 @@ pub struct KimboWindow {
     _look: Subscription,
     /// Redraws on a settings change (density, toast position, Settings).
     _settings: Subscription,
-    /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     /// Redraws when the Claude monitor changes.
     _claude: Subscription,
+    /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     _options: Subscription,
     /// The window going away, by any route, ends Settings' previews.
     _released: Subscription,
