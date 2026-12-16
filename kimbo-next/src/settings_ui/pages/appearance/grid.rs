@@ -75,6 +75,13 @@ const DOTS_MARGIN_BOTTOM: f32 = 10.0;
 const DOT_ALPHA: f32 = 0.25;
 const BLOCK_W: f32 = 6.0;
 const BLOCK_H: f32 = 12.0;
+/// The preview's top corners. gpui clips a card's children to its box,
+/// not to its rounded corners, so the preview rounds its own top corners
+/// or its colour shows outside the card's curve. The card has no border
+/// of its own (the ring is drawn over it), so the preview starts at the
+/// card's outer edge and takes the card's full radius: a smaller one would
+/// leave a sliver outside the ring's outer curve.
+pub(super) const PREVIEW_RADIUS: f32 = RADIUS_CARD;
 pub(super) const META_PAD_TOP: f32 = 10.0;
 pub(super) const META_PAD_X: f32 = 14.0;
 pub(super) const META_PAD_BOTTOM: f32 = 12.0;
@@ -454,6 +461,8 @@ pub(super) fn preview(p: &PreviewColors, look: &Look, bottom_line: bool) -> impl
         .h(px(PREVIEW_HEIGHT))
         .py(px(PREVIEW_PAD_Y))
         .px(px(PREVIEW_PAD_X))
+        // Square at the bottom, where it meets the name area.
+        .rounded_t(px(PREVIEW_RADIUS))
         .bg(color(p.bg))
         .when(bottom_line, |el| {
             el.border_b(px(LINE))

@@ -22,6 +22,7 @@ use gpui::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, WindowHandle,
 };
 use image::RgbaImage;
+use kimbo_config::community::{CommunityThemeEntry, ManifestSwatches};
 use kimbo_config::look::{builtin, Color, LookTheme, Tokens};
 use kimbo_next::data::DataPaths;
 use kimbo_next::look::metrics::{
@@ -635,6 +636,114 @@ fn theme_cards_preview_their_theme() {
     );
 }
 
+/// Saves `image` as `<KIMBO_SHOTS>/<name>-<KIMBO_SHOT_TAG>.png` when
+/// `KIMBO_SHOTS` is set (before and after pictures for a review; not an
+/// assertion).
+fn save_shot(image: &RgbaImage, name: &str) {
+    let Some(dir) = std::env::var_os("KIMBO_SHOTS") else {
+        return;
+    };
+    let tag = std::env::var("KIMBO_SHOT_TAG").unwrap_or_else(|_| "shot".into());
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("shot dir");
+    image
+        .save(dir.join(format!("{name}-{tag}.png")))
+        .expect("shot saved");
+}
+
+/// A community index entry with its own background, for the gallery's
+/// cards in [`theme_card_corners_show_what_is_behind`].
+fn corner_entry(slug: &str, kind: &str, bg: &str, fg: &str) -> CommunityThemeEntry {
+    CommunityThemeEntry {
+        slug: slug.into(),
+        name: slug.into(),
+        theme_type: kind.into(),
+        author: "@ada".into(),
+        version: "1.0.0".into(),
+        swatches: ManifestSwatches {
+            background: bg.into(),
+            foreground: fg.into(),
+            accent: "#33aa55".into(),
+            cursor: fg.into(),
+        },
+        download_url: format!("https://raw.githubusercontent.com/x/y/main/{slug}.json"),
+    }
+}
+
+/// A theme card is rounded, and gpui clips children to a box, not to its
+/// rounded corners: the preview must round its own top corners, or its
+/// colour shows outside the card's curve (a light preview in a dark app
+/// had four white corners sticking out). Just inside each corner of every
+/// installed card and every gallery card, outside the curve, the pixel is
+/// what is behind the card, in Kimbo Dark (with a light theme's and a
+/// light gallery theme's card) and in Kimbo Light (with a dark one's).
+/// The selected card, with its thicker ring, is among them.
+fn theme_card_corners_show_what_is_behind() {
+    use kimbo_next::themes::catalog::{self, FakeCatalog};
+    let index = kimbo_config::community::CommunityIndex {
+        generated: "2026-12-16".into(),
+        themes: vec![
+            corner_entry("corner-paper", "light", "#FAFAFA", "#202020"),
+            corner_entry("corner-ink", "dark", "#050505", "#F0F0F0"),
+        ],
+    };
+    // The point checked: this far in from both edges of a corner. The
+    // curve (radius 16) is 4.7 px in from the corner along the diagonal,
+    // so the point lies 3 px outside it, clear of its antialiasing.
+    const IN: f32 = 2.0;
+    // Every corner of both themes is checked (and both pictures saved)
+    // before the test fails, so one run shows every corner that leaks.
+    let mut leaks = Vec::new();
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("corners-{slug}"));
+        let fake = std::sync::Arc::new(FakeCatalog {
+            index: Some(index.clone()),
+            ..FakeCatalog::default()
+        });
+        cx.update(|cx| catalog::init(cx, fake));
+        let window = board(&mut cx, BOARD);
+        open_settings(&mut cx, window, SettingsPage::Appearance);
+        let scale = scale_factor(&mut cx, window);
+        let mut cards: Vec<String> = kimbo_next::themes::builtin::BUILTIN_SLUGS
+            .iter()
+            .map(|s| format!("theme-card-{s}"))
+            .collect();
+        cards.push("gallery-card-corner-paper".into());
+        cards.push("gallery-card-corner-ink".into());
+        for name in &cards {
+            let image = reveal(&mut cx, window, name);
+            if name == "theme-card-kimbo-dark" {
+                save_shot(&image, &format!("theme-grid-{slug}"));
+            }
+            let behind = content_surface(&image, scale);
+            let card = bounds(window, name);
+            let (l, t, r, b) = (left(card), top(card), right(card), bottom(card));
+            // `px_at` reads a quarter pixel right of and below the point.
+            let corners = [
+                ("top left", l + IN, t + IN),
+                ("top right", r - IN - 1.0, t + IN),
+                ("bottom left", l + IN, b - IN - 1.0),
+                ("bottom right", r - IN - 1.0, b - IN - 1.0),
+            ];
+            for (corner, x, y) in corners {
+                let got = px_at(&image, scale, x, y);
+                if (0..3).any(|i| got[i].abs_diff(behind[i]) > 2) {
+                    leaks.push(format!(
+                        "{slug}: {name}'s {corner} corner is {got:?}, not {behind:?} behind it"
+                    ));
+                }
+            }
+        }
+        cx.update(catalog::init_offline);
+    }
+    assert!(
+        leaks.is_empty(),
+        "colour outside the cards' rounded corners:\n{}",
+        leaks.join("\n")
+    );
+}
+
 /// A test-only Settings row whose control is "Coming soon": every row of
 /// the app went live (the bell rows in plan 6 Task 8), but the widget stays
 /// for the next one, so its look is checked on a fixture row drawn with the
@@ -995,7 +1104,7 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 14] = [
+    let tests: [(&str, fn()); 15] = [
         (
             "dialog_sits_where_the_board_has_it",
             dialog_sits_where_the_board_has_it,
@@ -1011,6 +1120,10 @@ fn main() -> ExitCode {
         (
             "theme_cards_preview_their_theme",
             theme_cards_preview_their_theme,
+        ),
+        (
+            "theme_card_corners_show_what_is_behind",
+            theme_card_corners_show_what_is_behind,
         ),
         (
             "coming_soon_tag_and_dimmed_control",
