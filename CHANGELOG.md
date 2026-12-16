@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixes
 
+- **The Claude status no longer goes blank now and then.** A status check could drop an answer it had already received when another process started at the same moment.
 - **A new tab or pane no longer opens without a shell now and then.** When several terminals started at the same moment, for example while restoring your tabs, one of them could fail to start its shell. Terminals now start one after another.
 
 ## 1.2.8 - 2026-12-13
