@@ -307,6 +307,17 @@ mod tests {
         assert_eq!(e[0].blocks, [para("y")]);
     }
 
+    /// The notes the repository ships parse: the unstable file has its
+    /// entries, and the owner's text above them is not one.
+    #[test]
+    fn the_shipped_notes_parse() {
+        let unstable = parse(include_str!("../../../whats-new/unstable.md"));
+        assert!(!unstable.is_empty());
+        assert!(unstable.iter().all(|e| e.version.starts_with("2.")));
+        let stable = parse(include_str!("../../../whats-new/stable.md"));
+        assert!(stable.iter().all(|e| e.version.starts_with("2.")));
+    }
+
     #[test]
     fn crlf_and_bom_parse() {
         let crlf = format!("\u{feff}{}", SAMPLE.replace('\n', "\r\n"));

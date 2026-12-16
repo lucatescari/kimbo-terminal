@@ -677,9 +677,60 @@ fn toast_icons_are_coloured_by_meaning() {
     assert!(best <= 60, "the finished icon is drawn in green");
 }
 
+/// A What's new image is drawn: its centre shows the image's red, and
+/// just below it the card's surface. 400x200, fitted to the width.
+fn whats_new_image_is_drawn() {
+    let mut cx = app("whats-new");
+    let a = window(&mut cx);
+    activate(&mut cx, a);
+    let red = {
+        let img = image::RgbaImage::from_pixel(400, 200, image::Rgba([0, 0, 255, 255]));
+        std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(img)]))
+    };
+    let loader: kimbo_next::whats_new::view::ImageLoader =
+        std::sync::Arc::new(move |_: &str| Some(red.clone()));
+    let entries = kimbo_next::whats_new::notes::parse("## 1.0.0\n![red](images/red.png)\n");
+    a.update(&mut cx, |root, window, cx| {
+        root.show_whats_new(entries, loader, window, cx)
+    })
+    .expect("window open");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let image = loop {
+        cx.run_until_parked();
+        let image = frame(&mut cx, a);
+        if probe::bounds(a.window_id(), "whats-new-image-0-0").is_some() {
+            break image;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the image never loaded"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let scale = scale_factor(&mut cx, a);
+    let pic = bounds(a, "whats-new-image-0-0");
+    assert!(
+        (f32::from(pic.size.height) - f32::from(pic.size.width) / 2.0).abs() < 1.0,
+        "drawn at its aspect: {:?}",
+        pic.size
+    );
+    assert_within(
+        pixel(&image, scale, pic.center()),
+        [255, 0, 0, 255],
+        2,
+        "the image's centre is red",
+    );
+    let below = gpui::point(pic.center().x, pic.origin.y + pic.size.height + px(3.0));
+    assert!(
+        distance(pixel(&image, scale, below), [255, 0, 0, 255]) > 60,
+        "below the image is not red"
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
+        ("whats_new_image_is_drawn", whats_new_image_is_drawn),
         ("hud_colours_in_pixels", hud_colours_in_pixels),
         ("stale_limits_are_dimmed", stale_limits_are_dimmed),
         (

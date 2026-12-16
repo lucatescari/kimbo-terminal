@@ -252,19 +252,22 @@ impl WhatsNewView {
                         .into_any_element(),
                     Picture::Ready(image) => {
                         let (w, h) = image_size(&image, content_w);
+                        let probe = name.clone();
                         div()
                             .flex()
                             .justify_center()
                             .child(
-                                img(ImageSource::Render(image))
-                                    .debug_selector(move || name)
-                                    .id(SharedString::from(format!("whats-new-img-{n}-{k}")))
-                                    .role(Role::Image)
-                                    .aria_label(SharedString::from(alt.clone()))
-                                    .w(px(w))
-                                    .h(px(h))
-                                    .object_fit(ObjectFit::Contain)
-                                    .rounded(px(RADIUS_ROW_TIGHT)),
+                                div().relative().probe(probe).child(
+                                    img(ImageSource::Render(image))
+                                        .debug_selector(move || name)
+                                        .id(SharedString::from(format!("whats-new-img-{n}-{k}")))
+                                        .role(Role::Image)
+                                        .aria_label(SharedString::from(alt.clone()))
+                                        .w(px(w))
+                                        .h(px(h))
+                                        .object_fit(ObjectFit::Contain)
+                                        .rounded(px(RADIUS_ROW_TIGHT)),
+                                ),
                             )
                             .into_any_element()
                     }
