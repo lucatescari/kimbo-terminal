@@ -1,5 +1,5 @@
 //! `KIMBO_NEXT_SELF_TEST=1 kimbo-next --self-test <out.json> [--self-test-theme <file.json>]
-//! [--self-test-catalog <dir>]`: the
+//! [--self-test-catalog <dir>] [--self-test-claude <kimbo-next:// URL>]`: the
 //! app as `run()` starts it (today's settings, theme and tabs from `$HOME`),
 //! driven through the user's paths, then a JSON report and a quit.
 //!
@@ -43,6 +43,23 @@
 //! 15. Save every pane's scrollback as Quit does, count the own
 //!     `sessions/` files, write the report, then quit through the `Quit`
 //!     handler's path (which saves once more).
+//!
+//! With `--self-test-claude <url>` the Claude script runs instead (plan 6
+//! Task 30), with Claude's environment and monitor started as `run()`
+//! starts them:
+//! C1. Wait for the first tab's first frame and type `claude` in it (the
+//!     test puts a fake `claude` first on `PATH`).
+//! C2. Wait until the pane's HUD strip shows the session, then for three
+//!     more HUD ticks.
+//! C3. Turn on "Show subscription plan" (a UI pref: the store writes own
+//!     `ui-prefs.json`) and wait for a strip that shows the plan.
+//! C4. Hand `url` to the app's URL handler as AppKit would, answer its
+//!     question with Open, and wait for the new tab's folder title. The
+//!     app is hidden again afterwards, so typing elsewhere never reaches
+//!     its shells.
+//! C5. Ask to quit (the `Quit` action) while `claude` runs in the first
+//!     tab: the quit question shows; answer Cancel and check nothing
+//!     closed. The report is written, then the app quits as in step 15.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -76,6 +93,9 @@ pub struct SelfTestArgs {
     pub theme: Option<PathBuf>,
     /// A folder with `index.json` and the theme files it lists.
     pub catalog: Option<PathBuf>,
+    /// The `kimbo-next://` link the Claude script opens; runs that script
+    /// instead of the steps above.
+    pub claude: Option<String>,
 }
 
 /// The env var that must be `1` for `--self-test` to run.
@@ -94,7 +114,7 @@ pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs,
     let self_test_flag = |a: &&String| {
         matches!(
             a.as_str(),
-            "--self-test" | "--self-test-theme" | "--self-test-catalog"
+            "--self-test" | "--self-test-theme" | "--self-test-catalog" | "--self-test-claude"
         )
     };
     let flag = args.iter().find(self_test_flag)?;
@@ -106,8 +126,16 @@ pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs,
     let mut out = None;
     let mut theme = None;
     let mut catalog = None;
+    let mut claude = None;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
+        if flag == "--self-test-claude" {
+            match it.next() {
+                Some(value) if !value.starts_with("--") => claude = Some(value.clone()),
+                _ => return Some(Err(format!("{flag} needs a URL"))),
+            }
+            continue;
+        }
         let slot = match flag.as_str() {
             "--self-test" => &mut out,
             "--self-test-theme" => &mut theme,
@@ -126,6 +154,7 @@ pub fn parse_args(enabled: bool, args: &[String]) -> Option<Result<SelfTestArgs,
         out,
         theme,
         catalog,
+        claude,
     }))
 }
 
@@ -241,10 +270,27 @@ pub fn run(args: SelfTestArgs) -> i32 {
                 }
             }
         }
+        if args.claude.is_some() {
+            // As `run()`: Claude's files read from `$HOME`, its commands
+            // on `$PATH`, the monitor and the branch watcher started.
+            crate::claude::install(
+                cx,
+                crate::claude::ClaudeEnv {
+                    home: crate::claude::ClaudeHome::from_env(),
+                    path: std::env::var_os("PATH").unwrap_or_default(),
+                    shell: std::env::var("SHELL")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "/bin/zsh".into()),
+                },
+            );
+            crate::claude::monitor::ClaudeMonitor::start(cx);
+            crate::claude::lineage::start(cx);
+        }
         cx.spawn(
-            async move |cx: &mut AsyncApp| match drive(&args, cx).await {
+            async move |cx: &mut AsyncApp| match run_script(&args, cx).await {
                 Ok(report) => {
-                    let written = serde_json::to_vec_pretty(&report.to_json())
+                    let written = serde_json::to_vec_pretty(&report)
                         .map_err(anyhow::Error::from)
                         .and_then(|bytes| Ok(std::fs::write(&args.out, bytes)?));
                     if let Err(error) = written {
@@ -269,6 +315,140 @@ pub fn run(args: SelfTestArgs) -> i32 {
         .detach();
     });
     0
+}
+
+/// The report of whichever script `args` asks for.
+async fn run_script(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<serde_json::Value> {
+    match &args.claude {
+        Some(url) => drive_claude(url, cx).await,
+        None => Ok(drive(args, cx).await?.to_json()),
+    }
+}
+
+/// The Claude script, steps C1 to C5 (see the module doc).
+async fn drive_claude(url: &str, cx: &mut AsyncApp) -> anyhow::Result<serde_json::Value> {
+    use crate::claude::monitor::ClaudeMonitor;
+
+    let window = cx
+        .update(|cx| {
+            let options = gpui::WindowOptions {
+                focus: false,
+                ..crate::main_window_options(cx)
+            };
+            crate::window::open_window_with(options, cx)
+        })
+        .await?;
+    let any: AnyWindowHandle = window.into();
+    let tabs_at_start = window.read_with(cx, |root, _| root.tabs().len())?;
+    anyhow::ensure!(tabs_at_start > 0, "no tab opened");
+
+    // C1.
+    window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
+    wait_for_frame(&window, 0, cx).await?;
+    let pane = window.read_with(cx, |root, _| root.tabs().panes(0).active())?;
+    send(&window, 0, b"claude\n", cx)?;
+
+    // C2.
+    let strip = |cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            ClaudeMonitor::global(cx)
+                .pane(pane)
+                .and_then(|p| Some((p.status.session_id.clone(), p.segments.clone()?)))
+                .map(|(id, s)| (id, s.into_iter().map(|s| s.text).collect::<Vec<_>>()))
+        })
+    };
+    let session = loop {
+        if let Some((id, texts)) = strip(cx) {
+            let short: String = id.chars().take(8).collect();
+            if texts.contains(&short) {
+                break id;
+            }
+        }
+        cx.background_executor().timer(POLL).await;
+    };
+    let probes_seen = cx.update(|cx| ClaudeMonitor::global(cx).hud_probes());
+    while cx.update(|cx| ClaudeMonitor::global(cx).hud_probes()) < probes_seen + 3 {
+        cx.background_executor().timer(POLL).await;
+    }
+    let hud_ticks = cx.update(|cx| ClaudeMonitor::global(cx).hud_probes()) - probes_seen;
+    let (_, hud) = strip(cx).ok_or_else(|| anyhow::anyhow!("the strip went away"))?;
+
+    // C3.
+    cx.update(|cx| settings::update(cx, |s| s.prefs.claude_hud_show_plan = true));
+    let hud_with_plan = loop {
+        if let Some((_, texts)) = strip(cx) {
+            if texts.iter().any(|t| t.ends_with(")") && t.contains(" (")) {
+                break texts;
+            }
+        }
+        cx.background_executor().timer(POLL).await;
+    };
+    wait_settings_saved(cx).await;
+
+    // C4. The link asks first; Open.
+    cx.update(|cx| crate::os::handle_open_urls(vec![url.to_string()], cx));
+    let asked = loop {
+        let dialog = window.read_with(cx, |root, _| root.confirm().cloned())?;
+        if let Some(dialog) = dialog {
+            break dialog;
+        }
+        cx.background_executor().timer(POLL).await;
+    };
+    let link_question = asked.read_with(cx, |d, _| d.spec().title.to_string());
+    asked.update(cx, |d, cx| d.answer(true, cx));
+    while window.read_with(cx, |root, _| root.tabs().len())? != tabs_at_start + 1 {
+        cx.background_executor().timer(POLL).await;
+    }
+    // The question brought the app to the front: give the focus back.
+    cx.update(|cx| cx.hide());
+    let link_ix = tabs_at_start;
+    wait_for_frame(&window, link_ix, cx).await?;
+    send(&window, link_ix, TITLE_COMMAND, cx)?;
+    let link_tab_title = wait_for_label(&window, link_ix, cx, |l| l.starts_with('/')).await?;
+
+    // C5. Quit with claude running in the first tab, then Cancel.
+    window.update(cx, |root, window, cx| root.activate_tab(0, window, cx))?;
+    let tabs_before_quit = window.read_with(cx, |root, _| root.tabs().len())?;
+    cx.update_window(any, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_action(Box::new(crate::Quit), cx)
+    })?;
+    let question = loop {
+        let dialog = window.read_with(cx, |root, _| root.confirm().cloned())?;
+        if let Some(dialog) = dialog {
+            break dialog;
+        }
+        cx.background_executor().timer(POLL).await;
+    };
+    let (quit_question, quit_body) = question.read_with(cx, |d, _| {
+        (d.spec().title.to_string(), d.spec().body.to_string())
+    });
+    question.update(cx, |d, cx| d.answer(false, cx));
+    while window.read_with(cx, |root, _| root.confirm().is_some())?
+        || cx.update(|cx| crate::quit_pending(cx))
+    {
+        cx.background_executor().timer(POLL).await;
+    }
+    let tabs_after_cancel = window.read_with(cx, |root, _| root.tabs().len())?;
+    let claude_still_runs = cx.update(|cx| ClaudeMonitor::global(cx).pane(pane).is_some());
+
+    while window.read_with(cx, |root, _| root.saves_pending())? {
+        cx.background_executor().timer(POLL).await;
+    }
+    wait_settings_saved(cx).await;
+    Ok(serde_json::json!({
+        "session": session,
+        "hud_ticks": hud_ticks,
+        "hud": hud,
+        "hud_with_plan": hud_with_plan,
+        "link_question": link_question,
+        "link_tab_title": link_tab_title,
+        "tabs_before_quit": tabs_before_quit,
+        "quit_question": quit_question,
+        "quit_body": quit_body,
+        "tabs_after_cancel": tabs_after_cancel,
+        "claude_still_runs": claude_still_runs,
+    }))
 }
 
 async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report> {
@@ -727,7 +907,8 @@ mod tests {
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
                 theme: None,
-                catalog: None
+                catalog: None,
+                claude: None
             }))
         );
         assert_eq!(
@@ -738,7 +919,8 @@ mod tests {
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
                 theme: Some("/t.json".into()),
-                catalog: None
+                catalog: None,
+                claude: None
             }))
         );
         assert_eq!(
@@ -749,7 +931,8 @@ mod tests {
             Some(Ok(SelfTestArgs {
                 out: "/o.json".into(),
                 theme: None,
-                catalog: Some("/c".into())
+                catalog: Some("/c".into()),
+                claude: None
             }))
         );
         assert!(matches!(

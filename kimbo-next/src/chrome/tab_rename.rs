@@ -16,7 +16,7 @@
 use gpui::prelude::*;
 use gpui::{
     actions, anchored, deferred, div, point, px, AnyElement, App, Div, Entity, FontWeight,
-    KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role, Subscription, Window,
+    KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role, Stateful, Subscription, Window,
 };
 use kimbo_config::look::GEIST;
 
@@ -39,6 +39,8 @@ pub const TITLE_MAX_CHARS: usize = 64;
 
 /// The menu's only item.
 pub const RENAME_ITEM: &str = "Rename";
+/// The rename field's placeholder and VoiceOver name.
+pub const FIELD_LABEL: &str = "Tab name";
 
 const FIELD_HEIGHT: f32 = 22.0;
 const FIELD_PAD_X: f32 = 6.0;
@@ -150,7 +152,7 @@ impl KimboWindow {
         let initial = self.tabs().label(ix);
         let field = cx.new(|cx| {
             let mut field =
-                QueryField::new("Tab name".into(), cx).with_text_size(FieldTextSize::Desc);
+                QueryField::new(FIELD_LABEL.into(), cx).with_text_size(FieldTextSize::Desc);
             field.set_text(&initial, cx);
             field.select_all_text(cx);
             field
@@ -221,7 +223,7 @@ pub fn editor(
     root: &Entity<KimboWindow>,
     window: &Window,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let shown = rename.field.read(cx).text().to_string();
     let min = text::shaped_width(
         window,
@@ -236,7 +238,13 @@ pub fn editor(
     let cancel = root.downgrade();
     let outside = root.downgrade();
     div()
+        .id("tab-rename")
         .debug_selector(|| "tab-rename".into())
+        // VoiceOver reads it as a text field named for what it edits,
+        // with the text typed so far.
+        .role(Role::TextInput)
+        .aria_label(FIELD_LABEL)
+        .aria_value(shown)
         .key_context(KEY_CONTEXT)
         .relative()
         .flex()

@@ -170,7 +170,7 @@ fn tab(
     ix: usize,
     shift: f32,
     look: &Look,
-    editor: Option<Div>,
+    editor: Option<Stateful<Div>>,
     root: &Entity<KimboWindow>,
     window: &Window,
     motion: Motion,

@@ -24,7 +24,7 @@ mod support;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, WindowHandle};
+use gpui::{AppContext as _, AsyncApp, WindowHandle};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -36,7 +36,7 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 10] = [
+const TESTS: [&str; 11] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
@@ -47,6 +47,7 @@ const TESTS: [&str; 10] = [
     "themes_are_exposed_to_voiceover",
     "confirm_dialog_is_exposed_to_voiceover",
     "claude_page_is_exposed_to_voiceover",
+    "new_surfaces_are_labelled",
 ];
 
 type TestResult = Result<(), String>;
@@ -1077,6 +1078,251 @@ async fn confirm_dialog_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult
     Ok(())
 }
 
+/// Plan 6's surfaces as VoiceOver reads them, in the real window:
+/// - the Claude HUD strip is a group "Claude Code session" whose copyable
+///   spans are buttons "Copy email" and "Copy resume command" (a second
+///   window, whose pane runs no Claude, shows no strip);
+/// - the mascot is an image "Kimbo"; its right click menu is a menu
+///   "Kimbo menu" with its two items;
+/// - the tab rename field is a text field "Tab name" reading the name;
+/// - the scrollbar, drawn after a scroll, is decorative: no scroll bar or
+///   other node for it;
+/// - the quit question is a dialog (window, dialog subrole) named by its
+///   title, with the "Don't ask again" checkbox and its two buttons.
+async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::claude::account::AccountInfo;
+    use kimbo_next::claude::hud::{hud_segments, ClaudeStatus, HudPrefs};
+    use kimbo_next::claude::monitor::{ClaudeMonitor, PaneClaude};
+
+    // The mascot on (the first test of this app turns it off in the
+    // shared look).
+    cx.update(|cx| {
+        let mut look = kimbo_next::look::current(cx).clone();
+        look.mascot.enabled = true;
+        kimbo_next::look::install(cx, look);
+    });
+    let (other, other_view) = open(cx).await?;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+
+    // The HUD, in this window's pane only.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let status = ClaudeStatus {
+        session_id: "6523937f-34ba-4eec-b5f8-615d4958802f".into(),
+        model: Some("claude-opus-5-5".into()),
+        started_at_ms: now - 5 * 60_000,
+        input_tokens: 1_000,
+        output_tokens: 2_000,
+        permission_mode: None,
+        message_count: 1,
+        tool_count: 0,
+    };
+    let account = AccountInfo {
+        logged_in: true,
+        email: Some("ada@example.com".into()),
+        subscription_type: Some("max".into()),
+    };
+    let prefs = HudPrefs {
+        enabled: true,
+        extended: false,
+        show_plan: false,
+    };
+    let segments = hud_segments(Some(&status), Some(&account), None, prefs, now)
+        .ok_or("the fixture gives no strip")?;
+    let pane = window
+        .update(cx, |root, _, _| {
+            let tabs = root.tabs();
+            tabs.panes(tabs.active()).active()
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    cx.update(|cx| {
+        ClaudeMonitor::show_for_test(
+            cx,
+            pane,
+            Some(PaneClaude {
+                status,
+                segments: Some(segments),
+            }),
+        )
+    });
+    let hud = "Claude Code session";
+    let strip_of = |tree: &[(Node, Retained<AnyObject>)]| {
+        tree.iter()
+            .find(|(n, _)| n.role == "AXGroup" && n.label == hud)
+            .map(|(_, e)| e.clone())
+    };
+    let strip_complete = |tree: &[(Node, Retained<AnyObject>)]| {
+        strip_of(tree).is_some_and(|s| {
+            let inner = walk(&s);
+            has(&inner, "AXButton", "Copy email") && has(&inner, "AXButton", "Copy resume command")
+        })
+    };
+    let tree = tree_when(cx, window, &view, strip_complete).await;
+    if !strip_complete(&tree) {
+        return Err(format!("no labelled HUD strip: {}", dump(&tree)));
+    }
+    if walk(&other_view).iter().any(|(n, _)| n.label == hud) {
+        return Err("the other window shows a HUD strip".into());
+    }
+
+    // The mascot and its menu (a right click on the badge, through gpui's
+    // input path).
+    let size = window
+        .update(cx, |_, window, _| window.viewport_size())
+        .map_err(|e| format!("window closed: {e}"))?;
+    let corner = cx.update(|cx| kimbo_next::look::current(cx).mascot.corner);
+    let origin = kimbo_next::chrome::mascot::badge_origin(corner, size);
+    let at = gpui::point(
+        origin.x + gpui::px(kimbo_next::look::metrics::BADGE_WIDTH / 2.0),
+        origin.y + gpui::px(kimbo_next::look::metrics::BADGE_HEIGHT / 2.0),
+    );
+    for input in [
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Right,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Right,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 1,
+        }),
+    ] {
+        // Not through the root view's update: the handlers update it.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(input, cx);
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    }
+    let mascot = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, "AXImage", "Kimbo")
+            && has(tree, "AXMenu", "Kimbo menu")
+            && has(tree, "AXMenuItem", "Hide for this session")
+            && has(tree, "AXMenuItem", "Kimbo settings\u{2026}")
+    };
+    let tree = tree_when(cx, window, &view, mascot).await;
+    if !mascot(&tree) {
+        return Err(format!("no labelled mascot and menu: {}", dump(&tree)));
+    }
+    // Escape closes the menu (its own key, through the window).
+    cx.update_window(window.into(), |_, window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("a key"), cx);
+    })
+    .map_err(|e| format!("window closed: {e}"))?;
+
+    // The tab rename field.
+    let name = window
+        .update(cx, |root, window, cx| {
+            root.start_rename(0, window, cx);
+            root.tabs().label(0)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let field = |tree: &[(Node, Retained<AnyObject>)]| {
+        find(tree, "AXTextField", "Tab name").is_some_and(|f| value(f) == name)
+    };
+    let tree = tree_when(cx, window, &view, field).await;
+    if !field(&tree) {
+        return Err(format!(
+            "no text field \"Tab name\" reading {name:?}: {}",
+            dump(&tree)
+        ));
+    }
+    window
+        .update(cx, |root, window, cx| root.cancel_rename(window, cx))
+        .map_err(|e| format!("window closed: {e}"))?;
+
+    // The scrollbar: history, a scroll back, a frame that draws the thumb.
+    let term = window
+        .update(cx, |root, _, _| root.terminal().cloned())
+        .map_err(|e| format!("window closed: {e}"))?
+        .ok_or("no terminal")?;
+    term.update(cx, |v, cx| {
+        v.send_input(
+            b"i=0; while [ $i -lt 200 ]; do echo line $i; i=$((i+1)); done\n",
+            cx,
+        )
+    });
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let history = term.read_with(cx, |v, _| v.pane().engine().history_len());
+        if history > 50 {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(format!("only {history} rows of history"));
+        }
+        wait(cx, 50).await;
+    }
+    term.update(cx, |v, cx| {
+        v.scroll_lines(20);
+        cx.notify();
+    });
+    let deadline = Instant::now() + WAIT;
+    while term.read_with(cx, |v, _| v.drawn_scrollbar().is_none()) {
+        if Instant::now() > deadline {
+            return Err("the scrollbar was never drawn".into());
+        }
+        let _ = window.update(cx, |_, window, _| window.refresh());
+        wait(cx, 20).await;
+    }
+    let tree = walk(&view);
+    if let Some((n, _)) = tree
+        .iter()
+        .find(|(n, _)| n.role == "AXScrollBar" || n.label.to_lowercase().contains("scroll"))
+    {
+        return Err(format!("the scrollbar is exposed as {n:?}"));
+    }
+
+    // The quit question.
+    let copy = kimbo_next::confirm::copy_for(kimbo_next::confirm::ConfirmKind::Quit, &[]);
+    let title = copy.title.clone();
+    let asked = window
+        .update(cx, |root, win, cx| {
+            root.confirm_close(copy, |_, _, _, _| {}, win, cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    if !asked {
+        return Err("the quit dialog did not open".into());
+    }
+    let dialog_of = |tree: &[(Node, Retained<AnyObject>)]| {
+        tree.iter()
+            .find(|(n, _)| n.label == title)
+            .map(|(_, e)| e.clone())
+    };
+    let complete = |tree: &[(Node, Retained<AnyObject>)]| {
+        dialog_of(tree).is_some_and(|d| {
+            let inner = walk(&d);
+            has(&inner, "AXButton", "Cancel")
+                && has(&inner, "AXButton", "Quit")
+                && has(&inner, SWITCH_ROLE, "Don't ask again")
+        })
+    };
+    let tree = tree_when(cx, window, &view, complete).await;
+    let Some(dialog) = dialog_of(&tree).filter(|_| complete(&tree)) else {
+        return Err(format!("no complete dialog {title:?}: {}", dump(&tree)));
+    };
+    let role = string(&dialog, true);
+    // SAFETY: `accessibilitySubrole` returns an optional NSString.
+    let subrole: Option<Retained<NSString>> = unsafe { msg_send![&*dialog, accessibilitySubrole] };
+    let subrole = subrole.map(|s| s.to_string()).unwrap_or_default();
+    if (role.as_str(), subrole.as_str()) != (DIALOG_ROLE, "AXDialog") {
+        return Err(format!("the quit dialog's role is {role} / {subrole}"));
+    }
+    if title != "Quit Kimbo Next?" {
+        return Err(format!("the quit title is {title:?}"));
+    }
+    let _ = other;
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "palette_is_exposed_to_voiceover" => palette_is_exposed_to_voiceover(cx).await,
@@ -1095,6 +1341,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
             confirm_dialog_is_exposed_to_voiceover(cx).await
         }
         "claude_page_is_exposed_to_voiceover" => claude_page_is_exposed_to_voiceover(cx).await,
+        "new_surfaces_are_labelled" => new_surfaces_are_labelled(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

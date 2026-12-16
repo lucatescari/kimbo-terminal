@@ -15,6 +15,17 @@
 //! `info_plist_declares_scheme_and_folders`: the bundle's Info.plist, read
 //! with `plutil`, declares the URL scheme and folders.
 //!
+//! `menu_keys_during_a_confirm_dialog_run_nothing`: ⌘T, ⌘W and ⌘Q typed
+//! while a confirm dialog is up go through AppKit's real menu
+//! (`support::ime::press_key`, `-[NSApplication sendEvent:]` in-process)
+//! and do nothing: one dialog, the same tabs, the app still running.
+//!
+//! `dock_reopen_opens_a_window`: a Dock click with no window open reaches
+//! the app delegate as `applicationShouldHandleReopen:hasVisibleWindows:`;
+//! the test sends it in-process and checks one window opened, and that a
+//! second click with that window open (minimized, as AppKit reports it)
+//! opens none.
+//!
 //! `harness = false`: a real gpui `Application` must run on the process's
 //! main thread. A watchdog ends the process with a failure after
 //! [`TIMEOUT`]. Pass a substring to run only matching tests.
@@ -33,14 +44,24 @@ use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
 
 use support::appkit::{gpui_view, ns_window};
+use support::ime;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-const TESTS: [&str; 3] = [
+const TESTS: [&str; 5] = [
     "view_accepts_first_mouse",
     "app_delegate_open_urls_reaches_kimbo",
     "info_plist_declares_scheme_and_folders",
+    "menu_keys_during_a_confirm_dialog_run_nothing",
+    "dock_reopen_opens_a_window",
 ];
+
+/// `NSEventModifierFlagCommand`.
+const CMD: usize = 1 << 20;
+/// macOS virtual key codes (`kVK_ANSI_*`).
+const KEY_T: u16 = 17;
+const KEY_W: u16 = 13;
+const KEY_Q: u16 = 12;
 
 type TestResult = Result<(), String>;
 
@@ -251,6 +272,141 @@ async fn info_plist_declares_scheme_and_folders(_cx: &mut AsyncApp) -> TestResul
     Ok(())
 }
 
+fn kimbo_windows(cx: &mut AsyncApp) -> Vec<WindowHandle<KimboWindow>> {
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<KimboWindow>())
+            .collect()
+    })
+}
+
+/// A close question over the window; ⌘T, ⌘W and ⌘Q pressed through
+/// AppKit (the menu's key equivalents) while it is up. Afterwards the
+/// same dialog is the only one, the window has the tabs it had, no window
+/// opened or closed and the app still runs.
+async fn menu_keys_during_a_confirm_dialog_run_nothing(cx: &mut AsyncApp) -> TestResult {
+    let window = open(cx).await?;
+    let ns = window
+        .update(cx, |_, window, _| ns_window(window))
+        .map_err(closed)??;
+    let copy = kimbo_next::confirm::copy_for(kimbo_next::confirm::ConfirmKind::ClosePane, &[]);
+    let asked = window
+        .update(cx, |root, win, cx| {
+            root.confirm_close(copy, |_, _, _, _| {}, win, cx)
+        })
+        .map_err(closed)?;
+    if !asked {
+        return Err("the dialog did not open".into());
+    }
+    let dialog_id = |cx: &mut AsyncApp| {
+        window
+            .update(cx, |root, _, _| root.confirm().map(|d| d.entity_id()))
+            .map_err(closed)
+    };
+    let first = dialog_id(cx)?.ok_or("no dialog")?;
+    let tabs = window
+        .update(cx, |root, _, _| root.tabs().len())
+        .map_err(closed)?;
+    let windows = kimbo_windows(cx).len();
+    cx.update(|cx| cx.set_global(kimbo_next::QuitRequests::default()));
+    for (code, chars, name) in [(KEY_T, "t", "⌘T"), (KEY_W, "w", "⌘W"), (KEY_Q, "q", "⌘Q")] {
+        ime::press_key(&ns, code, chars, CMD);
+        wait(cx, 300).await;
+        let now = dialog_id(cx)?;
+        if now != Some(first) {
+            return Err(format!("after {name} the dialog is {now:?}, was {first:?}"));
+        }
+        let now_tabs = window
+            .update(cx, |root, _, _| root.tabs().len())
+            .map_err(closed)?;
+        if now_tabs != tabs {
+            return Err(format!(
+                "after {name} the window has {now_tabs} tabs, had {tabs}"
+            ));
+        }
+        let now_windows = kimbo_windows(cx).len();
+        if now_windows != windows {
+            return Err(format!("after {name} {now_windows} windows, had {windows}"));
+        }
+        if cx.update(|cx| cx.global::<kimbo_next::QuitRequests>().0) != 0 {
+            return Err(format!("{name} asked the app to quit"));
+        }
+    }
+    let dialog = window
+        .update(cx, |root, _, _| root.confirm().cloned())
+        .map_err(closed)?
+        .ok_or("no dialog")?;
+    dialog.update(cx, |d, cx| d.answer(false, cx));
+    wait(cx, 100).await;
+    let _ = window.update(cx, |_, window, _| window.remove_window());
+    Ok(())
+}
+
+/// Sends `applicationShouldHandleReopen:hasVisibleWindows:` to the app's
+/// delegate, on the main thread, as the Dock does on a click.
+fn send_reopen(visible: bool) -> TestResult {
+    use objc2::runtime::AnyClass;
+    let ns_app = AnyClass::get(c"NSApplication").ok_or("no NSApplication")?;
+    // SAFETY: AppKit on the main thread; the delegate implements the
+    // selector (gpui's app delegate) and returns BOOL.
+    unsafe {
+        let app: *mut AnyObject = msg_send![ns_app, sharedApplication];
+        let delegate: *mut AnyObject = msg_send![app, delegate];
+        if delegate.is_null() {
+            return Err("the app has no delegate".into());
+        }
+        let _: Bool = msg_send![
+            delegate,
+            applicationShouldHandleReopen: app,
+            hasVisibleWindows: Bool::new(visible)
+        ];
+    }
+    Ok(())
+}
+
+/// With every window closed, a Dock click opens exactly one window; a
+/// second click, with that window open (but reported not visible, as
+/// when it is minimized), opens none.
+async fn dock_reopen_opens_a_window(cx: &mut AsyncApp) -> TestResult {
+    for window in cx.update(|cx| cx.windows()) {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    let started = Instant::now();
+    while !cx.update(|cx| cx.windows()).is_empty() {
+        if started.elapsed() > Duration::from_secs(10) {
+            return Err("the windows never closed".into());
+        }
+        wait(cx, 50).await;
+    }
+    send_reopen(false)?;
+    let started = Instant::now();
+    while kimbo_windows(cx).is_empty() {
+        if started.elapsed() > Duration::from_secs(10) {
+            return Err("no window opened on reopen".into());
+        }
+        wait(cx, 50).await;
+    }
+    wait(cx, 500).await;
+    let n = kimbo_windows(cx).len();
+    if n != 1 {
+        return Err(format!("reopen opened {n} windows"));
+    }
+    // AppKit says "no visible windows" too when every window is
+    // minimized (gpui forwards only that case): a window is open, so
+    // Kimbo opens none.
+    send_reopen(false)?;
+    wait(cx, 500).await;
+    let n = kimbo_windows(cx).len();
+    if n != 1 {
+        return Err(format!("a reopen with a window open left {n} windows"));
+    }
+    for window in cx.update(|cx| cx.windows()) {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    Ok(())
+}
+
 async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
     match name {
         "view_accepts_first_mouse" => view_accepts_first_mouse(cx).await,
@@ -258,6 +414,10 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "info_plist_declares_scheme_and_folders" => {
             info_plist_declares_scheme_and_folders(cx).await
         }
+        "menu_keys_during_a_confirm_dialog_run_nothing" => {
+            menu_keys_during_a_confirm_dialog_run_nothing(cx).await
+        }
+        "dock_reopen_opens_a_window" => dock_reopen_opens_a_window(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }
