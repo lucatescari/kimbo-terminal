@@ -220,6 +220,7 @@ fn tab(
     div()
         .id(("tab", ix))
         .debug_selector(move || tab_selector(ix))
+        .probe(tab_selector(ix))
         .relative()
         // A drag in progress: the dragged tab follows the pointer and the
         // others slide to show where it lands.
@@ -305,6 +306,7 @@ fn tab(
                         .id(("tab-close", ix))
                         .debug_selector(move || tab_close_selector(ix)),
                 )
+                .probe(tab_close_selector(ix))
                 .role(Role::Button)
                 .aria_label("Close tab")
                 .tooltip(|_, cx| tooltip(with_chord(cx, "Close", &CloseTab).into(), cx))
