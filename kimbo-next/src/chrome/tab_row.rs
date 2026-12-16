@@ -14,8 +14,8 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    div, point, px, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, Entity,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Window,
+    div, point, px, size, svg, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div,
+    Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Transformation, Window,
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
@@ -81,9 +81,23 @@ struct Motion {
     still: bool,
 }
 
+/// A breathing dot's shape: a circle filling its box, drawn in the text
+/// colour.
+const DOT_SVG: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 6"><circle cx="3" cy="3" r="3" fill="black"/></svg>"#;
+
 /// One breath at `t` of its cycle: 0 at the ends, 1 halfway.
 fn breath(t: f32) -> f32 {
     (1.0 - (std::f32::consts::TAU * t).cos()) / 2.0
+}
+
+/// A breathing dot's pose at breath `f`: scaled about its centre at paint
+/// time and faded. Animating the element's size instead snapped it to
+/// whole device pixels: a 12 px dot stepped through four sizes, and the odd
+/// ones sat half a pixel off centre, so it wobbled and stuttered.
+fn breath_pose(f: f32) -> Transformation {
+    let scale = 1.0 - (1.0 - BREATH_MIN_SCALE) * f;
+    Transformation::scale(size(scale, scale)).with_alpha(1.0 - (1.0 - BREATH_MIN_OPACITY) * f)
 }
 
 /// Tab `ix`'s dot slot showing `dot`, with `tip` as its tooltip; `None`
@@ -104,24 +118,24 @@ fn dot_slot(
         TabDot::Perm => (TokenKey::Yellow, None),
         TabDot::Waiting => (TokenKey::Yellow, Some(WAITING_BREATH_MS)),
     };
-    let inner = div()
-        .flex_none()
-        .size(px(ACTIVITY_DOT))
-        .rounded_full()
-        .bg(look.color(key));
     let inner: AnyElement = match breathe.filter(|_| !motion.still) {
-        Some(ms) => inner
+        Some(ms) => svg()
+            .data(DOT_SVG)
+            .flex_none()
+            .size(px(ACTIVITY_DOT))
+            .text_color(look.color(key))
             .with_animation(
                 ("tab-dot-breath", ms as usize),
                 Animation::new(Duration::from_millis(ms)).repeat(),
-                |el, t| {
-                    let f = breath(t);
-                    el.size(px(ACTIVITY_DOT * (1.0 - (1.0 - BREATH_MIN_SCALE) * f)))
-                        .opacity(1.0 - (1.0 - BREATH_MIN_OPACITY) * f)
-                },
+                |el, t| el.with_transformation(breath_pose(breath(t))),
             )
             .into_any_element(),
-        None => inner.into_any_element(),
+        None => div()
+            .flex_none()
+            .size(px(ACTIVITY_DOT))
+            .rounded_full()
+            .bg(look.color(key))
+            .into_any_element(),
     };
     let ring = (dot == TabDot::Waiting && motion.reduce).then(|| {
         let mut colour = look.color(TokenKey::Yellow);
