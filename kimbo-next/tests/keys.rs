@@ -328,11 +328,11 @@ async fn own_config_file_wins_over_todays(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T opens a tab");
 }
 
-/// Unknown ids, chords without ⌘, reserved keys, garbage and chords an
-/// earlier action holds are all dropped; the first owner in registry order
-/// wins. A broken config.toml leaves the defaults.
+/// Unknown ids, chords without ⌘, reserved keys, garbage and chords
+/// another action holds are all dropped, as the Keybindings page refuses
+/// them. A broken config.toml leaves the defaults.
 #[gpui::test]
-async fn bad_overrides_are_ignored_first_owner_wins(cx: &mut TestAppContext) {
+async fn bad_overrides_are_ignored_a_key_stays_with_its_owner(cx: &mut TestAppContext) {
     let home = install(cx);
     write_file(
         &home,
@@ -362,29 +362,64 @@ async fn bad_overrides_are_ignored_first_owner_wins(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-d");
     assert_eq!(pane_count(&mut vcx, handle), 2, "⌘D still splits");
 
-    // An override that takes a later action's default leaves that action
-    // with no key, and its menu item with no shortcut.
+    // An override never takes the default of an action left alone: ⌘D
+    // still splits, ⌘T still opens a tab, both menu items keep their keys.
     write_file(
         &home,
         LEGACY_CONFIG,
         "[keybindings.bindings]\nnew_tab = \"cmd-d\"\n",
     );
     install_from(cx, &home);
+    assert_eq!(overrides(cx), BTreeMap::new());
     vcx.simulate_keystrokes("cmd-d");
-    assert_eq!(tab_count(&mut vcx, handle), 3, "⌘D opens a tab");
-    assert_eq!(pane_count(&mut vcx, handle), 1, "and splits nothing");
-    assert_eq!(
-        cx.update(|cx| keymap::active_chord(cx, "split_vertical")),
-        None
-    );
-    assert_menu(cx, "View", "Split Right", None);
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘D opens no tab");
+    assert_eq!(pane_count(&mut vcx, handle), 3, "⌘D splits");
+    assert_menu(cx, "View", "Split Right", Some("cmd-d"));
+    assert_menu(cx, "File", "New Tab", Some("cmd-t"));
 
     // A config.toml that is not TOML: defaults.
     write_file(&home, LEGACY_CONFIG, "not toml [[");
     install_from(cx, &home);
     assert_eq!(overrides(cx), BTreeMap::new());
     vcx.simulate_keystrokes("cmd-t");
-    assert_eq!(tab_count(&mut vcx, handle), 4, "⌘T opens a tab");
+    assert_eq!(tab_count(&mut vcx, handle), 3, "⌘T opens a tab");
+}
+
+/// The bug: a pre-release Kimbo wrote this block into config.toml, with
+/// `close_tab = "cmd-w"` nobody chose. In a tab with two panes, ⌘W closed
+/// the whole tab. It must close the focused pane and keep the tab, as
+/// File > Close Pane shows ⌘W; ⌘⇧W still closes the tab.
+#[gpui::test]
+async fn stale_close_tab_on_cmd_w_does_not_close_the_tab(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let block = "[keybindings.bindings]\n\
+         close_tab = \"cmd-w\"\n\
+         find = \"cmd+f\"\n\
+         new_tab = \"cmd+t\"\n\
+         next_tab = \"cmd-shift-]\"\n\
+         prev_tab = \"cmd-shift-[\"\n\
+         quit = \"cmd-q\"\n\
+         split_horizontal = \"cmd+shift+d\"\n\
+         split_vertical = \"cmd-d\"\n";
+    write_file(&home, LEGACY_CONFIG, block);
+    write_file(&home, OWN_CONFIG, block);
+    install_from(cx, &home);
+    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
+    vcx.simulate_keystrokes("cmd-t");
+    assert_eq!(tab_count(&mut vcx, handle), 2);
+    vcx.simulate_keystrokes("cmd-d");
+    assert_eq!(pane_count(&mut vcx, handle), 2, "two panes");
+
+    vcx.simulate_keystrokes("cmd-w");
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘W kept the tab");
+    assert_eq!(pane_count(&mut vcx, handle), 1, "⌘W closed one pane");
+    assert_menu(cx, "File", "Close Pane", Some("cmd-w"));
+    assert_menu(cx, "File", "Close Tab", Some("cmd-shift-w"));
+
+    vcx.simulate_keystrokes("cmd-shift-w");
+    settle(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 1, "⌘⇧W closes the tab");
 }
 
 /// A rebind made once reaches every window: the new chord splits in B,
