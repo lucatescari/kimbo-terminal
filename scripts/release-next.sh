@@ -13,6 +13,8 @@ set -euo pipefail
 # briefly missing, and two overlapping runs could pick the same version.
 #
 # Environment: KIMBO_ALLOW_DIRTY=1, KIMBO_SKIP_AUDIT=1 (as release.sh),
+# KIMBO_NEXT_SKIP_TESTS=1 (skips only `cargo test`, whose GUI targets open
+# windows; fmt, clippy and the data rule still run),
 # KIMBO_NEXT_MANIFEST_URL (file:// allowed, for tests; --dry-run only).
 
 RED='\033[0;31m'
@@ -161,7 +163,11 @@ echo -e "${CYAN}Running gates...${NC}"
   cd "$NEXT_DIR"
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo test
+  if [[ "${KIMBO_NEXT_SKIP_TESTS:-}" == "1" ]]; then
+    echo -e "${YELLOW}Skipping cargo test (KIMBO_NEXT_SKIP_TESTS=1). This preview is untested.${NC}"
+  else
+    cargo test
+  fi
   scripts/check-data-rule.sh
 )
 
