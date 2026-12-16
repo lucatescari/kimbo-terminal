@@ -398,7 +398,8 @@ fn settings_card_ring_follows_the_switch() {
     open_appearance(&mut cx, b);
     let scale = scale_factor(&mut cx, b);
 
-    // Before: kimbo-dark's card is selected (fg), classic light's is not.
+    // Before: kimbo-dark's card is selected (the kit's accent ring),
+    // classic light's is not.
     let image = reveal(&mut cx, b, &[DARK_CARD, LIGHT_CARD]);
     let card_of = |t: &kimbo_config::look::Tokens| {
         let ground = composite(t.bg, CLEAR);
@@ -407,9 +408,9 @@ fn settings_card_ring_follows_the_switch() {
     let t = &dark.tokens;
     assert_within(
         ring_pixel(&image, scale, bounds(b, DARK_CARD)),
-        composite(t.fg, card_of(t)),
+        composite(t.accent, card_of(t)),
         1,
-        "before: kimbo-dark's ring is fg",
+        "before: kimbo-dark's ring is accent",
     );
     assert_within(
         ring_pixel(&image, scale, bounds(b, LIGHT_CARD)),
@@ -425,9 +426,9 @@ fn settings_card_ring_follows_the_switch() {
     let t = &light.tokens;
     assert_within(
         ring_pixel(&image, scale, bounds(b, LIGHT_CARD)),
-        composite(t.fg, card_of(t)),
+        composite(t.accent, card_of(t)),
         1,
-        "B after the switch: classic light's ring is its 1.5 px fg",
+        "B after the switch: classic light's ring is its accent",
     );
     assert_within(
         ring_pixel(&image, scale, bounds(b, DARK_CARD)),

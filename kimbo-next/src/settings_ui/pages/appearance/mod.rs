@@ -14,8 +14,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subscription, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::widgets::{chips, pick_card, tokens, Probe, Select, SelectEvent};
-use crate::look::{self, text, TokenKey};
+use crate::look::widgets::{chips, selectable_card, Select, SelectEvent};
+use crate::look::{self, TokenKey};
 use crate::mascot::skin;
 use crate::mascot::Picture;
 use crate::settings::model::Density;
@@ -30,8 +30,7 @@ const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 /// The skin picker's section (a Kimbo Next setting).
 pub const SKIN_SECTION: &str = "Choose your Kimbo";
 /// A skin card's picture box (the mascot contained in it).
-const SKIN_PICTURE: (f32, f32) = (72.0, 62.0);
-const SKIN_CARD_WIDTH: f32 = 120.0;
+const SKIN_PICTURE: (f32, f32) = (96.0, 83.0);
 
 pub(super) struct Appearance {
     position: gpui::Entity<Select>,
@@ -80,8 +79,9 @@ impl Appearance {
     }
 }
 
-/// The skin cards: each skin's normal picture and its name; the selected
-/// one is ringed in accent. Picking saves `kimboSkin`, and the mascot in
+/// The skin cards: the kit's selectable card, as the theme cards (same
+/// grid, ring, badge and motion), each skin's normal picture as its media
+/// and its name as its title. Picking saves `kimboSkin`, and the mascot in
 /// every window takes it on its next frame.
 fn skin_cards(selected: &str, focus: &[FocusHandle], cx: &App) -> AnyElement {
     let look = look::current(cx).clone();
@@ -90,38 +90,32 @@ fn skin_cards(selected: &str, focus: &[FocusHandle], cx: &App) -> AnyElement {
         .id("skin-cards")
         .role(gpui::Role::RadioGroup)
         .aria_label(SKIN_SECTION)
-        .flex()
-        .flex_wrap()
-        .gap(gpui::px(tokens::space::MD))
-        .pt(gpui::px(tokens::space::XS))
+        .grid()
+        .grid_cols(grid::GRID_COLUMNS)
+        .gap(gpui::px(grid::GRID_GAP))
         .children(skin::all().into_iter().zip(focus).map(|(s, focus)| {
             let id = s.id;
-            pick_card(
-                gpui::SharedString::from(format!("skin-card-{id}")),
-                s.name,
-                id == selected,
-            )
-            .selector(format!("skin-card:{id}"))
-            .track_focus(focus)
-            .on_pick(move |_, cx| settings::update(cx, |st| st.prefs.kimbo_skin = id.into()))
-            .probe(format!("skin-card:{id}"))
-            .child(
-                gpui::div()
-                    .w(gpui::px(SKIN_CARD_WIDTH - 2.0 * tokens::space::MD))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        gpui::img(s.path(Picture::Normal))
-                            .w(gpui::px(SKIN_PICTURE.0))
-                            .h(gpui::px(SKIN_PICTURE.1))
-                            .object_fit(gpui::ObjectFit::Contain),
-                    ),
-            )
-            .child(
-                text::body(gpui::div())
-                    .text_color(look.color(TokenKey::Fg))
-                    .child(s.name),
-            )
+            selectable_card(format!("skin-card:{id}"), s.name, s.name)
+                .selected(id == selected, format!("skin-active:{id}"))
+                .media(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(gpui::px(grid::PREVIEW_HEIGHT))
+                        .rounded_t(gpui::px(grid::PREVIEW_RADIUS))
+                        .bg(look.color(TokenKey::Raised))
+                        .border_b(gpui::px(crate::look::metrics::LINE))
+                        .border_color(look.color(TokenKey::Line))
+                        .child(
+                            gpui::img(s.path(Picture::Normal))
+                                .w(gpui::px(SKIN_PICTURE.0))
+                                .h(gpui::px(SKIN_PICTURE.1))
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .track_focus(focus)
+                .on_pick(move |_, cx| settings::update(cx, |st| st.prefs.kimbo_skin = id.into()))
         }))
         .into_any_element()
 }
