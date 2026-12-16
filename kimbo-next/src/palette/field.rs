@@ -18,11 +18,11 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, fill, point, px, relative, size, App, Bounds, ContentMask, Context, CursorStyle,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ShapedLine, SharedString,
-    Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, px, relative, size, App, Bounds, ClipboardItem, ContentMask,
+    Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -266,6 +266,16 @@ impl QueryField {
             self.selection_reversed = false;
         }
         self.replace_text_in_range(None, "", window, cx)
+    }
+
+    /// Copies the selected text (⌘C, Edit > Copy). Registered only while
+    /// text is selected, so the menu item follows the selection.
+    fn copy(&mut self, _: &crate::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.content.get(self.selected_range.clone()) {
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            }
+        }
     }
 
     /// Clipboard text, flattened to one line ([`flatten_paste`]), at the
@@ -789,6 +799,9 @@ impl Render for QueryField {
             .on_action(cx.listener(Self::delete_to_start))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::paste))
+            .when(!self.selected_range.is_empty(), |node| {
+                node.on_action(cx.listener(Self::copy))
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -925,6 +938,34 @@ mod tests {
         assert_eq!(text(&host, vcx), "foo bar baz qux end");
         assert_eq!(changes(&host, vcx), 1, "exactly one Changed");
         assert_eq!(caret(&host, vcx), "foo bar baz qux end".len());
+    }
+
+    /// ⌘C copies the field's selected text (today's fields are inputs,
+    /// whose Edit > Copy copies their selection). Without a selection
+    /// Copy has no handler here: the menu item is disabled and the
+    /// clipboard keeps what it held.
+    #[gpui::test]
+    fn copy_copies_the_selected_text(cx: &mut TestAppContext) {
+        let (host, vcx) = host(cx);
+        vcx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        vcx.simulate_input("hello world");
+        let copy_available = |vcx: &mut VisualTestContext| {
+            vcx.update(|w, cx| w.is_action_available(&crate::Copy, cx))
+        };
+        assert!(!copy_available(vcx), "no selection: no Copy");
+        vcx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some("before")
+        );
+        vcx.simulate_keystrokes("cmd-a");
+        assert!(copy_available(vcx), "a selection: Copy");
+        vcx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some("hello world")
+        );
+        assert_eq!(text(&host, vcx), "hello world", "Copy leaves the text");
     }
 
     #[gpui::test]
