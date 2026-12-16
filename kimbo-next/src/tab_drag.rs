@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{point, px, App, ScrollHandle, Task};
 
-use crate::chrome::tab_motion::{keep_in_view, strip_layout, StripLayout, TabMotion};
+use crate::chrome::tab_motion::{
+    keep_in_view, strip_layout, Ease, StripLayout, TabMotion, Tween, TAB_FADE,
+};
 use crate::look::metrics::{TAB_GAP, TAB_ROW_HEIGHT};
 use crate::tabs::{TabId, Tabs};
 
@@ -151,6 +153,11 @@ pub struct TabStrip {
     /// The tab in front is held in view until the row is at rest or the
     /// user scrolls it.
     follow: bool,
+    /// The left and right arrows' opacity: each fades out at its end of
+    /// the scroll (today's `updateScrollArrows`).
+    arrows: [Tween; 2],
+    /// Whether each arrow shows (its fade's target), as last drawn.
+    arrow_shown: [bool; 2],
     anim: Option<Task<()>>,
     auto_scroll: Option<Task<()>>,
     /// The auto-scroll task is still looping.
@@ -173,6 +180,8 @@ impl TabStrip {
             drag: None,
             shown: None,
             follow: false,
+            arrows: [Tween::at(0.0, TAB_FADE, Ease::Standard); 2],
+            arrow_shown: [false; 2],
             anim: None,
             auto_scroll: None,
             auto_running: false,
@@ -264,6 +273,41 @@ impl TabStrip {
         }
         self.scroll.set_offset(point(px(-x), px(0.0)));
         true
+    }
+
+    /// The arrows' opacity in this frame (left, right) and whether a fade
+    /// is still running, for a strip laid out as `layout` with tabs
+    /// `extent` wide, scrolled as [`Self::place`] left it. Today's rule
+    /// (`updateScrollArrows`): while the tabs overflow, the left arrow
+    /// shows once the strip is scrolled from its start and the right one
+    /// until it is within a pixel of its end. Each fades in or out in
+    /// [`TAB_FADE`], at once without `animate`. Their room is kept while
+    /// the tabs overflow, so no tab moves when one shows or hides.
+    pub(crate) fn arrow_fades(
+        &mut self,
+        layout: StripLayout,
+        extent: f32,
+        now: Instant,
+        animate: bool,
+    ) -> ([f32; 2], bool) {
+        let x = self.scrolled();
+        let max = (extent - layout.view).max(0.0);
+        let shown = [layout.overflow && x > 0.5, layout.overflow && x < max - 1.0];
+        let mut running = false;
+        let mut out = [0.0; 2];
+        for k in 0..2 {
+            self.arrows[k].retarget(if shown[k] { 1.0 } else { 0.0 }, now, animate);
+            running |= self.arrows[k].running(now);
+            out[k] = self.arrows[k].value(now);
+        }
+        self.arrow_shown = shown;
+        (out, running)
+    }
+
+    /// Whether the right (`true`) or left overflow arrow shows, as last
+    /// drawn (its fade may still run).
+    pub fn arrow_shown(&self, right: bool) -> bool {
+        self.arrow_shown[usize::from(right)]
     }
 
     /// A wheel or trackpad scroll over the strip: it wins over an arrow's

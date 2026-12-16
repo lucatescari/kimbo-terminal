@@ -464,8 +464,15 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
 }
 
 /// An overflow arrow at one end of the tab strip (the new tab button's
-/// look): scrolls the strip by one tab toward its side.
-fn scroll_arrow(look: &Look, right: bool, root: &Entity<KimboWindow>) -> Stateful<Div> {
+/// look): scrolls the strip by one tab toward its side. Drawn at
+/// `opacity`; at 0 (its end of the scroll) it keeps its place but is no
+/// control: no hover, no click, no tooltip.
+fn scroll_arrow(
+    look: &Look,
+    right: bool,
+    opacity: f32,
+    root: &Entity<KimboWindow>,
+) -> Stateful<Div> {
     let hover = look.color(TokenKey::Hover);
     let (id, label, glyph) = if right {
         ("tab-scroll-right", "Scroll tabs right", Icon::ChevronRight)
@@ -473,6 +480,7 @@ fn scroll_arrow(look: &Look, right: bool, root: &Entity<KimboWindow>) -> Statefu
         ("tab-scroll-left", "Scroll tabs left", Icon::ChevronLeft)
     };
     let root = root.downgrade();
+    let live = opacity > 0.0;
     stop_press(div().id(id).debug_selector(move || id.into()))
         .role(Role::Button)
         .aria_label(label)
@@ -482,11 +490,14 @@ fn scroll_arrow(look: &Look, right: bool, root: &Entity<KimboWindow>) -> Statefu
         .justify_center()
         .size(px(ARROW_BUTTON))
         .rounded_full()
-        .hover(move |style| style.bg(hover))
-        .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
-        .on_click(move |_, _, cx| {
-            let _ = root.update(cx, |this, cx| this.scroll_tabs(right, cx));
+        .opacity(opacity.clamp(0.0, 1.0))
+        .when(live, |el| {
+            el.hover(move |style| style.bg(hover))
+                .on_click(move |_, _, cx| {
+                    let _ = root.update(cx, |this, cx| this.scroll_tabs(right, cx));
+                })
         })
+        .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
 }
 
 /// The command pill: a click opens the command palette, as ⌘K does.
@@ -623,7 +634,11 @@ pub fn tab_row(
         .on_scroll({
             let root = root.downgrade();
             move |_, _, cx| {
-                let _ = root.update(cx, |this, _| this.tab_wheel());
+                // The arrows follow the scroll in the next frame.
+                let _ = root.update(cx, |this, cx| {
+                    this.tab_wheel();
+                    cx.notify();
+                });
             }
         })
         .children(
@@ -653,6 +668,10 @@ pub fn tab_row(
                 }),
         );
     let overflow = layout.overflow;
+    let (fades, fading) = strip.arrow_fades(layout, frame.extent, now, !motion.still);
+    if fading {
+        window.request_animation_frame();
+    }
     let tab_strip = div()
         .id("tab-strip")
         .flex()
@@ -660,9 +679,15 @@ pub fn tab_row(
         .items_center()
         .gap(px(TAB_GAP))
         .min_w_0()
-        .when(overflow, |el| el.child(scroll_arrow(look, false, root)))
+        // While the tabs overflow both arrows keep their room, shown or
+        // not, so an arrow fading in or out never moves a tab.
+        .when(overflow, |el| {
+            el.child(scroll_arrow(look, false, fades[0], root))
+        })
         .child(tab_list)
-        .when(overflow, |el| el.child(scroll_arrow(look, true, root)));
+        .when(overflow, |el| {
+            el.child(scroll_arrow(look, true, fades[1], root))
+        });
     div()
         .flex_none()
         .w_full()
