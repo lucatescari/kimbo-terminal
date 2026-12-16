@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 //
-// The Kimbo Next preview row inside Settings > About. It exists only on the
-// unstable channel and appears or disappears the moment the channel buttons
-// are clicked. Mock setup follows settings-modal.test.ts, plus a fake
+// The Kimbo Next preview row inside Settings > About. It shows on both
+// update channels and stays put when the channel buttons are clicked. Mock setup follows settings-modal.test.ts, plus a fake
 // next_preview backend that keeps one shared download.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -187,26 +186,26 @@ afterEach(() => {
 });
 
 describe("Settings > About: Kimbo Next preview row", () => {
-  it("has no Kimbo Next row on the stable channel", async () => {
+  it("shows the row on the stable channel", async () => {
     await openAbout();
     expect(document.body.textContent).toContain("Update channel");
-    expect(hasRow()).toBe(false);
-    expect(invokeMock.mock.calls.some(([c]) => c === "next_preview_check")).toBe(false);
-  });
-
-  it("shows the row when Unstable is clicked and hides it on Stable", async () => {
-    await openAbout();
-    clickButton("Unstable");
-    await flush();
     expect(hasRow()).toBe(true);
     expect(document.body.textContent).toContain(
       "Try the new Kimbo, rebuilt in Rust. It installs as a separate app and leaves this one as it is.",
     );
     expect(status()).toBe("Version 0.1.4, 41 MB.");
+  });
+
+  it("keeps the row when the channel buttons are clicked", async () => {
+    await openAbout();
+    clickButton("Unstable");
+    await flush();
+    expect(hasRow()).toBe(true);
+    expect(status()).toBe("Version 0.1.4, 41 MB.");
     clickButton("Stable");
     await flush();
-    expect(hasRow()).toBe(false);
-    expect(status()).toBeNull();
+    expect(hasRow()).toBe(true);
+    expect(status()).toBe("Version 0.1.4, 41 MB.");
   });
 
   it("shows the row on open when the channel is unstable", async () => {
@@ -216,21 +215,20 @@ describe("Settings > About: Kimbo Next preview row", () => {
     expect(status()).toBe("Version 0.1.4, 41 MB.");
   });
 
-  it("channel_toggle_mid_download_reattaches", async () => {
-    fake.channel = "unstable";
+  it("channel_toggle_mid_download_keeps_the_download", async () => {
     await openAbout();
     clickButton("Download Kimbo Next");
     await flush();
     emit({ event: "progress", data: { downloaded: 15_938_355, total: 42_991_616 } });
     expect(status()).toBe("Downloading 37%, 15.2 MB of 41.0 MB");
-    clickButton("Stable");
-    await flush();
-    expect(hasRow()).toBe(false);
     clickButton("Unstable");
+    await flush();
+    expect(hasRow()).toBe(true);
+    expect(status()).toBe("Downloading 37%, 15.2 MB of 41.0 MB");
+    clickButton("Stable");
     await flush();
     expect(status()).toBe("Downloading 37%, 15.2 MB of 41.0 MB");
     expect(fake.starts).toBe(1);
-    // The new view follows the same download.
     emit({ event: "progress", data: { downloaded: 21_495_808, total: 42_991_616 } });
     expect(status()).toBe("Downloading 50%, 20.5 MB of 41.0 MB");
   });

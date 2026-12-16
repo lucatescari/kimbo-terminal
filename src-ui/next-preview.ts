@@ -1,4 +1,4 @@
-// The "Kimbo Next preview" row in Settings > About (unstable channel only).
+// The "Kimbo Next preview" row in Settings > About (both update channels).
 //
 // renderNextPreviewRow is pure: it builds the status line, progress bar and
 // buttons for one RowState. mountNextPreview is the controller: it asks the
