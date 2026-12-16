@@ -207,3 +207,192 @@ async fn image_loads_and_failed_image_drops(cx: &mut TestAppContext) {
         "a failed image drops out"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The launch check and About, against a local server.
+
+#[path = "support/update_server.rs"]
+mod update_server;
+
+use kimbo_next::updater::download::Net;
+use kimbo_next::updater::Channel;
+use kimbo_next::whats_new::pick::SEEN_FILE;
+use kimbo_next::whats_new::WhatsNewEnv;
+use update_server::{dead_base, Route, UpServer};
+
+const U: &str = "2.0.0-unstable.";
+
+fn notes(versions: &[u32]) -> Vec<u8> {
+    let mut md = String::from("Notes for the owner.\n\n");
+    for v in versions {
+        md.push_str(&format!("## {U}{v}\nVersion {v}.\n\n"));
+    }
+    md.into_bytes()
+}
+
+fn server(file: &str, versions: &[u32]) -> UpServer {
+    UpServer::start(vec![(
+        Box::leak(format!("whats-new/{file}").into_boxed_str()),
+        Route::Body(notes(versions)),
+    )])
+}
+
+fn env(base: String, home: &std::path::Path, current: u32) -> WhatsNewEnv {
+    WhatsNewEnv {
+        current_version: format!("{U}{current}"),
+        base: format!("{base}whats-new/"),
+        net: Net {
+            allow_http: true,
+            extra_hosts: vec!["127.0.0.1".into()],
+            path_prefix: Some("/whats-new/".into()),
+            ..Net::default()
+        },
+        data: DataPaths::from_home(home),
+        launch_delay: Duration::ZERO,
+        channel: Some(Channel::Unstable),
+        first_run: false,
+    }
+}
+
+fn seen_file(home: &std::path::Path) -> Option<String> {
+    DataPaths::from_home(home)
+        .read_own(SEEN_FILE)
+        .unwrap()
+        .map(|b| String::from_utf8(b).unwrap())
+}
+
+fn write_seen(home: &std::path::Path, v: u32) {
+    kimbo_next::whats_new::pick::write_seen(&DataPaths::from_home(home), &format!("{U}{v}"))
+        .unwrap();
+}
+
+/// Waits (real time: the fetch runs on a thread) until `done`.
+fn wait(
+    vcx: &mut VisualTestContext,
+    what: &str,
+    mut done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !done(vcx) {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        settle(vcx);
+    }
+}
+
+/// Lets a launch check that shows nothing run to its end.
+fn quiet(vcx: &mut VisualTestContext) {
+    for _ in 0..25 {
+        settle(vcx);
+    }
+}
+
+fn versions(vs: &[u32]) -> Vec<String> {
+    vs.iter().map(|v| format!("{U}{v}")).collect()
+}
+
+#[gpui::test]
+async fn update_shows_unseen_entries_and_records_on_close(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[5, 4, 3]);
+    write_seen(&home, 3);
+    let base = srv.base();
+    let e = env(base, &home, 5);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    // The launch window's own open starts the check.
+    let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
+    assert_eq!(shown(&mut vcx, handle), Some(versions(&[5, 4])));
+    assert!(
+        seen_file(&home).unwrap().contains(&format!("{U}3")),
+        "nothing recorded while it is up"
+    );
+    click_on(&mut vcx, "button:Got it");
+    assert_eq!(shown(&mut vcx, handle), None);
+    assert_eq!(seen_file(&home).unwrap(), format!("{{\"seen\":\"{U}5\"}}"));
+}
+
+#[gpui::test]
+async fn no_matching_notes_records_silently(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[5, 4]);
+    write_seen(&home, 5);
+    let e = env(srv.base(), &home, 6);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the record", |_| {
+        seen_file(&home).is_some_and(|s| s.contains(&format!("{U}6")))
+    });
+    assert_eq!(shown(&mut vcx, handle), None);
+}
+
+#[gpui::test]
+async fn offline_shows_and_records_nothing(cx: &mut TestAppContext) {
+    let home = install(cx);
+    write_seen(&home, 3);
+    let e = env(dead_base(), &home, 5);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    quiet(&mut vcx);
+    assert_eq!(shown(&mut vcx, handle), None);
+    assert!(seen_file(&home).unwrap().contains(&format!("{U}3")));
+}
+
+#[gpui::test]
+async fn fresh_install_records_silently(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[5]);
+    let mut e = env(srv.base(), &home, 5);
+    e.first_run = true;
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the record", |_| seen_file(&home).is_some());
+    assert_eq!(shown(&mut vcx, handle), None);
+    assert!(seen_file(&home).unwrap().contains(&format!("{U}5")));
+}
+
+#[gpui::test]
+async fn stable_never_requests_unstable(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = UpServer::start(vec![
+        ("whats-new/stable.md", Route::Body(notes(&[]))),
+        ("whats-new/unstable.md", Route::Body(notes(&[5]))),
+    ]);
+    write_seen(&home, 3);
+    let mut e = env(srv.base(), &home, 5);
+    e.channel = Some(Channel::Stable);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the stable notes", |_| {
+        srv.hits("whats-new/stable.md") > 0
+    });
+    quiet(&mut vcx);
+    assert_eq!(srv.hits("whats-new/unstable.md"), 0);
+    assert_eq!(shown(&mut vcx, handle), None);
+}
+
+#[gpui::test]
+async fn about_reopens_the_newest_five(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let srv = server("unstable.md", &[1, 2, 3, 4, 5, 6, 7]);
+    write_seen(&home, 7);
+    let e = env(srv.base(), &home, 7);
+    cx.update(|cx| kimbo_next::whats_new::install(cx, e));
+    let (handle, mut vcx) = open(cx).await;
+    quiet(&mut vcx);
+    assert_eq!(shown(&mut vcx, handle), None, "seen: nothing at launch");
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_settings(
+                Some(kimbo_next::settings_ui::SettingsPage::About),
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    settle(&mut vcx);
+    click_on(&mut vcx, "button:What's new");
+    wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
+    assert_eq!(shown(&mut vcx, handle), Some(versions(&[7, 6, 5, 4, 3])));
+    click_on(&mut vcx, "button:Got it");
+    assert!(seen_file(&home).unwrap().contains(&format!("{U}7")));
+}

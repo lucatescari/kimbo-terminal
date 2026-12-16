@@ -175,7 +175,10 @@ pub struct KimboWindow {
     whats_new_events: Option<Subscription>,
     /// What's new that arrived while the welcome was up: it shows when the
     /// welcome closes.
-    whats_new_pending: Option<(Vec<Entry>, ImageLoader)>,
+    whats_new_pending: Option<(Vec<Entry>, ImageLoader, Option<crate::whats_new::OnClose>)>,
+    /// Called when the What's new up now is dismissed (the launch check
+    /// records the version then).
+    whats_new_on_close: Option<crate::whats_new::OnClose>,
     /// A confirm dialog ([`crate::confirm`]), while one is up: over
     /// everything but the toasts. Its answer goes to `confirm_answer`.
     confirm: Option<Entity<ConfirmDialog>>,
@@ -590,6 +593,7 @@ impl KimboWindow {
             whats_new: None,
             whats_new_events: None,
             whats_new_pending: None,
+            whats_new_on_close: None,
             confirm: None,
             _confirm_events: None,
             close_check: false,
@@ -2416,17 +2420,36 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_whats_new_then(entries, images, None, window, cx);
+    }
+
+    /// As [`Self::show_whats_new`], `on_close` called when the user
+    /// dismisses it (not when another dialog or a quit closes it).
+    pub fn show_whats_new_then(
+        &mut self,
+        entries: Vec<Entry>,
+        images: ImageLoader,
+        on_close: Option<crate::whats_new::OnClose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.whats_new.is_some() || entries.is_empty() {
             return;
         }
         if self.welcome.is_some() {
-            self.whats_new_pending = Some((entries, images));
+            self.whats_new_pending = Some((entries, images, on_close));
             return;
         }
         let view = cx.new(|cx| WhatsNewView::new(entries, images, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-            WhatsNewEvent::Dismiss => this.close_whats_new(window, cx),
+            WhatsNewEvent::Dismiss => {
+                if let Some(on_close) = this.whats_new_on_close.take() {
+                    on_close(cx);
+                }
+                this.close_whats_new(window, cx);
+            }
         });
+        self.whats_new_on_close = on_close;
         if let Some(dialog) = &self.settings {
             let overlay = view.clone().into();
             dialog.update(cx, |d, cx| d.set_overlay(Some(overlay), cx));
@@ -2443,6 +2466,7 @@ impl KimboWindow {
             return;
         };
         self.whats_new_events = None;
+        self.whats_new_on_close = None;
         let had_keys = view.read(cx).focus_handle(cx).contains_focused(window, cx);
         match &self.settings {
             Some(dialog) => {
@@ -2484,8 +2508,8 @@ impl KimboWindow {
                 }
                 this.close_welcome(window, cx);
                 // What's new that waited for the welcome shows now.
-                if let Some((entries, images)) = this.whats_new_pending.take() {
-                    this.show_whats_new(entries, images, window, cx);
+                if let Some((entries, images, on_close)) = this.whats_new_pending.take() {
+                    this.show_whats_new_then(entries, images, on_close, window, cx);
                 }
             }
         });
@@ -3388,6 +3412,7 @@ fn open_window_as(
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
         let root = cx.new(|cx| KimboWindow::new(opening, window, cx));
+        crate::whats_new::window_opened(window.window_handle(), cx);
         if welcome {
             root.update(cx, |root, cx| root.show_welcome(window, cx));
         }
