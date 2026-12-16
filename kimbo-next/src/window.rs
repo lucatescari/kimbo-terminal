@@ -31,7 +31,7 @@ use crate::mascot::{KimboEvent, Mascot};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::pane::Pane;
-use crate::panes::render::{pane_area, DraggedDivider, PaneOverlays};
+use crate::panes::render::{pane_area, DraggedDivider, FocusRing, FocusRingState, PaneOverlays};
 use crate::panes::{dragged_ratio, PaneId, SplitDirection, SplitId};
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
 use crate::session::closed::{
@@ -119,6 +119,9 @@ pub struct KimboWindow {
     divider_press: Option<DraggedDivider>,
     /// The divider being dragged (only while gpui has a drag active).
     divider_drag: Option<DraggedDivider>,
+    /// Where the focused pane's outline was last drawn, to fade it when
+    /// the focus moves.
+    focus_ring: FocusRingState,
     /// The pane of the tab in front under a file drag from the Finder, and
     /// how many paths it carries.
     drop_target: Option<(PaneId, usize)>,
@@ -550,6 +553,7 @@ impl KimboWindow {
             pane_info_override: None,
             divider_press: None,
             divider_drag: None,
+            focus_ring: FocusRingState::default(),
             drop_target: None,
             drop_paths: None,
             drop_hint_shown: None,
@@ -2508,7 +2512,17 @@ impl Render for KimboWindow {
         self.drop_hint_shown = drop.map(|(_, n)| drop_hint(n));
         self.drop_hint_box.set(None);
         self.find_leaf_box.set(None);
+        let ring = if self.tabs.is_empty() {
+            FocusRing::default()
+        } else {
+            let ix = self.tabs.active();
+            let panes = self.tabs.panes(ix);
+            let animate = !cx.reduce_motion() && !reduce_motion(cx);
+            self.focus_ring
+                .observe(self.tabs.id(ix), panes.active(), panes.len(), animate)
+        };
         let overlays = PaneOverlays {
+            ring,
             drop,
             drop_hint_box: self.drop_hint_box.clone(),
             find_bar: self

@@ -35,8 +35,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, deferred, div, px, relative, AnyElement, App, Bounds, CursorStyle, Div, Entity,
-    ExternalPaths, FontWeight, MouseButton, Pixels, Point, Window,
+    canvas, deferred, div, px, relative, AnimationExt as _, AnyElement, App, Bounds, CursorStyle,
+    Div, Entity, ExternalPaths, FontWeight, MouseButton, Pixels, Point, Window,
 };
 
 use super::{Node, Split, SplitDirection, SplitId};
@@ -46,11 +46,11 @@ use crate::file_drop::drop_hint;
 use crate::look::metrics::{
     DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
     FIND_BAR_RIGHT, FIND_BAR_WIDTH, HUD_HEIGHT, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT,
-    PANE_HEAD_HEIGHT, RADIUS_PILL,
+    PANE_HEAD_HEIGHT, PANE_RING, PANE_RING_FADE_MS, PANE_RING_TINT_ALPHA, RADIUS_PILL,
 };
 use crate::look::widgets::probe::Probe;
 use crate::look::{text, ui, Look, TokenKey};
-use crate::tabs::{PaneInfo, Tabs};
+use crate::tabs::{PaneInfo, TabId, Tabs};
 use crate::KimboWindow;
 
 /// What gpui carries while a divider is dragged. `start` and
@@ -82,6 +82,95 @@ pub(crate) struct PaneOverlays {
     pub find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Test seam: each HUD strip's texts in the last frame, by pane.
     pub hud_shown: Rc<std::cell::RefCell<std::collections::HashMap<super::PaneId, Vec<String>>>>,
+    /// How the focused pane's outline moves in this frame.
+    pub ring: FocusRing,
+}
+
+/// How the focused pane's outline is drawn in a frame: `serial` counts the
+/// moves of the focus (each move fades anew), `from` is the pane it left
+/// (it fades out there) and `animate` whether it fades at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FocusRing {
+    pub serial: u64,
+    pub from: Option<super::PaneId>,
+    pub animate: bool,
+}
+
+/// The window's memory of the focused pane, from frame to frame, for
+/// [`FocusRing`].
+#[derive(Debug, Default)]
+pub struct FocusRingState {
+    /// The tab in front, its focused pane and whether it had more than
+    /// one pane when last drawn.
+    seen: Option<(TabId, super::PaneId, bool)>,
+    ring: FocusRing,
+}
+
+impl FocusRingState {
+    /// The outline for a frame where pane `pane` of tab `tab` has the
+    /// focus among its tab's `count` panes; `animate` is false with
+    /// reduced motion. A move within the tab fades the outline from the
+    /// pane it left into the new one; a split that makes the outline
+    /// appear fades it in; another tab coming to the front shows its
+    /// outline at once. Anything else (a pane closed beside the focused
+    /// one, a title change) restarts nothing.
+    pub fn observe(
+        &mut self,
+        tab: TabId,
+        pane: super::PaneId,
+        count: usize,
+        animate: bool,
+    ) -> FocusRing {
+        let split = count > 1;
+        let now = (tab, pane, split);
+        if self.seen == Some(now) {
+            return self.ring;
+        }
+        let same_tab = self.seen.is_some_and(|(t, _, _)| t == tab);
+        let from = self
+            .seen
+            .filter(|&(t, p, was_split)| t == tab && p != pane && was_split && split)
+            .map(|(_, p, _)| p);
+        self.ring = FocusRing {
+            serial: self.ring.serial + 1,
+            from,
+            animate: animate && same_tab && split,
+        };
+        self.seen = Some(now);
+        self.ring
+    }
+}
+
+/// The focused pane's outline (see [`PANE_RING`]), over the leaf's edges;
+/// it takes no layout and no mouse.
+fn focus_ring(look: &Look) -> Div {
+    let accent = look.color(TokenKey::Accent);
+    let mut tint = accent;
+    tint.a *= PANE_RING_TINT_ALPHA;
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .border(px(PANE_RING))
+                .border_color(accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(PANE_RING))
+                .left(px(PANE_RING))
+                .right(px(PANE_RING))
+                .bottom(px(PANE_RING))
+                .border(px(PANE_RING))
+                .border_color(tint),
+        )
 }
 
 /// The view gpui draws under the pointer during a divider drag: nothing.
@@ -245,6 +334,7 @@ impl Ctx<'_> {
             None
         }
         .map(|bar| self.find_overlay(bar));
+        let ring = self.ring(id, focused_pane, panes.len());
         div()
             .debug_selector(move || name)
             .relative()
@@ -291,9 +381,46 @@ impl Ctx<'_> {
             // padding (2 top, 14 left and right) too.
             .children(panes.view(id).cloned())
             .children(flash)
+            .children(ring)
             .children(drop)
             .children(find_bar)
             .into_any_element()
+    }
+
+    /// Leaf `id`'s outline: on the focused pane when its tab has more than
+    /// one, fading in after a move (and out of the pane the focus left).
+    fn ring(&self, id: super::PaneId, focused: bool, count: usize) -> Option<AnyElement> {
+        if count < 2 {
+            return None;
+        }
+        let ring = self.overlays.ring;
+        let name = format!("pane-ring-{}", id.0);
+        let fade = |into: bool| {
+            let key = name.clone();
+            let el = focus_ring(self.look).debug_selector(move || key);
+            if !ring.animate {
+                return el.into_any_element();
+            }
+            let label = if into {
+                "pane-ring-in"
+            } else {
+                "pane-ring-out"
+            };
+            el.with_animation(
+                gpui::ElementId::NamedInteger(label.into(), ring.serial),
+                gpui::Animation::new(std::time::Duration::from_millis(PANE_RING_FADE_MS))
+                    .with_easing(gpui::ease_in_out),
+                move |el, t| el.opacity(if into { t } else { 1.0 - t }),
+            )
+            .into_any_element()
+        };
+        if focused {
+            Some(fade(true))
+        } else if ring.animate && ring.from == Some(id) {
+            Some(fade(false))
+        } else {
+            None
+        }
     }
 
     /// The find bar over the bottom right of its leaf: [`FIND_BAR_RIGHT`]
@@ -540,5 +667,41 @@ impl Ctx<'_> {
         // Deferred: drawn after both halves, so the grab area is on top of
         // the pane it overlaps.
         line.child(deferred(grab)).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::PaneId;
+    use super::*;
+
+    #[test]
+    fn the_outline_fades_only_when_the_focus_moves() {
+        let (a, b) = (TabId::test(1), TabId::test(2));
+        let (p, q) = (PaneId(1), PaneId(2));
+        let mut s = FocusRingState::default();
+        let first = s.observe(a, p, 1, true);
+        assert!(!first.animate, "a single pane has no outline to fade");
+        // A split focuses the new pane: its outline fades in, nothing
+        // fades out (the single pane had none).
+        let split = s.observe(a, q, 2, true);
+        assert!(split.animate && split.from.is_none());
+        assert!(split.serial > first.serial);
+        // Nothing changed: the same frame state, no restart.
+        assert_eq!(s.observe(a, q, 2, true), split);
+        // A third pane closing beside the focused one restarts nothing.
+        s.observe(a, q, 3, true);
+        assert_eq!(s.observe(a, q, 2, true).serial, split.serial);
+        // The focus moves: out of q, into p.
+        let moved = s.observe(a, p, 2, true);
+        assert_eq!(moved.from, Some(q));
+        assert!(moved.animate && moved.serial > split.serial);
+        // Another tab in front: at once.
+        let other = s.observe(b, PaneId(7), 2, true);
+        assert!(!other.animate && other.from.is_none());
+        // Reduced motion: never animated.
+        let still = s.observe(b, PaneId(8), 2, false);
+        assert!(!still.animate);
+        assert_eq!(still.from, Some(PaneId(7)));
     }
 }

@@ -117,6 +117,16 @@ pub const PANE_DIVIDER_HIT: f32 = 7.0;
 pub const MIN_PANE: f32 = 80.0;
 /// Phase 2 splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
+/// With more than one pane, the focused one is outlined (today's
+/// `.pane.active`): a `PANE_RING` line in the theme's accent
+/// (`panel.activeBorder`) at its edge, square, and inside it a second
+/// line of the accent at `PANE_RING_TINT_ALPHA` (today's
+/// `box-shadow: inset 0 0 0 1px var(--accent-tint)`, the accent at 14 %).
+pub const PANE_RING: f32 = LINE;
+pub const PANE_RING_TINT_ALPHA: f32 = 0.14;
+/// How long the outline takes to fade out of the pane that lost the
+/// focus and into the one that took it.
+pub const PANE_RING_FADE_MS: u64 = 150;
 
 // ---- Claude HUD strip (plan 6, spike 1c section 10) -------------------------
 
