@@ -254,6 +254,7 @@ impl RenderOnce for Switch {
                     .absolute()
                     .top(px(SWITCH_INSET))
                     .left(px(left))
+                    .probe(format!("switch-knob:{knob_label}"))
                     .debug_selector(move || format!("switch-knob:{knob_label}"))
                     .w(px(width))
                     .h(px(SWITCH_KNOB))
@@ -930,6 +931,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             let pill_id = self.id.clone();
             strip = strip.child(
                 div()
+                    .probe(format!("segmented-pill:{pill_id}"))
                     .debug_selector(move || format!("segmented-pill:{pill_id}"))
                     .absolute()
                     .top_0()
@@ -957,6 +959,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             let mut seg = text::desc(div())
                 .id(ElementId::NamedInteger("chip".into(), ix as u64))
                 .debug_selector(move || format!("chip:{label}"))
+                .probe(format!("chip:{label}"))
                 .role(Role::RadioButton)
                 .aria_label(label)
                 .aria_selected(selected)

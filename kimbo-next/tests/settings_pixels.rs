@@ -1283,6 +1283,232 @@ fn about_icon_is_the_app_icon() {
     );
 }
 
+// ---- The kit's motion in real frames ----------------------------------------
+
+/// Turns the kit's motion on (the suite runs reduced) for the window in
+/// front, which is active: ruling P6C-2 lets it move.
+fn motion_on(cx: &mut HeadlessAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(false);
+        cx.set_global(kimbo_next::tab_drag::ReduceMotion(false));
+    });
+}
+
+/// Moves the test clock on by `ms` and draws a fresh frame.
+fn after(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, ms: u64) -> RgbaImage {
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+    frame(cx, window)
+}
+
+/// The knob's centre, from the track's left edge.
+fn knob_centre(window: WindowHandle<KimboWindow>, label: &str) -> f32 {
+    let track = bounds(window, &format!("switch:{label}"));
+    let knob = bounds(window, &format!("switch-knob:{label}"));
+    left(knob) + f32::from(knob.size.width) / 2.0 - left(track)
+}
+
+/// A click on a switch glides its knob: 40 ms in, the knob is drawn
+/// between its two rests; once the glide has played it rests on the other
+/// side, and the track is accent when on.
+fn switch_knob_glides_mid_frame() {
+    for_themes(
+        "glide",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            motion_on(cx);
+            let image = reveal(cx, window, &format!("switch:{SHOW_WELCOME}"));
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let start = knob_centre(window, SHOW_WELCOME);
+            let (off, on) = (
+                SWITCH_INSET + SWITCH_KNOB / 2.0,
+                SWITCH_WIDTH - SWITCH_INSET - SWITCH_KNOB / 2.0,
+            );
+            assert!(
+                (start - off).abs() < 0.5 || (start - on).abs() < 0.5,
+                "{slug}: the knob rests at a side ({start})"
+            );
+            let end = if (start - off).abs() < 0.5 { on } else { off };
+            let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+            click(cx, window, track.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let mid = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                mid > off + 1.0 && mid < on - 1.0,
+                "{slug}: 40 ms in, the knob is on its way ({mid}, rests {off} and {on})"
+            );
+            let image = after(cx, window, 400);
+            let rest = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                (rest - end).abs() < 0.5,
+                "{slug}: the knob came to rest at {end} ({rest})"
+            );
+            if end == on {
+                let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+                assert_within(
+                    px_at(&image, scale, left(track) + 5.0, centre_y(track)),
+                    composite(t.accent, surface),
+                    2,
+                    &format!("{slug}: the track is accent once on"),
+                );
+            }
+        },
+    );
+}
+
+/// With reduced motion the same click puts the knob at its new rest in
+/// the very next frame, no clock moved.
+fn reduced_motion_makes_the_kit_instant() {
+    for_themes(
+        "instant",
+        BOARD,
+        SettingsPage::General,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let _ = reveal(cx, window, &format!("switch:{SHOW_WELCOME}"));
+            let start = knob_centre(window, SHOW_WELCOME);
+            let track = bounds(window, &format!("switch:{SHOW_WELCOME}"));
+            click(cx, window, track.center());
+            let _ = frame(cx, window);
+            let now = knob_centre(window, SHOW_WELCOME);
+            assert!(
+                (now - start).abs() > SWITCH_WIDTH - 2.0 * SWITCH_INSET - SWITCH_KNOB - 0.5,
+                "{slug}: the knob moved all the way at once ({start} to {now})"
+            );
+        },
+    );
+}
+
+const DENSITY_ID: &str = "appearance-density";
+
+/// The segmented control's accent pill slides from Comfortable to Roomy:
+/// between them 40 ms in, under Roomy once at rest, where Roomy's left
+/// edge is accent and Comfortable's the track's raised fill.
+fn segmented_pill_slides_mid_frame() {
+    for_themes(
+        "segmented",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            motion_on(cx);
+            let pill = format!("segmented-pill:{DENSITY_ID}");
+            let image = reveal(cx, window, &pill);
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let start = left(bounds(window, &pill));
+            let comfortable = bounds(window, "chip:Comfortable");
+            assert!(
+                (start - left(comfortable)).abs() < 1.0,
+                "{slug}: the pill starts under Comfortable"
+            );
+            let roomy = bounds(window, "chip:Roomy");
+            click(cx, window, roomy.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let mid = left(bounds(window, &pill));
+            assert!(
+                mid > start + 1.0 && mid < left(roomy) - 1.0,
+                "{slug}: 40 ms in, the pill is between ({start} < {mid} < {})",
+                left(roomy)
+            );
+            let image = after(cx, window, 400);
+            let rest = bounds(window, &pill);
+            assert!(
+                (left(rest) - left(roomy)).abs() < 1.0,
+                "{slug}: the pill rests under Roomy"
+            );
+            assert_within(
+                px_at(&image, scale, left(roomy) + 3.0, centre_y(roomy)),
+                composite(t.accent, surface),
+                2,
+                &format!("{slug}: under Roomy is accent"),
+            );
+            assert_within(
+                px_at(
+                    &image,
+                    scale,
+                    left(comfortable) + 3.0,
+                    centre_y(comfortable),
+                ),
+                composite(t.raised, surface),
+                2,
+                &format!("{slug}: Comfortable shows the track's raised fill"),
+            );
+        },
+    );
+}
+
+const POSITION_LABEL: &str = "Notification position";
+
+/// The select's menu opens from its anchor: 40 ms in, its panel is
+/// smaller than the menu's box and partly see-through over the content;
+/// once open, it fills the box.
+fn select_menu_opening_frames() {
+    for_themes(
+        "select-open",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            motion_on(cx);
+            let trigger_name = format!("select:{POSITION_LABEL}");
+            let _ = reveal(cx, window, &trigger_name);
+            let trigger = bounds(window, &trigger_name);
+            click(cx, window, trigger.center());
+            let _ = frame(cx, window);
+            let _ = after(cx, window, 40);
+            let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
+            let panel = bounds(window, &format!("listbox-panel:{POSITION_LABEL}"));
+            assert!(
+                f32::from(panel.size.height) < f32::from(full.size.height) - 1.0
+                    && f32::from(panel.size.width) < f32::from(full.size.width) - 1.0,
+                "{slug}: 40 ms in, the panel {panel:?} is still growing inside {full:?}"
+            );
+            let _ = after(cx, window, 400);
+            let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
+            let panel = bounds(window, &format!("listbox-panel:{POSITION_LABEL}"));
+            assert!(
+                (f32::from(panel.size.height) - f32::from(full.size.height)).abs() < 1.0
+                    && (left(panel) - left(full)).abs() < 1.0
+                    && (top(panel) - top(full)).abs() < 1.0,
+                "{slug}: open, the panel {panel:?} fills its box {full:?}"
+            );
+        },
+    );
+}
+
+/// The skin picker's single Classic card is selected: ringed in accent
+/// just outside its edge, in both themes.
+fn skin_card_ring_is_accent() {
+    for_themes(
+        "skin-card",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let image = reveal(cx, window, "skin-card:classic");
+            let scale = scale_factor(cx, window);
+            let surface = content_surface(&image, scale);
+            let card = bounds(window, "skin-card:classic");
+            assert_within(
+                px_at(&image, scale, left(card) - 1.0, centre_y(card)),
+                composite(t.accent, surface),
+                2,
+                &format!("{slug}: the selected card's ring is accent"),
+            );
+        },
+    );
+}
+
 fn theme_switch_recolours_open_settings_in_both_windows() {
     let [dark, light] = themes();
     let mut cx = app_in(&dark, "switch-both");
@@ -1322,7 +1548,18 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 18] = [
+    let tests: [(&str, fn()); 23] = [
+        ("switch_knob_glides_mid_frame", switch_knob_glides_mid_frame),
+        (
+            "reduced_motion_makes_the_kit_instant",
+            reduced_motion_makes_the_kit_instant,
+        ),
+        (
+            "segmented_pill_slides_mid_frame",
+            segmented_pill_slides_mid_frame,
+        ),
+        ("select_menu_opening_frames", select_menu_opening_frames),
+        ("skin_card_ring_is_accent", skin_card_ring_is_accent),
         ("about_icon_is_the_app_icon", about_icon_is_the_app_icon),
         (
             "long_description_wraps_beside_its_control",

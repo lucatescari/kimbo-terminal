@@ -269,6 +269,7 @@ impl Select {
                     let label = label.clone();
                     move || format!("listbox-panel:{label}")
                 })
+                .probe_bordered(format!("listbox-panel:{label}"), LINE)
                 .absolute()
                 .left(px(frame.left))
                 .top(px(frame.top))
