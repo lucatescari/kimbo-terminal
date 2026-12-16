@@ -133,16 +133,18 @@ impl CellMetrics {
         }
     }
 
-    /// The cell size in whole logical pixels, for the engine's size reports
-    /// (CSI 14 t and friends).
+    /// The cell size in whole device pixels, for the engine's size reports
+    /// (CSI 14 t and friends), pixel mouse reports (mode 1016) and image
+    /// sizes. Device pixels, as Ghostty and kitty report them: on a 2x
+    /// screen a cell 8 x 17 points wide is 16 x 34. Programs then size
+    /// images to the screen's real resolution.
     pub fn cell_px(&self) -> (u16, u16) {
-        let w = f32::from(self.cell_width)
-            .round()
-            .clamp(1.0, f32::from(u16::MAX));
-        let h = f32::from(self.cell_height)
-            .round()
-            .clamp(1.0, f32::from(u16::MAX));
-        (w as u16, h as u16)
+        let device = |logical: Pixels| {
+            (f32::from(logical) * self.scale)
+                .round()
+                .clamp(1.0, f32::from(u16::MAX)) as u16
+        };
+        (device(self.cell_width), device(self.cell_height))
     }
 }
 
@@ -196,6 +198,23 @@ mod tests {
             cell_font(&geist, false, false, false).weight,
             FontWeight::NORMAL
         );
+    }
+
+    #[test]
+    fn cell_px_is_in_device_pixels() {
+        let metrics = |width: f32, height: f32, scale: f32| CellMetrics {
+            family: "Geist Mono".into(),
+            font_size: px(14.0),
+            cell_width: px(width),
+            cell_height: px(height),
+            scale,
+        };
+        // A 2x screen: 8.4 x 17 points are 16.8 (17) x 34 device pixels.
+        assert_eq!(metrics(8.4, 17.0, 2.0).cell_px(), (17, 34));
+        // A 1x screen: points and pixels are the same.
+        assert_eq!(metrics(8.4, 17.0, 1.0).cell_px(), (8, 17));
+        // Never zero.
+        assert_eq!(metrics(0.1, 0.1, 1.0).cell_px(), (1, 1));
     }
 
     #[test]
