@@ -21,28 +21,39 @@
 
 pub mod motion;
 pub mod number;
+pub mod overlay;
 pub mod probe;
 pub mod select;
 pub mod slider;
 pub mod tokens;
 
+#[cfg(test)]
+mod motion_tests;
+
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, KeyBinding,
-    KeyContext, MouseButton, NavigationDirection, Role, SharedString, Stateful, Toggled, Window,
+    actions, div, point, px, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight,
+    KeyBinding, KeyContext, MouseButton, NavigationDirection, Role, SharedString, Stateful,
+    Toggled, Window,
 };
 
+use motion::MotionState;
+
 pub use number::{NumberField, NumberFieldEvent};
+pub use overlay::{
+    dialog_card, entering, menu_item, menu_panel, pick_card, scrim, Entering, MenuItem,
+    ModalMotion, PickCard,
+};
 pub use probe::Probe;
 pub use select::{Select, SelectEvent};
 pub use slider::{Slider, SliderEvent};
 
 use crate::look::metrics::{
-    BUTTON_HEIGHTS, BUTTON_PADS_X, CHIP_GAP, CHIP_HEIGHT, CHIP_PAD_X, COMING_SOON_GAP,
-    COMING_SOON_HEIGHT, COMING_SOON_PAD_X, DISABLED_OPACITY, ICON_SIZE, LINE, NAV_ITEM_GAP,
-    NAV_ITEM_PAD_X, RADIUS_PILL, RADIUS_ROW_TIGHT, SECTION_LABEL_MARGIN_BOTTOM, SETTINGS_ROW_GAP,
+    BUTTON_HEIGHTS, BUTTON_PADS_X, CHIP_HEIGHT, CHIP_PAD_X, COMING_SOON_GAP, COMING_SOON_HEIGHT,
+    COMING_SOON_PAD_X, DISABLED_OPACITY, ICON_SIZE, LINE, NAV_ITEM_GAP, NAV_ITEM_PAD_X,
+    RADIUS_PILL, RADIUS_ROW_TIGHT, SECTION_LABEL_MARGIN_BOTTOM, SETTINGS_ROW_GAP,
     SETTINGS_ROW_TEXT_GAP, SWITCH_HEIGHT, SWITCH_INSET, SWITCH_KNOB, SWITCH_WIDTH,
 };
 use crate::look::ui::icon;
@@ -177,17 +188,39 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = current(cx);
-        let (track, knob, knob_left) = if self.on {
-            (
-                TokenKey::Accent,
-                TokenKey::OnAccent,
-                SWITCH_WIDTH - SWITCH_KNOB - SWITCH_INSET,
-            )
-        } else {
-            (TokenKey::Active, TokenKey::Fg3, SWITCH_INSET)
-        };
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = motion::state(self.id.clone(), window, cx);
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| own_focus(&self.id, window, cx));
+        let ring_on = !self.disabled && keyboard_focused(&focus, window);
+        let look = current(cx).clone();
+        let (pos, colour, squish, hover, ring) = motion.update(cx, |m, cx| {
+            let hovered = m.hovered && !self.disabled;
+            let pressed = m.pressed && !self.disabled;
+            let mut f = m.frame(window, cx);
+            let pos = f.toggle("pos", self.on, tokens::SLIDE);
+            let colour = f.toggle("colour", self.on, tokens::TRACK);
+            let squish = f.toggle("squish", pressed, tokens::GROW);
+            let hover = f.toggle("hover", hovered, tokens::COLOUR);
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (pos, colour, squish, hover, ring)
+        });
+        let track = motion::mix(
+            look.color(TokenKey::Active),
+            look.color(TokenKey::Accent),
+            colour,
+        );
+        // Hovered, the track leans a little toward the text colour.
+        let track = motion::mix(track, look.color(TokenKey::Fg), 0.08 * hover);
+        let knob = motion::mix(
+            look.color(TokenKey::Fg3),
+            look.color(TokenKey::OnAccent),
+            colour,
+        );
+        let (left, width) = switch_knob(pos, squish);
         let label = self.aria_label.clone();
         let knob_label = self.aria_label.clone();
         let mut el = div()
@@ -209,24 +242,30 @@ impl RenderOnce for Switch {
             .w(px(SWITCH_WIDTH))
             .h(px(SWITCH_HEIGHT))
             .rounded(px(RADIUS_PILL))
-            .bg(look.color(track))
+            .bg(track)
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            )
             .child(
                 div()
                     .absolute()
                     .top(px(SWITCH_INSET))
-                    .left(px(knob_left))
+                    .left(px(left))
                     .debug_selector(move || format!("switch-knob:{knob_label}"))
-                    .size(px(SWITCH_KNOB))
+                    .w(px(width))
+                    .h(px(SWITCH_KNOB))
                     .rounded(px(RADIUS_PILL))
-                    .bg(look.color(knob)),
+                    .bg(knob)
+                    .shadow(vec![raised_shadow(&look)]),
             );
         if !self.disabled {
             let on = self.on;
-            if let Some(handle) = &self.focus {
-                // gpui gives a tracked handle no tab stop of its own.
-                el = el.track_focus(&handle.clone().tab_stop(true));
-            }
+            // gpui gives a tracked handle no tab stop of its own.
+            el = el.track_focus(&focus.tab_stop(true));
             el = tab_moves(el.tab_index(0).key_context(context(SWITCH_CONTEXT)));
+            el = track_pointer(el, &motion);
             if let Some(f) = self.on_toggle {
                 let g = f.clone();
                 el = el
@@ -242,6 +281,77 @@ impl RenderOnce for Switch {
         }
         swallow_mouse(div().flex_none()).child(el)
     }
+}
+
+/// A switch knob's left edge and width, `pos` of the way from off (0) to
+/// on (1) and `squish` of the way pressed: pressed, it stretches by
+/// [`tokens::SWITCH_KNOB_STRETCH`] toward where it travels next.
+pub fn switch_knob(pos: f32, squish: f32) -> (f32, f32) {
+    let travel = SWITCH_WIDTH - SWITCH_KNOB - 2.0 * SWITCH_INSET;
+    let stretch = tokens::SWITCH_KNOB_STRETCH * squish.clamp(0.0, 1.0);
+    let left = SWITCH_INSET + travel * pos - stretch * pos;
+    (left, SWITCH_KNOB + stretch)
+}
+
+/// The small lift of a knob or a pill ([`tokens::Elevation::Raised`]).
+pub(crate) fn raised_shadow(look: &crate::look::Look) -> BoxShadow {
+    BoxShadow {
+        color: motion::fade(look.color(TokenKey::Shadow), tokens::RAISED_ALPHA),
+        offset: point(px(0.0), px(tokens::RAISED_OFFSET_Y)),
+        blur_radius: px(tokens::RAISED_BLUR),
+        spread_radius: px(0.0),
+        inset: false,
+    }
+}
+
+/// The focus handle a component keeps for itself when its owner gives it
+/// none (so it can tell whether it has the keys and draw its ring).
+pub(crate) fn own_focus(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(
+            ElementId::Name(format!("kimbo-focus:{id}").into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone()
+}
+
+/// `handle` has the keys and the keyboard brought them there (today's
+/// `:focus-visible`): the focus ring shows.
+pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
+    handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// Notes hover and the primary button's press on `el` in `state`, for
+/// the motion of its next frames.
+pub(crate) fn track_pointer<E: StatefulInteractiveElement>(
+    el: E,
+    state: &gpui::Entity<MotionState>,
+) -> E {
+    let hover = state.downgrade();
+    let down = state.downgrade();
+    let up = state.downgrade();
+    let out = state.downgrade();
+    let set = |s: &gpui::WeakEntity<MotionState>, cx: &mut App, f: &dyn Fn(&mut MotionState)| {
+        let _ = s.update(cx, |m, cx| {
+            f(m);
+            cx.notify();
+        });
+    };
+    el.on_hover(move |h, _, cx| {
+        let h = *h;
+        set(&hover, cx, &|m| m.hovered = h)
+    })
+    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        set(&down, cx, &|m| m.pressed = true)
+    })
+    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+        set(&up, cx, &|m| m.pressed = false)
+    })
+    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+        set(&out, cx, &|m| m.pressed = false)
+    })
 }
 
 // ---- Button ----------------------------------------------------------------
@@ -341,16 +451,32 @@ fn button_pad(height: f32) -> f32 {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = current(cx);
-        let hover = look.color(TokenKey::Hover);
-        let (fg, bg, ring) = match self.kind {
-            ButtonKind::Primary => (TokenKey::OnAccent, Some(TokenKey::Accent), false),
-            ButtonKind::Secondary => (TokenKey::Fg, None, true),
-            ButtonKind::Ghost => (TokenKey::Fg2, None, false),
-            ButtonKind::Danger => (TokenKey::Red, None, true),
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = motion::state(self.id.clone(), window, cx);
+        let focus = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| own_focus(&self.id, window, cx));
+        let ring_on = !self.disabled && keyboard_focused(&focus, window);
+        let look = current(cx).clone();
+        let (hover, press, ring) = motion.update(cx, |m, cx| {
+            let hovered = m.hovered && !self.disabled;
+            let pressed = m.pressed && hovered;
+            let mut f = m.frame(window, cx);
+            let hover = f.toggle("hover", hovered, tokens::COLOUR);
+            let press = f.toggle("press", pressed, tokens::COLOUR);
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (hover, press, ring)
+        });
+        let (fg, ring_line) = match self.kind {
+            ButtonKind::Primary => (TokenKey::OnAccent, false),
+            ButtonKind::Secondary => (TokenKey::Fg, true),
+            ButtonKind::Ghost => (TokenKey::Fg2, false),
+            ButtonKind::Danger => (TokenKey::Red, true),
         };
         let fg = look.color(self.text_color.unwrap_or(fg));
+        let fill = button_fill(&look, self.kind, hover, press);
         let label = self.label.clone();
         let mut el = text::desc(div())
             .id(self.id)
@@ -361,7 +487,7 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(8.0))
+            .gap(px(tokens::space::SM))
             .h(px(self.height))
             .px(px(self.pad_x.unwrap_or_else(|| button_pad(self.height))))
             .rounded(px(RADIUS_PILL))
@@ -370,11 +496,16 @@ impl RenderOnce for Button {
             .when(self.kind == ButtonKind::Primary, |el| {
                 el.font_weight(FontWeight::MEDIUM)
             })
-            .when_some(bg, |el, bg| el.bg(look.color(bg)))
-            .when(ring, |el| {
+            .when_some(fill, |el, fill| el.bg(fill))
+            .when(ring_line, |el| {
                 el.border(px(LINE))
                     .border_color(look.color(TokenKey::LineStrong))
             })
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            )
             .when_some(self.leading_icon, |el, glyph| {
                 el.child(icon(glyph, px(ICON_SIZE), fg))
             })
@@ -382,14 +513,10 @@ impl RenderOnce for Button {
         if self.disabled {
             el = el.opacity(DISABLED_OPACITY);
         } else {
-            if let Some(handle) = &self.focus {
-                // gpui gives a tracked handle no tab stop of its own.
-                el = el.track_focus(&handle.clone().tab_stop(true));
-            }
-            el = tab_moves(el.tab_index(0).key_context(context(BUTTON_CONTEXT)))
-                .when(self.kind != ButtonKind::Primary, |el| {
-                    el.hover(move |s| s.bg(hover))
-                });
+            // gpui gives a tracked handle no tab stop of its own.
+            el = el.track_focus(&focus.tab_stop(true));
+            el = tab_moves(el.tab_index(0).key_context(context(BUTTON_CONTEXT)));
+            el = track_pointer(el, &motion);
             if let Some(f) = self.on_click {
                 let g = f.clone();
                 el = el
@@ -405,13 +532,39 @@ impl RenderOnce for Button {
     }
 }
 
-// ---- Chips -----------------------------------------------------------------
+/// A button's fill, `hover` and `press` of the way in: primary keeps its
+/// `accent` and leans toward `on-accent`; the others fade the `hover`
+/// fill in, then `active` while pressed.
+fn button_fill(
+    look: &crate::look::Look,
+    kind: ButtonKind,
+    hover: f32,
+    press: f32,
+) -> Option<gpui::Hsla> {
+    match kind {
+        ButtonKind::Primary => {
+            let accent = look.color(TokenKey::Accent);
+            let on = look.color(TokenKey::OnAccent);
+            Some(motion::mix(accent, on, 0.10 * hover + 0.08 * press))
+        }
+        _ if hover <= 0.0 && press <= 0.0 => None,
+        _ => {
+            let hovered = motion::fade(look.color(TokenKey::Hover), hover);
+            Some(motion::mix(hovered, look.color(TokenKey::Active), press))
+        }
+    }
+}
+
+// ---- Segmented control -----------------------------------------------------
 
 type SelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// A row of chips, one of them selected (`Role::RadioGroup`). Click a
-/// chip, or Left and Right while the row has focus. Debug selectors
-/// `chips:<id>` and `chip:<label>`.
+/// A segmented control (today's `segCtl`), one segment selected
+/// (`Role::RadioGroup`): a `raised` pill track with a 1 px `line`, the
+/// segments in it, and an `accent` pill under the selected one that slides
+/// to the next selection on a spring while the labels cross-fade. Click a
+/// segment, or Left and Right while the control has focus. Debug
+/// selectors `chips:<id>` and `chip:<label>` (its older name).
 #[derive(IntoElement)]
 pub struct Chips<T: Copy + PartialEq + 'static> {
     id: ElementId,
@@ -458,12 +611,84 @@ impl<T: Copy + PartialEq + 'static> Chips<T> {
     }
 }
 
+/// [`Chips`] under the kit's name.
+pub type Segmented<T> = Chips<T>;
+
+/// [`chips`] under the kit's name.
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    options: &[(T, &'static str)],
+    selected: T,
+) -> Chips<T> {
+    chips(id, options, selected)
+}
+
+/// Where a segmented control's segments were last drawn: the strip's
+/// bounds and each segment's, in window coordinates.
+#[derive(Default)]
+struct SegmentBounds {
+    strip: Option<gpui::Bounds<gpui::Pixels>>,
+    segments: Vec<Option<gpui::Bounds<gpui::Pixels>>>,
+}
+
+/// A segment's height inside the [`CHIP_HEIGHT`] track.
+const SEGMENT_HEIGHT: f32 = CHIP_HEIGHT - 2.0 * LINE - 2.0 * tokens::SEGMENTED_INSET;
+const SEGMENT_PAD_X: f32 = CHIP_PAD_X - tokens::SEGMENTED_INSET;
+
 impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = current(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = motion::state(self.id.clone(), window, cx);
+        let measured = window
+            .use_keyed_state(
+                ElementId::Name(format!("kimbo-segments:{}", self.id).into()),
+                cx,
+                |_, _| Rc::new(std::cell::RefCell::new(SegmentBounds::default())),
+            )
+            .read(cx)
+            .clone();
+        let focus = own_focus(&self.id, window, cx);
+        let ring_on = !self.disabled && keyboard_focused(&focus, window);
+        let look = current(cx).clone();
         let at = self.options.iter().position(|(v, _)| *v == self.selected);
+        // The selected segment's place in the strip, as last drawn.
+        let place = {
+            let m = measured.borrow();
+            match (
+                m.strip,
+                at.and_then(|i| m.segments.get(i).copied().flatten()),
+            ) {
+                (Some(strip), Some(seg)) => Some((
+                    f32::from(seg.left() - strip.left()),
+                    f32::from(seg.size.width),
+                )),
+                _ => None,
+            }
+        };
+        let n = self.options.len();
+        let (pill, weights, ring) = motion.update(cx, |m, cx| {
+            let mut f = m.frame(window, cx);
+            let pill = place.map(|(x, w)| {
+                (
+                    f.value("pill-x", x, tokens::SLIDE),
+                    f.value("pill-w", w, tokens::SLIDE),
+                )
+            });
+            let weights: Vec<f32> = (0..n)
+                .map(|i| {
+                    f.indexed(
+                        "selected",
+                        i,
+                        if at == Some(i) { 1.0 } else { 0.0 },
+                        tokens::TRACK,
+                    )
+                })
+                .collect();
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (pill, weights, ring)
+        });
         let id = self.id.clone();
-        let mut row = div()
+        let mut group = div()
             .id(self.id.clone())
             .debug_selector(move || format!("chips:{id}"))
             .role(Role::RadioGroup)
@@ -475,10 +700,25 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(CHIP_GAP));
+            .h(px(CHIP_HEIGHT))
+            .p(px(tokens::SEGMENTED_INSET))
+            .rounded(px(RADIUS_PILL))
+            .bg(look.color(TokenKey::Raised))
+            .border(px(LINE))
+            .border_color(look.color(TokenKey::LineStrong))
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .collect(),
+            );
         let on_select = self.on_select.clone().filter(|_| !self.disabled);
         if !self.disabled {
-            row = tab_moves(row.tab_index(0).key_context(context(CHIPS_CONTEXT)));
+            group = tab_moves(
+                group
+                    .track_focus(&focus.tab_stop(true))
+                    .tab_index(0)
+                    .key_context(context(CHIPS_CONTEXT)),
+            );
         }
         if let Some(f) = on_select.clone() {
             let opts = self.options.clone();
@@ -491,49 +731,103 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             };
             let step = Rc::new(step);
             let back = step.clone();
-            row = row
+            group = group
                 .on_action(move |_: &ChipPrev, window, cx| back(-1, window, cx))
                 .on_action(move |_: &ChipNext, window, cx| step(1, window, cx));
         }
+        let strip_cell = measured.clone();
+        let mut strip = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(SEGMENT_HEIGHT))
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| strip_cell.borrow_mut().strip = Some(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        if let Some((x, w)) = pill {
+            let pill_id = self.id.clone();
+            strip = strip.child(
+                div()
+                    .debug_selector(move || format!("segmented-pill:{pill_id}"))
+                    .absolute()
+                    .top_0()
+                    .left(px(x))
+                    .w(px(w))
+                    .h(px(SEGMENT_HEIGHT))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(look.color(TokenKey::Accent))
+                    .shadow(vec![raised_shadow(&look)]),
+            );
+        } else if place.is_none() && at.is_some() {
+            // Not measured yet: the next frame places the pill.
+            window.request_animation_frame();
+        }
+        measured.borrow_mut().segments.resize(n, None);
+        let hover = look.color(TokenKey::Hover);
         for (ix, (value, label)) in self.options.iter().copied().enumerate() {
             let selected = value == self.selected;
-            let (fg, bg) = if selected {
-                (TokenKey::OnAccent, Some(TokenKey::Accent))
-            } else {
-                (TokenKey::Fg, None)
-            };
-            let hover = look.color(TokenKey::Hover);
-            let mut chip = text::desc(div())
+            let fg = motion::mix(
+                look.color(TokenKey::Fg),
+                look.color(TokenKey::OnAccent),
+                weights[ix],
+            );
+            let cell = measured.clone();
+            let mut seg = text::desc(div())
                 .id(ElementId::NamedInteger("chip".into(), ix as u64))
                 .debug_selector(move || format!("chip:{label}"))
                 .role(Role::RadioButton)
                 .aria_label(label)
                 .aria_selected(selected)
+                .relative()
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(px(CHIP_HEIGHT))
-                .px(px(CHIP_PAD_X))
+                .h(px(SEGMENT_HEIGHT))
+                .px(px(SEGMENT_PAD_X))
                 .rounded(px(RADIUS_PILL))
-                .text_color(look.color(fg))
+                .text_color(fg)
                 .whitespace_nowrap()
-                .when_some(bg, |el, bg| el.bg(look.color(bg)))
-                .when(!selected, |el| {
-                    el.border(px(LINE))
-                        .border_color(look.color(TokenKey::LineStrong))
-                        .hover(move |s| s.bg(hover))
+                .when(selected && pill.is_none(), |el| {
+                    el.bg(look.color(TokenKey::Accent))
                 })
+                .when(!selected && !self.disabled, |el| {
+                    el.hover(move |s| s.bg(hover))
+                })
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| {
+                            if let Some(slot) = cell.borrow_mut().segments.get_mut(ix) {
+                                *slot = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    // From the padding box's corner, not the padded
+                    // content's.
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
                 .child(label);
             if let Some(f) = on_select.clone() {
-                chip = chip.on_click(move |event: &ClickEvent, window, cx| {
+                seg = seg.on_click(move |event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() && !selected {
                         f(value, window, cx)
                     }
                 });
             }
-            row = row.child(chip);
+            strip = strip.child(seg);
         }
-        swallow_mouse(div().flex_none()).child(row)
+        swallow_mouse(div().flex_none()).child(group.child(strip))
     }
 }
 

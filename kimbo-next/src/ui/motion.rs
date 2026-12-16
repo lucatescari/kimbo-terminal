@@ -111,7 +111,7 @@ impl Tween {
 /// frame to frame.
 #[derive(Default)]
 pub struct MotionState {
-    tweens: Vec<(&'static str, Tween)>,
+    tweens: Vec<((&'static str, usize), Tween)>,
     /// It has been drawn before: from the second frame on, changes move.
     drawn: bool,
     /// The pointer is over it.
@@ -171,7 +171,7 @@ impl MotionState {
         self.drawn = false;
     }
 
-    fn tween(&mut self, key: &'static str, start: f32, spec: Spec) -> &mut Tween {
+    fn tween(&mut self, key: (&'static str, usize), start: f32, spec: Spec) -> &mut Tween {
         let ix = match self.tweens.iter().position(|(k, _)| *k == key) {
             Some(ix) => ix,
             None => {
@@ -202,9 +202,26 @@ impl Frame<'_> {
     /// entering from 0): it moves on its first frame too, if motion may
     /// run.
     pub fn value_from(&mut self, key: &'static str, start: f32, target: f32, spec: Spec) -> f32 {
+        self.indexed_from(key, 0, start, target, spec)
+    }
+
+    /// [`Self::value`] for the `ix`th of a run of like values (one per
+    /// option of a list).
+    pub fn indexed(&mut self, key: &'static str, ix: usize, target: f32, spec: Spec) -> f32 {
+        self.indexed_from(key, ix, target, target, spec)
+    }
+
+    fn indexed_from(
+        &mut self,
+        key: &'static str,
+        ix: usize,
+        start: f32,
+        target: f32,
+        spec: Spec,
+    ) -> f32 {
         let now = self.now;
         let animate = self.animate;
-        let tween = self.state.tween(key, start, spec);
+        let tween = self.state.tween((key, ix), start, spec);
         tween.set_spec(spec);
         tween.retarget(target, now, animate);
         self.running |= tween.running(now);

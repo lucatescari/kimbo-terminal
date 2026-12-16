@@ -132,13 +132,21 @@ pub fn floating_layer<E: Styled>(look: &Look, el: E) -> E {
 /// padding 4 8, `desc` in `fg-2`. Debug selector `tooltip:<text>`.
 pub struct Tooltip {
     text: SharedString,
+    /// It fades and rises in as a popover does.
+    motion: crate::ui::motion::MotionState,
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = {
+            let mut f = self.motion.frame_entering(window, cx);
+            let p = f.value_from("presence", 0.0, 1.0, crate::ui::tokens::ENTER);
+            f.finish(window);
+            p
+        };
         let look = current(cx).clone();
         let text = self.text.clone();
-        floating_layer(
+        let el = floating_layer(
             &look,
             text::desc(div())
                 .debug_selector(move || format!("tooltip:{text}"))
@@ -148,11 +156,16 @@ impl Render for Tooltip {
                 .bg(look.color(TokenKey::Surface))
                 .text_color(look.color(TokenKey::Fg2)),
         )
-        .child(self.text.clone())
+        .child(self.text.clone());
+        crate::ui::overlay::rise(el, presence, crate::ui::tokens::ENTER_RISE)
     }
 }
 
 /// A tooltip showing `text`, for gpui's `.tooltip(...)` builder.
 pub fn tooltip(text: SharedString, cx: &mut App) -> AnyView {
-    cx.new(|_| Tooltip { text }).into()
+    cx.new(|_| Tooltip {
+        text,
+        motion: Default::default(),
+    })
+    .into()
 }

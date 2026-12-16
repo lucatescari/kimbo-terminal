@@ -17,7 +17,8 @@ use gpui::{
 };
 use kimbo_config::look::GEIST_MONO;
 
-use super::{context, swallow_mouse, tab_moves, Probe};
+use super::motion::{self, MotionState};
+use super::{context, swallow_mouse, tab_moves, tokens, Probe};
 use crate::look::metrics::{
     RADIUS_PILL, SLIDER_GAP, SLIDER_KNOB, SLIDER_KNOB_RING, SLIDER_TRACK, SLIDER_VALUE_WIDTH,
     SLIDER_WIDTH,
@@ -65,6 +66,8 @@ pub struct Slider {
     drag_from: Option<f64>,
     /// Where the track was last drawn, in window coordinates.
     track: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The thumb's growth on hover and drag, the fill and the focus ring.
+    motion: MotionState,
 }
 
 impl EventEmitter<SliderEvent> for Slider {}
@@ -95,6 +98,7 @@ impl Slider {
             format,
             drag_from: None,
             track: Rc::new(Cell::new(None)),
+            motion: MotionState::new(),
         };
         s.value = s.snap(value);
         s
@@ -197,24 +201,63 @@ impl Slider {
     }
 }
 
+/// The thumb's size: at rest, hovered, or dragged.
+pub fn slider_knob(hovered: bool, dragging: bool) -> f32 {
+    if dragging {
+        tokens::SLIDER_KNOB_DRAG
+    } else if hovered {
+        tokens::SLIDER_KNOB_HOVER
+    } else {
+        SLIDER_KNOB
+    }
+}
+
 impl Render for Slider {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = current(cx).clone();
-        let frac = self.fraction();
-        let filled = SLIDER_WIDTH * frac;
+        let ring_on = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let dragging = self.drag_from.is_some();
+        let target = SLIDER_WIDTH * self.fraction();
+        let (filled, knob_size, ring) = {
+            let hovered = self.motion.hovered;
+            let mut f = self.motion.frame(window, cx);
+            // The pointer drags the thumb 1:1; keys and clicks glide.
+            let filled = if dragging {
+                f.value(
+                    "x",
+                    target,
+                    tokens::Spec {
+                        duration: std::time::Duration::ZERO,
+                        curve: tokens::Curve::Linear,
+                    },
+                )
+            } else {
+                f.value("x", target, tokens::GROW)
+            };
+            let size = f.value("size", slider_knob(hovered, dragging), tokens::GROW);
+            let ring = f.toggle("ring", ring_on, tokens::FOCUS);
+            f.finish(window);
+            (filled, size, ring)
+        };
         let label = self.aria_label.clone();
         let track_label = self.aria_label.clone();
         let cell = self.track.clone();
         let entity = cx.entity();
         let knob = div()
             .absolute()
-            .top(px(0.0))
-            .left(px(filled - SLIDER_KNOB / 2.0))
-            .size(px(SLIDER_KNOB))
+            .top(px((SLIDER_KNOB - knob_size) / 2.0))
+            .left(px(filled - knob_size / 2.0))
+            .size(px(knob_size))
             .rounded(px(RADIUS_PILL))
             .bg(look.color(TokenKey::Surface))
             .border(px(SLIDER_KNOB_RING))
             .border_color(look.color(TokenKey::Accent))
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .chain([super::raised_shadow(&look)])
+                    .collect(),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| this.start_drag(e, cx)),
@@ -234,6 +277,10 @@ impl Render for Slider {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| this.start_drag(e, cx)),
             )
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.motion.hovered = *hovered;
+                cx.notify();
+            }))
             .child(
                 // The window-wide drag: moves and the release anywhere, in
                 // the capture phase so no widget under the pointer keeps
