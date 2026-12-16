@@ -70,6 +70,14 @@ pub const TAB_INACTIVE_PAD_RIGHT: f32 = 14.0;
 pub const TAB_CLOSE: f32 = 18.0;
 pub const TAB_CLOSE_ICON: f32 = 12.0;
 pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
+/// Every tab is as wide as the others: they share the strip's room, no
+/// wider than this (today's `.tab { max-width: 240px }` held the index,
+/// a 24-character name and the close button; the boards' tabs are
+/// narrower, so a full row stays compact)...
+pub const TAB_MAX_WIDTH: f32 = 200.0;
+/// ...and no narrower than this (the index, a few letters of the name,
+/// the dot and the close button); past it the strip scrolls.
+pub const TAB_MIN_WIDTH: f32 = 120.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
 /// Reduced motion: the waiting dot's ring, outside the dot.
 pub const ACTIVITY_DOT_RING: f32 = 2.0;

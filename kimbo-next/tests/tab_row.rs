@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{px, size, Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
-use kimbo_next::look::metrics::TAB_LABEL_MAX_WIDTH;
+use kimbo_next::look::metrics::{TAB_LABEL_MAX_WIDTH, TAB_MIN_WIDTH};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
 /// Deletes a test's temporary `HOME` when the test's app is dropped.
@@ -61,7 +61,14 @@ async fn open(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTest
     (handle, vcx)
 }
 
+/// A frame with the tab row's motion played out: a frame (which starts
+/// it), the clock past a tab's slide, a frame.
 fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    vcx.executor()
+        .advance_clock(kimbo_next::chrome::tab_motion::TAB_SLIDE + Duration::from_millis(20));
+    vcx.run_until_parked();
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
 }
@@ -175,10 +182,11 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
     );
     assert!(list.left() >= px(8.0));
 
-    // Tabs keep their order and width (they do not shrink); those past
-    // the list's right edge are cut by it. The first tab in front scrolls
-    // the list back to its start (the last tab opened, in front until
-    // now, was scrolled into view).
+    // Tabs keep their order and share the room down to their least
+    // width, every one as wide as the others; those past the list's right
+    // edge are cut by it. The first tab in front scrolls the list back to
+    // its start (the last tab opened, in front until now, was scrolled
+    // into view).
     vcx.simulate_keystrokes("cmd-1");
     let mut fully_shown = 0;
     let mut previous_right = list.left();
@@ -188,6 +196,11 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
         assert!(
             label.size.width <= px(TAB_LABEL_MAX_WIDTH),
             "tab {ix}'s name is {label:?} wide"
+        );
+        assert_eq!(
+            tab.size.width,
+            px(TAB_MIN_WIDTH),
+            "tab {ix} is not at the least width"
         );
         assert!(
             tab.left() >= previous_right,
@@ -199,9 +212,8 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
         }
     }
     // Task 19: the tabs overflow, so the strip shows its scroll arrows
-    // (30 px each), and at 600 px the list is then narrower than one tab
-    // with a 200 px name: the first tab starts at the list's left edge
-    // and is cut at its right, where it used to fit whole.
+    // (30 px each): the first tab starts at the list's left edge and the
+    // ones that do not fit are cut at its right.
     assert!(
         vcx.debug_bounds("tab-scroll-left").is_some(),
         "no left arrow"

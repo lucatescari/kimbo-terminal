@@ -1,8 +1,11 @@
 //! The tab row under the title bar (spec 9): pill tabs with their index,
 //! name, dot slot ([`TabDot`]: Claude's activity and the tab's badge) and
 //! close button, the new tab button and the
-//! "Run a command" pill. Drawn from the window's [`Tabs`] every frame; the
-//! only state it keeps (which tab is hovered) lives in `Tabs`.
+//! "Run a command" pill. Drawn from the window's [`Tabs`] every frame;
+//! which tab is hovered lives in `Tabs`, the tabs' widths and motion in
+//! the window's [`TabStrip`] ([`super::tab_motion`]). Every tab is as wide
+//! as the others and keeps the places of its dot and close button, so
+//! nothing but opening, closing or dragging a tab moves one.
 //!
 //! A press on empty row space moves the window and a double-click runs the
 //! title bar setting, as on the title bar. Every control stops the press so
@@ -12,11 +15,12 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    div, px, Animation, AnimationExt as _, AnyElement, App, Div, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Role, Stateful, Window,
+    div, point, px, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, Entity,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Window,
 };
-use kimbo_config::look::{GEIST, GEIST_MONO};
+use kimbo_config::look::GEIST_MONO;
 
+use super::tab_motion::{strip_room, tab_width, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::{chord_for_action, with_chord};
@@ -24,9 +28,8 @@ use crate::look::metrics::{
     ACTIVITY_DOT, ACTIVITY_DOT_RING, ACTIVITY_DOT_RING_ALPHA, BREATH_MIN_OPACITY, BREATH_MIN_SCALE,
     BUSY_BREATH_MS, ICON_SIZE, LINE, NEW_TAB_BUTTON, RUN_PILL_GAP, RUN_PILL_HEIGHT,
     RUN_PILL_PAD_LEFT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE,
-    TAB_CLOSE_ICON, TAB_GAP, TAB_HEIGHT, TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP,
-    TAB_LABEL_MAX_WIDTH, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_WAITING_FILL_ALPHA,
-    WAITING_BREATH_MS,
+    TAB_CLOSE_ICON, TAB_GAP, TAB_HEIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT,
+    TAB_ROW_PAD_X, TAB_WAITING_FILL_ALPHA, WAITING_BREATH_MS,
 };
 use crate::look::ui::{icon, key_cap, tooltip};
 use crate::look::widgets::probe::Probe;
@@ -37,6 +40,20 @@ use crate::{CloseTab, KimboWindow, NewTab, ToggleCommandPalette};
 
 /// The text of the command pill.
 pub const RUN_COMMAND_TEXT: &str = "Run a command";
+
+/// Test lookup key of a closed tab while it shrinks out.
+pub const TAB_CLOSING: &str = "tab-closing";
+
+/// Every tab keeps the close button's place, so its right padding is the
+/// one beside the button.
+const TAB_CLOSE_PAD_RIGHT: f32 = TAB_ACTIVE_PAD_RIGHT;
+/// The dragged tab (today's `.tab.dragging`: `opacity: 0.92`,
+/// `box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35)`; its `scale(1.04)` has no
+/// gpui counterpart for a laid-out element).
+const DRAGGED_OPACITY: f32 = 0.92;
+const DRAGGED_SHADOW_Y: f32 = 4.0;
+const DRAGGED_SHADOW_BLUR: f32 = 16.0;
+const DRAGGED_SHADOW_ALPHA: f32 = 0.35;
 
 /// Test lookup key of tab `ix` (`VisualTestContext::debug_bounds`).
 pub fn tab_selector(ix: usize) -> String {
@@ -178,12 +195,102 @@ fn stop_press(el: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
+/// `a` to `b` by `t` (0 to 1).
+fn blend(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    if t <= 0.0 {
+        a
+    } else if t >= 1.0 {
+        b
+    } else {
+        super::mix(a.to_rgb(), b.to_rgb(), t).into()
+    }
+}
+
+/// `colour` with its alpha scaled by `t`.
+fn faded(mut colour: Hsla, t: f32) -> Hsla {
+    colour.a *= t.clamp(0.0, 1.0);
+    colour
+}
+
+/// The shell every tab, open or closing, is drawn in: `slot`'s width,
+/// margins and drag shift, the pill's fill and ring, its content clipped
+/// while it grows in or shrinks out.
+fn tab_shell(el: Stateful<Div>, slot: &Slot, fill: Option<Hsla>, look: &Look) -> Stateful<Div> {
+    el.relative()
+        .when(slot.shift != 0.0, |el| el.left(px(slot.shift)))
+        .when(slot.margin_left != 0.0, |el| el.ml(px(slot.margin_left)))
+        .when(slot.margin_right != 0.0, |el| el.mr(px(slot.margin_right)))
+        .flex_none()
+        .w(px(slot.width))
+        .overflow_hidden()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(TAB_INDEX_GAP))
+        .h(px(TAB_HEIGHT))
+        .pl(px(TAB_PAD_LEFT))
+        .pr(px(TAB_CLOSE_PAD_RIGHT))
+        .rounded_full()
+        .when_some(fill, |el, fill| el.bg(fill))
+        .when(slot.active > 0.0, |el| {
+            el.child(ring(faded(look.color(TokenKey::Line), slot.active)))
+        })
+}
+
+/// The tab's number at its shaped width (`text::exact_width`).
+fn number(n: usize, look: &Look, window: &Window) -> Div {
+    let index = n.to_string();
+    let width = text::shaped_width(window, &index, GEIST_MONO, 11.0, FontWeight::NORMAL);
+    text::exact_width(
+        text::mono_meta(div())
+            .whitespace_nowrap()
+            .text_color(look.color(TokenKey::Fg3))
+            .child(index),
+        width,
+    )
+}
+
+/// The name, in the room the tab leaves it, cut with an ellipsis.
+fn name(label: String, colour: Hsla) -> Div {
+    text::desc(div())
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_color(colour)
+        .child(label)
+}
+
+/// The close button's place: always kept, so the name never moves when
+/// the button shows; the button itself only while it shows.
+fn close_slot(button: Option<AnyElement>, fading: Option<(f32, &Look)>) -> Div {
+    div()
+        .flex_none()
+        .size(px(TAB_CLOSE))
+        .children(button)
+        .when_some(fading, |el, (opacity, look)| {
+            el.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(opacity)
+                    .child(icon(
+                        Icon::Close,
+                        px(TAB_CLOSE_ICON),
+                        look.color(TokenKey::Fg3),
+                    )),
+            )
+        })
+}
+
 // The row's per-frame state, passed through as is.
 #[allow(clippy::too_many_arguments)]
 fn tab(
     tabs: &Tabs,
     ix: usize,
-    shift: f32,
+    slot: &Slot,
+    dragging: bool,
     look: &Look,
     editor: Option<Stateful<Div>>,
     root: &Entity<KimboWindow>,
@@ -191,143 +298,152 @@ fn tab(
     motion: Motion,
     cx: &App,
 ) -> Stateful<Div> {
-    let active = ix == tabs.active();
     let dot = tabs.dot(ix, cx);
     let dot_el = dot_slot(ix, dot, tabs.dot_tooltip(ix, cx), look, motion);
-    let mut waiting_fill = look.color(TokenKey::Yellow);
-    waiting_fill.a *= TAB_WAITING_FILL_ALPHA;
-    let hovered = tabs.is_hovered(ix);
-    // Parity: no close button when there is only one tab.
-    let show_close = tabs.len() > 1 && (active || hovered);
-    let label_colour = if active {
-        look.color(TokenKey::Fg)
+    let show_close = show_close(tabs, ix);
+    let fill = if dot == TabDot::Waiting {
+        faded(look.color(TokenKey::Yellow), TAB_WAITING_FILL_ALPHA)
     } else {
-        look.color(TokenKey::Fg2)
+        faded(look.color(TokenKey::Hover), slot.highlight)
     };
+    let label_colour = blend(
+        look.color(TokenKey::Fg2),
+        look.color(TokenKey::Fg),
+        slot.active,
+    );
     let fg3 = look.color(TokenKey::Fg3);
     let close_hover = look.color(TokenKey::Active);
-    let index = (ix + 1).to_string();
-    let index_width = text::shaped_width(window, &index, GEIST_MONO, 11.0, FontWeight::NORMAL);
     let label = tabs.label(ix);
-    let label_width = text::shaped_width(window, &label, GEIST, 13.0, FontWeight::NORMAL)
-        .min(px(TAB_LABEL_MAX_WIDTH));
 
     let on_hover = root.downgrade();
     let on_press = root.downgrade();
     let on_close = root.downgrade();
     let on_menu = root.downgrade();
     let editing = editor.is_some();
-    div()
-        .id(("tab", ix))
-        .debug_selector(move || tab_selector(ix))
-        .relative()
-        // A drag in progress: the dragged tab follows the pointer and the
-        // others slide to show where it lands.
-        .when(shift != 0.0, |el| el.left(px(shift)))
-        .flex_none()
+    let close = show_close.then(|| {
+        stop_press(
+            div()
+                .id(("tab-close", ix))
+                .debug_selector(move || tab_close_selector(ix)),
+        )
+        .probe(tab_close_selector(ix))
+        .role(Role::Button)
+        .aria_label("Close tab")
+        .tooltip(|_, cx| tooltip(with_chord(cx, "Close", &CloseTab).into(), cx))
         .flex()
-        .flex_row()
+        .flex_none()
         .items_center()
-        .gap(px(TAB_INDEX_GAP))
-        .h(px(TAB_HEIGHT))
-        .pl(px(TAB_PAD_LEFT))
-        .pr(px(if show_close {
-            TAB_ACTIVE_PAD_RIGHT
-        } else {
-            TAB_INACTIVE_PAD_RIGHT
-        }))
+        .justify_center()
+        .size(px(TAB_CLOSE))
         .rounded_full()
-        .map(|el| {
-            if dot == TabDot::Waiting {
-                el.bg(waiting_fill)
-            } else if active || hovered {
-                el.bg(look.color(TokenKey::Hover))
-            } else {
-                el
-            }
-        })
-        .on_hover(move |hovered: &bool, _, cx| {
-            let _ = on_hover.update(cx, |this, cx| {
-                if this.tabs_mut().set_hovered(ix, *hovered) {
-                    cx.notify();
+        .opacity(slot.close)
+        .hover(move |style| style.bg(close_hover))
+        .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
+        // The click that brought the window to the front closes
+        // nothing: the button may only have shown under it then.
+        .on_click(move |_, window, cx| {
+            let _ = on_close.update(cx, |this, cx| {
+                if !this.activating_press() {
+                    this.request_close_tab_at(ix, window, cx);
                 }
             });
         })
-        // A press on a tab does not move the window: its release selects
-        // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
-        .on_mouse_down(
-            MouseButton::Left,
-            move |event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let x = f32::from(event.position.x);
-                // The second press of a double click renames the tab.
-                if event.click_count == 2 {
-                    let _ = on_press.update(cx, |this, cx| this.start_rename(ix, window, cx));
-                    return;
-                }
-                let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
-            },
-        )
-        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+        .into_any_element()
+    });
+    // A button going away fades out without being one any more.
+    let fading = (!show_close && slot.close > 0.0).then_some((slot.close, look));
+    tab_shell(
+        div()
+            .id(("tab", ix))
+            .debug_selector(move || tab_selector(ix))
+            .probe(tab_selector(ix)),
+        slot,
+        Some(fill),
+        look,
+    )
+    // The dragged tab lifts (today's `.tab.dragging`).
+    .when(dragging, |el| {
+        el.opacity(DRAGGED_OPACITY).shadow(vec![BoxShadow {
+            color: gpui::hsla(0.0, 0.0, 0.0, DRAGGED_SHADOW_ALPHA),
+            offset: point(px(0.0), px(DRAGGED_SHADOW_Y)),
+            blur_radius: px(DRAGGED_SHADOW_BLUR),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+    })
+    .on_hover(move |hovered: &bool, _, cx| {
+        let _ = on_hover.update(cx, |this, cx| {
+            if this.tabs_mut().set_hovered(ix, *hovered) {
+                cx.notify();
+            }
+        });
+    })
+    // A press on a tab does not move the window: its release selects
+    // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
+    .on_mouse_down(
+        MouseButton::Left,
+        move |event: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
-            let at = event.position;
-            let _ = on_menu.update(cx, |this, cx| this.open_tab_menu(ix, at, cx));
-        })
-        // Both texts at their shaped widths (`text::exact_width`).
-        .child(text::exact_width(
-            text::mono_meta(div())
-                .whitespace_nowrap()
-                .text_color(fg3)
-                .child(index),
-            index_width,
-        ))
-        .children(editor.map(|editor| editor.into_any_element()))
-        .children(if editing {
-            None
-        } else {
-            Some(
-                text::exact_width(
-                    text::desc(div())
-                        .max_w(px(TAB_LABEL_MAX_WIDTH))
-                        .truncate()
-                        .text_color(label_colour)
-                        .child(label),
-                    label_width,
-                )
-                .debug_selector(move || tab_label_selector(ix)),
-            )
-        })
-        .children(dot_el)
-        .when(show_close, |el| {
-            el.child(
-                stop_press(
-                    div()
-                        .id(("tab-close", ix))
-                        .debug_selector(move || tab_close_selector(ix)),
-                )
-                .role(Role::Button)
-                .aria_label("Close tab")
-                .tooltip(|_, cx| tooltip(with_chord(cx, "Close", &CloseTab).into(), cx))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(TAB_CLOSE))
-                .rounded_full()
-                .hover(move |style| style.bg(close_hover))
-                .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
-                // The click that brought the window to the front closes
-                // nothing: the button may only have shown under it then.
-                .on_click(move |_, window, cx| {
-                    let _ = on_close.update(cx, |this, cx| {
-                        if !this.activating_press() {
-                            this.request_close_tab_at(ix, window, cx);
-                        }
-                    });
-                }),
-            )
-        })
-        .when(active, |el| el.child(ring(look.color(TokenKey::Line))))
+            let x = f32::from(event.position.x);
+            // The second press of a double click renames the tab.
+            if event.click_count == 2 {
+                let _ = on_press.update(cx, |this, cx| this.start_rename(ix, window, cx));
+                return;
+            }
+            let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
+        },
+    )
+    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+        cx.stop_propagation();
+        let at = event.position;
+        let _ = on_menu.update(cx, |this, cx| this.open_tab_menu(ix, at, cx));
+    })
+    .child(number(ix + 1, look, window))
+    // The rename field may shrink to the room the tab has.
+    .children(editor.map(|editor| editor.flex_shrink(1.0).min_w_0().into_any_element()))
+    .children(if editing {
+        None
+    } else {
+        Some(name(label, label_colour).debug_selector(move || tab_label_selector(ix)))
+    })
+    // The dot's place is kept too.
+    .child(match dot_el {
+        Some(dot) => dot,
+        None => div().flex_none().size(px(ACTIVITY_DOT)).into_any_element(),
+    })
+    .child(close_slot(close, fading))
+}
+
+/// A closed tab shrinking out: what it showed last, not a control.
+fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stateful<Div> {
+    let label_colour = blend(
+        look.color(TokenKey::Fg2),
+        look.color(TokenKey::Fg),
+        ghost.active,
+    );
+    let fill = faded(look.color(TokenKey::Hover), ghost.highlight);
+    let fading = (ghost.close > 0.0).then_some((ghost.close, look));
+    tab_shell(
+        stop_press(
+            div()
+                .id(("tab-closing", ghost.number))
+                .debug_selector(|| TAB_CLOSING.into()),
+        )
+        .probe(TAB_CLOSING),
+        slot,
+        Some(fill),
+        look,
+    )
+    .child(number(ghost.number, look, window))
+    .child(name(ghost.label.clone(), label_colour))
+    .child(div().flex_none().size(px(ACTIVITY_DOT)))
+    .child(close_slot(None, fading))
+}
+
+/// Whether tab `ix` shows its close button: in front or hovered, and not
+/// the only tab (parity).
+fn show_close(tabs: &Tabs, ix: usize) -> bool {
+    tabs.len() > 1 && (ix == tabs.active() || tabs.is_hovered(ix))
 }
 
 fn new_tab_button(look: &Look) -> Stateful<Div> {
@@ -430,7 +546,7 @@ fn run_pill(look: &Look, cx: &App) -> Stateful<Div> {
 /// (`strip`).
 pub fn tab_row(
     tabs: &Tabs,
-    strip: &TabStrip,
+    strip: &mut TabStrip,
     rename: Option<&TabRename>,
     look: &Look,
     root: &Entity<KimboWindow>,
@@ -449,6 +565,30 @@ pub fn tab_row(
             .and_then(|p| p.shifts.get(ix).copied())
             .unwrap_or(0.0)
     };
+    let dragged = preview.as_ref().map(|p| p.from);
+    let live: Vec<LiveTab> = (0..tabs.len())
+        .map(|ix| LiveTab {
+            id: tabs.id(ix),
+            label: tabs.label(ix),
+            active: ix == tabs.active(),
+            hovered: tabs.is_hovered(ix),
+            show_close: show_close(tabs, ix),
+            shift: shift(ix),
+            dragged: dragged == Some(ix),
+        })
+        .collect();
+    let width = tab_width(
+        strip_room(f32::from(window.viewport_size().width)),
+        tabs.len(),
+    );
+    let now = cx.background_executor().now();
+    let frame = strip
+        .tab_motion_mut()
+        .frame(&live, width, now, !motion.still);
+    if frame.running {
+        window.request_animation_frame();
+    }
+    let extent = frame.extent;
     let tab_list = div()
         .id("tab-list")
         .debug_selector(|| "tab-list".into())
@@ -465,12 +605,32 @@ pub fn tab_row(
                 let _ = root.update(cx, |this, _| this.tab_wheel());
             }
         })
-        .children((0..tabs.len()).map(|ix| {
-            let editor = rename
-                .filter(|r| r.tab() == tabs.id(ix))
-                .map(|r| tab_rename::editor(r, look, root, window, cx));
-            tab(tabs, ix, shift(ix), look, editor, root, window, motion, cx)
-        }));
+        .children(
+            frame
+                .slots
+                .iter()
+                .map(|slot| match (slot.tab, &slot.ghost) {
+                    (Some(ix), _) => {
+                        let editor = rename
+                            .filter(|r| r.tab() == tabs.id(ix))
+                            .map(|r| tab_rename::editor(r, look, root, window, cx));
+                        tab(
+                            tabs,
+                            ix,
+                            slot,
+                            dragged == Some(ix),
+                            look,
+                            editor,
+                            root,
+                            window,
+                            motion,
+                            cx,
+                        )
+                    }
+                    (None, Some(ghost)) => closing_tab(slot, ghost, look, window),
+                    (None, None) => unreachable!("a slot is a tab or a closing tab"),
+                }),
+        );
     let overflow = strip.overflows();
     let tab_strip = div()
         .id("tab-strip")
@@ -487,20 +647,13 @@ pub fn tab_row(
     // when the row is full; a change shows or hides the arrows in the
     // next frame.
     let measure = {
-        let handle = strip.scroll_handle().clone();
         let cell = strip.overflow_cell();
         let root_id = root.entity_id();
         move |bounds: Vec<gpui::Bounds<gpui::Pixels>>, _: &mut Window, cx: &mut App| {
             let Some(strip_box) = bounds.first() else {
                 return;
             };
-            let (mut content, mut n) = (0.0, 0);
-            while let Some(b) = handle.bounds_for_item(n) {
-                content += f32::from(b.size.width);
-                n += 1;
-            }
-            content += TAB_GAP * n.saturating_sub(1) as f32;
-            let now = content > f32::from(strip_box.size.width) + 0.5;
+            let now = extent > f32::from(strip_box.size.width) + 0.5;
             if now != cell.get() {
                 cell.set(now);
                 cx.defer(move |cx| cx.notify(root_id));

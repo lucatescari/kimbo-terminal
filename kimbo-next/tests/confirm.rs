@@ -835,6 +835,11 @@ async fn tab_close_button_on_busy_tab_asks(cx: &mut TestAppContext) {
     let pid = start_sleep(cx, b, &home, "b");
     let mut vcx = visual(cx, b);
     draw(&mut vcx);
+    // The new tab has grown in.
+    vcx.executor()
+        .advance_clock(kimbo_next::chrome::tab_motion::TAB_SLIDE + Duration::from_millis(20));
+    vcx.run_until_parked();
+    draw(&mut vcx);
     let close = vcx
         .debug_bounds("tab-close-1")
         .expect("the close button of the tab in front is drawn");

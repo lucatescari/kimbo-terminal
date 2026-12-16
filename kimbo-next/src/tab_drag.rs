@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{point, px, App, ScrollHandle, Task};
 
+use crate::chrome::tab_motion::TabMotion;
 use crate::look::metrics::{TAB_GAP, TAB_ROW_HEIGHT};
 use crate::tabs::{TabId, Tabs};
 
@@ -153,6 +154,8 @@ pub struct TabStrip {
     auto_scroll: Option<Task<()>>,
     /// The auto-scroll task is still looping.
     auto_running: bool,
+    /// The tabs' widths and motion ([`crate::chrome::tab_motion`]).
+    motion: TabMotion,
 }
 
 impl Default for TabStrip {
@@ -171,7 +174,17 @@ impl TabStrip {
             anim: None,
             auto_scroll: None,
             auto_running: false,
+            motion: TabMotion::new(),
         }
+    }
+
+    /// The tabs' widths and motion.
+    pub fn tab_motion(&self) -> &TabMotion {
+        &self.motion
+    }
+
+    pub(crate) fn tab_motion_mut(&mut self) -> &mut TabMotion {
+        &mut self.motion
     }
 
     pub(crate) fn scroll_handle(&self) -> &ScrollHandle {
@@ -231,11 +244,16 @@ impl TabStrip {
         self.scroll.bounds().contains(&pos)
     }
 
-    /// The tabs' widths in the last frame.
+    /// The tabs' widths in the last frame (a tab still shrinking out
+    /// left out).
     fn widths(&self) -> Vec<f32> {
         let mut out = Vec::new();
         let mut ix = 0;
-        while let Some(b) = self.scroll.bounds_for_item(ix) {
+        while let Some(b) = self
+            .motion
+            .child_of(ix)
+            .and_then(|child| self.scroll.bounds_for_item(child))
+        {
             out.push(f32::from(b.size.width));
             ix += 1;
         }
@@ -252,7 +270,9 @@ impl TabStrip {
         if self.shown_active != Some(id) {
             self.shown_active = Some(id);
             self.anim = None;
-            self.scroll.scroll_to_item(tabs.active());
+            let child = self.motion.child_of(tabs.active());
+            self.scroll
+                .scroll_to_item(child.unwrap_or_else(|| tabs.active()));
         }
     }
 
