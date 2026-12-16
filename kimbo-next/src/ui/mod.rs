@@ -1,18 +1,30 @@
-//! The settings widgets (switch, buttons, chips, select, slider, number
-//! field) and the pieces a settings page is laid out with (rows, section
-//! labels, nav items, the coming-soon tag), from the board CSS.
+//! The Kimbo UI kit: one source of truth for tokens ([`tokens`]) and
+//! motion ([`motion`]), and the reusable components every screen draws
+//! with: buttons, the switch, the segmented control, the select and its
+//! listbox, the slider, the number field, menus, dialog and toast frames,
+//! cards and the pieces a settings page is laid out with (rows, section
+//! labels, nav items, the coming-soon tag). `crate::look::widgets` is the
+//! same module under its older name.
 //!
-//! Every widget reads the current [`Look`](super::Look) when drawn. Every
-//! interactive one is a tab stop, labelled for VoiceOver, and usable from
-//! the keyboard: its key bindings sit in [`key_bindings`], under the
-//! [`WIDGET_CONTEXT`] plus one context per widget. No widget lets a mouse
-//! event through to what is drawn beneath it (the terminal listens on the
-//! window, not on a hitbox, so an occluding hitbox alone is not enough).
+//! Every component reads the current [`Look`](crate::look::Look) when
+//! drawn, so every theme works. Every interactive one is a tab stop,
+//! labelled for VoiceOver, and usable from the keyboard: its key bindings
+//! sit in [`key_bindings`], under the [`WIDGET_CONTEXT`] plus one context
+//! per widget. No widget lets a mouse event through to what is drawn
+//! beneath it (the terminal listens on the window, not on a hitbox, so an
+//! occluding hitbox alone is not enough).
+//!
+//! Every state change moves (hover, press, focus, selection, open and
+//! close) as [`tokens`] says, and only where [`motion::live`] allows: never
+//! with reduced motion, in a window in the back or hidden, or on a
+//! component's first frame. Motion never holds input.
 
+pub mod motion;
 pub mod number;
 pub mod probe;
 pub mod select;
 pub mod slider;
+pub mod tokens;
 
 use std::rc::Rc;
 
@@ -27,14 +39,14 @@ pub use probe::Probe;
 pub use select::{Select, SelectEvent};
 pub use slider::{Slider, SliderEvent};
 
-use super::metrics::{
+use crate::look::metrics::{
     BUTTON_HEIGHTS, BUTTON_PADS_X, CHIP_GAP, CHIP_HEIGHT, CHIP_PAD_X, COMING_SOON_GAP,
     COMING_SOON_HEIGHT, COMING_SOON_PAD_X, DISABLED_OPACITY, ICON_SIZE, LINE, NAV_ITEM_GAP,
     NAV_ITEM_PAD_X, RADIUS_PILL, RADIUS_ROW_TIGHT, SECTION_LABEL_MARGIN_BOTTOM, SETTINGS_ROW_GAP,
     SETTINGS_ROW_TEXT_GAP, SWITCH_HEIGHT, SWITCH_INSET, SWITCH_KNOB, SWITCH_WIDTH,
 };
-use super::ui::icon;
-use super::{current, text, Icon, TokenKey};
+use crate::look::ui::icon;
+use crate::look::{current, text, Icon, TokenKey};
 use crate::settings::model::Density;
 use kimbo_config::look::GEIST_MONO;
 
