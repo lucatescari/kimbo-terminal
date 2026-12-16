@@ -967,3 +967,51 @@ async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
     assert_eq!(got.len(), before + 12, "one press and one release: {got:?}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Kimbo Next UI bugs, 5 (owner ruling): at a prompt the shell marks
+/// (OSC 133), the first ⌘A selects only the command line being typed and
+/// a second ⌘A the whole buffer. An engine that does not track the marks
+/// (the alacritty adapter) selects the whole buffer at once.
+#[gpui::test]
+async fn cmd_a_selects_the_command_line_then_everything(cx: &mut TestAppContext) {
+    install(
+        cx,
+        "earlier output\\n\\033]133;A\\007~ $ \\033]133;B\\007echo hi there",
+    );
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "the prompt", |rows| {
+        rows.get(1).is_some_and(|r| r == "~ $ echo hi there")
+    });
+    let marks = vcx.update(|_, cx| view.read(cx).pane().engine().capabilities().prompt_marks);
+    vcx.simulate_keystrokes("cmd-a");
+    draw(&mut vcx);
+    let first = text(&mut vcx, &view).expect("a selection");
+    if marks {
+        assert_eq!(first, "echo hi there", "the first ⌘A");
+        assert_eq!(overlay_rows(&mut vcx, &view), vec![1]);
+        vcx.simulate_keystrokes("cmd-a");
+        draw(&mut vcx);
+    }
+    let all = text(&mut vcx, &view).expect("a selection");
+    assert!(
+        all.starts_with("earlier output\n~ $ echo hi there"),
+        "⌘A did not select everything: {all:?}"
+    );
+}
+
+/// Without OSC 133 marks the first ⌘A selects the whole buffer.
+#[gpui::test]
+async fn cmd_a_without_marks_selects_everything(cx: &mut TestAppContext) {
+    install(cx, "earlier output\\n~ $ echo hi there");
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_shown(&mut vcx, &view, "the prompt", |rows| {
+        rows.get(1).is_some_and(|r| r == "~ $ echo hi there")
+    });
+    vcx.simulate_keystrokes("cmd-a");
+    draw(&mut vcx);
+    let all = text(&mut vcx, &view).expect("a selection");
+    assert!(
+        all.starts_with("earlier output\n~ $ echo hi there"),
+        "⌘A did not select everything: {all:?}"
+    );
+}

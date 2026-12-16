@@ -323,6 +323,15 @@ pub trait TerminalEngine: Send {
     /// The rows prompts start on (OSC 133), oldest first, numbered as in
     /// [`Self::read_row`]. Empty without [`EngineCaps::prompt_marks`].
     fn prompt_starts(&self) -> Vec<isize>;
+    /// The command line being typed at the shell's prompt (OSC 133:
+    /// from the end of the prompt, `133;B`, to the last cell typed), as
+    /// `(row, column)` pairs numbered as in [`Self::read_row`], both
+    /// inclusive. `None` when the cursor is not in the input of a marked
+    /// prompt, when nothing is typed, and for engines that do not track
+    /// the marks' cells.
+    fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
+        None
+    }
     /// The alternate screen is shown.
     fn alt_screen(&self) -> bool;
     fn cursor(&self) -> EngineCursor;

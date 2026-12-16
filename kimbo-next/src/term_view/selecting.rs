@@ -128,10 +128,20 @@ impl TerminalView {
         }
     }
 
-    /// Selects the whole buffer, history and screen (⌘A).
+    /// ⌘A: selects the whole buffer, history and screen.
+    ///
+    /// With the cursor in the command line of a prompt the shell marks
+    /// (OSC 133), the first press selects only that command line, from
+    /// the end of the prompt to the last character typed; a press with
+    /// exactly that selected (the second press), or any press without
+    /// marks or outside a command line (a program running, Claude Code's
+    /// input box), selects the whole buffer.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.end_drag();
-        self.selection = select::select_all(&**self.pane.engine());
+        let engine = self.pane.engine();
+        let selection = select::select_all_step(&**engine, self.selection.as_ref());
+        drop(engine);
+        self.selection = selection;
         cx.notify();
     }
 
