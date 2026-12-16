@@ -1178,6 +1178,44 @@ mod notify_socket {
         (home, handle, vcx, session)
     }
 
+    /// The bind (folder checks, the lock, a probe of a stale socket) runs
+    /// off the UI thread: `start` returns before the socket exists, and it
+    /// is there once the background work ran. A stop before the bind
+    /// finished leaves no socket behind.
+    #[gpui::test]
+    async fn the_bind_runs_off_the_ui_thread(cx: &mut TestAppContext) {
+        // Why: the listener's own thread runs outside the test scheduler.
+        cx.executor().allow_parking();
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let h = home.0.clone();
+        let bound_at_once = cx.update(|cx| {
+            kimbo_next::claude::install(
+                cx,
+                ClaudeEnv {
+                    home: Some(ClaudeHome::new(&h)),
+                    path: h.join("bin").into_os_string(),
+                    shell: "/bin/sh".into(),
+                },
+            );
+            kimbo_next::crossover::notify_socket::start(cx);
+            path.exists()
+        });
+        assert!(!bound_at_once, "start bound the socket on the UI thread");
+        cx.run_until_parked();
+        assert!(path.exists(), "the socket is bound once the work ran");
+        cx.update(kimbo_next::crossover::notify_socket::stop);
+        assert!(!path.exists());
+
+        // Stopped before the bind finished: nothing stays.
+        cx.update(|cx| {
+            kimbo_next::crossover::notify_socket::start(cx);
+            kimbo_next::crossover::notify_socket::stop(cx);
+        });
+        cx.run_until_parked();
+        assert!(!path.exists(), "a stop before the bind left the socket");
+    }
+
     #[gpui::test]
     async fn socket_event_reaches_the_pane(cx: &mut TestAppContext) {
         let (home, handle, mut vcx, session) = app_with_socket(cx).await;

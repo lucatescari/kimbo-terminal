@@ -461,33 +461,68 @@ fn read_event(mut stream: UnixStream) -> Option<NotifyEvent> {
 }
 
 /// The app's listener while it runs.
-struct NotifySocket(Option<NotifyListener>);
+#[derive(Default)]
+struct NotifySocket {
+    listener: Option<NotifyListener>,
+    /// How many times [`start`] ran; each start's number.
+    starts: u64,
+    /// The start whose bind may still become the listener; `None` after
+    /// [`stop`].
+    live: Option<u64>,
+}
 
 impl Global for NotifySocket {}
 
 /// Binds the socket in the app's Claude home ([`crate::claude::env`]) and
-/// drains its events into [`deliver`] on the UI thread. Without a home,
-/// or when the socket cannot be bound safely, logs and does nothing.
+/// drains its events into [`deliver`] on the UI thread. The bind (folder
+/// checks, the lock beside the socket, probing a stale one) runs on the
+/// background executor, never on the UI thread. Without a home, or when
+/// the socket cannot be bound safely, logs and does nothing. A [`stop`]
+/// before the bind finished drops the new listener at once (its socket
+/// goes with it).
 pub fn start(cx: &mut App) {
     let Some(home) = crate::claude::env(cx).home.clone() else {
         return;
     };
     let path = socket_path(home.home());
+    let socket = cx.default_global::<NotifySocket>();
+    socket.starts += 1;
+    let token = socket.starts;
+    socket.live = Some(token);
+    if token == 1 {
+        cx.on_app_quit(|cx| {
+            stop(cx);
+            async {}
+        })
+        .detach();
+    }
     let (tx, rx) = async_channel::bounded(CHANNEL_CAPACITY);
-    let listener = match NotifyListener::spawn(path, tx) {
-        Ok(l) => l,
-        Err(e) => {
-            log::warn!("notify socket not started: {e:#}");
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let bound = cx
+            .background_executor()
+            .spawn(async move { NotifyListener::spawn(path, tx) })
+            .await;
+        let listener = match bound {
+            Ok(l) => l,
+            Err(e) => {
+                log::warn!("notify socket not started: {e:#}");
+                return;
+            }
+        };
+        let late = cx.update(|cx| {
+            let socket = cx.default_global::<NotifySocket>();
+            if socket.live == Some(token) {
+                socket.listener = Some(listener);
+                None
+            } else {
+                Some(listener)
+            }
+        });
+        if late.is_some() {
+            // Stopped (or started again) meanwhile: this one goes.
+            drop(late);
             return;
         }
-    };
-    cx.set_global(NotifySocket(Some(listener)));
-    cx.on_app_quit(|cx| {
-        stop(cx);
-        async {}
-    })
-    .detach();
-    cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(ev) = rx.recv().await {
             cx.update(|cx| deliver(cx, ev));
         }
@@ -499,8 +534,10 @@ pub fn start(cx: &mut App) {
 /// update, the app's end). Again does nothing.
 pub fn stop(cx: &mut App) {
     if let Some(socket) = cx.try_global::<NotifySocket>() {
-        if socket.0.is_some() {
-            cx.global_mut::<NotifySocket>().0 = None;
+        if socket.live.is_some() || socket.listener.is_some() {
+            let socket = cx.global_mut::<NotifySocket>();
+            socket.live = None;
+            socket.listener = None;
         }
     }
 }
