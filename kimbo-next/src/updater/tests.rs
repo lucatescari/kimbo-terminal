@@ -151,8 +151,13 @@ fn channels_and_copy() {
         UpdateError::Disk("disk full".into()).user_text(),
         "Couldn't save the download: disk full."
     );
+    let bundle = if cfg!(feature = "crossover") {
+        "com.kimbo.terminal"
+    } else {
+        "com.kimbo.terminal.next"
+    };
     assert_eq!(
         cache_dir_in(std::path::Path::new("/Users/x")),
-        std::path::PathBuf::from("/Users/x/Library/Caches/com.kimbo.terminal.next/updates")
+        std::path::PathBuf::from(format!("/Users/x/Library/Caches/{bundle}/updates"))
     );
 }

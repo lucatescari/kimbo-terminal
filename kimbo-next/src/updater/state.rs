@@ -645,7 +645,7 @@ fn set_quarantine(path: &Path) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let value = format!("0081;{secs:x};Kimbo Next;");
+    let value = format!("0081;{secs:x};{};", crate::APP_NAME);
     let p = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let name = c"com.apple.quarantine";

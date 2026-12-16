@@ -155,9 +155,16 @@ impl std::fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
-/// `<home>/Library/Caches/com.kimbo.terminal.next/updates`.
+/// `<home>/Library/Caches/com.kimbo.terminal.next/updates`, or under
+/// `com.kimbo.terminal` for the crossover build, so the preview and Kimbo
+/// installed side by side never clear each other's downloads (a download
+/// removes the older files in its folder).
 pub fn cache_dir_in(home: &Path) -> PathBuf {
-    home.join("Library/Caches/com.kimbo.terminal.next/updates")
+    if cfg!(feature = "crossover") {
+        home.join("Library/Caches/com.kimbo.terminal/updates")
+    } else {
+        home.join("Library/Caches/com.kimbo.terminal.next/updates")
+    }
 }
 
 /// [`cache_dir_in`] for `$HOME`; `None` when it is unset or empty.

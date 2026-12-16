@@ -120,8 +120,44 @@ fn tri_from(v: &Value) -> Option<Tri> {
     }
 }
 
+/// Every key [`prefs_to_json`] can write. A key not listed here is the
+/// user's or another Kimbo's (today's `tabStyle`, say) and is kept as it is
+/// when the file is written ([`prefs_bytes`]).
+pub const PREF_KEYS: &[&str] = &[
+    "density",
+    "confirmQuit",
+    "backgroundOpacity",
+    "startup",
+    "transparentBlackBg",
+    "claudeHudEnabled",
+    "claudeHudExtended",
+    "claudeHudShowPlan",
+    "claudeAutoSplitBranches",
+    "claudeSplitTarget",
+    "claudeRateLimitsEnabled",
+    "notifyOnStop",
+    "notifyOnPermission",
+    "notifySoundEnabled",
+    "bellVisual",
+    "bellSound",
+    "themePickerMode",
+    "lastWorkspace",
+    "kimboSkin",
+    "appIcon",
+];
+
+/// Today's app writes `ui-prefs.json` as `{"version":1,"prefs":{...}}`
+/// (its JSON bridge in kimbo_config); Kimbo Next's own file is the
+/// prefs object itself. The prefs object of either.
+fn prefs_object(o: &Map<String, Value>) -> &Map<String, Value> {
+    match (o.get("version"), o.get("prefs")) {
+        (Some(Value::Number(_)), Some(Value::Object(inner))) => inner,
+        _ => o,
+    }
+}
+
 /// Not an object or not JSON: defaults and the error text. Otherwise each
-/// known key is read on its own.
+/// known key is read on its own, from today's wrapped file too.
 pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     let mut p = UiPrefs::default();
     let v: Value = match serde_json::from_slice(bytes) {
@@ -131,6 +167,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     let Some(o) = v.as_object() else {
         return (p, Some("ui-prefs.json is not a JSON object".into()));
     };
+    let o = prefs_object(o);
     let b = |k: &str, d: bool| o.get(k).and_then(Value::as_bool).unwrap_or(d);
     let e = |k: &str| o.get(k).and_then(Value::as_str);
     let tri = |k: &str| o.get(k).and_then(tri_from).unwrap_or(Tri::Unset);
@@ -227,6 +264,72 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("kimboSkin".into(), json!(prefs.kimbo_skin));
     o.insert("appIcon".into(), json!(prefs.app_icon.as_str()));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
+}
+
+/// The bytes to write for `ui-prefs.json`: the prefs laid over `base`
+/// (the file as it was read or last written), so keys this build does not
+/// know stay, and today's wrapped shape (`{"version":1,"prefs":{...}}`)
+/// stays wrapped. Without a usable base: the crossover build writes
+/// today's wrapped shape (it owns today's file), the preview the prefs
+/// object itself.
+pub fn prefs_bytes(prefs: &UiPrefs, base: Option<&[u8]>) -> Vec<u8> {
+    let known = match serde_json::from_slice::<Value>(&prefs_to_json(prefs)) {
+        Ok(Value::Object(m)) => m,
+        _ => return prefs_to_json(prefs),
+    };
+    let merge = |mut into: Map<String, Value>| {
+        into.retain(|k, _| !PREF_KEYS.contains(&k.as_str()));
+        into.extend(known.clone());
+        into
+    };
+    let base = base.and_then(|b| match serde_json::from_slice::<Value>(b) {
+        Ok(Value::Object(m)) => Some(m),
+        _ => None,
+    });
+    let out = match base {
+        Some(mut outer)
+            if matches!(
+                (outer.get("version"), outer.get("prefs")),
+                (Some(Value::Number(_)), Some(Value::Object(_)))
+            ) =>
+        {
+            let inner = match outer.remove("prefs") {
+                Some(Value::Object(m)) => m,
+                _ => Map::new(),
+            };
+            outer.insert("prefs".into(), Value::Object(merge(inner)));
+            Value::Object(outer)
+        }
+        Some(flat) => Value::Object(merge(flat)),
+        None if cfg!(feature = "crossover") => json!({ "version": 1, "prefs": known }),
+        None => Value::Object(known),
+    };
+    serde_json::to_vec_pretty(&out).unwrap_or_else(|_| prefs_to_json(prefs))
+}
+
+/// The bytes to write for `config.toml`: every key of `config` laid over
+/// `base` (the file as it was read or last written), section by section,
+/// so a key or section this build does not know stays. Without a base
+/// that parses: [`config_bytes`].
+pub fn config_file_bytes(config: &AppConfig, base: Option<&[u8]>) -> Vec<u8> {
+    let base = base
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(|t| t.parse::<toml::Table>().ok());
+    let (Some(mut base), Ok(toml::Value::Table(new))) = (base, toml::Value::try_from(config))
+    else {
+        return config_bytes(config);
+    };
+    for (section, value) in new {
+        match (base.get_mut(&section), value) {
+            (Some(toml::Value::Table(old)), toml::Value::Table(keys)) => old.extend(keys),
+            (_, value) => {
+                base.insert(section, value);
+            }
+        }
+    }
+    toml::to_string_pretty(&base)
+        .map(String::into_bytes)
+        .unwrap_or_else(|_| config_bytes(config))
 }
 
 #[derive(Clone, Debug)]
@@ -723,5 +826,76 @@ mod tests {
         assert_eq!(shell_path(ShellChoice::Nushell, |_| false), "nu");
         assert_eq!(ShellChoice::parse("nushell"), Some(ShellChoice::Nushell));
         assert_eq!(Density::parse("nope"), None);
+    }
+
+    /// Today's app writes `ui-prefs.json` wrapped
+    /// (`{"version":1,"prefs":{...}}`, kimbo_config::bridge); its prefs
+    /// are read, not ignored.
+    #[test]
+    fn todays_wrapped_ui_prefs_are_read() {
+        let today = br#"{"version":1,"prefs":{"density":"compact","claudeHudShowPlan":true,"tabStyle":"chevron","notifyOnStop":false}}"#;
+        let (p, err) = prefs_from_json(today);
+        assert_eq!(err, None);
+        assert_eq!(p.density, Density::Compact);
+        assert!(p.claude_hud_show_plan);
+        assert_eq!(p.notify_on_stop, Tri::Off);
+    }
+
+    /// A save keeps the keys this build does not know, and today's wrapped
+    /// shape, so today's app still reads its file after a rollback.
+    #[test]
+    fn prefs_bytes_keep_unknown_keys_and_todays_shape() {
+        let today = br#"{"version":1,"prefs":{"density":"compact","tabStyle":"chevron","notifyOnStop":true}}"#;
+        let mut p = prefs_from_json(today).0;
+        p.density = Density::Roomy;
+        p.notify_on_stop = Tri::Unset;
+        let out: Value = serde_json::from_slice(&prefs_bytes(&p, Some(today))).unwrap();
+        assert_eq!(out["version"], 1);
+        assert_eq!(out["prefs"]["tabStyle"], "chevron", "unknown key kept");
+        assert_eq!(out["prefs"]["density"], "roomy");
+        assert!(
+            out["prefs"].get("notifyOnStop").is_none(),
+            "unset is dropped"
+        );
+        assert!(out.get("density").is_none(), "nothing leaks to the top");
+        assert_eq!(prefs_from_json(&prefs_bytes(&p, Some(today))).0, p);
+
+        let flat = br#"{"density":"compact","sidebar":true}"#;
+        let out: Value = serde_json::from_slice(&prefs_bytes(&p, Some(flat))).unwrap();
+        assert_eq!(out["sidebar"], true);
+        assert_eq!(out["density"], "roomy");
+        assert!(out.get("prefs").is_none());
+
+        let fresh: Value = serde_json::from_slice(&prefs_bytes(&p, None)).unwrap();
+        if cfg!(feature = "crossover") {
+            assert_eq!(fresh["version"], 1);
+            assert_eq!(fresh["prefs"]["density"], "roomy");
+        } else {
+            assert_eq!(fresh["density"], "roomy");
+        }
+        let broken: Value = serde_json::from_slice(&prefs_bytes(&p, Some(b"not json"))).unwrap();
+        assert_eq!(prefs_from_json(&serde_json::to_vec(&broken).unwrap()).0, p);
+    }
+
+    /// A config save keeps unknown keys and sections and changes the
+    /// known ones; the result parses as today's AppConfig.
+    #[test]
+    fn config_file_bytes_keep_unknown_keys() {
+        let base = b"future_section = { a = 1 }\n\n[theme]\nname = \"nord\"\nfuture_key = \"x\"\n\n[font]\nsize = 15.0\n";
+        let mut config = parse_config(base).unwrap();
+        config.theme.name = "kimbo-light".into();
+        let out = config_file_bytes(&config, Some(base));
+        let table: toml::Table = std::str::from_utf8(&out).unwrap().parse().unwrap();
+        assert_eq!(table["theme"]["name"].as_str(), Some("kimbo-light"));
+        assert_eq!(table["theme"]["future_key"].as_str(), Some("x"));
+        assert_eq!(table["future_section"]["a"].as_integer(), Some(1));
+        assert_eq!(table["font"]["size"].as_float(), Some(15.0));
+        let back: AppConfig = toml::from_str(std::str::from_utf8(&out).unwrap()).unwrap();
+        assert_eq!(config_bytes(&back), config_bytes(&config));
+        assert_eq!(config_file_bytes(&config, None), config_bytes(&config));
+        assert_eq!(
+            config_file_bytes(&config, Some(b"[[[")),
+            config_bytes(&config)
+        );
     }
 }

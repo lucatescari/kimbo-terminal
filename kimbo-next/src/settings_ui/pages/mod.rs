@@ -2,10 +2,10 @@
 //! dialog draws the heading, the description and the row layout around
 //! them.
 
-mod about;
+pub(crate) mod about;
 mod advanced;
-mod appearance;
-mod claude;
+pub(crate) mod appearance;
+pub(crate) mod claude;
 mod font;
 mod general;
 mod keybinds;

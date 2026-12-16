@@ -35,9 +35,14 @@ const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The board's secondary button height.
 const BUTTON_HEIGHT: f32 = 32.0;
-/// The own folder under the home folder, as [`DataPaths::from_home`] makes
-/// it: what the Config file row shows after `~/`.
-const OWN_UNDER_HOME: &str = "Library/Application Support/kimbo-next";
+/// The own folder under the home folder, as [`DataPaths::for_home`] makes
+/// it: what the Config file row shows after `~/` (today's folder in the
+/// crossover build).
+const OWN_UNDER_HOME: &str = if cfg!(feature = "crossover") {
+    "Library/Application Support/kimbo"
+} else {
+    "Library/Application Support/kimbo-next"
+};
 
 /// The cursor styles, as stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,15 +459,15 @@ mod tests {
 
     #[test]
     fn config_path_is_shown_under_the_home_folder() {
-        let data = DataPaths::from_home(std::path::Path::new("/Users/someone"));
-        assert_eq!(
-            shown_path(Some(&data)),
-            "~/Library/Application Support/kimbo-next/config.toml"
-        );
-        assert_eq!(
-            shown_path(None),
-            "~/Library/Application Support/kimbo-next/config.toml"
-        );
+        let data = DataPaths::for_home(std::path::Path::new("/Users/someone"));
+        let folder = if cfg!(feature = "crossover") {
+            "kimbo"
+        } else {
+            "kimbo-next"
+        };
+        let want = format!("~/Library/Application Support/{folder}/config.toml");
+        assert_eq!(shown_path(Some(&data)), want);
+        assert_eq!(shown_path(None), want);
         let elsewhere = DataPaths::new(PathBuf::from("/a/kimbo"), PathBuf::from("/b/next"));
         assert_eq!(shown_path(Some(&elsewhere)), "/b/next/config.toml");
     }

@@ -12,7 +12,8 @@
 #   `File::options()` chain with `.write(true`, `.create(true` or
 #   `.append(true`, across lines) only in src/data.rs (`DataPaths::write` and `DataPaths::remove_own`).
 #   Exempt: src/updater/ (its own download cache,
-#   ~/Library/Caches/com.kimbo.terminal.next), src/bench.rs (the `--bench`
+#   ~/Library/Caches/com.kimbo.terminal.next, or com.kimbo.terminal in the
+#   crossover build), src/bench.rs (the `--bench`
 #   result file the caller names), src/crossover/bundle_swap.rs (replaces
 #   the running app bundle with a verified update; crossover build only,
 #   which the preview release never builds), src/crossover/notify_socket.rs

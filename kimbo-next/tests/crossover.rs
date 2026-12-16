@@ -130,12 +130,21 @@ fn failed_swap_keeps_the_current_bundle() {
     }
 }
 
+/// The crossover build is Kimbo itself (`APP_NAME` "Kimbo"): its own
+/// bundle, usually `/Applications/Kimbo.app`, is what its updater
+/// replaces, so that path is never refused as "today's Kimbo" (the
+/// refusal is the preview's guard). Whether the folder exists on this Mac
+/// decides the rest; nothing is written.
+fn assert_not_refused_as_todays(path: &str) {
+    if let Err(UpdateError::Install(text)) = check_target(Path::new(path)) {
+        assert_ne!(text, "refusing to replace today's Kimbo", "{path}");
+    }
+}
+
 #[test]
-fn only_an_app_bundle_other_than_todays_kimbo_is_a_target() {
-    assert!(matches!(
-        check_target(Path::new(TODAYS_APP)),
-        Err(UpdateError::Install(_))
-    ));
+fn only_an_app_bundle_is_a_target() {
+    assert_eq!(kimbo_next::APP_NAME, "Kimbo");
+    assert_not_refused_as_todays(TODAYS_APP);
     let root = us::temp_dir("target");
     assert!(check_target(&root).is_err(), "not a .app");
     assert!(check_target(Path::new("Kimbo.app")).is_err(), "relative");
@@ -499,21 +508,16 @@ async fn unwritable_folder_fails_before_the_download(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Today's Kimbo in any letter case, and a translocated copy, are refused
-/// for what they are.
+/// The crossover build replaces Kimbo.app in any letter case; a
+/// translocated copy is refused for what it is.
 #[test]
-fn todays_kimbo_in_any_case_and_translocated_apps_are_refused() {
+fn kimbo_in_any_case_is_a_target_and_translocated_apps_are_refused() {
     for path in [
         TODAYS_APP,
         "/applications/kimbo.APP",
         "/APPLICATIONS/Kimbo.app/",
     ] {
-        match check_target(Path::new(path)) {
-            Err(UpdateError::Install(text)) => {
-                assert_eq!(text, "refusing to replace today's Kimbo", "{path}")
-            }
-            other => panic!("{path}: {other:?}"),
-        }
+        assert_not_refused_as_todays(path);
     }
     let root = us::temp_dir("transloc");
     let app = make_bundle(&root.join("AppTranslocation/ABC/d"), "1.2.0");
@@ -1798,7 +1802,20 @@ mod claude_install {
             .output()
             .expect("bundle-app runs");
         assert!(out.status.success(), "{out:?}");
-        let macos = tmp.0.join("out/Kimbo Next.app/Contents/MacOS");
+        // The crossover bundle is today's app: Kimbo.app, its executable
+        // `kimbo`, its plist com.kimbo.terminal, no "Next" anywhere.
+        let contents = tmp.0.join("out/Kimbo.app/Contents");
+        assert!(!tmp.0.join("out/Kimbo Next.app").exists());
+        let macos = contents.join("MacOS");
+        assert!(macos.join("kimbo").is_file());
+        assert!(contents.join("Resources/bin/kimbo").is_file());
+        assert!(contents.join("Resources/Kimbo.icns").is_file());
+        let plist = std::fs::read_to_string(contents.join("Info.plist")).unwrap();
+        assert!(
+            plist.contains("<string>com.kimbo.terminal</string>"),
+            "{plist}"
+        );
+        assert!(!plist.contains("Next"), "{plist}");
         for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
             assert_eq!(
                 std::fs::read(macos.join(name)).unwrap(),

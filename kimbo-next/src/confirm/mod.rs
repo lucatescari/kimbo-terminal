@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(
             says(ConfirmKind::Quit, &one),
             (
-                s("Quit Kimbo Next?"),
+                format!("Quit {APP_NAME}?"),
                 s("A process is still running in a. Quit and terminate it?"),
                 "Quit"
             )

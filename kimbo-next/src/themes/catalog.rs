@@ -107,7 +107,7 @@ impl HttpCatalog {
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)
-            .user_agent("Kimbo-Next")
+            .user_agent(crate::USER_AGENT)
             .timeout_global(Some(TIMEOUT))
             .build()
             .new_agent();
