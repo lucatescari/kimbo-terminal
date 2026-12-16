@@ -2,7 +2,9 @@
 //! (split right) and columns (split down). Each split holds its first
 //! child, a 1 px divider in `line`, and its second child; the first child
 //! takes `ratio` of the split's length, the second the rest, each at
-//! least [`MIN_PANE`]. Each leaf is the pane head over the terminal.
+//! least [`MIN_PANE`]. Each leaf is the pane head, the Claude HUD strip
+//! while a session runs there ([`crate::claude::hud_view`]), and the
+//! terminal.
 //!
 //! A divider drags with the primary button (today's `split-handle-drag.ts`):
 //! its grab area, [`PANE_DIVIDER_HIT`] wide and drawn over the panes on
@@ -37,6 +39,7 @@ use gpui::{
 
 use super::{Node, Split, SplitDirection, SplitId};
 use crate::chrome::pane_head::pane_head;
+use crate::claude::hud_view::hud_strip;
 use crate::file_drop::drop_hint;
 use crate::look::metrics::{
     DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
@@ -73,6 +76,8 @@ pub(crate) struct PaneOverlays {
     /// Test seam: where the leaf holding the find bar was laid out in the
     /// last frame.
     pub find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Test seam: each HUD strip's texts in the last frame, by pane.
+    pub hud_shown: Rc<std::cell::RefCell<std::collections::HashMap<super::PaneId, Vec<String>>>>,
 }
 
 /// The view gpui draws under the pointer during a divider drag: nothing.
@@ -101,8 +106,9 @@ pub(crate) fn pane_area(
     dragging: Option<SplitId>,
     mut overlays: PaneOverlays,
     root: &Entity<KimboWindow>,
-    _cx: &App,
+    cx: &App,
 ) -> AnyElement {
+    overlays.hud_shown.borrow_mut().clear();
     let find_bar = std::cell::RefCell::new(overlays.find_bar.take());
     let ix = tabs.active();
     if tabs.is_empty() {
@@ -121,6 +127,7 @@ pub(crate) fn pane_area(
         overlays: &overlays,
         find_bar,
         root,
+        cx,
     };
     div()
         .id("pane-area")
@@ -144,9 +151,29 @@ struct Ctx<'a> {
     /// Taken by the focused leaf.
     find_bar: std::cell::RefCell<Option<AnyElement>>,
     root: &'a Entity<KimboWindow>,
+    cx: &'a App,
 }
 
 impl Ctx<'_> {
+    /// Pane `id`'s HUD strip, when the HUD is on and the monitor last saw
+    /// a Claude session there. A pane of a hidden tab keeps the strip it
+    /// had (the monitor keeps it), so coming back changes no grid; the
+    /// HUD switched off hides every strip in this frame.
+    fn hud(&self, id: super::PaneId, dimmed: bool) -> Option<AnyElement> {
+        if !crate::settings::current(self.cx).prefs.claude_hud_enabled {
+            return None;
+        }
+        let segments = crate::claude::monitor::ClaudeMonitor::global(self.cx)
+            .pane(id)?
+            .segments
+            .as_ref()?;
+        self.overlays
+            .hud_shown
+            .borrow_mut()
+            .insert(id, segments.iter().map(|s| s.text.clone()).collect());
+        Some(hud_strip(id, segments, self.look, dimmed))
+    }
+
     fn node(&self, node: &Node) -> AnyElement {
         match node {
             Node::Leaf(id) => self.leaf(*id),
@@ -174,6 +201,7 @@ impl Ctx<'_> {
                     self.look,
                 ))
         });
+        let hud = self.hud(id, !focused_pane);
         let name = format!("pane-{}", id.0);
         let root = self.root.clone();
         let drag_root = self.root.clone();
@@ -228,6 +256,7 @@ impl Ctx<'_> {
             .flex_col()
             .overflow_hidden()
             .children(head)
+            .children(hud)
             // The terminal paints its own background (the engine's, which
             // a program may change), at the window opacity, over its
             // padding (2 top, 14 left and right) too.

@@ -97,6 +97,23 @@ pub const MIN_PANE: f32 = 80.0;
 /// Phase 2 splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
 
+// ---- Claude HUD strip (plan 6, spike 1c section 10) -------------------------
+
+/// The strip under a pane head while Claude runs there.
+pub const HUD_HEIGHT: f32 = 24.0;
+pub const HUD_PAD_X: f32 = 14.0;
+pub const HUD_GAP: f32 = 6.0;
+/// A copyable span's hover fill: radius and side padding.
+pub const HUD_COPY_RADIUS: f32 = 4.0;
+pub const HUD_COPY_PAD_X: f32 = 3.0;
+/// A stale rate-limit run is drawn at this opacity.
+pub const HUD_STALE_OPACITY: f32 = 0.55;
+/// The upgrade pill: height, text size, side padding, extra left margin.
+pub const HUD_PILL_HEIGHT: f32 = 16.0;
+pub const HUD_PILL_TEXT: f32 = 10.0;
+pub const HUD_PILL_PAD_X: f32 = 6.0;
+pub const HUD_PILL_MARGIN: f32 = 6.0;
+
 // ---- 9 Status bar ----------------------------------------------------------
 
 pub const STATUS_BAR_HEIGHT: f32 = 28.0;

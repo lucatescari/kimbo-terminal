@@ -338,3 +338,10 @@ harness = false
 name = "settings_appkit"
 path = "tests/settings_appkit.rs"
 harness = false
+
+# Claude's HUD strip, tab dot and bell flash in real Metal frames: same
+# runner as theme_pixels.
+[[test]]
+name = "claude_pixels"
+path = "tests/claude_pixels.rs"
+harness = false

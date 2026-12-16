@@ -1,7 +1,8 @@
 //! The main window: options, the `KimboWindow` root view, its tabs and its
 //! handlers for the window-control and tab actions.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -128,6 +129,9 @@ pub struct KimboWindow {
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
     status_shown: Option<(String, String)>,
+    /// Each HUD strip's texts in the last frame, by pane (test seam, read
+    /// through [`Self::hud_shown`]).
+    hud_shown: Rc<RefCell<HashMap<PaneId, Vec<String>>>>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
     /// The window's entry in the session: `main`, or `win-<n>`.
@@ -537,6 +541,7 @@ impl KimboWindow {
             os_title: WINDOW_TITLE.to_string(),
             drop_hint_box: Rc::default(),
             status_shown: None,
+            hud_shown: Rc::default(),
             autosave: None,
             key,
             bounds: saved_bounds(window.window_bounds()),
@@ -1050,6 +1055,12 @@ impl KimboWindow {
     /// The drop hint's text as last drawn, if shown.
     pub fn drop_hint_shown(&self) -> Option<&str> {
         self.drop_hint_shown.as_deref()
+    }
+
+    /// The texts pane `pane`'s HUD strip showed in the last frame; `None`
+    /// when it drew no strip.
+    pub fn hud_shown(&self, pane: PaneId) -> Option<Vec<String>> {
+        self.hud_shown.borrow().get(&pane).cloned()
     }
 
     /// Where the drop hint's pill was laid out in the last frame, if shown.
@@ -2053,6 +2064,7 @@ impl Render for KimboWindow {
                 .filter(|_| self.find_open)
                 .map(|bar| bar.into_any_element()),
             find_leaf_box: self.find_leaf_box.clone(),
+            hud_shown: self.hud_shown.clone(),
         };
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.

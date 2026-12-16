@@ -14,12 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{px, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::claude::activity::Activity;
+use kimbo_next::claude::hud::CopyTarget;
 use kimbo_next::claude::monitor::{ClaudeMonitor, MonitorEvent, HUD_POLL};
 use kimbo_next::claude::probe::ProcessTable;
 use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
 use kimbo_next::panes::{PaneId, SplitDirection};
+use kimbo_next::toast::{ToastInfo, ToastKind};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
 /// Deletes the test's temp home when the app is dropped.
@@ -463,4 +465,234 @@ async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
     assert!(segments(&mut vcx, pane).is_some());
     // One table for both ticks.
     assert_eq!(fx.table.calls(), 3);
+}
+
+// ---------------------------------------------------------------------------
+// The HUD strip (Task 5).
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+fn leak(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
+
+/// Where `name` was laid out in the last frame.
+fn laid_out(vcx: &mut VisualTestContext, name: String) -> Option<Bounds<Pixels>> {
+    draw(vcx);
+    vcx.debug_bounds(leak(name))
+}
+
+fn strip(vcx: &mut VisualTestContext, pane: PaneId) -> Option<Bounds<Pixels>> {
+    laid_out(vcx, format!("hud-{}", pane.0))
+}
+
+/// The strip's texts as the window last drew them.
+fn drawn(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    pane: PaneId,
+) -> Option<Vec<String>> {
+    handle
+        .update(vcx, |root, _, _| root.hud_shown(pane))
+        .unwrap()
+}
+
+fn grid(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    pane: PaneId,
+) -> (u16, u16) {
+    handle
+        .update(vcx, |root, _, cx| {
+            let tabs = root.tabs();
+            let view = (0..tabs.len())
+                .find_map(|ix| tabs.panes(ix).view(pane).cloned())
+                .unwrap();
+            let size = view.read(cx).pane().engine().size();
+            size
+        })
+        .unwrap()
+}
+
+/// The index of the segment that copies an email (`email`) or the resume
+/// command.
+fn copy_index(vcx: &mut VisualTestContext, pane: PaneId, email: bool) -> usize {
+    vcx.update(|_, cx| {
+        let segs = ClaudeMonitor::global(cx)
+            .pane(pane)
+            .and_then(|p| p.segments.clone())
+            .expect("a strip");
+        segs.iter()
+            .position(|s| match &s.copy {
+                Some(CopyTarget::Email(_)) => email,
+                Some(CopyTarget::Resume(_)) => !email,
+                None => false,
+            })
+            .expect("a copyable segment")
+    })
+}
+
+fn toasts(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<ToastInfo> {
+    handle.update(vcx, |root, _, _| root.toasts()).unwrap()
+}
+
+/// Claude logged in as a@x, in the first pane of a fresh window.
+async fn logged_in(
+    cx: &mut TestAppContext,
+) -> (
+    Fixture,
+    WindowHandle<KimboWindow>,
+    VisualTestContext,
+    PaneId,
+    String,
+) {
+    let fx = install(cx);
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"a@x"}}"#);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    let session = fx.claude_in(pid, "idle");
+    tick(&mut vcx);
+    (fx, handle, vcx, pane, session)
+}
+
+#[gpui::test]
+async fn strip_shows_the_segments(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    assert_eq!(strip(&mut vcx, pane), None, "a strip before Claude ran");
+    fx.claude_in(pid, "idle");
+
+    tick(&mut vcx);
+    let bar = strip(&mut vcx, pane).expect("the strip is drawn");
+    assert_eq!(bar.size.height, px(24.0));
+    let head = laid_out(&mut vcx, format!("pane-head-{}", pane.0)).expect("the head");
+    assert_eq!(
+        bar.origin.y,
+        head.origin.y + head.size.height,
+        "under the head"
+    );
+    let want = segments(&mut vcx, pane).unwrap();
+    assert_eq!(drawn(&mut vcx, handle, pane), Some(want.clone()));
+    // Each span inside the strip, left to right.
+    let mut left = bar.origin.x;
+    for (i, text) in want.iter().enumerate() {
+        let seg = laid_out(&mut vcx, format!("hud-{}-seg-{i}", pane.0))
+            .unwrap_or_else(|| panic!("segment {i} {text:?} was not laid out"));
+        assert!(seg.origin.x >= left, "segment {i} {text:?} is out of order");
+        assert!(
+            bar.contains(&seg.center()),
+            "segment {i} is outside the strip"
+        );
+        left = seg.origin.x;
+    }
+}
+
+#[gpui::test]
+async fn click_email_copies_and_toasts(cx: &mut TestAppContext) {
+    let (_fx, handle, mut vcx, pane, _) = logged_in(cx).await;
+    let i = copy_index(&mut vcx, pane, true);
+    let seg = laid_out(&mut vcx, format!("hud-{}-seg-{i}", pane.0)).expect("the email");
+    vcx.simulate_click(seg.center(), Modifiers::none());
+    draw(&mut vcx);
+    let copied = vcx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("a@x"));
+    let shown = toasts(&mut vcx, handle);
+    assert!(
+        shown.iter().any(|t| t.kind == ToastKind::Success
+            && t.message == "Copied email"
+            && t.detail.as_deref() == Some("a@x")),
+        "{shown:?}"
+    );
+}
+
+#[gpui::test]
+async fn click_session_copies_resume(cx: &mut TestAppContext) {
+    let (_fx, handle, mut vcx, pane, session) = logged_in(cx).await;
+    let i = copy_index(&mut vcx, pane, false);
+    let seg = laid_out(&mut vcx, format!("hud-{}-seg-{i}", pane.0)).expect("the session");
+    vcx.simulate_click(seg.center(), Modifiers::none());
+    draw(&mut vcx);
+    let resume = format!("claude --resume {session}");
+    let copied = vcx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some(resume.as_str()));
+    let shown = toasts(&mut vcx, handle);
+    assert!(
+        shown.iter().any(|t| t.kind == ToastKind::Success
+            && t.message == "Copied resume command"
+            && t.detail.as_deref() == Some(resume.as_str())),
+        "{shown:?}"
+    );
+}
+
+#[gpui::test]
+async fn hidden_tab_keeps_its_strip_and_grid(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    fx.claude_in(pid, "idle");
+    tick(&mut vcx);
+    assert!(strip(&mut vcx, pane).is_some());
+    // Past the resize debounce: the grid fits the strip.
+    tick(&mut vcx);
+    let before = grid(&mut vcx, handle, pane);
+
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    tick(&mut vcx);
+    tick(&mut vcx);
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    draw(&mut vcx);
+    assert!(
+        strip(&mut vcx, pane).is_some(),
+        "the strip came back at once"
+    );
+    // Past the resize debounce, before the next HUD tick.
+    vcx.executor()
+        .advance_clock(kimbo_next::term_view::RESIZE_DEBOUNCE * 4);
+    draw(&mut vcx);
+    assert_eq!(grid(&mut vcx, handle, pane), before, "the grid changed");
+}
+
+#[gpui::test]
+async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(cx, Some(data));
+    });
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(SplitDirection::Right, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let both = panes(&mut vcx, handle, 0);
+    for (_, pid) in &both {
+        fx.claude_in(*pid, "idle");
+    }
+    tick(&mut vcx);
+    for (pane, _) in &both {
+        assert!(
+            strip(&mut vcx, *pane).is_some(),
+            "pane {pane:?} has a strip"
+        );
+    }
+
+    vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.prefs.claude_hud_enabled = false));
+    draw(&mut vcx);
+    for (pane, _) in &both {
+        assert_eq!(strip(&mut vcx, *pane), None, "pane {pane:?} kept its strip");
+        assert_eq!(drawn(&mut vcx, handle, *pane), None);
+    }
 }

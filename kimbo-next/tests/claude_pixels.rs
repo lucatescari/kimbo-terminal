@@ -1,0 +1,368 @@
+//! Claude's chrome on the real Metal renderer: the HUD strip's colours,
+//! the faded stale limits. Each test opens two windows and checks the one
+//! it did not touch as well.
+//!
+//! The strips show fixture segments built by the real model
+//! (`hud_segments`) and handed to the monitor through its test seam, so no
+//! `ps` or Claude file is read. Every pane runs a real `/bin/sh` with a
+//! temporary `HOME` that hides its cursor and then waits; the settings
+//! store sits on a temporary `HOME` too. The mascot rests (no greeting,
+//! reduced motion): nothing here samples its corner.
+//!
+//! `harness = false`, same runner as `tests/theme_pixels.rs`.
+
+mod support;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui::{px, Bounds, HeadlessAppContext, Pixels, Size, WindowHandle};
+use image::RgbaImage;
+use kimbo_claude_statusline::{LimitWindow, RateLimits};
+use kimbo_config::look::{Color, LookTheme};
+use kimbo_next::claude::account::AccountInfo;
+use kimbo_next::claude::hud::{hud_segments, ClaudeStatus, HudPrefs};
+use kimbo_next::claude::monitor::{ClaudeMonitor, PaneClaude};
+use kimbo_next::data::DataPaths;
+use kimbo_next::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH};
+use kimbo_next::look::widgets::probe;
+use kimbo_next::panes::PaneId;
+use kimbo_next::settings;
+use kimbo_next::themes::builtin::builtin;
+use kimbo_next::{KimboWindow, TerminalLaunch};
+
+use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
+
+const CLEAR: [u8; 4] = [0, 0, 0, 255];
+const BOARD: Size<Pixels> = Size {
+    width: px(BOARD_WIDTH),
+    height: px(BOARD_HEIGHT),
+};
+/// The brief's exact Kimbo Dark values.
+const DARK_FG: [u8; 4] = [0xF4, 0xF4, 0xF4, 255];
+const DARK_RED: [u8; 4] = [0xE3, 0x8C, 0x82, 255];
+
+fn dark() -> LookTheme {
+    builtin("kimbo-dark").expect("kimbo-dark is built in")
+}
+
+fn rgb(c: Color) -> [u8; 4] {
+    [c.r, c.g, c.b, 255]
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// A headless app in kimbo-dark with the settings store on a temporary
+/// `HOME`, whose panes hide the cursor and wait, the mascot at rest.
+fn app(tag: &str) -> HeadlessAppContext {
+    let mut cx = headless();
+    probe::enable();
+    probe::clear();
+    let home = support::test_home(tag);
+    std::fs::create_dir_all(&home).expect("temp HOME");
+    cx.update(|cx| {
+        settings::store::install(cx, Some(DataPaths::from_home(&home)));
+    });
+    cx.run_until_parked();
+    let mut launch = TerminalLaunch::isolated_sh(home);
+    launch.pane.command = Some(vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; printf '\\033[?25l'; while IFS= read -r l; do printf \"$l\"; done".into(),
+    ]);
+    cx.update(|cx| {
+        cx.set_global(launch);
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(kimbo_next::tab_drag::ReduceMotion(true));
+    });
+    cx
+}
+
+fn window(cx: &mut HeadlessAppContext) -> WindowHandle<KimboWindow> {
+    let window = open(cx);
+    activate(cx, window);
+    support::resize(cx, window, BOARD);
+    window
+}
+
+fn first_pane(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> PaneId {
+    cx.update(|cx| window.read(cx).expect("open").tabs().panes(0).ids()[0])
+}
+
+fn status() -> ClaudeStatus {
+    ClaudeStatus {
+        session_id: "6523937f-34ba-4eec-b5f8-615d4958802f".into(),
+        model: Some("claude-opus-5-5".into()),
+        started_at_ms: now_ms() - 65 * 60_000,
+        input_tokens: 45_000,
+        output_tokens: 1_200_000,
+        permission_mode: None,
+        message_count: 3,
+        tool_count: 2,
+    }
+}
+
+/// a@x's limits: 5h at 47 %, the week at 96 %, captured `age_ms` ago.
+fn claude(age_ms: u64) -> PaneClaude {
+    let now = now_ms();
+    let account = AccountInfo {
+        logged_in: true,
+        email: Some("a@x".into()),
+        subscription_type: Some("max".into()),
+    };
+    let limits = RateLimits {
+        five_hour: Some(LimitWindow {
+            used_percentage: 47,
+            resets_at: now / 1000 + 7200,
+        }),
+        seven_day: Some(LimitWindow {
+            used_percentage: 96,
+            resets_at: now / 1000 + 3 * 86_400,
+        }),
+        captured_at_ms: now - age_ms,
+        version_too_old: false,
+        account_email: Some("a@x".into()),
+    };
+    let prefs = HudPrefs {
+        enabled: true,
+        extended: false,
+        show_plan: false,
+    };
+    let status = status();
+    let segments = hud_segments(Some(&status), Some(&account), Some(&limits), prefs, now);
+    PaneClaude { status, segments }
+}
+
+/// Shows `claude` as `pane`'s session, inside `window`'s update so the
+/// windows' observers run.
+fn show(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    pane: PaneId,
+    claude: Option<PaneClaude>,
+) {
+    cx.update_window(window.into(), |_, _, cx| {
+        ClaudeMonitor::show_for_test(cx, pane, claude)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+fn bounds(window: WindowHandle<KimboWindow>, name: &str) -> Bounds<Pixels> {
+    probe::bounds(window.window_id(), name).unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+/// A fresh frame, drawn twice, with every probed box recorded anew.
+fn frame(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+    probe::clear();
+    let _ = capture(cx, window);
+    capture(cx, window)
+}
+
+/// The index of the segment whose text is `text`.
+fn seg_index(claude: &PaneClaude, text: &str) -> usize {
+    claude
+        .segments
+        .as_ref()
+        .unwrap()
+        .iter()
+        .position(|s| s.text == text)
+        .unwrap_or_else(|| panic!("no {text:?} segment"))
+}
+
+fn distance(a: [u8; 4], b: [u8; 4]) -> u8 {
+    (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap_or(0)
+}
+
+/// The device pixels inside `bounds`.
+fn pixels_in(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>) -> Vec<[u8; 4]> {
+    let x0 = (f32::from(bounds.origin.x) * scale).ceil() as u32;
+    let y0 = (f32::from(bounds.origin.y) * scale).ceil() as u32;
+    let x1 = (f32::from(bounds.origin.x + bounds.size.width) * scale).floor() as u32;
+    let y1 = (f32::from(bounds.origin.y + bounds.size.height) * scale).floor() as u32;
+    let mut out = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            out.push(image.get_pixel(x, y).0);
+        }
+    }
+    out
+}
+
+/// The pixel of `bounds` closest to `target`, and its distance.
+fn nearest(
+    image: &RgbaImage,
+    scale: f32,
+    bounds: Bounds<Pixels>,
+    target: [u8; 4],
+) -> ([u8; 4], u8) {
+    pixels_in(image, scale, bounds)
+        .into_iter()
+        .map(|p| (p, distance(p, target)))
+        .min_by_key(|(_, d)| *d)
+        .expect("a box with pixels")
+}
+
+/// The brightest pixel of `bounds` (its fullest glyph coverage).
+fn brightest(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>) -> [u8; 4] {
+    pixels_in(image, scale, bounds)
+        .into_iter()
+        .max_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .expect("a box with pixels")
+}
+
+/// Window `b` drew no strip, and where `a`'s strip shows is its blank
+/// terminal ground.
+fn assert_no_strip(
+    cx: &mut HeadlessAppContext,
+    b: WindowHandle<KimboWindow>,
+    where_a: Bounds<Pixels>,
+    who: &str,
+) {
+    let pane = first_pane(cx, b);
+    let image = frame(cx, b);
+    let scale = scale_factor(cx, b);
+    assert!(
+        probe::bounds(b.window_id(), &format!("hud-{}", pane.0)).is_none(),
+        "{who}: window B drew a strip"
+    );
+    let bg = composite(dark().tokens.bg, CLEAR);
+    for p in pixels_in(&image, scale, where_a) {
+        assert_within(p, bg, 2, &format!("{who}: window B under A's strip"));
+    }
+}
+
+fn hud_colours_in_pixels() {
+    let t = dark().tokens;
+    assert_eq!(rgb(t.fg), DARK_FG, "kimbo-dark's fg");
+    assert_eq!(rgb(t.ansi[1]), DARK_RED, "kimbo-dark's red");
+
+    let mut cx = app("colours");
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    let pane = first_pane(&mut cx, a);
+    let fixture = claude(30_000);
+    show(&mut cx, a, pane, Some(fixture.clone()));
+
+    let image = frame(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+    let strip = bounds(a, &format!("hud-{}", pane.0));
+    assert_eq!(strip.size.height, px(24.0), "the strip's height");
+    let email = bounds(
+        a,
+        &format!("hud-{}-seg-{}", pane.0, seg_index(&fixture, "a@x")),
+    );
+    let (p, d) = nearest(&image, scale, email, DARK_FG);
+    assert!(d <= 2, "the email's ink nearest fg is {p:?} (±{d})");
+    let week = bounds(
+        a,
+        &format!("hud-{}-seg-{}", pane.0, seg_index(&fixture, "96%")),
+    );
+    let (p, d) = nearest(&image, scale, week, DARK_RED);
+    assert!(d <= 2, "the 96 % limit's ink nearest red is {p:?} (±{d})");
+    // The bottom line, right of the last span.
+    let bg = composite(t.bg, CLEAR);
+    let line_y = f32::from(strip.origin.y + strip.size.height) - 0.25;
+    let line_x = f32::from(strip.origin.x + strip.size.width) - 40.0;
+    assert_within(
+        pixel(&image, scale, gpui::point(px(line_x), px(line_y))),
+        composite(t.line, bg),
+        2,
+        "the strip's bottom line is line over bg",
+    );
+    // Above the line: the pane ground.
+    assert_within(
+        pixel(&image, scale, gpui::point(px(line_x), px(line_y - 4.0))),
+        bg,
+        2,
+        "the strip's ground is bg",
+    );
+
+    assert_no_strip(&mut cx, b, strip, "colours");
+}
+
+fn stale_limits_are_dimmed() {
+    let t = dark().tokens;
+    let mut cx = app("stale");
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    let pane = first_pane(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+
+    let fresh = claude(30_000);
+    show(&mut cx, a, pane, Some(fresh.clone()));
+    let image = frame(&mut cx, a);
+    let name = format!("hud-{}-seg-{}", pane.0, seg_index(&fresh, "47%"));
+    let fresh_ink = brightest(&image, scale, bounds(a, &name));
+
+    let stale = claude(10 * 60_000);
+    assert!(
+        stale
+            .segments
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|s| s.text.starts_with(" · stale")),
+        "the fixture is stale"
+    );
+    show(&mut cx, a, pane, Some(stale.clone()));
+    let image = frame(&mut cx, a);
+    let stale_name = format!("hud-{}-seg-{}", pane.0, seg_index(&stale, "47%"));
+    let stale_box = bounds(a, &stale_name);
+    assert_eq!(stale_box, bounds(a, &name), "the limit did not move");
+    let stale_ink = brightest(&image, scale, stale_box);
+
+    let bg = composite(t.bg, CLEAR);
+    let expected: Vec<u8> = (0..3)
+        .map(|i| {
+            let (g, f) = (f32::from(bg[i]), f32::from(fresh_ink[i]));
+            (g + 0.55 * (f - g)).round() as u8
+        })
+        .collect();
+    assert_within(
+        stale_ink,
+        [expected[0], expected[1], expected[2], 255],
+        3,
+        &format!("stale ink at 0.55 of the fresh {fresh_ink:?}"),
+    );
+    let strip = bounds(a, &format!("hud-{}", pane.0));
+    assert_no_strip(&mut cx, b, strip, "stale");
+}
+
+fn main() -> ExitCode {
+    let selection = support::runner::Selection::from_args();
+    let tests: [(&str, fn()); 2] = [
+        ("hud_colours_in_pixels", hud_colours_in_pixels),
+        ("stale_limits_are_dimmed", stale_limits_are_dimmed),
+    ];
+    let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    let selected = selection.select(&names);
+    let mut failed = false;
+    for (name, test) in tests {
+        if !selected.contains(&name) {
+            continue;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(test)) {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed = true;
+            }
+        }
+    }
+    support::remove_test_homes();
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

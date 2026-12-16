@@ -264,6 +264,24 @@ impl ClaudeMonitor {
         })
     }
 
+    /// Test seam: shows `claude` as pane `id`'s session (`None`: none),
+    /// as a HUD tick would, so the Metal tests can draw fixture strips
+    /// without `ps`. The next tick replaces it.
+    #[doc(hidden)]
+    pub fn show_for_test(cx: &mut App, id: PaneId, claude: Option<PaneClaude>) {
+        if !cx.has_global::<ClaudeMonitor>() {
+            cx.set_global(ClaudeMonitor::default());
+        }
+        update_shown(cx, |shown| match claude {
+            Some(c) => {
+                shown.huds.insert(id, c);
+            }
+            None => {
+                shown.huds.remove(&id);
+            }
+        });
+    }
+
     /// Forgets pane `id` (it closed): no HUD, no dot, no session.
     pub fn forget_pane(cx: &mut App, id: PaneId) {
         update_shown(cx, |shown| {
