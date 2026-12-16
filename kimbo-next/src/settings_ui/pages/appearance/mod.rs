@@ -187,7 +187,7 @@ impl PageBody for Appearance {
                     ),
                     row(
                         GLASS_BAR,
-                        "Lets a frosted view of what is behind the window show through the title bar and tabs.",
+                        "Puts the title bar and tabs on macOS glass, even when the terminal is opaque.",
                         glass_bar,
                     ),
                 ],

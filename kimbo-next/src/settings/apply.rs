@@ -64,7 +64,7 @@ pub fn look_for(settings: &Settings, data: Option<&DataPaths>) -> Look {
     Look {
         theme: theme_for(&settings.config.theme.name, data),
         opacity: opacity_of(settings),
-        glass_bar: settings.prefs.glass_tab_bar,
+        glass: look::BarGlass::for_setting(settings.prefs.glass_tab_bar),
         font: font_of(settings),
         mascot: mascot_of(settings),
         themes,
@@ -126,7 +126,7 @@ pub(crate) fn apply(old: &Settings, new: &Settings, cx: &mut App) {
         look::set_opacity(cx, opacity_of(new));
     }
     if old.prefs.glass_tab_bar != new.prefs.glass_tab_bar {
-        look::set_glass_bar(cx, new.prefs.glass_tab_bar);
+        look::set_glass(cx, look::BarGlass::for_setting(new.prefs.glass_tab_bar));
     }
     if mascot_of(old) != mascot_of(new) {
         look::set_mascot(cx, mascot_of(new));

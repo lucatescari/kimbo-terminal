@@ -79,9 +79,10 @@ pub struct UiPrefs {
     /// need, never wider than the shared width (`tabsFitTitles`, Kimbo
     /// Next only). Off: every tab is as wide as the others.
     pub tabs_fit_titles: bool,
-    /// The title bar and tab row let the window's frosted material show
-    /// through, tinted with the theme's `chrome` (`glassTabBar`, Kimbo
-    /// Next only). Off: they are as opaque as the window.
+    /// The title bar and tab row on Liquid Glass (macOS 26+), or a light
+    /// `chrome` tint over the window's vibrancy before that
+    /// (`glassTabBar`, Kimbo Next only; `look::BarGlass`). Off: they are
+    /// as opaque as the window.
     pub glass_tab_bar: bool,
 }
 

@@ -19,8 +19,9 @@ use gpui::prelude::*;
 use gpui::{div, px, App, Div, Window};
 
 pub use colors::{
-    bar_background, bar_divider, bar_edge, brighten, light_color, light_ring, mix, tab_fill,
-    tab_ring, theme_foreground, GLASS_FILL, GLASS_TINT,
+    bar_background, bar_divider, bar_edge, brighten, glass_view_tint, light_color, light_ring, mix,
+    tab_fill, tab_ring, theme_foreground, GLASS_FILL, GLASS_NATIVE_FILL, GLASS_TINT,
+    GLASS_VIEW_TINT,
 };
 pub use geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHTS_LEFT, LIGHT_DIAMETER,

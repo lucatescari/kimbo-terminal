@@ -16,10 +16,7 @@
 //! lines and printing them (an OSC title, a bell).
 //!
 //! With `KIMBO_SHOTS` set, `four_tabs_share_the_row` saves the tab row to
-//! `<KIMBO_SHOTS>/tab-row-<KIMBO_SHOT_TAG>.png` for a review, and
-//! `glass_tab_bar_lets_the_material_through` saves the top of the window
-//! with the glass tab bar off and on, in Kimbo Dark and Light
-//! (`glass-*.png`, see [`save_glass`]).
+//! `<KIMBO_SHOTS>/tab-row-<KIMBO_SHOT_TAG>.png` for a review.
 //!
 //! `harness = false`, same runner as `tests/look_pixels.rs`. Pass a
 //! substring to run only matching tests.
@@ -651,15 +648,19 @@ fn thinned(colour: Color, factor: f32) -> Color {
     }
 }
 
-/// The glass tab bar in two windows (the look is shared): off, the title
-/// bar and tab row are the opaque `chrome` and the bottom line is `line`;
-/// on, the bar is `chrome` at `GLASS_TINT` (so the headless renderer's
-/// black clear, where the window's material would be, shows through),
-/// the line between the rows is gone, the bottom line is `line-strong`,
-/// and the tab in front is its `hover` fill at `GLASS_FILL` over the
-/// glass. Kimbo Dark and Light; the terminal below stays as it was.
+/// The glass tab bar in two windows (the look is shared), Kimbo Dark and
+/// Light. Off: the title bar and tab row are the opaque `chrome`, with
+/// `line` between and under them. On, on this Mac's glass: with Liquid
+/// Glass (macOS 26+) the bars draw nothing, so the headless renderer's
+/// black clear (where the `NSGlassEffectView` sits in the app) shows
+/// through, and the tab in front is its `hover` fill at
+/// `GLASS_NATIVE_FILL`; before macOS 26 the bars are `chrome` at
+/// `GLASS_TINT` and the pill at `GLASS_FILL`. Either way the line between
+/// the rows is gone, the bottom line is `line-strong`, and the terminal
+/// below stays as it was.
 fn glass_tab_bar_lets_the_material_through() {
-    use kimbo_next::chrome::{GLASS_FILL, GLASS_TINT};
+    use kimbo_next::chrome::{GLASS_FILL, GLASS_NATIVE_FILL, GLASS_TINT};
+    use kimbo_next::look::BarGlass;
     let mut cx = app("glass", true);
     // A store, so each `settings::update` sees the last one's value.
     let home = support::test_home("glass-prefs");
@@ -674,23 +675,30 @@ fn glass_tab_bar_lets_the_material_through() {
     let b = with_tabs(&mut cx, 1);
     let scale = scale_factor(&mut cx, a);
     let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+    let native = objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some();
     for slug in ["kimbo-dark", "kimbo-light"] {
         cx.update(|cx| {
             kimbo_next::look::set_theme(cx, kimbo_config::look::builtin(slug).expect("built in"))
         });
         let t = tokens(&mut cx);
-        let mut shots = Vec::new();
-        for glass in [false, true] {
-            cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tab_bar = glass));
-            let chrome = if glass {
-                thinned(t.chrome, GLASS_TINT)
-            } else {
-                t.chrome
+        for on in [false, true] {
+            cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tab_bar = on));
+            let mode = cx.update(|cx| kimbo_next::look::current(cx).glass);
+            let want = match (on, native) {
+                (false, _) => BarGlass::Off,
+                (true, true) => BarGlass::Native,
+                (true, false) => BarGlass::Tint,
+            };
+            assert_eq!(mode, want, "{slug}: the glass this Mac has");
+            let (chrome, fill) = match mode {
+                BarGlass::Off => (t.chrome, t.hover),
+                BarGlass::Tint => (thinned(t.chrome, GLASS_TINT), thinned(t.hover, GLASS_FILL)),
+                BarGlass::Native => (thinned(t.chrome, 0.0), thinned(t.hover, GLASS_NATIVE_FILL)),
             };
             let bar = composite(chrome, CLEAR);
-            let edge = composite(if glass { t.line_strong } else { t.line }, bar);
-            let divider = if glass { bar } else { composite(t.line, bar) };
-            let what = |part: &str| format!("{slug}, glass {glass}: {part}");
+            let edge = composite(if on { t.line_strong } else { t.line }, bar);
+            let divider = if on { bar } else { composite(t.line, bar) };
+            let what = |part: &str| format!("{slug}, {mode:?}: {part}");
             for window in [a, b] {
                 let image = frame(&mut cx, window);
                 let check = |x: f32, y: f32, want: [u8; 4], part: &str| {
@@ -719,101 +727,13 @@ fn glass_tab_bar_lets_the_material_through() {
                 if window == a {
                     // Tab 2 is in front in `a`.
                     let pill = tab(a, 1);
-                    let fill = if glass {
-                        thinned(t.hover, GLASS_FILL)
-                    } else {
-                        t.hover
-                    };
                     let x = left(pill) + width(pill) / 2.0;
                     check(x, fill_y(), composite(fill, bar), "tab in front");
-                    shots.push(image);
                 }
             }
         }
-        if std::env::var_os("KIMBO_SHOTS").is_some() {
-            save_glass(&mut cx, a, slug, &shots);
-        }
     }
     cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tab_bar = false));
-}
-
-/// A stand-in for the window's material in the review pictures: the
-/// headless renderer draws gpui's content only (no AppKit vibrancy), so a
-/// soft wallpaper gradient under a dark or light frost takes its place.
-/// An approximation for a review, not what AppKit draws.
-fn backdrop(x: u32, y: u32, w: u32, h: u32, dark: bool) -> [f32; 3] {
-    let u = x as f32 / w as f32;
-    let v = y as f32 / h as f32;
-    let stops = [
-        [64.0, 120.0, 220.0],
-        [170.0, 90.0, 200.0],
-        [240.0, 150.0, 90.0],
-    ];
-    let s = (u * 0.8 + v * 0.2) * 2.0;
-    let i = (s.floor() as usize).min(1);
-    let f = (s - i as f32).clamp(0.0, 1.0);
-    let wall: Vec<f32> = (0..3)
-        .map(|c| stops[i][c] + (stops[i + 1][c] - stops[i][c]) * f)
-        .collect();
-    let (frost, amount) = if dark { (30.0, 0.7) } else { (245.0, 0.6) };
-    [0, 1, 2].map(|c| wall[c] + (frost - wall[c]) * amount)
-}
-
-/// Saves `<KIMBO_SHOTS>/glass-<slug>-off.png` and `-on.png`: the top of
-/// window `win` (title bar, tab row, a strip of terminal). `shots` are the
-/// glass off and on frames. The "on" picture puts the [`backdrop`] where
-/// the material would be: two more frames with `chrome` white and black
-/// tell, per pixel, how much of the bar's tint shows (`w`); the tint is
-/// `GLASS_TINT` of the bar's cover, so the backdrop shows through
-/// `w * (1 - GLASS_TINT) / GLASS_TINT` of each pixel.
-fn save_glass(
-    cx: &mut HeadlessAppContext,
-    win: WindowHandle<KimboWindow>,
-    slug: &str,
-    shots: &[RgbaImage],
-) {
-    use kimbo_next::chrome::GLASS_TINT;
-    let dir = std::path::PathBuf::from(std::env::var_os("KIMBO_SHOTS").expect("KIMBO_SHOTS"));
-    std::fs::create_dir_all(&dir).expect("shot dir");
-    let scale = scale_factor(cx, win);
-    let h = ((TAB_ROW_LINE_Y + 60.0) * scale) as u32;
-    let crop =
-        |image: &RgbaImage| image::imageops::crop_imm(image, 0, 0, image.width(), h).to_image();
-    crop(&shots[0])
-        .save(dir.join(format!("glass-{slug}-off.png")))
-        .expect("shot saved");
-    let original = cx.update(|cx| kimbo_next::look::current(cx).clone());
-    let with_chrome = |cx: &mut HeadlessAppContext, v: u8| {
-        let mut look = original.clone();
-        look.theme.tokens.chrome = Color {
-            a: original.theme.tokens.chrome.a,
-            ..Color::opaque(v, v, v)
-        };
-        cx.update(|cx| kimbo_next::look::install(cx, look));
-        crop(&frame(cx, win))
-    };
-    let white = with_chrome(cx, 255);
-    let black = with_chrome(cx, 0);
-    cx.update(|cx| kimbo_next::look::install(cx, original.clone()));
-    let on = crop(&shots[1]);
-    let dark = original.theme.base == kimbo_config::look::Base::Dark;
-    let (w, _) = on.dimensions();
-    let mut out = on.clone();
-    for (x, y, p) in out.enumerate_pixels_mut() {
-        let cover = (0..3)
-            .map(|c| f32::from(white.get_pixel(x, y).0[c]) - f32::from(black.get_pixel(x, y).0[c]))
-            .fold(0.0f32, f32::max)
-            / 255.0;
-        let through = cover * (1.0 - GLASS_TINT) / GLASS_TINT;
-        let under = backdrop(x, y, w, h, dark);
-        for c in 0..3 {
-            p.0[c] = (f32::from(p.0[c]) + through * under[c])
-                .round()
-                .clamp(0.0, 255.0) as u8;
-        }
-    }
-    out.save(dir.join(format!("glass-{slug}-on.png")))
-        .expect("shot saved");
 }
 
 fn main() -> ExitCode {
