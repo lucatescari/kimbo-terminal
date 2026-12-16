@@ -28,6 +28,12 @@ use grid::{Grid, THEME};
 const DENSITY: &str = "Density";
 /// The Dock icon row (a Kimbo Next setting).
 pub const APP_ICON: &str = "App icon";
+/// The App icon row's note, naming this build.
+pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
+    "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open."
+} else {
+    "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo Next is open."
+};
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 /// The skin picker's section (a Kimbo Next setting).
@@ -181,11 +187,7 @@ impl PageBody for Appearance {
                         "Affects padding and row heights in Settings.",
                         density,
                     ),
-                    row(
-                        APP_ICON,
-                        "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo Next is open.",
-                        app_icon,
-                    ),
+                    row(APP_ICON, APP_ICON_DESC, app_icon),
                 ],
             },
             Section {

@@ -22,7 +22,12 @@ const UPDATES: &str = "Updates";
 const AUTO_UPDATE: &str = "Auto-update";
 const UNSTABLE_NOTE: &str = "Unstable builds are preview releases and may be rough.";
 /// The preview's channel row (new copy).
-pub const PREVIEW_CHANNEL_NOTE: &str = "Kimbo Next previews update from the next channel.";
+/// The crossover build never shows it.
+pub const PREVIEW_CHANNEL_NOTE: &str = if cfg!(feature = "crossover") {
+    ""
+} else {
+    "Kimbo Next previews update from the next channel."
+};
 const RELEASES: &str = "Releases";
 const PROGRESS_WIDTH: f32 = 120.0;
 const PROGRESS_HEIGHT: f32 = 4.0;
@@ -85,7 +90,11 @@ pub fn status_line(ui: &UpdateUi, current: &str, preview: bool) -> String {
         UpdateUi::Checking => "Checking\u{2026}".into(),
         UpdateUi::UpToDate => "You're up to date.".into(),
         UpdateUi::Available(r) if preview => {
-            format!("Kimbo Next {} is available. You have {current}.", r.version)
+            format!(
+                "{} {} is available. You have {current}.",
+                crate::APP_NAME,
+                r.version
+            )
         }
         UpdateUi::Available(r) => format!("v{} is available.", r.version),
         UpdateUi::Downloading(p) => match (percent(p), p.total) {
@@ -101,7 +110,10 @@ pub fn status_line(ui: &UpdateUi, current: &str, preview: bool) -> String {
         UpdateUi::Verifying => "Checking the download\u{2026}".into(),
         UpdateUi::Ready(_) if preview => "Checking the download\u{2026}".into(),
         UpdateUi::Ready(_) => "Installed, relaunching".into(),
-        UpdateUi::Opened => "The installer is open. Drag Kimbo Next to Applications.".into(),
+        UpdateUi::Opened => format!(
+            "The installer is open. Drag {} to Applications.",
+            crate::APP_NAME
+        ),
         UpdateUi::Failed(e) if preview => e.user_text(),
         UpdateUi::Failed(UpdateError::Offline(_) | UpdateError::Manifest(_)) => {
             "Couldn't check (offline?)".into()
@@ -436,7 +448,10 @@ mod tests {
         );
         assert_eq!(
             status_line(&UpdateUi::Opened, "0.1.4", true),
-            "The installer is open. Drag Kimbo Next to Applications."
+            format!(
+                "The installer is open. Drag {} to Applications.",
+                crate::APP_NAME
+            )
         );
         let offline = UpdateUi::Failed(UpdateError::Offline("x".into()));
         assert_eq!(

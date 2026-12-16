@@ -77,11 +77,13 @@ pub fn start(cx: &mut App) {
     if let Err(error) = data.ensure_own_dir() {
         log::warn!("settings hot reload: {error:#}");
     }
-    let dirs: Vec<PathBuf> = [data.own(), data.legacy()]
+    let mut dirs: Vec<PathBuf> = [data.own(), data.legacy()]
         .into_iter()
         .filter(|d| d.is_dir())
         .filter_map(|d| std::fs::canonicalize(d).ok())
         .collect();
+    // One folder for both (the crossover build): watched once.
+    dirs.dedup();
     if dirs.is_empty() {
         return;
     }
@@ -311,6 +313,9 @@ fn reload_config(cx: &mut App, data: &DataPaths) -> Option<kimbo_config::AppConf
             match model::parse_config(&bytes) {
                 Ok(mut config) => {
                     store::read_ok(cx, CONFIG_FILE);
+                    if own {
+                        store::set_base(cx, CONFIG_FILE, &bytes);
+                    }
                     store::keep_broken_config(cx, None);
                     adopt_font(&mut config, own);
                     normalize(&mut config);
@@ -347,6 +352,7 @@ fn reload_prefs(cx: &mut App, data: &DataPaths) -> Option<UiPrefs> {
             match prefs_from_json(&bytes) {
                 (prefs, None) => {
                     store::read_ok(cx, UI_PREFS_FILE);
+                    store::set_base(cx, UI_PREFS_FILE, &bytes);
                     Some(prefs)
                 }
                 (_, Some(error)) => {

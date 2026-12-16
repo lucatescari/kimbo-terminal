@@ -3326,19 +3326,20 @@ mod tests {
 
     #[test]
     fn window_title_is_the_clean_capped_label_then_the_app() {
-        assert_eq!(window_title("src"), "src · Kimbo Next");
+        let app = crate::APP_NAME;
+        assert_eq!(window_title("src"), format!("src · {app}"));
         // Control and bidi characters go: a title cannot reorder or break
         // the menu item.
         assert_eq!(
             window_title("a\u{202E}b\u{2066}c\x1b[31m\u{200F}\n"),
-            "abc[31m · Kimbo Next"
+            format!("abc[31m · {app}")
         );
-        assert_eq!(window_title(" \u{202E}\t"), "Kimbo Next");
+        assert_eq!(window_title(" \u{202E}\t"), app);
         let long = "x".repeat(MAX_TITLE_LABEL_CHARS + 5);
-        let want = format!("{}… · Kimbo Next", "x".repeat(MAX_TITLE_LABEL_CHARS));
+        let want = format!("{}… · {app}", "x".repeat(MAX_TITLE_LABEL_CHARS));
         assert_eq!(window_title(&long), want);
         let exact = "é".repeat(MAX_TITLE_LABEL_CHARS);
-        assert_eq!(window_title(&exact), format!("{exact} · Kimbo Next"));
+        assert_eq!(window_title(&exact), format!("{exact} · {app}"));
     }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {

@@ -47,7 +47,7 @@ mod window;
 use gpui::{actions, App, Application, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
-pub use menus::{app_menus, APP_NAME};
+pub use menus::{app_menus, APP_NAME, USER_AGENT};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
 pub use window::{
@@ -88,7 +88,7 @@ actions!(
         ZoomWindow,
         /// Enter or leave native fullscreen (Window > Enter Full Screen, ⌃⌘F).
         ToggleFullscreen,
-        /// Quit the app (Kimbo Next > Quit Kimbo Next, ⌘Q).
+        /// Quit the app (the app menu's Quit item, ⌘Q).
         Quit,
         /// Split the focused pane: a new pane to its right
         /// (View > Split Right, ⌘D).
@@ -376,7 +376,8 @@ pub(crate) fn start_claude(cx: &mut App) {
 pub fn run() {
     let build = version::current();
     log::info!(
-        "Kimbo Next {} ({})",
+        "{} {} ({})",
+        APP_NAME,
         build.version,
         build.build_id.as_deref().unwrap_or("no build id")
     );

@@ -45,12 +45,20 @@ pub const ACCOUNT: &str = "Account info";
 
 const RATE_LIMITS_DESC: &str = "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.";
 /// The preview's rate-limit row (new copy).
-pub const PREVIEW_RATE_NOTE: &str = "Kimbo Next shows limits when Kimbo's rate-limit shim is installed. Turn it on in Kimbo's Settings.";
+/// The crossover build never shows it (nor the two preview hooks texts).
+pub const PREVIEW_RATE_NOTE: &str = if cfg!(feature = "crossover") {
+    ""
+} else {
+    "Kimbo Next shows limits when Kimbo's rate-limit shim is installed. Turn it on in Kimbo's Settings."
+};
 const HOOKS_DESC: &str = "Kimbo hooks into Claude Code's Stop and Notification events.";
 /// The preview's hooks row: its status and its note (new copy).
 pub const PREVIEW_HOOKS_STATUS: &str = "Not available in the preview";
-pub const PREVIEW_HOOKS_NOTE: &str =
-    "Claude notifications arrive in Kimbo Next when it replaces Kimbo.";
+pub const PREVIEW_HOOKS_NOTE: &str = if cfg!(feature = "crossover") {
+    ""
+} else {
+    "Claude notifications arrive in Kimbo Next when it replaces Kimbo."
+};
 
 const REFRESH: &str = "Refresh";
 const REFRESHING: &str = "Refreshing\u{2026}";

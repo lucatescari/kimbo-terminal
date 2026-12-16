@@ -13,7 +13,8 @@ use gpui::{App, Global, Task};
 
 use super::apply::{self, apply, look_for, terminal_options};
 use super::model::{
-    self, config_bytes, normalize, normalize_prefs, prefs_to_json, Loaded, Settings,
+    self, config_bytes, config_file_bytes, normalize, normalize_prefs, prefs_bytes, Loaded,
+    Settings,
 };
 use crate::data::{DataPaths, OrderedWriter, Source, CONFIG_FILE, UI_PREFS_FILE};
 use crate::keys::keymap;
@@ -76,10 +77,14 @@ struct FileSaver {
     /// Bumped by every write queued: a retry timer set before a newer
     /// write finds a different number and does nothing.
     attempt: u64,
+    /// The file as it was read or last written: a save lays the settings
+    /// over it, so keys this build does not know are kept
+    /// ([`config_file_bytes`], [`prefs_bytes`]).
+    base: Option<Vec<u8>>,
 }
 
 impl FileSaver {
-    fn new(data: &DataPaths, rel: &'static str) -> Self {
+    fn new(data: &DataPaths, rel: &'static str, base: Option<Vec<u8>>) -> Self {
         FileSaver {
             writer: OrderedWriter::new(data.clone(), rel),
             issued: VecDeque::new(),
@@ -87,6 +92,7 @@ impl FileSaver {
             handled: 0,
             retry_delay: SAVE_RETRY_FIRST,
             attempt: 0,
+            base,
         }
     }
 }
@@ -176,8 +182,12 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         error_shown[File::Prefs as usize] = Some(loaded.prefs_raw.clone().unwrap_or_default());
     }
     cx.set_global(SettingsStore {
-        config: data.as_ref().map(|d| FileSaver::new(d, CONFIG_FILE)),
-        prefs: data.as_ref().map(|d| FileSaver::new(d, UI_PREFS_FILE)),
+        config: data
+            .as_ref()
+            .map(|d| FileSaver::new(d, CONFIG_FILE, loaded.config_raw.clone())),
+        prefs: data
+            .as_ref()
+            .map(|d| FileSaver::new(d, UI_PREFS_FILE, loaded.prefs_raw.clone())),
         data,
         current: settings,
         config_broken,
@@ -254,15 +264,37 @@ fn commit(cx: &mut App, old: &Settings, new: Settings, force: bool) {
         .saver(File::Config)
         .is_some_and(|s| s.dirty);
     if force || config_dirty || config_bytes(&old.config) != config {
-        queue(cx, File::Config, config);
+        let bytes = config_file_bytes(&new.config, base(cx, File::Config));
+        queue(cx, File::Config, bytes);
     }
-    let prefs = prefs_to_json(&new.prefs);
     let prefs_dirty = cx
         .global::<SettingsStore>()
         .saver(File::Prefs)
         .is_some_and(|s| s.dirty);
     if force || prefs_dirty || old.prefs != new.prefs {
-        queue(cx, File::Prefs, prefs);
+        let bytes = prefs_bytes(&new.prefs, base(cx, File::Prefs));
+        queue(cx, File::Prefs, bytes);
+    }
+}
+
+/// The file's base for the next save ([`FileSaver::base`]).
+fn base(cx: &App, file: File) -> Option<&[u8]> {
+    cx.global::<SettingsStore>()
+        .saver(file)
+        .and_then(|s| s.base.as_deref())
+}
+
+/// The hot reload read `bytes` from `rel` (written by someone else): the
+/// next save lays the settings over them.
+pub(crate) fn set_base(cx: &mut App, rel: &str, bytes: &[u8]) {
+    let Some(file) = File::of(rel) else {
+        return;
+    };
+    if !cx.has_global::<SettingsStore>() {
+        return;
+    }
+    if let Some(saver) = cx.global_mut::<SettingsStore>().saver_mut(file) {
+        saver.base = Some(bytes.to_vec());
     }
 }
 
@@ -289,6 +321,7 @@ fn queue_with(
     let writer = saver.writer.clone();
     let seq = writer.issue();
     saver.attempt += 1;
+    saver.base = Some(bytes.clone());
     if saver.issued.back() != Some(&bytes) {
         if saver.issued.len() == ISSUED_KEPT {
             saver.issued.pop_front();
@@ -330,7 +363,7 @@ pub fn materialise_config(cx: &mut App) -> Task<Result<(), String>> {
         }
         let (report, outcome) = async_channel::bounded(1);
         cx.update(|cx| {
-            let bytes = config_bytes(&current(cx).config);
+            let bytes = config_file_bytes(&current(cx).config, base(cx, File::Config));
             queue_with(cx, File::Config, bytes, Some(report));
         });
         outcome

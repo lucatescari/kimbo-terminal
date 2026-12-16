@@ -747,7 +747,7 @@ mod tests {
     fn ask_body_strips_and_truncates() {
         assert_eq!(
             ask_body(Path::new("/tmp/a\u{202E}b\u{1B}c")),
-            "A link wants to open Kimbo Next in /tmp/abc."
+            format!("A link wants to open {} in /tmp/abc.", crate::APP_NAME)
         );
         let long = format!("/tmp/{}/end", "x".repeat(300));
         let body = ask_body(Path::new(&long));

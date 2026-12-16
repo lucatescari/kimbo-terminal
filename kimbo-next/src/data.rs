@@ -10,6 +10,14 @@
 //! (the shipping app's own config save and install helpers, the notify
 //! socket, the Claude settings hooks). Never touch `~/.kimbo`, `~/.claude`
 //! or `~/Library/WebKit/com.kimbo.terminal` from here.
+//!
+//! The crossover build ("Kimbo", `--features crossover`) replaces today's
+//! app, so it takes today's folder over: [`DataPaths::for_home`] gives it
+//! one shared folder that is both `own` and `legacy`
+//! ([`DataPaths::shared`]). There every write still lands inside that
+//! folder (a symlinked subfolder that leads out of it is refused), and the
+//! files keep today's formats so today's app can read them after a
+//! rollback.
 
 use std::fs;
 use std::io::{self, Write};
@@ -121,6 +129,10 @@ thread_local! {
 pub struct DataPaths {
     legacy: PathBuf,
     own: PathBuf,
+    /// One folder for both (the crossover build's takeover of today's
+    /// folder): the "resolves into legacy" refusals do not apply, and
+    /// writes must resolve inside `own` instead.
+    shared: bool,
 }
 
 fn valid_rel(rel: &str) -> bool {
@@ -212,12 +224,58 @@ fn canonical_or_ancestor(p: &Path) -> PathBuf {
 
 impl DataPaths {
     pub fn new(legacy: PathBuf, own: PathBuf) -> Self {
-        Self { legacy, own }
+        Self {
+            legacy,
+            own,
+            shared: false,
+        }
     }
 
+    /// One folder that is both `own` and `legacy`: the crossover build's
+    /// takeover of today's folder.
+    pub fn shared(dir: PathBuf) -> Self {
+        Self {
+            legacy: dir.clone(),
+            own: dir,
+            shared: true,
+        }
+    }
+
+    /// The preview's two folders: today's (`kimbo`, read only) and its own
+    /// (`kimbo-next`).
     pub fn from_home(home: &Path) -> Self {
         let base = home.join("Library/Application Support");
         Self::new(base.join("kimbo"), base.join("kimbo-next"))
+    }
+
+    /// This build's folders: [`DataPaths::from_home`] for the preview,
+    /// today's folder shared ([`DataPaths::shared`]) for the crossover
+    /// build, which replaces today's app.
+    pub fn for_home(home: &Path) -> Self {
+        if cfg!(feature = "crossover") {
+            Self::shared(home.join("Library/Application Support/kimbo"))
+        } else {
+            Self::from_home(home)
+        }
+    }
+
+    /// Whether `own` and `legacy` are one folder ([`DataPaths::shared`]).
+    pub fn is_shared(&self) -> bool {
+        self.shared
+    }
+
+    /// Refuses `path` when it resolves where this build may not write:
+    /// into `legacy` (two folders), or outside `own` (shared).
+    fn check_writable(&self, path: &Path, what: &str) -> Result<()> {
+        let real = canonical_or_ancestor(path);
+        if self.shared {
+            if !real.starts_with(canonical_or_ancestor(&self.own)) {
+                bail!("{what} resolves outside the data dir");
+            }
+        } else if real.starts_with(canonical_or_ancestor(&self.legacy)) {
+            bail!("{what} resolves into the legacy data dir");
+        }
+        Ok(())
     }
 
     /// From `$HOME`; never from a platform config-dir lookup.
@@ -225,12 +283,12 @@ impl DataPaths {
         Self::from_home_var(std::env::var_os("HOME"))
     }
 
-    /// [`DataPaths::from_home`] for a `HOME` value; `None` when it is unset
+    /// [`DataPaths::for_home`] for a `HOME` value; `None` when it is unset
     /// or empty (an empty HOME would point at folders relative to wherever
     /// the app was started).
     pub fn from_home_var(home: Option<std::ffi::OsString>) -> Option<Self> {
         let home = home.filter(|h| !h.is_empty())?;
-        Some(Self::from_home(Path::new(&home)))
+        Some(Self::for_home(Path::new(&home)))
     }
 
     pub fn legacy(&self) -> &Path {
@@ -251,6 +309,9 @@ impl DataPaths {
         if let Some(b) = self.read_own(rel)? {
             return Ok(Some((b, Source::Own)));
         }
+        if self.shared {
+            return Ok(None);
+        }
         Ok(self.read_legacy(rel)?.map(|b| (b, Source::Legacy)))
     }
 
@@ -265,6 +326,9 @@ impl DataPaths {
         }
         if let Some(b) = read_regular_capped(&self.own.join(rel), cap)? {
             return Ok(Some(b));
+        }
+        if self.shared {
+            return Ok(None);
         }
         read_regular_capped(&self.legacy.join(rel), cap)
     }
@@ -294,7 +358,8 @@ impl DataPaths {
     pub fn theme_dirs(&self) -> ThemeDirs {
         ThemeDirs {
             own: self.own.join(THEMES_DIR),
-            kimbo: Some(self.legacy.join(THEMES_DIR)),
+            // Shared: one folder, listed once.
+            kimbo: (!self.shared).then(|| self.legacy.join(THEMES_DIR)),
         }
     }
 
@@ -302,14 +367,9 @@ impl DataPaths {
     /// needs it to exist), with [`DataPaths::write`]'s check that it does
     /// not resolve into `legacy`.
     pub fn ensure_own_dir(&self) -> Result<()> {
-        let legacy = canonical_or_ancestor(&self.legacy);
-        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
-            bail!("own data dir resolves into the legacy data dir");
-        }
+        self.check_writable(&self.own, "own data dir")?;
         fs::create_dir_all(&self.own).context("could not create the data dir")?;
-        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
-            bail!("own data dir resolves into the legacy data dir");
-        }
+        self.check_writable(&self.own, "own data dir")?;
         Ok(())
     }
 
@@ -318,10 +378,7 @@ impl DataPaths {
         if !valid_rel(rel) {
             bail!("bad relative path {rel:?}");
         }
-        let legacy = canonical_or_ancestor(&self.legacy);
-        if canonical_or_ancestor(&self.own).starts_with(&legacy) {
-            bail!("own data dir resolves into the legacy data dir");
-        }
+        self.check_writable(&self.own, "own data dir")?;
         let dest = self.own.join(rel);
         let dir = dest.parent().context("no parent dir")?;
         let name = dest
@@ -332,13 +389,10 @@ impl DataPaths {
         // A subfolder of `own` may be a symlink into `legacy` (for example
         // own/themes pointing at legacy/themes). Check where the parent
         // really is before creating anything, and again once it exists.
-        if canonical_or_ancestor(dir).starts_with(&legacy) {
-            bail!("{rel:?} resolves into the legacy data dir");
-        }
+        let what = format!("{rel:?}");
+        self.check_writable(dir, &what)?;
         fs::create_dir_all(dir).context("could not create the data dir")?;
-        if canonical_or_ancestor(dir).starts_with(&legacy) {
-            bail!("{rel:?} resolves into the legacy data dir");
-        }
+        self.check_writable(dir, &what)?;
         let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         let result = (|| -> Result<()> {
             let mut f = fs::File::create(&tmp).context("could not create the temp file")?;
@@ -426,8 +480,9 @@ impl DataPaths {
             .own_path(rel)
             .ok_or_else(|| denied("not inside the own folder"))?;
         self.refuse_symlinked(rel, true)?;
-        let legacy = canonical_or_ancestor(&self.legacy);
-        if canonical_or_ancestor(&path).starts_with(&legacy) {
+        if !self.shared
+            && canonical_or_ancestor(&path).starts_with(canonical_or_ancestor(&self.legacy))
+        {
             return Err(denied("resolves into the legacy data dir"));
         }
         match fs::remove_file(path) {
@@ -510,6 +565,7 @@ impl DataPaths {
             .map(|b| b.map(|b| (b, Source::Own)))
             .and_then(|own| match own {
                 Some(found) => Ok(Some(found)),
+                None if self.shared => Ok(None),
                 None => read_regular_capped(&self.legacy.join(SESSION_FILE), cap)
                     .map(|b| b.map(|b| (b, Source::Legacy))),
             });
@@ -833,6 +889,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "crossover"))]
     fn from_home_var_is_the_two_application_support_folders() {
         let p =
             DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives folders");
@@ -847,6 +904,57 @@ mod tests {
         let dirs = p.theme_dirs();
         assert_eq!(dirs.own, p.own().join("themes"));
         assert_eq!(dirs.kimbo, Some(p.legacy().join("themes")));
+    }
+
+    /// The crossover build takes today's folder over: one folder, both
+    /// own and legacy, its themes listed once.
+    #[test]
+    #[cfg(feature = "crossover")]
+    fn from_home_var_is_todays_folder_in_the_crossover_build() {
+        let p =
+            DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives folders");
+        let todays = Path::new("/Users/someone/Library/Application Support/kimbo");
+        assert!(p.is_shared());
+        assert_eq!((p.own(), p.legacy()), (todays, todays));
+        let dirs = p.theme_dirs();
+        assert_eq!(dirs.own, todays.join("themes"));
+        assert_eq!(dirs.kimbo, None);
+    }
+
+    /// Shared mode (the crossover build): writes, settings, sessions and
+    /// themes land in the one folder; a subfolder symlinked out of it is
+    /// refused; removing works there.
+    #[test]
+    fn shared_folder_writes_in_place_and_refuses_escapes() {
+        let t = temp("shared");
+        let dir = t.0.join("kimbo");
+        let outside = t.0.join("elsewhere");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let p = DataPaths::shared(dir.clone());
+        p.ensure_own_dir().expect("the shared folder is usable");
+        p.write("config.toml", b"[theme]\nname = \"nord\"\n")
+            .expect("writes in the shared folder");
+        assert_eq!(
+            fs::read(dir.join("config.toml")).unwrap(),
+            b"[theme]\nname = \"nord\"\n"
+        );
+        assert_eq!(
+            p.read_with_source("config.toml").unwrap().map(|(_, s)| s),
+            Some(Source::Own)
+        );
+        p.install_theme_bytes("mine", theme_json("Mine").as_bytes())
+            .expect("a theme installs");
+        assert!(dir.join("themes/mine.json").is_file());
+        p.remove_own("themes/mine.json").expect("removes in place");
+        assert!(!dir.join("themes/mine.json").exists());
+        std::os::unix::fs::symlink(&outside, dir.join("out")).unwrap();
+        assert!(
+            p.write("out/x.json", b"{}").is_err(),
+            "a link out is refused"
+        );
+        assert!(!outside.join("x.json").exists());
+        assert!(p.write("../x.json", b"{}").is_err());
     }
 
     /// Without a HOME there are no folders to read, so the look is the

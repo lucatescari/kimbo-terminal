@@ -58,7 +58,7 @@ fn agent(net: &Net, global: Option<Duration>) -> ureq::Agent {
         .max_redirects(0)
         .max_redirects_will_error(false)
         .http_status_as_error(false)
-        .user_agent("Kimbo-Next")
+        .user_agent(crate::USER_AGENT)
         .timeout_global(global)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_per_read(Some(READ_TIMEOUT))

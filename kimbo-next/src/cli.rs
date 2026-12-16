@@ -47,7 +47,8 @@ pub const BUNDLE_ID: &str = if cfg!(feature = "crossover") {
 /// Today's app's bundle id, which the preview build never opens.
 const TODAYS_BUNDLE_ID: &str = "com.kimbo.terminal";
 
-/// The launcher, relative to the bundle's `Contents`.
+/// The launcher's folder, relative to the bundle's `Contents`; the
+/// launcher is named [`CLI_NAME`] (`scripts/bundle-app.sh`).
 const LAUNCHER_IN_CONTENTS: &str = "Resources/bin";
 
 fn usage() -> String {
@@ -520,7 +521,7 @@ impl CliPaths {
             .ok()
             .and_then(|exe| Some(exe.parent()?.parent()?.join(LAUNCHER_IN_CONTENTS)))
             .unwrap_or_default()
-            .join("kimbo-next");
+            .join(CLI_NAME);
         CliPaths {
             link_dir: PathBuf::from(LINK_DIR),
             launcher,
@@ -739,7 +740,7 @@ mod tests {
         for flag in ["--version", "-v"] {
             let (code, out, err, urls) = run(&[flag], &t.0);
             assert_eq!(code, 0);
-            assert_eq!(out, "Kimbo Next 0.0.0-dev (dev)\n");
+            assert_eq!(out, format!("{} 0.0.0-dev (dev)\n", crate::APP_NAME));
             assert_eq!((err.as_str(), urls.len()), ("", 0));
         }
         for flag in ["--help", "-h"] {
@@ -802,7 +803,7 @@ mod tests {
         assert_eq!(code, 1);
         assert_eq!(
             String::from_utf8(err).unwrap(),
-            format!("{CLI_NAME}: could not open Kimbo Next: no app\n")
+            format!("{CLI_NAME}: could not open {}: no app\n", crate::APP_NAME)
         );
     }
 
@@ -941,9 +942,10 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "Kimbo Next is running from {}. Move Kimbo Next to the Applications folder, \
+                "{name} is running from {}. Move {name} to the Applications folder, \
                  open it from there, then install the command line tool.",
-                app.display()
+                app.display(),
+                name = crate::APP_NAME
             )
         );
         assert!(

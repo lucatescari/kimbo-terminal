@@ -53,8 +53,28 @@ impl Verified {
 /// Verify `file` against `release` with the release key
 /// ([`UPDATER_PUBKEY`]) and the Developer ID check
 /// ([`apple_check_production`]). Shells out: never on the UI thread.
+///
+/// A Tauri `.app.tar.gz` carries no code signature of its own (`codesign`
+/// refuses any tarball: "code object is not signed at all"), so for one
+/// the Apple check runs on the extracted app instead, in
+/// `crossover::bundle_swap::stage`, before anything is swapped.
 pub fn verify(file: Unverified, release: &Release) -> Result<Verified, UpdateError> {
-    verify_with(file, release, UPDATER_PUBKEY, apple_check_production)
+    verify_with(file, release, UPDATER_PUBKEY, apple_check_for(release.kind))
+}
+
+/// The Apple check [`verify`] runs on the downloaded file itself:
+/// [`apple_check_production`] for a DMG, none for a tarball (checked once
+/// extracted).
+pub fn apple_check_for(kind: ArtifactKind) -> fn(&Path) -> Result<(), String> {
+    match kind {
+        ArtifactKind::Dmg => apple_check_production,
+        ArtifactKind::AppTarGz => checked_after_extracting,
+    }
+}
+
+/// A tarball's Apple check happens on the extracted app.
+fn checked_after_extracting(_: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// [`verify`] with the key and the Apple check given. For tests only (their
@@ -204,6 +224,23 @@ pub fn apple_check_production(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tarball's Apple check runs after extracting: on the tarball
+    /// itself it would always fail, so no update from today's latest.json
+    /// could ever install. A DMG is checked as downloaded.
+    #[test]
+    fn tarballs_are_apple_checked_after_extracting() {
+        let dir = std::env::temp_dir().join(format!("kimbo-next-tgz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tgz = dir.join("Kimbo_2.0.1_aarch64.app.tar.gz");
+        std::fs::write(&tgz, b"\x1f\x8b not signed").unwrap();
+        assert_eq!(apple_check_for(ArtifactKind::AppTarGz)(&tgz), Ok(()));
+        assert!(
+            apple_check_for(ArtifactKind::Dmg)(&tgz).is_err(),
+            "a DMG's check runs on the file itself"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
