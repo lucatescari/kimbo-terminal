@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
+
 ## 1.2.9 - 2026-12-16
 
 ### Added

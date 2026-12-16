@@ -7,7 +7,9 @@
 //!   differs from its neighbours by more than 3 levels. Every pixel of a
 //!   run must be within 1 level per channel.
 //! - `edges`: the hairline rows, the light centres, the title buttons, the
-//!   active tab, the command pill and the badge. Within 1 px.
+//!   active tab and the command pill. Within 1 px. The boards' text
+//!   badge gave way to today's picture: its three title bar lights are
+//!   checked at their places instead (`picture_lights`).
 //! - `text`: per text line (title, tab labels, pane head, the 22 terminal
 //!   rows, the status bar's right text) the ink box against the line's own
 //!   ground, within 1 px on every side, and the ink mass, from 10 % lighter
@@ -621,6 +623,35 @@ fn measure_board(board: &Board, img: &RgbImage) -> Value {
     })
 }
 
+/// The mascot picture's title bar lights in `cap` (1x): one message per
+/// light that is not its colour.
+fn picture_lights(cap: &RgbImage) -> Vec<String> {
+    use kimbo_next::mascot::sprite::{contained_rect, PNG_SIZE};
+    let window = gpui::size(px(W as f32), px(H as f32));
+    let origin =
+        kimbo_next::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let (_, top, w, h) = contained_rect();
+    type Light = (&'static str, f32, fn([u8; 3]) -> bool);
+    let lights: [Light; 3] = [
+        ("red", 95.0, |c| c[0] > 180 && c[1] < 120 && c[2] < 120),
+        ("yellow", 162.0, |c| c[0] > 190 && c[1] > 140 && c[2] < 120),
+        ("green", 230.0, |c| c[1] > 140 && c[0] < 160 && c[2] < 140),
+    ];
+    let mut failures = Vec::new();
+    for (name, png_x, ok) in lights {
+        let x = f32::from(origin.x) + png_x / PNG_SIZE.0 as f32 * w;
+        let y = f32::from(origin.y) + top + 88.0 / PNG_SIZE.1 as f32 * h;
+        let c = at(cap, x as u32, y as u32);
+        if !ok(c) {
+            failures.push(format!(
+                "picture: the {name} light at ({x:.1}, {y:.1}) is #{}",
+                hex(c)
+            ));
+        }
+    }
+    failures
+}
+
 // ---------------------------------------------------------------------------
 // The board PNGs (only for --regen and the owner's comparison image).
 
@@ -865,6 +896,12 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
     // Edges and boxes: within 1 px.
     let got = edges(cap, &masks);
     for (name, want) in measures["edges"].as_object().expect("edges") {
+        // The boards draw spike 1c's `>_<` text badge; the owner brought
+        // back today's picture (2026-12-16). The picture is checked on its
+        // own below instead of against the board's badge box.
+        if name == "badge" {
+            continue;
+        }
         let want: Vec<f64> = want
             .as_array()
             .unwrap()
@@ -959,6 +996,10 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage) -> Vec<String> {
         }
     }
     let _ = board;
+
+    // Today's picture in the bottom right corner: its three title bar
+    // lights (red, yellow, green) at their places in the contained PNG.
+    failures.extend(picture_lights(cap));
     failures
 }
 

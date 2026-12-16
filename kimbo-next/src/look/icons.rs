@@ -1,6 +1,8 @@
 //! The icons of the design (24 x 24 viewBox drawn at 16 px, stroke 1.5,
 //! round caps and joins) and the asset source that serves them to gpui's
-//! `svg()` element. The SVG files are compiled into the binary.
+//! `svg()` element, with the mascot's three PNGs
+//! ([`crate::mascot::sprite`]). Every file is compiled into the binary, so
+//! the app bundle carries no asset files.
 
 use std::borrow::Cow;
 
@@ -119,8 +121,20 @@ macro_rules! asset {
     };
 }
 
+macro_rules! mascot {
+    ($name:literal) => {
+        (
+            concat!("mascot/", $name),
+            include_bytes!(concat!("../../assets/mascot/", $name)) as &[u8],
+        )
+    };
+}
+
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 30] = [
+const ASSETS: [(&str, &[u8]); 33] = [
+    mascot!("kimbo_normal.png"),
+    mascot!("kimbo_happy.png"),
+    mascot!("kimbo_surprised.png"),
     asset!("remove.svg"),
     asset!("split.svg"),
     asset!("settings.svg"),
@@ -193,6 +207,7 @@ mod tests {
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
         assert_eq!(KimboAssets.list("icons/").unwrap().len(), 30);
+        assert_eq!(KimboAssets.list("mascot/").unwrap().len(), 3);
         let mut paths: Vec<_> = Icon::ALL.iter().map(|i| i.path()).collect();
         paths.sort();
         paths.dedup();

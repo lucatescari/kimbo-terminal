@@ -134,16 +134,20 @@ pub const STATUS_PAD_X: f32 = 14.0;
 
 // ---- 9 Mascot badge --------------------------------------------------------
 
-pub const BADGE_WIDTH: f32 = 48.0;
-pub const BADGE_HEIGHT: f32 = 38.0;
-pub const BADGE_RADIUS: f32 = RADIUS_ROW_TIGHT;
-pub const BADGE_TEXT: f32 = 13.0;
-/// From the window's right (or left) edge.
+/// Today's picture box (`.kimbo`, 56 x 56); the picture is contained in it.
+pub const BADGE_WIDTH: f32 = 56.0;
+pub const BADGE_HEIGHT: f32 = 56.0;
+/// From the window's right (or left) edge (today's 16 px).
 pub const BADGE_MARGIN_X: f32 = 16.0;
-/// From the window's bottom edge: 12 above the status bar.
-pub const BADGE_MARGIN_BOTTOM: f32 = 40.0;
-/// From the pane's top, for the top corners.
-pub const BADGE_MARGIN_TOP: f32 = 12.0;
+/// Today's gap between the picture and the bar next to it: 14 px above
+/// the 22 px status bar (`bottom: 36px`) and 14 px under the 36 + 38 px
+/// title and tab bars (`top: 88px`). Kimbo Next's bars are taller, so the
+/// gap is kept rather than the window offsets.
+pub const BADGE_GAP: f32 = 14.0;
+/// From the window's bottom edge: the gap above the status bar's line.
+pub const BADGE_MARGIN_BOTTOM: f32 = STATUS_LINE_FROM_BOTTOM + BADGE_GAP;
+/// From the pane's top (under the tab row), for the top corners.
+pub const BADGE_MARGIN_TOP: f32 = BADGE_GAP;
 
 // ---- 10.4 Components -------------------------------------------------------
 

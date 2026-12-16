@@ -1,59 +1,85 @@
-//! The living mascot of one window (A9): its mood machine and milestones,
-//! the bubble and overlay glyph, the per-mood motion, the drag to a corner
+//! The living mascot of one window, ported from today's `kimbo.ts`,
+//! `kimbo-dom.ts` and `kimbo.css`: its mood machine and milestones, the
+//! picture with the mood's CSS motion ([`super::motion`], drawn by
+//! [`super::sprite`]), the bubble and overlay glyphs, the drag to a corner
 //! and the right click menu. [`emit`] sends an event to the active
 //! window's mascot.
 //!
-//! Test lookup keys: `mascot-badge` (the badge's resting box, which a drag
-//! moves), `mascot-bubble`, `mascot-overlay`, `mascot-menu` and
-//! `mascot-menu-item:<label>`.
+//! Test lookup keys: `mascot-badge` (the picture's 56 x 56 box, which a
+//! drag moves), `mascot-picture` (the drawn frame, with room for the
+//! shadow and the motion), `mascot-bubble`, `mascot-overlay`,
+//! `mascot-menu` and `mascot-menu-item:<label>`.
 
-use std::f32::consts::PI;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, point, px, Animation, AnimationExt as _, AnyElement, App,
-    Context, DispatchPhase, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, Task, WeakEntity, Window, WindowId,
+    BoxShadow, Context, Corners, CursorStyle, DispatchPhase, Div, ElementId, Entity, Font,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, Point, RenderImage, Rgba, Role, SharedString, Task, TextRun, WeakEntity, Window,
+    WindowId,
 };
-use kimbo_config::look::{Corner, GEIST_MONO};
+use kimbo_config::look::Corner;
 
-use super::{react, KimboEvent, Milestones, Mood, MoodMachine, Now};
+use super::motion::{self, bubble_pose, Across, Ease, OverlayKind, Transform};
+use super::sprite::{self, Dress, Filter, Picture, BOX, ROOM};
+use super::{on_mood, react, KimboEvent, Milestones, Mood, MoodMachine, Now, Reaction};
 use crate::chrome::mascot::{badge_origin, LABEL};
-use crate::look::metrics::{
-    BADGE_HEIGHT, BADGE_RADIUS, BADGE_TEXT, BADGE_WIDTH, LINE, LISTBOX_OPTION_HEIGHT, LISTBOX_PAD,
-    LISTBOX_WINDOW_MARGIN, RADIUS_PILL, RADIUS_POPOVER, RADIUS_ROW_TIGHT,
-};
-use crate::look::ui::floating_layer;
+use crate::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH, LISTBOX_WINDOW_MARGIN};
 use crate::look::widgets::swallow_mouse;
-use crate::look::{self, text, Look, TokenKey};
+use crate::look::{self, Look, TokenKey};
 use crate::settings_ui::SettingsPage;
 use crate::KimboWindow;
 
-/// How long a bubble stays.
+/// How long a bubble stays (`setTimeout(.., 2500)`).
 pub const BUBBLE_FOR: Duration = Duration::from_millis(2500);
-/// How long an overlay glyph stays.
+/// How long an overlay glyph stays (`showOverlay`'s 1600 ms).
 pub const OVERLAY_FOR: Duration = Duration::from_millis(1600);
-/// A primary press that moves further than this is a drag, not a click.
+/// A press that moves further than this before its release is a drag,
+/// not a click.
 pub const DRAG_THRESHOLD: f32 = 4.0;
 /// The menu's items.
 pub const HIDE_ITEM: &str = "Hide for this session";
 pub const SETTINGS_ITEM: &str = "Kimbo settings\u{2026}";
+/// The picture's filter and shadow change over this long (`transition:
+/// filter 0.2s`, CSS's default `ease`).
+pub const FILTER_TRANSITION: Duration = Duration::from_millis(200);
 
-const BUBBLE_GAP: f32 = 8.0;
-const BUBBLE_PAD_X: f32 = 10.0;
+/// Today's UI font for the bubble and the menu (`system-ui`).
+const SYSTEM_FONT: &str = ".SystemUIFont";
+/// `.kimbo-bubble`: 11 px, padding 4 8, radius 10, 6 px above the
+/// picture, a 4 px tail.
+const BUBBLE_TEXT: f32 = 11.0;
+const BUBBLE_PAD_X: f32 = 8.0;
 const BUBBLE_PAD_Y: f32 = 4.0;
-const OVERLAY_SIZE: f32 = 14.0;
-const MENU_WIDTH: f32 = 180.0;
-/// Long loops (breathe, sway, focus) redraw at most this often: their
-/// motion is slow, and each step redraws the window.
+const BUBBLE_RADIUS: f32 = 10.0;
+const BUBBLE_GAP: f32 = 6.0;
+const BUBBLE_TAIL: f32 = 4.0;
+/// `.kimbo-menu`: 13 px, radius 6, padding 4 0, items 6 14, at least
+/// 160 wide, `box-shadow: 0 4px 12px rgba(0,0,0,0.4)`.
+const MENU_TEXT: f32 = 13.0;
+const MENU_RADIUS: f32 = 6.0;
+const MENU_PAD_Y: f32 = 4.0;
+const MENU_ITEM_PAD_X: f32 = 14.0;
+const MENU_ITEM_PAD_Y: f32 = 6.0;
+const MENU_MIN_WIDTH: f32 = 160.0;
+/// CSS's `line-height: normal` for the system font, near enough.
+const LINE_NORMAL: f32 = 1.2;
+/// Long loops (breathe, sway, focus) redraw at most this often while
+/// nothing else moves: their motion is slow, and each step redraws the
+/// window.
 const SLOW_LOOP_FPS: f32 = 15.0;
 
-/// The mascots of the open windows, and whether the app's greeting went.
+/// The mascots of the open windows.
 #[derive(Default)]
 struct MascotBus {
-    app_started: bool,
-    /// How often a window asked for the greeting (test seam).
+    /// Windows opened from now on do not greet (test seam).
+    greetings_off: bool,
+    /// How often a window asked whether it greets (test seam).
     app_start_asks: usize,
     mascots: Vec<(WindowId, WeakEntity<Mascot>)>,
 }
@@ -84,16 +110,23 @@ pub fn emit(cx: &mut App, event: KimboEvent) {
     }
 }
 
-/// `true` the first time it is asked in this app run: the window asking
-/// gets the greeting ([`KimboEvent::AppStart`]).
+/// Whether a window opening now greets ([`KimboEvent::AppStart`]). Today
+/// every window runs its own Kimbo and greets once when it opens.
+pub(crate) fn window_greets(cx: &mut App) -> bool {
+    let bus = cx.default_global::<MascotBus>();
+    bus.app_start_asks += 1;
+    !bus.greetings_off
+}
+
+/// Test seam: windows opened after this call do not greet. `true` the
+/// first time it is called.
 #[doc(hidden)]
 pub fn take_app_start(cx: &mut App) -> bool {
     let bus = cx.default_global::<MascotBus>();
-    bus.app_start_asks += 1;
-    !std::mem::replace(&mut bus.app_started, true)
+    !std::mem::replace(&mut bus.greetings_off, true)
 }
 
-/// How often windows asked for the greeting so far (test seam).
+/// How often windows asked whether they greet so far (test seam).
 #[doc(hidden)]
 pub fn app_start_asks(cx: &App) -> usize {
     cx.try_global::<MascotBus>()
@@ -134,15 +167,72 @@ fn local_hour() -> u8 {
     }
 }
 
-/// A primary press on the badge, until its release.
+/// A primary press on the badge, until its release (today's `dragging`).
 #[derive(Clone, Copy)]
 struct Press {
     /// Where the pointer went down, in the window.
     at: Point<Pixels>,
-    /// The badge's top left corner then.
-    origin: Point<Pixels>,
-    /// It moved past [`DRAG_THRESHOLD`]: a drag.
-    dragging: bool,
+}
+
+/// The bubble showing: its text and when it came and goes (ms on the
+/// mascot's clock).
+#[derive(Clone)]
+struct Bubble {
+    text: String,
+    since: u64,
+    until: u64,
+    serial: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Overlay {
+    kind: OverlayKind,
+    since: u64,
+    until: u64,
+    serial: u64,
+}
+
+/// The last frame drawn and what it showed, so a still picture is not
+/// drawn again.
+#[derive(Default)]
+struct FrameCache {
+    last: Option<(FrameKey, Arc<RenderImage>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FrameKey {
+    dress: Dress,
+    from: Option<(Dress, i32)>,
+    pose: [i32; 5],
+    scale: i32,
+}
+
+impl FrameCache {
+    fn get(
+        &mut self,
+        dress: Dress,
+        from: Option<(Dress, f32)>,
+        pose: Transform,
+        scale: f32,
+    ) -> Arc<RenderImage> {
+        let q = |v: f32| (v * 1000.0).round() as i32;
+        let key = FrameKey {
+            dress,
+            from: from.map(|(d, mix)| (d, q(mix))),
+            pose: [q(pose.tx), q(pose.ty), q(pose.sx), q(pose.sy), q(pose.rot)],
+            scale: q(scale),
+        };
+        if let Some((k, img)) = &self.last {
+            if *k == key {
+                return img.clone();
+            }
+        }
+        // The frame it replaces is dropped here; gpui frees its atlas tile
+        // after the next frame that does not paint it.
+        let img = sprite::render_image(dress, from, pose, scale);
+        self.last = Some((key, img.clone()));
+        img
+    }
 }
 
 /// One window's mascot.
@@ -152,9 +242,10 @@ pub struct Mascot {
     /// The mascot's clock starts here (the executor's clock).
     start: Instant,
     rng: u64,
-    /// The bubble's text and when it goes (ms on the mascot's clock).
-    bubble: Option<(String, u64)>,
-    overlay: Option<(&'static str, u64)>,
+    bubble: Option<Bubble>,
+    /// Today appends an overlay per reaction; each goes after 1.6 s.
+    overlays: Vec<Overlay>,
+    serial: u64,
     /// Hidden in this window until relaunch (the menu).
     hidden: bool,
     press: Option<Press>,
@@ -164,12 +255,22 @@ pub struct Mascot {
     menu: Option<Point<Pixels>>,
     root: WeakEntity<KimboWindow>,
     timer: Option<Task<()>>,
-    /// The face and bubble drawn in the last frame (`None`: no badge).
-    shown_face: Option<&'static str>,
+    /// What the last frame drew (`None`: no badge).
+    shown_mood: Option<Mood>,
+    shown_picture: Option<Picture>,
     shown_bubble: Option<String>,
+    shown_overlays: Vec<OverlayKind>,
+    shown_dragging: bool,
+    /// The dress drawn last, and the filter transition running: the dress
+    /// it started from and when (ms).
+    dress: Option<Dress>,
+    transition: Option<(Dress, u64)>,
+    frames: Rc<RefCell<FrameCache>>,
     /// Frames the badge's motion drew (test seam: an inactive or hidden
     /// window draws none).
-    motion_frames: std::rc::Rc<std::cell::Cell<u64>>,
+    motion_frames: Rc<std::cell::Cell<u64>>,
+    /// The body pose of the last motion frame (test seam).
+    last_pose: Rc<std::cell::Cell<Transform>>,
     /// Redraws when the window shows or hides (gpui redraws on focus
     /// changes by itself), so the motion stops and starts with it.
     _visibility: Option<gpui::Subscription>,
@@ -194,16 +295,24 @@ impl Mascot {
             start,
             rng: seed | 1,
             bubble: None,
-            overlay: None,
+            overlays: Vec::new(),
+            serial: 0,
             hidden: false,
             press: None,
             drag_origin: None,
             menu: None,
             root,
             timer: None,
-            shown_face: None,
+            shown_mood: None,
+            shown_picture: None,
             shown_bubble: None,
+            shown_overlays: Vec::new(),
+            shown_dragging: false,
+            dress: None,
+            transition: None,
+            frames: Default::default(),
             motion_frames: Default::default(),
+            last_pose: Rc::new(std::cell::Cell::new(Transform::IDENTITY)),
             hour_cache: Default::default(),
             _visibility: Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())),
         };
@@ -250,6 +359,17 @@ impl Mascot {
         (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Two draws for a reaction (it uses at most two).
+    fn draws(&mut self) -> impl FnMut() -> f64 {
+        let draws = [self.random(), self.random()];
+        let mut i = 0;
+        move || {
+            let v = draws[i.min(1)];
+            i += 1;
+            v
+        }
+    }
+
     /// The mood showing now.
     pub fn mood(&self) -> Mood {
         self.machine.current()
@@ -260,9 +380,15 @@ impl Mascot {
         self.hidden
     }
 
-    /// The face drawn in the last frame; `None` when no badge was drawn.
-    pub fn face_shown(&self) -> Option<&'static str> {
-        self.shown_face
+    /// The mood drawn in the last frame; `None` when no badge was drawn.
+    pub fn mood_shown(&self) -> Option<Mood> {
+        self.shown_mood
+    }
+
+    /// The picture drawn in the last frame; `None` when no badge was
+    /// drawn.
+    pub fn shown_image(&self) -> Option<Picture> {
+        self.shown_picture
     }
 
     /// How many frames the badge's motion has drawn so far.
@@ -270,32 +396,80 @@ impl Mascot {
         self.motion_frames.get()
     }
 
+    /// The body pose of the last motion frame.
+    pub fn last_pose(&self) -> Transform {
+        self.last_pose.get()
+    }
+
     /// The bubble drawn in the last frame.
     pub fn bubble_shown(&self) -> Option<&str> {
         self.shown_bubble.as_deref()
     }
 
+    /// The overlays drawn in the last frame.
+    pub fn overlays_shown(&self) -> &[OverlayKind] {
+        &self.shown_overlays
+    }
+
+    /// The last frame drew the drag shadow (a press is held).
+    pub fn dragging_shown(&self) -> bool {
+        self.shown_dragging
+    }
+
     /// The window did not draw the badge this frame.
     pub(crate) fn not_drawn(&mut self) {
-        self.shown_face = None;
+        self.shown_mood = None;
+        self.shown_picture = None;
         self.shown_bubble = None;
+        self.shown_overlays.clear();
+        self.shown_dragging = false;
         self.press = None;
         self.drag_origin = None;
         self.menu = None;
     }
 
+    /// Shows a reaction's bubble (replacing any bubble) or overlay (added
+    /// to any showing), as today's `showBubble` and `showOverlay`.
+    fn show(&mut self, r: Reaction, now: u64) {
+        if let Some(text) = r.bubble {
+            self.serial += 1;
+            self.bubble = Some(Bubble {
+                text,
+                since: now,
+                until: now + BUBBLE_FOR.as_millis() as u64,
+                serial: self.serial,
+            });
+        }
+        if let Some(kind) = r.overlay {
+            self.serial += 1;
+            self.overlays.push(Overlay {
+                kind,
+                since: now,
+                until: now + OVERLAY_FOR.as_millis() as u64,
+                serial: self.serial,
+            });
+        }
+    }
+
+    /// Fires due mood timers; a mood they set rolls its bubble or overlay
+    /// as today's subscriber does (falling asleep shows its zzz).
+    fn tick_mood(&mut self, now: Now) -> bool {
+        match self.machine.tick(now) {
+            Some(mood) => {
+                let mut rng = self.draws();
+                let r = on_mood(mood, &mut rng);
+                self.show(r, now.ms);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Reacts to `event`: the mood, a bubble or the overlay glyph.
     pub fn event(&mut self, event: KimboEvent, cx: &mut Context<Self>) {
         let now = self.now(cx);
-        let ticked = self.machine.tick(now).is_some();
-        // `react` draws at most twice (bubble or not, which bubble).
-        let draws = [self.random(), self.random()];
-        let mut i = 0;
-        let mut next = || {
-            let v = draws[i.min(1)];
-            i += 1;
-            v
-        };
+        let ticked = self.tick_mood(now);
+        let mut next = self.draws();
         let r = react(
             event,
             &mut self.machine,
@@ -308,17 +482,12 @@ impl Mascot {
         // again, so neither a new timer nor a redraw.
         let quiet = event == KimboEvent::Typed
             && !ticked
-            && r == super::Reaction::default()
+            && r == Reaction::default()
             && self.timer.is_some();
         if quiet {
             return;
         }
-        if let Some(text) = r.bubble {
-            self.bubble = Some((text, now.ms + BUBBLE_FOR.as_millis() as u64));
-            self.overlay = None;
-        } else if let Some(glyph) = r.overlay {
-            self.overlay = Some((glyph, now.ms + OVERLAY_FOR.as_millis() as u64));
-        }
+        self.show(r, now.ms);
         self.schedule(cx);
         cx.notify();
     }
@@ -335,23 +504,14 @@ impl Mascot {
     /// Fires due timers and drops what expired; then waits for the next.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = self.now(cx);
-        let mut changed = self.machine.tick(now).is_some();
-        if self
-            .bubble
-            .as_ref()
-            .is_some_and(|(_, until)| now.ms >= *until)
-        {
+        let mut changed = self.tick_mood(now);
+        if self.bubble.as_ref().is_some_and(|b| now.ms >= b.until) {
             self.bubble = None;
             changed = true;
         }
-        if self
-            .overlay
-            .as_ref()
-            .is_some_and(|(_, until)| now.ms >= *until)
-        {
-            self.overlay = None;
-            changed = true;
-        }
+        let before = self.overlays.len();
+        self.overlays.retain(|o| now.ms < o.until);
+        changed |= self.overlays.len() != before;
         if changed {
             cx.notify();
         }
@@ -361,8 +521,8 @@ impl Mascot {
     fn schedule(&mut self, cx: &mut Context<Self>) {
         let next = [
             self.machine.next_deadline(),
-            self.bubble.as_ref().map(|(_, u)| *u),
-            self.overlay.as_ref().map(|(_, u)| *u),
+            self.bubble.as_ref().map(|b| b.until),
+            self.overlays.iter().map(|o| o.until).min(),
         ]
         .into_iter()
         .flatten()
@@ -401,30 +561,20 @@ impl Mascot {
         }
     }
 
-    fn press_left(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    fn press_left(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.menu = None;
-        let corner = look::current(cx).mascot.corner;
-        self.press = Some(Press {
-            at,
-            origin: badge_origin(corner, window.viewport_size()),
-            dragging: false,
-        });
+        self.press = Some(Press { at });
         cx.notify();
     }
 
+    /// Today's `mousemove` while dragging: the picture follows the
+    /// pointer, centred on it.
     fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(press) = self.press.as_mut() else {
+        if self.press.is_none() {
             return;
-        };
-        let delta = at - press.at;
-        let far = f32::from(delta.x).hypot(f32::from(delta.y)) > DRAG_THRESHOLD;
-        if !press.dragging && far {
-            press.dragging = true;
         }
-        if press.dragging {
-            self.drag_origin = Some(press.origin + delta);
-            cx.notify();
-        }
+        self.drag_origin = Some(at - point(px(BADGE_WIDTH / 2.0), px(BADGE_HEIGHT / 2.0)));
+        cx.notify();
     }
 
     fn press_lost(&mut self, cx: &mut Context<Self>) {
@@ -435,30 +585,65 @@ impl Mascot {
         }
     }
 
-    fn released(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Today's `mouseup`: a move of more than 4 px snaps to the corner
+    /// nearest the pointer, saves it and swallows the click; otherwise it
+    /// is a click.
+    fn released(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else {
             return;
         };
-        let dropped = self.drag_origin.take();
+        self.drag_origin = None;
         cx.notify();
-        if !press.dragging {
+        let delta = at - press.at;
+        let moved = f32::from(delta.x).hypot(f32::from(delta.y)) > DRAG_THRESHOLD;
+        if !moved {
             self.event(KimboEvent::Click, cx);
             return;
         }
-        let origin = dropped.unwrap_or(press.origin);
-        let viewport = window.viewport_size();
-        let centre_x = f32::from(origin.x) + BADGE_WIDTH / 2.0;
-        let centre_y = f32::from(origin.y) + BADGE_HEIGHT / 2.0;
-        let left = centre_x < f32::from(viewport.width) / 2.0;
-        let top = centre_y < f32::from(viewport.height) / 2.0;
-        let corner = match (top, left) {
-            (true, true) => Corner::TopLeft,
-            (true, false) => Corner::TopRight,
-            (false, true) => Corner::BottomLeft,
-            (false, false) => Corner::BottomRight,
-        };
+        let corner = nearest_corner(at, window.viewport_size());
         let name = corner_name(corner).to_string();
         crate::settings::update(cx, |s| s.config.kimbo.corner = name);
+    }
+
+    /// The dress to draw now, and the filter transition's start dress and
+    /// progress while one runs. A still badge changes at once.
+    fn dress_now(&mut self, dress: Dress, now: u64, still: bool) -> Option<(Dress, f32)> {
+        let prev = self.dress.replace(dress);
+        if still {
+            self.transition = None;
+            return None;
+        }
+        if let Some(prev) = prev {
+            if (prev.filter, prev.shadow) != (dress.filter, dress.shadow) {
+                self.transition = Some((prev, now));
+            }
+        }
+        let (from, since) = self.transition?;
+        let length = FILTER_TRANSITION.as_millis() as u64;
+        if now >= since + length {
+            self.transition = None;
+            return None;
+        }
+        let mix = Ease::EASE.at((now - since) as f32 / length as f32);
+        Some((
+            Dress {
+                picture: dress.picture,
+                ..from
+            },
+            mix,
+        ))
+    }
+}
+
+/// Today's `nearestCorner`: the window quarter the pointer is in.
+pub fn nearest_corner(at: Point<Pixels>, viewport: gpui::Size<Pixels>) -> Corner {
+    let top = at.y < viewport.height / 2.0;
+    let left = at.x < viewport.width / 2.0;
+    match (top, left) {
+        (true, true) => Corner::TopLeft,
+        (true, false) => Corner::TopRight,
+        (false, true) => Corner::BottomLeft,
+        (false, false) => Corner::BottomRight,
     }
 }
 
@@ -469,72 +654,6 @@ pub fn corner_name(corner: Corner) -> &'static str {
         Corner::BottomLeft => "bottom_left",
         Corner::TopRight => "top_right",
         Corner::TopLeft => "top_left",
-    }
-}
-
-/// An offset, scale and opacity for the badge at one moment of a motion.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    pub dx: f32,
-    pub dy: f32,
-    pub scale: f32,
-    pub opacity: f32,
-}
-
-impl Pose {
-    pub const REST: Pose = Pose {
-        dx: 0.0,
-        dy: 0.0,
-        scale: 1.0,
-        opacity: 1.0,
-    };
-}
-
-/// One loop of `mood`'s motion: its length, whether it is a slow loop
-/// (fewer redraws), and its pose at time `t` (0 to 1) of the loop.
-///
-/// gpui can transform only SVGs and images, so the rotations of today's
-/// wiggle (curious) and tilt (wave) are drawn as a sideways shake and a
-/// lean (a small shift right and up).
-pub fn motion(mood: Mood) -> (Duration, bool, fn(f32) -> Pose) {
-    fn pose(dx: f32, dy: f32, scale: f32, opacity: f32) -> Pose {
-        Pose {
-            dx,
-            dy,
-            scale,
-            opacity,
-        }
-    }
-    // 0 at the start and end of the loop, 1 halfway.
-    fn swell(t: f32) -> f32 {
-        (1.0 - (2.0 * PI * t).cos()) / 2.0
-    }
-    match mood {
-        Mood::Idle => (Duration::from_millis(3000), true, |t| {
-            pose(0.0, 0.0, 1.0 + 0.03 * swell(t), 1.0)
-        }),
-        Mood::Happy | Mood::Excited => (Duration::from_millis(400), false, |t| {
-            pose(0.0, -4.0 * (PI * t).sin(), 1.0, 1.0)
-        }),
-        Mood::Curious => (Duration::from_millis(400), false, |t| {
-            pose(2.0 * (2.0 * PI * t).sin(), 0.0, 1.0, 1.0)
-        }),
-        Mood::Sad => (Duration::from_millis(1800), false, |t| {
-            pose(0.0, 2.0 * (PI * t).sin(), 1.0, 1.0)
-        }),
-        Mood::Sleepy => (Duration::from_millis(4000), true, |t| {
-            pose((2.0 * PI * t).sin(), 0.0, 1.0, 1.0)
-        }),
-        Mood::Focused => (Duration::from_millis(2000), true, |t| {
-            pose(0.0, 0.0, 1.0, 1.0 - 0.15 * swell(t))
-        }),
-        Mood::Love => (Duration::from_millis(600), false, |t| {
-            pose(0.0, -6.0 * (PI * t).sin(), 1.0, 1.0)
-        }),
-        Mood::Wave => (Duration::from_millis(600), false, |t| {
-            let lean = (PI * t).sin();
-            pose(2.0 * lean, -lean, 1.0, 1.0)
-        }),
     }
 }
 
@@ -552,15 +671,205 @@ fn mood_index(mood: Mood) -> usize {
     }
 }
 
-/// Places the badge's face box at `pose` inside its resting box.
-fn posed(el: Div, p: Pose) -> Div {
-    let w = BADGE_WIDTH * p.scale;
-    let h = BADGE_HEIGHT * p.scale;
-    el.left(px(p.dx - (w - BADGE_WIDTH) / 2.0))
-        .top(px(p.dy - (h - BADGE_HEIGHT) / 2.0))
-        .w(px(w))
-        .h(px(h))
-        .opacity(p.opacity)
+/// `c` through the mood's CSS filter (it covers the bubble and glyphs
+/// too, as they are the picture element's children today).
+fn filtered(c: Rgba, f: Filter) -> Hsla {
+    let s = f.saturate;
+    let r = (0.213 + 0.787 * s) * c.r + (0.715 - 0.715 * s) * c.g + (0.072 - 0.072 * s) * c.b;
+    let g = (0.213 - 0.213 * s) * c.r + (0.715 + 0.285 * s) * c.g + (0.072 - 0.072 * s) * c.b;
+    let b = (0.213 - 0.213 * s) * c.r + (0.715 - 0.715 * s) * c.g + (0.072 + 0.928 * s) * c.b;
+    let k = f.brightness;
+    Rgba {
+        r: (r * k).clamp(0.0, 1.0),
+        g: (g * k).clamp(0.0, 1.0),
+        b: (b * k).clamp(0.0, 1.0),
+        a: c.a,
+    }
+    .into()
+}
+
+/// The picture's `drop-shadow`, as a box shadow for the bubble.
+fn drop_shadow(alpha: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: alpha,
+        },
+        offset: point(px(0.0), px(sprite::Shadow::REST.dy)),
+        blur_radius: px(sprite::Shadow::REST.blur),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
+/// Everything one frame of the badge draws besides the pose: built in
+/// `render`, drawn at each motion step.
+#[derive(Clone)]
+struct Scene {
+    dress: Dress,
+    from: Option<(Dress, f32)>,
+    still: bool,
+    frames: Rc<RefCell<FrameCache>>,
+    bubble: Option<(String, Duration, u64)>,
+    /// Each overlay, its age and the glyph's width at its own size.
+    overlays: Vec<(OverlayKind, Duration, u64, f32)>,
+    surface: Rgba,
+    fg: Rgba,
+    accent: Rgba,
+    yellow: Rgba,
+}
+
+impl Scene {
+    /// The badge's contents at body pose `pose`, in `el` (the 56 x 56 box).
+    fn draw(&self, el: Div, pose: Transform) -> Div {
+        let centre = BOX / 2.0;
+        // A point of the box (from its top left) moved with the body.
+        let moved = |x: f32, y: f32| {
+            let (mx, my) = pose.apply((x - centre, y - centre));
+            (mx + centre, my + centre)
+        };
+        let frames = self.frames.clone();
+        let (dress, from) = (self.dress, self.from);
+        let picture = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let image = frames
+                    .borrow_mut()
+                    .get(dress, from, pose, window.scale_factor());
+                if let Err(e) =
+                    window.paint_image(bounds, bounds, Corners::default(), image, 0, false)
+                {
+                    log::warn!("could not paint the mascot: {e:#}");
+                }
+            },
+        )
+        .absolute()
+        .left(px(-ROOM))
+        .top(px(-ROOM))
+        .w(px(BOX + 2.0 * ROOM))
+        .h(px(BOX + 2.0 * ROOM));
+        let picture = div()
+            .debug_selector(|| "mascot-picture".into())
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .child(picture);
+
+        let filter = self.dress.filter;
+        let scale_of = |t: Transform| (t.sx * t.sy).sqrt();
+        let overlays = self.overlays.iter().map(|&(kind, age, serial, width)| {
+            let spec = kind.spec();
+            let p = if self.still {
+                spec.resting()
+            } else {
+                spec.pose(age)
+            };
+            let f = spec.font_size;
+            let h = f * LINE_NORMAL;
+            let left = match spec.across {
+                Across::FromCentre => centre,
+                Across::Right(r) => BOX - r - width,
+            };
+            let shift = if spec.centred { -width / 2.0 } else { 0.0 };
+            let (cx, cy) = moved(
+                left + width / 2.0 + shift + p.transform.tx,
+                spec.top + h / 2.0 + p.transform.ty,
+            );
+            let s = scale_of(p.transform) * scale_of(pose);
+            let colour = match kind {
+                OverlayKind::Zzz => self.accent,
+                OverlayKind::Question => self.yellow,
+                _ => self.fg,
+            };
+            div()
+                .id(("mascot-overlay", serial))
+                .debug_selector(|| "mascot-overlay".into())
+                .absolute()
+                .left(px(cx - width * s / 2.0))
+                .top(px(cy - h * s / 2.0))
+                .w(px(width * s))
+                .h(px(h * s))
+                .flex()
+                .items_center()
+                .justify_center()
+                .whitespace_nowrap()
+                .font_family(SYSTEM_FONT)
+                .text_size(px(f * s))
+                .line_height(px(h * s))
+                .font_weight(if spec.bold {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(filtered(colour, filter))
+                .opacity(p.opacity)
+                .on_mouse_move(hover_stops_here)
+                .child(spec.glyph)
+        });
+
+        let bubble = self.bubble.as_ref().map(|(text, age, serial)| {
+            let (dy, opacity) = if self.still {
+                (0.0, 1.0)
+            } else {
+                bubble_pose(*age)
+            };
+            // The tail's tip, 2 px above the picture's box, centred.
+            let (ax, ay) = moved(centre, -(BUBBLE_GAP - BUBBLE_TAIL));
+            let surface = filtered(self.surface, filter);
+            let tail = canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    let mut path = PathBuilder::fill();
+                    path.move_to(b.origin);
+                    path.line_to(point(b.right(), b.top()));
+                    path.line_to(point(b.center().x, b.bottom()));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, surface);
+                    }
+                },
+            )
+            .w(px(2.0 * BUBBLE_TAIL))
+            .h(px(BUBBLE_TAIL));
+            const ROOM_W: f32 = 600.0;
+            const ROOM_H: f32 = 200.0;
+            div()
+                .id(("mascot-bubble-room", *serial))
+                .absolute()
+                .left(px(ax - ROOM_W / 2.0))
+                .top(px(ay + dy - ROOM_H))
+                .w(px(ROOM_W))
+                .h(px(ROOM_H))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .items_center()
+                .opacity(opacity)
+                .child(
+                    div()
+                        .id("mascot-bubble")
+                        .debug_selector(|| "mascot-bubble".into())
+                        .whitespace_nowrap()
+                        .px(px(BUBBLE_PAD_X))
+                        .py(px(BUBBLE_PAD_Y))
+                        .rounded(px(BUBBLE_RADIUS))
+                        .bg(surface)
+                        .shadow(drop_shadow(sprite::Shadow::REST.alpha))
+                        .font_family(SYSTEM_FONT)
+                        .text_size(px(BUBBLE_TEXT))
+                        .line_height(px(BUBBLE_TEXT * LINE_NORMAL))
+                        .text_color(filtered(self.fg, filter))
+                        .on_mouse_move(hover_stops_here)
+                        .child(SharedString::from(text.clone())),
+                )
+                .child(tail)
+        });
+
+        el.child(picture).children(overlays).children(bubble)
+    }
 }
 
 impl Render for Mascot {
@@ -568,95 +877,93 @@ impl Render for Mascot {
         let look = look::current(cx).clone();
         let corner = look.mascot.corner;
         let mood = self.machine.current();
-        let face = mood.face();
-        self.shown_face = Some(face);
-        let bubble = self.bubble.as_ref().map(|(t, _)| t.clone());
-        self.shown_bubble = bubble.clone();
-        let overlay = self.overlay.map(|(g, _)| g);
+        let now = self.now(cx).ms;
         // gpui's setting (its animations honour it too) or Kimbo's own.
         let reduce = cx.reduce_motion() || crate::tab_drag::reduce_motion(cx);
-        let this = cx.entity();
-
-        let face_box = div()
-            .absolute()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(BADGE_RADIUS))
-            .bg(look.color(TokenKey::Surface))
-            .border(px(LINE))
-            .border_color(look.color(TokenKey::LineStrong))
-            .font_family(GEIST_MONO)
-            .text_size(px(BADGE_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(look.color(TokenKey::Fg))
-            .child(face);
         // Ruling P6C-2: the motion runs only while the window is active
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();
-        let face_el: AnyElement = if still {
-            posed(face_box, Pose::REST).into_any_element()
+        let dragging = self.press.is_some();
+        let dress = Dress::new(mood, dragging);
+        let from = self.dress_now(dress, now, still);
+        self.shown_mood = Some(mood);
+        self.shown_picture = Some(dress.picture);
+        self.shown_dragging = dragging;
+        self.shown_bubble = self.bubble.as_ref().map(|b| b.text.clone());
+        self.shown_overlays = self.overlays.iter().map(|o| o.kind).collect();
+        let this = cx.entity();
+
+        let age = |since: u64| Duration::from_millis(now.saturating_sub(since));
+        let text_system = window.text_system().clone();
+        let measure = |spec: &motion::OverlaySpec| {
+            let font = Font {
+                weight: if spec.bold {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                },
+                ..gpui::font(SYSTEM_FONT)
+            };
+            let run = TextRun {
+                len: spec.glyph.len(),
+                font,
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = text_system.shape_line(spec.glyph.into(), px(spec.font_size), &[run], None);
+            f32::from(line.width).max(1.0)
+        };
+        let scene = Scene {
+            dress,
+            from,
+            still,
+            frames: self.frames.clone(),
+            bubble: self
+                .bubble
+                .as_ref()
+                .map(|b| (b.text.clone(), age(b.since), b.serial)),
+            overlays: self
+                .overlays
+                .iter()
+                .map(|o| (o.kind, age(o.since), o.serial, measure(&o.kind.spec())))
+                .collect(),
+            surface: look.rgba(TokenKey::Surface),
+            fg: look.rgba(TokenKey::Fg),
+            accent: look.rgba(TokenKey::Accent),
+            yellow: look.rgba(TokenKey::Yellow),
+        };
+        // Something besides the body moves: draw every frame.
+        let busy = scene.bubble.is_some() || !scene.overlays.is_empty() || from.is_some();
+        if from.is_some() {
+            window.request_animation_frame();
+        }
+
+        let body = div().absolute().left_0().top_0().size_full();
+        let body: AnyElement = if still {
+            scene.draw(body, Transform::IDENTITY).into_any_element()
         } else {
-            let (length, slow, pose_at) = motion(mood);
-            let mut animation = Animation::new(length).repeat();
-            if slow {
+            let motion = motion::body(mood);
+            let slow = matches!(mood, Mood::Idle | Mood::Sleepy | Mood::Focused);
+            let mut animation = Animation::new(motion.length).repeat();
+            if slow && !busy {
                 animation = animation.with_max_fps(SLOW_LOOP_FPS);
             }
             let frames = self.motion_frames.clone();
-            face_box
-                .with_animation(
-                    ElementId::from(("mascot-motion", mood_index(mood))),
-                    animation,
-                    move |el, t| {
-                        frames.set(frames.get() + 1);
-                        posed(el, pose_at(t))
-                    },
-                )
-                .into_any_element()
+            let last_pose = self.last_pose.clone();
+            body.with_animation(
+                ElementId::from(("mascot-motion", mood_index(mood))),
+                animation,
+                move |el, t| {
+                    frames.set(frames.get() + 1);
+                    let pose = motion.pose(t);
+                    last_pose.set(pose);
+                    scene.draw(el, pose)
+                },
+            )
+            .into_any_element()
         };
-
-        let right_side = matches!(corner, Corner::BottomRight | Corner::TopRight);
-        let top_side = matches!(corner, Corner::TopLeft | Corner::TopRight);
-        let bubble_el = bubble.map(|text| {
-            let el = text::desc(floating_layer(
-                &look,
-                div()
-                    .id("mascot-bubble")
-                    .debug_selector(|| "mascot-bubble".into())
-                    .absolute()
-                    .whitespace_nowrap()
-                    .px(px(BUBBLE_PAD_X))
-                    .py(px(BUBBLE_PAD_Y))
-                    .rounded(px(RADIUS_PILL))
-                    .bg(look.color(TokenKey::Surface)),
-            ))
-            .text_color(look.color(TokenKey::Fg))
-            .on_mouse_move(hover_stops_here)
-            .child(text);
-            // Above the badge; under it in the top corners (above would
-            // cover the tab row). On the badge's outer edge side.
-            let el = if top_side {
-                el.top(px(BADGE_HEIGHT + BUBBLE_GAP))
-            } else {
-                el.bottom(px(BADGE_HEIGHT + BUBBLE_GAP))
-            };
-            if right_side {
-                el.right_0()
-            } else {
-                el.left_0()
-            }
-        });
-        let overlay_el = overlay.map(|glyph| {
-            div()
-                .debug_selector(|| "mascot-overlay".into())
-                .absolute()
-                .top(px(-OVERLAY_SIZE / 2.0))
-                .right(px(-OVERLAY_SIZE / 2.0))
-                .text_size(px(OVERLAY_SIZE))
-                .line_height(px(OVERLAY_SIZE))
-                .on_mouse_move(hover_stops_here)
-                .child(glyph)
-        });
 
         let downs = this.clone();
         let ups = this.clone();
@@ -670,10 +977,16 @@ impl Render for Mascot {
             .w(px(BADGE_WIDTH))
             .h(px(BADGE_HEIGHT))
             .occlude()
+            // `cursor: grab`, `grabbing` while dragged.
+            .cursor(if dragging {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
             .on_mouse_move(hover_stops_here)
-            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
+            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                downs.update(cx, |m, cx| m.press_left(e.position, window, cx));
+                downs.update(cx, |m, cx| m.press_left(e.position, cx));
             })
             // The release of a press that came before the drag catcher was
             // drawn (no frame between the two).
@@ -681,8 +994,7 @@ impl Render for Mascot {
                 cx.stop_propagation();
                 ups.update(cx, |m, cx| {
                     if m.press.is_some() {
-                        m.pointer_moved(e.position, cx);
-                        m.released(window, cx);
+                        m.released(e.position, window, cx);
                     }
                 });
             })
@@ -690,13 +1002,12 @@ impl Render for Mascot {
                 cx.stop_propagation();
                 rights.update(cx, |m, cx| {
                     m.press = None;
+                    m.drag_origin = None;
                     m.menu = Some(e.position);
                     cx.notify();
                 });
             })
-            .child(face_el)
-            .children(bubble_el)
-            .children(overlay_el);
+            .child(body);
         root = match self.drag_origin {
             Some(o) => root.left(o.x).top(o.y),
             None => {
@@ -724,7 +1035,7 @@ fn hover_stops_here(e: &MouseMoveEvent, _: &mut Window, cx: &mut App) {
 }
 
 /// While a press on the badge is held: every move and the release, from
-/// anywhere in the window.
+/// anywhere in the window (today listens on `window`).
 fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -748,25 +1059,33 @@ fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
                 if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
                     return;
                 }
-                ups.update(cx, |m, cx| {
-                    m.pointer_moved(e.position, cx);
-                    m.released(window, cx);
-                });
+                ups.update(cx, |m, cx| m.released(e.position, window, cx));
                 cx.stop_propagation();
             });
         },
     )
 }
 
-/// The right click menu (plan 3's listbox popover look).
+/// The right click menu, as today's `.kimbo-menu`.
 fn menu(
     look: &Look,
     at: Point<Pixels>,
     mascot: &Entity<Mascot>,
     root: &WeakEntity<KimboWindow>,
 ) -> AnyElement {
+    // `:hover` paints `--active-border` with `--bg` text: the accent and
+    // the theme's own ground (without the window's opacity).
+    let bg = look.tokens().get(TokenKey::Bg);
+    let on_hover: Hsla = Rgba {
+        r: f32::from(bg.r) / 255.0,
+        g: f32::from(bg.g) / 255.0,
+        b: f32::from(bg.b) / 255.0,
+        a: 1.0,
+    }
+    .into();
+    let accent = look.color(TokenKey::Accent);
     let item = |label: &'static str| {
-        text::desc(div())
+        div()
             .id(label)
             .debug_selector(move || format!("mascot-menu-item:{label}"))
             .role(Role::MenuItem)
@@ -774,22 +1093,19 @@ fn menu(
             .flex()
             .flex_none()
             .items_center()
-            .h(px(LISTBOX_OPTION_HEIGHT))
-            .px(px(10.0))
-            .rounded(px(RADIUS_ROW_TIGHT))
+            .px(px(MENU_ITEM_PAD_X))
+            .py(px(MENU_ITEM_PAD_Y))
+            .whitespace_nowrap()
+            .cursor_pointer()
             .text_color(look.color(TokenKey::Fg))
-            .hover({
-                let hover = look.color(TokenKey::Hover);
-                move |style| style.bg(hover)
-            })
+            .hover(move |style| style.bg(accent).text_color(on_hover))
             .child(label)
     };
     let hide = mascot.downgrade();
     let open = mascot.downgrade();
     let outside = mascot.downgrade();
     let window_root = root.clone();
-    let list = swallow_mouse(floating_layer(
-        look,
+    let list = swallow_mouse(
         div()
             .id("mascot-menu")
             .debug_selector(|| "mascot-menu".into())
@@ -798,11 +1114,28 @@ fn menu(
             .occlude()
             .flex()
             .flex_col()
-            .w(px(MENU_WIDTH))
-            .p(px(LISTBOX_PAD))
-            .rounded(px(RADIUS_POPOVER))
-            .bg(look.color(TokenKey::Surface)),
-    ))
+            .min_w(px(MENU_MIN_WIDTH))
+            .py(px(MENU_PAD_Y))
+            .rounded(px(MENU_RADIUS))
+            .border_1()
+            .border_color(look.color(TokenKey::Line))
+            .bg(look.color(TokenKey::Surface))
+            .shadow(vec![BoxShadow {
+                color: Hsla {
+                    h: 0.0,
+                    s: 0.0,
+                    l: 0.0,
+                    a: 0.4,
+                },
+                offset: point(px(0.0), px(4.0)),
+                blur_radius: px(12.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .font_family(SYSTEM_FONT)
+            .text_size(px(MENU_TEXT))
+            .line_height(px(MENU_TEXT * LINE_NORMAL)),
+    )
     .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
         let _ = outside.update(cx, |m, cx| m.close_menu(cx));
     })
@@ -828,41 +1161,7 @@ fn menu(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_motion_starts_at_rest_and_moves() {
-        for mood in [
-            Mood::Idle,
-            Mood::Sleepy,
-            Mood::Focused,
-            Mood::Curious,
-            Mood::Happy,
-            Mood::Excited,
-            Mood::Love,
-            Mood::Sad,
-            Mood::Wave,
-        ] {
-            let (_, _, at) = motion(mood);
-            let start = at(0.0);
-            assert!((start.dx).abs() < 1e-4 && start.dy.abs() < 1e-4, "{mood:?}");
-            assert!((start.scale - 1.0).abs() < 1e-4 && (start.opacity - 1.0).abs() < 1e-4);
-            assert_ne!(at(0.25), start, "{mood:?} moves");
-        }
-    }
-
-    #[test]
-    fn motion_sizes_follow_the_spec() {
-        let (d, slow, at) = motion(Mood::Idle);
-        assert_eq!((d, slow), (Duration::from_millis(3000), true));
-        assert!((at(0.5).scale - 1.03).abs() < 1e-4);
-        let (d, _, at) = motion(Mood::Happy);
-        assert_eq!(d, Duration::from_millis(400));
-        assert!((at(0.5).dy + 4.0).abs() < 1e-4);
-        assert!((motion(Mood::Love).2(0.5).dy + 6.0).abs() < 1e-4);
-        assert!((motion(Mood::Sad).2(0.5).dy - 2.0).abs() < 1e-4);
-        assert!((motion(Mood::Focused).2(0.5).opacity - 0.85).abs() < 1e-4);
-        assert!((motion(Mood::Sleepy).2(0.25).dx - 1.0).abs() < 1e-4);
-    }
+    use gpui::size;
 
     #[test]
     fn corner_names_parse_back() {
@@ -874,6 +1173,30 @@ mod tests {
         ] {
             assert_eq!(Corner::parse(corner_name(c)), c);
         }
+    }
+
+    #[test]
+    fn nearest_corner_is_the_pointers_quarter() {
+        let v = size(px(1000.0), px(600.0));
+        let at = |x, y| nearest_corner(point(px(x), px(y)), v);
+        assert_eq!(at(10.0, 10.0), Corner::TopLeft);
+        assert_eq!(at(990.0, 10.0), Corner::TopRight);
+        assert_eq!(at(10.0, 590.0), Corner::BottomLeft);
+        assert_eq!(at(500.0, 300.0), Corner::BottomRight);
+    }
+
+    #[test]
+    fn filters_dim_like_css() {
+        let white = Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        let dim = Rgba::from(filtered(white, Filter::SLEEPY));
+        assert!((dim.r - 0.85).abs() < 1e-3 && (dim.b - 0.85).abs() < 1e-3);
+        let same = Rgba::from(filtered(white, Filter::NONE));
+        assert!((same.g - 1.0).abs() < 1e-3);
     }
 
     #[test]

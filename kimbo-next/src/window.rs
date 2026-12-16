@@ -2583,9 +2583,10 @@ impl Render for KimboWindow {
             self.mascot.update(cx, |m, _| m.not_drawn());
             None
         };
-        // The app's first window greets, after its first frame.
+        // Every window greets once, after its first frame (today each
+        // window runs its own Kimbo, which greets when it mounts).
         if !std::mem::replace(&mut self.asked_app_start, true)
-            && crate::mascot::view::take_app_start(cx)
+            && crate::mascot::view::window_greets(cx)
         {
             let greeter = self.mascot.downgrade();
             cx.defer(move |cx| {

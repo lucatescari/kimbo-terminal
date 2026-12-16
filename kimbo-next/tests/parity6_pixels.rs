@@ -435,13 +435,13 @@ fn thumb_pixels() {
     }
 }
 
-/// The badge's resting box with room for its motion around it (the hop
-/// rises 6 px), in device pixels of `image`.
+/// The badge's resting box with room for its motion and shadow around it
+/// (the bounce rises 12 px), in device pixels of `image`.
 fn badge_patch(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>) -> Vec<[u8; 4]> {
     use kimbo_next::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH};
     let origin =
         kimbo_next::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
-    let room = 8.0;
+    let room = kimbo_next::mascot::sprite::ROOM;
     let (x0, y0) = (
         ((f32::from(origin.x) - room) * scale) as u32,
         ((f32::from(origin.y) - room) * scale) as u32,
@@ -450,9 +450,11 @@ fn badge_patch(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>)
         ((BADGE_WIDTH + 2.0 * room) * scale) as u32,
         ((BADGE_HEIGHT + 2.0 * room) * scale) as u32,
     );
+    // Clipped to the window: the room reaches past its right edge.
+    let (x1, y1) = ((x0 + w).min(image.width()), (y0 + h).min(image.height()));
     let mut out = Vec::with_capacity((w * h) as usize);
-    for y in y0..y0 + h {
-        for x in x0..x0 + w {
+    for y in y0..y1 {
+        for x in x0..x1 {
             out.push(image.get_pixel(x, y).0);
         }
     }
@@ -483,8 +485,18 @@ fn happy_badge_frames(
         let image = capture(cx, window);
         frames.push(badge_patch(&image, scale, size));
     }
-    let face = cx.update(|cx| mascot.read(cx).face_shown());
-    assert_eq!(face, Some("^_^"), "the badge showed Happy throughout");
+    let shown = cx.update(|cx| {
+        let m = mascot.read(cx);
+        (m.mood_shown(), m.shown_image())
+    });
+    assert_eq!(
+        shown,
+        (
+            Some(kimbo_next::mascot::Mood::Happy),
+            Some(kimbo_next::mascot::Picture::Happy)
+        ),
+        "the badge showed Happy's picture throughout"
+    );
     frames
 }
 
@@ -524,9 +536,189 @@ fn reduced_motion_freezes_the_mascot() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// The mascot's picture (today's kimbo_*.png)
+// ---------------------------------------------------------------------------
+
+/// The window point of PNG pixel `(px, py)` of the picture at rest in the
+/// bottom right corner, moved by `pose` about the box's centre.
+fn picture_point(
+    window: gpui::Size<Pixels>,
+    (px_x, px_y): (f32, f32),
+    pose: kimbo_next::mascot::motion::Transform,
+) -> gpui::Point<Pixels> {
+    use kimbo_next::mascot::sprite::{contained_rect, BOX, PNG_SIZE};
+    let origin =
+        kimbo_next::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let (_, top, w, h) = contained_rect();
+    let x = px_x / PNG_SIZE.0 as f32 * w;
+    let y = top + px_y / PNG_SIZE.1 as f32 * h;
+    let (mx, my) = pose.apply((x - BOX / 2.0, y - BOX / 2.0));
+    point(origin.x + px(mx + BOX / 2.0), origin.y + px(my + BOX / 2.0))
+}
+
+/// The yellow light in the picture's title bar (PNG pixels).
+const YELLOW_LIGHT: (f32, f32) = (162.0, 88.0);
+
+fn is_yellow(p: [u8; 4]) -> bool {
+    p[0] > 200 && p[1] > 150 && p[2] < 120
+}
+
+/// Pixels of `image` inside the picture's eye region (PNG pixels 110 to
+/// 570 across, 190 to 350 down) at rest, in the bottom right corner.
+fn eye_region(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>) -> Vec<[u8; 4]> {
+    let rest = kimbo_next::mascot::motion::Transform::IDENTITY;
+    let a = picture_point(window, (110.0, 190.0), rest);
+    let b = picture_point(window, (570.0, 350.0), rest);
+    let mut out = Vec::new();
+    for y in (f32::from(a.y) * scale) as u32..(f32::from(b.y) * scale) as u32 {
+        for x in (f32::from(a.x) * scale) as u32..(f32::from(b.x) * scale) as u32 {
+            out.push(image.get_pixel(x, y).0);
+        }
+    }
+    out
+}
+
+/// Two windows each draw today's picture (its yellow title bar light, a
+/// colour only the PNG has, inside the badge's box), and Happy in one
+/// shows another picture (the eyes differ) while the other stays Normal.
+fn mascot_picture_in_two_windows() {
+    let mut cx = headless();
+    launch(&mut cx, "mascot-picture", None);
+    cx.update(|cx| {
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+    });
+    let a = open(&mut cx);
+    let b = open(&mut cx);
+    let size_of = |cx: &mut HeadlessAppContext, w: WindowHandle<KimboWindow>| {
+        cx.update_window(w.into(), |_, w, _| w.viewport_size())
+            .expect("window open")
+    };
+    let mascot = |cx: &mut HeadlessAppContext, w: WindowHandle<KimboWindow>| {
+        cx.update(|cx| w.read(cx).expect("window open").mascot().clone())
+    };
+    let happy = mascot(&mut cx, b);
+    cx.update(|cx| {
+        happy.update(cx, |m, cx| {
+            m.force_mood(kimbo_next::mascot::Mood::Happy, cx)
+        })
+    });
+    activate(&mut cx, b);
+    let image_b = capture(&mut cx, b);
+    activate(&mut cx, a);
+    let image_a = capture(&mut cx, a);
+    let rest = kimbo_next::mascot::motion::Transform::IDENTITY;
+    for (name, w, image, picture) in [
+        ("A", a, &image_a, kimbo_next::mascot::Picture::Normal),
+        ("B", b, &image_b, kimbo_next::mascot::Picture::Happy),
+    ] {
+        let scale = scale_factor(&mut cx, w);
+        let size = size_of(&mut cx, w);
+        let light = pixel(image, scale, picture_point(size, YELLOW_LIGHT, rest));
+        assert!(
+            is_yellow(light),
+            "window {name}: the picture's yellow light: {light:?}"
+        );
+        let m = mascot(&mut cx, w);
+        assert_eq!(
+            cx.update(|cx| m.read(cx).shown_image()),
+            Some(picture),
+            "window {name}"
+        );
+    }
+    let scale = scale_factor(&mut cx, a);
+    let (eyes_a, eyes_b) = (
+        eye_region(&image_a, scale, size_of(&mut cx, a)),
+        eye_region(&image_b, scale, size_of(&mut cx, b)),
+    );
+    let differ = eyes_a
+        .iter()
+        .zip(&eyes_b)
+        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 60))
+        .count();
+    assert!(
+        differ > 150,
+        "Happy shows another picture than Idle: {differ} pixels differ"
+    );
+
+    // For the owner: the corner of each window, if asked for.
+    if let Some(dir) = std::env::var_os("KIMBO_MASCOT_SHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        for (file, w, image) in [
+            ("mascot-idle.png", a, &image_a),
+            ("mascot-happy.png", b, &image_b),
+        ] {
+            let scale = scale_factor(&mut cx, w);
+            let size = size_of(&mut cx, w);
+            let o = kimbo_next::chrome::mascot::badge_origin(
+                kimbo_config::look::Corner::BottomRight,
+                size,
+            );
+            let (x0, y0) = (
+                ((f32::from(o.x) - 160.0).max(0.0) * scale) as u32,
+                ((f32::from(o.y) - 90.0).max(0.0) * scale) as u32,
+            );
+            let crop =
+                image::imageops::crop_imm(image, x0, y0, image.width() - x0, image.height() - y0)
+                    .to_image();
+            crop.save(dir.join(file)).expect("screenshot written");
+        }
+    }
+}
+
+/// The body's motion moves the picture's pixels: Happy's bounce draws the
+/// yellow light 12 px higher at 30 % of its 1.2 s loop, and Wave's shake
+/// turns it 10 degrees at 20 %, where the frame at rest had it elsewhere.
+fn mascot_motion_moves_the_picture() {
+    use kimbo_next::mascot::motion::{body, Transform};
+    use kimbo_next::mascot::Mood;
+    let mut cx = headless();
+    launch(&mut cx, "mascot-motion-pixels", None);
+    cx.update(|cx| {
+        kimbo_next::mascot::view::take_app_start(cx);
+    });
+    let window = open(&mut cx);
+    activate(&mut cx, window);
+    let scale = scale_factor(&mut cx, window);
+    let size = cx
+        .update_window(window.into(), |_, w, _| w.viewport_size())
+        .expect("window open");
+    let mascot = cx.update(|cx| window.read(cx).expect("window open").mascot().clone());
+    for (mood, at_ms, t) in [(Mood::Happy, 360, 0.3), (Mood::Wave, 240, 0.2)] {
+        cx.update(|cx| mascot.update(cx, |m, cx| m.force_mood(mood, cx)));
+        // The loop starts with this frame.
+        let first = capture(&mut cx, window);
+        let rest_at = picture_point(size, YELLOW_LIGHT, Transform::IDENTITY);
+        assert!(
+            is_yellow(pixel(&first, scale, rest_at)),
+            "{mood:?}: at rest first"
+        );
+        cx.advance_clock(Duration::from_millis(at_ms));
+        let later = capture(&mut cx, window);
+        let pose = body(mood).pose(t);
+        assert_ne!(pose, Transform::IDENTITY);
+        let moved_at = picture_point(size, YELLOW_LIGHT, pose);
+        let seen = cx.update(|cx| mascot.read(cx).last_pose());
+        assert_eq!(seen, pose, "{mood:?}: the frame drew the keyframe pose");
+        assert!(
+            is_yellow(pixel(&later, scale, moved_at)),
+            "{mood:?}: the light moved to {moved_at:?}: {:?}",
+            pixel(&later, scale, moved_at)
+        );
+        assert!(
+            !is_yellow(pixel(&later, scale, rest_at)),
+            "{mood:?}: and left {rest_at:?}"
+        );
+        // Let the reaction run out before the next mood.
+        cx.advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 6] = [
         (
             "image_pixels_land_on_their_cells",
             image_pixels_land_on_their_cells,
@@ -539,6 +731,14 @@ fn main() -> ExitCode {
         (
             "reduced_motion_freezes_the_mascot",
             reduced_motion_freezes_the_mascot,
+        ),
+        (
+            "mascot_picture_in_two_windows",
+            mascot_picture_in_two_windows,
+        ),
+        (
+            "mascot_motion_moves_the_picture",
+            mascot_motion_moves_the_picture,
         ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();

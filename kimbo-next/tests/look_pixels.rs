@@ -1364,6 +1364,22 @@ fn demo_info() -> PaneInfo {
     }
 }
 
+/// The yellow light of the picture's title bar (PNG pixel 162, 88) in the
+/// badge's box `b`, the picture at rest.
+fn yellow_light(b: Bounds<Pixels>) -> gpui::Point<Pixels> {
+    use kimbo_next::mascot::sprite::{contained_rect, PNG_SIZE};
+    let (_, top, w, h) = contained_rect();
+    gpui::point(
+        b.origin.x + px(162.0 / PNG_SIZE.0 as f32 * w),
+        b.origin.y + px(top + 88.0 / PNG_SIZE.1 as f32 * h),
+    )
+}
+
+/// A colour only the picture has here: its light's yellow.
+fn is_yellow(p: [u8; 4]) -> bool {
+    p[0] > 200 && p[1] > 150 && p[2] < 120
+}
+
 /// The badge's box in a window `window` wide and tall, in its configured
 /// corner.
 fn badge_box(corner: Corner, window: gpui::Size<Pixels>) -> Bounds<Pixels> {
@@ -1384,6 +1400,7 @@ fn pane_status_and_badge_match_tokens() {
         // `parity6_pixels` and `tests/mascot.rs`.
         cx.update(|cx| {
             kimbo_next::mascot::view::take_app_start(cx);
+            cx.set_reduce_motion(true);
         });
         let window = open(&mut cx);
         activate(&mut cx, window);
@@ -1394,7 +1411,6 @@ fn pane_status_and_badge_match_tokens() {
         let t = &theme.tokens;
         let bg = composite(t.bg, CLEAR);
         let chrome = composite(t.chrome, CLEAR);
-        let surface = composite(t.surface, bg);
         let head_centre = PANE_TOP + PANE_HEAD_HEIGHT / 2.0;
         let status_line = status_line_y(BOARD_HEIGHT);
         let badge = badge_box(Corner::BottomRight, BOARD);
@@ -1423,30 +1439,22 @@ fn pane_status_and_badge_match_tokens() {
                 bg,
             ),
             ("status bar ground (640, 790)", at(640.0, 790.0), chrome),
+            // Around the picture: the window's ground once the drop shadow
+            // (6 px blur, 2 px down) has faded.
+            ("10 px left of the badge", at(bx - 10.0, badge_mid), bg),
             (
-                "badge fill, 4 px inside its left edge",
-                at(bx + 4.0, badge_mid),
-                surface,
-            ),
-            (
-                "badge ring, its left edge",
-                at(bx + 0.25, badge_mid),
-                composite(t.line_strong, surface),
-            ),
-            ("1 px left of the badge", at(bx - 0.75, badge_mid), bg),
-            (
-                "1 px right of the badge",
-                at(bx + BADGE_WIDTH + 0.25, badge_mid),
+                "10 px right of the badge",
+                at(bx + BADGE_WIDTH + 10.0, badge_mid),
                 bg,
             ),
             (
-                "1 px above the badge",
-                at(bx + BADGE_WIDTH / 2.0, by - 0.75),
+                "10 px above the badge",
+                at(bx + BADGE_WIDTH / 2.0, by - 10.0),
                 bg,
             ),
             (
-                "1 px below the badge",
-                at(bx + BADGE_WIDTH / 2.0, by + BADGE_HEIGHT + 0.25),
+                "12 px below the badge",
+                at(bx + BADGE_WIDTH / 2.0, by + BADGE_HEIGHT + 12.0),
                 bg,
             ),
             (
@@ -1464,14 +1472,22 @@ fn pane_status_and_badge_match_tokens() {
                 &format!("{slug}: {what}"),
             );
         }
-        // The badge holds the `>_<` ink in `fg`, centred.
-        let glyphs = Bounds::new(
-            at(bx + 8.0, by + 8.0),
-            gpui::size(px(BADGE_WIDTH - 16.0), px(BADGE_HEIGHT - 16.0)),
+        // The badge holds today's picture: its title bar's yellow light,
+        // and the picture's shadow just under its bottom edge.
+        let light = pixel(&image, scale, yellow_light(badge));
+        assert!(
+            is_yellow(light),
+            "{slug}: the picture's yellow light: {light:?}"
+        );
+        let (_, top, _, h) = kimbo_next::mascot::sprite::contained_rect();
+        let under = pixel(
+            &image,
+            scale,
+            at(bx + BADGE_WIDTH / 2.0, by + top + h + 1.0),
         );
         assert!(
-            strong_ink(&image, scale, glyphs, surface) > 20,
-            "{slug}: no >_< ink in the badge"
+            (0..3).all(|i| under[i] < bg[i]),
+            "{slug}: the drop shadow darkens the ground under the picture: {under:?} vs {bg:?}"
         );
     }
 }
@@ -1584,12 +1600,17 @@ fn badge_hidden_when_disabled() {
 fn badge_follows_the_corner_setting() {
     let theme = builtin("kimbo-dark").expect("built in");
     let mut cx = app_in(&theme, "corners", "exec cat >/dev/null", "");
+    // The picture at rest: no greeting (its shake turns the picture and
+    // its bubble covers the top corners' neighbours), no motion.
+    cx.update(|cx| {
+        kimbo_next::mascot::view::take_app_start(cx);
+        cx.set_reduce_motion(true);
+    });
     let window = open(&mut cx);
     activate(&mut cx, window);
     support::resize(&mut cx, window, BOARD);
     let scale = scale_factor(&mut cx, window);
     let bg = composite(theme.tokens.bg, CLEAR);
-    let surface = composite(theme.tokens.surface, bg);
     let corners = [
         Corner::BottomRight,
         Corner::BottomLeft,
@@ -1608,17 +1629,20 @@ fn badge_follows_the_corner_setting() {
         let image = capture(&mut cx, window);
         for other in corners {
             let b = badge_box(other, BOARD);
-            let probe = at(
-                f32::from(b.origin.x) + 4.0,
-                f32::from(b.origin.y) + BADGE_HEIGHT / 2.0,
-            );
-            let expected = if other == corner { surface } else { bg };
-            assert_within(
-                pixel(&image, scale, probe),
-                expected,
-                1,
-                &format!("badge set to {corner:?}: the {other:?} corner"),
-            );
+            let shown = pixel(&image, scale, yellow_light(b));
+            if other == corner {
+                assert!(
+                    is_yellow(shown),
+                    "badge set to {corner:?}: the picture in its corner: {shown:?}"
+                );
+            } else {
+                assert_within(
+                    shown,
+                    bg,
+                    1,
+                    &format!("badge set to {corner:?}: the {other:?} corner"),
+                );
+            }
         }
     }
 }

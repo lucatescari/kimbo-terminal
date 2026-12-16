@@ -3,10 +3,14 @@
 //! them ([`view`]).
 
 pub mod milestones;
+pub mod motion;
+pub mod sprite;
 pub mod state;
 pub mod view;
 
 pub use milestones::{default_mood, overlay_for, Milestones, BUBBLES};
+pub use motion::OverlayKind;
+pub use sprite::Picture;
 pub use state::{Mood, MoodMachine, IDLE_AFTER};
 pub use view::{emit, Mascot};
 
@@ -37,7 +41,23 @@ pub struct Reaction {
     /// The new mood, when the event changed it.
     pub mood: Option<Mood>,
     pub bubble: Option<String>,
-    pub overlay: Option<&'static str>,
+    pub overlay: Option<OverlayKind>,
+}
+
+/// Today's mood subscriber, run on every mood change that no milestone
+/// bubble claimed (a timer's too, such as falling asleep): a random bubble
+/// (60 %) or else the mood's overlay. Overlay and bubble both sit above
+/// Kimbo's head, so never both.
+pub fn on_mood(mood: Mood, rng: &mut impl FnMut() -> f64) -> Reaction {
+    let mut r = Reaction::default();
+    match milestones::bubbles_for(mood) {
+        Some(list) if rng() < 0.6 => {
+            let i = ((rng() * list.len() as f64) as usize).min(list.len() - 1);
+            r.bubble = Some(list[i].to_string());
+        }
+        _ => r.overlay = overlay_for(mood),
+    }
+    r
 }
 
 /// Today's `onEvent`: milestones first, then the default mood, then either a
@@ -72,14 +92,9 @@ pub fn react(
     if let Some(m) = ms {
         r.bubble = Some(m.bubble.to_string());
     } else if after != before {
-        let list = milestones::bubbles_for(after);
-        match list {
-            Some(list) if rng() < 0.6 => {
-                let i = ((rng() * list.len() as f64) as usize).min(list.len() - 1);
-                r.bubble = Some(list[i].to_string());
-            }
-            _ => r.overlay = overlay_for(after),
-        }
+        let roll = on_mood(after, rng);
+        r.bubble = roll.bubble;
+        r.overlay = roll.overlay;
     }
     r
 }
@@ -109,7 +124,7 @@ mod tests {
         let mut hi = || 0.7;
         let r = react(KimboEvent::Click, &mut m, &mut ms, &mut hi, at(10));
         assert_eq!(r.bubble, None);
-        assert_eq!(r.overlay, Some("\u{2764}\u{FE0F}"));
+        assert_eq!(r.overlay, Some(OverlayKind::Heart));
     }
 
     #[test]
@@ -178,7 +193,7 @@ mod tests {
             at(10),
         );
         assert_eq!(r.mood, Some(Mood::Sad));
-        assert_eq!(r.overlay, Some("\u{1F4A7}"));
+        assert_eq!(r.overlay, Some(OverlayKind::Drop));
     }
 
     #[test]
@@ -195,6 +210,17 @@ mod tests {
         );
         assert_eq!(r.bubble.as_deref(), Some("welcome back!"));
         assert_eq!(r.mood, Some(Mood::Happy));
+    }
+
+    #[test]
+    fn falling_asleep_rolls_like_a_reaction() {
+        // Sleepy has no bubbles: always its zzz.
+        let mut lo = || 0.1;
+        assert_eq!(
+            on_mood(Mood::Sleepy, &mut lo).overlay,
+            Some(OverlayKind::Zzz)
+        );
+        assert_eq!(on_mood(Mood::Idle, &mut lo), Reaction::default());
     }
 
     #[test]

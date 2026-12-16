@@ -1,6 +1,7 @@
 //! Milestone counters and the bubble and overlay copy (today's
 //! `kimbo-milestones.ts` and the lists in `kimbo.ts`).
 
+use super::motion::OverlayKind;
 use super::state::Mood;
 use super::{KimboEvent, Now};
 
@@ -92,7 +93,7 @@ impl Milestones {
                 }
             }
             KimboEvent::CommandEnd { exit } => {
-                if exit == Some(0) {
+                if succeeded(exit) {
                     self.success_streak += 1;
                     self.fail_streak = 0;
                     if !self.first_command_seen {
@@ -151,6 +152,13 @@ impl Milestones {
     }
 }
 
+/// A command's end counts as a success: exit 0, or no readable code.
+/// Today's `parseOsc133` reads `D` with no code, or a code that is not a
+/// number, as exit 0 (`Number.isFinite(n) ? n : 0`).
+pub fn succeeded(exit: Option<i32>) -> bool {
+    exit.unwrap_or(0) == 0
+}
+
 /// Today's `defaultMoodFor`.
 pub fn default_mood(e: KimboEvent) -> Option<Mood> {
     match e {
@@ -160,7 +168,7 @@ pub fn default_mood(e: KimboEvent) -> Option<Mood> {
         }
         KimboEvent::PaletteOpened | KimboEvent::SettingsOpened => Some(Mood::Curious),
         KimboEvent::CommandStart => Some(Mood::Focused),
-        KimboEvent::CommandEnd { exit } => Some(if exit == Some(0) {
+        KimboEvent::CommandEnd { exit } => Some(if succeeded(exit) {
             Mood::Happy
         } else {
             Mood::Sad
@@ -184,14 +192,15 @@ pub fn bubbles_for(mood: Mood) -> Option<&'static [&'static str]> {
     BUBBLES.iter().find(|(k, _)| *k == mood).map(|(_, v)| *v)
 }
 
-pub fn overlay_for(mood: Mood) -> Option<&'static str> {
+/// Today's `OVERLAY_FOR` (`sparkleB` is never chosen there either).
+pub fn overlay_for(mood: Mood) -> Option<OverlayKind> {
     match mood {
-        Mood::Happy | Mood::Excited => Some("\u{2728}"),
-        Mood::Love => Some("\u{2764}\u{FE0F}"),
-        Mood::Sad => Some("\u{1F4A7}"),
-        Mood::Sleepy => Some("z"),
-        Mood::Curious => Some("?"),
-        Mood::Wave => Some("\u{1F44B}"),
+        Mood::Happy | Mood::Excited => Some(OverlayKind::SparkleA),
+        Mood::Love => Some(OverlayKind::Heart),
+        Mood::Sad => Some(OverlayKind::Drop),
+        Mood::Sleepy => Some(OverlayKind::Zzz),
+        Mood::Curious => Some(OverlayKind::Question),
+        Mood::Wave => Some(OverlayKind::Wave),
         Mood::Idle | Mood::Focused => None,
     }
 }
@@ -306,15 +315,20 @@ mod tests {
     }
 
     #[test]
-    fn success_resets_fail_streak_and_unknown_exit_is_failure() {
+    fn success_resets_fail_streak_and_unknown_exit_is_success() {
         let mut ms = Milestones::new(at(0));
         ms.on_event(end(1), Mood::Idle, at(0));
         ms.on_event(end(1), Mood::Idle, at(0));
         ms.on_event(end(0), Mood::Idle, at(0));
         assert!(ms.on_event(end(1), Mood::Idle, at(0)).is_none());
+        ms.on_event(end(1), Mood::Idle, at(0));
+        // Today's `parseOsc133` reads a bare `D` as exit 0: it ends the
+        // failure streak instead of making it three.
         let none = KimboEvent::CommandEnd { exit: None };
-        ms.on_event(none, Mood::Idle, at(0));
-        let r = ms.on_event(none, Mood::Idle, at(0)).unwrap();
+        assert!(ms.on_event(none, Mood::Idle, at(0)).is_none());
+        assert!(ms.on_event(end(1), Mood::Idle, at(0)).is_none());
+        ms.on_event(end(1), Mood::Idle, at(0));
+        let r = ms.on_event(end(1), Mood::Idle, at(0)).unwrap();
         assert_eq!(r.bubble, "you got this!");
     }
 
@@ -395,9 +409,10 @@ mod tests {
         assert_eq!(default_mood(KimboEvent::CommandStart), Some(Mood::Focused));
         assert_eq!(default_mood(end(0)), Some(Mood::Happy));
         assert_eq!(default_mood(end(3)), Some(Mood::Sad));
+        // Today reads a missing or unreadable code as 0: a success.
         assert_eq!(
             default_mood(KimboEvent::CommandEnd { exit: None }),
-            Some(Mood::Sad)
+            Some(Mood::Happy)
         );
         assert_eq!(default_mood(KimboEvent::Click), Some(Mood::Love));
         assert_eq!(default_mood(KimboEvent::Typed), None);
@@ -415,13 +430,15 @@ mod tests {
 
     #[test]
     fn overlay_glyphs() {
-        assert_eq!(overlay_for(Mood::Happy), Some("\u{2728}"));
-        assert_eq!(overlay_for(Mood::Excited), Some("\u{2728}"));
-        assert_eq!(overlay_for(Mood::Love), Some("\u{2764}\u{FE0F}"));
-        assert_eq!(overlay_for(Mood::Sad), Some("\u{1F4A7}"));
-        assert_eq!(overlay_for(Mood::Sleepy), Some("z"));
-        assert_eq!(overlay_for(Mood::Curious), Some("?"));
-        assert_eq!(overlay_for(Mood::Wave), Some("\u{1F44B}"));
+        let glyph = |m| overlay_for(m).map(|k: OverlayKind| k.spec().glyph);
+        assert_eq!(overlay_for(Mood::Happy), Some(OverlayKind::SparkleA));
+        assert_eq!(overlay_for(Mood::Excited), Some(OverlayKind::SparkleA));
+        assert_eq!(glyph(Mood::Happy), Some("\u{2728}"));
+        assert_eq!(glyph(Mood::Love), Some("\u{2764}\u{FE0F}"));
+        assert_eq!(glyph(Mood::Sad), Some("\u{1F4A7}"));
+        assert_eq!(glyph(Mood::Sleepy), Some("z"));
+        assert_eq!(glyph(Mood::Curious), Some("?"));
+        assert_eq!(glyph(Mood::Wave), Some("\u{1F44B}"));
         assert_eq!(overlay_for(Mood::Idle), None);
         assert_eq!(overlay_for(Mood::Focused), None);
     }
