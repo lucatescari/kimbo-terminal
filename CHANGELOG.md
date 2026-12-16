@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 1.2.9 - 2026-12-16
+
 ### Added
 
 - Kimbo now also saves your interface settings and open tabs as JSON files in its settings folder, so a future version can carry them over.
