@@ -1491,7 +1491,7 @@ fn skin_card_ring_is_accent() {
     for_themes(
         "skin-card",
         BOARD,
-        SettingsPage::Appearance,
+        SettingsPage::Kimbo,
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let t = &theme.tokens;
@@ -1559,7 +1559,8 @@ fn select_shadow_falls_off_without_bands() {
     );
 }
 
-/// The theme card and the skin card are one component: their selected
+/// The theme card (Appearance) and the skin card (Kimbo) are one
+/// component: their selected
 /// rings sample the same colours, device pixel by device pixel, from the
 /// outer edge into the card, so they have the same width and colour.
 fn theme_and_skin_card_rings_match() {
@@ -1581,6 +1582,13 @@ fn theme_and_skin_card_rings_match() {
                 (px, content_surface(&image, scale))
             };
             let (theme_ring, surface) = sample(cx, &format!("theme-card-{slug}"));
+            // The skin cards are on the Kimbo page.
+            let view = settings_view(cx, window);
+            cx.update_window(window.into(), |_, window, cx| {
+                view.update(cx, |v, cx| v.set_page(SettingsPage::Kimbo, window, cx))
+            })
+            .expect("window open");
+            cx.run_until_parked();
             let (skin_ring, _) = sample(cx, "skin-card:classic");
             let ring = composite(t.accent, composite(t.surface, surface));
             let inner = composite(t.surface, surface);

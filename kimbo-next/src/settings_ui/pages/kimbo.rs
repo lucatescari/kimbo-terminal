@@ -1,5 +1,6 @@
-//! Kimbo: the mascot badge (shown or not, its corner) and the shell
-//! integration switch. Turning the integration on writes today's three
+//! Kimbo: the mascot badge (shown or not, its corner), its skin
+//! (Choose your Kimbo, a Kimbo Next setting) and the shell integration
+//! switch. Turning the integration on writes today's three
 //! scripts to the own data folder off the UI thread, then shows the line
 //! to add to the shell's rc file with a Copy button.
 
@@ -10,21 +11,26 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, HighlightStyle,
-    SharedString, StyledText, Subscription, WeakEntity, Window,
+    div, px, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    HighlightStyle, SharedString, StyledText, Subscription, WeakEntity, Window,
 };
 
-use super::{PageBody, Row, Section};
+use super::{appearance, PageBody, Row, Section};
 use crate::look::icons::Icon;
 use crate::look::metrics::RADIUS_CARD;
-use crate::look::widgets::{button, switch, ButtonKind, Select, SelectEvent};
+use crate::look::widgets::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 use crate::look::{self, text, TokenKey};
+use crate::mascot::{skin, Picture};
 use crate::settings::{self, model::Settings, shell};
 use crate::settings_ui::SettingsView;
 
 const SHOW: &str = "Show Kimbo";
 const CORNER: &str = "Corner";
 const SHELL: &str = "Enable shell integration";
+/// The skin picker's section (a Kimbo Next setting).
+pub const SKIN_SECTION: &str = "Choose your Kimbo";
+/// A skin card's picture box (the mascot contained in it).
+const SKIN_PICTURE: (f32, f32) = (96.0, 83.0);
 const COPY: &str = "Copy";
 const COPIED: &str = "Copied";
 const COPY_FAILED: &str = "Copy failed";
@@ -65,6 +71,8 @@ struct State {
 pub(super) struct Kimbo {
     corner: Entity<Select>,
     show_focus: FocusHandle,
+    /// One focus handle per skin card, in [`skin::all`]'s order.
+    skin_focus: Vec<FocusHandle>,
     shell_focus: FocusHandle,
     copy_focus: FocusHandle,
     state: Rc<RefCell<State>>,
@@ -112,6 +120,7 @@ impl Kimbo {
         let mut page = Kimbo {
             corner,
             show_focus: cx.focus_handle(),
+            skin_focus: skin::all().iter().map(|_| cx.focus_handle()).collect(),
             shell_focus: cx.focus_handle(),
             copy_focus: cx.focus_handle(),
             state: Rc::default(),
@@ -311,9 +320,53 @@ fn paragraph(cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
+/// The skin cards: the kit's selectable card, as the theme cards (same
+/// grid, ring, badge and motion), each skin's normal picture as its media
+/// and its name as its title. Picking saves `kimboSkin`, and the mascot in
+/// every window takes it on its next frame.
+fn skin_cards(selected: &str, focus: &[FocusHandle], cx: &App) -> AnyElement {
+    let look = look::current(cx).clone();
+    let selected = skin::skin(selected).id;
+    gpui::div()
+        .id("skin-cards")
+        .role(gpui::Role::RadioGroup)
+        .aria_label(SKIN_SECTION)
+        .grid()
+        .grid_cols(appearance::GRID_COLUMNS)
+        .gap(gpui::px(appearance::GRID_GAP))
+        .children(skin::all().into_iter().zip(focus).map(|(s, focus)| {
+            let id = s.id;
+            selectable_card(format!("skin-card:{id}"), s.name, s.name)
+                .selected(id == selected, format!("skin-active:{id}"))
+                .media(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(gpui::px(appearance::PREVIEW_HEIGHT))
+                        .rounded_t(gpui::px(appearance::PREVIEW_RADIUS))
+                        .bg(look.color(TokenKey::Raised))
+                        .border_b(gpui::px(crate::look::metrics::LINE))
+                        .border_color(look.color(TokenKey::Line))
+                        .child(
+                            gpui::img(s.path(Picture::Normal))
+                                .w(gpui::px(SKIN_PICTURE.0))
+                                .h(gpui::px(SKIN_PICTURE.1))
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .track_focus(focus)
+                .on_pick(move |_, cx| settings::update(cx, |st| st.prefs.kimbo_skin = id.into()))
+        }))
+        .into_any_element()
+}
+
 impl PageBody for Kimbo {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
+        while self.skin_focus.len() < skin::all().len() {
+            self.skin_focus.push(cx.focus_handle());
+        }
         let show = switch("kimbo-enabled", current.config.kimbo.enabled, false, SHOW)
             .track_focus(&self.show_focus)
             .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.kimbo.enabled = on))
@@ -352,6 +405,12 @@ impl PageBody for Kimbo {
                 footer: None,
             },
             Section {
+                label: Some(SKIN_SECTION.into()),
+                body: Some(skin_cards(&current.prefs.kimbo_skin, &self.skin_focus, cx)),
+                footer: None,
+                rows: Vec::new(),
+            },
+            Section {
                 label: Some("Shell integration".into()),
                 body: Some(paragraph(cx)),
                 rows: vec![Row {
@@ -375,8 +434,14 @@ impl PageBody for Kimbo {
         let mut out = vec![
             (SHOW.into(), self.show_focus.clone()),
             (CORNER.into(), self.corner.focus_handle(cx)),
-            (SHELL.into(), self.shell_focus.clone()),
         ];
+        out.extend(
+            skin::all()
+                .into_iter()
+                .zip(&self.skin_focus)
+                .map(|(s, f)| (SharedString::from(s.name), f.clone())),
+        );
+        out.push((SHELL.into(), self.shell_focus.clone()));
         if self.source_line(cx).is_some() {
             out.push((COPY.into(), self.copy_focus.clone()));
         }
@@ -389,6 +454,11 @@ impl PageBody for Kimbo {
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
             CORNER => Some(self.corner.read(cx).value().to_string()),
+            SKIN_SECTION => Some(
+                skin::skin(&settings::current(cx).prefs.kimbo_skin)
+                    .name
+                    .into(),
+            ),
             "shell-source" => self.source_line(cx),
             "shell-hint" => self.hint(cx),
             "shell-copy" => self.source_line(cx).map(|_| self.copy_label().to_string()),

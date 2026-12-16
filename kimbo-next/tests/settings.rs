@@ -2831,7 +2831,7 @@ async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
     let view = open_page(&mut vcx_a, a, SettingsPage::Kimbo);
     assert_eq!(
         vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
-        ["Widget", "Shell integration"]
+        ["Widget", "Choose your Kimbo", "Shell integration"]
     );
     assert_eq!(
         rows_shown(&mut vcx_a, &view),
@@ -4131,13 +4131,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             ],
         ),
         SettingsPage::Appearance => (
-            &[
-                "Appearance",
-                "Notifications",
-                "Choose your Kimbo",
-                "Theme",
-                "Community gallery",
-            ],
+            &["Appearance", "Notifications", "Theme", "Community gallery"],
             &["Density", "App icon", "Notification position"],
         ),
         SettingsPage::Font => (
@@ -4153,7 +4147,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             &[],
         ),
         SettingsPage::Kimbo => (
-            &["Widget", "Shell integration"],
+            &["Widget", "Choose your Kimbo", "Shell integration"],
             &["Show Kimbo", "Corner", "Enable shell integration"],
         ),
         SettingsPage::ClaudeCode => (
@@ -4281,7 +4275,7 @@ async fn choosing_a_skin_switches_the_mascot_in_both_windows(cx: &mut TestAppCon
     let (drawn, want) = mascot_source(&mut vcx_b, b, classic);
     assert!(drawn.is_some(), "B draws its mascot");
     assert_eq!(drawn, want, "B starts in Classic");
-    let view = open_page(&mut vcx_a, a, SettingsPage::Appearance);
+    let view = open_page(&mut vcx_a, a, SettingsPage::Kimbo);
     assert_eq!(
         value_shown(&mut vcx_a, &view, "Choose your Kimbo").as_deref(),
         Some("Classic"),
