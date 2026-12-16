@@ -999,7 +999,7 @@ fn welcome_where_the_board_has_it() {
             .update(&mut cx, |root, window, cx| root.show_welcome(window, cx))
             .expect("window open");
         cx.run_until_parked();
-        let image = frame(&mut cx, window);
+        let image = icon_drawn(&mut cx, window, "welcome-logo");
         let card = bounds(window, "welcome");
         assert_eq!(
             (left(card), f32::from(card.size.width), top(card)),
@@ -1007,16 +1007,27 @@ fn welcome_where_the_board_has_it() {
             "{slug}: the welcome card's x, width and top"
         );
         let card_surface = |x: f32, y: f32| surface_of(t, px_at(&before, scale, x, y));
-        // The logo tile: 44 px, after the 1 px edge and the 28 px pad.
-        let (lx, ly) = (
-            left(card) + LINE + 28.0 + 4.0,
-            top(card) + LINE + 28.0 + 22.0,
+        // The logo: 44 px, after the 1 px edge and the 28 px pad. It is
+        // the app icon now (was an accent tile with `>_<`): its light
+        // frame at the left edge, its dark screen inside.
+        let logo = bounds(window, "welcome-logo");
+        assert_eq!(
+            (left(logo), top(logo), f32::from(logo.size.width)),
+            (left(card) + LINE + 28.0, top(card) + LINE + 28.0, 44.0),
+            "{slug}: the logo's place and size"
         );
         assert_within(
-            px_at(&image, scale, lx, ly),
-            composite(t.accent, card_surface(lx, ly)),
-            1,
-            &format!("{slug}: the logo tile is accent"),
+            px_at(&image, scale, left(logo) + 4.0, top(logo) + 22.0),
+            ICON_FRAME,
+            8,
+            &format!("{slug}: the logo's light frame"),
+        );
+        let (sx, sy) = icon_screen(logo);
+        assert_within(
+            px_at(&image, scale, sx, sy),
+            ICON_SCREEN,
+            8,
+            &format!("{slug}: the logo's dark screen"),
         );
         let ok = bounds(window, "welcome-ok");
         let (ox, oy) = (left(ok) + 6.0, centre_y(ok));
@@ -1198,6 +1209,80 @@ fn content_surface_narrow(
     px_at(image, scale, right(content) - 8.0, top(content) + 8.0)
 }
 
+/// The app icon's light frame and dark screen: colours of the PNG that
+/// no theme token has.
+const ICON_FRAME: [u8; 4] = [237, 237, 234, 255];
+const ICON_SCREEN: [u8; 4] = [39, 47, 58, 255];
+
+/// A point of the icon's dark screen in the box `logo`.
+fn icon_screen(logo: Bounds<Pixels>) -> (f32, f32) {
+    let size = f32::from(logo.size.width);
+    (left(logo) + 0.35 * size, top(logo) + 0.40 * size)
+}
+
+/// Frames until the app icon in the probed box `name` shows (the PNG
+/// decodes off the main thread), and that frame.
+fn icon_drawn(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    name: &str,
+) -> RgbaImage {
+    let scale = scale_factor(cx, window);
+    let mut image = frame(cx, window);
+    for _ in 0..50 {
+        let (x, y) = icon_screen(bounds(window, name));
+        let got = px_at(&image, scale, x, y);
+        if (0..3).all(|i| got[i].abs_diff(ICON_SCREEN[i]) <= 8) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        image = frame(cx, window);
+    }
+    image
+}
+
+/// The About page's icon box shows the app icon's PNG, not text: its
+/// light frame near the top left corner and its dark screen inside (the
+/// old box was an accent tile with `>_<`).
+fn about_icon_is_the_app_icon() {
+    for_themes(
+        "about-icon",
+        BOARD,
+        SettingsPage::About,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let scale = scale_factor(cx, window);
+            let image = icon_drawn(cx, window, "about-logo");
+            let logo = bounds(window, "about-logo");
+            assert_eq!(
+                f32::from(logo.size.width),
+                44.0,
+                "{slug}: the icon box is 44 px"
+            );
+            let (x, y) = icon_screen(logo);
+            assert_within(
+                px_at(&image, scale, x, y),
+                ICON_SCREEN,
+                8,
+                &format!("{slug}: the icon's dark screen"),
+            );
+            let size = f32::from(logo.size.width);
+            assert_within(
+                px_at(
+                    &image,
+                    scale,
+                    left(logo) + 0.14 * size,
+                    top(logo) + 0.14 * size,
+                ),
+                ICON_FRAME,
+                8,
+                &format!("{slug}: the icon's light frame"),
+            );
+        },
+    );
+}
+
 fn theme_switch_recolours_open_settings_in_both_windows() {
     let [dark, light] = themes();
     let mut cx = app_in(&dark, "switch-both");
@@ -1237,7 +1322,8 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 17] = [
+    let tests: [(&str, fn()); 18] = [
+        ("about_icon_is_the_app_icon", about_icon_is_the_app_icon),
         (
             "long_description_wraps_beside_its_control",
             long_description_wraps_beside_its_control,

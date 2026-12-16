@@ -571,6 +571,24 @@ fn button_fill(
     }
 }
 
+// ---- App icon -------------------------------------------------------------
+
+/// The app's own icon (the bundled [`crate::look::APP_ICON`] PNG) at
+/// `size`, corners rounded by `radius`: wherever Kimbo the app is meant.
+/// Where the character is meant, the mascot's pictures are used instead.
+pub fn app_icon(size: f32, radius: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(radius))
+        .overflow_hidden()
+        .child(
+            gpui::img(crate::look::APP_ICON)
+                .size(px(size))
+                .rounded(px(radius)),
+        )
+}
+
 // ---- Icon button ------------------------------------------------------------
 
 /// A square icon button: a 16 px icon in `fg-2`, its `hover` and `active`

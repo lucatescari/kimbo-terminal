@@ -18,8 +18,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    MouseButton, Role, ScrollEvent, SharedString, Subscription, Window,
+    actions, div, px, App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
+    Role, ScrollEvent, SharedString, Subscription, Window,
 };
 
 use crate::keys::keymap;
@@ -79,7 +79,6 @@ const TOP: f32 = 140.0;
 const MARGIN: f32 = 16.0;
 const LOGO: f32 = 44.0;
 const LOGO_RADIUS: f32 = 12.0;
-const LOGO_TEXT: f32 = 14.0;
 const ROW_HEIGHT: f32 = 36.0;
 const CAP_GAP: f32 = 3.0;
 const BUTTON_HEIGHT: f32 = 36.0;
@@ -229,18 +228,9 @@ impl Render for WelcomeView {
         self.body_cap_shown =
             keymap::active_chord(cx, "command_palette").map(|chord| chord.display_parts().concat());
 
-        let logo = text::mono(div())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(LOGO))
-            .rounded(px(LOGO_RADIUS))
-            .bg(look.color(TokenKey::Accent))
-            .text_size(px(LOGO_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(look.color(TokenKey::OnAccent))
-            .child(">_<");
+        let logo = widgets::app_icon(LOGO, LOGO_RADIUS)
+            .debug_selector(|| "welcome-logo".into())
+            .probe("welcome-logo");
         let title = text::title(div())
             .text_color(look.color(TokenKey::Fg))
             .child(TITLE);

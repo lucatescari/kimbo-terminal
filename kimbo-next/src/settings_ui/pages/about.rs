@@ -3,10 +3,10 @@
 //! and download) and today's links.
 
 use gpui::prelude::*;
-use gpui::{div, px, App, Context, FocusHandle, FontWeight, SharedString, Window};
+use gpui::{div, px, App, Context, FocusHandle, SharedString, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::widgets::{button, chips, switch, ButtonKind};
+use crate::look::widgets::{button, chips, switch, ButtonKind, Probe};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::SettingsView;
@@ -33,7 +33,6 @@ const LINKS_GAP: f32 = 8.0;
 /// The logo tile, as the welcome's.
 const LOGO: f32 = 44.0;
 const LOGO_RADIUS: f32 = 12.0;
-const LOGO_TEXT: f32 = 14.0;
 const IDENTITY_GAP: f32 = 14.0;
 const META_GAP: f32 = 2.0;
 
@@ -136,19 +135,9 @@ impl About {
 
     fn identity(&self, cx: &App) -> gpui::AnyElement {
         let look = look::current(cx);
-        let logo = text::mono(div())
+        let logo = crate::ui::app_icon(LOGO, LOGO_RADIUS)
             .debug_selector(|| "about-logo".into())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(LOGO))
-            .rounded(px(LOGO_RADIUS))
-            .bg(look.color(TokenKey::Accent))
-            .text_size(px(LOGO_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(look.color(TokenKey::OnAccent))
-            .child(">_<");
+            .probe("about-logo");
         div()
             .flex()
             .items_center()
