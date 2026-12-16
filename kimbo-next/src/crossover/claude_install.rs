@@ -18,6 +18,14 @@
 //!   and wrote over it);
 //! - writes go to a temp file in the same folder, are synced, then renamed
 //!   over the file, keeping its mode; an unchanged file is not written;
+//!   the rename replaces the inode, so a hard link to the old file, its
+//!   extended attributes and another user's ownership are not kept
+//!   (parked in the Task 10 review);
+//! - the file is read again just before the rename, and an edit Claude
+//!   made meanwhile is merged again rather than lost; any statusLine
+//!   that is not Kimbo's is backed up before it is replaced;
+//! - the auto-install turns a setting on only while it is still
+//!   undecided, so a toggle the user made during the install wins;
 //! - a symlinked `settings.json` is followed, as today's app does (it
 //!   wrote through the link): the link stays and its target is replaced,
 //!   in the target's folder;
@@ -63,6 +71,9 @@ const WRAPPER_MODE: u32 = 0o755;
 const NEW_SETTINGS_MODE: u32 = 0o644;
 /// The largest `settings.json` (or backup) read; a larger one is refused.
 const SETTINGS_CAP: u64 = 4 * 1024 * 1024;
+/// How many times a settings edit is made again when the file changed
+/// under it.
+const SETTINGS_RETRIES: usize = 2;
 
 // ---------------------------------------------------------------------
 // Pure functions, today's, over the settings text.
@@ -170,9 +181,9 @@ pub fn compute_status(current: Option<&str>, wrapper_path: &str) -> HookStatus {
         Some(s) if !s.trim().is_empty() => s,
         _ => return HookStatus::NotInstalled,
     };
-    let v: Value = match serde_json::from_str(raw) {
-        Ok(v) => v,
-        Err(_) => return HookStatus::Unknown,
+    let v: Value = match serde_json::from_str::<Value>(raw) {
+        Ok(v) if v.is_object() => v,
+        _ => return HookStatus::Unknown,
     };
     let missing: Vec<String> = HOOK_EVENTS
         .iter()
@@ -233,8 +244,9 @@ pub enum StatusLineAction {
     AskFirst(String),
 }
 
-/// Today's planner. Text that does not parse plans `InstallSilently`, as
-/// today; [`ClaudeInstaller::install_statusline`] refuses such a file
+/// Today's planner, except that a statusLine without a string command is
+/// the user's too (`AskFirst` with its JSON). Text that does not parse
+/// plans `InstallSilently`, as today; [`ClaudeInstaller::install_statusline`] refuses such a file
 /// before it gets here.
 pub fn decide_statusline_action(
     settings_json: Option<&str>,
@@ -246,11 +258,25 @@ pub fn decide_statusline_action(
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return StatusLineAction::InstallSilently;
     };
-    match v.pointer("/statusLine/command").and_then(|x| x.as_str()) {
-        None => StatusLineAction::InstallSilently,
-        Some(c) if c == our_wrapper => StatusLineAction::AlreadyOurs,
-        Some(c) => StatusLineAction::AskFirst(c.to_string()),
+    match v.get("statusLine") {
+        None | Some(Value::Null) => StatusLineAction::InstallSilently,
+        Some(line) => match line.get("command").and_then(Value::as_str) {
+            Some(c) if c == our_wrapper => StatusLineAction::AlreadyOurs,
+            Some(c) => StatusLineAction::AskFirst(c.to_string()),
+            // Any other statusLine is the user's too: never replaced
+            // without a backup (stricter than today, which replaced it).
+            None => StatusLineAction::AskFirst(line.to_string()),
+        },
     }
+}
+
+/// The `statusLine` value of settings text (`None`: absent, or text that
+/// does not parse).
+fn status_line_of(settings_json: Option<&str>) -> Option<Value> {
+    serde_json::from_str::<Value>(settings_json?)
+        .ok()?
+        .get("statusLine")
+        .cloned()
 }
 
 /// The user's statusLine Kimbo replaced (today's file format).
@@ -350,6 +376,18 @@ fn write_target(path: &Path) -> io::Result<PathBuf> {
 /// symlink at `path` itself is replaced (callers that follow links pass
 /// [`write_target`]'s result).
 fn write_atomic(path: &Path, bytes: &[u8], new_mode: u32, force_mode: bool) -> io::Result<()> {
+    write_atomic_checked(path, bytes, new_mode, force_mode, &mut || Ok(true)).map(|_| ())
+}
+
+/// [`write_atomic`], with `proceed` asked just before the rename: false
+/// removes the temp file and leaves `path` as it is (gives false).
+fn write_atomic_checked(
+    path: &Path,
+    bytes: &[u8],
+    new_mode: u32,
+    force_mode: bool,
+    proceed: &mut dyn FnMut() -> io::Result<bool>,
+) -> io::Result<bool> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
@@ -376,7 +414,7 @@ fn write_atomic(path: &Path, bytes: &[u8], new_mode: u32, force_mode: bool) -> i
         std::process::id(),
         N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let written = (|| -> io::Result<()> {
+    let written = (|| -> io::Result<bool> {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -386,16 +424,41 @@ fn write_atomic(path: &Path, bytes: &[u8], new_mode: u32, force_mode: bool) -> i
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.sync_all()?;
         drop(f);
+        if !proceed()? {
+            return Ok(false);
+        }
         std::fs::rename(&tmp, path)?;
         if let Ok(d) = std::fs::File::open(dir) {
             let _ = d.sync_all();
         }
-        Ok(())
+        Ok(true)
     })();
-    if written.is_err() {
+    if !matches!(written, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: runs just before the settings file is read again and
+    /// renamed over.
+    static BEFORE_RENAME: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn set_before_rename(hook: Option<Box<dyn FnMut()>>) {
+    BEFORE_RENAME.with(|h| *h.borrow_mut() = hook);
+}
+
+#[cfg(test)]
+fn before_rename() {
+    BEFORE_RENAME.with(|h| {
+        if let Some(f) = h.borrow_mut().as_mut() {
+            f()
+        }
+    });
 }
 
 fn now_ms() -> u64 {
@@ -483,19 +546,70 @@ impl ClaudeInstaller {
         Ok(current)
     }
 
-    /// Writes `new` over the settings unless it equals `current`.
-    fn write_settings(&self, current: Option<&str>, new: &str) -> anyhow::Result<()> {
-        if current == Some(new) {
-            return Ok(());
-        }
+    /// The settings, refused unless they parse as an object and a write
+    /// could land (a dangling or looping link is refused). Writes nothing.
+    fn check_settings(&self) -> anyhow::Result<Option<String>> {
+        let current = self.read_settings()?;
         let path = self.settings_path();
-        let target =
-            write_target(&path).with_context(|| format!("resolving {}", path.display()))?;
-        if let Some(dir) = target.parent() {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        write_target(&path).with_context(|| format!("resolving {}", path.display()))?;
+        Ok(current)
+    }
+
+    /// Writes `edit(current)` over the settings (`None`, or the same
+    /// text: nothing is written). The file is read again just before the
+    /// rename: when Claude (or anyone) changed it since `current` was
+    /// read, the edit is made again on the fresh text, at most
+    /// [`SETTINGS_RETRIES`] times; a file still changing is left alone
+    /// and it is an error.
+    fn edit_settings(
+        &self,
+        mut current: Option<String>,
+        edit: impl Fn(Option<&str>) -> anyhow::Result<Option<String>>,
+    ) -> anyhow::Result<()> {
+        let path = self.settings_path();
+        for _ in 0..=SETTINGS_RETRIES {
+            let Some(new) = edit(current.as_deref())? else {
+                return Ok(());
+            };
+            if current.as_deref() == Some(new.as_str()) {
+                return Ok(());
+            }
+            let target =
+                write_target(&path).with_context(|| format!("resolving {}", path.display()))?;
+            if let Some(dir) = target.parent() {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("creating {}", dir.display()))?;
+            }
+            let mut fresh = None;
+            let read_as = current.clone();
+            let committed = write_atomic_checked(
+                &target,
+                new.as_bytes(),
+                NEW_SETTINGS_MODE,
+                false,
+                &mut || {
+                    #[cfg(test)]
+                    before_rename();
+                    let now = read_capped(&path)?;
+                    if now == read_as {
+                        return Ok(true);
+                    }
+                    fresh = Some(now);
+                    Ok(false)
+                },
+            )
+            .with_context(|| format!("writing {}", path.display()))?;
+            if committed {
+                return Ok(());
+            }
+            let now = fresh.flatten();
+            parse_settings(now.as_deref()).map_err(|e| anyhow!(e))?;
+            current = now;
         }
-        write_atomic(&target, new.as_bytes(), NEW_SETTINGS_MODE, false)
-            .with_context(|| format!("writing {}", path.display()))
+        bail!(
+            "{} kept changing while Kimbo wrote it; left unchanged",
+            path.display()
+        )
     }
 
     /// Writes a wrapper (mode 0755) unless it already holds `body`.
@@ -532,14 +646,18 @@ impl ClaudeInstaller {
     /// Today's install: the wrapper, then both hooks.
     pub fn install_hooks(&self) -> anyhow::Result<HooksOutcome> {
         self.require_sidecar(NOTIFY_SIDECAR)?;
-        let current = self.read_settings()?;
+        self.check_settings()?;
         let wrapper = self.notify_wrapper_path();
         let wrapper_s = Self::wrapper_str(&wrapper);
-        let was = compute_status(current.as_deref(), &wrapper_s) == HookStatus::Installed;
+        // The wrapper first, so the settings are read as late as possible.
         self.write_wrapper(&wrapper, &self.notify_body())?;
-        let new =
-            install_hooks_into_settings(current.as_deref(), &wrapper_s).map_err(|e| anyhow!(e))?;
-        self.write_settings(current.as_deref(), &new)?;
+        let current = self.read_settings()?;
+        let was = compute_status(current.as_deref(), &wrapper_s) == HookStatus::Installed;
+        self.edit_settings(current, |cur| {
+            install_hooks_into_settings(cur, &wrapper_s)
+                .map(Some)
+                .map_err(|e| anyhow!(e))
+        })?;
         Ok(if was {
             HooksOutcome::NoOp
         } else {
@@ -553,11 +671,14 @@ impl ClaudeInstaller {
     pub fn uninstall_hooks(&self) -> anyhow::Result<()> {
         let current = self.read_settings()?;
         let wrapper = self.notify_wrapper_path();
-        if let Some(current) = current.as_deref() {
-            let new = uninstall_hooks_from_settings(Some(current), &Self::wrapper_str(&wrapper))
-                .map_err(|e| anyhow!(e))?;
-            self.write_settings(Some(current), &new)?;
-        }
+        let wrapper_s = Self::wrapper_str(&wrapper);
+        self.edit_settings(current, |cur| match cur {
+            // No file: nothing to remove, nothing written.
+            None => Ok(None),
+            Some(cur) => uninstall_hooks_from_settings(Some(cur), &wrapper_s)
+                .map(Some)
+                .map_err(|e| anyhow!(e)),
+        })?;
         remove_if_there(&wrapper)
     }
 
@@ -567,20 +688,17 @@ impl ClaudeInstaller {
     /// replaced, and `AskFirst(command)` is returned for what was
     /// replaced. `AlreadyOurs` writes nothing, as today.
     pub fn install_statusline(&self, force: bool) -> anyhow::Result<StatusLineAction> {
-        let current = self.read_settings()?;
+        let current = self.check_settings()?;
         let wrapper = self.statusline_wrapper_path();
         let wrapper_s = Self::wrapper_str(&wrapper);
         let action = decide_statusline_action(current.as_deref(), &wrapper_s);
+        let planned = status_line_of(current.as_deref());
         match &action {
             StatusLineAction::AlreadyOurs => return Ok(action),
             StatusLineAction::AskFirst(_) if !force => return Ok(action),
             StatusLineAction::AskFirst(_) => {
                 self.require_sidecar(STATUSLINE_SIDECAR)?;
-                let prior = current
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                    .and_then(|v| v.get("statusLine").cloned());
-                if let Some(prior) = prior {
+                if let Some(prior) = planned.clone() {
                     let backup = StatusLineBackup {
                         saved_at_ms: now_ms(),
                         original_status_line: prior,
@@ -595,9 +713,19 @@ impl ClaudeInstaller {
             StatusLineAction::InstallSilently => self.require_sidecar(STATUSLINE_SIDECAR)?,
         }
         self.write_wrapper(&wrapper, &self.statusline_body())?;
-        let new = install_statusline_into_settings(current.as_deref(), &wrapper_s)
-            .map_err(|e| anyhow!(e))?;
-        self.write_settings(current.as_deref(), &new)?;
+        let current = self.read_settings()?;
+        self.edit_settings(current, |cur| {
+            // A statusLine set since the plan (and not Kimbo's) is the
+            // user's new choice: never replaced unasked.
+            if status_line_of(cur) != planned
+                && decide_statusline_action(cur, &wrapper_s) != StatusLineAction::AlreadyOurs
+            {
+                bail!("the statusLine changed while Kimbo installed its own; left unchanged");
+            }
+            install_statusline_into_settings(cur, &wrapper_s)
+                .map(Some)
+                .map_err(|e| anyhow!(e))
+        })?;
         Ok(action)
     }
 
@@ -619,14 +747,16 @@ impl ClaudeInstaller {
     pub fn uninstall_statusline(&self) -> anyhow::Result<()> {
         let current = self.read_settings()?;
         let wrapper = self.statusline_wrapper_path();
-        let ours = decide_statusline_action(current.as_deref(), &Self::wrapper_str(&wrapper))
-            == StatusLineAction::AlreadyOurs;
-        if ours {
-            let backup = self.read_backup();
-            let new = uninstall_statusline_from_settings(current.as_deref(), backup.as_ref())
-                .map_err(|e| anyhow!(e))?;
-            self.write_settings(current.as_deref(), &new)?;
-        }
+        let wrapper_s = Self::wrapper_str(&wrapper);
+        let backup = self.read_backup();
+        self.edit_settings(current, |cur| {
+            if decide_statusline_action(cur, &wrapper_s) != StatusLineAction::AlreadyOurs {
+                return Ok(None);
+            }
+            uninstall_statusline_from_settings(cur, backup.as_ref())
+                .map(Some)
+                .map_err(|e| anyhow!(e))
+        })?;
         remove_if_there(&wrapper)?;
         remove_if_there(&self.backup_path())
     }
@@ -768,7 +898,9 @@ fn on_session_seen(cx: &mut App) {
 fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
     match result {
         Ok(StatusLineAction::InstallSilently | StatusLineAction::AlreadyOurs) => {
-            settings::update(cx, |s| s.prefs.claude_rate_limits_enabled = Tri::On);
+            if !set_rate_if_unset(cx, Tri::On) {
+                return;
+            }
             toast::show(
                 cx,
                 Toast::success("Kimbo enabled rate-limit display in Claude.")
@@ -776,13 +908,15 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
             );
         }
         Ok(StatusLineAction::AskFirst(existing)) => {
+            if !set_rate_if_unset(cx, Tri::Dismissed) {
+                return;
+            }
             toast::show(
                 cx,
                 Toast::info("Enable rate-limit display in Claude?").detail(format!(
                     "Your current statusLine ({existing}) would be replaced. Toggle in Settings → Claude Code → HUD if you'd like to enable it."
                 )),
             );
-            settings::update(cx, |s| s.prefs.claude_rate_limits_enabled = Tri::Dismissed);
         }
         Err(e) => {
             log::warn!("rate-limit display not enabled: {e:#}");
@@ -794,9 +928,24 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
     }
 }
 
+/// Sets rate-limit display to `to` only while it is still undecided (a
+/// choice the user made while the install ran wins). Whether it did.
+fn set_rate_if_unset(cx: &mut App, to: Tri) -> bool {
+    if settings::current(cx).prefs.claude_rate_limits_enabled != Tri::Unset {
+        return false;
+    }
+    settings::update(cx, |s| s.prefs.claude_rate_limits_enabled = to);
+    true
+}
+
 fn apply_notify(cx: &mut App, result: anyhow::Result<HooksOutcome>) {
     match result {
         Ok(_) => {
+            // A choice the user made while the install ran wins.
+            let p = &settings::current(cx).prefs;
+            if p.notify_on_stop != Tri::Unset || p.notify_on_permission != Tri::Unset {
+                return;
+            }
             settings::update(cx, |s| {
                 s.prefs.notify_on_stop = Tri::On;
                 s.prefs.notify_on_permission = Tri::On;
@@ -1127,5 +1276,175 @@ mod tests {
         let restored_v: Value = serde_json::from_str(&restored).unwrap();
         let original_v: Value = serde_json::from_str(original).unwrap();
         assert_eq!(restored_v.get("statusLine"), original_v.get("statusLine"));
+    }
+
+    // T10 review fixes.
+
+    #[test]
+    fn a_statusline_without_a_string_command_asks_first() {
+        for s in [
+            r#"{"statusLine":{"type":"static","text":"hi"}}"#,
+            r#"{"statusLine":"my-bar"}"#,
+            r#"{"statusLine":{"command":42}}"#,
+        ] {
+            assert!(
+                matches!(
+                    decide_statusline_action(Some(s), "/x/wrapper.sh"),
+                    StatusLineAction::AskFirst(_)
+                ),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_object_root_status_is_unknown() {
+        for s in ["[1, 2]", "\"text\"", "3"] {
+            assert_eq!(
+                compute_status(Some(s), "/x/notify.sh"),
+                HookStatus::Unknown,
+                "{s}"
+            );
+        }
+    }
+
+    /// A temp Claude home with stand-in helpers, removed on drop.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new() -> Self {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kci-unit-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".claude")).unwrap();
+            std::fs::create_dir_all(dir.join("sidecars")).unwrap();
+            for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
+                std::fs::write(dir.join("sidecars").join(name), "stand-in").unwrap();
+            }
+            Home(dir)
+        }
+
+        fn installer(&self) -> ClaudeInstaller {
+            ClaudeInstaller::new(
+                ClaudeHome::new(&self.0),
+                &DataPaths::from_home(&self.0),
+                self.0.join("sidecars"),
+            )
+        }
+
+        fn settings(&self) -> PathBuf {
+            self.0.join(".claude/settings.json")
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+            set_before_rename(None);
+        }
+    }
+
+    #[test]
+    fn a_change_before_the_rename_keeps_both_edits() {
+        let home = Home::new();
+        std::fs::write(home.settings(), r#"{"theme":"dark"}"#).unwrap();
+        let path = home.settings();
+        let mut fired = false;
+        set_before_rename(Some(Box::new(move || {
+            if !fired {
+                fired = true;
+                std::fs::write(&path, r#"{"theme":"dark","model":"opus"}"#).unwrap();
+            }
+        })));
+        home.installer().install_hooks().unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.settings()).unwrap()).unwrap();
+        assert_eq!(v.get("model").and_then(Value::as_str), Some("opus"), "{v}");
+        assert_eq!(v.get("theme").and_then(Value::as_str), Some("dark"), "{v}");
+        assert!(v.pointer("/hooks/Stop/0").is_some(), "{v}");
+        assert!(v.pointer("/hooks/Notification/0").is_some(), "{v}");
+    }
+
+    #[test]
+    fn a_file_that_keeps_changing_is_left_to_its_writer() {
+        let home = Home::new();
+        std::fs::write(home.settings(), "{}").unwrap();
+        let path = home.settings();
+        let mut n = 0;
+        set_before_rename(Some(Box::new(move || {
+            n += 1;
+            std::fs::write(&path, format!(r#"{{"n":{n}}}"#)).unwrap();
+        })));
+        assert!(home.installer().install_hooks().is_err());
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.settings()).unwrap()).unwrap();
+        assert!(v.get("hooks").is_none(), "{v}");
+        assert_eq!(v.get("n").and_then(Value::as_u64), Some(3), "{v}");
+    }
+
+    #[test]
+    fn a_statusline_set_during_the_install_is_not_replaced() {
+        let home = Home::new();
+        std::fs::write(home.settings(), "{}").unwrap();
+        let path = home.settings();
+        let theirs = r#"{"statusLine":{"type":"command","command":"/u/bar.sh"}}"#;
+        let mut fired = false;
+        set_before_rename(Some(Box::new(move || {
+            if !fired {
+                fired = true;
+                std::fs::write(&path, theirs).unwrap();
+            }
+        })));
+        assert!(home.installer().install_statusline(true).is_err());
+        assert_eq!(std::fs::read_to_string(home.settings()).unwrap(), theirs);
+    }
+
+    /// Settings over a temp home, with notification prefs `stop` and
+    /// `permission`.
+    fn prefs_app(
+        cx: &mut gpui::TestAppContext,
+        home: &Home,
+        stop: Tri,
+        permission: Tri,
+        rate: Tri,
+    ) {
+        let data = DataPaths::from_home(&home.0);
+        cx.update(|cx| {
+            settings::store::install(cx, Some(data));
+            settings::update(cx, |s| {
+                s.prefs.notify_on_stop = stop;
+                s.prefs.notify_on_permission = permission;
+                s.prefs.claude_rate_limits_enabled = rate;
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_toggle_made_during_the_install_wins(cx: &mut gpui::TestAppContext) {
+        let home = Home::new();
+        // The user turned notifications off while the install ran.
+        prefs_app(cx, &home, Tri::Off, Tri::Unset, Tri::Off);
+        cx.update(|cx| {
+            apply_notify(cx, Ok(HooksOutcome::Installed));
+            apply_rate(cx, Ok(StatusLineAction::InstallSilently));
+            let p = &settings::current(cx).prefs;
+            assert_eq!(p.notify_on_stop, Tri::Off);
+            assert_eq!(p.notify_on_permission, Tri::Unset);
+            assert_eq!(p.claude_rate_limits_enabled, Tri::Off);
+        });
+        // Still undecided: the install turns them on.
+        prefs_app(cx, &home, Tri::Unset, Tri::Unset, Tri::Unset);
+        cx.update(|cx| {
+            apply_notify(cx, Ok(HooksOutcome::Installed));
+            apply_rate(cx, Ok(StatusLineAction::AskFirst("/u/bar.sh".into())));
+            let p = &settings::current(cx).prefs;
+            assert_eq!(p.notify_on_stop, Tri::On);
+            assert_eq!(p.notify_on_permission, Tri::On);
+            assert_eq!(p.claude_rate_limits_enabled, Tri::Dismissed);
+        });
     }
 }

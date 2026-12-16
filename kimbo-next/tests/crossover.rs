@@ -1488,6 +1488,56 @@ mod claude_install {
         );
     }
 
+    /// A dangling link and a looping one: every install and removal is
+    /// refused, nothing appears where the link points, the links stay.
+    #[test]
+    fn dangling_and_looping_settings_links_are_refused() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        let gone = tmp.0.join("dotfiles/settings.json");
+        let looping = tmp.claude().join("loop.json");
+        for to in [gone.clone(), looping.clone()] {
+            let _ = std::fs::remove_file(tmp.settings());
+            std::os::unix::fs::symlink(&to, tmp.settings()).unwrap();
+            if to == looping {
+                let _ = std::fs::remove_file(&looping);
+                std::os::unix::fs::symlink(tmp.settings(), &looping).unwrap();
+            }
+            assert!(inst.install_hooks().is_err(), "{}", to.display());
+            assert!(inst.install_statusline(false).is_err(), "{}", to.display());
+            assert!(inst.install_statusline(true).is_err(), "{}", to.display());
+            assert!(!gone.exists() && !tmp.0.join("dotfiles").exists());
+            assert_eq!(std::fs::read_link(tmp.settings()).unwrap(), to);
+            if to == looping {
+                assert_eq!(std::fs::read_link(&looping).unwrap(), tmp.settings());
+            }
+            assert!(!inst.backup_path().exists());
+        }
+    }
+
+    /// A statusLine with no command string is the user's: kept unless
+    /// asked, and backed up before a replace.
+    #[test]
+    fn a_statusline_without_a_command_is_backed_up() {
+        let tmp = Tmp::new();
+        let inst = tmp.installer();
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        let theirs = r#"{"statusLine":{"type":"static","text":"hi"}}"#;
+        std::fs::write(tmp.settings(), theirs).unwrap();
+        assert!(matches!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::AskFirst(_)
+        ));
+        assert_eq!(std::fs::read_to_string(tmp.settings()).unwrap(), theirs);
+        inst.install_statusline(true).unwrap();
+        let backup = json(&inst.backup_path());
+        assert_eq!(
+            backup["original_status_line"],
+            serde_json::json!({"type":"static","text":"hi"})
+        );
+    }
+
     #[test]
     fn foreign_statusline_asks_first() {
         let tmp = Tmp::new();
@@ -1754,10 +1804,13 @@ mod claude_install {
     }
 
     async fn app(cx: &mut TestAppContext, prefs: impl FnOnce(&mut Settings)) -> App {
+        app_in(cx, Tmp::new(), prefs).await
+    }
+
+    async fn app_in(cx: &mut TestAppContext, tmp: Tmp, prefs: impl FnOnce(&mut Settings)) -> App {
         // Why: the panes' reader threads wake the views from outside the
         // test scheduler.
         cx.executor().allow_parking();
-        let tmp = Tmp::new();
         let h = tmp.0.clone();
         let sidecars = tmp.sidecars();
         let rows: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>> = Default::default();
@@ -1912,5 +1965,27 @@ mod claude_install {
         app.session("6523937f-34ba-4eec-b5f8-000000710006");
         assert_eq!(app.prefs(), (Tri::Off, Tri::On, Tri::On));
         assert!(json(&app.tmp.settings()).pointer("/hooks/Stop").is_some());
+    }
+
+    /// Today's app was told no (its ui-prefs.json) and Kimbo Next has no
+    /// prefs of its own: the first session installs nothing.
+    #[gpui::test]
+    async fn todays_off_prefs_stop_the_auto_install(cx: &mut TestAppContext) {
+        let tmp = Tmp::new();
+        let legacy = DataPaths::from_home(&tmp.0).legacy().to_path_buf();
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("ui-prefs.json"),
+            r#"{"notifyOnStop":false,"notifyOnPermission":false,"claudeRateLimitsEnabled":false}"#,
+        )
+        .unwrap();
+        assert!(!tmp.own().join("ui-prefs.json").exists());
+        let mut app = app_in(cx, tmp, |_| {}).await;
+        assert_eq!(app.prefs(), (Tri::Off, Tri::Off, Tri::Off));
+        app.session("6523937f-34ba-4eec-b5f8-000000710007");
+        assert!(!app.tmp.settings().exists(), "settings.json written");
+        assert!(!app.tmp.claude().join("kimbo-notify.sh").exists());
+        assert!(!app.tmp.claude().join("kimbo-statusline.sh").exists());
+        assert!(app.toasts().is_empty(), "{:?}", app.toasts());
     }
 }
