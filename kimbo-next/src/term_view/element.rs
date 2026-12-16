@@ -4,9 +4,8 @@
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
 //! the text runs, the cursor and any marked (composing) text, clipped to
-//! the element, with find matches under the text, the current match's
-//! text redrawn over it, the selection over the text and under the cursor,
-//! and registers the view as the window's text input handler
+//! the element, with find matches and the selection under the text, the
+//! current match's text redrawn over it, and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
 use gpui::{
@@ -258,6 +257,13 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     for bounds in &frame.overlay.matches {
         window.paint_quad(fill(*bounds, frame.overlay.match_color).corner_radii(radius));
     }
+    // The selection, in the theme's `terminal.selectionBackground`, under
+    // the text as xterm draws it: the glyphs keep their colours over it.
+    // Painted over the text, an opaque selection colour (Kimbo Dark's
+    // #404040) hid every selected glyph.
+    for bounds in &frame.overlay.selection {
+        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
+    }
     for bounds in &frame.overlay.current {
         window.paint_quad(fill(*bounds, frame.overlay.current_color).corner_radii(radius));
     }
@@ -318,11 +324,6 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     // The hovered link's underline, over the text.
     for (bounds, color) in &frame.overlay.link_underlines {
         window.paint_quad(fill(*bounds, *color));
-    }
-
-    // The selection, over the text and under the cursor (spike 1c).
-    for bounds in &frame.overlay.selection {
-        window.paint_quad(fill(*bounds, frame.overlay.selection_color));
     }
 
     match &frame.cursor {

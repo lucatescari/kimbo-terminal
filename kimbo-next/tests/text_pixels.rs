@@ -627,9 +627,151 @@ fn find_bar_look() {
     }
 }
 
+/// WCAG relative luminance of an sRGB pixel.
+fn luminance(p: [u8; 4]) -> f32 {
+    let lin = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
+}
+
+/// The WCAG contrast ratio of two pixels.
+fn contrast(a: [u8; 4], b: [u8; 4]) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// A primary press at `from`, a drag to `to` and the release there, through
+/// gpui's real input path.
+fn drag_select(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    from: gpui::Point<Pixels>,
+    to: gpui::Point<Pixels>,
+) {
+    use gpui::{
+        Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    };
+    let input = |cx: &mut HeadlessAppContext, event: PlatformInput| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(event, cx);
+        })
+        .expect("window open");
+        cx.run_until_parked();
+    };
+    support::move_pointer(cx, window, from);
+    input(
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    for k in 1..=4 {
+        let t = k as f32 / 4.0;
+        input(
+            cx,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+        );
+    }
+    input(
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }),
+    );
+}
+
+/// Kimbo Next UI bugs, 4: a selection, made with the mouse or with ⌘A,
+/// is painted in the theme's `terminal.selectionBackground` under the
+/// text. "x█x  ab" selected: a selected blank is `selection` over `bg`,
+/// the block glyph (default foreground) still shows in `fg` over it, at a
+/// contrast of at least 3:1 against the selection. Both built-in themes
+/// (Kimbo Dark's selection, #404040, is opaque: painted over the text it
+/// hid every glyph).
+fn selection_is_under_the_text() {
+    for theme in themes() {
+        for how in ["mouse", "cmd-a"] {
+            let slug = theme.slug.clone();
+            let t = &theme.tokens;
+            let bg = composite(t.bg, CLEAR);
+            let mut cx = app_in(
+                &theme,
+                &format!("sel-under-{how}-{slug}"),
+                "\\033[?25lx\u{2588}x  ab",
+            );
+            let window = open(&mut cx);
+            activate(&mut cx, window);
+            let view = pane_views(&mut cx, window)[0].clone();
+            wait_for(
+                &mut cx,
+                window,
+                std::slice::from_ref(&view),
+                "x\u{2588}x  ab",
+            );
+            let scale = scale_factor(&mut cx, window);
+            let block = cell(&mut cx, &view, 1).center();
+            let blank = cell(&mut cx, &view, 3).center();
+
+            match how {
+                "mouse" => {
+                    let from = cell(&mut cx, &view, 0);
+                    let to = cell(&mut cx, &view, 6);
+                    drag_select(
+                        &mut cx,
+                        window,
+                        gpui::point(from.origin.x + px(1.0), from.center().y),
+                        gpui::point(to.origin.x + to.size.width - px(1.0), to.center().y),
+                    );
+                }
+                _ => dispatch(&mut cx, window, kimbo_next::SelectAll),
+            }
+            assert!(
+                cx.update(|cx| view.read(cx).selection().is_some()),
+                "{slug} ({how}): nothing selected"
+            );
+            let image = capture(&mut cx, window);
+            let selected = composite(t.selection, bg);
+            assert_within(
+                pixel(&image, scale, blank),
+                selected,
+                1,
+                &format!("{slug} ({how}): a selected blank"),
+            );
+            let glyph = pixel(&image, scale, block);
+            assert_within(
+                glyph,
+                composite(t.fg, bg),
+                1,
+                &format!("{slug} ({how}): the selected block glyph"),
+            );
+            let ratio = contrast(glyph, selected);
+            assert!(
+                ratio >= 3.0,
+                "{slug} ({how}): the glyph's contrast on the selection is {ratio:.2}"
+            );
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 9] = [
         (
             "selection_is_drawn_over_cells",
             selection_is_drawn_over_cells,
@@ -638,6 +780,7 @@ fn main() -> ExitCode {
             "dimmed_pane_dims_its_selection",
             dimmed_pane_dims_its_selection,
         ),
+        ("selection_is_under_the_text", selection_is_under_the_text),
         (
             "match_and_current_match_colours",
             match_and_current_match_colours,
