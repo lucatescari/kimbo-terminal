@@ -87,6 +87,16 @@ fn draw(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
+/// The tab row's motion played out: a frame (which starts it), the clock
+/// past a tab's slide, a frame.
+fn settle(vcx: &mut VisualTestContext) {
+    draw(vcx);
+    vcx.executor()
+        .advance_clock(kimbo_next::chrome::tab_motion::TAB_SLIDE + Duration::from_millis(20));
+    vcx.run_until_parked();
+    draw(vcx);
+}
+
 fn selector(name: String) -> &'static str {
     Box::leak(name.into_boxed_str())
 }
@@ -358,6 +368,7 @@ async fn activating_click_on_close_x_is_ignored(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-t");
     vcx.run_until_parked();
     assert_eq!(tab_count(&mut vcx, handle), 2);
+    settle(&mut vcx);
     background_then_front(&mut vcx);
     let x = bounds(&mut vcx, tab_close_selector(1)).center();
     click_at(&mut vcx, x, MouseButton::Left, true);
@@ -607,7 +618,7 @@ async fn three_tabs(
     wait_screen(&mut vcx, &a, "ready", |rows| {
         rows.iter().any(|r| r == "ready")
     });
-    draw(&mut vcx);
+    settle(&mut vcx);
     (handle, vcx, a)
 }
 
@@ -662,7 +673,8 @@ async fn drag_moves_the_tab(cx: &mut TestAppContext) {
     );
     let past_c = Point::new(tab2.right() + Pixels::from(10.0), row_y);
     drag_to(&mut vcx, past_c);
-    draw(&mut vcx);
+    // The tabs it passed slide aside over a tab's slide.
+    settle(&mut vcx);
     let slid = bounds(&mut vcx, tab_selector(1));
     assert!(
         slid.left() < tab1.left() - Pixels::from(20.0),
@@ -704,12 +716,14 @@ async fn escape_cancels_the_drag(cx: &mut TestAppContext) {
         &mut vcx,
         Point::new(tab2.right() + Pixels::from(10.0), tab0.center().y),
     );
+    settle(&mut vcx);
     assert!(
         bounds(&mut vcx, tab_selector(1)).left() < tab1.left(),
         "the drag did not start"
     );
     vcx.simulate_keystrokes("escape");
-    draw(&mut vcx);
+    // The tabs slide back over a tab's slide.
+    settle(&mut vcx);
     assert_eq!(bounds(&mut vcx, tab_selector(1)), tab1, "b is back");
     assert_eq!(bounds(&mut vcx, tab_selector(0)), tab0, "a is back");
     let grid = vcx
@@ -750,7 +764,7 @@ async fn overflow_arrows_scroll_and_reveal(cx: &mut TestAppContext) {
         vcx.simulate_keystrokes("cmd-t");
     }
     vcx.simulate_keystrokes("cmd-1");
-    draw(&mut vcx);
+    settle(&mut vcx);
     draw(&mut vcx);
     assert_eq!(
         vcx.update(|w, _| w.viewport_size().width),
@@ -833,8 +847,9 @@ async fn no_arrows_when_tabs_fit(cx: &mut TestAppContext) {
 
 /// Task 19 review: a frame drawn mid-drag with a different set of tabs
 /// keeps the drag. `a` is held past `b`, ⌘T opens `d` (which comes to the
-/// front, so `a` loses its close button and narrows), the pointer moves on
-/// past `c`'s centre, and the release puts `a` between `c` and `d`.
+/// front, so `a` loses its close button, and the four tabs share the room
+/// the three had), the pointer moves on past `c`'s centre, and the release
+/// puts `a` between `c` and `d`.
 #[gpui::test]
 async fn drag_survives_a_new_tab(cx: &mut TestAppContext) {
     let (handle, mut vcx, _) = three_tabs(cx).await;
@@ -847,7 +862,7 @@ async fn drag_survives_a_new_tab(cx: &mut TestAppContext) {
     vcx.simulate_mouse_down(tab0.center(), MouseButton::Left, Modifiers::none());
     drag_to(&mut vcx, Point::new(tab1.center().x, row_y));
     vcx.simulate_keystrokes("cmd-t");
-    draw(&mut vcx);
+    settle(&mut vcx);
     draw(&mut vcx);
     let mid = tab_ids(&mut vcx, handle);
     assert_eq!(mid.len(), 4, "⌘T opened a tab mid-drag: {mid:?}");
@@ -869,8 +884,8 @@ const TITLE_SCRIPT: &str = "stty -icanon echo echoctl; printf '\\033[?1003hready
      read x; printf '\\033]0;a longer title\\007'; exec cat >/dev/null";
 
 /// Task 19 review: `a` is held, its program sets a longer title (OSC 0)
-/// so it widens mid-drag, the pointer moves on past the last tab, and the
-/// release puts `a` last.
+/// mid-drag (the tab keeps its width: a title never resizes a tab), the
+/// pointer moves on past the last tab, and the release puts `a` last.
 #[gpui::test]
 async fn drag_survives_a_title_change(cx: &mut TestAppContext) {
     install(cx, Some(TITLE_SCRIPT));
@@ -884,6 +899,7 @@ async fn drag_survives_a_title_change(cx: &mut TestAppContext) {
     wait_screen(&mut vcx, &a_view, "ready", |rows| {
         rows.iter().any(|r| r == "ready")
     });
+    settle(&mut vcx);
     let before = tab_ids(&mut vcx, handle);
     let (a, b, c) = (before[0], before[1], before[2]);
     let tab0 = bounds(&mut vcx, tab_selector(0));
@@ -908,10 +924,10 @@ async fn drag_survives_a_title_change(cx: &mut TestAppContext) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let wide = bounds(&mut vcx, tab_selector(0));
-    assert!(
-        wide.size.width > tab0.size.width + Pixels::from(10.0),
-        "the title did not widen the tab: {tab0:?} then {wide:?}"
+    let titled = bounds(&mut vcx, tab_selector(0));
+    assert_eq!(
+        titled.size, tab0.size,
+        "the title resized the tab: {tab0:?} then {titled:?}"
     );
     let past_end = Point::new(tab2.right() + Pixels::from(120.0), row_y);
     drag_to(&mut vcx, past_end);
@@ -932,7 +948,7 @@ async fn twenty_tabs(
         vcx.simulate_keystrokes("cmd-t");
     }
     vcx.simulate_keystrokes("cmd-1");
-    draw(&mut vcx);
+    settle(&mut vcx);
     draw(&mut vcx);
     assert_eq!(tab_count(&mut vcx, handle), 20);
     (handle, vcx)
@@ -1254,6 +1270,7 @@ fn click_count(vcx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButt
 }
 
 fn double_click_tab(vcx: &mut VisualTestContext, ix: usize) {
+    settle(vcx);
     let at = bounds(vcx, kimbo_next::chrome::tab_row::tab_label_selector(ix)).center();
     click_count(vcx, at, MouseButton::Left, 1);
     click_count(vcx, at, MouseButton::Left, 2);
@@ -1510,7 +1527,7 @@ async fn context_menu_rename(cx: &mut TestAppContext) {
     let (handle, mut vcx) = open(cx).await;
     vcx.simulate_keystrokes("cmd-t");
     vcx.run_until_parked();
-    draw(&mut vcx);
+    settle(&mut vcx);
     let at = bounds(&mut vcx, kimbo_next::chrome::tab_row::tab_selector(1)).center();
     click_count(&mut vcx, at, MouseButton::Right, 1);
     draw(&mut vcx);

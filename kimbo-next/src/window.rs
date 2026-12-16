@@ -2548,7 +2548,7 @@ impl Render for KimboWindow {
         self.tab_strip.follow_active(&self.tabs);
         let row = tab_row(
             &self.tabs,
-            &self.tab_strip,
+            &mut self.tab_strip,
             self.tab_rename.as_ref(),
             look,
             &root,

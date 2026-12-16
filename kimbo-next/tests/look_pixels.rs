@@ -26,6 +26,7 @@ use kimbo_config::look::{
 };
 use kimbo_next::chrome::mascot::badge_origin;
 use kimbo_next::chrome::status_bar::MONO_META_ADVANCE;
+use kimbo_next::chrome::tab_motion::{strip_room, tab_width, TAB_SLIDE};
 use kimbo_next::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo_next::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo_next::look::metrics::{
@@ -33,9 +34,8 @@ use kimbo_next::look::metrics::{
     KEY_CAP_HEIGHT, LINE, NEW_TAB_BUTTON, PANE_DOT, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, PANE_TOP,
     RADIUS_KBD, RADIUS_POPOVER, RUN_PILL_HEIGHT, RUN_PILL_PAD_RIGHT, RUN_PILL_WIDTH,
     STATUS_BAR_HEIGHT, STATUS_PAD_X, TAB_ACTIVE_PAD_RIGHT, TAB_CLOSE, TAB_GAP, TAB_HEIGHT,
-    TAB_INACTIVE_PAD_RIGHT, TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y,
-    TAB_ROW_PAD_X, TAB_ROW_TOP, TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT,
-    TITLE_BUTTON, TITLE_BUTTON_GAP,
+    TAB_INDEX_GAP, TAB_PAD_LEFT, TAB_ROW_HEIGHT, TAB_ROW_LINE_Y, TAB_ROW_PAD_X, TAB_ROW_TOP,
+    TITLE_BAR_HEIGHT, TITLE_BAR_LINE_Y, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
 };
 use kimbo_next::look::ui::floating_layer;
 use kimbo_next::look::{self, Look, TokenKey};
@@ -585,6 +585,20 @@ fn tab_count(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> 
     cx.update(|cx| window.read(cx).expect("window open").tabs().len())
 }
 
+/// A frame with the tab row's motion played out: a frame (which starts
+/// it), the clock past a tab's slide, then the frame captured.
+fn settled(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>) -> RgbaImage {
+    let _ = capture(cx, window);
+    cx.advance_clock(TAB_SLIDE + std::time::Duration::from_millis(20));
+    cx.run_until_parked();
+    capture(cx, window)
+}
+
+/// Each tab's width in a window `window_width` wide with `n` tabs.
+fn tab_width_in(window_width: f32, n: usize) -> f32 {
+    tab_width(strip_room(window_width), n)
+}
+
 /// Logical point `(x, y)`.
 fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
     gpui::point(px(x), px(y))
@@ -643,7 +657,7 @@ fn title_and_tab_rows_match_tokens() {
         dispatch(&mut cx, window, kimbo_next::NewTab);
         dispatch(&mut cx, window, kimbo_next::SelectTab1);
         assert_eq!(tab_count(&mut cx, window), 2);
-        let image = capture(&mut cx, window);
+        let image = settled(&mut cx, window);
         let scale = scale_factor(&mut cx, window);
         let t = &theme.tokens;
         let chrome = composite(t.chrome, CLEAR);
@@ -1108,19 +1122,16 @@ fn activity_dot_replaces_bell_mark() {
             "{slug}: the label {label:?} has a bullet"
         );
 
-        let image = capture(&mut cx, window);
+        let image = settled(&mut cx, window);
         let scale = scale_factor(&mut cx, window);
-        // Tab 1 (behind, not hovered): its index, the name, then the dot,
-        // 8 px apart, from 12 px inside the tab.
-        let index = shaped_width(&mut cx, window, "1", "Geist Mono", 11.0, FontWeight::NORMAL);
-        let name = shaped_width(&mut cx, window, &label, "Geist", 13.0, FontWeight::NORMAL);
-        let x = TAB_ROW_PAD_X
-            + TAB_PAD_LEFT
-            + index
-            + TAB_INDEX_GAP
-            + name
-            + TAB_INDEX_GAP
-            + ACTIVITY_DOT / 2.0;
+        // Tab 1 (behind, not hovered): the dot in its kept place, 8 px
+        // before the close button's (kept too), which ends 8 px inside the
+        // tab's right edge.
+        let x = TAB_ROW_PAD_X + tab_width_in(BOARD_WIDTH, 2)
+            - TAB_ACTIVE_PAD_RIGHT
+            - TAB_CLOSE
+            - TAB_INDEX_GAP
+            - ACTIVITY_DOT / 2.0;
         let chrome = composite(theme.tokens.chrome, CLEAR);
         assert_within(
             pixel(&image, scale, at(x, TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0)),
@@ -1201,13 +1212,11 @@ fn narrow_window_clips_tabs_and_title() {
     );
 }
 
-/// The tab row lays its labels out at their shaped widths, as the boards'
-/// CSS does. gpui's text element rounds its own width up to a whole pixel,
-/// so without care every index and name pushes the next control right by
-/// up to a pixel (3 px at the new tab button with four tabs). Four tabs,
-/// the first in front: the new tab button's plus is centred where the
-/// shaped widths and the metrics put it, within half a pixel.
-fn tab_row_keeps_text_widths_exact() {
+/// Every tab is as wide as the others, whatever its name, and a whole
+/// number of pixels, so nothing drifts: four tabs with names of different
+/// lengths, the first in front, and the new tab button's plus is centred
+/// where four equal tabs and the metrics put it, within half a pixel.
+fn tab_row_puts_the_new_tab_button_after_equal_tabs() {
     let theme = builtin("kimbo-dark").expect("built in");
     let script = "printf '\\033]0;%s\\007' \"$0\"; exec cat >/dev/null";
     let names = ["demo-app", "dev server", "logs", "api"];
@@ -1244,28 +1253,12 @@ fn tab_row_keeps_text_widths_exact() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let image = capture(&mut cx, window);
+    let image = settled(&mut cx, window);
     let scale = scale_factor(&mut cx, window);
 
-    let mut x = TAB_ROW_PAD_X;
-    for (ix, name) in names.iter().enumerate() {
-        let index = shaped_width(
-            &mut cx,
-            window,
-            &(ix + 1).to_string(),
-            "Geist Mono",
-            11.0,
-            FontWeight::NORMAL,
-        );
-        let label = shaped_width(&mut cx, window, name, "Geist", 13.0, FontWeight::NORMAL);
-        let end = if ix == 0 {
-            TAB_INDEX_GAP + TAB_CLOSE + TAB_ACTIVE_PAD_RIGHT
-        } else {
-            TAB_INACTIVE_PAD_RIGHT
-        };
-        x += TAB_PAD_LEFT + index + TAB_INDEX_GAP + label + end + TAB_GAP;
-    }
-    let expected = x + NEW_TAB_BUTTON / 2.0;
+    let width = tab_width_in(BOARD_WIDTH, names.len());
+    assert_eq!(width, width.round(), "a tab is a whole number of pixels");
+    let expected = TAB_ROW_PAD_X + names.len() as f32 * (width + TAB_GAP) + NEW_TAB_BUTTON / 2.0;
 
     // The ink centroid of the plus, weighted by its distance from chrome:
     // the glyph is symmetric, so this is its centre.
@@ -1291,7 +1284,7 @@ fn tab_row_keeps_text_widths_exact() {
     println!("plus centre {centre:.2}, expected {expected:.2}");
     assert!(
         (centre - expected).abs() <= 0.5,
-        "the new tab button's plus is centred at x {centre:.2}, expected {expected:.2} (±0.5) from the shaped widths"
+        "the new tab button's plus is centred at x {centre:.2}, expected {expected:.2} (±0.5) from the tab widths"
     );
 }
 
@@ -1315,7 +1308,7 @@ fn hovered_inactive_tab_takes_the_hover_fill() {
         let row_centre = TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0;
         let fill_probe = at(TAB_ROW_PAD_X + 4.0, row_centre);
 
-        let rest = capture(&mut cx, window);
+        let rest = settled(&mut cx, window);
         assert_within(
             pixel(&rest, scale, fill_probe),
             chrome,
@@ -1327,7 +1320,8 @@ fn hovered_inactive_tab_takes_the_hover_fill() {
             window,
             at(TAB_ROW_PAD_X + TAB_PAD_LEFT, row_centre),
         );
-        let hovered = capture(&mut cx, window);
+        // The fill fades in over 120 ms.
+        let hovered = settled(&mut cx, window);
         assert_within(
             pixel(&hovered, scale, fill_probe),
             composite(theme.tokens.hover, chrome),
@@ -1901,8 +1895,8 @@ fn main() -> ExitCode {
             narrow_window_clips_tabs_and_title,
         ),
         (
-            "tab_row_keeps_text_widths_exact",
-            tab_row_keeps_text_widths_exact,
+            "tab_row_puts_the_new_tab_button_after_equal_tabs",
+            tab_row_puts_the_new_tab_button_after_equal_tabs,
         ),
         (
             "hovered_inactive_tab_takes_the_hover_fill",
