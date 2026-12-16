@@ -60,9 +60,9 @@ const SEARCH_GAP: f32 = 10.0;
 const SEARCH_ICON: f32 = 16.0;
 
 // The board's theme card.
-pub(super) const GRID_COLUMNS: u16 = 3;
-pub(super) const GRID_GAP: f32 = 12.0;
-pub(super) const PREVIEW_HEIGHT: f32 = 112.0;
+pub(in crate::settings_ui::pages) const GRID_COLUMNS: u16 = 3;
+pub(in crate::settings_ui::pages) const GRID_GAP: f32 = 12.0;
+pub(in crate::settings_ui::pages) const PREVIEW_HEIGHT: f32 = 112.0;
 const PREVIEW_PAD_Y: f32 = 12.0;
 const PREVIEW_PAD_X: f32 = 14.0;
 const PREVIEW_TEXT: f32 = 11.0;
@@ -80,7 +80,7 @@ const BLOCK_H: f32 = 12.0;
 /// of its own (the ring is drawn over it), so the preview starts at the
 /// card's outer edge and takes the card's full radius: a smaller one would
 /// leave a sliver outside the ring's outer curve.
-pub(super) const PREVIEW_RADIUS: f32 = RADIUS_CARD;
+pub(in crate::settings_ui::pages) const PREVIEW_RADIUS: f32 = RADIUS_CARD;
 const BY_SIZE: f32 = 12.0;
 
 // The uninstall X (my call, same tokens).

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
 - **Kimbo Next preview: right-click in the terminal shows Copy, Paste and more.** The menu also has Select All, Clear, Split Right, Split Down and Find, each with its shortcut. With mouse reporting on, the right-click still goes to the program; hold Shift to open the menu.
 
+### Changed
+
+- **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
+
 ### Fixed
 
 - **Kimbo 2: block characters and powerline separators fill their cells.** Prompt themes with arrow segments no longer show a fringe where a segment ends, block art (like the Claude Code mascot) has no lines through it, and box-drawing lines meet across rows at any line height.
