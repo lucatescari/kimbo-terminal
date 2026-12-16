@@ -5,3 +5,4 @@
 pub mod fetch;
 pub mod notes;
 pub mod pick;
+pub mod view;
