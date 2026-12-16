@@ -119,23 +119,33 @@ impl Element for TerminalElement {
         let bounds = grid_bounds(bounds);
         // A pointing hand over a hovered link; else an I-beam over the
         // grid; an arrow while the program tracks the
-        // mouse and Shift is up (a press is then the program's).
+        // mouse and Shift is up (a press is then the program's); a
+        // crosshair while Option is held where a press would start a
+        // block selection (today's xterm `column-select`).
         if let Some(hitbox) = &frame.hitbox {
+            let modifiers = window.modifiers();
+            let program_owns = frame.program_mouse && !modifiers.shift;
             let style = if frame.pointing {
                 CursorStyle::PointingHand
-            } else if frame.program_mouse && !window.modifiers().shift {
+            } else if program_owns {
                 CursorStyle::Arrow
+            } else if modifiers.alt {
+                CursorStyle::Crosshair
             } else {
                 CursorStyle::IBeam
             };
             window.set_cursor_style(style, hitbox);
+            // Option and Shift change the pointer: draw again when they
+            // change over the grid.
+            let hovered = hitbox.clone();
+            window.on_modifiers_changed(move |_, window, _| {
+                if hovered.is_hovered(window) {
+                    window.refresh();
+                }
+            });
         }
         if let Some(hitbox) = &frame.scrollbar_hitbox {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
-        }
-        if frame.program_mouse {
-            // Shift changes the pointer: draw again when it does.
-            window.on_modifiers_changed(|_, window, _| window.refresh());
         }
         // IME and dead keys reach the view through this, while it has focus.
         let focus = self.view.read(cx).focus_handle().clone();

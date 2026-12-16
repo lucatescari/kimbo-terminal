@@ -594,3 +594,81 @@ async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// The owner's close bug: tab 2 of 5 closed from its close button,
+/// sampled every 16 ms on the test clock (tabs at their widest, so only
+/// the closing tab changes width). The closing tab's box shrinks steadily
+/// to nothing (no pill of padding left at the end), the tabs after it
+/// slide left steadily (no frame jumps more than 3x the average step),
+/// and the last frame is the settled layout.
+#[gpui::test]
+async fn closing_a_tab_runs_smoothly_to_the_end(cx: &mut TestAppContext) {
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    vcx.simulate_resize(size(px(1400.0), px(500.0)));
+    for _ in 1..5 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-2");
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 5);
+    let close = centre_of(&mut vcx, TAB_CLOSE[1]);
+    vcx.simulate_click(close, gpui::Modifiers::none());
+    assert_eq!(tab_count(&mut vcx, handle), 4, "the tab closed");
+
+    let mut closing = Vec::new();
+    let mut lefts: Vec<[f32; 3]> = Vec::new();
+    for _ in 0..=12 {
+        frame_now(&mut vcx);
+        closing.push(
+            vcx.debug_bounds(kimbo_next::chrome::tab_row::TAB_CLOSING)
+                .map_or(0.0, |b| f32::from(b.size.width)),
+        );
+        let mut row = [0.0; 3];
+        for (k, name) in ["tab-1", "tab-2", "tab-3"].into_iter().enumerate() {
+            row[k] = f32::from(vcx.debug_bounds(name).expect("tab drawn").left());
+        }
+        lefts.push(row);
+        vcx.executor().advance_clock(Duration::from_millis(16));
+    }
+    assert!(
+        closing.windows(2).all(|w| w[1] <= w[0] + 0.01),
+        "the closing tab grew: {closing:?}"
+    );
+    assert!(
+        closing[0] > 20.0,
+        "the closing tab was not drawn: {closing:?}"
+    );
+    assert_eq!(*closing.last().unwrap(), 0.0, "a leftover: {closing:?}");
+    for k in 0..3 {
+        let xs: Vec<f32> = lefts.iter().map(|r| r[k]).collect();
+        assert!(
+            xs.windows(2).all(|w| w[1] <= w[0] + 0.01),
+            "tab {} moved back: {xs:?}",
+            k + 2
+        );
+        let steps: Vec<f32> = xs
+            .windows(2)
+            .map(|w| w[0] - w[1])
+            .filter(|s| *s > 0.01)
+            .collect();
+        assert!(!steps.is_empty(), "tab {} did not slide: {xs:?}", k + 2);
+        let average = steps.iter().sum::<f32>() / steps.len() as f32;
+        let largest = steps.iter().copied().fold(0.0, f32::max);
+        assert!(
+            largest <= 3.0 * average,
+            "tab {} jumps: {steps:?} ({xs:?})",
+            k + 2
+        );
+    }
+    // The last frame is the settled layout.
+    draw(&mut vcx);
+    for (k, name) in ["tab-1", "tab-2", "tab-3"].into_iter().enumerate() {
+        let settled = f32::from(vcx.debug_bounds(name).expect("tab drawn").left());
+        assert!(
+            (settled - lefts.last().unwrap()[k]).abs() < 0.01,
+            "{name} jumped at the end: {} then {settled}",
+            lefts.last().unwrap()[k]
+        );
+    }
+}
