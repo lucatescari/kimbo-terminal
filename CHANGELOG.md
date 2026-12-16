@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Kimbo 2 uses less CPU while Claude runs.** Watching for Claude branches and forks no longer starts a login shell every few seconds. Kimbo finds `claude` once and asks it for the session list only when Claude's sessions changed.
 - **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
 
 ### Fixed

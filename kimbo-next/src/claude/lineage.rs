@@ -16,9 +16,14 @@
 //! sighting of a pane never splits, an event is acted on once, and with
 //! "Open branches and forks automatically" off the watcher only records
 //! the session.
+//!
+//! The listing is the costly part, so it runs `claude` directly (found
+//! once with a login shell, [`ClaudeResolver`]) and only when Claude's
+//! sessions or jobs changed since the last one ([`agents_stamp`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,17 +33,18 @@ use serde::Deserialize;
 
 use super::monitor::{ClaudeMonitor, MonitorEvent};
 use super::probe::session_origin;
-use super::ClaudeEnv;
+use super::{ClaudeEnv, ClaudeHome};
 use crate::panes::PaneId;
 use crate::settings::model::SplitTarget;
 use crate::toast::Toast;
 use crate::KimboWindow;
 
-/// Longest `claude agents --json` may take, login shell included, before
-/// its process group is killed (today's `AGENTS_PROBE_BUDGET`).
+/// Longest `claude agents --json`, or the login shell that looks `claude`
+/// up, may take before its process group is killed (today's
+/// `AGENTS_PROBE_BUDGET`).
 pub const AGENTS_BUDGET: Duration = Duration::from_secs(5);
 /// Shortest gap between two agents listings: fork detection may lag a few
-/// seconds, a login shell on every poll may not.
+/// seconds, a listing on every poll may not.
 pub const AGENTS_MIN_INTERVAL: Duration = Duration::from_secs(6);
 /// Polls a changed session's `forkedFrom` is looked for again before it
 /// counts as not a branch (its transcript is written by another process
@@ -108,7 +114,7 @@ pub struct AgentInfo {
 /// home, killed with its process group after [`AGENTS_BUDGET`]; `None` on
 /// any failure (no home, a timeout, output that does not parse).
 /// Blocks: call it off the UI thread.
-fn try_list_agents(env: &ClaudeEnv) -> Option<Vec<AgentInfo>> {
+fn try_list_agents_in_shell(env: &ClaudeEnv) -> Option<Vec<AgentInfo>> {
     let home = env.home.as_ref()?.home().to_str()?;
     let path = env.path.to_str()?;
     let path = format!("PATH={path}");
@@ -119,16 +125,163 @@ fn try_list_agents(env: &ClaudeEnv) -> Option<Vec<AgentInfo>> {
         "claude agents --json",
         AGENTS_BUDGET,
     )?;
+    parse_agents(&out)
+}
+
+/// `claude agents --json` output; `None` when it is longer than 1 MiB or
+/// does not parse.
+fn parse_agents(out: &str) -> Option<Vec<AgentInfo>> {
     if out.len() > AGENTS_CAP {
         return None;
     }
     serde_json::from_str(out.trim()).ok()
 }
 
-/// Every session Claude knows of; empty on any failure. Blocks: call it
-/// off the UI thread.
+/// Every session Claude knows of; empty on any failure. Runs a login
+/// shell every call: the watcher uses a [`ClaudeResolver`] instead.
+/// Blocks: call it off the UI thread.
 pub fn list_agents(env: &ClaudeEnv) -> Vec<AgentInfo> {
-    try_list_agents(env).unwrap_or_default()
+    try_list_agents_in_shell(env).unwrap_or_default()
+}
+
+/// `claude` as the user's login shell finds it, and that shell's `PATH`
+/// (a `claude` installed through npm needs its `node`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ClaudeExe {
+    exe: String,
+    path: String,
+}
+
+const EXE_MARK: &str = "__kimbo_claude_exe=";
+const PATH_MARK: &str = "__kimbo_claude_path=";
+
+/// Asks `<shell> -ilc` (from `env`'s `PATH` and home, as the listing did)
+/// where `claude` is. `None` when it is not an executable file by an
+/// absolute path (an alias or a function stays with the shell), or the
+/// shell failed. Lines the shell's startup files print are skipped.
+fn resolve_claude(env: &ClaudeEnv) -> Option<ClaudeExe> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = env.home.as_ref()?.home().to_str()?;
+    let path = env.path.to_str()?;
+    let out = run_shell_with_deadline(
+        "/usr/bin/env",
+        &[
+            &format!("PATH={path}"),
+            &format!("HOME={home}"),
+            &env.shell,
+            "-ilc",
+        ],
+        &format!("printf '\\n{EXE_MARK}%s\\n{PATH_MARK}%s\\n' \"$(command -v claude)\" \"$PATH\""),
+        AGENTS_BUDGET,
+    )?;
+    let line = |mark: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix(mark))
+            .map(str::to_string)
+    };
+    let exe = line(EXE_MARK)?;
+    let path = line(PATH_MARK)?;
+    // `/usr/bin/env` would take a name with `=` for an assignment.
+    if !exe.starts_with('/') || exe.contains('=') {
+        return None;
+    }
+    let meta = std::fs::metadata(&exe).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(ClaudeExe { exe, path })
+}
+
+/// Where `claude` is, found once with a login shell and kept, so each
+/// listing runs `claude` directly instead of starting a login shell. It
+/// is looked up again after a listing through it failed (Claude moved or
+/// was updated), and for another environment. Shared by every tick.
+#[derive(Debug, Default)]
+pub struct ClaudeResolver {
+    /// The environment it was looked up for, and the answer (`None`: not
+    /// a plain executable, so the listing goes through the shell).
+    cached: Mutex<Option<(ClaudeEnv, Option<ClaudeExe>)>>,
+    resolves: AtomicU32,
+}
+
+impl ClaudeResolver {
+    /// `claude agents --json`: run directly once `claude` is found, else
+    /// through the login shell as before; `None` on any failure. Blocks.
+    pub fn list_agents(&self, env: &ClaudeEnv) -> Option<Vec<AgentInfo>> {
+        let exe = {
+            let mut cached = self.cached.lock().unwrap_or_else(|e| e.into_inner());
+            if cached.as_ref().is_none_or(|(for_env, _)| for_env != env) {
+                self.resolves.fetch_add(1, Ordering::Relaxed);
+                *cached = Some((env.clone(), resolve_claude(env)));
+            }
+            cached.as_ref().and_then(|(_, exe)| exe.clone())
+        };
+        let Some(exe) = exe else {
+            return try_list_agents_in_shell(env);
+        };
+        let home = env.home.as_ref()?.home().to_str()?;
+        let out = run_shell_with_deadline(
+            "/usr/bin/env",
+            &[
+                &format!("PATH={}", exe.path),
+                &format!("HOME={home}"),
+                &exe.exe,
+                "agents",
+            ],
+            "--json",
+            AGENTS_BUDGET,
+        );
+        let agents = out.as_deref().and_then(parse_agents);
+        if agents.is_none() {
+            // Looked up again next time.
+            *self.cached.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        agents
+    }
+
+    /// Login-shell lookups so far (test seam).
+    pub fn resolves(&self) -> u32 {
+        self.resolves.load(Ordering::Relaxed)
+    }
+}
+
+/// Most job folders stamped.
+const MAX_STAMPED_JOBS: usize = 512;
+
+/// One file's or folder's identity and version: inode, size and mtime.
+type FileStamp = (u64, u64, i64, i64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    use std::os::unix::fs::MetadataExt as _;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+}
+
+/// What `claude agents` lists from, stamped without reading it: the
+/// `sessions` folder (a session started or ended), the `jobs` folder and
+/// each job's folder and `state.json` (a background session made or
+/// changed). Taken before a listing: equal stamps mean the listing would
+/// say the same, so it is skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentsStamp(Vec<(PathBuf, Option<FileStamp>)>);
+
+/// `home`'s [`AgentsStamp`] now. Blocking file I/O: a few `stat`s.
+pub fn agents_stamp(home: &ClaudeHome) -> AgentsStamp {
+    let mut stamps = Vec::new();
+    let mut add = |path: PathBuf| {
+        let stamp = file_stamp(&path);
+        stamps.push((path, stamp));
+    };
+    add(home.sessions_dir());
+    let jobs = home.jobs_dir();
+    add(jobs.clone());
+    let mut names: Vec<_> = std::fs::read_dir(&jobs)
+        .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    names.sort();
+    for name in names.into_iter().take(MAX_STAMPED_JOBS) {
+        let dir = jobs.join(name);
+        add(dir.join("state.json"));
+        add(dir);
+    }
+    AgentsStamp(stamps)
 }
 
 /// What the watcher reads, behind a trait so its rules are tested
@@ -138,18 +291,30 @@ pub trait LineageDeps {
     fn session_origin(&self, session: &str) -> Option<String>;
     /// The agents listing; `None` when it failed.
     fn list_agents(&self) -> Option<Vec<AgentInfo>>;
+    /// A cheap stamp of what the listing is made from; `None`: unknown,
+    /// so the listing always runs.
+    fn agents_stamp(&self) -> Option<AgentsStamp> {
+        None
+    }
 }
 
-/// The real reads, from a Claude environment.
-pub struct EnvDeps(pub ClaudeEnv);
+/// The real reads, from a Claude environment, with `claude` found once.
+pub struct EnvDeps {
+    pub env: ClaudeEnv,
+    pub claude: Arc<ClaudeResolver>,
+}
 
 impl LineageDeps for EnvDeps {
     fn session_origin(&self, session: &str) -> Option<String> {
-        session_origin(self.0.home.as_ref()?, session)
+        session_origin(self.env.home.as_ref()?, session)
     }
 
     fn list_agents(&self) -> Option<Vec<AgentInfo>> {
-        try_list_agents(&self.0)
+        self.claude.list_agents(&self.env)
+    }
+
+    fn agents_stamp(&self) -> Option<AgentsStamp> {
+        self.env.home.as_ref().map(agents_stamp)
     }
 }
 
@@ -166,6 +331,8 @@ pub struct LineageWatcher {
     /// session they changed from and the polls spent.
     pending_origin: HashMap<PaneId, (String, u32)>,
     last_agents_at: Option<Instant>,
+    /// The stamp taken before the last listing that worked.
+    listed_stamp: Option<AgentsStamp>,
     agents: Vec<AgentInfo>,
 }
 
@@ -243,8 +410,10 @@ impl LineageWatcher {
         self.act(event)
     }
 
-    /// Lists the agents again when [`AGENTS_MIN_INTERVAL`] passed. A
-    /// failed listing keeps the last one.
+    /// Lists the agents again when [`AGENTS_MIN_INTERVAL`] passed and
+    /// what the listing is made from changed since the last listing that
+    /// worked (always when that cannot be told). A failed listing keeps
+    /// the last one.
     fn refresh_agents(&mut self, deps: &dyn LineageDeps, now: Instant) {
         if self
             .last_agents_at
@@ -253,9 +422,14 @@ impl LineageWatcher {
             return;
         }
         self.last_agents_at = Some(now);
+        let stamp = deps.agents_stamp();
+        if stamp.is_some() && stamp == self.listed_stamp {
+            return;
+        }
         let Some(agents) = deps.list_agents() else {
             return;
         };
+        self.listed_stamp = stamp;
         self.agents = agents;
         if self.known_background.is_none() {
             self.known_background = Some(
@@ -323,6 +497,8 @@ pub fn lineage_toast(event: &LineageEvent, target: SplitTarget) -> Option<String
 /// The app's watcher (a gpui global).
 struct Lineage {
     watcher: Arc<Mutex<LineageWatcher>>,
+    /// Where `claude` is, kept between ticks.
+    claude: Arc<ClaudeResolver>,
     /// A batch is running on the background executor: the next tick's
     /// waits for the one after.
     busy: bool,
@@ -342,6 +518,7 @@ pub fn start(cx: &mut App) {
     }
     cx.set_global(Lineage {
         watcher: Arc::default(),
+        claude: Arc::default(),
         busy: false,
         closed: Vec::new(),
     });
@@ -403,7 +580,10 @@ fn on_tick(cx: &mut App, sessions: Vec<(PaneId, String, Option<PathBuf>)>) {
     let enabled = crate::settings::current(cx)
         .prefs
         .claude_auto_split_branches;
-    let deps = EnvDeps(super::env(cx).clone());
+    let deps = EnvDeps {
+        env: super::env(cx).clone(),
+        claude: state.claude.clone(),
+    };
     let now = cx.background_executor().now();
     let state = cx.global_mut::<Lineage>();
     state.busy = true;
@@ -483,6 +663,7 @@ mod tests {
         agents: RefCell<Option<Vec<AgentInfo>>>,
         list_calls: Cell<u32>,
         origin_calls: Cell<u32>,
+        stamp: RefCell<Option<AgentsStamp>>,
     }
 
     impl Fake {
@@ -509,6 +690,9 @@ mod tests {
         fn list_agents(&self) -> Option<Vec<AgentInfo>> {
             self.list_calls.set(self.list_calls.get() + 1);
             self.agents.borrow().clone()
+        }
+        fn agents_stamp(&self) -> Option<AgentsStamp> {
+            self.stamp.borrow().clone()
         }
     }
 
@@ -780,6 +964,206 @@ mod tests {
             lineage_toast(&f, SplitTarget::Tab).unwrap(),
             "Forked. Opened the background session in a new tab."
         );
+    }
+
+    /// With a stamp, the listing runs again only when the stamp moved: an
+    /// unchanged stamp keeps the last listing (and a fork still shows
+    /// once its job file lands); a failed listing is tried again at the
+    /// next interval even with the same stamp.
+    #[test]
+    fn an_unchanged_stamp_skips_the_listing() {
+        let stamp = |n: u64| {
+            Some(AgentsStamp(vec![(
+                PathBuf::from("jobs"),
+                Some((n, 0, 0, 0)),
+            )]))
+        };
+        let tick = AGENTS_MIN_INTERVAL + Duration::from_millis(1);
+        let mut h = H::new();
+        *h.f.stamp.borrow_mut() = stamp(1);
+        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.f.list_calls.get(), 1);
+        for _ in 0..5 {
+            h.advance(tick);
+            assert_eq!(h.see(1, "aaaa"), None);
+        }
+        assert_eq!(h.f.list_calls.get(), 1, "listed with nothing changed");
+        // A fork lands: its job file moves the stamp.
+        h.f.set_agents(Some(vec![bg("fork1", Some("/w"))]));
+        *h.f.stamp.borrow_mut() = stamp(2);
+        h.advance(tick);
+        assert_eq!(
+            h.see(1, "aaaa"),
+            Some(LineageEvent::Fork {
+                fork: "fork1".into()
+            })
+        );
+        assert_eq!(h.f.list_calls.get(), 2);
+        // A failed listing is retried, the stamp unchanged.
+        h.f.set_agents(None);
+        *h.f.stamp.borrow_mut() = stamp(3);
+        h.advance(tick);
+        assert_eq!(h.see(1, "aaaa"), None);
+        h.f.set_agents(Some(vec![bg("fork1", Some("/w")), bg("fork2", Some("/w"))]));
+        h.advance(tick);
+        assert_eq!(
+            h.see(1, "aaaa"),
+            Some(LineageEvent::Fork {
+                fork: "fork2".into()
+            })
+        );
+        assert_eq!(h.f.list_calls.get(), 4);
+        h.advance(tick);
+        assert_eq!(h.see(1, "aaaa"), None);
+        assert_eq!(h.f.list_calls.get(), 4);
+        // No stamp (unknown): listed every interval, as before.
+        *h.f.stamp.borrow_mut() = None;
+        h.advance(tick);
+        h.see(1, "aaaa");
+        h.advance(tick);
+        h.see(1, "aaaa");
+        assert_eq!(h.f.list_calls.get(), 6);
+    }
+
+    /// A temp folder, removed on drop. Never the user's home.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Self {
+            use std::sync::atomic::AtomicUsize;
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kimbo-next-lineage-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The stamp moves with what `claude agents` lists from (a job made,
+    /// its state written, a session started) and stays put otherwise.
+    #[test]
+    fn the_agents_stamp_follows_claudes_files() {
+        let tmp = Tmp::new();
+        let home = ClaudeHome::new(&tmp.0);
+        let jobs = home.jobs_dir();
+        let a = agents_stamp(&home);
+        assert_eq!(agents_stamp(&home), a, "nothing there, nothing moved");
+        std::fs::create_dir_all(jobs.join("aaaa1111")).unwrap();
+        let b = agents_stamp(&home);
+        assert_ne!(b, a, "a job folder appeared");
+        std::fs::write(jobs.join("aaaa1111/state.json"), br#"{"state":"running"}"#).unwrap();
+        let c = agents_stamp(&home);
+        assert_ne!(c, b, "its state file landed");
+        assert_eq!(agents_stamp(&home), c);
+        // Written in place, the same size: the mtime moves.
+        let f = std::fs::File::options()
+            .write(true)
+            .open(jobs.join("aaaa1111/state.json"))
+            .unwrap();
+        f.set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+        let d = agents_stamp(&home);
+        assert_ne!(d, c, "its state changed");
+        std::fs::create_dir_all(home.sessions_dir()).unwrap();
+        let e = agents_stamp(&home);
+        assert_ne!(e, d, "the sessions folder appeared");
+        std::fs::write(home.sessions_dir().join("123.json"), b"{}").unwrap();
+        assert_ne!(agents_stamp(&home), e, "a session started");
+        // Unrelated files do not move it.
+        let f = agents_stamp(&home);
+        std::fs::write(home.claude_json(), b"{}").unwrap();
+        std::fs::create_dir_all(home.projects_dir()).unwrap();
+        assert_eq!(agents_stamp(&home), f);
+    }
+
+    /// A fake `claude` in `bin` that counts its runs in `runs` and lists
+    /// one background session; the shell is `/bin/sh`.
+    fn fake_claude(tmp: &Tmp, bin: &Path) -> ClaudeEnv {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(bin).unwrap();
+        let claude = bin.join("claude");
+        std::fs::write(
+            &claude,
+            format!(
+                "#!/bin/sh\n[ \"$1 $2\" = \"agents --json\" ] || exit 3\n\
+                 echo run >> '{}'\n\
+                 echo '[{{\"sessionId\":\"s1\",\"kind\":\"background\",\"cwd\":\"/w\"}}]'\n",
+                tmp.0.join("runs").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ClaudeEnv {
+            home: Some(ClaudeHome::new(&tmp.0)),
+            path: bin.as_os_str().to_owned(),
+            shell: "/bin/sh".into(),
+        }
+    }
+
+    fn runs(tmp: &Tmp) -> usize {
+        std::fs::read_to_string(tmp.0.join("runs"))
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// `claude` is looked up with the login shell once, then run directly
+    /// every listing; when it moves, the failed listing makes the next
+    /// one look it up again.
+    #[test]
+    fn claude_is_looked_up_once_and_again_after_a_failure() {
+        let tmp = Tmp::new();
+        let bin = tmp.0.join("bin");
+        let env = fake_claude(&tmp, &bin);
+        let resolver = ClaudeResolver::default();
+        let want = vec![bg("s1", Some("/w"))];
+        for n in 1..=3 {
+            assert_eq!(resolver.list_agents(&env), Some(want.clone()));
+            assert_eq!(runs(&tmp), n);
+        }
+        assert_eq!(resolver.resolves(), 1, "one lookup for three listings");
+        // Claude moves (an update): the listing fails once, then the
+        // lookup runs again and finds it on the shell's PATH.
+        let moved = tmp.0.join("bin2");
+        std::fs::rename(&bin, &moved).unwrap();
+        let mut env2 = env.clone();
+        env2.path = std::ffi::OsString::from(format!("{}:{}", bin.display(), moved.display()));
+        let resolver = ClaudeResolver::default();
+        std::fs::rename(&moved, &bin).unwrap();
+        assert!(resolver.list_agents(&env2).is_some());
+        std::fs::rename(&bin, &moved).unwrap();
+        assert_eq!(resolver.list_agents(&env2), None);
+        assert_eq!(resolver.list_agents(&env2), Some(want.clone()));
+        assert_eq!(resolver.resolves(), 2);
+        assert_eq!(resolver.list_agents(&env2), Some(want));
+        assert_eq!(resolver.resolves(), 2);
+    }
+
+    /// No `claude` at all: no listing, and no home: nothing runs.
+    #[test]
+    fn no_claude_lists_nothing() {
+        let tmp = Tmp::new();
+        let empty = tmp.0.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let env = ClaudeEnv {
+            home: Some(ClaudeHome::new(&tmp.0)),
+            path: empty.into_os_string(),
+            shell: "/bin/sh".into(),
+        };
+        let resolver = ClaudeResolver::default();
+        assert_eq!(resolver.list_agents(&env), None);
+        let mut no_home = env;
+        no_home.home = None;
+        assert_eq!(resolver.list_agents(&no_home), None);
     }
 
     #[test]

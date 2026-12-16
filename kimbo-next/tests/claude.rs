@@ -1265,6 +1265,12 @@ async fn fork_target_tab(cx: &mut TestAppContext) {
             {"sessionId":"elsewhere","kind":"background","cwd":"/other","name":null,"state":"running"},
             {"sessionId":"new-bg","kind":"background","cwd":"/work/proj","name":null,"state":"running"}]"#,
     );
+    // As `/fork` does, the new background session's job file lands; the
+    // watcher lists again only when Claude's sessions or jobs changed.
+    fx.put(
+        ".claude/jobs/newbg000/state.json",
+        r#"{"sessionId":"new-bg","state":"running"}"#,
+    );
     // The listing is asked again once AGENTS_MIN_INTERVAL passed.
     for _ in 0..4 {
         tick(&mut avcx);
