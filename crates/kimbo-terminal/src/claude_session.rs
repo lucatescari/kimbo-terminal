@@ -584,6 +584,14 @@ pub fn probe_claude_session_for_pid(root: u32, cwd: Option<&str>) -> Option<Stri
     None
 }
 
+/// Time left before `deadline`, at least a few ms so a reader that is about
+/// to send still gets the chance.
+fn remaining(deadline: Instant) -> Duration {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(5))
+}
+
 /// Shell out and capture stdout, abandoning if the deadline is reached.
 /// Errors and timeouts both return None — the probe is best-effort.
 ///
@@ -621,10 +629,12 @@ fn run_with_deadline(prog: &str, args: &[&str], deadline: Instant) -> Option<Str
     loop {
         match child.try_wait().ok()? {
             Some(_status) => {
-                // Child finished — reader will see EOF and send within
-                // a couple ms. Cap the receive so a wedged reader can't
-                // hang us past the budget.
-                return rx.recv_timeout(Duration::from_millis(50)).ok();
+                // Child finished. EOF comes once every copy of the pipe's
+                // write end is closed, which can be later than the exit: a
+                // process forked at the same moment by another thread holds
+                // an inherited copy until it execs. Wait for the reader up
+                // to the deadline, never past it.
+                return rx.recv_timeout(remaining(deadline)).ok();
             }
             None => {
                 if Instant::now() >= deadline {
@@ -696,7 +706,13 @@ pub fn run_shell_with_deadline(
     loop {
         match child.try_wait().ok()? {
             Some(status) => {
-                let out = rx.recv_timeout(Duration::from_millis(50)).ok()?;
+                // A background child of the script can keep the pipe open
+                // after the shell exits (see run_with_deadline). Wait up to
+                // the deadline, then signal the group like a timeout.
+                let Ok(out) = rx.recv_timeout(remaining(deadline)) else {
+                    unsafe { libc::killpg(pgid, libc::SIGKILL) };
+                    return None;
+                };
                 return status.success().then_some(out);
             }
             None => {
@@ -1452,6 +1468,31 @@ not-json-at-all\n\
     #[test]
     fn shell_probe_returns_output_when_the_command_is_quick() {
         let out = run_shell_with_deadline("/bin/sh", &["-c"], "echo hello", Duration::from_secs(5));
+        assert_eq!(out.as_deref().map(str::trim), Some("hello"));
+    }
+
+    /// The output pipe can stay open after the shell exits: a background
+    /// child holds it, or a process forked at the same moment by another
+    /// thread inherited it for a moment. The probe must keep waiting for EOF
+    /// within its budget instead of dropping output that already arrived.
+    #[test]
+    fn shell_probe_keeps_output_when_the_pipe_closes_late() {
+        let out = run_shell_with_deadline(
+            "/bin/sh",
+            &["-c"],
+            "echo hello; (sleep 0.3) &",
+            Duration::from_secs(5),
+        );
+        assert_eq!(out.as_deref().map(str::trim), Some("hello"));
+    }
+
+    #[test]
+    fn deadline_probe_keeps_output_when_the_pipe_closes_late() {
+        let out = run_with_deadline(
+            "/bin/sh",
+            &["-c", "echo hello; (sleep 0.3) &"],
+            Instant::now() + Duration::from_secs(5),
+        );
         assert_eq!(out.as_deref().map(str::trim), Some("hello"));
     }
 
