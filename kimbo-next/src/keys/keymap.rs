@@ -6,7 +6,7 @@
 //! keymap first and reports it handled, so AppKit never also fires the
 //! menu item that shows the same shortcut (`tests/pane_appkit.rs`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use gpui::{Action, App, Global, KeyBinding};
@@ -32,51 +32,78 @@ pub struct Keymap {
 impl Global for Keymap {}
 
 impl Keymap {
-    /// Resolves `raw` against the registry, in registry order: an
-    /// override that parses, has ⌘, is not reserved and is not taken by an
-    /// earlier action wins; else the default if it is free; else no chord.
+    /// Resolves `raw` against the registry with the Keybindings page's
+    /// rule: a key stays with the action that has it, unless that action
+    /// is moved too. An override that parses, has ⌘ and is not reserved
+    /// is a candidate. Actions without one hold their defaults first;
+    /// then each candidate, in registry order, takes its key if no action
+    /// holds it, else it drops and its action keeps its default if free.
+    ///
+    /// So an override never takes the default of an action left alone: a
+    /// pre-release config's `close_tab = "cmd-w"` leaves ⌘W on Close pane
+    /// (as 1.x's menu did) instead of leaving Close pane with no key.
     fn resolve(raw: &BTreeMap<String, String>) -> Keymap {
         for (id, chord) in raw {
             if registry::find(id).is_none() {
                 log::warn!("keybinding {id} = {chord:?} dropped: no such action");
             }
         }
-        let mut taken: HashSet<String> = HashSet::new();
-        let mut overrides = BTreeMap::new();
-        let mut resolved = Vec::with_capacity(ACTIONS.len());
-        for def in ACTIONS {
-            let mut pick = None;
-            if let Some(raw_chord) = raw.get(def.id) {
+        let candidates: Vec<Option<Chord>> = ACTIONS
+            .iter()
+            .map(|def| {
+                let raw_chord = raw.get(def.id)?;
                 match Chord::parse(raw_chord) {
                     Some(c) if !c.is_bindable() => {
-                        log::warn!("keybinding {} = {raw_chord:?} dropped: needs ⌘", def.id)
+                        log::warn!("keybinding {} = {raw_chord:?} dropped: needs ⌘", def.id);
+                        None
                     }
                     Some(c) if is_reserved(&c) => {
-                        log::warn!("keybinding {} = {raw_chord:?} dropped: reserved", def.id)
+                        log::warn!("keybinding {} = {raw_chord:?} dropped: reserved", def.id);
+                        None
                     }
-                    Some(c) if taken.contains(&c.canonical()) => log::warn!(
-                        "keybinding {} = {raw_chord:?} dropped: taken by an earlier action",
-                        def.id
-                    ),
-                    Some(c) => {
-                        overrides.insert(def.id.to_string(), c.canonical());
-                        pick = Some(c);
-                    }
+                    Some(c) => Some(c),
                     None => {
-                        log::warn!("keybinding {} = {raw_chord:?} dropped: unreadable", def.id)
+                        log::warn!("keybinding {} = {raw_chord:?} dropped: unreadable", def.id);
+                        None
                     }
                 }
+            })
+            .collect();
+        let default_of = |def: &registry::ActionDef| {
+            Chord::parse(def.default_chord).expect("registry chords parse")
+        };
+        let mut taken: HashMap<String, &'static str> = HashMap::new();
+        let mut resolved: Vec<Option<Chord>> = vec![None; ACTIONS.len()];
+        // Actions left alone hold their defaults (unique in the registry).
+        for (ix, def) in ACTIONS.iter().enumerate() {
+            if candidates[ix].is_none() {
+                let default = default_of(def);
+                taken.insert(default.canonical(), def.id);
+                resolved[ix] = Some(default);
             }
-            if pick.is_none() {
-                let default = Chord::parse(def.default_chord).expect("registry chords parse");
-                if !taken.contains(&default.canonical()) {
-                    pick = Some(default);
+        }
+        let mut overrides = BTreeMap::new();
+        for (ix, def) in ACTIONS.iter().enumerate() {
+            let Some(c) = &candidates[ix] else { continue };
+            if let Some(owner) = taken.get(&c.canonical()) {
+                log::warn!(
+                    "keybinding {} = {:?} dropped: {} has it",
+                    def.id,
+                    c.canonical(),
+                    owner
+                );
+                let default = default_of(def);
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    taken.entry(default.canonical())
+                {
+                    slot.insert(def.id);
+                    resolved[ix] = Some(default);
                 }
+                continue;
             }
-            if let Some(c) = &pick {
-                taken.insert(c.canonical());
-            }
-            resolved.push(pick);
+            overrides.insert(def.id.to_string(), c.canonical());
+            taken.insert(c.canonical(), def.id);
+            resolved[ix] = Some(c.clone());
         }
         Keymap {
             overrides,
@@ -379,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn first_owner_wins_and_bad_overrides_drop() {
+    fn taken_and_bad_overrides_drop() {
         let k = Keymap::resolve(&raw(&[
             ("new_tab", "cmd-x"),
             ("close_tab", "cmd-x"),
@@ -393,10 +420,40 @@ mod tests {
         assert_eq!(at(&k, "close_tab").as_deref(), Some("cmd-shift-w"));
         assert_eq!(at(&k, "split_vertical").as_deref(), Some("cmd-d"));
         assert_eq!(at(&k, "projects").as_deref(), Some("cmd-o"));
+        // An override never takes the default of an action left alone
+        // (the Keybindings page refuses it too): Split right keeps ⌘D,
+        // New tab keeps ⌘T and the override drops.
         let k = Keymap::resolve(&raw(&[("new_tab", "cmd-d")]));
-        assert_eq!(at(&k, "split_vertical"), None);
+        assert_eq!(at(&k, "split_vertical").as_deref(), Some("cmd-d"));
+        assert_eq!(at(&k, "new_tab").as_deref(), Some("cmd-t"));
+        assert!(k.overrides.is_empty(), "{:?}", k.overrides);
+        // Once Split right moves, New tab may take ⌘D.
+        let k = Keymap::resolve(&raw(&[("new_tab", "cmd-d"), ("split_vertical", "cmd-e")]));
+        assert_eq!(at(&k, "new_tab").as_deref(), Some("cmd-d"));
+        assert_eq!(at(&k, "split_vertical").as_deref(), Some("cmd-e"));
         let k = Keymap::resolve(&raw(&[("new_tab", "shift-CMD-K")]));
         assert_eq!(k.overrides, raw(&[("new_tab", "cmd-shift-k")]));
+    }
+
+    /// The keybinding block a pre-release Kimbo wrote into config.toml,
+    /// found in a real one (1.x and Kimbo 2 both read it). Nobody chose
+    /// `close_tab = "cmd-w"`; in 1.x the menu gave ⌘W to Close Pane anyway.
+    /// ⌘W must stay Close pane, and ⌘⇧W Close tab.
+    #[test]
+    fn a_stale_close_tab_on_cmd_w_leaves_cmd_w_closing_the_pane() {
+        let k = Keymap::resolve(&raw(&[
+            ("close_tab", "cmd-w"),
+            ("find", "cmd+f"),
+            ("new_tab", "cmd+t"),
+            ("next_tab", "cmd-shift-]"),
+            ("prev_tab", "cmd-shift-["),
+            ("quit", "cmd-q"),
+            ("split_horizontal", "cmd+shift+d"),
+            ("split_vertical", "cmd-d"),
+        ]));
+        assert_eq!(at(&k, "close_pane").as_deref(), Some("cmd-w"));
+        assert_eq!(at(&k, "close_tab").as_deref(), Some("cmd-shift-w"));
+        assert!(!k.overrides.contains_key("close_tab"), "{:?}", k.overrides);
     }
 
     #[gpui::test]
