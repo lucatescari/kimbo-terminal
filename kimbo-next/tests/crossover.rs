@@ -598,3 +598,453 @@ async fn a_refused_reinstall_does_not_install_later(cx: &mut TestAppContext) {
     assert_eq!(version_of(&bundle), "1.2.0");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------
+// The notify socket. Every socket lives under a short temp folder (a
+// Unix socket path is limited to 104 bytes), never the user's home.
+
+mod notify_socket {
+    use std::io::Write;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use gpui::{TestAppContext, VisualTestContext};
+    use kimbo_claude_notify::{encode_event_line, HookPayload, NotifyKind as HookKind};
+    use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
+    use kimbo_next::claude::notify::{NotifyEvent, NotifyKind};
+    use kimbo_next::claude::probe::ProcessTable;
+    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
+    use kimbo_next::crossover::notify_socket::{
+        clear_stale_socket, socket_path, ClearError, NotifyListener, MAX_CONNECTIONS,
+    };
+    use kimbo_next::settings::{self, model::Tri};
+    use kimbo_next::{open_main_window, TerminalLaunch};
+
+    /// Held while a test here spawns a process or binds a socket that
+    /// must not leak into one.
+    static SPAWNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A fresh short temp home, removed on drop.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new() -> Self {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "kx{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(dir)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn stop_line(session: &str) -> String {
+        encode_event_line(
+            &HookPayload {
+                session_id: session.into(),
+                kind: HookKind::Stop,
+                message: None,
+            },
+            1234,
+        )
+    }
+
+    fn send(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let mut s = UnixStream::connect(path)?;
+        s.write_all(bytes)?;
+        Ok(())
+    }
+
+    fn recv_within(
+        rx: &async_channel::Receiver<NotifyEvent>,
+        within: Duration,
+    ) -> Option<NotifyEvent> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Ok(ev) = rx.try_recv() {
+                return Some(ev);
+            }
+            if Instant::now() > deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    #[test]
+    fn listener_delivers_a_hook_line() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        assert_eq!(path, home.0.join(".kimbo").join("notify.sock"));
+        let (tx, rx) = async_channel::bounded(64);
+        let _listener = NotifyListener::spawn(path.clone(), tx).expect("binds");
+        assert_eq!(mode(path.parent().unwrap()), 0o700, "the folder");
+        assert_eq!(mode(&path), 0o600, "the socket");
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_socket());
+
+        send(&path, stop_line("abc-123").as_bytes()).unwrap();
+        let ev = recv_within(&rx, Duration::from_secs(1)).expect("the event");
+        assert_eq!(
+            ev,
+            NotifyEvent {
+                session_id: "abc-123".into(),
+                kind: NotifyKind::Stop,
+                ts: 1234,
+                message: None,
+            }
+        );
+    }
+
+    #[test]
+    fn stale_socket_is_replaced_live_one_is_not() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A dead socket of ours: bound, then its listener gone. A process
+        // spawned beside the bind (macOS sets close-on-exec after
+        // `socket()`) can inherit the listener and keep it alive, so the
+        // tests here that spawn hold SPAWNS, and the socket must be seen
+        // dead before the test goes on.
+        {
+            let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+            drop(UnixListener::bind(&path).unwrap());
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while UnixStream::connect(&path).is_ok() {
+            assert!(Instant::now() < deadline, "the dead socket stays alive");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(path.exists());
+        let (tx, rx) = async_channel::bounded(64);
+        let listener = NotifyListener::spawn(path.clone(), tx).expect("a dead socket is replaced");
+        send(&path, stop_line("s1").as_bytes()).unwrap();
+        assert!(recv_within(&rx, Duration::from_secs(1)).is_some());
+        drop(listener);
+
+        // A live one, held by the test: spawn yields, the test's keeps
+        // accepting.
+        let held = UnixListener::bind(&path).unwrap();
+        assert!(matches!(
+            clear_stale_socket(&path),
+            Err(ClearError::AlreadyListening)
+        ));
+        let (tx, _rx) = async_channel::bounded(64);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        let _c = UnixStream::connect(&path).unwrap();
+        held.set_nonblocking(true).unwrap();
+        assert!(held.accept().is_ok(), "the test's listener still accepts");
+    }
+
+    #[test]
+    fn refuses_symlinks_other_files_and_open_folders() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A symlink at the socket's path: refused, its target untouched.
+        let target = home.0.join("target");
+        std::fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(matches!(
+            clear_stale_socket(&path),
+            Err(ClearError::Unsafe(_))
+        ));
+        let (tx, _rx) = async_channel::bounded(64);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        std::fs::remove_file(&path).unwrap();
+
+        // A plain file: not ours to remove.
+        std::fs::write(&path, b"junk").unwrap();
+        let (tx, _rx) = async_channel::bounded(64);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"junk");
+        std::fs::remove_file(&path).unwrap();
+
+        // The folder a symlink: refused.
+        let real = home.0.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&real, &dir).unwrap();
+        let (tx, _rx) = async_channel::bounded(64);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        assert!(!real.join("notify.sock").exists());
+        std::fs::remove_file(&dir).unwrap();
+
+        // A folder others may enter is closed to 0700 first.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let (tx, _rx) = async_channel::bounded(64);
+        let _l = NotifyListener::spawn(path.clone(), tx).expect("binds");
+        assert_eq!(mode(&dir), 0o700);
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_eq!(meta.uid(), std::fs::metadata(&home.0).unwrap().uid());
+    }
+
+    /// The resident set of this process, in KiB (`ps`).
+    fn rss_kib() -> u64 {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
+    /// Runs the attack in a child process of this test binary, so the
+    /// RSS it measures is the listener's and the attacker's only, not the
+    /// other tests' running beside it.
+    #[test]
+    fn socket_survives_hostile_peers() {
+        let spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "notify_socket::hostile_peers_in_child",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .output()
+            .unwrap();
+        drop(spawns);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "the child ran nothing: {text}");
+    }
+
+    #[test]
+    #[ignore = "run alone by socket_survives_hostile_peers"]
+    fn hostile_peers_in_child() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let (tx, rx) = async_channel::bounded(2048);
+        let _listener = NotifyListener::spawn(path.clone(), tx).expect("binds");
+        let before = rss_kib();
+
+        // A 10 MB line: dropped, the connection closed (the write fails).
+        {
+            let big = vec![b'a'; 10 * 1024 * 1024];
+            let _ = send(&path, &big);
+        }
+        // Invalid UTF-8, then a line that is no event.
+        let _ = send(&path, b"{\"session_id\":\"\xff\xfe\",\"kind\":\"stop\"}\n");
+        let _ = send(&path, b"rm -rf /\n");
+        // 40 connections held open without a newline: at most
+        // MAX_CONNECTIONS readers, each gone after its 2 s.
+        let idle: Vec<UnixStream> = (0..40)
+            .filter_map(|_| {
+                let mut s = UnixStream::connect(&path).ok()?;
+                let _ = s.write_all(b"{\"session_id\":");
+                Some(s)
+            })
+            .collect();
+        const { assert!(MAX_CONNECTIONS < 40) };
+        std::thread::sleep(Duration::from_millis(2300));
+        // 1000 valid lines within a second from 10 threads.
+        let started = Instant::now();
+        let flood: Vec<_> = (0..10)
+            .map(|t| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for i in 0..100 {
+                        let _ = send(&path, stop_line(&format!("flood-{t}-{i}")).as_bytes());
+                    }
+                })
+            })
+            .collect();
+        for f in flood {
+            f.join().unwrap();
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Nothing of the above arrived but flood lines.
+        let mut got = 0;
+        while let Ok(ev) = rx.try_recv() {
+            assert!(ev.session_id.starts_with("flood-"), "{ev:?}");
+            got += 1;
+        }
+
+        // A valid line after all that (the server given a moment to
+        // drain the flood's queued connections, which the OS refuses
+        // past its backlog): delivered within 2 s, the idle peers still
+        // holding their connections.
+        std::thread::sleep(Duration::from_millis(200));
+        send(&path, stop_line("after").as_bytes()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut after = false;
+        while Instant::now() < deadline && !after {
+            match rx.try_recv() {
+                Ok(ev) if ev.session_id == "after" => after = true,
+                Ok(_) => got += 1,
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        assert!(after, "the line after the attack never arrived");
+        assert!(got <= 1000, "{got} flood events");
+        let grew = rss_kib().saturating_sub(before);
+        assert!(grew < 16 * 1024, "RSS grew {grew} KiB");
+        drop(idle);
+    }
+
+    #[test]
+    fn drop_removes_only_our_file() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let (tx, _rx) = async_channel::bounded(64);
+        let listener = NotifyListener::spawn(path.clone(), tx).unwrap();
+        drop(listener);
+        assert!(!path.exists(), "our socket is gone");
+
+        let (tx, _rx) = async_channel::bounded(64);
+        let listener = NotifyListener::spawn(path.clone(), tx).unwrap();
+        // Someone replaced the file with a socket of their own.
+        std::fs::remove_file(&path).unwrap();
+        let other = UnixListener::bind(&path).unwrap();
+        drop(listener);
+        assert!(path.exists(), "the other socket stays");
+        let _c = UnixStream::connect(&path).unwrap();
+        other.set_nonblocking(true).unwrap();
+        assert!(other.accept().is_ok());
+    }
+
+    fn now_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    }
+
+    // Why: SPAWNS is held while the window opens (its shell spawns, an
+    // await): other tests only wait on another thread, nothing here
+    // awaits a task that needs the lock.
+    #[allow(clippy::await_holding_lock)]
+    /// The app over a short temp home with the notify socket started and
+    /// the monitor on a fixture table; Claude runs in the first pane.
+    async fn app_with_socket(
+        cx: &mut TestAppContext,
+    ) -> (
+        Home,
+        gpui::WindowHandle<kimbo_next::KimboWindow>,
+        VisualTestContext,
+        String,
+    ) {
+        cx.executor().allow_parking();
+        let home = Home::new();
+        let h = home.0.clone();
+        let rows: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>> = Default::default();
+        let source = rows.clone();
+        cx.update(|cx| {
+            kimbo_next::init(cx);
+            cx.set_global(TerminalLaunch::isolated_sh(h.clone()));
+            kimbo_next::claude::install(
+                cx,
+                ClaudeEnv {
+                    home: Some(ClaudeHome::new(&h)),
+                    path: h.join("bin").into_os_string(),
+                    shell: "/bin/sh".into(),
+                },
+            );
+            ClaudeMonitor::start(cx);
+            ClaudeMonitor::set_table_source(
+                cx,
+                Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
+            );
+            settings::store::install(cx, Some(kimbo_next::data::DataPaths::from_home(&h)));
+            settings::update(cx, |s| s.prefs.notify_on_stop = Tri::On);
+            kimbo_next::crossover::notify_socket::start(cx);
+        });
+        let spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = cx.update(open_main_window).await.expect("window opens");
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        drop(spawns);
+        let pid = handle
+            .update(&mut vcx, |root, _, cx| {
+                let g = root.tabs().panes(0);
+                g.view(g.ids()[0]).unwrap().read(cx).pane().pid()
+            })
+            .unwrap();
+        let session = "6523937f-34ba-4eec-b5f8-000000700001".to_string();
+        let dir = h.join(".claude/sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("700001.json"),
+            format!(
+                r#"{{"pid":700001,"sessionId":"{session}","cwd":"/work/proj","startedAt":{},"status":"idle"}}"#,
+                now_ms() - 60_000
+            ),
+        )
+        .unwrap();
+        rows.lock().unwrap().push((700_001, pid, "claude".into()));
+        vcx.executor().advance_clock(HUD_POLL);
+        vcx.run_until_parked();
+        (home, handle, vcx, session)
+    }
+
+    #[gpui::test]
+    async fn socket_event_reaches_the_pane(cx: &mut TestAppContext) {
+        let (home, handle, mut vcx, session) = app_with_socket(cx).await;
+        let path = socket_path(&home.0);
+        assert!(path.exists(), "the socket is bound in the temp home");
+        send(&path, stop_line(&session).as_bytes()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            vcx.run_until_parked();
+            let toasts = handle.update(&mut vcx, |r, _, _| r.toasts()).unwrap();
+            if let Some(t) = toasts.first() {
+                assert!(t.message.starts_with("Claude finished in "), "{t:?}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "no toast from the socket");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[gpui::test]
+    async fn quit_removes_the_socket(cx: &mut TestAppContext) {
+        let (home, _handle, mut vcx, _session) = app_with_socket(cx).await;
+        let path = socket_path(&home.0);
+        assert!(path.exists());
+        vcx.update(|_, cx| cx.set_global(kimbo_next::QuitRequests::default()));
+        vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo_next::Quit), cx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while vcx.read(|cx| cx.global::<kimbo_next::QuitRequests>().0) == 0 {
+            assert!(Instant::now() < deadline, "never quit");
+            std::thread::sleep(Duration::from_millis(10));
+            vcx.run_until_parked();
+        }
+        assert!(!path.exists(), "the quit left the socket behind");
+    }
+}

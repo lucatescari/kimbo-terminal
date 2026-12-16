@@ -15,7 +15,9 @@
 #   ~/Library/Caches/com.kimbo.terminal.next), src/bench.rs (the `--bench`
 #   result file the caller names), src/crossover/bundle_swap.rs (replaces
 #   the running app bundle with a verified update; crossover build only,
-#   which the preview release never builds) and the single lines in
+#   which the preview release never builds), src/crossover/notify_socket.rs
+#   (makes the socket's 0700 folder, sets the socket 0600, removes its own
+#   stale or bound socket; crossover build only) and the single lines in
 #   EXEMPT_LINES below.
 # - the network (`ureq::`) only in src/themes/catalog.rs. Exempt:
 #   src/updater/ (the update feed and download).
@@ -221,7 +223,7 @@ while IFS= read -r -d '' file; do
     updater/*) continue ;;
   esac
   case "$rel" in
-    data.rs | bench.rs | crossover/bundle_swap.rs) ;;
+    data.rs | bench.rs | crossover/bundle_swap.rs | crossover/notify_socket.rs) ;;
     *)
       hits=$(production_hits "$file" "$FS_PATTERN" "$OO_START" "$OO_WRITE")
       for entry in "${EXEMPT_LINES[@]}"; do

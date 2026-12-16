@@ -298,6 +298,10 @@ pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut
 /// bundle): saves every window's session and every pane's scrollback,
 /// and flushes the settings.
 pub(crate) fn save_for_exit(cx: &mut App) {
+    // The notify socket goes first, so the next Kimbo (a restart into an
+    // update) can bind it.
+    #[cfg(feature = "crossover")]
+    crossover::notify_socket::stop(cx);
     // Every window that owns a session saves it, whichever is in front: a
     // fresh window (⌘N) may hold the focus while the main window has
     // changes from the last autosave interval. The window Quit was
@@ -374,6 +378,9 @@ pub fn run() {
         // HUD strips and tab dots for every window, polled off the UI
         // thread.
         claude::monitor::ClaudeMonitor::start(cx);
+        // Claude's hook events on today's socket (crossover build only).
+        #[cfg(feature = "crossover")]
+        crossover::notify_socket::start(cx);
         // The bell's beep reaches the speaker in the app only.
         bell::enable_sound(cx);
         claude::notify::enable_sound(cx);
