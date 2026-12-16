@@ -131,7 +131,9 @@ fn label(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usi
 
 fn activity(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> bool {
     handle
-        .update(vcx, |root, _, _| root.tabs().has_activity(ix))
+        .update(vcx, |root, _, _| {
+            root.tabs().badge(ix) == Some(kimbo_next::tabs::Badge::Bell)
+        })
         .expect("window open")
 }
 

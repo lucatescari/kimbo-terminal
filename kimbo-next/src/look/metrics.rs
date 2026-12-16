@@ -71,6 +71,17 @@ pub const TAB_CLOSE: f32 = 18.0;
 pub const TAB_CLOSE_ICON: f32 = 12.0;
 pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
+/// Reduced motion: the waiting dot's ring, outside the dot.
+pub const ACTIVITY_DOT_RING: f32 = 2.0;
+pub const ACTIVITY_DOT_RING_ALPHA: f32 = 0.40;
+/// A tab whose Claude waits for the user is filled `yellow` at this alpha.
+pub const TAB_WAITING_FILL_ALPHA: f32 = 0.14;
+/// The busy and waiting dots breathe: one cycle in these, down to this
+/// opacity and scale and back.
+pub const BUSY_BREATH_MS: u64 = 1400;
+pub const WAITING_BREATH_MS: u64 = 900;
+pub const BREATH_MIN_OPACITY: f32 = 0.4;
+pub const BREATH_MIN_SCALE: f32 = 0.78;
 pub const NEW_TAB_BUTTON: f32 = 30.0;
 pub const RUN_PILL_WIDTH: f32 = 260.0;
 pub const RUN_PILL_HEIGHT: f32 = 30.0;

@@ -15,12 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{px, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
-use kimbo_next::claude::activity::Activity;
+use kimbo_next::claude::activity::{Activity, PaneActivity};
 use kimbo_next::claude::hud::CopyTarget;
 use kimbo_next::claude::monitor::{ClaudeMonitor, MonitorEvent, HUD_POLL};
 use kimbo_next::claude::probe::ProcessTable;
 use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
 use kimbo_next::panes::{PaneId, SplitDirection};
+use kimbo_next::tabs::{tab_dot, Badge, TabDot};
 use kimbo_next::toast::{ToastInfo, ToastKind};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
@@ -695,4 +696,193 @@ async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
         assert_eq!(strip(&mut vcx, *pane), None, "pane {pane:?} kept its strip");
         assert_eq!(drawn(&mut vcx, handle, *pane), None);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Tab dot, badges and title glyphs (Task 6).
+
+#[test]
+fn dot_priority_matches_the_table() {
+    let a = |activity| PaneActivity {
+        activity,
+        reason: None,
+    };
+    assert_eq!(
+        tab_dot(&a(Activity::Waiting), Some(Badge::Perm)),
+        TabDot::Waiting
+    );
+    assert_eq!(tab_dot(&a(Activity::Busy), Some(Badge::Stop)), TabDot::Stop);
+    assert_eq!(tab_dot(&a(Activity::Busy), Some(Badge::Bell)), TabDot::Busy);
+    assert_eq!(tab_dot(&a(Activity::Idle), None), TabDot::Idle);
+    assert_eq!(tab_dot(&a(Activity::None), None), TabDot::None);
+    assert_eq!(tab_dot(&a(Activity::Idle), Some(Badge::Bell)), TabDot::Bell);
+    assert_eq!(tab_dot(&a(Activity::None), Some(Badge::Perm)), TabDot::Perm);
+    assert!(Badge::Bell < Badge::Stop && Badge::Stop < Badge::Perm);
+}
+
+fn badge(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    ix: usize,
+) -> Option<Badge> {
+    handle
+        .update(vcx, |root, _, _| root.tabs().badge(ix))
+        .unwrap()
+}
+
+fn dot(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> TabDot {
+    handle
+        .update(vcx, |root, _, cx| root.tabs().dot(ix, cx))
+        .unwrap()
+}
+
+fn label(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, ix: usize) -> String {
+    handle
+        .update(vcx, |root, _, _| root.tabs().label(ix))
+        .unwrap()
+}
+
+#[gpui::test]
+async fn badge_keeps_the_highest_and_clears_on_select(cx: &mut TestAppContext) {
+    let _fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    // Tab 0 is hidden now.
+    for b in [Badge::Bell, Badge::Perm, Badge::Stop] {
+        handle
+            .update(&mut vcx, |root, _, cx| root.set_tab_badge(0, b, cx))
+            .unwrap();
+    }
+    assert_eq!(badge(&mut vcx, handle, 0), Some(Badge::Perm));
+    assert_eq!(dot(&mut vcx, handle, 0), TabDot::Perm);
+    assert_eq!(badge(&mut vcx, handle, 1), None, "the other tab");
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    assert_eq!(badge(&mut vcx, handle, 0), None);
+    assert_eq!(dot(&mut vcx, handle, 0), TabDot::None);
+}
+
+/// Pane `view` prints `text` as written (the shell's printf).
+fn print(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, text: &str) {
+    let view = handle
+        .update(vcx, |root, _, _| root.tabs().active_view().cloned())
+        .unwrap()
+        .unwrap();
+    let line = format!("printf '{text}'\n");
+    let wrote = vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+    assert!(wrote, "the pane took the input");
+}
+
+/// Runs the test clock in small steps until `f` holds (the shell answers
+/// on its own thread).
+fn wait_for(
+    vcx: &mut VisualTestContext,
+    what: &str,
+    mut f: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !f(vcx) {
+        assert!(std::time::Instant::now() < deadline, "never: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        vcx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+async fn spinner_title_labels_and_busies(cx: &mut TestAppContext) {
+    let _fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    print(&mut vcx, handle, "\\033]2;⠙ codex\\007");
+    wait_for(&mut vcx, "the codex label", |vcx| {
+        label(vcx, handle, 0) == "codex"
+    });
+    assert_eq!(dot(&mut vcx, handle, 0), TabDot::Busy);
+
+    print(&mut vcx, handle, "\\033]2;✳ Claude\\007");
+    wait_for(&mut vcx, "the Claude label", |vcx| {
+        label(vcx, handle, 0) == "Claude"
+    });
+    assert_eq!(
+        dot(&mut vcx, handle, 0),
+        TabDot::None,
+        "Claude's glyph is not busy"
+    );
+}
+
+#[gpui::test]
+async fn waiting_tooltip_cut_at_120(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    let reason: String = (0..200)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    let pid_session = fx.claude_in(pid, "waiting");
+    // The fixture's reason, replaced by a long one.
+    let dir = fx.home.join(".claude/sessions");
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let body = std::fs::read_to_string(&path).unwrap();
+        if body.contains(&pid_session) {
+            std::fs::write(&path, body.replace("approve Bash", &reason)).unwrap();
+        }
+    }
+    tick(&mut vcx);
+    assert_eq!(activity(&mut vcx, &[pane]), Activity::Waiting);
+    assert_eq!(dot(&mut vcx, handle, 0), TabDot::Waiting);
+    let tip = handle
+        .update(&mut vcx, |root, _, cx| root.tabs().dot_tooltip(0, cx))
+        .unwrap();
+    let want = format!("{} ({})", label(&mut vcx, handle, 0), &reason[..120]);
+    assert_eq!(tip.as_deref(), Some(want.as_str()));
+}
+
+#[gpui::test]
+async fn pane_badge_clears_on_focus(cx: &mut TestAppContext) {
+    let _fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(SplitDirection::Right, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let both = panes(&mut vcx, handle, 0);
+    let (first, second) = (both[0].0, both[1].0);
+    // The new pane took the focus; badge the other one.
+    handle
+        .update(&mut vcx, |root, _, cx| {
+            root.set_pane_badge(0, first, Some(Badge::Stop), cx)
+        })
+        .unwrap();
+    let pane_badge = |vcx: &mut VisualTestContext, id: PaneId| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().panes(0).pane_badge(id))
+            .unwrap()
+    };
+    assert_eq!(pane_badge(&mut vcx, first), Some(Badge::Stop));
+    assert!(
+        laid_out(&mut vcx, format!("pane-badge-{}", first.0)).is_some(),
+        "the head shows the badge dot"
+    );
+    assert!(laid_out(&mut vcx, format!("pane-badge-{}", second.0)).is_none());
+
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.focus_pane(first, window, cx)
+        })
+        .unwrap();
+    assert_eq!(pane_badge(&mut vcx, first), None);
+    assert!(laid_out(&mut vcx, format!("pane-badge-{}", first.0)).is_none());
+    assert_eq!(
+        pane_badge(&mut vcx, second),
+        None,
+        "the other pane untouched"
+    );
 }

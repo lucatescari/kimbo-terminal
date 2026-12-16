@@ -1,5 +1,5 @@
 //! Claude's chrome on the real Metal renderer: the HUD strip's colours,
-//! the faded stale limits. Each test opens two windows and checks the one
+//! the faded stale limits, the waiting tab dot with and without motion. Each test opens two windows and checks the one
 //! it did not touch as well.
 //!
 //! The strips show fixture segments built by the real model
@@ -22,6 +22,7 @@ use image::RgbaImage;
 use kimbo_claude_statusline::{LimitWindow, RateLimits};
 use kimbo_config::look::{Color, LookTheme};
 use kimbo_next::claude::account::AccountInfo;
+use kimbo_next::claude::activity::{Activity, PaneActivity};
 use kimbo_next::claude::hud::{hud_segments, ClaudeStatus, HudPrefs};
 use kimbo_next::claude::monitor::{ClaudeMonitor, PaneClaude};
 use kimbo_next::data::DataPaths;
@@ -42,6 +43,7 @@ const BOARD: Size<Pixels> = Size {
 /// The brief's exact Kimbo Dark values.
 const DARK_FG: [u8; 4] = [0xF4, 0xF4, 0xF4, 255];
 const DARK_RED: [u8; 4] = [0xE3, 0x8C, 0x82, 255];
+const DARK_YELLOW: [u8; 4] = [0xDC, 0xC7, 0x93, 255];
 
 fn dark() -> LookTheme {
     builtin("kimbo-dark").expect("kimbo-dark is built in")
@@ -61,6 +63,11 @@ fn now_ms() -> u64 {
 /// A headless app in kimbo-dark with the settings store on a temporary
 /// `HOME`, whose panes hide the cursor and wait, the mascot at rest.
 fn app(tag: &str) -> HeadlessAppContext {
+    app_with(tag, true)
+}
+
+/// As [`app`]; `reduce`: reduced motion (the mascot breathes without it).
+fn app_with(tag: &str, reduce: bool) -> HeadlessAppContext {
     let mut cx = headless();
     probe::enable();
     probe::clear();
@@ -79,8 +86,8 @@ fn app(tag: &str) -> HeadlessAppContext {
     cx.update(|cx| {
         cx.set_global(launch);
         kimbo_next::mascot::view::take_app_start(cx);
-        cx.set_reduce_motion(true);
-        cx.set_global(kimbo_next::tab_drag::ReduceMotion(true));
+        cx.set_reduce_motion(reduce);
+        cx.set_global(kimbo_next::tab_drag::ReduceMotion(reduce));
     });
     cx
 }
@@ -338,11 +345,147 @@ fn stale_limits_are_dimmed() {
     assert_no_strip(&mut cx, b, strip, "stale");
 }
 
+/// Window `a` with a second tab in front, its first (hidden) tab's Claude
+/// waiting for the user.
+fn waiting_hidden_tab(cx: &mut HeadlessAppContext, a: WindowHandle<KimboWindow>) {
+    cx.update_window(a.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(kimbo_next::NewTab), cx)
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let pane = first_pane(cx, a);
+    cx.update_window(a.into(), |_, _, cx| {
+        ClaudeMonitor::show_activity_for_test(
+            cx,
+            pane,
+            PaneActivity {
+                activity: Activity::Waiting,
+                reason: Some("approve Bash".into()),
+            },
+        )
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// `colour` at `alpha` over an opaque `under`.
+fn tint(colour: Color, alpha: f32, under: [u8; 4]) -> [u8; 4] {
+    let mut c = colour;
+    c.a = (alpha * 255.0).round() as u8;
+    composite(c, under)
+}
+
+/// Window `b`, untouched, draws no tab dot.
+fn assert_no_dot(cx: &mut HeadlessAppContext, b: WindowHandle<KimboWindow>, who: &str) {
+    let _ = frame(cx, b);
+    assert!(
+        probe::bounds(b.window_id(), "tab-dot-0").is_none(),
+        "{who}: window B drew a tab dot"
+    );
+}
+
+fn waiting_dot_is_yellow_and_tinted() {
+    let t = dark().tokens;
+    assert_eq!(rgb(t.ansi[3]), DARK_YELLOW, "kimbo-dark's yellow");
+    let mut cx = app_with("waiting", false);
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    waiting_hidden_tab(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+
+    // The breath starts with the first frame; one whole cycle later the
+    // dot is back at full size and opacity.
+    let _ = frame(&mut cx, a);
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    let image = frame(&mut cx, a);
+    let dot = bounds(a, "tab-dot-0");
+    assert!(
+        probe::bounds(a.window_id(), "tab-dot-1").is_none(),
+        "the tab in front has no dot"
+    );
+    let chrome = composite(t.chrome, CLEAR);
+    let fill = tint(t.ansi[3], 0.14, chrome);
+    assert_within(
+        pixel(&image, scale, dot.center()),
+        DARK_YELLOW,
+        2,
+        "the waiting dot's centre is yellow",
+    );
+    let right = f32::from(dot.origin.x + dot.size.width) + 5.0;
+    assert_within(
+        pixel(&image, scale, gpui::point(px(right), dot.center().y)),
+        fill,
+        2,
+        "the waiting tab is filled yellow at 14 % over chrome",
+    );
+    // Halfway through a breath the dot is smaller and fainter.
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(450));
+    let half = frame(&mut cx, a);
+    let edge = gpui::point(dot.center().x + px(2.5), dot.center().y);
+    assert!(
+        distance(pixel(&half, scale, edge), pixel(&image, scale, edge)) > 8,
+        "the waiting dot breathes"
+    );
+    assert_no_dot(&mut cx, b, "waiting");
+}
+
+fn reduced_motion_waiting_has_a_ring() {
+    let t = dark().tokens;
+    let mut cx = app_with("ring", true);
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    waiting_hidden_tab(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+
+    let first = frame(&mut cx, a);
+    let dot = bounds(a, "tab-dot-0");
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(450));
+    let second = frame(&mut cx, a);
+    let around = Bounds::new(
+        dot.origin - gpui::point(px(4.0), px(4.0)),
+        dot.size + gpui::size(px(8.0), px(8.0)),
+    );
+    assert_eq!(
+        pixels_in(&first, scale, around),
+        pixels_in(&second, scale, around),
+        "the dot moved under reduced motion"
+    );
+    let chrome = composite(t.chrome, CLEAR);
+    let ring = tint(t.ansi[3], 0.40, tint(t.ansi[3], 0.14, chrome));
+    let at = gpui::point(dot.center().x + px(4.0), dot.center().y);
+    assert_within(
+        pixel(&second, scale, at),
+        ring,
+        3,
+        "the ring at radius 4 is yellow at 40 %",
+    );
+    assert_within(
+        pixel(&second, scale, dot.center()),
+        DARK_YELLOW,
+        2,
+        "the dot itself is yellow",
+    );
+    assert_no_dot(&mut cx, b, "ring");
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 2] = [
+    let tests: [(&str, fn()); 4] = [
         ("hud_colours_in_pixels", hud_colours_in_pixels),
         ("stale_limits_are_dimmed", stale_limits_are_dimmed),
+        (
+            "waiting_dot_is_yellow_and_tinted",
+            waiting_dot_is_yellow_and_tinted,
+        ),
+        (
+            "reduced_motion_waiting_has_a_ring",
+            reduced_motion_waiting_has_a_ring,
+        ),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);

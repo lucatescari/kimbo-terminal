@@ -282,6 +282,18 @@ impl ClaudeMonitor {
         });
     }
 
+    /// Test seam: shows `activity` as pane `id`'s, as an activity tick
+    /// would, for the Metal tests' tab dots. The next tick replaces it.
+    #[doc(hidden)]
+    pub fn show_activity_for_test(cx: &mut App, id: PaneId, activity: PaneActivity) {
+        if !cx.has_global::<ClaudeMonitor>() {
+            cx.set_global(ClaudeMonitor::default());
+        }
+        update_shown(cx, |shown| {
+            shown.activity.insert(id, activity);
+        });
+    }
+
     /// Forgets pane `id` (it closed): no HUD, no dot, no session.
     pub fn forget_pane(cx: &mut App, id: PaneId) {
         update_shown(cx, |shown| {

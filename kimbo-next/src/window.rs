@@ -38,7 +38,7 @@ use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
-use crate::tabs::{PaneInfo, Tabs};
+use crate::tabs::{Badge, PaneInfo, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
@@ -1055,6 +1055,28 @@ impl KimboWindow {
     /// The drop hint's text as last drawn, if shown.
     pub fn drop_hint_shown(&self) -> Option<&str> {
         self.drop_hint_shown.as_deref()
+    }
+
+    /// Gives tab `ix` `badge` (the more urgent one stays) and redraws.
+    pub fn set_tab_badge(&mut self, ix: usize, badge: Badge, cx: &mut Context<Self>) {
+        if self.tabs.set_badge(ix, badge) {
+            cx.notify();
+        }
+    }
+
+    /// Sets the badge of pane `pane` of tab `ix` (`None` clears it) and
+    /// redraws. Nothing for an unknown tab.
+    pub fn set_pane_badge(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        badge: Option<Badge>,
+        cx: &mut Context<Self>,
+    ) {
+        if ix < self.tabs.len() {
+            self.tabs.panes_mut(ix).set_pane_badge(pane, badge);
+            cx.notify();
+        }
     }
 
     /// The texts pane `pane`'s HUD strip showed in the last frame; `None`

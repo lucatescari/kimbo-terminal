@@ -27,8 +27,10 @@
 //! `term_view`); the tab handles what it re-emits, knowing which pane sent
 //! it. The latest title from any of its panes labels the tab, as today's
 //! `setTabTitle` does (else the basename of the focused pane's cwd, else
-//! the shell's name), an OSC 7 folder is kept for its pane, a bell in a
-//! hidden tab gives it activity (a dot in the tab row) until it is shown, an OSC 52 clipboard write goes to the
+//! the shell's name; a title's activity glyph is stripped by
+//! [`classify_title`]), an OSC 7 folder is kept for its pane, a bell in a
+//! hidden tab gives it [`Badge::Bell`] (a dot in the tab row, see
+//! [`Tabs::dot`]) until it is shown, an OSC 52 clipboard write goes to the
 //! system clipboard (reads are answered empty by the engine, ruling P6), a
 //! notification is logged. A shell that exited leaves its pane open with
 //! "[Process exited]" under its output (the view writes it, as today's
@@ -45,6 +47,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::claude::activity::{Activity, PaneActivity};
+use crate::claude::monitor::ClaudeMonitor;
+use crate::claude::title::classify_title;
 use crate::controls::{perform, WindowControl};
 use crate::engine::{ClipboardKind, EngineEvent};
 use crate::look::{self, Look};
@@ -57,6 +62,49 @@ use crate::KimboWindow;
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Entity, Task, WeakEntity, Window};
 use kimbo_config::look::TerminalFont;
+
+/// Something that happened in a tab or pane the user has not looked at
+/// since, least to most urgent (the order is the priority).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Badge {
+    /// The bell rang.
+    Bell,
+    /// Claude finished.
+    Stop,
+    /// Claude needs permission.
+    Perm,
+}
+
+/// What a tab's dot slot shows (spike 1c), from its Claude activity and its
+/// badge ([`tab_dot`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabDot {
+    None,
+    Idle,
+    Busy,
+    Bell,
+    Stop,
+    Perm,
+    Waiting,
+}
+
+/// The dot for a tab whose most urgent pane does `activity` and which
+/// carries `badge`: waiting, then the permission badge, the stop badge,
+/// busy, the bell badge, idle.
+pub fn tab_dot(activity: &PaneActivity, badge: Option<Badge>) -> TabDot {
+    match (activity.activity, badge) {
+        (Activity::Waiting, _) => TabDot::Waiting,
+        (_, Some(Badge::Perm)) => TabDot::Perm,
+        (_, Some(Badge::Stop)) => TabDot::Stop,
+        (Activity::Busy, _) => TabDot::Busy,
+        (_, Some(Badge::Bell)) => TabDot::Bell,
+        (Activity::Idle, None) => TabDot::Idle,
+        (Activity::None, None) => TabDot::None,
+    }
+}
+
+/// A dot tooltip's reason is cut to this many characters.
+pub const DOT_REASON_MAX: usize = 120;
 
 /// A hidden tab is hibernated once it has been hidden this long...
 pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
@@ -117,8 +165,9 @@ struct Tab {
     /// A fixed title that wins over the programs' titles. Carried through
     /// sessions.
     title_override: Option<String>,
-    /// A bell rang while the tab was hidden.
-    bell: bool,
+    /// The most urgent thing that happened since the tab was last
+    /// selected ([`Tabs::set_badge`]).
+    badge: Option<Badge>,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
     /// Wall time of the last `hibernate()` call, which runs on the UI
@@ -219,6 +268,12 @@ impl Tabs {
     /// The panes of tab `ix`. Panics when there is no such tab.
     pub fn panes(&self, ix: usize) -> &PaneGroup {
         &self.tabs[ix].panes
+    }
+
+    /// The panes of tab `ix`, to change. Panics when there is no such
+    /// tab.
+    pub(crate) fn panes_mut(&mut self, ix: usize) -> &mut PaneGroup {
+        &mut self.tabs[ix].panes
     }
 
     /// The name tab `ix` shows: the user's name for it, else its title
@@ -323,9 +378,43 @@ impl Tabs {
         )
     }
 
-    /// Tab `ix` rang the bell while hidden and has not been shown since.
-    pub fn has_activity(&self, ix: usize) -> bool {
-        self.tabs[ix].bell
+    /// Gives tab `ix` `badge`, keeping the more urgent of it and the one
+    /// it has. Returns whether the badge changed. Selecting the tab
+    /// clears it.
+    pub fn set_badge(&mut self, ix: usize, badge: Badge) -> bool {
+        match self.tabs.get_mut(ix) {
+            Some(tab) if tab.badge.is_none_or(|old| old < badge) => {
+                tab.badge = Some(badge);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Tab `ix`'s badge, if any.
+    pub fn badge(&self, ix: usize) -> Option<Badge> {
+        self.tabs.get(ix)?.badge
+    }
+
+    /// The dot tab `ix` shows: its panes' Claude activity (the monitor)
+    /// and its badge, by [`tab_dot`].
+    pub fn dot(&self, ix: usize, cx: &App) -> TabDot {
+        let Some(tab) = self.tabs.get(ix) else {
+            return TabDot::None;
+        };
+        let activity = ClaudeMonitor::global(cx).tab_activity_for(&tab.panes.ids());
+        tab_dot(&activity, tab.badge)
+    }
+
+    /// The dot's tooltip: `<label> (<reason>)`, the reason cut at
+    /// [`DOT_REASON_MAX`] characters; `None` without a reason.
+    pub fn dot_tooltip(&self, ix: usize, cx: &App) -> Option<String> {
+        let tab = self.tabs.get(ix)?;
+        let reason = ClaudeMonitor::global(cx)
+            .tab_activity_for(&tab.panes.ids())
+            .reason?;
+        let reason: String = reason.chars().take(DOT_REASON_MAX).collect();
+        Some(format!("{} ({reason})", self.label(ix)))
     }
 
     /// Records the working folder of tab `ix`'s focused pane, which labels
@@ -488,7 +577,7 @@ impl Tabs {
             opened_in: cwd,
             user_name: None,
             title_override: None,
-            bell: false,
+            badge: None,
             hidden: None,
             hibernate_took: None,
         });
@@ -709,7 +798,7 @@ impl Tabs {
                 opened_in: first_dir,
                 user_name,
                 title_override,
-                bell: false,
+                badge: None,
                 hidden: None,
                 hibernate_took: None,
             },
@@ -776,6 +865,7 @@ impl Tabs {
             pid,
             osc7: None,
             polled: start_cwd,
+            badge: None,
             _events: events,
         }
     }
@@ -938,7 +1028,7 @@ impl Tabs {
         if was_focused && tab == self.active {
             self.focus_active(window, cx);
         }
-        crate::claude::monitor::ClaudeMonitor::forget_pane(cx, pane);
+        ClaudeMonitor::forget_pane(cx, pane);
         cx.notify();
         drop(slot);
         false
@@ -1101,7 +1191,7 @@ impl Tabs {
     fn show(&mut self, ix: usize, cx: &mut Context<KimboWindow>) {
         let tab = &mut self.tabs[ix];
         let was_hidden = tab.hidden.take().is_some();
-        tab.bell = false;
+        tab.badge = None;
         for (_, slot) in tab.panes.slots_mut() {
             slot.view.update(cx, |view, cx| view.set_visible(true, cx));
             if was_hidden {
@@ -1260,16 +1350,19 @@ impl Tabs {
         match event {
             // Any pane's title labels the tab, the latest one winning.
             EngineEvent::Title(title) => {
-                crate::claude::monitor::ClaudeMonitor::note_title(cx, pane, title);
-                let title = (!title.is_empty()).then(|| title.clone());
+                ClaudeMonitor::note_title(cx, pane, title);
+                // Codex's spinner and Claude's glyphs say what the program
+                // does (the dot shows it), not what the tab is.
+                let title = classify_title(title).title;
+                let title = (!title.is_empty()).then_some(title);
                 if tab.title != title {
                     tab.title = title;
                     cx.notify();
                 }
             }
             EngineEvent::Bell => {
-                if tab.hidden.is_some() && !tab.bell {
-                    tab.bell = true;
+                if tab.hidden.is_some() && tab.badge.is_none_or(|b| b < Badge::Bell) {
+                    tab.badge = Some(Badge::Bell);
                     cx.notify();
                 }
             }

@@ -198,6 +198,7 @@ impl Ctx<'_> {
                     info,
                     self.window_active && focused_pane,
                     focused_pane,
+                    panes.pane_badge(id),
                     self.look,
                 ))
         });
