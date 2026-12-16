@@ -10,7 +10,7 @@ use gpui::{
 
 use super::metrics::{
     ICON_SIZE, KEY_CAP_HEIGHT, KEY_CAP_MIN_WIDTH, KEY_CAP_PAD_X, LINE, RADIUS_KBD, RADIUS_SM,
-    SHADOW_BLUR, SHADOW_OFFSET_Y, SHADOW_RING_ALPHA,
+    SHADOW_RING_ALPHA,
 };
 use super::{current, text, Icon, Look, TokenKey};
 
@@ -103,29 +103,26 @@ pub fn icon_button(
 }
 
 /// The edge and shadow of a floating layer (dialogs, popovers, find bar,
-/// toast): 1 px `line-strong`, a ring in `fg` at 4 %, and `0 24px 64px` in
-/// `shadow`.
+/// toast): 1 px `line-strong`, a ring in `fg` at 4 %, and the kit's two
+/// black shadows (`0 1px 2px` and `0 8px 24px`, both at 0.3).
 pub fn floating_layer<E: Styled>(look: &Look, el: E) -> E {
     let mut ring = look.color(TokenKey::Fg);
     ring.a *= SHADOW_RING_ALPHA;
+    let mut shadows = vec![BoxShadow {
+        color: ring,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(LINE),
+        inset: false,
+    }];
+    shadows.extend(
+        crate::ui::tokens::FLOATING_SHADOWS
+            .iter()
+            .map(|l| l.shadow()),
+    );
     el.border(px(LINE))
         .border_color(look.color(TokenKey::LineStrong))
-        .shadow(vec![
-            BoxShadow {
-                color: ring,
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(LINE),
-                inset: false,
-            },
-            BoxShadow {
-                color: look.color(TokenKey::Shadow),
-                offset: point(px(0.0), px(SHADOW_OFFSET_Y)),
-                blur_radius: px(SHADOW_BLUR),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-        ])
+        .shadow(shadows)
 }
 
 /// The view of a tooltip: a small floating layer, `surface`, radius `sm`,

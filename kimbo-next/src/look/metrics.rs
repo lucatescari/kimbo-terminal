@@ -24,11 +24,9 @@ pub const RADIUS_PILL: f32 = 9999.0;
 
 /// `line` and `line-strong` hairlines: 1 logical px.
 pub const LINE: f32 = 1.0;
-/// Floating layers: a ring in `fg` at this alpha...
+/// Floating layers: a ring in `fg` at this alpha, plus the kit's two
+/// layered shadows (`ui::tokens::FLOATING_SHADOWS`).
 pub const SHADOW_RING_ALPHA: f32 = 0.04;
-/// ...plus `0 24px 64px` in `shadow`.
-pub const SHADOW_OFFSET_Y: f32 = 24.0;
-pub const SHADOW_BLUR: f32 = 64.0;
 
 // ---- Window ----------------------------------------------------------------
 

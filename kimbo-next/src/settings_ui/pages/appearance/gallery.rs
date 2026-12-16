@@ -13,13 +13,10 @@ use gpui::{
 use kimbo_config::community::CommunityThemeEntry;
 use kimbo_config::look::Base;
 
-use super::grid::{
-    by_line_of, preview, GRID_COLUMNS, GRID_GAP, META_GAP, META_PAD_BOTTOM, META_PAD_TOP,
-    META_PAD_X, NAME_SIZE, NO_MATCH, STATUS_PAD_Y,
-};
-use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
+use super::grid::{by_line_of, preview, GRID_COLUMNS, GRID_GAP, NO_MATCH, STATUS_PAD_Y};
+use crate::look::metrics::{LINE, RADIUS_PILL};
 use crate::look::widgets::{
-    button, context, swallow_mouse, tab_moves, ButtonKind, Press, Probe, BUTTON_CONTEXT,
+    button, context, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
 };
 use crate::look::{self, text, Look, TokenKey};
 use crate::settings::{self, model::ThemePickerMode};
@@ -29,6 +26,7 @@ use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::ThemeLibrary;
 use crate::themes::preview::PreviewColors;
 use crate::toast::{self, Toast};
+use crate::ui::selectable_card;
 use crate::KimboWindow;
 
 pub(super) const GALLERY: &str = "Community gallery";
@@ -372,59 +370,25 @@ fn install_pill(
 }
 
 fn card(entry: &CommunityThemeEntry, busy: bool, focus: &FocusHandle, look: &Look) -> AnyElement {
-    let selector = format!("gallery-card-{}", entry.slug);
     let colours = PreviewColors::from_swatches(&entry.swatches);
     let author = (!entry.author.is_empty()).then_some(entry.author.as_str());
     let version = (!entry.version.is_empty()).then_some(entry.version.as_str());
-    let el = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector({
-            let selector = selector.clone();
-            move || selector
-        })
-        .probe(selector)
-        .role(Role::Group)
-        .aria_label(SharedString::from(card_label(entry)))
-        .relative()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .rounded(px(RADIUS_CARD))
-        .overflow_hidden()
-        .bg(look.color(TokenKey::Surface))
-        .child(preview(&colours, look, false))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(META_GAP))
-                .pt(px(META_PAD_TOP))
-                .px(px(META_PAD_X))
-                .pb(px(META_PAD_BOTTOM))
-                .child(
-                    text::body(div())
-                        .text_size(px(NAME_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(look.color(TokenKey::Fg))
-                        .child(entry.name.clone()),
-                )
-                .when_some(
-                    by_line_of("gallery-author", &entry.slug, author, version, look),
-                    |el, by| el.child(by),
-                ),
-        )
-        // The ring over the card, so the preview does not cover it.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(RADIUS_CARD))
-                .border(px(LINE))
-                .border_color(look.color(TokenKey::LineStrong)),
-        )
-        .child(install_pill(entry, busy, focus, look));
-    // A grid item that clips collapses to no height; the wrapper does not.
-    swallow_mouse(div().min_w_0()).child(el).into_any_element()
+    // The kit's card, never the chosen one: its Install pill has the keys.
+    selectable_card(
+        format!("gallery-card-{}", entry.slug),
+        card_label(entry),
+        entry.name.clone(),
+    )
+    .media(preview(&colours, look, false))
+    .meta(by_line_of(
+        "gallery-author",
+        &entry.slug,
+        author,
+        version,
+        look,
+    ))
+    .overlay(install_pill(entry, busy, focus, look))
+    .into_any_element()
 }
 
 #[cfg(test)]

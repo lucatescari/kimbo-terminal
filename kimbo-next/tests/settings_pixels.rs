@@ -628,9 +628,9 @@ fn theme_cards_preview_their_theme() {
                     scale,
                     at(left(card) + 0.25 / scale, top(card) + 130.0),
                 ),
-                composite(t.fg, composite(t.surface, surface)),
+                composite(t.accent, composite(t.surface, surface)),
                 1,
-                &format!("{slug}: the selected card's ring is fg"),
+                &format!("{slug}: the selected card's ring is accent"),
             );
         },
     );
@@ -1509,6 +1509,101 @@ fn skin_card_ring_is_accent() {
     );
 }
 
+/// The select menu's shadow falls off smoothly: along a line out from the
+/// menu's right edge every channel only rises back to the ground (the
+/// shadow darkens toward the menu), and in the dark theme, where 8-bit
+/// banding showed, no two neighbouring device pixels differ by more than
+/// one level.
+fn select_shadow_falls_off_without_bands() {
+    for_themes(
+        "shadow",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let dark = theme.tokens.bg.r < 128;
+            let trigger_name = format!("select:{POSITION_LABEL}");
+            let _ = reveal(cx, window, &trigger_name);
+            let trigger = bounds(window, &trigger_name);
+            click(cx, window, trigger.center());
+            let image = frame(cx, window);
+            let scale = scale_factor(cx, window);
+            let menu = bounds(window, &format!("listbox:{POSITION_LABEL}"));
+            let y = centre_y(menu);
+            // Past the 1 px ring, out over the content's right padding.
+            let (from, to) = ((right(menu) + 2.0) * scale, (right(menu) + 34.0) * scale);
+            let line: Vec<[u8; 4]> = (from as u32..to as u32)
+                .map(|x| image.get_pixel(x, (y * scale) as u32).0)
+                .collect();
+            for pair in line.windows(2) {
+                let (near, far) = (pair[0], pair[1]);
+                for c in 0..3 {
+                    assert!(
+                        far[c] >= near[c],
+                        "{slug}: the shadow darkens again going out: {near:?} then {far:?}"
+                    );
+                    if dark {
+                        assert!(
+                            near[c].abs_diff(far[c]) <= 1,
+                            "{slug}: a band in the shadow: {near:?} then {far:?} (line {line:?})"
+                        );
+                    }
+                }
+            }
+            let (first, last) = (line[0], line[line.len() - 1]);
+            assert!(
+                (0..3).any(|c| last[c] > first[c]),
+                "{slug}: there is a shadow by the menu: {first:?} vs ground {last:?}"
+            );
+        },
+    );
+}
+
+/// The theme card and the skin card are one component: their selected
+/// rings sample the same colours, device pixel by device pixel, from the
+/// outer edge into the card, so they have the same width and colour.
+fn theme_and_skin_card_rings_match() {
+    for_themes(
+        "rings",
+        BOARD,
+        SettingsPage::Appearance,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let sample = |cx: &mut HeadlessAppContext, name: &str| {
+                let image = reveal(cx, window, name);
+                let card = bounds(window, name);
+                let n = (kimbo_next::ui::CARD_RING * scale).round() as u32 + 2;
+                let x0 = (left(card) * scale).round() as u32;
+                let y = ((top(card) + 130.0) * scale) as u32;
+                let px: Vec<[u8; 4]> = (0..n).map(|i| image.get_pixel(x0 + i, y).0).collect();
+                (px, content_surface(&image, scale))
+            };
+            let (theme_ring, surface) = sample(cx, &format!("theme-card-{slug}"));
+            let (skin_ring, _) = sample(cx, "skin-card:classic");
+            let ring = composite(t.accent, composite(t.surface, surface));
+            let inner = composite(t.surface, surface);
+            let width = (kimbo_next::ui::CARD_RING * scale).round() as usize;
+            for (i, (a, b)) in theme_ring.iter().zip(&skin_ring).enumerate() {
+                assert_within(
+                    *a,
+                    *b,
+                    1,
+                    &format!("{slug}: device pixel {i} of the two rings"),
+                );
+                let want = if i < width { ring } else { inner };
+                assert_within(
+                    *a,
+                    want,
+                    2,
+                    &format!("{slug}: device pixel {i} of the ring"),
+                );
+            }
+        },
+    );
+}
+
 fn theme_switch_recolours_open_settings_in_both_windows() {
     let [dark, light] = themes();
     let mut cx = app_in(&dark, "switch-both");
@@ -1548,7 +1643,15 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 23] = [
+    let tests: [(&str, fn()); 25] = [
+        (
+            "select_shadow_falls_off_without_bands",
+            select_shadow_falls_off_without_bands,
+        ),
+        (
+            "theme_and_skin_card_rings_match",
+            theme_and_skin_card_rings_match,
+        ),
         ("switch_knob_glides_mid_frame", switch_knob_glides_mid_frame),
         (
             "reduced_motion_makes_the_kit_instant",

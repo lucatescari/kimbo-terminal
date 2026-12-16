@@ -19,9 +19,7 @@ use kimbo_config::look::Base;
 
 use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::ui::icon;
-use crate::look::widgets::{
-    context, swallow_mouse, tab_moves, Press, Probe, Select, SelectEvent, BUTTON_CONTEXT,
-};
+use crate::look::widgets::{context, swallow_mouse, Select, SelectEvent, BUTTON_CONTEXT};
 use crate::look::{self, text, Icon, Look, TokenKey};
 use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::settings::{self, model::ThemePickerMode};
@@ -30,6 +28,7 @@ use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};
 use crate::themes::preview::PreviewColors;
 use crate::toast::{self, Toast};
+use crate::ui::selectable_card;
 use crate::KimboWindow;
 
 /// The grid's label, and its radio group's name.
@@ -63,7 +62,7 @@ const SEARCH_ICON: f32 = 16.0;
 // The board's theme card.
 pub(super) const GRID_COLUMNS: u16 = 3;
 pub(super) const GRID_GAP: f32 = 12.0;
-const PREVIEW_HEIGHT: f32 = 112.0;
+pub(super) const PREVIEW_HEIGHT: f32 = 112.0;
 const PREVIEW_PAD_Y: f32 = 12.0;
 const PREVIEW_PAD_X: f32 = 14.0;
 const PREVIEW_TEXT: f32 = 11.0;
@@ -82,17 +81,7 @@ const BLOCK_H: f32 = 12.0;
 /// card's outer edge and takes the card's full radius: a smaller one would
 /// leave a sliver outside the ring's outer curve.
 pub(super) const PREVIEW_RADIUS: f32 = RADIUS_CARD;
-pub(super) const META_PAD_TOP: f32 = 10.0;
-pub(super) const META_PAD_X: f32 = 14.0;
-pub(super) const META_PAD_BOTTOM: f32 = 12.0;
-pub(super) const META_GAP: f32 = 2.0;
-pub(super) const NAME_SIZE: f32 = 14.0;
-const NAME_GAP: f32 = 8.0;
 const BY_SIZE: f32 = 12.0;
-const PILL_HEIGHT: f32 = 18.0;
-const PILL_PAD_X: f32 = 7.0;
-const PILL_TEXT: f32 = 11.0;
-const RING_SELECTED: f32 = 1.5;
 
 // The uninstall X (my call, same tokens).
 const X_SIZE: f32 = 20.0;
@@ -505,22 +494,9 @@ pub(super) fn preview(p: &PreviewColors, look: &Look, bottom_line: bool) -> impl
         )
 }
 
-/// The `Active` pill (the palette's Themes rows show it too).
+/// The `Active` badge (the kit's; the palette's Themes rows show it too).
 pub(crate) fn active_pill(slug: &str, look: &Look) -> impl IntoElement {
-    let selector = format!("theme-active:{slug}");
-    div()
-        .debug_selector(move || selector)
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(PILL_HEIGHT))
-        .px(px(PILL_PAD_X))
-        .rounded(px(RADIUS_PILL))
-        .bg(look.color(TokenKey::Accent))
-        .text_color(look.color(TokenKey::OnAccent))
-        .text_size(px(PILL_TEXT))
-        .line_height(px(PILL_HEIGHT))
-        .child("Active")
+    crate::ui::active_badge(format!("theme-active:{slug}"), look)
 }
 
 /// Makes `slug` the configured theme (applied live in every window).
@@ -741,23 +717,7 @@ fn card(
     view: &WeakEntity<SettingsView>,
 ) -> AnyElement {
     let slug = theme.slug.clone();
-    let selector = format!("theme-card-{slug}");
-    let (on_press, on_click, on_remove) = (slug.clone(), slug.clone(), slug.clone());
-    let ring = if st.selected {
-        (RING_SELECTED, look.color(TokenKey::Fg))
-    } else {
-        (LINE, look.color(TokenKey::LineStrong))
-    };
-    let mut name = div().flex().items_center().gap(px(NAME_GAP)).child(
-        text::body(div())
-            .text_size(px(NAME_SIZE))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(look.color(TokenKey::Fg))
-            .child(theme.name.clone()),
-    );
-    if st.selected {
-        name = name.child(active_pill(&slug, look));
-    }
+    let (on_pick, on_remove) = (slug.clone(), slug.clone());
     let hover_state = state.clone();
     let hover_view = view.clone();
     let (remove_state, remove_view) = (state.clone(), view.clone());
@@ -766,82 +726,47 @@ fn card(
     } else {
         context(BUTTON_CONTEXT)
     };
+    let hint = card_hint(theme, st.armed);
+    let removable = theme.removable;
     let hover_slug = slug.clone();
-    let el = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector({
-            let selector = selector.clone();
-            move || selector
-        })
-        .probe(selector)
-        .role(Role::RadioButton)
-        .aria_label(SharedString::from(card_label(theme)))
-        .aria_selected(st.selected)
-        .when_some(card_hint(theme, st.armed), |el, hint| {
+    let mut card = selectable_card(
+        format!("theme-card-{slug}"),
+        card_label(theme),
+        theme.name.clone(),
+    )
+    .selected(st.selected, format!("theme-active:{slug}"))
+    .media(preview(&theme.preview, look, true))
+    .meta(by_line(theme, look))
+    .track_focus(focus)
+    .key_context(key_context)
+    .on_pick(move |_, cx| pick(&on_pick, cx))
+    .on_hover(move |hovered, _, cx| {
+        {
+            let mut s = hover_state.borrow_mut();
+            if hovered {
+                s.hovered = Some(hover_slug.clone());
+            } else if s.hovered.as_deref() == Some(hover_slug.as_str()) {
+                s.hovered = None;
+            } else {
+                return;
+            }
+        }
+        redraw(&hover_view, cx);
+    })
+    .extend(move |el| {
+        el.when_some(hint, |el, hint| {
             el.aria_description(hint).aria_keyshortcuts("Delete")
         })
-        .track_focus(focus)
-        .tab_index(0)
-        .key_context(key_context)
-        .relative()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .rounded(px(RADIUS_CARD))
-        .overflow_hidden()
-        .bg(look.color(TokenKey::Surface))
-        .cursor_pointer()
-        .child(preview(&theme.preview, look, true))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(META_GAP))
-                .pt(px(META_PAD_TOP))
-                .px(px(META_PAD_X))
-                .pb(px(META_PAD_BOTTOM))
-                .child(name)
-                .when_some(by_line(theme, look), |el, by| el.child(by)),
-        )
-        // The ring over the card, so the preview does not cover it.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(RADIUS_CARD))
-                .border(px(ring.0))
-                .border_color(ring.1),
-        )
-        .when(st.show_x, |el| {
-            el.child(uninstall_x(theme, st.armed, look, state, view))
-        })
-        .on_hover(move |hovered, _, cx| {
-            {
-                let mut s = hover_state.borrow_mut();
-                if *hovered {
-                    s.hovered = Some(hover_slug.clone());
-                } else if s.hovered.as_deref() == Some(hover_slug.as_str()) {
-                    s.hovered = None;
-                } else {
-                    return;
-                }
-            }
-            redraw(&hover_view, cx);
-        })
-        .on_action(move |_: &Press, _, cx| pick(&on_press, cx))
-        .when(theme.removable, |el| {
+        .when(removable, |el| {
             el.on_action(move |_: &RemoveTheme, window, cx| {
                 press_x(&on_remove, &remove_state, &remove_view, window, cx)
             })
         })
-        .on_click(move |event: &ClickEvent, _, cx| {
-            if !event.is_keyboard() {
-                pick(&on_click, cx)
-            }
-        });
-    swallow_mouse(div().min_w_0())
-        .child(tab_moves(el))
-        .into_any_element()
+    });
+    if st.show_x {
+        card = card.overlay(uninstall_x(theme, st.armed, look, state, view));
+    }
+    card.into_any_element()
 }
 
 #[cfg(test)]
