@@ -19,7 +19,8 @@ use super::grid::{
 };
 use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::widgets::{
-    button, context, section_label, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
+    button, context, section_label, swallow_mouse, tab_moves, ButtonKind, Press, Probe,
+    BUTTON_CONTEXT,
 };
 use crate::look::{self, text, Look, TokenKey};
 use crate::settings::{self, model::ThemePickerMode};
@@ -384,7 +385,11 @@ fn card(entry: &CommunityThemeEntry, busy: bool, focus: &FocusHandle, look: &Loo
     let version = (!entry.version.is_empty()).then_some(entry.version.as_str());
     let el = div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector)
+        .debug_selector({
+            let selector = selector.clone();
+            move || selector
+        })
+        .probe(selector)
         .role(Role::Group)
         .aria_label(SharedString::from(card_label(entry)))
         .relative()
