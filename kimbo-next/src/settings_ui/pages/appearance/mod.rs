@@ -1,7 +1,6 @@
 //! Appearance: density, the app icon, notifications and the themes
-//! (today's page, plus App icon, Pane border and Fit tabs, Kimbo Next
-//! settings). The mascot's
-//! skin is on the Kimbo page.
+//! (today's page, plus App icon, Pane border, Fit tabs and Glass tab bar,
+//! Kimbo Next settings). The mascot's skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
 //! ([`grid`]), then the community gallery, Create theme… and Import from
@@ -38,6 +37,8 @@ pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
 pub const PANE_BORDER: &str = "Border around a single pane";
 /// The fitted tabs switch (a Kimbo Next setting).
 pub const FIT_TABS: &str = "Fit tabs to their titles";
+/// The glass tab bar switch (a Kimbo Next setting).
+pub const GLASS_BAR: &str = "Glass tab bar";
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
@@ -45,6 +46,7 @@ pub(super) struct Appearance {
     position: gpui::Entity<Select>,
     pane_border_focus: FocusHandle,
     fit_tabs_focus: FocusHandle,
+    glass_bar_focus: FocusHandle,
     grid: Grid,
     gallery: Gallery,
     _subscriptions: Vec<Subscription>,
@@ -82,6 +84,7 @@ impl Appearance {
             position,
             pane_border_focus: cx.focus_handle(),
             fit_tabs_focus: cx.focus_handle(),
+            glass_bar_focus: cx.focus_handle(),
             grid: Grid::new(cx),
             gallery: Gallery::new(cx),
             _subscriptions: subscriptions,
@@ -149,8 +152,17 @@ impl PageBody for Appearance {
         .track_focus(&self.fit_tabs_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.tabs_fit_titles = on))
         .into_any_element();
-        // App icon, the pane border and fitted tabs (not in today's app)
-        // sit after Density.
+        let glass_bar = switch(
+            "appearance-glass-bar",
+            current.prefs.glass_tab_bar,
+            false,
+            GLASS_BAR,
+        )
+        .track_focus(&self.glass_bar_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.glass_tab_bar = on))
+        .into_any_element();
+        // App icon, the pane border, fitted tabs and the glass tab bar (not
+        // in today's app) sit after Density.
         vec![
             Section {
                 label: Some("Appearance".into()),
@@ -172,6 +184,11 @@ impl PageBody for Appearance {
                         FIT_TABS,
                         "Makes each tab only as wide as its title needs, never wider than now.",
                         fit_tabs,
+                    ),
+                    row(
+                        GLASS_BAR,
+                        "Lets a frosted view of what is behind the window show through the title bar and tabs.",
+                        glass_bar,
                     ),
                 ],
             },
@@ -214,6 +231,7 @@ impl PageBody for Appearance {
         let mut out = vec![
             (PANE_BORDER.into(), self.pane_border_focus.clone()),
             (FIT_TABS.into(), self.fit_tabs_focus.clone()),
+            (GLASS_BAR.into(), self.glass_bar_focus.clone()),
             (POSITION.into(), self.position.focus_handle(cx)),
         ];
         out.extend(self.grid.controls(cx));

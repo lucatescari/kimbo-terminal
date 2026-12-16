@@ -4137,6 +4137,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "App icon",
                 "Border around a single pane",
                 "Fit tabs to their titles",
+                "Glass tab bar",
                 "Notification position",
             ],
         ),

@@ -1,6 +1,6 @@
 //! Title bar and traffic light colours.
 
-use gpui::{rgb, rgba, Rgba};
+use gpui::{rgb, rgba, Hsla, Rgba};
 
 use super::geometry::TrafficLight;
 use crate::look::{Look, TokenKey};
@@ -36,10 +36,67 @@ pub fn light_ring(focused: bool, hovered_group: bool, look: &Look) -> Option<Rgb
     }
 }
 
-/// The bar: the look's `chrome` token, its alpha multiplied by the window
-/// opacity.
+/// How much of the window's material the glass tab bar's tint covers:
+/// the `chrome` token's own alpha times this (or times the window
+/// opacity, when that is lower).
+pub const GLASS_TINT: f32 = 0.55;
+/// The glass tab bar's tab fills (the tab in front, a hovered tab): the
+/// token's alpha times this, so the pill is a denser frost than the bar.
+pub const GLASS_FILL: f32 = 0.8;
+// The pill is a denser frost than the bar.
+const _: () = assert!(GLASS_FILL > GLASS_TINT);
+
+/// The bar (title bar and tab row): the look's `chrome` token, its alpha
+/// multiplied by the window opacity. With the glass tab bar, never more
+/// than [`GLASS_TINT`] of the token's alpha, so the window's frosted
+/// material (the vibrancy behind gpui's view) shows through even when the
+/// terminal is opaque.
 pub fn bar_background(look: &Look) -> Rgba {
-    look.rgba(TokenKey::Chrome)
+    let mut c = look.rgba(TokenKey::Chrome);
+    if look.glass_bar {
+        let token = f32::from(look.tokens().get(TokenKey::Chrome).a) / 255.0;
+        c.a = c.a.min(token * GLASS_TINT);
+    }
+    c
+}
+
+/// The line under the bar's last row: `line`, or `line-strong` with the
+/// glass tab bar (a crisp edge where the frost meets the terminal).
+pub fn bar_edge(look: &Look) -> Rgba {
+    if look.glass_bar {
+        look.rgba(TokenKey::LineStrong)
+    } else {
+        look.rgba(TokenKey::Line)
+    }
+}
+
+/// The line between the title bar and the tab row: `line`, or none with
+/// the glass tab bar (the two rows read as one pane of glass).
+pub fn bar_divider(look: &Look) -> Option<Rgba> {
+    (!look.glass_bar).then(|| look.rgba(TokenKey::Line))
+}
+
+/// A tab's fill (`fill` as the tab row picks it): as it is, or at
+/// [`GLASS_FILL`] of its alpha with the glass tab bar.
+pub fn tab_fill(fill: Hsla, look: &Look) -> Hsla {
+    if look.glass_bar {
+        Hsla {
+            a: fill.a * GLASS_FILL,
+            ..fill
+        }
+    } else {
+        fill
+    }
+}
+
+/// The ring of the tab in front: `line`, or `line-strong` with the glass
+/// tab bar (the frosted pill's edge).
+pub fn tab_ring(look: &Look) -> Hsla {
+    if look.glass_bar {
+        look.color(TokenKey::LineStrong)
+    } else {
+        look.color(TokenKey::Line)
+    }
 }
 
 /// The look's `fg` token.
@@ -152,6 +209,51 @@ mod tests {
         assert!(close(bar_background(&look("kimbo-dark", -1.0)).a, 0.0));
         let light = bar_background(&look("kimbo-light", 1.0));
         assert!(light.r > 0.5, "light theme bar should be light");
+    }
+
+    fn glass(slug: &str, opacity: f32) -> Look {
+        Look {
+            glass_bar: true,
+            ..look(slug, opacity)
+        }
+    }
+
+    /// The glass bar keeps the `chrome` colour and lets the material show
+    /// through at full opacity; a lower window opacity still wins.
+    #[test]
+    fn glass_bar_is_the_chrome_tint_over_the_material() {
+        for slug in ["kimbo-dark", "kimbo-light"] {
+            let opaque = bar_background(&look(slug, 1.0));
+            let frosted = bar_background(&glass(slug, 1.0));
+            assert_eq!(
+                (frosted.r, frosted.g, frosted.b),
+                (opaque.r, opaque.g, opaque.b),
+                "{slug}: the chrome token's colour"
+            );
+            assert!(close(opaque.a, 1.0), "{slug}: off, the bar is opaque");
+            assert!(close(frosted.a, GLASS_TINT), "{slug}: alpha {}", frosted.a);
+            assert!(close(bar_background(&glass(slug, 0.3)).a, 0.3));
+        }
+    }
+
+    #[test]
+    fn glass_bar_edges_and_tabs() {
+        let off = look("kimbo-dark", 1.0);
+        let on = glass("kimbo-dark", 1.0);
+        assert_eq!(bar_edge(&off), off.rgba(TokenKey::Line));
+        assert_eq!(bar_edge(&on), on.rgba(TokenKey::LineStrong));
+        assert_eq!(bar_divider(&off), Some(off.rgba(TokenKey::Line)));
+        assert_eq!(bar_divider(&on), None, "one pane of glass");
+        assert_eq!(tab_ring(&off), off.color(TokenKey::Line));
+        assert_eq!(tab_ring(&on), on.color(TokenKey::LineStrong));
+        let hover = off.color(TokenKey::Hover);
+        assert_eq!(tab_fill(hover, &off), hover);
+        let frosted = tab_fill(hover, &on);
+        assert_eq!(
+            (frosted.h, frosted.s, frosted.l),
+            (hover.h, hover.s, hover.l)
+        );
+        assert!(close(frosted.a, GLASS_FILL));
     }
 
     #[test]

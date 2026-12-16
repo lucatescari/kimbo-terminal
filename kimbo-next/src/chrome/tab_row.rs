@@ -20,9 +20,10 @@ use gpui::{
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
+use super::colors::{bar_background, bar_edge, tab_fill, tab_ring};
 use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
-use super::{drag_press, hairline};
+use super::{bar_hairline, drag_press};
 use crate::keys::keymap::{chord_for_action, with_chord};
 use crate::look::metrics::{
     ACTIVITY_DOT, ACTIVITY_DOT_RING, ACTIVITY_DOT_RING_ALPHA, BREATH_MIN_OPACITY, BREATH_MIN_SCALE,
@@ -235,9 +236,9 @@ fn tab_shell(
         .h(px(TAB_HEIGHT))
         .overflow_hidden()
         .rounded_full()
-        .when_some(fill, |el, fill| el.bg(faded(fill, shown)))
+        .when_some(fill, |el, fill| el.bg(tab_fill(faded(fill, shown), look)))
         .when(slot.active * shown > 0.0, |el| {
-            el.child(ring(faded(look.color(TokenKey::Line), slot.active * shown)))
+            el.child(ring(faded(tab_ring(look), slot.active * shown)))
         })
         .child(
             div()
@@ -764,7 +765,7 @@ pub fn tab_row(
                 .items_center()
                 .gap(px(TAB_GAP))
                 .overflow_hidden()
-                .bg(look.color(TokenKey::Chrome))
+                .bg(bar_background(look))
                 .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
                     drag_press(event.click_count, window, cx)
                 })
@@ -773,6 +774,6 @@ pub fn tab_row(
                 .child(div().flex_1())
                 .child(run_pill(look, cx)),
         )
-        .child(hairline(look))
+        .child(bar_hairline(look, Some(bar_edge(look))))
         .into_any_element()
 }

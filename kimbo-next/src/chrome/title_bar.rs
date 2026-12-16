@@ -12,13 +12,13 @@ use gpui::{
     Rgba, Role, SharedString, Window,
 };
 
-use super::colors::{bar_background, brighten, light_color, light_ring, mix};
+use super::colors::{bar_background, bar_divider, brighten, light_color, light_ring, mix};
 use super::geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHT_DIAMETER,
     TITLE_BAR_HEIGHT,
 };
 use super::glyphs::{glyph_color, glyph_path};
-use super::{drag_press, hairline};
+use super::{bar_hairline, drag_press};
 use crate::keys::keymap::with_chord;
 use crate::look::metrics::{
     LINE, RADIUS_SM, TITLE_BAR_PAD_LEFT, TITLE_BAR_PAD_RIGHT, TITLE_BUTTON, TITLE_BUTTON_GAP,
@@ -227,7 +227,8 @@ impl TitleBar {
         self.glyph_fade.value_at(cx.background_executor().now())
     }
 
-    /// Bar background: the look's `chrome` at the window opacity.
+    /// Bar background: the look's `chrome` at the window opacity (a glass
+    /// tint with the glass tab bar).
     pub fn background(&self) -> Rgba {
         bar_background(&self.look)
     }
@@ -488,6 +489,6 @@ impl Render for TitleBar {
                             .child(settings),
                     ),
             )
-            .child(hairline(look))
+            .child(bar_hairline(look, bar_divider(look)))
     }
 }

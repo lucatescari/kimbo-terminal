@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Kimbo 2: a rebuilt Kimbo, native and faster.** Your settings, themes and tabs come along.
+- **Kimbo 2: a glass tab bar, if you like it.** Settings, Appearance, Glass tab bar lets a frosted view of what is behind the window show through the title bar and tabs, tinted with your theme, even when the terminal is opaque. It is off by default.
 - **Kimbo 2: smaller tabs, if you like them.** Settings, Appearance, Fit tabs to their titles makes each tab only as wide as its title needs. Tabs never get wider than they are now. It is off by default.
 - **Kimbo 2: a border around a single pane, if you like it.** Settings, Appearance, Border around a single pane outlines the focused pane even when the tab has only one. It is off by default.
 - **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.

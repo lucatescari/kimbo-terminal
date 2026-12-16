@@ -28,6 +28,10 @@ pub struct Look {
     pub theme: LookTheme,
     /// Window opacity, 0..1: multiplies the alpha of `bg` and `chrome`.
     pub opacity: f32,
+    /// The glass tab bar (the `glassTabBar` setting): the title bar and
+    /// tab row let the window's frosted material show through
+    /// (`chrome::colors::bar_background`).
+    pub glass_bar: bool,
     pub font: TerminalFont,
     pub mascot: MascotSettings,
     /// The installed themes, in the library's order.
@@ -60,6 +64,7 @@ impl Look {
         Look {
             theme: kimbo_dark(),
             opacity: 1.0,
+            glass_bar: false,
             font: TerminalFont::default(),
             mascot: MascotSettings::default(),
             themes,
@@ -139,6 +144,12 @@ pub fn set_mascot(cx: &mut App, mascot: MascotSettings) {
 /// Sets the window opacity of every window, clamped to 0..1.
 pub fn set_opacity(cx: &mut App, opacity: f32) {
     cx.global_mut::<Look>().opacity = opacity.clamp(0.0, 1.0);
+    cx.refresh_windows();
+}
+
+/// Turns the glass tab bar on or off in every window.
+pub fn set_glass_bar(cx: &mut App, on: bool) {
+    cx.global_mut::<Look>().glass_bar = on;
     cx.refresh_windows();
 }
 
