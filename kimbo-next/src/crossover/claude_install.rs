@@ -789,12 +789,14 @@ impl ClaudeInstaller {
         let wrapper_s = Self::wrapper_str(&wrapper);
         let action = decide_statusline_action(current.as_deref(), &wrapper_s);
         let planned = status_line_of(current.as_deref());
+        let mut wrote_backup = false;
         match &action {
             StatusLineAction::AlreadyOurs => return Ok(action),
             StatusLineAction::AskFirst(_) if !force => return Ok(action),
             StatusLineAction::AskFirst(_) => {
                 self.require_sidecar(STATUSLINE_SIDECAR)?;
                 if let Some(prior) = planned.clone() {
+                    wrote_backup = true;
                     let backup = StatusLineBackup {
                         saved_at_ms: now_ms(),
                         original_status_line: prior,
@@ -808,20 +810,37 @@ impl ClaudeInstaller {
             }
             StatusLineAction::InstallSilently => self.require_sidecar(STATUSLINE_SIDECAR)?,
         }
-        self.write_wrapper(&wrapper, &self.statusline_body())?;
-        let current = self.read_settings()?;
-        self.edit_settings(current, |cur| {
-            // A statusLine set since the plan (and not Kimbo's) is the
-            // user's new choice: never replaced unasked.
-            if status_line_of(cur) != planned
-                && decide_statusline_action(cur, &wrapper_s) != StatusLineAction::AlreadyOurs
-            {
-                bail!("the statusLine changed while Kimbo installed its own; left unchanged");
+        let installed = (|| {
+            self.write_wrapper(&wrapper, &self.statusline_body())?;
+            let current = self.read_settings()?;
+            self.edit_settings(current, |cur| {
+                // A statusLine set since the plan (and not Kimbo's) is the
+                // user's new choice: never replaced unasked.
+                if status_line_of(cur) != planned
+                    && decide_statusline_action(cur, &wrapper_s) != StatusLineAction::AlreadyOurs
+                {
+                    bail!("the statusLine changed while Kimbo installed its own; left unchanged");
+                }
+                install_statusline_into_settings(cur, &wrapper_s)
+                    .map(Some)
+                    .map_err(|e| anyhow!(e))
+            })
+        })();
+        if let Err(e) = installed {
+            // Nothing was replaced: a backup kept now would put back a
+            // statusLine Kimbo never took.
+            if wrote_backup {
+                if let Err(rm) = remove_if_there(&self.backup_path()) {
+                    log::warn!("stale statusLine backup kept: {rm:#}");
+                }
             }
-            install_statusline_into_settings(cur, &wrapper_s)
-                .map(Some)
-                .map_err(|e| anyhow!(e))
-        })?;
+            return Err(e);
+        }
+        if action == StatusLineAction::InstallSilently {
+            // There was no statusLine: an older backup is stale, and
+            // removing Kimbo's later must leave none.
+            remove_if_there(&self.backup_path())?;
+        }
         Ok(action)
     }
 
@@ -1535,6 +1554,55 @@ mod tests {
         })));
         assert!(home.installer().install_statusline(true).is_err());
         assert_eq!(std::fs::read_to_string(home.settings()).unwrap(), theirs);
+    }
+
+    /// A forced install whose settings edit fails leaves no backup: a
+    /// later removal must not put back a statusLine Kimbo never replaced.
+    #[test]
+    fn a_failed_forced_install_leaves_no_backup() {
+        let home = Home::new();
+        let first = r#"{"statusLine":{"type":"command","command":"/u/one.sh"}}"#;
+        std::fs::write(home.settings(), first).unwrap();
+        let path = home.settings();
+        let second = r#"{"statusLine":{"type":"command","command":"/u/two.sh"}}"#;
+        let mut fired = false;
+        set_before_rename(Some(Box::new(move || {
+            if !fired {
+                fired = true;
+                std::fs::write(&path, second).unwrap();
+            }
+        })));
+        let inst = home.installer();
+        assert!(inst.install_statusline(true).is_err());
+        assert_eq!(std::fs::read_to_string(home.settings()).unwrap(), second);
+        assert!(
+            !inst.backup_path().exists(),
+            "a stale backup of /u/one.sh stayed"
+        );
+    }
+
+    /// Installing over no statusLine drops an old backup, so removing
+    /// Kimbo's later leaves none rather than an old one.
+    #[test]
+    fn a_silent_install_drops_an_old_backup() {
+        let home = Home::new();
+        std::fs::write(home.settings(), "{}").unwrap();
+        let inst = home.installer();
+        std::fs::create_dir_all(inst.backup_path().parent().unwrap()).unwrap();
+        std::fs::write(
+            inst.backup_path(),
+            r#"{"saved_at_ms":1,"original_status_line":{"type":"command","command":"/u/old.sh"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            inst.install_statusline(false).unwrap(),
+            StatusLineAction::InstallSilently
+        );
+        assert!(!inst.backup_path().exists());
+        inst.uninstall_statusline().unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(home.settings()).unwrap()).unwrap();
+        assert!(v.get("statusLine").is_none(), "{v}");
     }
 
     /// Settings over a temp home, with notification prefs `stop` and
