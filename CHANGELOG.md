@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Kimbo 2: clearer key caps.** Shortcut keys read better: brighter text, a firmer edge and larger ⌘ ⇧ ⌥ symbols. On the Keybindings page each shortcut is one cap that brightens when you point at its row.
 - **Kimbo 2: no more "Run a command" box in the tab row.** The tabs get its room. ⌘K still opens the command palette.
 - **Kimbo 2 uses less CPU while Claude runs.** Watching for Claude branches and forks no longer starts a login shell every few seconds. Kimbo finds `claude` once and asks it for the session list only when Claude's sessions changed.
 - **Kimbo 2 uses less CPU while idle.** The Claude panel no longer lists every process on your Mac every two seconds. It looks only at the programs running in your panes, and reads Claude's settings file again only when it changed.
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Kimbo 2: the Keybindings page keeps its spacing.** On long Settings pages the gap under the description shrank to nothing.
 - **Kimbo 2: the breathing tab dot is smooth and stays centred.** The dot shrank in whole pixel steps, so it stuttered, and every other step sat half a pixel up and to the left. It now scales smoothly about its centre.
 - **Kimbo 2: no more "U" squares in Settings, Workspaces.** Each scan directory had a square with a letter meant to stand for the folder. For folders stored as full paths it showed "U" (from `/Users`) on every row. The square is gone; each row shows the folder name and its path.
 - **Kimbo 2: ⌘W closes the pane, not the whole tab.** Some config files from early Kimbo versions bind Close tab to ⌘W. Kimbo 2 then gave ⌘W to Close tab and left Close pane with no shortcut, so ⌘W in a split closed every pane. A shortcut in the config file can no longer take a key from an action you did not change, the same rule the Keybindings page follows. ⌘W closes the pane again and ⌘⇧W the tab.

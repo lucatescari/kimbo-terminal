@@ -14,20 +14,35 @@ use super::metrics::{
 };
 use super::{current, text, Icon, Look, TokenKey};
 
-/// A key cap (`⌘K`): `raised`, 1 px `line`, `mono_meta` in `fg-2`. Reads
-/// the current [`Look`] when drawn.
+/// A key cap (`⌘K`): `raised`, a 1 px `line-strong` edge with a 2 px
+/// bottom so it reads as a key, `mono_meta` in `fg`. Modifier and arrow
+/// symbols are drawn a size up, as they come out small beside letters in
+/// Geist Mono. Reads the current [`Look`] when drawn.
 #[derive(IntoElement)]
 pub struct KeyCap {
     label: SharedString,
     height: f32,
     color: TokenKey,
+    hover_group: Option<SharedString>,
+}
+
+/// The size of a modifier or arrow symbol in a cap (letters are 11).
+const KEY_CAP_SYMBOL_SIZE: f32 = 13.0;
+
+/// Whether `c` is drawn at [`KEY_CAP_SYMBOL_SIZE`].
+fn is_key_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '⌘' | '⌥' | '⇧' | '⌃' | '↑' | '↓' | '←' | '→' | '⏎' | '⌫' | '⌦' | '⇥'
+    )
 }
 
 pub fn key_cap(label: impl Into<SharedString>) -> KeyCap {
     KeyCap {
         label: label.into(),
         height: KEY_CAP_HEIGHT,
-        color: TokenKey::Fg2,
+        color: TokenKey::Fg,
+        hover_group: None,
     }
 }
 
@@ -39,11 +54,32 @@ impl KeyCap {
         self
     }
 
-    /// The label in `color` instead of `fg-2` (the welcome's inline cap).
+    /// The label in `color` instead of `fg`.
     pub fn color(mut self, color: TokenKey) -> Self {
         self.color = color;
         self
     }
+
+    /// Brightens (a `hover` fill, an `fg-3` edge) while the pointer is over
+    /// the element of gpui group `group`, as on a Keybindings row.
+    pub fn hover_group(mut self, group: impl Into<SharedString>) -> Self {
+        self.hover_group = Some(group.into());
+        self
+    }
+}
+
+/// `label` cut into runs of symbols and of other characters, each with
+/// whether it is symbols.
+fn key_cap_runs(label: &str) -> Vec<(String, bool)> {
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    for c in label.chars() {
+        let symbol = is_key_symbol(c);
+        match runs.last_mut() {
+            Some((run, s)) if *s == symbol => run.push(c),
+            _ => runs.push((c.to_string(), symbol)),
+        }
+    }
+    runs
 }
 
 impl RenderOnce for KeyCap {
@@ -60,9 +96,18 @@ impl RenderOnce for KeyCap {
             .rounded(px(RADIUS_KBD))
             .bg(look.color(TokenKey::Raised))
             .border(px(LINE))
-            .border_color(look.color(TokenKey::Line))
+            .border_b(px(2.0 * LINE))
+            .border_color(look.color(TokenKey::LineStrong))
             .text_color(look.color(self.color))
-            .child(self.label)
+            .when_some(self.hover_group, |el, group| {
+                let (fill, edge) = (look.color(TokenKey::Hover), look.color(TokenKey::Fg3));
+                el.group_hover(group, move |s| s.bg(fill).border_color(edge))
+            })
+            .children(key_cap_runs(&self.label).into_iter().map(|(run, symbol)| {
+                div()
+                    .when(symbol, |el| el.text_size(px(KEY_CAP_SYMBOL_SIZE)))
+                    .child(run)
+            }))
     }
 }
 

@@ -592,6 +592,7 @@ impl SettingsView {
             let words = description_words(description, self.page.description_code());
             children.push(
                 text::body(div())
+                    .debug_selector(|| "settings-description".into())
                     .mt(px(DESCRIPTION_MARGIN_TOP))
                     .flex()
                     .flex_wrap()
@@ -660,7 +661,10 @@ impl SettingsView {
             .track_scroll(&self.content_scroll)
             .py(px(CONTENT_PAD_Y))
             .px(px(CONTENT_PAD_X))
-            .children(children)
+            // An inner column that never shrinks: in the scrolling column a
+            // long page (Keybinds) otherwise squeezed its children to fit,
+            // and the gap under the description went to zero.
+            .child(div().flex().flex_col().flex_none().children(children))
     }
 }
 
