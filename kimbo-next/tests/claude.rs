@@ -1132,6 +1132,69 @@ async fn branch_opens_the_original_in_a_split(cx: &mut TestAppContext) {
     assert_eq!(panes(&mut avcx, a, 0).len(), 2);
 }
 
+/// A branch's split that lands after the user moved to another tab (the
+/// lineage job ended late) still opens in the pane's tab, but drawn
+/// hidden, as every pane of a tab in the back; it shows when the tab
+/// comes back. The tab in front is untouched.
+#[gpui::test]
+async fn a_late_split_into_a_tab_in_the_back_is_hidden(cx: &mut TestAppContext) {
+    let _fx = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, _) = panes(&mut vcx, handle, 0)[0];
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    let (front, _) = panes(&mut vcx, handle, 1)[0];
+    let opened = handle
+        .update(&mut vcx, |root, window, cx| {
+            root.open_lineage(
+                pane,
+                vec!["/bin/cat".into()],
+                kimbo_next::settings::model::SplitTarget::Vertical,
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    assert!(opened, "the split opens");
+    vcx.run_until_parked();
+    let back = panes(&mut vcx, handle, 0);
+    assert_eq!(back.len(), 2);
+    let visible = |vcx: &mut VisualTestContext, tab: usize, id: PaneId| {
+        handle
+            .update(vcx, |root, _, cx| {
+                root.tabs()
+                    .panes(tab)
+                    .view(id)
+                    .unwrap()
+                    .read(cx)
+                    .is_visible()
+            })
+            .unwrap()
+    };
+    let new = back[1].0;
+    assert!(
+        !visible(&mut vcx, 0, new),
+        "the new pane of a tab in the back is drawn"
+    );
+    assert!(!visible(&mut vcx, 0, pane));
+    assert!(visible(&mut vcx, 1, front), "the tab in front was touched");
+    assert_eq!(
+        handle
+            .update(&mut vcx, |root, _, _| root.tabs().active())
+            .unwrap(),
+        1
+    );
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(visible(&mut vcx, 0, new), "back in front, the split shows");
+}
+
 #[gpui::test]
 async fn fork_target_tab(cx: &mut TestAppContext) {
     let fx = install_lineage(cx, |s| {

@@ -979,6 +979,12 @@ impl Tabs {
         let new = PaneId::next();
         let shell = shell_name(shell.as_deref());
         let slot = Self::make_slot(tab_id, new, pane, shell, &font, &look, window, cx);
+        // A tab in the back (a Claude branch whose job ended after the
+        // user moved on): the new pane is hidden like the rest of it, and
+        // shows when the tab comes back.
+        if ix != self.active {
+            slot.view.update(cx, |view, cx| view.set_visible(false, cx));
+        }
         let panes = &mut self.tabs[ix].panes;
         if !panes.split(target, direction, new, SplitId::next(), slot) {
             anyhow::bail!("the pane is not in its tab");
