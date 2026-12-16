@@ -458,24 +458,27 @@ async fn option_as_alt_still_sends_escape_when_chosen(cx: &mut TestAppContext) {
 }
 
 /// ⌘V pastes the clipboard, bracketed when the program asked (mode 2004).
-/// A newline stays a newline inside the brackets.
+/// A newline is a CR inside the brackets too, and CRLF one CR, as
+/// xterm.js pastes (`prepareTextForTerminal`).
 #[gpui::test]
 async fn cmd_v_pastes_bracketed(cx: &mut TestAppContext) {
     install(cx, &hex_script("\\033[?2004h"));
     let (_handle, mut vcx, view) = open_hex(cx).await;
-    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\nyou".into())));
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\nyou\r\n".into())));
     vcx.simulate_keystrokes("cmd-v");
-    expect_received(&mut vcx, &view, b"\x1b[200~hi\nyou\x1b[201~");
+    expect_received(&mut vcx, &view, b"\x1b[200~hi\ryou\r\x1b[201~");
 }
 
-/// Without bracketed paste a newline is sent as Enter (CR).
+/// Without bracketed paste a newline is sent as Enter (CR), and CRLF as
+/// one Enter.
 #[gpui::test]
 async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
     install(cx, &hex_script(""));
     let (_handle, mut vcx, view) = open_hex(cx).await;
-    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb".into())));
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb\r\nc".into())));
     vcx.simulate_keystrokes("cmd-v");
-    expect_received(&mut vcx, &view, b"a\rb");
+    expect_received(&mut vcx, &view, b"a\rb\rc");
+    expect_nothing_more(&mut vcx, &view, b"a\rb\rc");
 }
 
 /// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): today's app

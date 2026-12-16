@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.
+- **Kimbo Next preview: pasting text with Windows line endings.** Each line now presses Enter once, as in this app, not twice. Inside a bracketed paste, line endings are now sent the way this app sends them.
 
 ## 1.2.9 - 2026-12-16
 
