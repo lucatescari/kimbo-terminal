@@ -166,12 +166,13 @@ pub(crate) fn toast_layer(
                     ))
                 })
                 .when(!leaving, |el| {
-                    el.on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(f) = &on_click {
-                            f(window, cx);
-                        }
-                        this.dismiss_toast(id, cx);
-                    }))
+                    el.cursor(crate::ui::cursor::control(false))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(f) = &on_click {
+                                f(window, cx);
+                            }
+                            this.dismiss_toast(id, cx);
+                        }))
                 })
                 .relative();
             // Towards the edge the stack sits at: down at the bottom.

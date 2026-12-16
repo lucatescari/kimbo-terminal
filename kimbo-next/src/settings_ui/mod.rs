@@ -501,6 +501,7 @@ impl SettingsView {
                     .child("Close"),
             )
             .child(key_cap("esc"))
+            .cursor(crate::ui::cursor::control(false))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Dismiss)));
         div()
             .id("settings-nav")

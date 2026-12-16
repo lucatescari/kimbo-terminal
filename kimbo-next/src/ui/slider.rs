@@ -337,6 +337,12 @@ impl Render for Slider {
                     ),
             )
             .child(knob);
+        let track = super::cursor::set(
+            track,
+            super::cursor::control(false),
+            format!("slider-track:{track_label}"),
+            window,
+        );
         let shown = (self.format)(self.value);
         let row = div()
             .id("slider")
