@@ -376,7 +376,8 @@ impl TerminalView {
         paint.current_color = self.match_current_color;
         paint.current_color.a *= alpha;
         if let Some(span) = current_span {
-            paint.current_glyphs = self.current_glyphs(&span, origin, window);
+            (paint.current_glyphs, paint.current_drawn) =
+                self.current_glyphs(&span, origin, window);
         }
     }
 
@@ -388,13 +389,17 @@ impl TerminalView {
         span: &Span,
         origin: gpui::Point<gpui::Pixels>,
         window: &mut gpui::Window,
-    ) -> Vec<(gpui::Point<gpui::Pixels>, gpui::ShapedLine)> {
+    ) -> (
+        Vec<(gpui::Point<gpui::Pixels>, gpui::ShapedLine)>,
+        Vec<super::overlay::DrawnAt>,
+    ) {
         let offset = isize::try_from(self.drawn_offset).unwrap_or(isize::MAX);
         let mut colors = self.colors.clone();
         colors.foreground = self.on_match_current;
         let text_system = window.text_system().clone();
         let cell = self.cell_size();
         let mut glyphs = Vec::new();
+        let mut drawn = Vec::new();
         for y in span.start.y..=span.end.y {
             let Some(snap) = usize::try_from(y + offset)
                 .ok()
@@ -438,8 +443,15 @@ impl TerminalView {
                 );
                 glyphs.push((at, segment.line));
             }
+            for d in shaped.drawn {
+                let at = gpui::point(
+                    origin.x + cell.width * f32::from(d.col),
+                    origin.y + cell.height * screen as f32,
+                );
+                drawn.push((gpui::Bounds::new(at, cell), d.c, d.color.into()));
+            }
         }
-        glyphs
+        (glyphs, drawn)
     }
 
     /// A match's last cell, widened to the second cell of a wide character

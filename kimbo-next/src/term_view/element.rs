@@ -15,6 +15,7 @@ use gpui::{
     Style, TextAlign, Window,
 };
 
+use super::cell_glyphs;
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
 use crate::chrome::scrollbar::SCROLLBAR_RADIUS;
@@ -249,13 +250,16 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         |col: u16, row: usize| point(origin.x + cw * f32::from(col), origin.y + ch * row as f32);
 
     // Every background first, so a glyph that overhangs its cell (italics)
-    // is not covered by the next row's background.
+    // is not covered by the next row's background. Each run's edges are
+    // on whole device pixels, so neighbouring runs and the shapes drawn
+    // for block and powerline characters meet without a seam.
+    let scale = window.scale_factor();
     for (y, row) in frame.rows.iter().enumerate() {
         for run in &row.backgrounds {
             let at = cell_origin(run.start, y);
             let width = cw * f32::from(run.end - run.start);
             window.paint_quad(fill(
-                Bounds::new(at, gpui::size(width, ch)),
+                cell_glyphs::snap_bounds(Bounds::new(at, gpui::size(width, ch)), scale),
                 gpui::Hsla::from(run.color),
             ));
         }
@@ -276,6 +280,19 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     }
     for bounds in &frame.overlay.current {
         window.paint_quad(fill(*bounds, frame.overlay.current_color).corner_radii(radius));
+    }
+
+    // Block elements, box lines and powerline separators, as shapes.
+    for (y, row) in frame.rows.iter().enumerate() {
+        for drawn in &row.drawn {
+            let at = cell_origin(drawn.col, y);
+            cell_glyphs::paint(
+                drawn.c,
+                Bounds::new(at, gpui::size(cw, ch)),
+                drawn.color.into(),
+                window,
+            );
+        }
     }
 
     for (y, row) in frame.rows.iter().enumerate() {
@@ -313,6 +330,10 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         });
     }
 
+    for (cell, c, color) in &frame.overlay.current_drawn {
+        cell_glyphs::paint(*c, *cell, *color, window);
+    }
+
     // Inline images over their cells, clipped to the grid.
     for paint in &frame.overlay.images {
         if let Err(error) = window.paint_image(
@@ -342,8 +363,12 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
             bounds,
             color,
             glyph,
+            shape,
         }) => {
             window.paint_quad(fill(*bounds, *color));
+            if let Some((c, on_cursor)) = shape {
+                cell_glyphs::paint(*c, *bounds, *on_cursor, window);
+            }
             if let Some(glyph) = glyph {
                 let bounds = *bounds;
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
