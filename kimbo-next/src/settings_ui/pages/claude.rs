@@ -104,6 +104,9 @@ struct State {
     hooks: Hooks,
     /// The hooks button's busy label while an install or removal runs.
     hooks_busy: Option<&'static str>,
+    /// The installer job whose hooks state the row shows (crossover).
+    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
+    hooks_seq: u64,
     /// The rate-limit shim is being installed or removed.
     rate_busy: bool,
     refresh: Refresh,
@@ -117,6 +120,7 @@ impl Default for State {
         State {
             hooks: Hooks::Unknown,
             hooks_busy: None,
+            hooks_seq: 0,
             rate_busy: false,
             refresh: Refresh::Idle,
             refresh_generation: 0,
@@ -236,10 +240,15 @@ impl Claude {
             };
             let state = self.state.clone();
             cx.spawn(async move |view: WeakEntity<SettingsView>, cx| {
-                let status = cx
-                    .background_spawn(async move { installer.hooks_status() })
+                let (seq, status) = cx
+                    .background_spawn(async move { installer.exclusive(|i| i.hooks_status()) })
                     .await;
-                state.borrow_mut().hooks = hooks_of(status);
+                let mut s = state.borrow_mut();
+                if seq > s.hooks_seq {
+                    s.hooks_seq = seq;
+                    s.hooks = hooks_of(status);
+                }
+                drop(s);
                 let _ = view.update(cx, |_, cx| cx.notify());
             })
             .detach();
@@ -445,13 +454,15 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
     let state = state.clone();
     let view = view.clone();
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let result = cx
+        let (_, result) = cx
             .background_spawn(async move {
-                if on {
-                    installer.install_statusline(true).map(Some)
-                } else {
-                    installer.uninstall_statusline().map(|()| None)
-                }
+                installer.exclusive(|i| {
+                    if on {
+                        i.install_statusline(true).map(Some)
+                    } else {
+                        i.uninstall_statusline().map(|()| None)
+                    }
+                })
             })
             .await;
         state.borrow_mut().rate_busy = false;
@@ -488,24 +499,15 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
 
 /// Today's `syncHookInstall`, in the background: hooks go in when either
 /// notification is on and they are not installed, and come out when both
-/// are off and they are there. Then the row shows the new state.
+/// are off and they are there. The job queues behind a running one and
+/// reads the prefs when it runs, so it acts on the latest switch. Then
+/// the row shows the new state.
 #[cfg(feature = "crossover")]
 fn sync_hooks(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
-    let prefs = &settings::current(cx).prefs;
-    let wants = prefs.notify_on_stop == Tri::On || prefs.notify_on_permission == Tri::On;
-    run_hooks(state, view, cx, None, move |installer| {
-        let status = installer.hooks_status();
-        if wants && status != shared::HookStatus::Installed {
-            installer
-                .install_hooks()
-                .map(|_| ())
-                .map_err(|e| ("install", e))
-        } else if !wants && status != shared::HookStatus::NotInstalled {
-            installer.uninstall_hooks().map_err(|e| ("uninstall", e))
-        } else {
-            Ok(())
-        }
-    });
+    if let Some(installer) = shared::installer(cx) {
+        installer.note_prefs(shared::ClaudePrefs::of(&settings::current(cx).prefs));
+    }
+    run_hooks(state, view, cx, None, |installer| installer.sync_hooks());
 }
 
 /// The hooks row's button: Install, Reinstall or Uninstall.
@@ -549,24 +551,37 @@ fn run_hooks(
     let Some(installer) = shared::installer(cx) else {
         return;
     };
-    if state.borrow().hooks_busy.is_some() {
-        return;
+    if busy.is_some() {
+        // The button again while its job runs: one is enough.
+        if state.borrow().hooks_busy.is_some() {
+            return;
+        }
+        state.borrow_mut().hooks_busy = busy;
     }
-    state.borrow_mut().hooks_busy = busy;
     redraw(view, cx);
     let state = state.clone();
     let view = view.clone();
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let (result, status) = cx
+        // One installer job at a time: a switch flipped while another job
+        // runs waits for it, then syncs from the prefs as they are then.
+        let (seq, (result, status)) = cx
             .background_spawn(async move {
-                let result = job(&installer);
-                (result, installer.hooks_status())
+                installer.exclusive(|i| {
+                    let result = job(i);
+                    (result, i.hooks_status())
+                })
             })
             .await;
         {
             let mut s = state.borrow_mut();
-            s.hooks_busy = None;
-            s.hooks = hooks_of(status);
+            if busy.is_some() {
+                s.hooks_busy = None;
+            }
+            // The state the last job left (jobs may report out of order).
+            if seq > s.hooks_seq {
+                s.hooks_seq = seq;
+                s.hooks = hooks_of(status);
+            }
         }
         cx.update(|cx| {
             if let Err((verb, e)) = result {

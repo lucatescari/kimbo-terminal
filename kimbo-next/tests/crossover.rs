@@ -2163,6 +2163,124 @@ mod claude_install {
         assert_eq!(errors, ["Couldn't install Claude hooks"]);
     }
 
+    /// A click on `at` handed to the window (move, down, up, each in its
+    /// own update as AppKit delivers them): unlike `simulate_click`,
+    /// nothing runs in between, so a job the click starts is still
+    /// running when the next tap lands. Then a frame, so the next tap
+    /// sees the new state.
+    fn tap(vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        vcx.update(|window, cx| {
+            let none = gpui::Modifiers::none();
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: none,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: at,
+                    modifiers: none,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        });
+        vcx.update(|window, cx| {
+            let none = gpui::Modifiers::none();
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: at,
+                    modifiers: none,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        vcx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Whether the hooks are in Claude's settings (both events).
+    fn hooks_in(app: &App) -> bool {
+        let v = json(&app.tmp.settings());
+        let notify = app.tmp.claude().join("kimbo-notify.sh");
+        ["Stop", "Notification"].iter().all(|event| {
+            v.pointer(&format!("/hooks/{event}"))
+                .and_then(|a| a.as_array())
+                .is_some_and(|a| {
+                    a.iter().any(|e| {
+                        e.pointer("/hooks/0/command").and_then(|c| c.as_str())
+                            == Some(notify.to_str().unwrap())
+                    })
+                })
+        })
+    }
+
+    /// Installer jobs run one at a time and each acts on the prefs as they
+    /// are when it runs: a switch flipped while the Uninstall button's job
+    /// runs is not lost, and quick toggles end with the hooks matching the
+    /// last one.
+    #[gpui::test]
+    async fn quick_toggles_end_in_step_with_the_prefs(cx: &mut TestAppContext) {
+        let mut app = app(cx, |s| {
+            s.prefs.notify_on_stop = Tri::On;
+            s.prefs.notify_on_permission = Tri::On;
+        })
+        .await;
+        std::fs::create_dir_all(app.tmp.claude()).unwrap();
+        std::fs::write(app.tmp.settings(), OTHERS).unwrap();
+        let view = claude_page(&mut app);
+        click(&mut app.vcx, "button:Install");
+        hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
+        // Both controls on screen, then taps with no settling in between.
+        click(&mut app.vcx, "switch:Notify on turn finished");
+        click(&mut app.vcx, "switch:Notify on turn finished");
+        let at = |vcx: &mut VisualTestContext, name: &str| {
+            drawn(vcx, name)
+                .unwrap_or_else(|| panic!("{name} was not drawn"))
+                .center()
+        };
+        let uninstall = at(&mut app.vcx, "button:Uninstall");
+        let stop = at(&mut app.vcx, "switch:Notify on turn finished");
+        let perm = at(&mut app.vcx, "switch:Notify on permission needed");
+
+        // Uninstall, and while it runs turn one notification off: the
+        // other is still on, so the hooks must end installed.
+        tap(&mut app.vcx, uninstall);
+        tap(&mut app.vcx, stop);
+        settle(&mut app.vcx);
+        assert_eq!(app.prefs().1, Tri::Off);
+        assert_eq!(app.prefs().2, Tri::On);
+        hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
+        assert!(hooks_in(&app), "{}", json(&app.tmp.settings()));
+
+        // Off, on, off in quick succession: both off at the end.
+        tap(&mut app.vcx, perm);
+        tap(&mut app.vcx, stop);
+        tap(&mut app.vcx, stop);
+        settle(&mut app.vcx);
+        assert_eq!((app.prefs().1, app.prefs().2), (Tri::Off, Tri::Off));
+        hooks_row(&mut app.vcx, &view, "Not installed | Install");
+        assert!(!hooks_in(&app), "{}", json(&app.tmp.settings()));
+
+        // And back on, quickly: on at the end.
+        tap(&mut app.vcx, perm);
+        tap(&mut app.vcx, perm);
+        tap(&mut app.vcx, perm);
+        settle(&mut app.vcx);
+        assert_eq!(app.prefs().2, Tri::On);
+        hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
+        assert!(hooks_in(&app), "{}", json(&app.tmp.settings()));
+    }
+
     #[gpui::test]
     async fn rate_switch_backs_up_and_says_so(cx: &mut TestAppContext) {
         let mut app = app(cx, |_| {}).await;

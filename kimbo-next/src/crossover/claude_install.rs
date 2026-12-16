@@ -26,6 +26,10 @@
 //!   that is not Kimbo's is backed up before it is replaced;
 //! - the auto-install turns a setting on only while it is still
 //!   undecided, so a toggle the user made during the install wins;
+//! - installer jobs (the auto-install, Settings' switches and buttons,
+//!   the launch rewrite) run one at a time ([`ClaudeInstaller::exclusive`])
+//!   and read the prefs when they run, so quick toggles end with the
+//!   hooks matching the last one;
 //! - a symlinked `settings.json` is followed, as today's app does (it
 //!   wrote through the link): the link stays and its target is replaced,
 //!   in the target's folder;
@@ -474,9 +478,61 @@ pub enum HooksOutcome {
     NoOp,
 }
 
+/// The prefs an installer job acts on, as the UI thread last saw them
+/// ([`ClaudeInstaller::note_prefs`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaudePrefs {
+    pub rate_limits: Tri,
+    pub notify_on_stop: Tri,
+    pub notify_on_permission: Tri,
+}
+
+impl ClaudePrefs {
+    pub fn of(prefs: &settings::model::UiPrefs) -> Self {
+        Self {
+            rate_limits: prefs.claude_rate_limits_enabled,
+            notify_on_stop: prefs.notify_on_stop,
+            notify_on_permission: prefs.notify_on_permission,
+        }
+    }
+
+    /// Today's `syncHookInstall` rule: the hooks belong in while either
+    /// notification is on.
+    pub fn wants_hooks(&self) -> bool {
+        self.notify_on_stop == Tri::On || self.notify_on_permission == Tri::On
+    }
+
+    /// Both notification settings still undecided (the auto-install's
+    /// condition).
+    fn hooks_undecided(&self) -> bool {
+        self.notify_on_stop == Tri::Unset && self.notify_on_permission == Tri::Unset
+    }
+}
+
+impl Default for ClaudePrefs {
+    fn default() -> Self {
+        Self {
+            rate_limits: Tri::Unset,
+            notify_on_stop: Tri::Unset,
+            notify_on_permission: Tri::Unset,
+        }
+    }
+}
+
+/// What every clone of an installer shares: one job at a time, and the
+/// latest prefs.
+#[derive(Debug, Default)]
+struct Jobs {
+    /// Held for a whole job; the count of jobs run so far.
+    running: parking_lot::Mutex<u64>,
+    prefs: parking_lot::Mutex<ClaudePrefs>,
+}
+
 /// Installs and removes Kimbo's hooks and statusLine in a Claude home.
 #[derive(Clone, Debug)]
 pub struct ClaudeInstaller {
+    /// Jobs run one at a time ([`ClaudeInstaller::exclusive`]).
+    jobs: Arc<Jobs>,
     home: ClaudeHome,
     /// Kimbo Next's own folder: the backup, `KIMBO_APP_DATA`.
     own: PathBuf,
@@ -490,10 +546,50 @@ pub struct ClaudeInstaller {
 impl ClaudeInstaller {
     pub fn new(home: ClaudeHome, data: &DataPaths, sidecars: impl Into<PathBuf>) -> Self {
         Self {
+            jobs: Arc::default(),
             home,
             own: data.own().to_path_buf(),
             legacy: data.legacy().to_path_buf(),
             sidecars: sidecars.into(),
+        }
+    }
+
+    /// Records the prefs as the UI thread sees them now; a job reads them
+    /// when it runs, so it acts on the latest choice.
+    pub fn note_prefs(&self, prefs: ClaudePrefs) {
+        *self.jobs.prefs.lock() = prefs;
+    }
+
+    /// The prefs last noted.
+    pub fn latest_prefs(&self) -> ClaudePrefs {
+        *self.jobs.prefs.lock()
+    }
+
+    /// Runs `job` with no other installer job running (the auto-install,
+    /// the Settings switches and buttons all go through here, so a write
+    /// never races another). Gives the job's sequence number (later jobs
+    /// get larger ones) with its result. Blocks: call it off the UI
+    /// thread.
+    pub fn exclusive<R>(&self, job: impl FnOnce(&Self) -> R) -> (u64, R) {
+        let mut running = self.jobs.running.lock();
+        *running += 1;
+        let seq = *running;
+        (seq, job(self))
+    }
+
+    /// Today's `syncHookInstall`, from the prefs as they are when it runs:
+    /// the hooks go in when either notification is on and they are not
+    /// installed, and come out when both are off and they are there. Run
+    /// it inside [`Self::exclusive`].
+    pub fn sync_hooks(&self) -> Result<(), (&'static str, anyhow::Error)> {
+        let wants = self.latest_prefs().wants_hooks();
+        let status = self.hooks_status();
+        if wants && status != HookStatus::Installed {
+            self.install_hooks().map(|_| ()).map_err(|e| ("install", e))
+        } else if !wants && status != HookStatus::NotInstalled {
+            self.uninstall_hooks().map_err(|e| ("uninstall", e))
+        } else {
+            Ok(())
         }
     }
 
@@ -863,14 +959,23 @@ pub fn start(cx: &mut App, sidecars: PathBuf) {
         return;
     };
     let installer = Arc::new(ClaudeInstaller::new(home, &data, sidecars));
+    installer.note_prefs(ClaudePrefs::of(&settings::current(cx).prefs));
     let at_launch = installer.clone();
     cx.background_executor()
         .spawn(async move {
-            if let Err(e) = at_launch.rewrite_wrappers_if_present() {
+            let (_, rewritten) = at_launch.exclusive(|i| i.rewrite_wrappers_if_present());
+            if let Err(e) = rewritten {
                 log::warn!("Claude wrappers not rewritten: {e:#}");
             }
         })
         .detach();
+    // Every change of the prefs (a switch, another window, a hot reload)
+    // reaches the jobs.
+    let noted = installer.clone();
+    cx.observe_global::<settings::store::SettingsStore>(move |cx| {
+        noted.note_prefs(ClaudePrefs::of(&settings::current(cx).prefs));
+    })
+    .detach();
     cx.set_global(AutoInstall {
         installer,
         rate_attempted: false,
@@ -884,14 +989,12 @@ pub fn start(cx: &mut App, sidecars: PathBuf) {
 }
 
 fn on_session_seen(cx: &mut App) {
-    let prefs = settings::current(cx).prefs.clone();
+    let prefs = ClaudePrefs::of(&settings::current(cx).prefs);
     let Some(state) = cx.try_global::<AutoInstall>() else {
         return;
     };
-    let do_rate = !state.rate_attempted && prefs.claude_rate_limits_enabled == Tri::Unset;
-    let do_notify = !state.notify_attempted
-        && prefs.notify_on_stop == Tri::Unset
-        && prefs.notify_on_permission == Tri::Unset;
+    let do_rate = !state.rate_attempted && prefs.rate_limits == Tri::Unset;
+    let do_notify = !state.notify_attempted && prefs.hooks_undecided();
     let installer = state.installer.clone();
     let state = cx.global_mut::<AutoInstall>();
     state.rate_attempted = true;
@@ -899,10 +1002,18 @@ fn on_session_seen(cx: &mut App) {
     if !do_rate && !do_notify {
         return;
     }
+    installer.note_prefs(prefs);
+    // Behind any Settings job, and on the prefs as they are then: a
+    // choice the user made meanwhile is left alone.
     let job = cx.background_executor().spawn(async move {
-        let rate = do_rate.then(|| installer.install_statusline(false));
-        let notify = do_notify.then(|| installer.install_hooks());
-        (rate, notify)
+        let (_, done) = installer.exclusive(|i| {
+            let now = i.latest_prefs();
+            let rate =
+                (do_rate && now.rate_limits == Tri::Unset).then(|| i.install_statusline(false));
+            let notify = (do_notify && now.hooks_undecided()).then(|| i.install_hooks());
+            (rate, notify)
+        });
+        done
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (rate, notify) = job.await;
