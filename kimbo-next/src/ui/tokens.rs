@@ -191,17 +191,57 @@ pub const ENTER_SCALE: f32 = 0.96;
 pub enum Elevation {
     /// Flat on its surface.
     Flat,
-    /// A knob or a pill: `0 1px 2px` in `shadow` at this alpha.
+    /// A knob or a pill: [`RAISED_SHADOW`].
     Raised,
-    /// Popovers, toasts and dialogs.
+    /// Popovers, toasts and dialogs: [`FLOATING_SHADOWS`].
     Floating,
 }
 
-/// [`Elevation::Raised`]: the lift's offset, blur and how much of the
-/// theme's `shadow` alpha it keeps.
-pub const RAISED_OFFSET_Y: f32 = 1.0;
-pub const RAISED_BLUR: f32 = 2.0;
-pub const RAISED_ALPHA: f32 = 0.5;
+/// One shadow layer: pure black at `alpha`, `offset_y` down, `blur`
+/// wide, no spread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowLayer {
+    pub offset_y: f32,
+    pub blur: f32,
+    pub alpha: f32,
+}
+
+/// [`Elevation::Raised`]: `0 1px 2px` black at 0.3.
+pub const RAISED_SHADOW: ShadowLayer = ShadowLayer {
+    offset_y: 1.0,
+    blur: 2.0,
+    alpha: 0.3,
+};
+
+/// [`Elevation::Floating`]: a tight shadow under the edge and a soft one
+/// with a moderate blur. One huge blur (the board's `0 24px 64px`) spread
+/// its fall-off over so many pixels that on a dark background each 8-bit
+/// level showed as a band; these fall off within about 30 px.
+pub const FLOATING_SHADOWS: [ShadowLayer; 2] = [
+    RAISED_SHADOW,
+    ShadowLayer {
+        offset_y: 8.0,
+        blur: 24.0,
+        alpha: 0.3,
+    },
+];
+
+impl ShadowLayer {
+    pub fn shadow(self) -> gpui::BoxShadow {
+        gpui::BoxShadow {
+            color: gpui::Hsla {
+                h: 0.0,
+                s: 0.0,
+                l: 0.0,
+                a: self.alpha,
+            },
+            offset: gpui::point(gpui::px(0.0), gpui::px(self.offset_y)),
+            blur_radius: gpui::px(self.blur),
+            spread_radius: gpui::px(0.0),
+            inset: false,
+        }
+    }
+}
 
 // ---- Focus ring -------------------------------------------------------------
 

@@ -19,6 +19,7 @@
 //! with reduced motion, in a window in the back or hidden, or on a
 //! component's first frame. Motion never holds input.
 
+pub mod card;
 pub mod motion;
 pub mod number;
 pub mod overlay;
@@ -34,17 +35,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, point, px, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight,
+    actions, div, px, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight,
     KeyBinding, KeyContext, MouseButton, NavigationDirection, Role, SharedString, Stateful,
     Toggled, Window,
 };
 
 use motion::MotionState;
 
+pub use card::{active_badge, selectable_card, SelectableCard, ACTIVE, CARD_RING};
 pub use number::{NumberField, NumberFieldEvent};
 pub use overlay::{
-    dialog_card, entering, menu_item, menu_panel, pick_card, scrim, Entering, MenuItem,
-    ModalMotion, PickCard,
+    dialog_card, entering, menu_item, menu_panel, scrim, Entering, MenuItem, ModalMotion,
 };
 pub use probe::Probe;
 pub use select::{Select, SelectEvent};
@@ -296,14 +297,8 @@ pub fn switch_knob(pos: f32, squish: f32) -> (f32, f32) {
 }
 
 /// The small lift of a knob or a pill ([`tokens::Elevation::Raised`]).
-pub(crate) fn raised_shadow(look: &crate::look::Look) -> BoxShadow {
-    BoxShadow {
-        color: motion::fade(look.color(TokenKey::Shadow), tokens::RAISED_ALPHA),
-        offset: point(px(0.0), px(tokens::RAISED_OFFSET_Y)),
-        blur_radius: px(tokens::RAISED_BLUR),
-        spread_radius: px(0.0),
-        inset: false,
-    }
+pub(crate) fn raised_shadow(_look: &crate::look::Look) -> BoxShadow {
+    tokens::RAISED_SHADOW.shadow()
 }
 
 /// The focus handle a component keeps for itself when its owner gives it
