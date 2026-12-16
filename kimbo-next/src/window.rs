@@ -2565,6 +2565,7 @@ impl Render for KimboWindow {
             self.pane_info_override.as_ref(),
             self.divider_drag(cx).map(|d| d.split),
             overlays,
+            self.dialog_open(),
             &root,
             cx,
         );

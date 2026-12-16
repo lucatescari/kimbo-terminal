@@ -98,7 +98,9 @@ impl Render for DividerDragView {
 /// `info_override` (a test seam, [`KimboWindow::override_pane_info`]) is
 /// shown by the focused pane's head instead of its live info.
 /// `dragging`: the split whose divider is being dragged. `overlays`: what
-/// is drawn over the panes.
+/// is drawn over the panes. `covered`: a dialog (Settings, the palette,
+/// the welcome, a confirm question) is drawn over the panes, so no part
+/// of them may be drawn in a deferred layer above it.
 // The window's state, passed field by field so the borrow of `tabs` stays
 // apart from the rest.
 #[allow(clippy::too_many_arguments)]
@@ -109,6 +111,7 @@ pub(crate) fn pane_area(
     info_override: Option<&PaneInfo>,
     dragging: Option<SplitId>,
     mut overlays: PaneOverlays,
+    covered: bool,
     root: &Entity<KimboWindow>,
     cx: &App,
 ) -> AnyElement {
@@ -129,6 +132,7 @@ pub(crate) fn pane_area(
         info_override,
         dragging,
         overlays: &overlays,
+        covered,
         find_bar,
         root,
         cx,
@@ -152,6 +156,8 @@ struct Ctx<'a> {
     info_override: Option<&'a PaneInfo>,
     dragging: Option<SplitId>,
     overlays: &'a PaneOverlays,
+    /// A dialog covers the panes: nothing of theirs is deferred.
+    covered: bool,
     /// Taken by the focused leaf.
     find_bar: std::cell::RefCell<Option<AnyElement>>,
     root: &'a Entity<KimboWindow>,
@@ -522,6 +528,15 @@ impl Ctx<'_> {
         } else {
             line.h(px(PANE_DIVIDER)).w_full()
         };
+        // Under a dialog the line is drawn in its place in the tree, below
+        // the dialog, with no grab area: a deferred one is painted after
+        // the whole window, so its line showed through Settings and the
+        // palette, and its hitbox took presses meant for them.
+        if self.covered {
+            return line
+                .child(div().absolute().inset_0().bg(fill))
+                .into_any_element();
+        }
         // Deferred: drawn after both halves, so the grab area is on top of
         // the pane it overlaps.
         line.child(deferred(grab)).into_any_element()
