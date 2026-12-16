@@ -28,6 +28,8 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Programs you run in Kimbo, like voice input in Claude Code, can ask to use the microphone.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
