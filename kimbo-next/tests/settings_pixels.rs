@@ -968,16 +968,18 @@ fn toast_pill_where_the_board_has_it() {
             1,
             &format!("{slug}: the toast's inside is surface"),
         );
-        // The icon circle: 22 px after the 1 px edge and the 16 px pad.
-        // Its centre holds the check glyph, so the probe sits 7 px left
-        // of it, inside the circle and clear of the glyph.
+        // The icon slot: 22 px after the 1 px edge and the 16 px pad. The
+        // icon is Lucide's circle-check stroke with no filled ball behind
+        // it, so 5 px left of its centre (inside the ring, clear of the
+        // check) is the pill's surface. Its stroke colours are checked in
+        // claude_pixels' toast_icons_are_coloured_by_meaning.
         let circle_cx = left(toast) + LINE + TOAST_PAD_LEFT + TOAST_ICON / 2.0;
-        let ground = composite(t.surface, px_at(&before, scale, circle_cx - 7.0, cy));
+        let ground = composite(t.surface, px_at(&before, scale, circle_cx - 5.0, cy));
         assert_within(
-            px_at(&image, scale, circle_cx - 7.0, cy),
-            composite(t.accent, ground),
+            px_at(&image, scale, circle_cx - 5.0, cy),
+            ground,
             1,
-            &format!("{slug}: the success icon's circle is accent"),
+            &format!("{slug}: no filled ball behind the success icon"),
         );
         assert_within(
             px_at(&image, scale, circle_cx - TOAST_ICON / 2.0 - 3.0, cy),
