@@ -24,6 +24,8 @@
 #   in EXEMPT_LINES below.
 # - the network (`ureq::`) only in src/themes/catalog.rs. Exempt:
 #   src/updater/ (the update feed and download).
+# - binding a Unix socket (`UnixListener::bind`, `UnixDatagram::bind`)
+#   only in src/crossover/notify_socket.rs (today's notify socket).
 # - symbolic links (`fs::symlink`, `unix::fs::symlink`) and running the
 #   helpers that write, delete or unpack (`Command::new` of osascript,
 #   ln, rm or tar, by full path or bare name) nowhere, src/data.rs,
@@ -192,6 +194,8 @@ FS_PATTERN='(^|[^A-Za-z0-9_])fs::(write|remove_file|remove_dir(_all)?|rename|cop
 OO_START='(OpenOptions::new|File::options)[(][)]'
 OO_WRITE='[.](write|create|append)[(]true'
 NET_PATTERN='ureq::'
+# Binding a Unix socket (the shared notify socket's listener).
+BIND_PATTERN='Unix(Listener|Datagram)::bind([^A-Za-z0-9_]|$)'
 PROC_PATTERN='(^|[^A-Za-z0-9_])fs::symlink([^A-Za-z0-9_]|$)|Command::new[(]"(/usr/bin/|/bin/)?(osascript|ln|rm|tar)"'
 
 # Named single-line exemptions, `file|ERE matched against the line`:
@@ -278,6 +282,16 @@ while IFS= read -r -d '' file; do
       ;;
   esac
   case "$rel" in
+    crossover/notify_socket.rs) ;;
+    *)
+      hits=$(production_hits "$file" "$BIND_PATTERN")
+      if [ -n "$hits" ]; then
+        echo "$hits"
+        found=1
+      fi
+      ;;
+  esac
+  case "$rel" in
     themes/catalog.rs) ;;
     *)
       hits=$(production_hits "$file" "$NET_PATTERN")
@@ -289,6 +303,6 @@ while IFS= read -r -d '' file; do
   esac
 done < <(find "$DIR" -name '*.rs' -print0)
 if [ "$found" -ne 0 ]; then
-  echo "check-data-rule: file writes above belong in src/data.rs (DataPaths), network calls in src/themes/catalog.rs; links and write helpers only on the named lines" >&2
+  echo "check-data-rule: file writes above belong in src/data.rs (DataPaths), network calls in src/themes/catalog.rs, socket binds in src/crossover/notify_socket.rs; links and write helpers only on the named lines" >&2
   exit 1
 fi
