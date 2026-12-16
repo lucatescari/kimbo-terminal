@@ -880,7 +880,11 @@ impl Tabs {
             view.set_link_cwd(link_cwd);
             view
         });
-        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+        let events = cx.subscribe_in(&view, window, move |this, view, event, window, cx| {
+            if let TerminalEvent::ContextMenu(at) = event {
+                this.open_terminal_menu(view, *at, cx);
+                return;
+            }
             let window_active = window.is_window_active();
             this.tabs_mut()
                 .on_terminal_event(tab, pane_id, event, window_active, cx);
@@ -1449,6 +1453,8 @@ impl Tabs {
             TerminalEvent::FindUpdated => {}
             // The window shows the hint (`KimboWindow::prompt_hint`).
             TerminalEvent::PromptJumpUnavailable => {}
+            // The window opens the menu (`KimboWindow::open_terminal_menu`).
+            TerminalEvent::ContextMenu(_) => {}
         }
     }
 

@@ -314,6 +314,11 @@ pub enum TerminalEvent {
     /// A prompt jump (⌘⇧↑ or ⌘⇧↓) was asked while shell integration is
     /// off, so there are no prompt marks to jump to.
     PromptJumpUnavailable,
+    /// A right click the terminal took (no mouse reporting, or Shift
+    /// held), at this window position: the window opens the terminal's
+    /// context menu there. The click has already selected the word under
+    /// it, or kept the selection it landed in.
+    ContextMenu(Point<Pixels>),
 }
 
 /// A pane's grid as a gpui view.

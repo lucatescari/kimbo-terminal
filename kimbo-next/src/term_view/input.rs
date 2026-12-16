@@ -402,7 +402,14 @@ impl TerminalView {
         if !tracks || event.modifiers.shift {
             // The terminal's own press: Shift forces a selection in a
             // program that tracks the mouse, and is never reported.
-            return self.selection_press(event, tracks, cx);
+            let taken = self.selection_press(event, tracks, cx);
+            if taken && event.button == GpuiButton::Right {
+                // The word under the pointer is selected (or the
+                // selection it is in kept): the window opens the context
+                // menu there.
+                cx.emit(super::TerminalEvent::ContextMenu(event.position));
+            }
+            return taken;
         }
         self.mouse.held[i] = true;
         let Some((input, cell)) = self.mouse_input(

@@ -46,7 +46,8 @@ use motion::MotionState;
 pub use card::{active_badge, selectable_card, SelectableCard, ACTIVE, CARD_RING};
 pub use number::{NumberField, NumberFieldEvent};
 pub use overlay::{
-    dialog_card, entering, menu_item, menu_panel, scrim, Entering, MenuItem, ModalMotion,
+    dialog_card, entering, menu_item, menu_panel, menu_separator, scrim, Entering, MenuItem,
+    ModalMotion,
 };
 pub use probe::Probe;
 pub use select::{Select, SelectEvent};

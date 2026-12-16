@@ -12,6 +12,7 @@ pub mod status_bar;
 pub mod tab_motion;
 pub mod tab_rename;
 pub mod tab_row;
+pub mod terminal_menu;
 mod title_bar;
 
 use gpui::prelude::*;

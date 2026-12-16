@@ -28,6 +28,7 @@ use gpui::{
     Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
     WindowHandle,
 };
+use kimbo_next::chrome::terminal_menu::MenuRow;
 use kimbo_next::engine::{EngineKind, MouseFormat, OptionAsAlt};
 use kimbo_next::term_view::input::key_input_from;
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
@@ -555,6 +556,95 @@ async fn ctrl_v_reaches_the_program(cx: &mut TestAppContext) {
     };
     expect_received(&mut kitty, &kitty_view, want);
     expect_nothing_more(&mut kitty, &kitty_view, want);
+}
+
+/// The rows of the open terminal menu (labels, separators as `---`),
+/// with `!` before a disabled item; `None` with no menu.
+fn menu(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<Vec<String>> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, window, cx| root.terminal_menu(window, cx))
+        .expect("window open")
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| match row {
+                    MenuRow::Separator => "---".to_string(),
+                    MenuRow::Item { label, enabled, .. } => {
+                        format!("{}{label}", if enabled { "" } else { "!" })
+                    }
+                })
+                .collect()
+        })
+}
+
+fn right_click(vcx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
+    vcx.simulate_mouse_down(at, MouseButton::Right, modifiers);
+    vcx.simulate_mouse_up(at, MouseButton::Right, modifiers);
+    draw(vcx);
+}
+
+/// Clicks the terminal menu's item `label`.
+fn pick(vcx: &mut VisualTestContext, label: &str) {
+    draw(vcx);
+    let at = vcx
+        .debug_bounds(Box::leak(
+            format!("terminal-menu-item:{label}").into_boxed_str(),
+        ))
+        .unwrap_or_else(|| panic!("menu item {label} was not laid out"))
+        .center();
+    vcx.simulate_click(at, Modifiers::none());
+    draw(vcx);
+}
+
+/// Paste from the terminal's right click menu goes through the same path
+/// as ⌘V: an image-only clipboard sends the empty bracketed pair (Claude
+/// Code attaches the image), and text pastes bracketed. The menu closes.
+#[gpui::test]
+async fn menu_paste_sends_what_cmd_v_sends(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    let ready = cell_center(&mut vcx, &view, 1, 0);
+    right_click(&mut vcx, ready, Modifiers::none());
+    assert!(menu(&mut vcx, handle).is_some(), "the menu opened");
+    pick(&mut vcx, "Paste");
+    assert_eq!(menu(&mut vcx, handle), None, "the menu closed");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+
+    vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("hi\n".into())));
+    right_click(&mut vcx, ready, Modifiers::none());
+    pick(&mut vcx, "Paste");
+    let both = b"\x1b[200~\x1b[201~\x1b[200~hi\r\x1b[201~";
+    expect_received(&mut vcx, &view, both);
+    expect_nothing_more(&mut vcx, &view, both);
+}
+
+/// With mouse reporting on, a right click is the program's (as in
+/// today's app) and opens no menu; Shift+right click opens the menu and
+/// sends nothing.
+#[gpui::test]
+async fn right_click_under_mouse_reporting_is_the_programs(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?1000h\\033[?1006h"));
+    let (handle, mut vcx, view) = open_hex(cx).await;
+    let at = cell_center(&mut vcx, &view, 4, 2);
+    right_click(&mut vcx, at, Modifiers::none());
+    let report = b"\x1b[<2;5;3M\x1b[<2;5;3m";
+    expect_received(&mut vcx, &view, report);
+    assert_eq!(
+        menu(&mut vcx, handle),
+        None,
+        "no menu under mouse reporting"
+    );
+
+    right_click(&mut vcx, at, Modifiers::shift());
+    assert!(
+        menu(&mut vcx, handle).is_some(),
+        "Shift+right click opens it"
+    );
+    expect_nothing_more(&mut vcx, &view, report);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(menu(&mut vcx, handle), None, "Escape closes it");
+    expect_nothing_more(&mut vcx, &view, report);
 }
 
 fn image_only_clipboard() -> ClipboardItem {

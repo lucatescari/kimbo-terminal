@@ -132,13 +132,17 @@ type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A menu item (`Role::MenuItem`): `desc` text, a listbox option's height
 /// and radius, its `hover` fill fading in under the pointer. Debug
-/// selector as given.
+/// selector as given. An optional shortcut sits on the right in `fg-3`;
+/// a disabled item is drawn in `fg-3`, gets no hover fill and ignores
+/// clicks.
 #[derive(IntoElement)]
 pub struct MenuItem {
     id: ElementId,
     label: SharedString,
     selector: Option<String>,
     on_click: Option<ClickHandler>,
+    shortcut: Option<SharedString>,
+    disabled: bool,
 }
 
 pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> MenuItem {
@@ -147,7 +151,20 @@ pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Me
         label: label.into(),
         selector: None,
         on_click: None,
+        shortcut: None,
+        disabled: false,
     }
+}
+
+/// The 1 px `line` between groups of a menu's items, with 4 px above and
+/// below.
+pub fn menu_separator(look: &Look) -> Div {
+    div()
+        .flex_none()
+        .my(px(4.0))
+        .mx(px(6.0))
+        .h(px(crate::look::metrics::LINE))
+        .bg(look.color(TokenKey::Line))
 }
 
 impl MenuItem {
@@ -159,6 +176,18 @@ impl MenuItem {
 
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
+        self
+    }
+
+    /// The key that does the same, shown on the right (`⌘C`).
+    pub fn shortcut(mut self, shortcut: Option<impl Into<SharedString>>) -> Self {
+        self.shortcut = shortcut.map(Into::into);
+        self
+    }
+
+    /// Drawn dimmed, and clicks do nothing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -175,11 +204,20 @@ impl RenderOnce for MenuItem {
             f.finish(window);
             (hover, press)
         });
-        let fill = motion::mix(
-            motion::fade(look.color(TokenKey::Hover), hover),
-            look.color(TokenKey::Active),
-            press,
-        );
+        let fill = if self.disabled {
+            gpui::transparent_black()
+        } else {
+            motion::mix(
+                motion::fade(look.color(TokenKey::Hover), hover),
+                look.color(TokenKey::Active),
+                press,
+            )
+        };
+        let label_color = if self.disabled {
+            look.color(TokenKey::Fg3)
+        } else {
+            look.color(TokenKey::Fg)
+        };
         let selector = self.selector.clone();
         let mut el = text::desc(div())
             .id(self.id)
@@ -189,21 +227,26 @@ impl RenderOnce for MenuItem {
             .flex()
             .flex_none()
             .items_center()
+            .justify_between()
+            .gap(px(24.0))
             .h(px(LISTBOX_OPTION_HEIGHT))
             .px(px(10.0))
             .rounded(px(RADIUS_ROW_TIGHT))
             .whitespace_nowrap()
-            .text_color(look.color(TokenKey::Fg))
+            .text_color(label_color)
             .bg(fill)
-            .child(self.label.clone());
+            .child(self.label.clone())
+            .when_some(self.shortcut.clone(), |el, keys| {
+                el.child(div().text_color(look.color(TokenKey::Fg3)).child(keys))
+            });
         el = super::cursor::set(
             el,
-            super::cursor::control(false),
+            super::cursor::control(self.disabled),
             format!("menu-item:{}", self.label),
             window,
         );
         el = super::track_pointer(el, &state);
-        if let Some(f) = self.on_click {
+        if let Some(f) = self.on_click.filter(|_| !self.disabled) {
             el = el.on_click(move |_: &ClickEvent, window, cx| f(window, cx));
         }
         el
