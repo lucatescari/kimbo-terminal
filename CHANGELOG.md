@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Kimbo 2 uses less CPU while idle.** The Claude panel no longer lists every process on your Mac every two seconds. It looks only at the programs running in your panes, and reads Claude's settings file again only when it changed.
 - **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
 
 ### Fixed
