@@ -3,3 +3,4 @@
 //! (one Markdown file per channel), images included.
 
 pub mod notes;
+pub mod pick;
