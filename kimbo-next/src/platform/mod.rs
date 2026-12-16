@@ -2,9 +2,6 @@
 
 #[cfg(target_os = "macos")]
 mod command_keys;
-/// The glass tab bar's `NSGlassEffectView`.
-#[cfg(target_os = "macos")]
-pub mod glass_bar;
 #[cfg(target_os = "macos")]
 mod macos;
 /// The blur probe (`KIMBO_NEXT_BLUR_PROBE`), spike 1c.
@@ -16,15 +13,6 @@ pub use command_keys::end_composition_on_command_keys;
 
 #[cfg(target_os = "macos")]
 pub use macos::{apply_vibrancy, Material};
-
-/// Whether AppKit has Liquid Glass (`NSGlassEffectView`, macOS 26 and
-/// later), looked up at run time. False on other platforms.
-pub fn native_glass_available() -> bool {
-    #[cfg(target_os = "macos")]
-    return glass_bar::available();
-    #[cfg(not(target_os = "macos"))]
-    false
-}
 
 /// Shows AppKit's standard About panel (name, version and icon from the
 /// bundle), as today's Kimbo > About does. Does nothing off the main

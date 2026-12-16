@@ -1,9 +1,9 @@
 //! Title bar and traffic light colours.
 
-use gpui::{rgb, rgba, Hsla, Rgba};
+use gpui::{rgb, rgba, Rgba};
 
 use super::geometry::TrafficLight;
-use crate::look::{BarGlass, Look, TokenKey};
+use crate::look::{Base, Look, TokenKey};
 
 /// A light's fill. Unfocused: the look's `fg` at 12 %. Focused: the
 /// `active` token at rest (the boards' grey) and the macOS colours while
@@ -36,90 +36,99 @@ pub fn light_ring(focused: bool, hovered_group: bool, look: &Look) -> Option<Rgb
     }
 }
 
-/// The glass tab bar without Liquid Glass ([`BarGlass::Tint`], before
-/// macOS 26): the bars' `chrome` at this much of the token's alpha (or
-/// the window opacity, when lower), light enough that the window's
-/// vibrancy material reads through.
-pub const GLASS_TINT: f32 = 0.15;
-/// The tab fills (the tab in front, a hovered tab) over the
-/// [`BarGlass::Tint`] glass: the token's alpha times this.
-pub const GLASS_FILL: f32 = 0.8;
-/// The tab fills over Liquid Glass ([`BarGlass::Native`]): low, so the
-/// glass stays visible through the pill.
-pub const GLASS_NATIVE_FILL: f32 = 0.4;
-/// The `NSGlassEffectView`'s tint ([`BarGlass::Native`]): the theme's
-/// `chrome` at this much of its alpha, so the bars' text keeps its
-/// contrast over a bright or busy desktop.
-pub const GLASS_VIEW_TINT: f32 = 0.25;
-
-/// The bar (title bar and tab row): the look's `chrome` token, its alpha
-/// multiplied by the window opacity. With the glass tab bar: fully
-/// transparent over Liquid Glass (the `NSGlassEffectView` under the bars
-/// is the bar), or at most [`GLASS_TINT`] of the token's alpha over the
-/// window's vibrancy material.
+/// The bar: the look's `chrome` token, its alpha multiplied by the window
+/// opacity.
 pub fn bar_background(look: &Look) -> Rgba {
-    let mut c = look.rgba(TokenKey::Chrome);
-    match look.glass {
-        BarGlass::Off => {}
-        BarGlass::Tint => {
-            let token = f32::from(look.tokens().get(TokenKey::Chrome).a) / 255.0;
-            c.a = c.a.min(token * GLASS_TINT);
-        }
-        BarGlass::Native => c.a = 0.0,
-    }
-    c
+    look.rgba(TokenKey::Chrome)
 }
 
-/// The `NSGlassEffectView`'s tint colour: `chrome` at [`GLASS_VIEW_TINT`]
-/// of its alpha.
-pub fn glass_view_tint(look: &Look) -> Rgba {
-    let c = look.tokens().get(TokenKey::Chrome);
-    Rgba {
-        r: f32::from(c.r) / 255.0,
-        g: f32::from(c.g) / 255.0,
-        b: f32::from(c.b) / 255.0,
-        a: f32::from(c.a) / 255.0 * GLASS_VIEW_TINT,
-    }
+/// How much lighter than `hover` the glass pill's top is, in luminance
+/// (0..1): it leans from `hover` towards the theme's lighter end until it
+/// is this much lighter ([`GlassPill::top`]). The same step in every
+/// theme, dark or light.
+pub const GLASS_LIFT: f32 = 14.0 / 255.0;
+/// How much darker than `hover` the glass pill's bottom is, the same way
+/// towards the theme's darker end ([`GlassPill::bottom`]).
+pub const GLASS_SINK: f32 = 4.0 / 255.0;
+/// The top edge highlight's alpha in a dark theme: the light end over a
+/// dark pill shows at a little.
+pub const GLASS_HIGHLIGHT_DARK: f32 = 0.14;
+/// The top edge highlight's alpha in a light theme: the light end over a
+/// light pill needs nearly all of it to show.
+pub const GLASS_HIGHLIGHT_LIGHT: f32 = 0.9;
+/// The pill's drop shadow: the `shadow` token's alpha times this.
+pub const GLASS_SHADOW: f32 = 0.5;
+
+/// The glass look of the tab in front (Settings, Appearance, Glass tabs):
+/// every colour comes from the theme's tokens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassPill {
+    /// The fill at the top: `hover` moved towards the lighter of `fg`
+    /// and `surface` by [`GLASS_LIFT`] of luminance.
+    pub top: Rgba,
+    /// The fill at the bottom: `hover` moved towards the darker of `fg`
+    /// and `surface` by [`GLASS_SINK`] of luminance.
+    pub bottom: Rgba,
+    /// The 1 px line along the inside of the top edge: the lighter of
+    /// `fg` and `surface` at [`GLASS_HIGHLIGHT_DARK`] or
+    /// [`GLASS_HIGHLIGHT_LIGHT`].
+    pub highlight: Rgba,
+    /// The ring: `line-strong`.
+    pub ring: Rgba,
+    /// The drop shadow: `shadow` at [`GLASS_SHADOW`] of its alpha.
+    pub shadow: Rgba,
 }
 
-/// The line under the bar's last row: `line`, or `line-strong` with the
-/// glass tab bar (a crisp edge where the glass meets the terminal).
-pub fn bar_edge(look: &Look) -> Rgba {
-    if look.glass.is_on() {
-        look.rgba(TokenKey::LineStrong)
+/// Relative luminance of an sRGB colour's channels (alpha ignored).
+fn luminance(c: Rgba) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+/// `from` moved towards `to` until its luminance changed by `step` (or all
+/// the way, when `to` is closer than that).
+fn lean(from: Rgba, to: Rgba, step: f32) -> Rgba {
+    let distance = (luminance(to) - luminance(from)).abs();
+    let t = if distance > 0.0 {
+        (step / distance).min(1.0)
     } else {
-        look.rgba(TokenKey::Line)
-    }
-}
-
-/// The line between the title bar and the tab row: `line`, or none with
-/// the glass tab bar (the two rows read as one pane of glass).
-pub fn bar_divider(look: &Look) -> Option<Rgba> {
-    (!look.glass.is_on()).then(|| look.rgba(TokenKey::Line))
-}
-
-/// A tab's fill (`fill` as the tab row picks it): as it is, or at
-/// [`GLASS_FILL`] / [`GLASS_NATIVE_FILL`] of its alpha with the glass tab
-/// bar.
-pub fn tab_fill(fill: Hsla, look: &Look) -> Hsla {
-    let factor = match look.glass {
-        BarGlass::Off => return fill,
-        BarGlass::Tint => GLASS_FILL,
-        BarGlass::Native => GLASS_NATIVE_FILL,
+        0.0
     };
-    Hsla {
-        a: fill.a * factor,
-        ..fill
-    }
+    mix(from, to, t)
 }
 
-/// The ring of the tab in front: `line`, or `line-strong` with the glass
-/// tab bar (the pill's edge).
-pub fn tab_ring(look: &Look) -> Hsla {
-    if look.glass.is_on() {
-        look.color(TokenKey::LineStrong)
+/// The glass pill's colours for `look`.
+pub fn glass_pill(look: &Look) -> GlassPill {
+    let hover = look.rgba(TokenKey::Hover);
+    let (fg, surface) = (look.rgba(TokenKey::Fg), look.rgba(TokenKey::Surface));
+    let (light, dark) = if luminance(fg) >= luminance(surface) {
+        (fg, surface)
     } else {
-        look.color(TokenKey::Line)
+        (surface, fg)
+    };
+    let opaque = |c: Rgba| Rgba { a: 1.0, ..c };
+    let highlight_alpha = match look.base() {
+        Base::Dark => GLASS_HIGHLIGHT_DARK,
+        Base::Light => GLASS_HIGHLIGHT_LIGHT,
+    };
+    let shadow = look.rgba(TokenKey::Shadow);
+    GlassPill {
+        top: Rgba {
+            a: hover.a,
+            ..lean(hover, opaque(light), GLASS_LIFT)
+        },
+        bottom: Rgba {
+            a: hover.a,
+            ..lean(hover, opaque(dark), GLASS_SINK)
+        },
+        highlight: Rgba {
+            a: highlight_alpha,
+            ..light
+        },
+        ring: look.rgba(TokenKey::LineStrong),
+        shadow: Rgba {
+            a: shadow.a * GLASS_SHADOW,
+            ..shadow
+        },
     }
 }
 
@@ -235,58 +244,54 @@ mod tests {
         assert!(light.r > 0.5, "light theme bar should be light");
     }
 
-    fn glass(slug: &str, opacity: f32, glass: BarGlass) -> Look {
-        Look {
-            glass,
-            ..look(slug, opacity)
-        }
-    }
-
-    /// Without Liquid Glass the bar keeps the `chrome` colour, light
-    /// enough for the material to show; a lower window opacity still wins.
-    /// With it the bar draws nothing: the glass view is the bar.
+    /// Dark and Light: the top is lighter than `hover`, the bottom darker
+    /// or equal, so the gradient runs light to dark; the highlight is the
+    /// theme's light end and lighter than the top; ring and shadow are the
+    /// tokens'.
     #[test]
-    fn glass_bar_is_a_light_tint_or_nothing() {
+    fn glass_pill_derives_from_the_tokens() {
         for slug in ["kimbo-dark", "kimbo-light"] {
-            let opaque = bar_background(&look(slug, 1.0));
-            let tint = bar_background(&glass(slug, 1.0, BarGlass::Tint));
-            assert_eq!(
-                (tint.r, tint.g, tint.b),
-                (opaque.r, opaque.g, opaque.b),
-                "{slug}: the chrome token's colour"
+            let l = look(slug, 1.0);
+            let g = glass_pill(&l);
+            let hover = l.rgba(TokenKey::Hover);
+            assert!(
+                luminance(g.top) > luminance(hover),
+                "{slug}: top {:?}",
+                g.top
             );
-            assert!(close(opaque.a, 1.0), "{slug}: off, the bar is opaque");
-            assert!(close(tint.a, 0.15), "{slug}: tint alpha {}", tint.a);
-            let low = bar_background(&glass(slug, 0.1, BarGlass::Tint));
-            assert!(close(low.a, 0.1), "{slug}: the lower opacity wins");
-            let native = bar_background(&glass(slug, 1.0, BarGlass::Native));
-            assert_eq!(native.a, 0.0, "{slug}: no tint over Liquid Glass");
-            let view = glass_view_tint(&glass(slug, 1.0, BarGlass::Native));
-            assert_eq!((view.r, view.g, view.b), (opaque.r, opaque.g, opaque.b));
-            assert!(close(view.a, 0.25), "{slug}: glass view tint {}", view.a);
-        }
-    }
-
-    #[test]
-    fn glass_bar_edges_and_tabs() {
-        let off = look("kimbo-dark", 1.0);
-        let hover = off.color(TokenKey::Hover);
-        assert_eq!(bar_edge(&off), off.rgba(TokenKey::Line));
-        assert_eq!(bar_divider(&off), Some(off.rgba(TokenKey::Line)));
-        assert_eq!(tab_ring(&off), off.color(TokenKey::Line));
-        assert_eq!(tab_fill(hover, &off), hover);
-        for (mode, factor) in [(BarGlass::Tint, 0.8), (BarGlass::Native, 0.4)] {
-            let on = glass("kimbo-dark", 1.0, mode);
-            assert_eq!(bar_edge(&on), on.rgba(TokenKey::LineStrong), "{mode:?}");
-            assert_eq!(bar_divider(&on), None, "{mode:?}: one pane of glass");
-            assert_eq!(tab_ring(&on), on.color(TokenKey::LineStrong), "{mode:?}");
-            let frosted = tab_fill(hover, &on);
-            assert_eq!(
-                (frosted.h, frosted.s, frosted.l),
-                (hover.h, hover.s, hover.l)
+            assert!(luminance(g.bottom) <= luminance(hover), "{slug}: bottom");
+            assert!(
+                luminance(g.top) - luminance(g.bottom) > 0.02,
+                "{slug}: visible"
             );
-            assert!(close(frosted.a, factor), "{mode:?}: fill {}", frosted.a);
+            assert!(
+                luminance(g.top) - luminance(g.bottom) < 0.12,
+                "{slug}: subtle"
+            );
+            assert_eq!((g.top.a, g.bottom.a), (hover.a, hover.a));
+            assert!(
+                luminance(g.highlight) > luminance(g.top),
+                "{slug}: highlight"
+            );
+            assert!(g.highlight.a > 0.0 && g.highlight.a < 1.0);
+            assert_eq!(g.ring, l.rgba(TokenKey::LineStrong));
+            let shadow = l.rgba(TokenKey::Shadow);
+            assert!(close(g.shadow.a, shadow.a * GLASS_SHADOW));
         }
+        // Exact for the Kimbo pair: hover #262626 and #EDEDEB, 14 levels
+        // up and 4 down.
+        let to8 = |v: f32| (v * 255.0).round() as u8;
+        let g = glass_pill(&look("kimbo-dark", 1.0));
+        assert_eq!((to8(g.top.r), to8(g.bottom.r)), (52, 34));
+        let g = glass_pill(&look("kimbo-light", 1.0));
+        assert_eq!((to8(g.top.g), to8(g.bottom.g)), (251, 233));
+        // A theme whose fg is darker than its surface takes surface as
+        // the light end.
+        let g = glass_pill(&look("kimbo-light", 1.0));
+        assert_eq!(
+            (g.highlight.r, g.highlight.g, g.highlight.b),
+            (1.0, 1.0, 1.0)
+        );
     }
 
     #[test]

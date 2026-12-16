@@ -26,7 +26,7 @@ use crate::confirm::{
 use crate::controls::{perform, WindowControl};
 use crate::file_drop::drop_hint;
 use crate::find_bar::{CloseFind, FindBar, FindBarEvent};
-use crate::look::{self, BarGlass, Base, Look, TokenKey};
+use crate::look::{self, Base, Look, TokenKey};
 use crate::mascot::{KimboEvent, Mascot};
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
@@ -260,29 +260,6 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
     let _ = (window, dark);
 }
 
-/// The glass tab bar's Liquid Glass view (`platform::glass_bar`): across
-/// the title bar and tab row (down to and with the tab row's bottom line)
-/// while the look's glass is [`BarGlass::Native`], else none. Runs where
-/// [`refresh_vibrancy`] runs and on every look change; it updates the one
-/// view a window has instead of stacking another. gpui's test window has
-/// no AppKit handle, so the error is only logged.
-fn refresh_glass(window: &Window, look: &Look) {
-    #[cfg(target_os = "macos")]
-    {
-        let bar = (look.glass == BarGlass::Native).then(|| {
-            (
-                f64::from(crate::look::metrics::TAB_ROW_LINE_Y + crate::look::metrics::LINE),
-                crate::chrome::glass_view_tint(look),
-            )
-        });
-        if let Err(error) = crate::platform::glass_bar::sync(window, bar) {
-            log::debug!("glass tab bar not applied: {error:#}");
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, look);
-}
-
 /// `KIMBO_NEXT_BLUR_PROBE=1` at start: the spike 1c blur probe
 /// (`platform::scrim_probe`) over every window this process opens.
 fn blur_probe_requested() -> bool {
@@ -403,7 +380,6 @@ impl KimboWindow {
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
         let vibrancy_dark = is_dark(&look);
         refresh_vibrancy(window, vibrancy_dark);
-        refresh_glass(window, &look);
         let blur_probe = blur_probe_requested();
         if blur_probe {
             attach_blur_probe(&look, window, cx);
@@ -667,7 +643,6 @@ impl KimboWindow {
             self.vibrancy_dark = is_dark(&look);
             refresh_vibrancy(window, self.vibrancy_dark);
         }
-        refresh_glass(window, &look);
         cx.notify();
     }
 
@@ -694,7 +669,6 @@ impl KimboWindow {
             self.activated_since_press = true;
             self.vibrancy_dark = is_dark(look::current(cx));
             refresh_vibrancy(window, self.vibrancy_dark);
-            refresh_glass(window, look::current(cx));
         }
         self.title_bar
             .update(cx, |bar, cx| bar.set_focused(focused, cx));

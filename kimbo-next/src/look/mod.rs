@@ -28,9 +28,6 @@ pub struct Look {
     pub theme: LookTheme,
     /// Window opacity, 0..1: multiplies the alpha of `bg` and `chrome`.
     pub opacity: f32,
-    /// The glass tab bar (the `glassTabBar` setting) and how this Mac
-    /// draws it ([`BarGlass`], `chrome::colors::bar_background`).
-    pub glass: BarGlass,
     pub font: TerminalFont,
     pub mascot: MascotSettings,
     /// The installed themes, in the library's order.
@@ -41,37 +38,6 @@ pub struct Look {
 }
 
 impl Global for Look {}
-
-/// The glass tab bar (title bar and tab row).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BarGlass {
-    /// The setting is off: the bars are the opaque `chrome`.
-    #[default]
-    Off,
-    /// The setting is on where AppKit has no `NSGlassEffectView` (before
-    /// macOS 26): the bars are a light `chrome` tint over the window's
-    /// vibrancy material.
-    Tint,
-    /// The setting is on with Liquid Glass: an `NSGlassEffectView` sits
-    /// under the bars (`platform::glass_bar`), which draw no tint of
-    /// their own.
-    Native,
-}
-
-impl BarGlass {
-    /// The glass the setting `on` gives on this Mac.
-    pub fn for_setting(on: bool) -> BarGlass {
-        match (on, crate::platform::native_glass_available()) {
-            (false, _) => BarGlass::Off,
-            (true, true) => BarGlass::Native,
-            (true, false) => BarGlass::Tint,
-        }
-    }
-
-    pub fn is_on(self) -> bool {
-        self != BarGlass::Off
-    }
-}
 
 fn kimbo_dark() -> LookTheme {
     builtin("kimbo-dark").expect("kimbo-dark is built in")
@@ -94,7 +60,6 @@ impl Look {
         Look {
             theme: kimbo_dark(),
             opacity: 1.0,
-            glass: BarGlass::Off,
             font: TerminalFont::default(),
             mascot: MascotSettings::default(),
             themes,
@@ -174,12 +139,6 @@ pub fn set_mascot(cx: &mut App, mascot: MascotSettings) {
 /// Sets the window opacity of every window, clamped to 0..1.
 pub fn set_opacity(cx: &mut App, opacity: f32) {
     cx.global_mut::<Look>().opacity = opacity.clamp(0.0, 1.0);
-    cx.refresh_windows();
-}
-
-/// Sets the glass tab bar of every window.
-pub fn set_glass(cx: &mut App, glass: BarGlass) {
-    cx.global_mut::<Look>().glass = glass;
     cx.refresh_windows();
 }
 

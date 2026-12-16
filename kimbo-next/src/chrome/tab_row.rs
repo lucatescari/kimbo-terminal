@@ -15,15 +15,16 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    div, point, px, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, Entity,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Window,
+    div, linear_color_stop, linear_gradient, point, px, Animation, AnimationExt as _, AnyElement,
+    App, BoxShadow, Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful,
+    Window,
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
-use super::colors::{bar_background, bar_edge, tab_fill, tab_ring};
+use super::colors::{glass_pill, GlassPill};
 use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
-use super::{bar_hairline, drag_press};
+use super::{drag_press, hairline};
 use crate::keys::keymap::{chord_for_action, with_chord};
 use crate::look::metrics::{
     ACTIVITY_DOT, ACTIVITY_DOT_RING, ACTIVITY_DOT_RING_ALPHA, BREATH_MIN_OPACITY, BREATH_MIN_SCALE,
@@ -54,6 +55,9 @@ const TAB_CLOSE_PAD_RIGHT: f32 = TAB_ACTIVE_PAD_RIGHT;
 const DRAGGED_OPACITY: f32 = 0.92;
 const DRAGGED_SHADOW_Y: f32 = 4.0;
 const DRAGGED_SHADOW_BLUR: f32 = 16.0;
+/// The glass tab's small drop shadow (Glass tabs).
+const GLASS_SHADOW_Y: f32 = 1.0;
+const GLASS_SHADOW_BLUR: f32 = 3.0;
 const DRAGGED_SHADOW_ALPHA: f32 = 0.35;
 
 /// Test lookup key of tab `ix` (`VisualTestContext::debug_bounds`).
@@ -219,14 +223,32 @@ fn faded(mut colour: Hsla, t: f32) -> Hsla {
 /// laid out inside at the tab's full width, with the padding, and
 /// clipped by the shell while it grows in or shrinks out, so nothing is
 /// squashed; it and the fill and ring fade with `slot.content`.
+///
+/// With `glass` (Glass tabs on) the tab in front looks like glass, to the
+/// degree it is in front (`slot.active`): a gradient from
+/// [`GlassPill::top`] to [`GlassPill::bottom`] instead of the flat fill, a
+/// 1 px highlight just inside the ring along the top edge, a `line-strong` ring and a small
+/// drop shadow. A hovered tab behind keeps the flat fill.
 fn tab_shell(
     el: Stateful<Div>,
     slot: &Slot,
     fill: Option<Hsla>,
+    glass: Option<&GlassPill>,
     look: &Look,
     content: Vec<AnyElement>,
 ) -> Stateful<Div> {
     let shown = slot.content;
+    let front = slot.active * shown;
+    let glass = glass.filter(|_| front > 0.0);
+    // The glass takes over the fill as the tab comes to the front.
+    let fill = match glass {
+        Some(_) => fill.map(|f| faded(f, 1.0 - slot.active)),
+        None => fill,
+    };
+    let ring_colour = match glass {
+        Some(g) => Hsla::from(g.ring),
+        None => look.color(TokenKey::Line),
+    };
     el.relative()
         .when(slot.shift != 0.0, |el| el.left(px(slot.shift)))
         .when(slot.margin_left != 0.0, |el| el.ml(px(slot.margin_left)))
@@ -236,10 +258,41 @@ fn tab_shell(
         .h(px(TAB_HEIGHT))
         .overflow_hidden()
         .rounded_full()
-        .when_some(fill, |el, fill| el.bg(tab_fill(faded(fill, shown), look)))
-        .when(slot.active * shown > 0.0, |el| {
-            el.child(ring(faded(tab_ring(look), slot.active * shown)))
+        .when_some(fill, |el, fill| el.bg(faded(fill, shown)))
+        .when_some(glass, |el, g| {
+            let at = |c: gpui::Rgba| faded(c.into(), front);
+            el.shadow(vec![BoxShadow {
+                color: at(g.shadow),
+                offset: point(px(0.0), px(GLASS_SHADOW_Y)),
+                blur_radius: px(GLASS_SHADOW_BLUR),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_full()
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(at(g.top), 0.0),
+                        linear_color_stop(at(g.bottom), 1.0),
+                    )),
+            )
+            // Just inside the ring, so the ring does not cover it.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(LINE))
+                    .left(px(LINE))
+                    .right(px(LINE))
+                    .bottom(px(LINE))
+                    .rounded_full()
+                    .border_t(px(LINE))
+                    .border_color(at(g.highlight)),
+            )
         })
+        .when(front > 0.0, |el| el.child(ring(faded(ring_colour, front))))
         .child(
             div()
                 .flex_none()
@@ -325,6 +378,10 @@ fn tab(
     } else {
         faded(look.color(TokenKey::Hover), slot.highlight)
     };
+    // Glass tabs: the tab in front looks like glass (a waiting tab keeps
+    // its yellow).
+    let glass = (crate::settings::current(cx).prefs.glass_tabs && dot != TabDot::Waiting)
+        .then(|| glass_pill(look));
     let label_colour = blend(
         look.color(TokenKey::Fg2),
         look.color(TokenKey::Fg),
@@ -395,6 +452,7 @@ fn tab(
             .probe(tab_selector(ix)),
         slot,
         Some(fill),
+        glass.as_ref(),
         look,
         content,
     )
@@ -467,6 +525,7 @@ fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stat
         .probe(TAB_CLOSING),
         slot,
         Some(fill),
+        None,
         look,
         content,
     )
@@ -765,7 +824,7 @@ pub fn tab_row(
                 .items_center()
                 .gap(px(TAB_GAP))
                 .overflow_hidden()
-                .bg(bar_background(look))
+                .bg(look.color(TokenKey::Chrome))
                 .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
                     drag_press(event.click_count, window, cx)
                 })
@@ -774,6 +833,6 @@ pub fn tab_row(
                 .child(div().flex_1())
                 .child(run_pill(look, cx)),
         )
-        .child(bar_hairline(look, Some(bar_edge(look))))
+        .child(hairline(look))
         .into_any_element()
 }

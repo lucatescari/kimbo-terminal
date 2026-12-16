@@ -19,9 +19,7 @@ use gpui::prelude::*;
 use gpui::{div, px, App, Div, Window};
 
 pub use colors::{
-    bar_background, bar_divider, bar_edge, brighten, glass_view_tint, light_color, light_ring, mix,
-    tab_fill, tab_ring, theme_foreground, GLASS_FILL, GLASS_NATIVE_FILL, GLASS_TINT,
-    GLASS_VIEW_TINT,
+    bar_background, brighten, glass_pill, light_color, light_ring, mix, theme_foreground, GlassPill,
 };
 pub use geometry::{
     light_bounds, light_group_bounds, TrafficLight, HOVER_BRIGHTNESS, LIGHTS_LEFT, LIGHT_DIAMETER,
@@ -53,18 +51,6 @@ pub(crate) fn drag_press(click_count: usize, window: &mut Window, cx: &mut App) 
         2 => perform(WindowControl::TitlebarDoubleClick, window, cx),
         _ => {}
     }
-}
-
-/// The 1 px line under a bar row (title bar, tab row): `line` over the
-/// bar's background ([`colors::bar_background`]), so it follows the glass
-/// tab bar; `line` is `None` for no line.
-pub(crate) fn bar_hairline(look: &Look, line: Option<gpui::Rgba>) -> Div {
-    div()
-        .flex_none()
-        .w_full()
-        .h(px(LINE))
-        .bg(colors::bar_background(look))
-        .when_some(line, |el, line| el.child(div().size_full().bg(line)))
 }
 
 /// The 1 px `line` under a chrome row: `line` over `chrome`, as the boards

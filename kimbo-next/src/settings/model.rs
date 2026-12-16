@@ -79,11 +79,9 @@ pub struct UiPrefs {
     /// need, never wider than the shared width (`tabsFitTitles`, Kimbo
     /// Next only). Off: every tab is as wide as the others.
     pub tabs_fit_titles: bool,
-    /// The title bar and tab row on Liquid Glass (macOS 26+), or a light
-    /// `chrome` tint over the window's vibrancy before that
-    /// (`glassTabBar`, Kimbo Next only; `look::BarGlass`). Off: they are
-    /// as opaque as the window.
-    pub glass_tab_bar: bool,
+    /// The tab in front drawn like glass (`glassTabBar`, Kimbo Next only;
+    /// `chrome::colors::glass_pill`). Off: it has today's flat fill.
+    pub glass_tabs: bool,
 }
 
 impl Default for UiPrefs {
@@ -111,7 +109,7 @@ impl Default for UiPrefs {
             app_icon: AppIcon::Automatic,
             pane_border_always: false,
             tabs_fit_titles: false,
-            glass_tab_bar: false,
+            glass_tabs: false,
         }
     }
 }
@@ -220,7 +218,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     p.app_icon = e("appIcon").and_then(AppIcon::parse).unwrap_or(d.app_icon);
     p.pane_border_always = b("paneBorderAlways", d.pane_border_always);
     p.tabs_fit_titles = b("tabsFitTitles", d.tabs_fit_titles);
-    p.glass_tab_bar = b("glassTabBar", d.glass_tab_bar);
+    p.glass_tabs = b("glassTabBar", d.glass_tabs);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -284,7 +282,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("appIcon".into(), json!(prefs.app_icon.as_str()));
     o.insert("paneBorderAlways".into(), json!(prefs.pane_border_always));
     o.insert("tabsFitTitles".into(), json!(prefs.tabs_fit_titles));
-    o.insert("glassTabBar".into(), json!(prefs.glass_tab_bar));
+    o.insert("glassTabBar".into(), json!(prefs.glass_tabs));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -614,15 +612,15 @@ mod tests {
     }
 
     #[test]
-    fn glass_tab_bar_defaults_off_and_round_trips() {
-        assert!(!UiPrefs::default().glass_tab_bar);
-        assert!(!prefs_from_json(b"{}").0.glass_tab_bar);
-        assert!(!prefs_from_json(br#"{"glassTabBar": 1}"#).0.glass_tab_bar);
+    fn glass_tabs_defaults_off_and_round_trips() {
+        assert!(!UiPrefs::default().glass_tabs);
+        assert!(!prefs_from_json(b"{}").0.glass_tabs);
+        assert!(!prefs_from_json(br#"{"glassTabBar": 1}"#).0.glass_tabs);
         let p = prefs_from_json(br#"{"glassTabBar": true}"#).0;
-        assert!(p.glass_tab_bar);
+        assert!(p.glass_tabs);
         let v: Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
         assert_eq!(v["glassTabBar"], true, "camelCase key");
-        assert!(prefs_from_json(&prefs_to_json(&p)).0.glass_tab_bar);
+        assert!(prefs_from_json(&prefs_to_json(&p)).0.glass_tabs);
     }
 
     #[test]

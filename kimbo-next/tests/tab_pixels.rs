@@ -640,27 +640,14 @@ fn motion_only_in_the_window_in_front() {
     assert_eq!(width(tab(b, 2)), WIDTH, "B (behind) grew its tab in");
 }
 
-/// `colour` at `factor` of its own alpha.
-fn thinned(colour: Color, factor: f32) -> Color {
-    Color {
-        a: (f32::from(colour.a) * factor).round() as u8,
-        ..colour
-    }
-}
-
-/// The glass tab bar in two windows (the look is shared), Kimbo Dark and
-/// Light. Off: the title bar and tab row are the opaque `chrome`, with
-/// `line` between and under them. On, on this Mac's glass: with Liquid
-/// Glass (macOS 26+) the bars draw nothing, so the headless renderer's
-/// black clear (where the `NSGlassEffectView` sits in the app) shows
-/// through, and the tab in front is its `hover` fill at
-/// `GLASS_NATIVE_FILL`; before macOS 26 the bars are `chrome` at
-/// `GLASS_TINT` and the pill at `GLASS_FILL`. Either way the line between
-/// the rows is gone, the bottom line is `line-strong`, and the terminal
-/// below stays as it was.
-fn glass_tab_bar_lets_the_material_through() {
-    use kimbo_next::chrome::{GLASS_FILL, GLASS_NATIVE_FILL, GLASS_TINT};
-    use kimbo_next::look::BarGlass;
+/// Glass tabs in two windows (the setting is shared), Kimbo Dark and
+/// Light, off and on. The title bar, the tab row around the tabs, the
+/// line between them, the bottom line and a tab behind are today's
+/// either way. Off, the tab in front is today's flat `hover`; on, its fill
+/// runs from `GlassPill::top` down to `GlassPill::bottom` (lighter at the
+/// top), and a highlight runs just inside the ring along its top edge.
+fn glass_tabs_on_the_tab_in_front() {
+    use kimbo_next::chrome::glass_pill;
     let mut cx = app("glass", true);
     // A store, so each `settings::update` sees the last one's value.
     let home = support::test_home("glass-prefs");
@@ -675,73 +662,118 @@ fn glass_tab_bar_lets_the_material_through() {
     let b = with_tabs(&mut cx, 1);
     let scale = scale_factor(&mut cx, a);
     let at = |x: f32, y: f32| gpui::point(px(x), px(y));
-    let native = objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some();
+    let rgba = |c: gpui::Rgba| {
+        let [r, g, b, a] = support::to_u8(c);
+        Color { r, g, b, a }
+    };
+    let lum =
+        |p: [u8; 4]| 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
     for slug in ["kimbo-dark", "kimbo-light"] {
         cx.update(|cx| {
             kimbo_next::look::set_theme(cx, kimbo_config::look::builtin(slug).expect("built in"))
         });
         let t = tokens(&mut cx);
+        let g = cx.update(|cx| glass_pill(kimbo_next::look::current(cx)));
+        let bar = composite(t.chrome, CLEAR);
+        let mut edges = Vec::new();
         for on in [false, true] {
-            cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tab_bar = on));
-            let mode = cx.update(|cx| kimbo_next::look::current(cx).glass);
-            let want = match (on, native) {
-                (false, _) => BarGlass::Off,
-                (true, true) => BarGlass::Native,
-                (true, false) => BarGlass::Tint,
-            };
-            assert_eq!(mode, want, "{slug}: the glass this Mac has");
-            let (chrome, fill) = match mode {
-                BarGlass::Off => (t.chrome, t.hover),
-                BarGlass::Tint => (thinned(t.chrome, GLASS_TINT), thinned(t.hover, GLASS_FILL)),
-                BarGlass::Native => (thinned(t.chrome, 0.0), thinned(t.hover, GLASS_NATIVE_FILL)),
-            };
-            let bar = composite(chrome, CLEAR);
-            let edge = composite(if on { t.line_strong } else { t.line }, bar);
-            let divider = if on { bar } else { composite(t.line, bar) };
-            let what = |part: &str| format!("{slug}, {mode:?}: {part}");
-            for window in [a, b] {
+            cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tabs = on));
+            let what = |part: &str| format!("{slug}, glass {on}: {part}");
+            for (window, front) in [(a, 1), (b, 0)] {
                 let image = frame(&mut cx, window);
+                let px_at = |x: f32, y: f32| support::pixel(&image, scale, at(x, y));
                 let check = |x: f32, y: f32, want: [u8; 4], part: &str| {
-                    support::assert_within(
-                        support::pixel(&image, scale, at(x, y)),
-                        want,
-                        2,
-                        &what(part),
-                    )
+                    support::assert_within(px_at(x, y), want, 2, &what(part))
                 };
+                // Today's bar, whatever the setting.
                 check(300.0, 10.0, bar, "title bar");
                 check(800.0, TAB_ROW_TOP + 4.0, bar, "tab row");
                 check(
                     800.0,
                     TITLE_BAR_LINE_Y + 0.5,
-                    divider,
-                    "line between the rows",
+                    composite(t.line, bar),
+                    "line between",
                 );
-                check(800.0, TAB_ROW_LINE_Y + 0.5, edge, "bottom line");
                 check(
                     800.0,
-                    TAB_ROW_LINE_Y + 40.0,
-                    composite(t.bg, CLEAR),
-                    "terminal",
+                    TAB_ROW_LINE_Y + 0.5,
+                    composite(t.line, bar),
+                    "bottom line",
                 );
                 if window == a {
-                    // Tab 2 is in front in `a`.
-                    let pill = tab(a, 1);
-                    let x = left(pill) + width(pill) / 2.0;
-                    check(x, fill_y(), composite(fill, bar), "tab in front");
+                    let behind = tab(a, 0);
+                    check(
+                        left(behind) + width(behind) / 2.0,
+                        fill_y(),
+                        bar,
+                        "tab behind",
+                    );
+                }
+                let pill = tab(window, front);
+                let x = left(pill) + width(pill) / 2.0;
+                let top = f32::from(pill.origin.y);
+                let bottom = top + f32::from(pill.size.height);
+                let (upper, lower) = (px_at(x, top + 3.0), px_at(x, bottom - 3.0));
+                if !on {
+                    let flat = composite(t.hover, bar);
+                    support::assert_within(upper, flat, 2, &what("front fill, top"));
+                    support::assert_within(lower, flat, 2, &what("front fill, bottom"));
+                } else {
+                    let flat = lum(composite(t.hover, bar));
+                    assert!(
+                        lum(upper) > flat + 1.0,
+                        "{}: top {upper:?} is not lighter than the flat fill",
+                        what("gradient")
+                    );
+                    assert!(
+                        lum(upper) > lum(lower) + 3.0,
+                        "{}: top {upper:?}, bottom {lower:?}",
+                        what("gradient")
+                    );
+                    support::assert_within(
+                        upper,
+                        composite(rgba(g.top), bar),
+                        6,
+                        &what("near the top, the top colour"),
+                    );
+                    support::assert_within(
+                        lower,
+                        composite(rgba(g.bottom), bar),
+                        6,
+                        &what("near the bottom, the bottom colour"),
+                    );
+                }
+                // The row just inside the ring.
+                let edge = px_at(x, top + 1.25);
+                if window == a {
+                    edges.push(edge);
+                }
+                if on {
+                    let want = composite(rgba(g.highlight), composite(rgba(g.top), bar));
+                    support::assert_within(edge, want, 4, &what("highlight inside the top edge"));
+                }
+                if window == a && std::env::var_os("KIMBO_SHOTS").is_some() {
+                    let state = if on { "on" } else { "off" };
+                    save_row(&image, scale, &format!("glass-tabs-{slug}-{state}"));
                 }
             }
         }
+        assert!(
+            lum(edges[1]) > lum(edges[0]) + 10.0,
+            "{slug}: the highlight brightens the row inside the top edge: off {:?}, on {:?}",
+            edges[0],
+            edges[1]
+        );
     }
-    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tab_bar = false));
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.prefs.glass_tabs = false));
 }
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
     let tests: [(&str, fn()); 10] = [
         (
-            "glass_tab_bar_lets_the_material_through",
-            glass_tab_bar_lets_the_material_through,
+            "glass_tabs_on_the_tab_in_front",
+            glass_tabs_on_the_tab_in_front,
         ),
         ("fitted_tabs_hug_their_titles", fitted_tabs_hug_their_titles),
         ("four_tabs_share_the_row", four_tabs_share_the_row),
