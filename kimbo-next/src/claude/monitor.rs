@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AsyncApp, Global, Task};
 use kimbo_claude_statusline::RateLimits;
@@ -251,21 +251,21 @@ impl ClaudeMonitor {
             .try_global::<ClaudeMonitor>()
             .map(|m| m.shown.account.clone())
             .unwrap_or_default();
+        let now = cx.background_executor().now();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let (info, fetched) = cx
+            let check = cx
                 .background_executor()
-                .spawn(async move { check_account(&env, &cache, force) })
+                .spawn(async move { check_account(&env, &cache, force, now) })
                 .await;
-            match fetched {
-                Some(signal) => {
-                    let stored = info.clone();
-                    cx.update(|cx| {
-                        update_shown(cx, |shown| shown.account.store(stored, signal));
+            let info = check.info.clone();
+            if let Some(fetched) = check.fetched {
+                cx.update(|cx| {
+                    update_shown(cx, |shown| {
+                        store_fetch(&mut shown.account, fetched, check.signal, now)
                     });
-                    info
-                }
-                None => info,
+                });
             }
+            info
         })
     }
 
@@ -352,19 +352,47 @@ fn update_shown(cx: &mut App, f: impl FnOnce(&mut Shown)) {
     }
 }
 
-/// The account: refetched when `cache` says so (or `force`). Gives the
-/// account and, when it ran `claude auth status`, the signal it ran
-/// under. Blocking.
-fn check_account(
-    env: &ClaudeEnv,
-    cache: &AccountCache,
-    force: bool,
-) -> (Option<AccountInfo>, Option<Option<String>>) {
+/// What [`check_account`] found.
+struct AccountCheck {
+    /// The account to show (`None`: unknown, or logged out).
+    info: Option<AccountInfo>,
+    /// The account signal in `.claude.json` now.
+    signal: Option<String>,
+    /// When `claude auth status` ran: its answer, `None` for no answer.
+    fetched: Option<Option<AccountInfo>>,
+}
+
+/// The account: refetched when `cache` says so at `now` (or `force`).
+/// Blocking.
+fn check_account(env: &ClaudeEnv, cache: &AccountCache, force: bool, now: Instant) -> AccountCheck {
     let signal = env.home.as_ref().and_then(AccountCache::signal);
-    if cache.should_refetch(signal.as_deref(), force) {
-        (fetch_account_info(env), Some(signal))
+    if cache.should_refetch(signal.as_deref(), force, now) {
+        let fetched = fetch_account_info(env);
+        AccountCheck {
+            info: fetched.clone(),
+            signal,
+            fetched: Some(fetched),
+        }
     } else {
-        (cache.info().cloned(), None)
+        AccountCheck {
+            info: cache.info().cloned(),
+            signal,
+            fetched: None,
+        }
+    }
+}
+
+/// Records a fetch in `cache`: an answer, or a failure that leaves the
+/// account unknown and backs off.
+fn store_fetch(
+    cache: &mut AccountCache,
+    fetched: Option<AccountInfo>,
+    signal: Option<String>,
+    now: Instant,
+) {
+    match fetched {
+        Some(info) => cache.store(info, signal),
+        None => cache.store_failure(signal, now),
     }
 }
 
@@ -381,6 +409,8 @@ struct Plan {
     /// Every pane alive now.
     live: HashSet<PaneId>,
     prefs: HudPrefs,
+    /// When the tick was planned (the executor's clock, fake in tests).
+    now: Instant,
 }
 
 /// What the background executor found.
@@ -389,7 +419,11 @@ struct Found {
     /// `None`: the HUD tick did not run, or its probe failed.
     statuses: Option<Vec<(PaneId, Option<StatusAndCwd>)>>,
     limits: Option<RateLimits>,
+    /// `claude auth status` ran: its answer (`None`: none) and the signal
+    /// it ran under.
     account: Option<(Option<AccountInfo>, Option<String>)>,
+    /// The account signal in `.claude.json` (read with a session shown).
+    signal: Option<String>,
     /// `None`: the activity tick did not run, or its probe failed.
     states: Option<Vec<PaneClaudeState>>,
     activity_ran: bool,
@@ -439,6 +473,7 @@ impl Plan {
             live: all.iter().map(|(id, _)| *id).collect(),
             activity: activity_due.then_some(all),
             prefs,
+            now: cx.background_executor().now(),
         }
     }
 
@@ -459,10 +494,11 @@ impl Plan {
                 .collect();
             // The account and limits matter only with a session to show.
             if statuses.iter().any(|(_, s)| s.is_some()) {
-                let (info, ran) = check_account(&self.env, &self.account, false);
-                if let Some(signal) = ran {
-                    found.account = Some((info, signal));
+                let check = check_account(&self.env, &self.account, false, self.now);
+                if let Some(fetched) = check.fetched {
+                    found.account = Some((fetched, check.signal.clone()));
                 }
+                found.signal = check.signal;
                 found.limits = self.data.as_ref().and_then(read_rate_limits);
             }
             found.statuses = Some(statuses);
@@ -502,9 +538,16 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
         if !plan.prefs.enabled {
             shown.huds.clear();
         }
-        if let Some((info, signal)) = found.account {
-            shown.account.store(info, signal);
+        if let Some((fetched, signal)) = found.account {
+            store_fetch(&mut shown.account, fetched, signal, plan.now);
         }
+        // While the account is unknown (no answer yet, or the last fetch
+        // failed), limits show only when they are stamped for the account
+        // `.claude.json` names; no signal, no limits. Known accounts get
+        // `hud_segments`' own email gate.
+        let limits = found.limits.as_ref().filter(|l| {
+            shown.account.known() || (found.signal.is_some() && l.account_email == found.signal)
+        });
         let mut seen = |shown: &mut Shown, pane: PaneId, session: &str, cwd: Option<PathBuf>| {
             if shown.sessions.get(&pane).map(String::as_str) != Some(session) {
                 shown.sessions.insert(pane, session.to_string());
@@ -525,7 +568,7 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
                         let segments = hud_segments(
                             Some(&status),
                             shown.account.info(),
-                            found.limits.as_ref(),
+                            limits,
                             plan.prefs,
                             now,
                         );

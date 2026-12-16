@@ -6,7 +6,7 @@
 //! it blocks for up to [`ACCOUNT_BUDGET`]: callers run it on a background
 //! executor, never on the UI thread.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kimbo_terminal::run_shell_with_deadline;
 use serde::Deserialize;
@@ -56,8 +56,9 @@ pub fn parse_auth_status(stdout: &str) -> Option<AccountInfo> {
 
 /// Runs `<shell> -ilc "claude auth status"` (a login shell, so `claude`
 /// is found as in Terminal) starting from `env`'s `PATH` and with its
-/// home as `HOME`, killed after [`ACCOUNT_BUDGET`]. `None` when there is
-/// no home, the command fails or times out, or its output does not parse.
+/// home as `HOME`, killed after [`ACCOUNT_BUDGET`]. `None` (no answer)
+/// when there is no home, the command fails or times out, or its output
+/// does not parse.
 /// Blocks: call it off the UI thread.
 pub fn fetch_account_info(env: &ClaudeEnv) -> Option<AccountInfo> {
     let home = env.home.as_ref()?.home().to_str()?;
@@ -73,18 +74,35 @@ pub fn fetch_account_info(env: &ClaudeEnv) -> Option<AccountInfo> {
     parse_auth_status(&out)
 }
 
+/// How long to wait before `claude auth status` runs again after the
+/// first, second and every later failure in a row (a timeout, a failed
+/// command, output that does not parse).
+pub const RETRY_BACKOFF: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
 /// The last `claude auth status` answer and the account signal it was
 /// fetched under, so the command runs again only when the account may
-/// have changed (today's issue #9 fix).
+/// have changed (today's issue #9 fix). A failed fetch is no answer: the
+/// account stays unknown and the fetch is tried again after
+/// [`RETRY_BACKOFF`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountCache {
-    /// `None` after a fetch: logged out, or `claude` not there.
+    /// The last answer (`logged_in` false when Claude says so); `None`
+    /// while the account is unknown.
     info: Option<AccountInfo>,
-    /// [`AccountCache::signal`] when `info` was fetched.
+    /// [`AccountCache::signal`] when `info` was fetched, or when the last
+    /// fetch failed.
     signal: Option<String>,
+    /// Whether `info` is an answer for `signal`.
     fetched: bool,
+    /// Failed fetches in a row since the last answer or signal change.
+    failures: u32,
+    /// When a fetch may run again after a failure.
+    retry_at: Option<Instant>,
 }
-
 #[derive(Deserialize)]
 struct ClaudeJson {
     #[serde(rename = "oauthAccount")]
@@ -99,20 +117,51 @@ struct OauthAccount {
 
 impl AccountCache {
     /// Whether to run `claude auth status` again: when forced, when it
-    /// never ran, or when the account signal differs from the one it ran
-    /// under (a login switch, or a logout: `Some` to `None`).
-    pub fn should_refetch(&self, signal: Option<&str>, force: bool) -> bool {
-        force || !self.fetched || self.signal.as_deref() != signal
+    /// never ran, when the account signal differs from the one it last
+    /// ran under (a login switch, or a logout: `Some` to `None`), or when
+    /// the last fetch failed and its backoff has passed by `now`.
+    pub fn should_refetch(&self, signal: Option<&str>, force: bool, now: Instant) -> bool {
+        if force || self.signal.as_deref() != signal {
+            return true;
+        }
+        if self.fetched {
+            return false;
+        }
+        self.retry_at.is_none_or(|at| now >= at)
     }
 
     /// Records a fetch's answer and the signal it ran under.
-    pub fn store(&mut self, info: Option<AccountInfo>, signal: Option<String>) {
-        self.info = info;
+    pub fn store(&mut self, info: AccountInfo, signal: Option<String>) {
+        self.info = Some(info);
         self.signal = signal;
         self.fetched = true;
+        self.failures = 0;
+        self.retry_at = None;
     }
 
-    /// The last answer; `None` before the first fetch too.
+    /// Records a fetch that gave no answer (timed out, failed, or output
+    /// that does not parse) under `signal`, at `now`: the account is
+    /// unknown until a later fetch answers.
+    pub fn store_failure(&mut self, signal: Option<String>, now: Instant) {
+        if self.signal != signal {
+            self.failures = 0;
+        }
+        let backoff = RETRY_BACKOFF[(self.failures as usize).min(RETRY_BACKOFF.len() - 1)];
+        self.info = None;
+        self.signal = signal;
+        self.fetched = false;
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(now + backoff);
+    }
+
+    /// Whether the account is known: the last fetch answered, for the
+    /// signal it ran under.
+    pub fn known(&self) -> bool {
+        self.fetched
+    }
+
+    /// The last answer; `None` while the account is unknown (before the
+    /// first answer, after a failed fetch).
     pub fn info(&self) -> Option<&AccountInfo> {
         self.info.as_ref()
     }
@@ -168,23 +217,67 @@ mod tests {
 
     #[test]
     fn refetch_rules_match_today() {
+        let now = Instant::now();
         let mut cache = AccountCache::default();
         // Never fetched.
-        assert!(cache.should_refetch(Some("a@x"), false));
-        assert!(cache.should_refetch(None, false));
-        cache.store(Some(info("a@x")), Some("a@x".into()));
+        assert!(cache.should_refetch(Some("a@x"), false, now));
+        assert!(cache.should_refetch(None, false, now));
+        cache.store(info("a@x"), Some("a@x".into()));
         // Same signal.
-        assert!(!cache.should_refetch(Some("a@x"), false));
+        assert!(!cache.should_refetch(Some("a@x"), false, now));
         // Changed (the login switch).
-        assert!(cache.should_refetch(Some("b@x"), false));
+        assert!(cache.should_refetch(Some("b@x"), false, now));
         // Forced.
-        assert!(cache.should_refetch(Some("a@x"), true));
+        assert!(cache.should_refetch(Some("a@x"), true, now));
         // Some to None (logout).
-        assert!(cache.should_refetch(None, false));
-        // A fetch that found nobody still counts as fetched.
-        cache.store(None, None);
-        assert!(!cache.should_refetch(None, false));
-        assert_eq!(cache.info(), None);
+        assert!(cache.should_refetch(None, false, now));
+        // An answer that says logged out counts as fetched.
+        let out = AccountInfo {
+            logged_in: false,
+            email: None,
+            subscription_type: None,
+        };
+        cache.store(out.clone(), None);
+        assert!(!cache.should_refetch(None, false, now));
+        assert_eq!(cache.info(), Some(&out));
+    }
+
+    /// A failed fetch is no answer: the account is unknown, and the fetch
+    /// runs again only after 10 s, 30 s, then every 60 s; a new signal or
+    /// Refresh runs it at once.
+    #[test]
+    fn a_failed_fetch_backs_off_and_is_not_an_answer() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut cache = AccountCache::default();
+        cache.store(info("a@x"), Some("a@x".into()));
+        cache.store_failure(Some("b@x".into()), s(0));
+        assert!(!cache.known());
+        assert_eq!(cache.info(), None, "the old account is not kept");
+        assert!(!cache.should_refetch(Some("b@x"), false, s(9)));
+        assert!(cache.should_refetch(Some("b@x"), false, s(10)));
+        cache.store_failure(Some("b@x".into()), s(10));
+        assert!(!cache.should_refetch(Some("b@x"), false, s(39)));
+        assert!(cache.should_refetch(Some("b@x"), false, s(40)));
+        cache.store_failure(Some("b@x".into()), s(40));
+        assert!(!cache.should_refetch(Some("b@x"), false, s(99)));
+        assert!(cache.should_refetch(Some("b@x"), false, s(100)));
+        cache.store_failure(Some("b@x".into()), s(100));
+        assert!(!cache.should_refetch(Some("b@x"), false, s(159)));
+        assert!(
+            cache.should_refetch(Some("b@x"), false, s(160)),
+            "capped at 60 s"
+        );
+        // A new signal, or Refresh: at once.
+        assert!(cache.should_refetch(Some("c@x"), false, s(101)));
+        assert!(cache.should_refetch(Some("b@x"), true, s(101)));
+        // An answer clears the backoff.
+        cache.store(info("b@x"), Some("b@x".into()));
+        assert!(cache.known());
+        assert!(!cache.should_refetch(Some("b@x"), false, s(101)));
+        // A failure under a new signal starts again at 10 s.
+        cache.store_failure(Some("c@x".into()), s(200));
+        assert!(cache.should_refetch(Some("c@x"), false, s(210)));
     }
 
     #[test]

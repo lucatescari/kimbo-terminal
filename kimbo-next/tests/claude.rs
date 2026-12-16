@@ -98,6 +98,7 @@ fn now_ms() -> u64 {
 /// `$HOME/.claude.json` and counts its runs in `$HOME/claude-calls`.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 echo run >> "$HOME/claude-calls"
+if [ -e "$HOME/claude-slow" ]; then /bin/sleep 30; fi
 e=$(/usr/bin/sed -n 's/.*"emailAddress":"\([^"]*\)".*/\1/p' "$HOME/.claude.json" 2>/dev/null)
 if [ -z "$e" ]; then echo '{"loggedIn":false}'; exit 0; fi
 echo "{\"loggedIn\":true,\"email\":\"$e\",\"subscriptionType\":\"max\"}"
@@ -320,6 +321,104 @@ async fn email_follows_claude_json_within_one_poll(cx: &mut TestAppContext) {
         "a@x's limits shown for b@x: {shown:?}"
     );
     assert_eq!(runs(), 2);
+}
+
+/// After a login switch `claude auth status` times out: the account is
+/// unknown, so the old account's limits stay hidden (their email is not
+/// the one in `.claude.json`), the failure is not remembered as an answer
+/// and the fetch is tried again after a backoff, not on every tick.
+#[gpui::test]
+async fn a_timed_out_fetch_hides_the_old_limits_and_retries(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(cx, Some(data.clone()));
+    });
+    fx.put(
+        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        &format!(
+            r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
+            now_ms() / 1000 + 7200,
+            now_ms()
+        ),
+    );
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"a@x"}}"#);
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    fx.claude_in(pid, "idle");
+    tick(&mut vcx);
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(shown.contains(&"47%".to_string()), "{shown:?}");
+    let runs = || {
+        std::fs::read_to_string(fx.home.join("claude-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    assert_eq!(runs(), 1);
+
+    // The switch, and `claude auth status` sleeps past its deadline.
+    fx.put("claude-slow", "");
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"b@x"}}"#);
+    tick(&mut vcx);
+    assert_eq!(runs(), 2);
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(
+        !shown.iter().any(|s| s.contains('%')),
+        "a@x's limits shown while the account is unknown: {shown:?}"
+    );
+    assert!(!shown.contains(&"a@x".to_string()), "{shown:?}");
+
+    // Not again on the next tick: it backs off.
+    tick(&mut vcx);
+    assert_eq!(runs(), 2, "the fetch ran again at once");
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(!shown.iter().any(|s| s.contains('%')), "{shown:?}");
+
+    // After the backoff, with Claude answering again, b@x shows; a@x's
+    // limits still do not.
+    std::fs::remove_file(fx.home.join("claude-slow")).unwrap();
+    for _ in 0..6 {
+        tick(&mut vcx);
+    }
+    assert_eq!(runs(), 3, "tried again after the backoff");
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(shown.contains(&"b@x".to_string()), "{shown:?}");
+    assert!(!shown.iter().any(|s| s.contains("47%")), "{shown:?}");
+}
+
+/// While the account is unknown, limits stamped for the account in
+/// `.claude.json` still show.
+#[gpui::test]
+async fn unknown_account_shows_limits_for_the_signalled_email(cx: &mut TestAppContext) {
+    let fx = install(cx);
+    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(cx, Some(data.clone()));
+    });
+    fx.put(
+        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        &format!(
+            r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
+            now_ms() / 1000 + 7200,
+            now_ms()
+        ),
+    );
+    fx.put(".claude.json", r#"{"oauthAccount":{"emailAddress":"a@x"}}"#);
+    fx.put("claude-slow", "");
+    let (handle, mut vcx) = open(cx).await;
+    let (pane, pid) = panes(&mut vcx, handle, 0)[0];
+    fx.claude_in(pid, "idle");
+    tick(&mut vcx);
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(shown.contains(&"47%".to_string()), "{shown:?}");
+    // No signal at all: no limits.
+    std::fs::remove_file(fx.home.join(".claude.json")).unwrap();
+    for _ in 0..6 {
+        tick(&mut vcx);
+    }
+    let shown = segments(&mut vcx, pane).unwrap();
+    assert!(!shown.iter().any(|s| s.contains('%')), "{shown:?}");
 }
 
 #[gpui::test]
