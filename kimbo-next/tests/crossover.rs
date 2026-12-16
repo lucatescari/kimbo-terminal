@@ -1613,11 +1613,12 @@ mod claude_install {
     #[test]
     fn wrappers_point_at_the_bundle() {
         let tmp = Tmp::new();
-        let bundle = "/A/Kimbo.app/Contents/MacOS";
+        let sidecars = tmp.sidecars();
+        let bundle = sidecars.display().to_string();
         let inst = ClaudeInstaller::new(
             ClaudeHome::new(&tmp.0),
             &DataPaths::from_home(&tmp.0),
-            bundle,
+            &sidecars,
         );
         // Not installed: nothing is created.
         inst.rewrite_wrappers_if_present().unwrap();
@@ -1647,6 +1648,30 @@ mod claude_install {
         assert!(!notify.contains('\u{2014}') && !status.contains('\u{2014}'));
         assert_eq!(mode(&inst.notify_wrapper_path()), 0o755);
         assert_eq!(mode(&inst.statusline_wrapper_path()), 0o755);
+    }
+
+    /// A launch from a bundle without the helpers (a broken copy) leaves
+    /// the old wrappers as they were: a hook keeps pointing at an app that
+    /// has the helper rather than at one that does not.
+    #[test]
+    fn a_missing_helper_keeps_the_old_wrappers() {
+        let tmp = Tmp::new();
+        let empty = tmp.0.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let inst = ClaudeInstaller::new(
+            ClaudeHome::new(&tmp.0),
+            &DataPaths::from_home(&tmp.0),
+            &empty,
+        );
+        std::fs::create_dir_all(tmp.claude()).unwrap();
+        let old = "#!/bin/sh\nexec /old/place \"$@\"\n";
+        for p in [inst.notify_wrapper_path(), inst.statusline_wrapper_path()] {
+            std::fs::write(&p, old).unwrap();
+        }
+        inst.rewrite_wrappers_if_present().unwrap();
+        for p in [inst.notify_wrapper_path(), inst.statusline_wrapper_path()] {
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), old, "{}", p.display());
+        }
     }
 
     /// Builds the real `kimbo-claude-notify` (its own target folder in the

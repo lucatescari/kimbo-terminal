@@ -762,15 +762,31 @@ impl ClaudeInstaller {
     }
 
     /// At launch (today's `rewrite_wrapper`): each wrapper that exists is
-    /// rewritten to point at this app's helpers. Nothing is created.
+    /// rewritten to point at this app's helpers. Nothing is created. A
+    /// wrapper whose helper is missing from this bundle is left as it is
+    /// (logged), so it never points at a file that is not there.
     pub fn rewrite_wrappers_if_present(&self) -> anyhow::Result<()> {
-        let notify = self.notify_wrapper_path();
-        if std::fs::symlink_metadata(&notify).is_ok() {
-            self.write_wrapper(&notify, &self.notify_body())?;
-        }
-        let status = self.statusline_wrapper_path();
-        if std::fs::symlink_metadata(&status).is_ok() {
-            self.write_wrapper(&status, &self.statusline_body())?;
+        let wrappers = [
+            (
+                self.notify_wrapper_path(),
+                NOTIFY_SIDECAR,
+                self.notify_body(),
+            ),
+            (
+                self.statusline_wrapper_path(),
+                STATUSLINE_SIDECAR,
+                self.statusline_body(),
+            ),
+        ];
+        for (path, sidecar, body) in wrappers {
+            if std::fs::symlink_metadata(&path).is_err() {
+                continue;
+            }
+            if let Err(e) = self.require_sidecar(sidecar) {
+                log::warn!("{} not rewritten: {e:#}", path.display());
+                continue;
+            }
+            self.write_wrapper(&path, &body)?;
         }
         Ok(())
     }
