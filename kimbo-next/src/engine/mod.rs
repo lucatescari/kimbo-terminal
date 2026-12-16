@@ -176,6 +176,8 @@ pub struct EngineCaps {
     pub cwd_osc7: bool,
     /// [`TerminalEngine::hibernate`] compresses history.
     pub compression: bool,
+    /// The engine keeps kitty graphics ([`TerminalEngine::kitty_graphics`]).
+    pub kitty_graphics: bool,
 }
 
 /// The theme colours an engine answers colour queries with (OSC 4, 10, 11,
@@ -413,4 +415,16 @@ pub trait TerminalEngine: Send {
     /// any) expires. The pane's reader calls it, so a hidden pane whose
     /// view never answers still answers the program's queries.
     fn expire_image_hold(&mut self, now: std::time::Instant) -> Option<std::time::Instant>;
+    /// The kitty graphics (images and placements) of the screen shown.
+    /// Cheap: the image bytes are shared. Read it again when
+    /// [`Self::kitty_generation`] changes. Empty for an engine without
+    /// them.
+    fn kitty_graphics(&self) -> kimbo_vt::KittyGraphics {
+        kimbo_vt::KittyGraphics::default()
+    }
+    /// Changes whenever [`Self::kitty_graphics`] would. 0 for a screen
+    /// that never had any.
+    fn kitty_generation(&self) -> u64 {
+        0
+    }
 }

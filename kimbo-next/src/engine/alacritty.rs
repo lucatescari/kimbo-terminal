@@ -778,6 +778,7 @@ impl TerminalEngine for AlacrittyEngine {
             prompt_marks: false,
             cwd_osc7: false,
             compression: false,
+            kitty_graphics: false,
         }
     }
 

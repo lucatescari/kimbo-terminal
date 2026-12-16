@@ -4,6 +4,7 @@
 pub mod dump;
 pub mod event;
 pub mod input;
+pub mod kitty;
 pub mod links;
 pub mod osc;
 pub mod parser;
@@ -20,6 +21,7 @@ pub use dump::{DumpCell, DumpRow, GridDump};
 pub use event::{
     clipboard_reply, ClipboardTarget, Event, InlineImage, MouseShape, PromptEvent, PromptStart,
 };
+pub use kitty::{KittyGraphics, KittyImage, KittyLocation, KittyPlacement};
 pub use links::{CellPos, Hyperlink, LineText, RowText};
 pub use render::{CellText, CellWidth, RenderCell, RenderRow};
 pub use storage::cell::{Color, SemanticContent, Style, StyleFlags, Underline};
