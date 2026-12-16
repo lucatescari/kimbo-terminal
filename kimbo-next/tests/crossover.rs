@@ -792,7 +792,8 @@ mod notify_socket {
         // The folder a symlink: refused.
         let real = home.0.join("real");
         std::fs::create_dir_all(&real).unwrap();
-        std::fs::remove_dir(&dir).unwrap();
+        // (with the lock file the starts above left beside the socket)
+        std::fs::remove_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink(&real, &dir).unwrap();
         let (tx, _rx) = async_channel::bounded(64);
         assert!(NotifyListener::spawn(path.clone(), tx).is_err());
@@ -809,49 +810,81 @@ mod notify_socket {
         assert_eq!(meta.uid(), std::fs::metadata(&home.0).unwrap().uid());
     }
 
-    /// The resident set of this process, in KiB (`ps`).
-    fn rss_kib() -> u64 {
+    /// The resident set of process `pid`, in KiB (`ps`).
+    fn rss_kib(pid: u32) -> Option<u64> {
         let out = std::process::Command::new("/bin/ps")
-            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .args(["-o", "rss=", "-p", &pid.to_string()])
             .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
     }
 
-    /// Runs the attack in a child process of this test binary, so the
-    /// RSS it measures is the listener's and the attacker's only, not the
-    /// other tests' running beside it.
+    /// The listener runs alone in a child process of this test binary
+    /// (`listener_in_child`), so the RSS measured is the listener's only,
+    /// not the other tests' running beside it; this test attacks it and
+    /// samples the child's RSS before and during the attack.
     #[test]
     fn socket_survives_hostile_peers() {
-        let spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "notify_socket::hostile_peers_in_child",
-                "--exact",
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .output()
-            .unwrap();
-        drop(spawns);
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(out.status.success(), "{text}");
-        assert!(text.contains("1 passed"), "the child ran nothing: {text}");
-    }
-
-    #[test]
-    #[ignore = "run alone by socket_survives_hostile_peers"]
-    fn hostile_peers_in_child() {
+        use std::io::BufRead as _;
+        use std::process::{Command, Stdio};
         let home = Home::new();
         let path = socket_path(&home.0);
-        let (tx, rx) = async_channel::bounded(2048);
-        let _listener = NotifyListener::spawn(path.clone(), tx).expect("binds");
-        let before = rss_kib();
+        let mut child = {
+            let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "notify_socket::listener_in_child",
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("KIMBO_TEST_SOCKET", &path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .unwrap()
+        };
+        let pid = child.id();
+        let (lines_tx, lines) = std::sync::mpsc::channel::<String>();
+        let stdout = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if lines_tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut all = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let line = lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("the child never got ready");
+            all.push(line.clone());
+            // libtest prints the test's name on the same line first.
+            if line.ends_with("ready") {
+                break;
+            }
+        }
+        let before = rss_kib(pid).expect("the child's RSS");
+        // Samples the child's RSS until told to stop; gives the peak.
+        let sampling = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = sampling.clone();
+        let sampler = std::thread::spawn(move || {
+            let mut peak = 0;
+            while flag.load(Ordering::SeqCst) {
+                if let Some(r) = rss_kib(pid) {
+                    peak = peak.max(r);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            peak
+        });
 
         // A 10 MB line: dropped, the connection closed (the write fails).
         {
@@ -888,12 +921,6 @@ mod notify_socket {
             f.join().unwrap();
         }
         assert!(started.elapsed() < Duration::from_secs(5));
-        // Nothing of the above arrived but flood lines.
-        let mut got = 0;
-        while let Ok(ev) = rx.try_recv() {
-            assert!(ev.session_id.starts_with("flood-"), "{ev:?}");
-            got += 1;
-        }
 
         // A valid line after all that (the server given a moment to
         // drain the flood's queued connections, which the OS refuses
@@ -903,18 +930,156 @@ mod notify_socket {
         send(&path, stop_line("after").as_bytes()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut after = false;
-        while Instant::now() < deadline && !after {
-            match rx.try_recv() {
-                Ok(ev) if ev.session_id == "after" => after = true,
-                Ok(_) => got += 1,
-                Err(_) => std::thread::sleep(Duration::from_millis(5)),
-            }
+        while !after {
+            let Ok(line) = lines.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            else {
+                break;
+            };
+            after = line == "ev after";
+            all.push(line);
         }
-        assert!(after, "the line after the attack never arrived");
-        assert!(got <= 1000, "{got} flood events");
-        let grew = rss_kib().saturating_sub(before);
-        assert!(grew < 16 * 1024, "RSS grew {grew} KiB");
+        sampling.store(false, Ordering::SeqCst);
+        let peak = sampler.join().unwrap();
         drop(idle);
+        drop(child.stdin.take());
+        let status = child.wait().unwrap();
+        while let Ok(line) = lines.recv_timeout(Duration::from_secs(5)) {
+            all.push(line);
+        }
+        let text = all.join("\n");
+        assert!(after, "the line after the attack never arrived: {text}");
+        // Nothing of the above arrived but flood lines and the last one.
+        let events: Vec<&String> = all.iter().filter(|l| l.starts_with("ev ")).collect();
+        for ev in &events {
+            assert!(
+                ev.starts_with("ev flood-") || ev.as_str() == "ev after",
+                "{ev}"
+            );
+        }
+        let flood_got = events.iter().filter(|l| l.starts_with("ev flood-")).count();
+        assert!(flood_got <= 1000, "{flood_got} flood events");
+        assert!(status.success(), "{text}");
+        assert!(text.contains("1 passed"), "the child ran nothing: {text}");
+        let grew = peak.saturating_sub(before);
+        assert!(
+            grew < 16 * 1024,
+            "RSS grew {grew} KiB (peak {peak}, before {before})"
+        );
+    }
+
+    /// The listener for `socket_survives_hostile_peers`: binds the path in
+    /// `KIMBO_TEST_SOCKET`, prints `ready`, then `ev <session>` for every
+    /// event, until its stdin closes.
+    #[test]
+    #[ignore = "run by socket_survives_hostile_peers"]
+    fn listener_in_child() {
+        let path = PathBuf::from(std::env::var_os("KIMBO_TEST_SOCKET").expect("the socket path"));
+        let (tx, rx) = async_channel::bounded(2048);
+        let _listener = NotifyListener::spawn(path, tx).expect("binds");
+        std::thread::spawn(move || {
+            while let Ok(ev) = rx.recv_blocking() {
+                println!("ev {}", ev.session_id);
+            }
+        });
+        println!("ready");
+        let mut sink = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
+    }
+
+    /// Well over the burst plus a second's refill, as fast as one peer
+    /// can: the rate cap drops some of it.
+    #[test]
+    fn rate_cap_drops_a_flood() {
+        use kimbo_next::crossover::notify_socket::{EVENTS_PER_SEC, EVENT_BURST};
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let (tx, rx) = async_channel::bounded(10_000);
+        let spawned = Instant::now();
+        let _listener = NotifyListener::spawn(path.clone(), tx).expect("binds");
+        const SENT: usize = 3000;
+        // One peer, one connection after another: the readers keep up, so
+        // the reader cap and the listen backlog drop next to nothing and
+        // what is missing is the rate cap's.
+        for i in 0..SENT {
+            let _ = send(&path, stop_line(&format!("r-{i}")).as_bytes());
+        }
+        // The readers still running finish.
+        std::thread::sleep(Duration::from_millis(100));
+        let elapsed = spawned.elapsed().as_secs_f64();
+        let mut got = 0usize;
+        while rx.try_recv().is_ok() {
+            got += 1;
+        }
+        let allowed = (EVENT_BURST + EVENTS_PER_SEC * elapsed) as usize;
+        assert!(got > 0, "nothing arrived");
+        assert!(
+            got <= allowed,
+            "{got} events in {elapsed:.2} s, the cap allows {allowed}"
+        );
+        assert!(got < SENT, "nothing was dropped");
+    }
+
+    /// Only a refused connection makes a socket stale: one we may not
+    /// connect to (mode 000) is an error and stays.
+    #[test]
+    fn a_socket_we_cannot_probe_is_not_removed() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let held = {
+            let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+            UnixListener::bind(&path).unwrap()
+        };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            matches!(clear_stale_socket(&path), Err(ClearError::Io(_))),
+            "a probe that fails without a refusal is an error"
+        );
+        assert!(path.exists(), "the live socket was removed");
+        let (tx, _rx) = async_channel::bounded(4);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        assert!(path.exists());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let _c = UnixStream::connect(&path).unwrap();
+        held.set_nonblocking(true).unwrap();
+        assert!(held.accept().is_ok(), "the test's listener still accepts");
+    }
+
+    /// Two starts at once: while another holds the lock beside the socket,
+    /// this one yields and leaves the (dead) socket there alone.
+    #[test]
+    fn a_start_yields_while_another_holds_the_lock() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+            drop(UnixListener::bind(&path).unwrap());
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while UnixStream::connect(&path).is_ok() {
+            assert!(Instant::now() < deadline, "the dead socket stays alive");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("sock.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let ino = std::fs::symlink_metadata(&path).unwrap().ino();
+        let (tx, _rx) = async_channel::bounded(4);
+        assert!(NotifyListener::spawn(path.clone(), tx).is_err());
+        assert_eq!(
+            std::fs::symlink_metadata(&path).unwrap().ino(),
+            ino,
+            "the socket was cleared or bound under another's lock"
+        );
+        lock.unlock().unwrap();
+        let (tx, _rx) = async_channel::bounded(4);
+        let _l = NotifyListener::spawn(path.clone(), tx).expect("binds once the lock is free");
     }
 
     #[test]

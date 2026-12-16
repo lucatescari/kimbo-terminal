@@ -35,12 +35,15 @@ pub const MAX_ENTRIES: usize = 500;
 pub const TOAST_DURATION: Duration = Duration::from_secs(15);
 /// A click on the system notification focuses the pane for this long.
 pub const FOCUS_TTL: Duration = Duration::from_secs(30);
+/// At most one system notification and one alert sound per pane and kind
+/// in this long; the badge and the toast still update.
+pub const SYSTEM_ALERT_GAP: Duration = Duration::from_secs(5);
 /// The longest session id an event may carry (Claude's are UUIDs).
 pub const MAX_SESSION_ID: usize = 128;
 /// The most characters of a hook message a toast shows.
 pub const MAX_MESSAGE_CHARS: usize = 300;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotifyKind {
     /// Claude finished its turn.
     Stop,
@@ -287,7 +290,12 @@ fn focus_pane(cx: &mut App, pane: PaneId, activate: bool) {
 /// toast in its window, whose click focuses the pane; when that window is
 /// not in front, a system notification (a click on it within
 /// [`FOCUS_TTL`] focuses the pane) and, with the sound on, the alert
-/// sound. An unknown session paints nothing.
+/// sound, at most once per pane and kind every [`SYSTEM_ALERT_GAP`]. An
+/// unknown session paints nothing.
+///
+/// Call it outside any window update (as the socket's drain does): inside
+/// one, that window is leased and the pane is not found. From a window's
+/// handler, `cx.defer` it.
 pub fn deliver(cx: &mut App, ev: NotifyEvent) {
     let Some(pane) = ClaudeMonitor::global(cx).pane_for_session(&ev.session_id) else {
         return;
@@ -344,6 +352,14 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
     if active {
         return;
     }
+    let now = cx.background_executor().now();
+    let gate = cx.default_global::<SystemAlertGate>();
+    gate.0
+        .retain(|_, at| now.saturating_duration_since(*at) < SYSTEM_ALERT_GAP);
+    if gate.0.contains_key(&(pane, kind)) {
+        return;
+    }
+    gate.0.insert((pane, kind), now);
     let title = match kind {
         NotifyKind::Stop => "Claude finished",
         NotifyKind::Notification => "Claude needs permission",
@@ -365,6 +381,12 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         alert(cx);
     }
 }
+
+/// When each pane last got a system notification (and sound) per kind.
+#[derive(Default)]
+struct SystemAlertGate(HashMap<(PaneId, NotifyKind), Instant>);
+
+impl Global for SystemAlertGate {}
 
 /// A click on a system notification: the last one's pane comes forward
 /// when the click is for it and within [`FOCUS_TTL`]. Registered by

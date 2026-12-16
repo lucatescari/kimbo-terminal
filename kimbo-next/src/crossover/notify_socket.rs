@@ -80,10 +80,34 @@ impl std::fmt::Display for ClearError {
 
 impl std::error::Error for ClearError {}
 
+/// How long apart the two liveness probes of an existing socket are.
+const PROBE_GAP: Duration = Duration::from_millis(50);
+
+/// Whether nobody listens at the socket `path`: only a refused connection,
+/// twice [`PROBE_GAP`] apart, counts as dead. Any other error (no access,
+/// a full backlog that does not refuse, a timeout) is an error, never a
+/// reason to remove the file.
+fn socket_is_dead(path: &Path) -> Result<bool, std::io::Error> {
+    for probe in 0..2 {
+        match UnixStream::connect(path) {
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
+                if probe == 0 {
+                    std::thread::sleep(PROBE_GAP);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
 /// Makes `path` free to bind (today's rule, stricter): nothing there is
-/// fine; a socket owned by the folder's owner that nobody listens on is
-/// removed; a live socket is [`ClearError::AlreadyListening`]; a symlink,
-/// any other file or someone else's socket is refused and left alone.
+/// fine; a socket owned by the folder's owner that refuses connections
+/// ([`socket_is_dead`]) is removed; a live socket is
+/// [`ClearError::AlreadyListening`]; a symlink, any other file, someone
+/// else's socket or a probe that fails any other way is refused and left
+/// alone.
 pub fn clear_stale_socket(path: &Path) -> Result<(), ClearError> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -104,10 +128,11 @@ pub fn clear_stale_socket(path: &Path) -> Result<(), ClearError> {
     if owner != Some(meta.uid()) {
         return Err(ClearError::Unsafe("someone else's socket"));
     }
-    if UnixStream::connect(path).is_ok() {
-        return Err(ClearError::AlreadyListening);
+    match socket_is_dead(path) {
+        Ok(true) => std::fs::remove_file(path).map_err(ClearError::Io),
+        Ok(false) => Err(ClearError::AlreadyListening),
+        Err(e) => Err(ClearError::Io(e)),
     }
-    std::fs::remove_file(path).map_err(ClearError::Io)
 }
 
 /// Makes the socket's folder, or checks the one there: a real folder
@@ -143,6 +168,42 @@ fn prepare_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `O_NOFOLLOW` from `<fcntl.h>`: the lock file is never opened through
+/// a symlink.
+#[cfg(target_vendor = "apple")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(not(target_vendor = "apple"))]
+const O_NOFOLLOW: i32 = 0o400000;
+
+/// Takes an exclusive lock on `<path>.lock` (made 0600, never through a
+/// symlink), held while the returned file lives. Another holder (a second
+/// Kimbo starting at the same moment) is an error: this one yields.
+fn lock_beside(path: &Path) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let lock_path = PathBuf::from(name);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
+        .open(&lock_path)
+        .with_context(|| format!("opening {}", lock_path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            log::info!("notify socket: another Kimbo is starting; this one gets no events");
+            bail!(ClearError::AlreadyListening)
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(anyhow::Error::from(e).context(format!("locking {}", lock_path.display())))
+        }
+    }
+}
+
 /// A token bucket: [`EVENTS_PER_SEC`], burst [`EVENT_BURST`].
 struct Rate {
     tokens: f64,
@@ -150,18 +211,21 @@ struct Rate {
 }
 
 impl Rate {
-    fn new() -> Self {
+    fn new(now: Instant) -> Self {
         Rate {
             tokens: EVENT_BURST,
-            at: Instant::now(),
+            at: now,
         }
     }
 
     fn take(&mut self) -> bool {
-        let now = Instant::now();
-        let refill = now.duration_since(self.at).as_secs_f64() * EVENTS_PER_SEC;
+        self.take_at(Instant::now())
+    }
+
+    fn take_at(&mut self, now: Instant) -> bool {
+        let refill = now.saturating_duration_since(self.at).as_secs_f64() * EVENTS_PER_SEC;
         self.tokens = (self.tokens + refill).min(EVENT_BURST);
-        self.at = now;
+        self.at = self.at.max(now);
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
             true
@@ -194,6 +258,9 @@ impl NotifyListener {
             .parent()
             .ok_or_else(|| anyhow!("{} has no folder", path.display()))?;
         prepare_dir(dir)?;
+        // Two Kimbos starting at once must not unlink each other's socket:
+        // the clear and the bind happen under a lock on a file beside it.
+        let _lock = lock_beside(&path)?;
         match clear_stale_socket(&path) {
             Ok(()) => {}
             Err(ClearError::AlreadyListening) => {
@@ -204,18 +271,42 @@ impl NotifyListener {
         }
         let listener =
             UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        let meta = std::fs::symlink_metadata(&path)?;
-        let dir_meta = std::fs::symlink_metadata(dir)?;
-        if !meta.file_type().is_socket() || meta.uid() != dir_meta.uid() {
-            bail!("{} changed under us", path.display());
-        }
-        let id = (meta.dev(), meta.ino());
+        let bound = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("reading {} after the bind", path.display()))?;
+        let id = (bound.dev(), bound.ino());
+        // Any failure from here on removes the file this bound, and only
+        // that file.
+        let cleanup = |e: anyhow::Error| -> anyhow::Error {
+            let ours = std::fs::symlink_metadata(&path)
+                .is_ok_and(|m| m.file_type().is_socket() && (m.dev(), m.ino()) == id);
+            if ours {
+                let _ = std::fs::remove_file(&path);
+            }
+            e
+        };
+        let checked = (|| -> anyhow::Result<()> {
+            #[cfg(test)]
+            if tests::FAIL_AFTER_BIND.load(Ordering::SeqCst) {
+                bail!("test: fail after bind");
+            }
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            let meta = std::fs::symlink_metadata(&path)?;
+            let dir_meta = std::fs::symlink_metadata(dir)?;
+            if !meta.file_type().is_socket()
+                || meta.uid() != dir_meta.uid()
+                || (meta.dev(), meta.ino()) != id
+            {
+                bail!("{} changed under us", path.display());
+            }
+            Ok(())
+        })();
+        checked.map_err(cleanup)?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let thread = std::thread::Builder::new()
             .name("kimbo-notify-socket".into())
-            .spawn(move || accept_loop(listener, sink, flag))?;
+            .spawn(move || accept_loop(listener, sink, flag))
+            .map_err(|e| cleanup(e.into()))?;
         log::info!("notify socket listening at {}", path.display());
         Ok(NotifyListener {
             path,
@@ -261,7 +352,7 @@ fn accept_loop(
     stop: Arc<AtomicBool>,
 ) {
     let live = Arc::new(AtomicUsize::new(0));
-    let rate = Arc::new(Mutex::new(Rate::new()));
+    let rate = Arc::new(Mutex::new(Rate::new(Instant::now())));
     loop {
         let accepted = listener.accept();
         if stop.load(Ordering::SeqCst) {
@@ -280,11 +371,18 @@ fn accept_loop(
             drop(stream);
             continue;
         }
-        live.fetch_add(1, Ordering::SeqCst);
-        let (live2, rate, sink) = (live.clone(), rate.clone(), sink.clone());
+        // The slot is given back when the guard drops: at the reader's
+        // end, on a panic, or here when the thread cannot start.
+        let slot = Slot::take(&live);
+        let (rate, sink) = (rate.clone(), sink.clone());
         let spawned = std::thread::Builder::new()
             .name("kimbo-notify-peer".into())
             .spawn(move || {
+                let _slot = slot;
+                #[cfg(test)]
+                if tests::PANIC_IN_READER.load(Ordering::SeqCst) {
+                    panic!("test: reader panics");
+                }
                 if let Some(ev) = read_event(stream) {
                     let allowed = rate.lock().map(|mut r| r.take()).unwrap_or(false);
                     if allowed {
@@ -295,11 +393,26 @@ fn accept_loop(
                         log::debug!("notify socket: event dropped (rate)");
                     }
                 }
-                live2.fetch_sub(1, Ordering::SeqCst);
             });
-        if spawned.is_err() {
-            live.fetch_sub(1, Ordering::SeqCst);
+        if let Err(e) = spawned {
+            log::debug!("notify socket: no reader thread: {e}");
         }
+    }
+}
+
+/// One of the [`MAX_CONNECTIONS`] reader slots, given back on drop.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(live: &Arc<AtomicUsize>) -> Slot {
+        live.fetch_add(1, Ordering::SeqCst);
+        Slot(live.clone())
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -389,5 +502,111 @@ pub fn stop(cx: &mut App) {
         if socket.0.is_some() {
             cx.global_mut::<NotifySocket>().0 = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Test hook: the next bind fails right after the socket file exists.
+    pub(super) static FAIL_AFTER_BIND: AtomicBool = AtomicBool::new(false);
+    /// Test hook: every reader thread panics before it reads.
+    pub(super) static PANIC_IN_READER: AtomicBool = AtomicBool::new(false);
+    /// The tests here that set a hook run one at a time.
+    static HOOKS: Mutex<()> = Mutex::new(());
+
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("kxu-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(dir)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn line(session: &str) -> String {
+        format!("{{\"session_id\":\"{session}\",\"kind\":\"stop\",\"ts\":1,\"message\":null}}\n")
+    }
+
+    fn send(path: &Path, bytes: &[u8]) {
+        use std::io::Write as _;
+        if let Ok(mut s) = UnixStream::connect(path) {
+            let _ = s.write_all(bytes);
+        }
+    }
+
+    #[test]
+    fn rate_drops_past_the_burst_and_refills() {
+        let t0 = Instant::now();
+        let mut rate = Rate::new(t0);
+        let burst = EVENT_BURST as usize;
+        assert_eq!((0..burst).filter(|_| rate.take_at(t0)).count(), burst);
+        assert!(!rate.take_at(t0), "the burst is spent");
+        // 10 ms refill 10 events at 1000 a second.
+        let later = t0 + Duration::from_millis(10);
+        let refilled = (0..100).filter(|_| rate.take_at(later)).count();
+        assert_eq!(refilled, (EVENTS_PER_SEC * 0.010).round() as usize);
+        // A long pause refills to the burst, not past it.
+        let much_later = later + Duration::from_secs(60);
+        assert_eq!(
+            (0..burst * 2).filter(|_| rate.take_at(much_later)).count(),
+            burst
+        );
+    }
+
+    #[test]
+    fn a_failure_after_bind_removes_the_bound_file() {
+        let _hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("fab");
+        let path = home.0.join(".kimbo").join("notify.sock");
+        let (tx, _rx) = async_channel::bounded(4);
+        FAIL_AFTER_BIND.store(true, Ordering::SeqCst);
+        let got = NotifyListener::spawn(path.clone(), tx);
+        FAIL_AFTER_BIND.store(false, Ordering::SeqCst);
+        assert!(got.is_err());
+        assert!(
+            std::fs::symlink_metadata(&path).is_err(),
+            "the socket we bound stays behind"
+        );
+    }
+
+    #[test]
+    fn a_panicking_reader_gives_its_slot_back() {
+        let _hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        let home = Home::new("slot");
+        let path = home.0.join(".kimbo").join("notify.sock");
+        let (tx, rx) = async_channel::bounded(64);
+        let _listener = NotifyListener::spawn(path.clone(), tx).unwrap();
+        PANIC_IN_READER.store(true, Ordering::SeqCst);
+        for i in 0..MAX_CONNECTIONS * 2 {
+            send(&path, line(&format!("p{i}")).as_bytes());
+        }
+        // Every panicking reader has ended.
+        std::thread::sleep(Duration::from_millis(300));
+        PANIC_IN_READER.store(false, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut got = None;
+        while got.is_none() && Instant::now() < deadline {
+            send(&path, line("after").as_bytes());
+            std::thread::sleep(Duration::from_millis(20));
+            while let Ok(ev) = rx.try_recv() {
+                if ev.session_id == "after" {
+                    got = Some(ev);
+                }
+            }
+        }
+        assert!(
+            got.is_some(),
+            "the slots leaked: no reader for a valid line"
+        );
     }
 }

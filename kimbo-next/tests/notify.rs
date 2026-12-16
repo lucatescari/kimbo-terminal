@@ -16,7 +16,9 @@ use gpui::{
     Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext, WindowHandle,
 };
 use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
-use kimbo_next::claude::notify::{alert_sounds, deliver, NotifyEvent, NotifyKind};
+use kimbo_next::claude::notify::{
+    alert_sounds, deliver, NotifyEvent, NotifyKind, SYSTEM_ALERT_GAP,
+};
 use kimbo_next::claude::probe::ProcessTable;
 use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
 use kimbo_next::panes::{PaneId, SplitDirection};
@@ -362,8 +364,13 @@ async fn notification_click_focuses_the_pane(cx: &mut TestAppContext) {
         })
         .unwrap();
     vcx.deactivate_window();
+    // Past the per-pane gap, so this one gets its own notification.
+    vcx.executor()
+        .advance_clock(SYSTEM_ALERT_GAP + Duration::from_secs(1));
     send(&mut vcx, event(&session, NotifyKind::Stop, 5000));
-    let tag = cx.shown_system_notifications().last().unwrap().tag.clone();
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let tag = shown.last().unwrap().tag.clone();
     vcx.executor().advance_clock(Duration::from_secs(31));
     vcx.run_until_parked();
     cx.simulate_system_notification_response(SystemNotificationResponse {
@@ -461,6 +468,43 @@ async fn sound_only_when_unfocused_and_enabled(cx: &mut TestAppContext) {
     send(&mut vcx, event(&session, NotifyKind::Stop, 2000));
     assert_eq!(vcx.update(|_, cx| alert_sounds(cx)), 1);
     vcx.update(|_, cx| settings::update(cx, |s| s.prefs.notify_sound_enabled = false));
-    send(&mut vcx, event(&session, NotifyKind::Stop, 3000));
+    // Past the per-pane gap, so only the setting can keep it quiet.
+    vcx.executor()
+        .advance_clock(SYSTEM_ALERT_GAP + Duration::from_secs(1));
+    send(&mut vcx, event(&session, NotifyKind::Stop, 9000));
     assert_eq!(vcx.update(|_, cx| alert_sounds(cx)), 1, "sound off");
+}
+
+#[gpui::test]
+async fn system_alerts_are_spaced_per_pane_and_kind(cx: &mut TestAppContext) {
+    let (_fx, handle, mut vcx, _pane, session) = hidden_session(cx, true).await;
+    vcx.deactivate_window();
+    send(&mut vcx, event(&session, NotifyKind::Stop, 1000));
+    send(&mut vcx, event(&session, NotifyKind::Stop, 3000));
+    send(&mut vcx, event(&session, NotifyKind::Stop, 5000));
+    assert_eq!(
+        toasts(&mut vcx, handle).len(),
+        3,
+        "every event still toasts"
+    );
+    assert_eq!(
+        cx.shown_system_notifications().len(),
+        1,
+        "one within the gap"
+    );
+    assert_eq!(
+        vcx.update(|_, cx| alert_sounds(cx)),
+        1,
+        "one sound within the gap"
+    );
+    // Another kind has its own gap.
+    send(&mut vcx, event(&session, NotifyKind::Notification, 6000));
+    assert_eq!(cx.shown_system_notifications().len(), 2);
+    assert_eq!(vcx.update(|_, cx| alert_sounds(cx)), 2);
+    // Once the gap is over, the next one alerts again.
+    vcx.executor()
+        .advance_clock(SYSTEM_ALERT_GAP + Duration::from_secs(1));
+    send(&mut vcx, event(&session, NotifyKind::Stop, 20_000));
+    assert_eq!(cx.shown_system_notifications().len(), 3);
+    assert_eq!(vcx.update(|_, cx| alert_sounds(cx)), 3);
 }
