@@ -43,6 +43,9 @@ pub(crate) struct Screen {
     /// The kitty keyboard flags (Ghostty keeps a stack per screen, so a
     /// program on the alternate screen leaves the shell's alone).
     pub(crate) kitty_keyboard: KittyFlagStack,
+    /// The kitty graphics images and placements (Ghostty keeps them per
+    /// screen).
+    pub(crate) kitty: crate::kitty::storage::ImageStorage,
 }
 
 impl Screen {
@@ -58,6 +61,7 @@ impl Screen {
             semantic_seen: false,
             prompt_click: PromptClick::None,
             kitty_keyboard: KittyFlagStack::default(),
+            kitty: Default::default(),
         }
     }
 
@@ -72,6 +76,7 @@ impl Screen {
         self.semantic_seen = false;
         self.prompt_click = PromptClick::None;
         self.kitty_keyboard = KittyFlagStack::default();
+        self.kitty.clear();
     }
 
     /// Change the size (Ghostty's `Screen.resize`), reflowing soft-wrapped

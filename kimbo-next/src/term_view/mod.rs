@@ -97,6 +97,7 @@ use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
 };
+use crate::images::kitty::KittyImages;
 use crate::images::paint::{PaneImages, PlacedImage};
 use crate::images::{self, Refusal};
 use crate::look::fonts::installed_families;
@@ -415,6 +416,8 @@ pub struct TerminalView {
     preview: preview::PreviewState,
     /// Inline images (OSC 1337) on their rows.
     images: PaneImages,
+    /// Kitty graphics: the engine's placements and their decoded pixels.
+    kitty: KittyImages,
     /// Where inline images were drawn in the last frame.
     drawn_images: Vec<Bounds<Pixels>>,
     /// The scrollbar.
@@ -521,7 +524,7 @@ impl TerminalView {
         });
         let release = cx.on_release(|view, cx| {
             view.preview_take_down(cx);
-            for image in view.images.clear() {
+            for image in view.images.clear().into_iter().chain(view.kitty.clear()) {
                 cx.drop_image(image, None);
             }
         });
@@ -580,6 +583,7 @@ impl TerminalView {
             links: link_hover::LinkState::default(),
             preview: preview::PreviewState::default(),
             images: PaneImages::default(),
+            kitty: KittyImages::default(),
             drawn_images: Vec::new(),
             scrollbar: ScrollbarState::default(),
             thumb_color: look.color(TokenKey::Fg),
@@ -621,7 +625,7 @@ impl TerminalView {
     /// Decoded image bytes the pane keeps (and reserves for decodes in
     /// flight).
     pub fn image_bytes(&self) -> usize {
-        self.images.bytes()
+        self.images.bytes() + self.kitty.bytes()
     }
 
     /// The scrollbar as drawn in the last frame; `None` when it was not.
@@ -1176,12 +1180,20 @@ impl TerminalView {
         }
         // Images whose row left the scrollback go (the other screen's rows
         // do not resolve while it is shown; they are not gone).
-        let dropped = if self.images.is_empty() || engine.alt_screen() {
+        let mut dropped = if self.images.is_empty() || engine.alt_screen() {
             Vec::new()
         } else {
             self.images.retain(|id| engine.row_y(id).is_some())
         };
+        // Kitty graphics: a new snapshot when they changed (or the screens
+        // switched); its images are decoded off this thread.
+        let kitty =
+            (engine.kitty_generation() != self.kitty.generation()).then(|| engine.kitty_graphics());
         drop(engine);
+        if let Some(graphics) = kitty {
+            dropped.extend(self.kitty.update(graphics));
+            self.kitty_decode(cx);
+        }
         for image in dropped {
             cx.drop_image(image, None);
         }
@@ -1285,6 +1297,8 @@ impl TerminalView {
         self.find_overlay(bounds.origin, &mut overlay, window);
         overlay.link_underlines = self.link_underlines(bounds.origin);
         self.image_overlay(bounds.origin, &mut overlay);
+        // Images evicted while off screen and shown again decode again.
+        self.kitty_decode(cx);
         Frame {
             rows,
             cell: self.cell_size(),
@@ -1576,23 +1590,61 @@ impl TerminalView {
         }
     }
 
+    /// Starts the decodes of the kitty images a placement shows and that
+    /// have no pixels yet, on the background executor.
+    fn kitty_decode(&mut self, cx: &mut Context<Self>) {
+        for img in self.kitty.take_wanted() {
+            let (id, generation) = (img.id, img.generation);
+            let decoding = cx
+                .background_executor()
+                .spawn(async move { images::kitty::decode(&img) });
+            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let result = decoding.await;
+                let _ = this.update(cx, |view, cx| {
+                    if let Err(image) = view.kitty.decoded(id, generation, result) {
+                        // Dropped while it decoded.
+                        cx.drop_image(image, None);
+                    } else if view.visible {
+                        cx.notify();
+                    }
+                });
+            });
+            self.kitty.decoding(id, generation, task);
+        }
+    }
+
     /// The decoded images on screen for this frame, at their anchor rows'
     /// current place; none on the other screen.
     fn image_overlay(&mut self, origin: Point<Pixels>, overlay: &mut OverlayPaint) {
-        if self.images.is_empty() {
+        if self.images.is_empty() && self.kitty.is_empty() {
             self.drawn_images.clear();
             return;
         }
         let engine = self.pane.engine();
-        let paints = self.images.paints(
+        let mut paints = self.images.paints(
             |id| engine.row_y(id),
             self.drawn_offset,
             self.grid.1,
             origin,
             self.cell_size(),
         );
+        if !self.kitty.is_empty() {
+            let rows: Vec<&RenderRow> = self.rows.iter().map(|snap| &snap.row).collect();
+            let (w, h) = self.metrics.cell_px();
+            paints.extend(self.kitty.paints(
+                &rows,
+                |id| engine.row_y(id),
+                self.drawn_offset,
+                origin,
+                self.cell_size(),
+                (u32::from(w), u32::from(h)),
+            ));
+        }
         drop(engine);
-        self.drawn_images = paints.iter().map(|p| p.bounds).collect();
+        self.drawn_images = paints
+            .iter()
+            .map(|p| p.clip.map_or(p.bounds, |c| c.intersect(&p.bounds)))
+            .collect();
         let alpha = self.paint_alpha();
         if alpha < 1.0 {
             let mut veil = rgb_to_rgba(self.colors.background);

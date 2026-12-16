@@ -104,10 +104,104 @@ fn parse_ps_line(line: &str) -> Option<(u32, u32, &str)> {
 
 /// A `ps -axo pid=,ppid=,args=` snapshot, or `None` when `ps` failed or
 /// did not answer within `budget` (it is then killed). Runs through
-/// [`run_shell_with_deadline`].
+/// [`run_shell_with_deadline`]. Lists every process on the machine, so the
+/// monitor uses [`read_descendant_table`] instead.
 pub fn read_process_table(budget: Duration) -> Option<ProcessTable> {
     run_shell_with_deadline("/bin/ps", &["-axo"], "pid=,ppid=,args=", budget)
         .map(|out| ProcessTable::parse(&out))
+}
+
+/// Most processes [`read_descendant_table`] lists under all its roots.
+pub const MAX_DESCENDANTS: usize = 4096;
+
+/// The processes under `roots` only: every transitive descendant of each
+/// root as a `(pid, ppid, args)` row, so
+/// [`ProcessTable::descendants`] of a root gives what it gives on a full
+/// `ps` table (siblings in pid order, as `ps` lists them). Asks the kernel
+/// for each process's children (`proc_listchildpids`), so its cost
+/// follows the panes' own process trees, not every process on the
+/// machine, and nothing is spawned. `args` is left empty: the probes look
+/// a session up by pid (`sessions/<pid>.json`), never by command line.
+/// At most [`MAX_DESCENDANTS`] rows. Blocking syscalls: call it off the
+/// UI thread.
+#[cfg(target_os = "macos")]
+pub fn read_descendant_table(roots: &[u32]) -> ProcessTable {
+    let mut rows = Vec::new();
+    // Parents asked once and children listed once, so a root inside
+    // another root's tree is still listed under it, and a cycle ends.
+    let mut walked = HashSet::new();
+    let mut listed = HashSet::new();
+    // Each parent's children land in pid order; `descendants` rebuilds
+    // tree order from the parent links.
+    let mut stack: Vec<u32> = roots.to_vec();
+    while let Some(parent) = stack.pop() {
+        if !walked.insert(parent) {
+            continue;
+        }
+        for kid in child_pids(parent) {
+            if rows.len() >= MAX_DESCENDANTS {
+                return ProcessTable(rows);
+            }
+            if listed.insert(kid) {
+                rows.push((kid, parent, String::new()));
+                stack.push(kid);
+            }
+        }
+    }
+    ProcessTable(rows)
+}
+
+/// The same table from a `ps` snapshot, where there is no libproc.
+#[cfg(not(target_os = "macos"))]
+pub fn read_descendant_table(roots: &[u32]) -> ProcessTable {
+    let Some(all) = read_process_table(PROBE_BUDGET) else {
+        return ProcessTable::default();
+    };
+    let mut keep: HashSet<u32> = HashSet::new();
+    for &root in roots {
+        keep.extend(all.descendants(root).into_iter().map(|(pid, _)| pid));
+    }
+    ProcessTable(
+        all.0
+            .into_iter()
+            .filter(|(pid, _, _)| keep.contains(pid))
+            .take(MAX_DESCENDANTS)
+            .collect(),
+    )
+}
+
+/// `pid`'s direct children in pid order; empty when it has none or is
+/// gone.
+#[cfg(target_os = "macos")]
+fn child_pids(pid: u32) -> Vec<u32> {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return Vec::new();
+    };
+    let mut cap = 64usize;
+    loop {
+        let mut buf: Vec<libc::pid_t> = vec![0; cap];
+        let bytes = (cap * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `buf` holds `bytes` bytes; the kernel writes at most
+        // that many and returns how many pids it wrote.
+        let n = unsafe { libc::proc_listchildpids(pid, buf.as_mut_ptr().cast(), bytes) };
+        let Ok(n) = usize::try_from(n) else {
+            return Vec::new();
+        };
+        // A full buffer may have cut the list short: ask again, larger.
+        if n >= cap && cap < MAX_DESCENDANTS {
+            cap *= 4;
+            continue;
+        }
+        buf.truncate(n.min(cap));
+        let mut kids: Vec<u32> = buf
+            .into_iter()
+            .filter_map(|p| u32::try_from(p).ok())
+            .filter(|&p| p != 0)
+            .collect();
+        kids.sort_unstable();
+        kids.dedup();
+        return kids;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -459,14 +553,18 @@ pub fn tab_states(
     table: &ProcessTable,
     panes: &[(PaneId, u32)],
 ) -> Vec<PaneClaudeState> {
-    if panes.is_empty() {
+    let sessions: Vec<(PaneId, PidSession)> = panes
+        .iter()
+        .filter_map(|&(pane, shell)| Some((pane, first_session(home, table, shell)?)))
+        .collect();
+    // No session in any pane: the jobs folder is not read.
+    if sessions.is_empty() {
         return Vec::new();
     }
     let jobs = read_jobs(home);
-    panes
-        .iter()
-        .filter_map(|&(pane, shell)| {
-            let session = first_session(home, table, shell)?;
+    sessions
+        .into_iter()
+        .map(|(pane, session)| {
             let background = jobs
                 .iter()
                 .filter(|j| j.fork_parent_session_id == session.session_id)
@@ -478,7 +576,7 @@ pub fn tab_states(
                     detail: j.detail.clone(),
                 })
                 .collect();
-            Some(PaneClaudeState {
+            PaneClaudeState {
                 pane,
                 session_id: session.session_id,
                 status: session.status,
@@ -486,7 +584,7 @@ pub fn tab_states(
                 status_updated_at_ms: session.status_updated_at_ms,
                 cwd: session.cwd.map(PathBuf::from),
                 background,
-            })
+            }
         })
         .collect()
 }
@@ -856,6 +954,126 @@ mod tests {
         let t = ProcessTable::parse("0 0 kernel_task\n1 0 launchd\n");
         let pids: Vec<u32> = t.descendants(0).into_iter().map(|(p, _)| p).collect();
         assert_eq!(pids, vec![1]);
+    }
+
+    /// A real process tree, killed with its process group on drop:
+    /// `sh` -> (`sleep`, `sh` -> `sleep`).
+    struct Tree(std::process::Child);
+
+    impl Tree {
+        fn spawn() -> Self {
+            use std::os::unix::process::CommandExt as _;
+            let child = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("/bin/sleep 60 & /bin/sh -c '/bin/sleep 60; :' & wait")
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            Tree(child)
+        }
+
+        fn pid(&self) -> u32 {
+            self.0.id()
+        }
+
+        /// Waits until the walk sees all three descendants.
+        fn settled(&self) -> Vec<u32> {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let pids = descendant_pids(&[self.pid()], self.pid());
+                if pids.len() == 3 || std::time::Instant::now() > deadline {
+                    return pids;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn kill(&mut self) {
+            // SAFETY: plain kill(2) of the group this test spawned.
+            unsafe { libc::kill(-(self.pid() as libc::pid_t), libc::SIGKILL) };
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            self.kill();
+        }
+    }
+
+    fn descendant_pids(roots: &[u32], root: u32) -> Vec<u32> {
+        read_descendant_table(roots)
+            .descendants(root)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    }
+
+    /// The kernel walk finds a pane's whole tree, children and
+    /// grandchildren, in the order a full `ps` table gives them, and
+    /// nothing once the tree is gone.
+    #[test]
+    fn descendant_walk_finds_the_tree_like_ps() {
+        let mut tree = Tree::spawn();
+        let pids = tree.settled();
+        assert_eq!(pids.len(), 3, "sleep, sh and its sleep: {pids:?}");
+        let ps = read_process_table(PROBE_BUDGET * 4).expect("ps answered");
+        let from_ps: Vec<u32> = ps
+            .descendants(tree.pid())
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(pids, from_ps, "same processes, same order as ps");
+        tree.kill();
+        assert!(descendant_pids(&[tree.pid()], tree.pid()).is_empty());
+    }
+
+    /// Only the roots' own trees are listed: not this test process, not a
+    /// tree under another root, not the rest of the machine.
+    #[test]
+    fn descendant_table_lists_only_the_roots_trees() {
+        let a = Tree::spawn();
+        let b = Tree::spawn();
+        let in_a = a.settled();
+        let in_b = b.settled();
+        let table = read_descendant_table(&[a.pid()]);
+        let listed: HashSet<u32> = table.0.iter().map(|(p, _, _)| *p).collect();
+        assert_eq!(listed, in_a.iter().copied().collect(), "{table:?}");
+        assert!(in_b.iter().all(|p| !listed.contains(p)));
+        assert!(!listed.contains(&std::process::id()));
+        // Both roots: both trees, each under its own root.
+        let both = read_descendant_table(&[a.pid(), b.pid()]);
+        let pids =
+            |root| -> Vec<u32> { both.descendants(root).into_iter().map(|(p, _)| p).collect() };
+        assert_eq!(pids(a.pid()), in_a);
+        assert_eq!(pids(b.pid()), in_b);
+        // A root that is gone, or never was: nothing.
+        assert!(read_descendant_table(&[u32::MAX]).0.is_empty());
+    }
+
+    /// Claude is found under a pane through the kernel walk: a session
+    /// file for a grandchild of the pane's shell makes it the pane's
+    /// session, and once the tree is gone the pane has none.
+    #[test]
+    fn session_found_through_the_walk_and_lost_with_the_tree() {
+        let home = Home::new();
+        let mut tree = Tree::spawn();
+        let pids = tree.settled();
+        let grandchild = *pids.last().unwrap();
+        home.put(
+            &format!("sessions/{grandchild}.json"),
+            format!(r#"{{"sessionId":"{SESSION}","cwd":"/work/proj","startedAt":5}}"#).as_bytes(),
+        );
+        let roots = [tree.pid()];
+        let table = read_descendant_table(&roots);
+        let (status, _) = status_with_cwd(&home.claude(), &table, tree.pid()).expect("found");
+        assert_eq!(status.session_id, SESSION);
+        let states = tab_states(&home.claude(), &table, &[(PaneId(7), tree.pid())]);
+        assert_eq!(states.len(), 1);
+        tree.kill();
+        let table = read_descendant_table(&roots);
+        assert!(status_with_cwd(&home.claude(), &table, tree.pid()).is_none());
+        assert!(tab_states(&home.claude(), &table, &[(PaneId(7), tree.pid())]).is_empty());
     }
 
     #[test]

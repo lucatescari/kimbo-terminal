@@ -455,9 +455,28 @@ impl Perform for Core {
         self.dcs_end();
     }
 
-    // APC: Ghostty acts only on kitty graphics (`G`) and its glyph
-    // protocol, both later stages; every APC is dropped here, its bytes
+    // APC: kitty graphics (`G`) is kept (see `terminal::kitty`); every
+    // other APC (Ghostty's glyph protocol among them) is dropped, its bytes
     // never stored.
+    fn apc_start(&mut self) {
+        self.apc_begin();
+    }
+
+    fn apc_put(&mut self, byte: u8) {
+        self.apc_bytes(&[byte]);
+    }
+
+    fn apc_put_slice(&mut self, bytes: &[u8]) {
+        self.apc_bytes(bytes);
+    }
+
+    fn apc_end(&mut self) {
+        self.apc_finish();
+    }
+
+    fn apc_abort(&mut self) {
+        self.apc_cancel();
+    }
 }
 
 impl Core {

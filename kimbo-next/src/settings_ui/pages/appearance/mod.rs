@@ -1,7 +1,7 @@
-//! Appearance: density, the app icon, notifications and the themes
-//! (today's page, plus App icon, Pane border and Fit tabs, Kimbo Next
-//! settings). The mascot's
-//! skin is on the Kimbo page.
+//! Appearance: density, the app icon, the window (opacity), the cursor,
+//! notifications and the themes (today's page, plus App icon, Pane border
+//! and Fit tabs, Kimbo Next settings; Window and Cursor moved here from
+//! General and Advanced). The mascot's skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
 //! ([`grid`]), then the community gallery, Create theme… and Import from
@@ -18,7 +18,7 @@ use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subsc
 
 use super::{PageBody, Row, Section};
 use crate::look;
-use crate::look::widgets::{chips, switch, Select, SelectEvent};
+use crate::look::widgets::{chips, switch, Select, SelectEvent, Slider, SliderEvent};
 use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
@@ -38,11 +38,49 @@ pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
 pub const PANE_BORDER: &str = "Border around a single pane";
 /// The fitted tabs switch (a Kimbo Next setting).
 pub const FIT_TABS: &str = "Fit tabs to their titles";
+/// The window opacity slider.
+const OPACITY: &str = "Background opacity";
+const TRANSPARENT_BLACK: &str = "Transparent black background";
+const CURSOR_STYLE: &str = "Cursor style";
+const CURSOR_BLINK: &str = "Cursor blink";
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 
+/// The cursor styles, as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Style {
+    Block,
+    Underline,
+    Bar,
+}
+
+impl Style {
+    fn of(stored: &str) -> Style {
+        match stored {
+            "underline" => Style::Underline,
+            "bar" => Style::Bar,
+            _ => Style::Block,
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Style::Block => "block",
+            Style::Underline => "underline",
+            Style::Bar => "bar",
+        }
+    }
+}
+
+fn percent(v: f64) -> String {
+    format!("{v}%")
+}
+
 pub(super) struct Appearance {
     position: gpui::Entity<Select>,
+    opacity: gpui::Entity<Slider>,
+    transparent_black_focus: FocusHandle,
+    cursor_blink_focus: FocusHandle,
     pane_border_focus: FocusHandle,
     fit_tabs_focus: FocusHandle,
     grid: Grid,
@@ -71,15 +109,39 @@ impl Appearance {
                 cx,
             )
         });
-        let subscriptions = vec![cx.subscribe(&position, |_, _, event: &SelectEvent, cx| {
-            let SelectEvent::Changed(value) = event;
-            if POSITIONS.iter().any(|(v, _)| *v == value.as_ref()) {
-                let value = value.to_string();
-                settings::update(cx, |s| s.config.toast.position = value);
-            }
-        })];
+        let opacity = cx.new(|cx| {
+            Slider::new(
+                OPACITY,
+                0.0,
+                100.0,
+                1.0,
+                f64::from(current.prefs.background_opacity),
+                percent,
+                cx,
+            )
+        });
+        let subscriptions = vec![
+            cx.subscribe(&position, |_, _, event: &SelectEvent, cx| {
+                let SelectEvent::Changed(value) = event;
+                if POSITIONS.iter().any(|(v, _)| *v == value.as_ref()) {
+                    let value = value.to_string();
+                    settings::update(cx, |s| s.config.toast.position = value);
+                }
+            }),
+            // Live on every move (the shared look, every window), saved
+            // once on release.
+            cx.subscribe(&opacity, |_, _, event: &SliderEvent, cx| match *event {
+                SliderEvent::Changed(v) => look::set_opacity(cx, (v / 100.0) as f32),
+                SliderEvent::Committed(v) => {
+                    settings::update(cx, |s| s.prefs.background_opacity = v.round() as u8)
+                }
+            }),
+        ];
         Appearance {
             position,
+            opacity,
+            transparent_black_focus: cx.focus_handle(),
+            cursor_blink_focus: cx.focus_handle(),
             pane_border_focus: cx.focus_handle(),
             fit_tabs_focus: cx.focus_handle(),
             grid: Grid::new(cx),
@@ -149,6 +211,38 @@ impl PageBody for Appearance {
         .track_focus(&self.fit_tabs_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.tabs_fit_titles = on))
         .into_any_element();
+        let transparent_black = switch(
+            "appearance-transparent-black",
+            current.prefs.transparent_black_bg,
+            false,
+            TRANSPARENT_BLACK,
+        )
+        .track_focus(&self.transparent_black_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.transparent_black_bg = on))
+        .into_any_element();
+        let cursor_style = chips(
+            "appearance-cursor-style",
+            &[
+                (Style::Block, "Block"),
+                (Style::Underline, "Underline"),
+                (Style::Bar, "Bar"),
+            ],
+            Style::of(&current.config.cursor.style),
+        )
+        .aria_label(CURSOR_STYLE)
+        .on_select(|style, _, cx| {
+            settings::update(cx, |s| s.config.cursor.style = style.stored().into())
+        })
+        .into_any_element();
+        let cursor_blink = switch(
+            "appearance-cursor-blink",
+            current.config.cursor.blink,
+            false,
+            CURSOR_BLINK,
+        )
+        .track_focus(&self.cursor_blink_focus)
+        .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.cursor.blink = on))
+        .into_any_element();
         // App icon, the pane border and fitted tabs (not in today's app)
         // sit after Density.
         vec![
@@ -173,6 +267,42 @@ impl PageBody for Appearance {
                         "Makes each tab only as wide as its title needs, never wider than now.",
                         fit_tabs,
                     ),
+                ],
+            },
+            Section {
+                label: Some("Window".into()),
+                body: None,
+                footer: None,
+                rows: vec![
+                    row(
+                        OPACITY,
+                        "Lower values make the window translucent.",
+                        self.opacity.clone().into_any_element(),
+                    ),
+                    row(
+                        TRANSPARENT_BLACK,
+                        "CLI tools that print on black render against the window instead of solid dark blocks.",
+                        transparent_black,
+                    ),
+                ],
+            },
+            Section {
+                label: Some("Cursor".into()),
+                body: None,
+                footer: None,
+                rows: vec![
+                    Row {
+                        title: CURSOR_STYLE.into(),
+                        description: None,
+                        code: None,
+                        control: cursor_style,
+                    },
+                    Row {
+                        title: CURSOR_BLINK.into(),
+                        description: None,
+                        code: None,
+                        control: cursor_blink,
+                    },
                 ],
             },
             Section {
@@ -207,6 +337,13 @@ impl PageBody for Appearance {
     fn sync(&mut self, cx: &mut Context<SettingsView>) {
         let position = position_of(settings::current(cx));
         self.position.update(cx, |s, cx| s.set_value(position, cx));
+        // A running drag keeps the value under the pointer.
+        let opacity = f64::from(settings::current(cx).prefs.background_opacity);
+        self.opacity.update(cx, |s, cx| {
+            if !s.dragging() {
+                s.set_value(opacity, cx)
+            }
+        });
         self.grid.sync(cx);
     }
 
@@ -214,6 +351,12 @@ impl PageBody for Appearance {
         let mut out = vec![
             (PANE_BORDER.into(), self.pane_border_focus.clone()),
             (FIT_TABS.into(), self.fit_tabs_focus.clone()),
+            (OPACITY.into(), self.opacity.focus_handle(cx)),
+            (
+                TRANSPARENT_BLACK.into(),
+                self.transparent_black_focus.clone(),
+            ),
+            (CURSOR_BLINK.into(), self.cursor_blink_focus.clone()),
             (POSITION.into(), self.position.focus_handle(cx)),
         ];
         out.extend(self.grid.controls(cx));
@@ -221,8 +364,21 @@ impl PageBody for Appearance {
         out
     }
 
+    fn leave(&mut self, cx: &mut App) {
+        // A drag cut short (no release) previewed an opacity that was
+        // never saved: the saved one comes back in every window.
+        if !self.opacity.read(cx).dragging() {
+            return;
+        }
+        let saved = settings::current(cx).prefs.background_opacity;
+        self.opacity
+            .update(cx, |s, cx| s.cancel_drag(f64::from(saved), cx));
+        look::set_opacity(cx, f32::from(saved) / 100.0);
+    }
+
     fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
         match label {
+            OPACITY => Some(self.opacity.read(cx).shown()),
             THEME => Some(look::current(cx).theme.slug.clone()),
             POSITION => {
                 let value = self.position.read(cx).value();
@@ -236,5 +392,18 @@ impl PageBody for Appearance {
                 .value_shown(other, cx)
                 .or_else(|| self.grid.value_shown(other, cx)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_styles_round_trip() {
+        for style in [Style::Block, Style::Underline, Style::Bar] {
+            assert_eq!(Style::of(style.stored()), style);
+        }
+        assert_eq!(Style::of("nonsense"), Style::Block);
     }
 }

@@ -192,12 +192,14 @@ impl Core {
                     self.clear_row(y, protected);
                 }
                 self.clear_images_on(0..self.rows());
+                self.kitty_clear_screen();
                 self.screen.cursor.pending_wrap = false;
             }
             3 => self.screen.pages.erase_history(),
             22 => {
                 self.scroll_clear();
                 self.screen.cursor.pending_wrap = false;
+                self.kitty_clear_screen();
             }
             _ => {}
         }

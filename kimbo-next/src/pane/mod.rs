@@ -197,6 +197,21 @@ impl ReaderProbe {
     }
 }
 
+/// Claude Code draws images with kitty graphics only in a terminal whose
+/// XTVERSION reply names kitty or Ghostty, or when this variable is `1`
+/// (its own setting for terminals off that list). Kimbo sets it rather
+/// than answer XTVERSION as another terminal.
+pub const CLAUDE_IMAGES_ENV: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES";
+
+/// Sets [`CLAUDE_IMAGES_ENV`] to `1` in a shell's `env` when the engine
+/// draws kitty graphics, unless the app's environment (`inherited`) or
+/// `env` already has it: a value the user set wins.
+pub fn add_image_env(env: &mut Vec<(String, String)>, kitty_graphics: bool, inherited: bool) {
+    if kitty_graphics && !inherited && !env.iter().any(|(k, _)| k == CLAUDE_IMAGES_ENV) {
+        env.push((CLAUDE_IMAGES_ENV.into(), "1".into()));
+    }
+}
+
 impl Pane {
     /// Start the shell and the reader thread. The engine is resized to the
     /// options' size and cell size before it sees any output.
@@ -219,6 +234,12 @@ impl Pane {
             .as_ref()
             .and_then(|dir| std::fs::canonicalize(dir).ok())
             .filter(|dir| dir.is_dir());
+        let inherited = std::env::var_os(CLAUDE_IMAGES_ENV).is_some();
+        add_image_env(
+            &mut opts.env,
+            engine.capabilities().kitty_graphics,
+            inherited,
+        );
         let pty = PtySession::with_options(PtyOptions {
             shell: opts.shell,
             working_directory: opts.cwd,
@@ -753,5 +774,30 @@ mod cwd_tests {
         assert_eq!(shell_cwd(Some(&start), true, app), app());
         // No launch folder: the shell inherits the app's, so the OS is right.
         assert_eq!(shell_cwd(None, false, app), app());
+    }
+}
+
+#[cfg(test)]
+mod image_env_tests {
+    use super::*;
+
+    #[test]
+    fn claude_code_images_are_turned_on_only_by_an_engine_that_draws_them() {
+        let mut env = vec![("A".to_string(), "b".to_string())];
+        add_image_env(&mut env, true, false);
+        assert!(env.contains(&(CLAUDE_IMAGES_ENV.to_string(), "1".to_string())));
+
+        let mut env = Vec::new();
+        add_image_env(&mut env, false, false);
+        assert!(env.is_empty(), "alacritty draws no kitty graphics");
+
+        // The user's own value wins, from the app's environment or the
+        // pane's.
+        let mut env = Vec::new();
+        add_image_env(&mut env, true, true);
+        assert!(env.is_empty());
+        let mut env = vec![(CLAUDE_IMAGES_ENV.to_string(), "0".to_string())];
+        add_image_env(&mut env, true, false);
+        assert_eq!(env, vec![(CLAUDE_IMAGES_ENV.to_string(), "0".to_string())]);
     }
 }

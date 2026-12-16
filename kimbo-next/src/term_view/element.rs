@@ -336,8 +336,9 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
 
     // Inline images over their cells, clipped to the grid.
     for paint in &frame.overlay.images {
+        let clip = paint.clip.map_or(bounds, |c| c.intersect(&bounds));
         if let Err(error) = window.paint_image(
-            bounds,
+            clip,
             paint.bounds,
             gpui::Corners::default(),
             paint.image.clone(),
@@ -348,7 +349,7 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
             continue;
         }
         if let Some(veil) = frame.overlay.image_veil {
-            window.paint_quad(fill(paint.bounds.intersect(&bounds), veil));
+            window.paint_quad(fill(paint.bounds.intersect(&clip), veil));
         }
     }
 

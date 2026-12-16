@@ -66,6 +66,9 @@ fn rgba_bytes(px: (u32, u32)) -> usize {
 pub struct ImagePaint {
     pub bounds: Bounds<Pixels>,
     pub image: Arc<RenderImage>,
+    /// Only this part is drawn (besides the grid's clip): a kitty
+    /// placement's source rectangle or a placeholder run's cells.
+    pub clip: Option<Bounds<Pixels>>,
 }
 
 impl std::fmt::Debug for ImagePaint {
@@ -73,6 +76,7 @@ impl std::fmt::Debug for ImagePaint {
         f.debug_struct("ImagePaint")
             .field("bounds", &self.bounds)
             .field("image", &self.image.id)
+            .field("clip", &self.clip)
             .finish()
     }
 }
@@ -196,6 +200,7 @@ impl PaneImages {
                 Some(ImagePaint {
                     bounds: image_bounds(p, screen, origin, cell),
                     image,
+                    clip: None,
                 })
             })
             .collect()

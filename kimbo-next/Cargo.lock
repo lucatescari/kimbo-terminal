@@ -2972,6 +2972,7 @@ dependencies = [
  "kimbo-terminal",
  "kimbo-vt",
  "kimbo-workspace",
+ "libc",
  "log",
  "lz4_flex",
  "minisign-verify",

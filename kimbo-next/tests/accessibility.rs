@@ -554,19 +554,17 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
     let switches = [
         ("Confirm before quitting with active panes", "1"),
         ("Show welcome on startup", "1"),
-        ("Transparent black background", "1"),
         ("Flash on bell", "1"),
         ("Play sound on bell", "0"),
     ];
     let general = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, HEADING_ROLE, "General")
             && switches.iter().all(|(l, _)| has(tree, SWITCH_ROLE, l))
-            && has(tree, SLIDER_ROLE, "Background opacity")
     };
     let tree = tree_when(cx, window, &view, general).await;
     if !general(&tree) {
         return Err(format!(
-            "no General page with its switches and slider: {}",
+            "no General page with its switches: {}",
             dump(&tree)
         ));
     }
@@ -578,15 +576,6 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
                 value(switch)
             ));
         }
-    }
-    let slider = find(&tree, SLIDER_ROLE, "Background opacity").expect("checked above");
-    // The value is the slider's value text (as the row shows it, and as
-    // today's `aria-valuetext`); the range is numeric.
-    let reading = (value(slider), number(slider, false), number(slider, true));
-    if reading != ("100%".into(), "0".into(), "100".into()) {
-        return Err(format!(
-            "the opacity slider reads value, min, max {reading:?}, not (100%, 0, 100)"
-        ));
     }
     for label in ["Open on launch", "Default shell"] {
         find(&tree, COMBO_ROLE, label)
@@ -602,9 +591,31 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
 
     show_page(cx, window, SettingsPage::Appearance)?;
     let groups = |tree: &[(Node, Retained<AnyObject>)]| {
-        has(tree, RADIO_GROUP_ROLE, "Theme") && has(tree, RADIO_GROUP_ROLE, "Density")
+        has(tree, RADIO_GROUP_ROLE, "Theme")
+            && has(tree, RADIO_GROUP_ROLE, "Density")
+            && has(tree, SWITCH_ROLE, "Transparent black background")
+            && has(tree, SLIDER_ROLE, "Background opacity")
     };
     let tree = tree_when(cx, window, &view, groups).await;
+    // The Window rows (moved here from General): the switch is on by
+    // default, and the opacity slider reads 100 % of 0 to 100.
+    let transparent = find(&tree, SWITCH_ROLE, "Transparent black background")
+        .ok_or_else(|| format!("no transparent black switch: {}", dump(&tree)))?;
+    if value(transparent) != "1" {
+        return Err(format!(
+            "the Transparent black background switch reads {:?}, not \"1\"",
+            value(transparent)
+        ));
+    }
+    let slider = find(&tree, SLIDER_ROLE, "Background opacity").expect("checked above");
+    // The value is the slider's value text (as the row shows it, and as
+    // today's `aria-valuetext`); the range is numeric.
+    let reading = (value(slider), number(slider, false), number(slider, true));
+    if reading != ("100%".into(), "0".into(), "100".into()) {
+        return Err(format!(
+            "the opacity slider reads value, min, max {reading:?}, not (100%, 0, 100)"
+        ));
+    }
     let picked = |label: &str| -> Result<Vec<String>, String> {
         let group = find(&tree, RADIO_GROUP_ROLE, label)
             .ok_or_else(|| format!("no {label} radio group: {}", dump(&tree)))?;

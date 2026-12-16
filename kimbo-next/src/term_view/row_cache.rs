@@ -336,7 +336,8 @@ pub fn shape_row(
                 let attrs = text_attrs(cell, colors, how);
                 let blank = matches!(cell.text, CellText::Empty)
                     || cell.style.flags.contains(StyleFlags::INVISIBLE)
-                    || matches!(cell.text, CellText::Char(' '));
+                    || matches!(cell.text, CellText::Char(' '))
+                    || is_kitty_placeholder(cell);
                 let decorated = attrs.underline.is_some() || attrs.strikethrough;
                 if let Some(c) = drawn_char(cell) {
                     // Drawn as shapes: the font draws nothing here but a
@@ -401,6 +402,17 @@ fn drawn_char(cell: &RenderCell) -> Option<char> {
     match cell.text {
         CellText::Char(c) if super::cell_glyphs::is_drawn(c) => Some(c),
         _ => None,
+    }
+}
+
+/// A kitty graphics placeholder cell (U+10EEEE and its diacritics): the
+/// image is drawn there, the character itself never (as in Ghostty).
+fn is_kitty_placeholder(cell: &RenderCell) -> bool {
+    use kimbo_vt::kitty::placeholder::PLACEHOLDER;
+    match &cell.text {
+        CellText::Char(c) => *c == PLACEHOLDER,
+        CellText::Cluster(s) => s.starts_with(PLACEHOLDER),
+        CellText::Empty => false,
     }
 }
 
