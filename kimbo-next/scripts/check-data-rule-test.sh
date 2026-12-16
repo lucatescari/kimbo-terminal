@@ -74,6 +74,17 @@ expect_caught cli.rs 'fn f() { std::os::unix::fs::symlink(other, &here).ok(); }'
 # Only the report write is exempt in self_test.rs, not the whole file.
 expect_caught self_test.rs 'fn f() { std::fs::remove_file(p).ok(); }'
 
+# Binding a Unix socket: only the notify listener may.
+expect_caught a.rs 'fn f() { let l = std::os::unix::net::UnixListener::bind(p); }'
+expect_caught a.rs 'use std::os::unix::net::UnixListener; fn f() { UnixListener::bind(p).ok(); }'
+expect_caught crossover/claude_install.rs 'fn f() { UnixListener::bind(p).ok(); }'
+expect_caught a.rs 'fn f() { std::os::unix::net::UnixDatagram::bind(p).ok(); }'
+expect_allowed crossover/notify_socket.rs '        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;'
+expect_allowed a.rs 'fn f() {}
+#[cfg(test)]
+mod tests {
+    fn g() { UnixListener::bind(p).unwrap(); }
+}'
 expect_allowed data.rs 'fn f() { fs::write(p, b"x").ok(); fs::remove_file(p).ok(); }'
 expect_allowed a.rs 'fn f() {
     let f = std::fs::OpenOptions::new()

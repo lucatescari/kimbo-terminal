@@ -3,3 +3,5 @@
 //! `crossover` feature, which the preview release never enables.
 
 pub mod bundle_swap;
+pub mod claude_install;
+pub mod notify_socket;

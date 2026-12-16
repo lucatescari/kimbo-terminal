@@ -1092,7 +1092,9 @@ fn activity_dot_replaces_bell_mark() {
         let wrote = cx.update(|cx| first.read(cx).pane().write(b"\\007\n"));
         assert!(wrote, "the hidden pane took the input");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !cx.update(|cx| window.read(cx).expect("open").tabs().has_activity(0)) {
+        while !cx.update(|cx| {
+            window.read(cx).expect("open").tabs().badge(0) == Some(kimbo_next::tabs::Badge::Bell)
+        }) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "{slug}: the bell never gave tab 1 activity"

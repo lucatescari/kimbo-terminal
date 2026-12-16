@@ -1551,3 +1551,302 @@ async fn rename_keys_never_reach_the_terminal(cx: &mut TestAppContext) {
     );
     assert_eq!(label(&mut vcx, handle, 0), "qzqz");
 }
+
+// ---------------------------------------------------------------------------
+// The bell: flash, sound and badge (plan 6 Task 7).
+
+/// Every line the program reads is printed with printf, so `\\007` rings.
+const READ_LOOP: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; done";
+
+/// Panes run [`READ_LOOP`]; the settings store sits on the temp `HOME`.
+fn bell_app(cx: &mut TestAppContext) {
+    let home = install(cx, Some(READ_LOOP));
+    cx.update(|cx| {
+        kimbo_next::settings::store::install(
+            cx,
+            Some(kimbo_next::data::DataPaths::from_home(&home)),
+        );
+    });
+}
+
+fn set_bell(vcx: &mut VisualTestContext, visual: bool, sound: bool) {
+    vcx.update(|_, cx| {
+        kimbo_next::settings::update(cx, |s| {
+            s.prefs.bell_visual = visual;
+            s.prefs.bell_sound = sound;
+        })
+    });
+    vcx.run_until_parked();
+}
+
+fn ring(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, tab: usize, pane: PaneId) {
+    let view = view(vcx, handle, tab, pane);
+    let wrote = vcx.update(|_, cx| view.read(cx).pane().write(b"\\007\n"));
+    assert!(wrote, "the pane took the input");
+}
+
+fn flash_until(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    tab: usize,
+    pane: PaneId,
+) -> Option<std::time::Instant> {
+    handle
+        .update(vcx, |root, _, _| root.tabs().panes(tab).flash_until(pane))
+        .expect("window open")
+}
+
+fn sounds(vcx: &mut VisualTestContext) -> u64 {
+    vcx.update(|_, cx| kimbo_next::bell::sounds_played(cx))
+}
+
+/// Lets the pane's reader thread deliver until `f` holds.
+fn wait_until(
+    vcx: &mut VisualTestContext,
+    what: &str,
+    mut f: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    loop {
+        vcx.run_until_parked();
+        if f(vcx) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "never: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[gpui::test]
+async fn bell_flashes_only_its_pane(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(kimbo_next::panes::SplitDirection::Right, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    let both = ids(&mut vcx, handle, 0);
+    let (one, two) = (both[0], both[1]);
+    ring(&mut vcx, handle, 0, two);
+    wait_until(&mut vcx, "pane 2 flashes", |vcx| {
+        flash_until(vcx, handle, 0, two).is_some()
+    });
+    assert_eq!(
+        flash_until(&mut vcx, handle, 0, one),
+        None,
+        "pane 1 flashed"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(150));
+    vcx.run_until_parked();
+    assert_eq!(
+        flash_until(&mut vcx, handle, 0, two),
+        None,
+        "the flash outlived 140 ms"
+    );
+    assert_eq!(flash_until(&mut vcx, handle, 0, one), None);
+}
+
+#[gpui::test]
+async fn bell_sound_follows_the_pref(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = active_pane(&mut vcx, handle);
+    // Off by default: the flash shows the bell arrived, no sound.
+    ring(&mut vcx, handle, 0, pane);
+    wait_until(&mut vcx, "the flash", |vcx| {
+        flash_until(vcx, handle, 0, pane).is_some()
+    });
+    assert_eq!(sounds(&mut vcx), 0, "a sound with the setting off");
+
+    set_bell(&mut vcx, true, true);
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    ring(&mut vcx, handle, 0, pane);
+    wait_until(&mut vcx, "one sound", |vcx| sounds(vcx) == 1);
+    let first = flash_until(&mut vcx, handle, 0, pane).expect("the flash");
+    // A second bell 50 ms later restarts the flash but beeps no more.
+    vcx.executor().advance_clock(Duration::from_millis(50));
+    ring(&mut vcx, handle, 0, pane);
+    wait_until(&mut vcx, "the second bell", |vcx| {
+        flash_until(vcx, handle, 0, pane).is_some_and(|t| t > first)
+    });
+    assert_eq!(sounds(&mut vcx), 1, "two bells 50 ms apart beeped twice");
+}
+
+#[gpui::test]
+async fn hidden_tab_bell_badges(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let hidden = active_pane(&mut vcx, handle);
+    handle
+        .update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .expect("window open");
+    vcx.run_until_parked();
+    let front = active_pane(&mut vcx, handle);
+    let badge = |vcx: &mut VisualTestContext, ix: usize| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().badge(ix))
+            .expect("window open")
+    };
+
+    ring(&mut vcx, handle, 0, hidden);
+    wait_until(&mut vcx, "the hidden tab's badge", |vcx| {
+        badge(vcx, 0) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    assert_eq!(badge(&mut vcx, 1), None);
+
+    ring(&mut vcx, handle, 1, front);
+    wait_until(&mut vcx, "the front pane flashes", |vcx| {
+        flash_until(vcx, handle, 1, front).is_some()
+    });
+    assert_eq!(
+        badge(&mut vcx, 1),
+        None,
+        "the focused front pane badged its tab"
+    );
+    let pane_badge = handle
+        .update(&mut vcx, |root, _, _| {
+            root.tabs().panes(1).pane_badge(front)
+        })
+        .expect("window open");
+    assert_eq!(pane_badge, None, "a bell gives no pane badge");
+    assert_eq!(
+        badge(&mut vcx, 0),
+        Some(kimbo_next::tabs::Badge::Bell),
+        "the hidden tab kept its badge"
+    );
+}
+
+/// Ruling P6C-11: the front tab's bell badge clears when the pane that
+/// rang takes focus, and when the window becomes key with that pane
+/// focused; another pane taking focus does not clear it.
+#[gpui::test]
+async fn front_tab_bell_badge_clears_when_its_pane_is_watched(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(kimbo_next::panes::SplitDirection::Right, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    let both = ids(&mut vcx, handle, 0);
+    let (one, two) = (both[0], both[1]);
+    assert_eq!(active_pane(&mut vcx, handle), two, "the new pane has focus");
+    let badge = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().badge(0))
+            .expect("window open")
+    };
+
+    // The pane beside the focused one rings: the front tab gets the dot.
+    ring(&mut vcx, handle, 0, one);
+    wait_until(&mut vcx, "the front tab's badge", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    // Focusing it clears the dot.
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.focus_pane(one, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    assert_eq!(badge(&mut vcx), None, "the bell pane took focus");
+
+    // Not the key window: the focused pane's bell badges the tab, and the
+    // window becoming key clears it.
+    vcx.deactivate_window();
+    ring(&mut vcx, handle, 0, one);
+    wait_until(&mut vcx, "the badge of a window in the back", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(
+        badge(&mut vcx),
+        None,
+        "the window became key on the bell pane"
+    );
+
+    // Focusing another pane than the one that rang keeps the dot.
+    vcx.deactivate_window();
+    ring(&mut vcx, handle, 0, two);
+    wait_until(&mut vcx, "the badge again", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(
+        badge(&mut vcx),
+        Some(kimbo_next::tabs::Badge::Bell),
+        "pane 1 has focus, pane 2 rang"
+    );
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.focus_pane(two, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    assert_eq!(badge(&mut vcx), None);
+}
+
+/// A burst of bells re-arms the flash at most once per 16 ms (one
+/// frame): a bell 5 ms after the last keeps its end, one 20 ms after
+/// moves it.
+#[gpui::test]
+async fn bell_flash_rearms_at_most_once_a_frame(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = active_pane(&mut vcx, handle);
+    let view = view(&mut vcx, handle, 0, pane);
+    // Rings, then prints `mark`: once `mark` shows, the bell before it
+    // was handled.
+    let ring_then = |vcx: &mut VisualTestContext, mark: &str| {
+        let line = format!("\\007{mark}\n");
+        let wrote = vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+        assert!(wrote);
+        let mark = mark.to_string();
+        wait_until(vcx, &mark.clone(), |vcx| {
+            vcx.update(|_, cx| {
+                view.read(cx)
+                    .visible_text()
+                    .iter()
+                    .any(|l| l.contains(&mark))
+            })
+        });
+    };
+    ring_then(&mut vcx, "first");
+    let first = flash_until(&mut vcx, handle, 0, pane).expect("the flash");
+    vcx.executor().advance_clock(Duration::from_millis(5));
+    ring_then(&mut vcx, "second");
+    assert_eq!(
+        flash_until(&mut vcx, handle, 0, pane),
+        Some(first),
+        "a bell 5 ms later re-armed the flash"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(15));
+    ring_then(&mut vcx, "third");
+    assert!(
+        flash_until(&mut vcx, handle, 0, pane).is_some_and(|t| t > first),
+        "a bell 20 ms later kept the old end"
+    );
+}
+
+#[gpui::test]
+async fn visual_off_no_flash(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let pane = active_pane(&mut vcx, handle);
+    // The sound shows the bell arrived.
+    set_bell(&mut vcx, false, true);
+    ring(&mut vcx, handle, 0, pane);
+    wait_until(&mut vcx, "the bell", |vcx| sounds(vcx) == 1);
+    assert_eq!(
+        flash_until(&mut vcx, handle, 0, pane),
+        None,
+        "a flash with it off"
+    );
+}

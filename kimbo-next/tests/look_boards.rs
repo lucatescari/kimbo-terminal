@@ -787,7 +787,7 @@ fn scene(theme: &LookTheme) -> RgbImage {
             let rows = tabs.view(0).read(cx).visible_text();
             let labels: Vec<String> = (0..tabs.len()).map(|i| tabs.label(i)).collect();
             let ready = rows.get(ROWS - 1).is_some_and(|r| r.ends_with("main ❯"))
-                && tabs.has_activity(2)
+                && tabs.badge(2) == Some(kimbo_next::tabs::Badge::Bell)
                 && labels == ["demo-app", "dev server", "logs", "api"];
             (ready, format!("labels {labels:?}, rows {rows:#?}"))
         });

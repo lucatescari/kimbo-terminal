@@ -1412,11 +1412,12 @@ async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut Tes
     assert!((opacity - 0.4).abs() < 1e-6);
 }
 
-/// The bell rows are "Coming soon": they show the stored value and refuse
-/// input. "Confirm before quitting" is live since plan 6 Task 14: it
-/// shows today's value, has no tag, and a click turns it on and saves.
+/// No General row is "Coming soon" any more. "Confirm before quitting" is
+/// live since plan 6 Task 14: it shows today's value, has no tag, and a
+/// click turns it on and saves. The bell rows (Task 7) show their values
+/// without the tag.
 #[gpui::test]
-async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) {
+async fn general_rows_are_live_and_show_values(cx: &mut TestAppContext) {
     install_with(cx, |home| {
         let today = home.join("Library/Application Support/kimbo");
         std::fs::create_dir_all(&today).unwrap();
@@ -1433,22 +1434,37 @@ async fn coming_soon_rows_show_values_and_refuse_input(cx: &mut TestAppContext) 
             .is_none(),
         "the confirm row is live, no Coming soon tag"
     );
-    // The bell rows show theirs (on and off by default) with the tag.
+    // The bell rows (plan 6 Task 7: the bell exists now) show their
+    // values (on and off by default) without the tag.
     assert!(!switch_off(&mut vcx, "Flash on bell"));
     assert!(switch_off(&mut vcx, "Play sound on bell"));
-    bounds(&mut vcx, "coming-soon:Flash on bell");
-    bounds(&mut vcx, "coming-soon:Play sound on bell");
+    assert!(vcx.debug_bounds("coming-soon:Flash on bell").is_none());
+    assert!(vcx.debug_bounds("coming-soon:Play sound on bell").is_none());
 
     let saves = saves_run(&mut vcx);
-    click_on(&mut vcx, "switch:Play sound on bell");
-    assert!(switch_off(&mut vcx, "Play sound on bell"));
-    assert!(!current_settings(&mut vcx).prefs.bell_sound);
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
-
     click_on(&mut vcx, &format!("switch:{CONFIRM}"));
     assert!(!switch_off(&mut vcx, CONFIRM), "the click turned it on");
     assert!(current_settings(&mut vcx).prefs.confirm_quit);
     assert_eq!(saves_run(&mut vcx), saves + 1, "one save");
+}
+
+#[gpui::test]
+async fn bell_rows_save(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    open_general(&mut vcx, handle);
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, "switch:Play sound on bell");
+    wait_saved(&mut vcx);
+    assert!(!switch_off(&mut vcx, "Play sound on bell"), "now on");
+    assert!(current_settings(&mut vcx).prefs.bell_sound);
+    assert_eq!(own_prefs(&home)["bellSound"], true);
+    click_on(&mut vcx, "switch:Flash on bell");
+    wait_saved(&mut vcx);
+    assert!(switch_off(&mut vcx, "Flash on bell"), "now off");
+    assert!(!current_settings(&mut vcx).prefs.bell_visual);
+    assert_eq!(own_prefs(&home)["bellVisual"], false);
+    assert!(saves_run(&mut vcx) > saves);
 }
 
 #[gpui::test]
@@ -2966,10 +2982,8 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         Some("https://github.com/lucatescari/kimbo-terminal")
     );
 
-    // Task 28: the updates rows are live (no "Coming soon" tag). The
-    // preview follows only the next channel: its chips stay disabled,
-    // with the note, whatever the config says. With no updater
-    // environment (tests) Check for updates reaches nothing.
+    // Task 28: the updates rows are live (no "Coming soon" tag). With no
+    // updater environment (tests) Check for updates reaches nothing.
     assert!(
         vcx.debug_bounds("coming-soon:Updates").is_none(),
         "no Coming soon tag"
@@ -2978,32 +2992,119 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         description_of(&mut vcx, &view, "Updates"),
         "Click 'Check for updates' to check."
     );
-    let saves = saves_run(&mut vcx);
     click_on(&mut vcx, "button:Check for updates");
-    click_on(&mut vcx, "chip:Unstable");
-    assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
-    assert_eq!(saves_run(&mut vcx), saves, "no save");
-    let note = "Kimbo Next previews update from the next channel.";
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
-    vcx.update(|_, cx| {
-        kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
-    });
-    draw(&mut vcx);
-    assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+    let release_page = if cfg!(feature = "crossover") {
+        // The crossover build is today's app (plan 6 decision 14): the
+        // channel chips are live and save, Unstable shows today's note,
+        // the release page follows the channel, and Reinstall latest
+        // stable is offered.
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
+        let saves = saves_run(&mut vcx);
+        click_on(&mut vcx, "chip:Unstable");
+        wait_saved(&mut vcx);
+        assert_eq!(
+            current_settings(&mut vcx).config.updates.channel,
+            "unstable"
+        );
+        assert!(saves_run(&mut vcx) > saves, "the channel saved");
+        assert_eq!(
+            description_of(&mut vcx, &view, "Update channel"),
+            "Unstable builds are preview releases and may be rough."
+        );
+        bounds(&mut vcx, "button:Reinstall latest stable");
+        "https://github.com/lucatescari/kimbo-terminal/releases/tag/unstable"
+    } else {
+        // The preview follows only the next channel: its chips stay
+        // disabled, with the note, whatever the config says, and it never
+        // replaces itself.
+        let saves = saves_run(&mut vcx);
+        click_on(&mut vcx, "chip:Unstable");
+        assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
+        assert_eq!(saves_run(&mut vcx), saves, "no save");
+        let note = "Kimbo Next previews update from the next channel.";
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+        vcx.update(|_, cx| {
+            kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
+        });
+        draw(&mut vcx);
+        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
+        assert!(
+            vcx.debug_bounds("button:Reinstall latest stable").is_none(),
+            "the preview offers no reinstall"
+        );
+        "https://github.com/lucatescari/kimbo-terminal/releases/tag/next"
+    };
 
     // Auto-update saves.
     click_on(&mut vcx, "switch:Auto-update");
     wait_saved(&mut vcx);
     assert!(!current_settings(&mut vcx).config.updates.auto_check);
     click_on(&mut vcx, "button:Release page");
-    assert_eq!(
-        vcx.opened_url().as_deref(),
-        Some("https://github.com/lucatescari/kimbo-terminal/releases/tag/next")
-    );
+    assert_eq!(vcx.opened_url().as_deref(), Some(release_page));
+}
+
+/// Today's rows of the Claude Code page, in order (the preview's copy
+/// for the rows that write Claude's config).
+fn claude_rows() -> Vec<(String, String)> {
+    let crossover = cfg!(feature = "crossover");
+    [
+        (
+            "Show Claude HUD when claude is running",
+            "Per-pane status strip below the pane head.",
+        ),
+        (
+            "Show extended fields",
+            "Append permission mode and message / tool counts.",
+        ),
+        (
+            "Show subscription plan",
+            "Append the plan tier (e.g. \"max\") after the email.",
+        ),
+        (
+            "Show Claude rate limits",
+            if crossover {
+                "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config."
+            } else {
+                "Kimbo Next shows limits when Kimbo's rate-limit shim is installed. Turn it on in Kimbo's Settings."
+            },
+        ),
+        (
+            "Open branches and forks automatically",
+            "When you run /branch, opens the original conversation beside it. When you run /fork, opens the background session it created.",
+        ),
+        (
+            "Open it in",
+            "A split beside the current pane, or a tab of its own.",
+        ),
+        (
+            "Notify on turn finished",
+            "macOS notification when Claude finishes a turn.",
+        ),
+        (
+            "Notify on permission needed",
+            "macOS notification when Claude is waiting for your approval.",
+        ),
+        (
+            "Play sound on macOS notification",
+            "Plays the default macOS alert sound with each notification.",
+        ),
+        (
+            "Hooks install state",
+            if crossover {
+                "Kimbo hooks into Claude Code's Stop and Notification events."
+            } else {
+                "Claude notifications arrive in Kimbo Next when it replaces Kimbo."
+            },
+        ),
+        ("Account info", "Re-runs claude auth status."),
+    ]
+    .iter()
+    .map(|(t, d)| (t.to_string(), d.to_string()))
+    .collect()
 }
 
 #[gpui::test]
-async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
+async fn claude_page_has_todays_rows(cx: &mut TestAppContext) {
     install(cx);
     let (a, mut vcx) = open(cx).await;
     let view = open_page(&mut vcx, a, SettingsPage::ClaudeCode);
@@ -3012,35 +3113,293 @@ async fn claude_page_is_marked_coming_soon(cx: &mut TestAppContext) {
         "Claude Code"
     );
     assert_eq!(
-        rows_shown(&mut vcx, &view),
-        [(
-            "Claude Code integration".to_string(),
-            "HUD, notifications and branch handling.".to_string()
-        )]
+        vcx.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        ["HUD", "Branches & forks", "Notifications", "Account"]
     );
-    bounds(&mut vcx, "coming-soon:Claude Code integration");
-    // Nothing on the page takes the keys: Tab reaches Close after the
-    // dialog's own stops only, the nav items (a page with no controls at
-    // all; Advanced, the old baseline, has controls since Task 16).
-    let tabs_to_close = |vcx: &mut VisualTestContext, view: &Entity<SettingsView>| {
-        vcx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
-        draw(vcx);
-        for n in 1..=40 {
-            vcx.simulate_keystrokes("tab");
-            draw(vcx);
-            assert_eq!(focused_control(vcx, view), None);
-            if vcx.update(|window, cx| view.read(cx).close_focused(window)) {
-                return n;
-            }
-        }
-        panic!("Tab never reached Close");
-    };
-    let claude = tabs_to_close(&mut vcx, &view);
+    assert_eq!(rows_shown(&mut vcx, &view), claude_rows());
+    assert!(
+        vcx.debug_bounds("coming-soon:Claude Code integration")
+            .is_none(),
+        "no Coming soon tag"
+    );
     assert_eq!(
-        claude,
-        SettingsPage::ALL.len() + 1,
-        "no tab stop on the page"
+        value_shown(&mut vcx, &view, "Open it in").as_deref(),
+        Some("vertical")
     );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Account info").as_deref(),
+        Some("Refresh")
+    );
+    // The live switches show the stored values.
+    assert!(!switch_off(
+        &mut vcx,
+        "Show Claude HUD when claude is running"
+    ));
+    assert!(switch_off(&mut vcx, "Show extended fields"));
+    assert!(!switch_off(
+        &mut vcx,
+        "Open branches and forks automatically"
+    ));
+
+    // Branches & forks: the switch and the select save.
+    click_on(&mut vcx, "switch:Open branches and forks automatically");
+    assert!(!current_settings(&mut vcx).prefs.claude_auto_split_branches);
+    click_on(&mut vcx, "select:Open it in");
+    vcx.simulate_keystrokes("down down enter");
+    settle(&mut vcx);
+    assert_eq!(
+        current_settings(&mut vcx).prefs.claude_split_target,
+        kimbo_next::settings::model::SplitTarget::Tab
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Open it in").as_deref(),
+        Some("tab")
+    );
+}
+
+/// A Claude session in window B's pane, fixture transcript (3 messages,
+/// 2 tools, acceptEdits), seen by the monitor from a fixture process
+/// table. Returns `B`'s pane.
+fn claude_in_pane(
+    vcx: &mut VisualTestContext,
+    home: &std::path::Path,
+    handle: WindowHandle<KimboWindow>,
+) -> kimbo_next::panes::PaneId {
+    use kimbo_next::claude::monitor::ClaudeMonitor;
+    use kimbo_next::claude::probe::ProcessTable;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "tests/fixtures/claude/projects/-work-proj/6523937f-34ba-4eec-b5f8-615d4958802f.jsonl",
+    );
+    let dir = home.join(".claude/projects/-work-proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&fixture, dir.join(fixture.file_name().unwrap())).unwrap();
+    let sessions = home.join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join("930001.json"),
+        r#"{"pid":930001,"sessionId":"6523937f-34ba-4eec-b5f8-615d4958802f","cwd":"/work/proj","startedAt":1797000000000,"status":"idle"}"#,
+    )
+    .unwrap();
+    let (pane, shell) = handle
+        .update(vcx, |root, _, cx| {
+            let g = root.tabs().panes(0);
+            let id = g.ids()[0];
+            (id, g.view(id).unwrap().read(cx).pane().pid())
+        })
+        .unwrap();
+    vcx.update(|_, cx| {
+        ClaudeMonitor::set_table_source(
+            cx,
+            Box::new(move || Some(ProcessTable(vec![(930001, shell, "claude".into())]))),
+        );
+    });
+    pane
+}
+
+/// The fake `claude` in `<home>/bin`: `auth status` answers a@x, unless
+/// `<home>/claude-fails` exists.
+const AUTH_CLAUDE: &str = r#"#!/bin/sh
+if [ -e "$HOME/claude-fails" ]; then exit 1; fi
+echo '{"loggedIn":true,"email":"a@x","subscriptionType":"max"}'
+"#;
+
+fn install_claude_env(cx: &mut TestAppContext, home: &std::path::Path) {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, AUTH_CLAUDE).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    cx.update(|cx| {
+        kimbo_next::claude::install(
+            cx,
+            kimbo_next::claude::ClaudeEnv {
+                home: Some(kimbo_next::claude::ClaudeHome::new(home)),
+                path: bin.into_os_string(),
+                shell: "/bin/sh".into(),
+            },
+        );
+        kimbo_next::claude::monitor::ClaudeMonitor::start(cx);
+    });
+}
+
+fn hud_of(vcx: &mut VisualTestContext, pane: kimbo_next::panes::PaneId) -> Vec<String> {
+    vcx.update(|_, cx| {
+        kimbo_next::claude::monitor::ClaudeMonitor::global(cx)
+            .pane(pane)
+            .and_then(|p| p.segments.as_ref())
+            .map(|s| s.iter().map(|s| s.text.clone()).collect())
+            .unwrap_or_default()
+    })
+}
+
+#[gpui::test]
+async fn hud_switches_apply_live_in_two_windows(cx: &mut TestAppContext) {
+    let home = install(cx);
+    install_claude_env(cx, &home);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    let pane = claude_in_pane(&mut vcx_b, &home, b);
+    let tick = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(kimbo_next::claude::monitor::HUD_POLL);
+        vcx.run_until_parked();
+    };
+    tick(&mut vcx_b);
+    let before = hud_of(&mut vcx_b, pane);
+    assert!(before.contains(&"6523937f".to_string()), "{before:?}");
+    assert!(!before.contains(&"3 msgs".to_string()), "{before:?}");
+
+    vcx_a.update(|window, _| window.activate_window());
+    let view = open_page(&mut vcx_a, a, SettingsPage::ClaudeCode);
+    click_on(&mut vcx_a, "switch:Show extended fields");
+    assert!(!switch_off(&mut vcx_a, "Show extended fields"));
+    tick(&mut vcx_b);
+    let after = hud_of(&mut vcx_b, pane);
+    assert!(after.contains(&"3 msgs".to_string()), "B's HUD: {after:?}");
+    assert!(after.contains(&"2 tools".to_string()), "B's HUD: {after:?}");
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_prefs(&home)["claudeHudExtended"], true);
+
+    // Show Claude HUD off: B's strip goes at the next tick.
+    click_on(&mut vcx_a, "switch:Show Claude HUD when claude is running");
+    tick(&mut vcx_b);
+    assert!(hud_of(&mut vcx_b, pane).is_empty(), "B kept its HUD");
+    wait_saved(&mut vcx_a);
+    assert_eq!(own_prefs(&home)["claudeHudEnabled"], false);
+    let _ = view;
+}
+
+/// The preview writes nothing of Claude's: the rate-limit and
+/// notification switches are disabled and clicking them changes nothing,
+/// the hooks row has no button, and nothing appears under `.claude`.
+#[cfg(not(feature = "crossover"))]
+#[gpui::test]
+async fn preview_disables_shared_writes(cx: &mut TestAppContext) {
+    use kimbo_next::settings::model::Tri;
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, a, SettingsPage::ClaudeCode);
+    let saves = saves_run(&mut vcx);
+    for label in [
+        "Show Claude rate limits",
+        "Notify on turn finished",
+        "Notify on permission needed",
+        "Play sound on macOS notification",
+    ] {
+        assert!(switch_off(&mut vcx, label), "{label}");
+        click_on(&mut vcx, &format!("switch:{label}"));
+        assert!(switch_off(&mut vcx, label), "{label} flipped");
+    }
+    let p = current_settings(&mut vcx).prefs;
+    assert_eq!(
+        (
+            p.claude_rate_limits_enabled,
+            p.notify_on_stop,
+            p.notify_on_permission,
+            p.notify_sound_enabled
+        ),
+        (Tri::Unset, Tri::Unset, Tri::Unset, false)
+    );
+    assert_eq!(saves_run(&mut vcx), saves, "a save ran");
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Hooks install state").as_deref(),
+        Some("Not available in the preview")
+    );
+    bounds(&mut vcx, "claude-hooks-status");
+    for label in ["Install", "Reinstall", "Uninstall"] {
+        assert!(
+            vcx.debug_bounds(selector(format!("button:{label}")))
+                .is_none(),
+            "a {label} button in the preview"
+        );
+    }
+    // None of those switches is a tab stop: Tab through the page.
+    vcx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    draw(&mut vcx);
+    let mut stops = Vec::new();
+    for _ in 0..60 {
+        vcx.simulate_keystrokes("tab");
+        draw(&mut vcx);
+        if let Some(label) = focused_control(&mut vcx, &view) {
+            stops.push(label);
+        }
+        if vcx.update(|window, cx| view.read(cx).close_focused(window)) {
+            break;
+        }
+    }
+    assert_eq!(
+        stops,
+        [
+            "Show Claude HUD when claude is running",
+            "Show extended fields",
+            "Show subscription plan",
+            "Open branches and forks automatically",
+            "Open it in",
+            "Account info",
+        ]
+    );
+    assert!(
+        !home.join(".claude").exists(),
+        "something wrote under .claude"
+    );
+}
+
+#[gpui::test]
+async fn refresh_shows_states(cx: &mut TestAppContext) {
+    let home = install(cx);
+    install_claude_env(cx, &home);
+    let (a, mut vcx) = open(cx).await;
+    let view = open_page(&mut vcx, a, SettingsPage::ClaudeCode);
+    let shown = |vcx: &mut VisualTestContext| value_shown(vcx, &view, "Account info");
+    // Space on the focused button, through the key binding's action, with
+    // no run of the executor before the state is read.
+    let press = |vcx: &mut VisualTestContext| {
+        reveal(vcx, "button:Refresh");
+        let handle = vcx
+            .update(|_, cx| view.read(cx).control_focus("Account info", cx))
+            .expect("the Refresh button's focus");
+        vcx.update(|window, cx| window.focus(&handle, cx));
+        draw(vcx);
+        vcx.update(|window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::look::widgets::Press), cx)
+        });
+    };
+    press(&mut vcx);
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Refreshing\u{2026}"));
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while shown(&mut vcx).as_deref() == Some("Refreshing\u{2026}") {
+        assert!(Instant::now() < deadline, "the refresh never ended");
+        settle(&mut vcx);
+    }
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Refreshed \u{2713}"));
+    draw(&mut vcx);
+    bounds(&mut vcx, "button:Refreshed \u{2713}");
+    let email = vcx.update(|_, cx| {
+        kimbo_next::claude::monitor::ClaudeMonitor::global(cx)
+            .account()
+            .and_then(|a| a.email.clone())
+    });
+    assert_eq!(email.as_deref(), Some("a@x"));
+    vcx.executor().advance_clock(Duration::from_millis(1600));
+    settle(&mut vcx);
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Refresh"));
+
+    // A failing claude: Failed, then Refresh again.
+    std::fs::write(home.join("claude-fails"), "").unwrap();
+    press(&mut vcx);
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Refreshing\u{2026}"));
+    let deadline = Instant::now() + OUTPUT_WAIT;
+    while shown(&mut vcx).as_deref() == Some("Refreshing\u{2026}") {
+        assert!(Instant::now() < deadline, "the refresh never ended");
+        settle(&mut vcx);
+    }
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Failed"));
+    vcx.executor().advance_clock(Duration::from_millis(1600));
+    settle(&mut vcx);
+    assert_eq!(shown(&mut vcx).as_deref(), Some("Refresh"));
 }
 
 // Prompt jumps follow the Kimbo page's shell integration (plan 4's hooks).

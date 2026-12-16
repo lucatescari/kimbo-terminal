@@ -1,8 +1,10 @@
 //! Kimbo on GPUI. Every GPUI call stays behind Kimbo's own modules so GPUI
 //! upgrades are batched in one place.
 
+pub mod bell;
 pub mod bench;
 pub mod chrome;
+pub mod claude;
 pub mod cli;
 pub mod confirm;
 mod controls;
@@ -182,6 +184,10 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
     cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
+    // Who posts system notifications (gpui's platforms that need it;
+    // macOS takes the bundle's). A click on Claude's focuses its pane.
+    cx.set_app_identity(cli::BUNDLE_ID, APP_NAME);
+    cx.on_system_notification_response(claude::notify::on_system_notification_response);
     // The keymap: today's defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
@@ -292,6 +298,10 @@ pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut
 /// bundle): saves every window's session and every pane's scrollback,
 /// and flushes the settings.
 pub(crate) fn save_for_exit(cx: &mut App) {
+    // The notify socket goes first, so the next Kimbo (a restart into an
+    // update) can bind it.
+    #[cfg(feature = "crossover")]
+    crossover::notify_socket::stop(cx);
     // Every window that owns a session saves it, whichever is in front: a
     // fresh window (⌘N) may hold the focus while the main window has
     // changes from the last autosave interval. The window Quit was
@@ -335,6 +345,29 @@ pub fn install_startup(cx: &mut App) {
     themes::library::ThemeLibrary::init(cx, data);
 }
 
+/// Claude's side as the app runs it, for `run()` and the self-test alike:
+/// Claude's files read from `$HOME`, its commands on `$PATH` (with
+/// `$SHELL`), the HUD monitor (strips and tab dots for every window,
+/// polled off the UI thread) and the branch watcher (branches and forks
+/// open beside their pane). The crossover writers (notify socket,
+/// installer) are started by `run()` only. Call after
+/// [`install_startup`].
+pub(crate) fn start_claude(cx: &mut App) {
+    claude::install(
+        cx,
+        claude::ClaudeEnv {
+            home: claude::ClaudeHome::from_env(),
+            path: std::env::var_os("PATH").unwrap_or_default(),
+            shell: std::env::var("SHELL")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "/bin/zsh".into()),
+        },
+    );
+    claude::monitor::ClaudeMonitor::start(cx);
+    claude::lineage::start(cx);
+}
+
 /// Starts the app and opens the main window. Blocks until the app quits.
 /// The look and tabs come from kimbo-next's folder and today's Kimbo folder
 /// (read only), through [`data::DataPaths`].
@@ -354,6 +387,17 @@ pub fn run() {
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
+        start_claude(cx);
+        // Claude's hook events on today's socket (crossover build only).
+        #[cfg(feature = "crossover")]
+        crossover::notify_socket::start(cx);
+        // Claude's hooks and statusLine: the wrappers rewritten, and the
+        // first Claude session installs them (crossover build only).
+        #[cfg(feature = "crossover")]
+        crossover::claude_install::start_from_bundle(cx);
+        // The bell's beep reaches the speaker in the app only.
+        bell::enable_sound(cx);
+        claude::notify::enable_sound(cx);
         themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);

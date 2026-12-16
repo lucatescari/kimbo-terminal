@@ -20,6 +20,8 @@ use super::download::{download_with, fetch_manifest_with, Net, Progress};
 use super::manifest::{self, ArtifactKind, Release};
 use super::verify::{Unverified, Verified};
 use super::{Channel, UpdateError};
+#[cfg(feature = "crossover")]
+use crate::crossover::bundle_swap;
 use crate::toast::Toast;
 
 /// The launch check waits this long after the first window opens.
@@ -575,7 +577,7 @@ fn running_bundle_of(env: &UpdaterEnv) -> Result<PathBuf, UpdateError> {
 
 #[cfg(feature = "crossover")]
 fn preflight_app(env: &UpdaterEnv) -> Result<(), UpdateError> {
-    crate::crossover::bundle_swap::preflight(&running_bundle_of(env)?)
+    bundle_swap::preflight(&running_bundle_of(env)?)
 }
 
 #[cfg(feature = "crossover")]
@@ -586,14 +588,13 @@ fn install_app(
     verified: Verified,
 ) -> Result<Step, UpdateError> {
     let result = running_bundle_of(env).and_then(|bundle| {
-        let expect = crate::crossover::bundle_swap::Expect {
+        let expect = bundle_swap::Expect {
             version: release.version.clone(),
             current: env.current_version.clone(),
             allow_downgrade: target.allow_downgrade,
             bundle_id: env.bundle_id(target.channel),
         };
-        crate::crossover::bundle_swap::install(&verified, &bundle, env.apple_check, &expect)
-            .map(|()| bundle)
+        bundle_swap::install(&verified, &bundle, env.apple_check, &expect).map(|()| bundle)
     });
     let _ = std::fs::remove_file(verified.path());
     result.map(Step::Swapped)

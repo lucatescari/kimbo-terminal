@@ -378,6 +378,16 @@ impl SettingsView {
             .map(|(label, _)| label)
     }
 
+    /// Test seam: the focus handle of the page control labelled `label`.
+    #[doc(hidden)]
+    pub fn control_focus(&self, label: &str, cx: &App) -> Option<FocusHandle> {
+        self.body
+            .controls(cx)
+            .into_iter()
+            .find(|(l, _)| l.as_ref() == label)
+            .map(|(_, handle)| handle)
+    }
+
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(SettingsEvent::Dismiss);
     }

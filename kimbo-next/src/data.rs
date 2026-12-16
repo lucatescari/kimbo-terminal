@@ -254,6 +254,21 @@ impl DataPaths {
         Ok(self.read_legacy(rel)?.map(|b| (b, Source::Legacy)))
     }
 
+    /// [`DataPaths::read`] for a file another program writes: the file
+    /// from `own` if it is there, else from `legacy`, only as a regular
+    /// file of at most `cap` bytes (a FIFO does not block). An own file
+    /// that is too big or not a regular file is an error, never a reason
+    /// to read `legacy`.
+    pub fn read_capped(&self, rel: &str, cap: u64) -> io::Result<Option<Vec<u8>>> {
+        if !valid_rel(rel) {
+            return Err(invalid(rel));
+        }
+        if let Some(b) = read_regular_capped(&self.own.join(rel), cap)? {
+            return Ok(Some(b));
+        }
+        read_regular_capped(&self.legacy.join(rel), cap)
+    }
+
     /// `own/rel` as a path. Only inside Kimbo Next's own folder: a name
     /// with `..`, a leading `/` or an empty part gives `None`. Never
     /// legacy. Callers that touch the file system through it also refuse

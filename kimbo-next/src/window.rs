@@ -1,7 +1,8 @@
 //! The main window: options, the `KimboWindow` root view, its tabs and its
 //! handlers for the window-control and tab actions.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,11 +39,11 @@ use crate::session::closed::{
 };
 use crate::session::restore::{fit_bounds, saved_bounds};
 use crate::session::{SavedBounds, WindowEntry};
-use crate::settings::{self, store::SettingsStore};
+use crate::settings::{self, model::SplitTarget, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
-use crate::tabs::{PaneInfo, TabId, Tabs};
+use crate::tabs::{Badge, PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
@@ -134,6 +135,9 @@ pub struct KimboWindow {
     /// read through [`Self::status_text`], since the headless renderer has
     /// no text or debug bounds to read them back from.
     status_shown: Option<(String, String)>,
+    /// Each HUD strip's texts in the last frame, by pane (test seam, read
+    /// through [`Self::hud_shown`]).
+    hud_shown: Rc<RefCell<HashMap<PaneId, Vec<String>>>>,
     /// `Some` with a `Startup` global: the session autosave.
     autosave: Option<Autosave>,
     /// The window's entry in the session: `main`, or `win-<n>`.
@@ -195,6 +199,8 @@ pub struct KimboWindow {
     _look: Subscription,
     /// Redraws on a settings change (density, toast position, Settings).
     _settings: Subscription,
+    /// Redraws when the Claude monitor changes.
+    _claude: Subscription,
     /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     _options: Subscription,
     /// The window going away, by any route, ends Settings' previews.
@@ -400,6 +406,10 @@ impl KimboWindow {
             this.set_toast_position(position, cx);
             cx.notify();
         });
+        // HUD strips and tab dots: the monitor changes only when something
+        // shown changed.
+        let claude_changed =
+            cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|_, cx| cx.notify());
         let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
             let options = cx.global::<TerminalOptions>().clone();
             this.tabs
@@ -419,6 +429,13 @@ impl KimboWindow {
         let released = cx.on_release(|this: &mut Self, cx| {
             if let Some(view) = this.settings.take() {
                 view.update(cx, |v, cx| v.leave(cx));
+            }
+            // The window's panes are gone for the Claude watchers.
+            for ix in 0..this.tabs.len() {
+                for pane in this.tabs.panes(ix).ids() {
+                    crate::claude::monitor::ClaudeMonitor::forget_pane(cx, pane);
+                    crate::claude::lineage::forget(cx, pane);
+                }
             }
             SessionBook::release_key(cx, &this.key);
         });
@@ -539,6 +556,7 @@ impl KimboWindow {
             os_title: WINDOW_TITLE.to_string(),
             drop_hint_box: Rc::default(),
             status_shown: None,
+            hud_shown: Rc::default(),
             autosave: None,
             key,
             bounds: saved_bounds(window.window_bounds()),
@@ -576,6 +594,7 @@ impl KimboWindow {
             _look: look_changed,
             _settings: settings_changed,
             _options: options_changed,
+            _claude: claude_changed,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
             closed: ClosedTabs::default(),
@@ -636,6 +655,10 @@ impl KimboWindow {
             self.tabs.clear_hover();
         }
         if focused {
+            // Ruling P6C-11: key again on the pane that rang.
+            if self.tabs.clear_watched_bell(true) {
+                cx.notify();
+            }
             self.activated_since_press = true;
             self.vibrancy_dark = is_dark(look::current(cx));
             refresh_vibrancy(window, self.vibrancy_dark);
@@ -1052,6 +1075,34 @@ impl KimboWindow {
     /// The drop hint's text as last drawn, if shown.
     pub fn drop_hint_shown(&self) -> Option<&str> {
         self.drop_hint_shown.as_deref()
+    }
+
+    /// Gives tab `ix` `badge` (the more urgent one stays) and redraws.
+    pub fn set_tab_badge(&mut self, ix: usize, badge: Badge, cx: &mut Context<Self>) {
+        if self.tabs.set_badge(ix, badge) {
+            cx.notify();
+        }
+    }
+
+    /// Sets the badge of pane `pane` of tab `ix` (`None` clears it) and
+    /// redraws. Nothing for an unknown tab.
+    pub fn set_pane_badge(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        badge: Option<Badge>,
+        cx: &mut Context<Self>,
+    ) {
+        if ix < self.tabs.len() {
+            self.tabs.panes_mut(ix).set_pane_badge(pane, badge);
+            cx.notify();
+        }
+    }
+
+    /// The texts pane `pane`'s HUD strip showed in the last frame; `None`
+    /// when it drew no strip.
+    pub fn hud_shown(&self, pane: PaneId) -> Option<Vec<String>> {
+        self.hud_shown.borrow().get(&pane).cloned()
     }
 
     /// Where the drop hint's pill was laid out in the last frame, if shown.
@@ -1767,6 +1818,55 @@ impl KimboWindow {
         self.autosave_now(cx);
     }
 
+    /// A Claude branch or fork of pane `pane` (`crate::claude::lineage`):
+    /// `command` runs in a split beside it (right or down, the focus
+    /// staying where it was) or in a new tab in front, at the pane's
+    /// folder. Under a dialog a tab does not open (it would take the keys
+    /// the dialog holds). Gives whether it opened.
+    pub fn open_lineage(
+        &mut self,
+        pane: PaneId,
+        command: Vec<String>,
+        target: SplitTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ix) = self.tabs.tab_of_pane(pane) else {
+            return false;
+        };
+        let cwd = self.tabs.panes(ix).cwd(pane, cx);
+        let direction = match target {
+            SplitTarget::Vertical => SplitDirection::Right,
+            SplitTarget::Horizontal => SplitDirection::Down,
+            SplitTarget::Tab => {
+                if self.dialog_open() {
+                    return false;
+                }
+                let look = look::current(cx).clone();
+                if let Err(error) =
+                    self.tabs
+                        .new_tab_with_command(cwd, Some(command), &look, window, cx)
+                {
+                    log::error!("could not open the Claude tab: {error:#}");
+                    return false;
+                }
+                self.after_focus_change(window, cx);
+                self.autosave_now(cx);
+                self.mascot_event(KimboEvent::TabCreated, cx);
+                return true;
+            }
+        };
+        if let Err(error) =
+            self.tabs
+                .split_leaf_with_command(pane, direction, cwd, Some(command), window, cx)
+        {
+            log::error!("could not open the Claude split: {error:#}");
+            return false;
+        }
+        self.autosave_now(cx);
+        true
+    }
+
     pub fn is_focused(&self) -> bool {
         self.focused
     }
@@ -2417,6 +2517,7 @@ impl Render for KimboWindow {
                 .filter(|_| self.find_open)
                 .map(|bar| bar.into_any_element()),
             find_leaf_box: self.find_leaf_box.clone(),
+            hud_shown: self.hud_shown.clone(),
         };
         // The title shows the active tab's name. The bar is rendered after
         // this view in the same frame, so storing the name is enough.
@@ -3110,7 +3211,7 @@ pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
     let asked = front.map(|w| {
         w.update(cx, |root, window, cx| {
             root.ask_quit(busy, window, cx);
-            if root.confirm.is_some() {
+            if root.confirm.is_some() && crate::os::may_activate() {
                 cx.activate(true);
                 window.activate_window();
             }

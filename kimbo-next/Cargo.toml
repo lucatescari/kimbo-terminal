@@ -43,6 +43,11 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 # Project detection for the palette's Projects mode, shared with the
 # shipping app (src/palette/projects.rs).
 kimbo-workspace = { path = "../crates/kimbo-workspace" }
+# Claude Code's status line cache and hook events, shared with the shipping
+# app (src/claude, src/crossover). Their dependencies are already in the lock.
+# The hook crate names today's notify socket: crossover build only.
+kimbo-claude-statusline = { path = "../crates/kimbo-claude-statusline" }
+kimbo-claude-notify = { path = "../crates/kimbo-claude-notify", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -93,9 +98,11 @@ alacritty_terminal = { version = "=0.26.0", default-features = false, optional =
 [features]
 engine-alacritty = ["dep:alacritty_terminal"]
 # The crossover build (Decisions for the owner, 1): code that replaces the
-# running app bundle lives in src/crossover/ and is compiled only with this
-# feature. The preview release never enables it.
-crossover = []
+# running app bundle, writes Claude's settings and hook scripts or binds
+# today's notify socket lives in src/crossover/ and is compiled only with
+# this feature. The preview release never enables it
+# (scripts/check-data-rule.sh fails if it does).
+crossover = ["dep:kimbo-claude-notify"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
@@ -114,6 +121,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSValue",
     "NSArray",
+    "NSData",
 ] }
 # The key down monitor that ends a composition for ⌘ keys
 # (src/platform/command_keys.rs). Already in gpui's tree.
@@ -128,6 +136,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSEvent",
     "NSImage",
     "NSResponder",
+    "NSSound",
     "NSView",
     "NSVisualEffectView",
     "NSWindow",
@@ -331,4 +340,11 @@ harness = false
 [[test]]
 name = "settings_appkit"
 path = "tests/settings_appkit.rs"
+harness = false
+
+# Claude's HUD strip, tab dot and bell flash in real Metal frames: same
+# runner as theme_pixels.
+[[test]]
+name = "claude_pixels"
+path = "tests/claude_pixels.rs"
 harness = false

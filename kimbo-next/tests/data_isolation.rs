@@ -8,6 +8,12 @@
 //! every one of today's files is byte for byte unchanged (size, SHA-256,
 //! mtime, mode), the socket still accepts, the writes landed in
 //! `kimbo-next/`, and the app started with today's tabs, theme and font.
+//!
+//! `preview_never_writes_claude_or_kimbo_files` runs the self-test's
+//! Claude script (a fake `claude` in a pane for three HUD ticks, a
+//! `kimbo-next://` link, a quit asked with a busy pane and cancelled)
+//! over a full set of Claude's files; `preview_binary_has_no_socket_path`
+//! looks for the shared paths in the built binary.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,10 +31,11 @@ use sha2::{Digest, Sha256};
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Today's data, relative to `HOME`.
-const TODAYS_ROOTS: [&str; 4] = [
+const TODAYS_ROOTS: [&str; 5] = [
     "Library/Application Support/kimbo",
     ".kimbo",
     ".claude",
+    ".claude.json",
     "Library/WebKit/com.kimbo.terminal",
 ];
 
@@ -519,4 +526,315 @@ fn preview_session_leaves_todays_files_untouched() {
         [canon_work[1].clone(), canon_home],
         "the other tabs' folders were saved"
     );
+}
+
+/// Runs the real binary's self-test with `args` against `home` (also
+/// `CFFIXED_USER_HOME`), `PATH` set to `path`; fails the test unless it
+/// exits 0 within [`RUN_TIMEOUT`].
+fn run_self_test(home: &Path, args: &[&std::ffi::OsStr], path: &str) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kimbo-next"))
+        .args(args)
+        .env("KIMBO_NEXT_SELF_TEST", "1")
+        .env("HOME", home)
+        .env("CFFIXED_USER_HOME", home)
+        .env("SHELL", "/bin/sh")
+        .env("ENV", "")
+        .env("PATH", path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("kimbo-next starts");
+    let start = Instant::now();
+    while child.try_wait().expect("child status").is_none() {
+        if start.elapsed() > RUN_TIMEOUT {
+            let _ = child.kill();
+            let output = child.wait_with_output().expect("child output");
+            panic!(
+                "the self-test was still running after {RUN_TIMEOUT:?}\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().expect("child output");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "self-test failed\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The session the fake `claude` reports, with its transcript fixture.
+const SESSION: &str = "6523937f-34ba-4eec-b5f8-615d4958802f";
+
+/// A fake `claude`: answers `auth status` and `agents --json` as Claude
+/// does; run bare (typed in the pane) it is a session: it writes its
+/// `sessions/<pid>.json` as Claude does, keeps a copy and its pid in
+/// `$HOME/fake/` (outside today's files, for the test), and runs until
+/// killed.
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+case "$1 $2" in
+  "auth status") echo '{"loggedIn":true,"email":"ada@example.com","subscriptionType":"max"}'; exit 0 ;;
+  "agents --json") echo '[]'; exit 0 ;;
+esac
+body=$(printf '{"pid":%s,"sessionId":"6523937f-34ba-4eec-b5f8-615d4958802f","cwd":"%s","startedAt":%s000,"status":"busy"}' "$$" "$(pwd -P)" "$(date +%s)")
+mkdir -p "$HOME/fake"
+printf '%s' "$body" > "$HOME/fake/session.json"
+printf '%s' "$body" > "$HOME/.claude/sessions/$$.json"
+echo "$$" > "$HOME/fake/claude.pid"
+while :; do sleep 1; done
+"#;
+
+/// The default (preview) build, driven through Claude's paths, writes
+/// nothing of Claude's or today's Kimbo's: `~/.claude`, `~/.claude.json`,
+/// `~/.kimbo` and today's folder are byte for byte what they were (but
+/// the session file the fake `claude` itself wrote, which Kimbo left as
+/// it was written), the test's notify socket still accepts and no other
+/// `notify.sock` exists. Its own writes landed in `kimbo-next/`.
+///
+/// It runs in both builds on purpose. The self-test starts Claude's side
+/// through `start_claude`, as `run()` does, but never the crossover
+/// writers (notify socket, installer), which `run()` alone starts. So
+/// under `--features crossover` it checks that the shared Claude read
+/// path writes nothing there either; it does not cover the crossover
+/// writers, which tests/crossover.rs covers against temp homes.
+#[test]
+fn preview_never_writes_claude_or_kimbo_files() {
+    let home = Home(PathBuf::from(format!(
+        "/private/tmp/kn-cl-{}",
+        std::process::id()
+    )));
+    let _ = fs::remove_dir_all(&home.0);
+    let h = &home.0;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as u64;
+
+    // Claude's files.
+    write(
+        &h.join(".claude/sessions/1.json"),
+        r#"{"pid":1,"sessionId":"00000000-0000-0000-0000-000000000001","cwd":"/","startedAt":1,"status":"idle"}"#,
+    );
+    let encoded = h.display().to_string().replace('/', "-");
+    write(
+        &h.join(format!(".claude/projects/{encoded}/{SESSION}.jsonl")),
+        concat!(
+            r#"{"type":"user","message":{"content":"hi"}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1200,"output_tokens":3400},"content":[{"type":"text"}]}}"#,
+            "\n"
+        ),
+    );
+    write(
+        &h.join(".claude/jobs/abc12345/state.json"),
+        r#"{"state":"running"}"#,
+    );
+    write(&h.join(".claude/settings.json"), "{\"hooks\":{}}\n");
+    write(
+        &h.join(".claude.json"),
+        r#"{"projects":{},"oauthAccount":{"emailAddress":"ada@example.com"}}"#,
+    );
+    // Today's Kimbo: its rate-limit shim's cache, and its socket.
+    write(
+        &h.join("Library/Application Support/kimbo/claude-rate-limits.json"),
+        format!(
+            r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{now_ms},"version_too_old":false,"account_email":"ada@example.com"}}"#,
+            now_ms / 1000 + 7200
+        ),
+    );
+    fs::create_dir_all(h.join(".kimbo")).expect(".kimbo");
+    let sock = h.join(".kimbo/notify.sock");
+    let listener = UnixListener::bind(&sock).expect("bind the notify socket");
+    // The fake claude, first on PATH; the folder the link opens.
+    let bin = h.join("bin");
+    write(&bin.join("claude"), FAKE_CLAUDE);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755))
+            .expect("chmod claude");
+    }
+    let linked = h.join("work/linked");
+    fs::create_dir_all(&linked).expect("link folder");
+    let url = format!(
+        "{}://open?path={}",
+        kimbo_next::os::URL_SCHEME,
+        linked
+            .to_str()
+            .expect("UTF-8")
+            .bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            })
+            .collect::<String>()
+    );
+    let out = h.join("out.json");
+
+    let before = snapshot(h);
+    assert!(
+        before.len() >= 10,
+        "the snapshot sees Claude's files: {before:?}"
+    );
+
+    run_self_test(
+        h,
+        &[
+            "--self-test".as_ref(),
+            out.as_os_str(),
+            "--self-test-claude".as_ref(),
+            url.as_ref(),
+        ],
+        &format!("{}:/usr/bin:/bin", bin.display()),
+    );
+
+    // The fake claude's own session file: what it wrote, untouched.
+    let pid = fs::read_to_string(h.join("fake/claude.pid")).expect("the fake claude ran");
+    let pid = pid.trim();
+    let mut after = snapshot(h);
+    let own_file = PathBuf::from(format!(".claude/sessions/{pid}.json"));
+    let written = after
+        .remove(&own_file)
+        .expect("the fake claude's session file");
+    let body = fs::read(h.join("fake/session.json")).expect("the fake's copy");
+    assert_eq!(
+        written.kind,
+        Kind::File(body.len() as u64, Sha256::digest(&body).into()),
+        "the session file is as the fake claude wrote it"
+    );
+    // Its folder: only the mtime the new file gave it differs.
+    let dir = PathBuf::from(".claude/sessions");
+    let was = before.get(&dir).expect("sessions folder before");
+    let now = after.get_mut(&dir).expect("sessions folder after");
+    assert_eq!((&now.kind, now.mode), (&was.kind, was.mode));
+    now.mtime_ns = was.mtime_ns;
+    assert_eq!(
+        after, before,
+        "~/.claude, ~/.claude.json, ~/.kimbo and today's folder are unchanged"
+    );
+
+    // The test's socket still accepts; no other notify.sock anywhere.
+    let _client = UnixStream::connect(&sock).expect("the test's socket still accepts");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match listener.accept() {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("the test's listener did not get the connection: {e}"),
+        }
+    }
+    fn sockets(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if entry.file_name() == "notify.sock" {
+                out.push(path.clone());
+            }
+            if ft.is_dir() && !ft.is_symlink() {
+                sockets(&path, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    sockets(h, &mut found);
+    assert_eq!(
+        found,
+        vec![sock.clone()],
+        "the only notify.sock is the test's"
+    );
+
+    // What the user saw.
+    let result: serde_json::Value =
+        serde_json::from_slice(&fs::read(&out).expect("self-test result")).expect("result json");
+    let texts = |key: &str| -> Vec<String> {
+        result[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key}: {result}"))
+            .iter()
+            .map(|t| t.as_str().expect("text").to_string())
+            .collect()
+    };
+    assert_eq!(result["session"], SESSION);
+    assert!(
+        result["hud_ticks"].as_u64().is_some_and(|n| n >= 3),
+        "{result}"
+    );
+    let hud = texts("hud");
+    for want in ["ada@example.com", "6523937f", "opus-5-5", "47%"] {
+        assert!(
+            hud.iter().any(|t| t == want),
+            "the strip shows {want}: {hud:?}"
+        );
+    }
+    let hud_with_plan = texts("hud_with_plan");
+    assert!(
+        hud_with_plan.iter().any(|t| t == "ada@example.com (max)"),
+        "the plan after the email: {hud_with_plan:?}"
+    );
+    assert_eq!(result["link_question"], "Open a new tab here?");
+    assert_eq!(
+        result["link_tab_title"],
+        canon(&linked).display().to_string(),
+        "the link opened a tab in its folder"
+    );
+    assert_eq!(result["quit_question"], "Quit Kimbo Next?");
+    assert!(
+        result["quit_body"].as_str().is_some_and(|b| !b.is_empty()),
+        "{result}"
+    );
+    assert_eq!(result["tabs_before_quit"], 2);
+    assert_eq!(result["tabs_after_cancel"], 2, "Cancel closed nothing");
+    assert_eq!(result["claude_still_runs"], true);
+    // The link question and the quit question never brought the app to
+    // the front (keys typed in another app must not reach its shells).
+    assert_eq!(result["active_after_link"], false, "{result}");
+    assert_eq!(result["active_after_quit_question"], false, "{result}");
+
+    // The writes happened, under kimbo-next/.
+    let own = h.join("Library/Application Support/kimbo-next");
+    let prefs: serde_json::Value =
+        serde_json::from_slice(&fs::read(own.join("ui-prefs.json")).expect("own ui-prefs.json"))
+            .expect("ui prefs json");
+    assert_eq!(prefs["claudeHudShowPlan"], true, "the HUD toggle was saved");
+    assert!(own.join("session.json").exists(), "the session was saved");
+}
+
+/// The shared paths only the crossover build may touch, as they would
+/// appear in the binary's data.
+const SHARED_NEEDLES: [&str; 4] = [
+    "notify.sock",
+    "settings.json",
+    "kimbo-notify.sh",
+    "kimbo-statusline.sh",
+];
+
+/// The binary this test run built (the default, preview build): none of
+/// the shared paths is in it. In the crossover build the same search
+/// finds them, so the search can fail.
+#[test]
+fn preview_binary_has_no_socket_path() {
+    let bytes = fs::read(env!("CARGO_BIN_EXE_kimbo-next")).expect("the built binary");
+    let found: Vec<&str> = SHARED_NEEDLES
+        .iter()
+        .copied()
+        .filter(|needle| bytes.windows(needle.len()).any(|w| w == needle.as_bytes()))
+        .collect();
+    if cfg!(feature = "crossover") {
+        assert!(
+            found.contains(&"notify.sock") && found.contains(&"kimbo-notify.sh"),
+            "the crossover build names the socket and the hook script: {found:?}"
+        );
+    } else {
+        assert!(found.is_empty(), "the preview binary names {found:?}");
+    }
 }

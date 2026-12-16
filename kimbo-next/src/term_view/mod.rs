@@ -1992,15 +1992,19 @@ pub fn grid_for(content: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
 ///
 /// `grid` is the size the pane starts at (`None`: the launch's). A split
 /// passes the grid its half will hold, so the shell starts at that size
-/// rather than being resized on the first frame.
+/// rather than being resized on the first frame. `command`: an argv the
+/// shell runs first, single-quoted for `sh -c` by `kimbo_terminal` (a
+/// Claude branch's `claude --resume <id>`), the shell taking over once it
+/// exits.
 pub(crate) fn spawn_pane_with(
     window: &Window,
     look: &Look,
     cx: &App,
     cwd: Option<std::path::PathBuf>,
     grid: Option<(u16, u16)>,
+    command: Option<Vec<String>>,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
-    spawn_pane_preloaded(window, look, cx, cwd, grid, None)
+    spawn_pane_preloaded(window, look, cx, cwd, grid, None, command)
 }
 
 /// [`spawn_pane_with`], the engine fed `preload` before the shell starts
@@ -2012,6 +2016,7 @@ pub(crate) fn spawn_pane_preloaded(
     cwd: Option<std::path::PathBuf>,
     grid: Option<(u16, u16)>,
     preload: Option<Vec<u8>>,
+    command: Option<Vec<String>>,
 ) -> anyhow::Result<(Pane, TerminalFont, Option<String>)> {
     let launch = cx
         .try_global::<TerminalLaunch>()
@@ -2034,6 +2039,9 @@ pub(crate) fn spawn_pane_preloaded(
         options.rows = rows.max(1);
     }
     options.preload = preload;
+    if command.is_some() {
+        options.command = command;
+    }
     let shell = options.shell.clone();
     let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
     engine.set_theme_colors(&EngineColors::from_tokens(look.tokens(), look.base()));

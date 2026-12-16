@@ -54,9 +54,6 @@ const NAV_BLANK: (f32, f32) = (190.0, 400.0);
 
 const SHOW_WELCOME: &str = "Show welcome on startup";
 const TRANSPARENT_BLACK: &str = "Transparent black background";
-/// A "Coming soon" row (the bell lands later; the confirm row is live
-/// since plan 6 Task 14).
-const BELL_VISUAL: &str = "Flash on bell";
 const OPEN_ON_LAUNCH: &str = "Open on launch";
 const DEFAULT_SHELL: &str = "Default shell";
 const OPACITY: &str = "Background opacity";
@@ -638,35 +635,142 @@ fn theme_cards_preview_their_theme() {
     );
 }
 
+/// A test-only Settings row whose control is "Coming soon": every row of
+/// the app went live (the bell rows in plan 6 Task 8), but the widget stays
+/// for the next one, so its look is checked on a fixture row drawn with the
+/// app's own `settings_row`, `coming_soon_for` and `switch` on `surface`.
+struct ComingSoonFixture;
+
+/// The fixture row's title (and its switch's label).
+const SOON_FIXTURE: &str = "Fixture row";
+/// A blank point of the fixture's `surface`, below the row.
+const SOON_BLANK: (f32, f32) = (20.0, 140.0);
+
+impl gpui::Render for ComingSoonFixture {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{div, ParentElement, Styled};
+        use kimbo_next::look::widgets::{coming_soon_for, settings_row, switch};
+        let surface = kimbo_next::look::current(cx).color(kimbo_config::look::TokenKey::Surface);
+        div()
+            .size_full()
+            .bg(surface)
+            .p(px(24.0))
+            .child(settings_row(
+                SOON_FIXTURE,
+                None,
+                coming_soon_for(
+                    SOON_FIXTURE,
+                    switch("soon-fixture", true, true, SOON_FIXTURE),
+                ),
+                true,
+                Density::Comfortable,
+            ))
+    }
+}
+
 fn coming_soon_tag_and_dimmed_control() {
+    for theme in themes() {
+        let slug = &theme.slug;
+        let t = &theme.tokens;
+        let mut cx = app_in(&theme, &format!("soon-{slug}"));
+        let window = cx
+            .open_window(gpui::size(px(600.0), px(200.0)), |_, cx| {
+                gpui::AppContext::new(cx, |_| ComingSoonFixture)
+            })
+            .expect("fixture window opens");
+        cx.run_until_parked();
+        probe::clear();
+        let _ = capture(&mut cx, window);
+        let image = capture(&mut cx, window);
+        let scale = scale_factor(&mut cx, window);
+        let surface = px_at(&image, scale, SOON_BLANK.0, SOON_BLANK.1);
+        assert_within(
+            surface,
+            composite(t.surface, CLEAR),
+            1,
+            &format!("{slug}: the fixture's ground is surface"),
+        );
+        let found = |name: &str| {
+            probe::bounds(window.window_id(), name)
+                .unwrap_or_else(|| panic!("{name} was not drawn"))
+        };
+        let switch = found(&format!("switch:{SOON_FIXTURE}"));
+        assert_within(
+            px_at(&image, scale, left(switch) + 4.0, centre_y(switch)),
+            composite(dimmed(t.accent, DISABLED_OPACITY), surface),
+            2,
+            &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
+        );
+        let tag = found(&format!("coming-soon:{SOON_FIXTURE}"));
+        assert!(
+            left(tag) < left(switch),
+            "{slug}: the tag sits before the control"
+        );
+        assert_within(
+            pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
+            composite(t.line_strong, surface),
+            1,
+            &format!("{slug}: the Coming soon tag's ring is line-strong, not dimmed"),
+        );
+    }
+}
+
+/// The Claude Code page on Metal: an on switch is accent; the rate-limit
+/// switch (off) is drawn dimmed in the preview, which writes nothing of
+/// Claude's, and plain in the crossover build; the sound switch is dimmed
+/// while both notifications are off; the hooks status is drawn in the row.
+fn claude_page_rows_and_dimmed_controls() {
     for_themes(
-        "soon",
+        "claude",
         BOARD,
-        SettingsPage::General,
+        SettingsPage::ClaudeCode,
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let t = &theme.tokens;
             let scale = scale_factor(cx, window);
-            let name = format!("switch:{BELL_VISUAL}");
-            let image = reveal(cx, window, &name);
+            let hud = format!("switch:{}", "Show Claude HUD when claude is running");
+            let image = reveal(cx, window, &hud);
             let surface = content_surface(&image, scale);
-            let switch = bounds(window, &name);
-            assert!(
-                cx.update(|cx| settings::current(cx).prefs.bell_visual),
-                "the stored value is on"
-            );
+            let on = bounds(window, &hud);
             assert_within(
-                px_at(&image, scale, left(switch) + 4.0, centre_y(switch)),
-                composite(dimmed(t.accent, DISABLED_OPACITY), surface),
-                2,
-                &format!("{slug}: the dimmed switch's track is accent at 0.55 over surface"),
-            );
-            let tag = bounds(window, &format!("coming-soon:{BELL_VISUAL}"));
-            assert_within(
-                pixel(&image, scale, at(left(tag) + 0.25 / scale, centre_y(tag))),
-                composite(t.line_strong, surface),
+                px_at(&image, scale, left(on) + 4.0, centre_y(on)),
+                composite(t.accent, surface),
                 1,
-                &format!("{slug}: the Coming soon tag's ring is line-strong, not dimmed"),
+                &format!("{slug}: the HUD switch is on (accent)"),
+            );
+            let rate = "switch:Show Claude rate limits".to_string();
+            let image = reveal(cx, window, &rate);
+            let off = bounds(window, &rate);
+            let opacity = if cfg!(feature = "crossover") {
+                1.0
+            } else {
+                DISABLED_OPACITY
+            };
+            assert_within(
+                px_at(&image, scale, right(off) - 6.0, centre_y(off)),
+                composite(dimmed(t.active, opacity), surface),
+                2,
+                &format!("{slug}: the rate-limit switch's track at opacity {opacity}"),
+            );
+            let sound = "switch:Play sound on macOS notification".to_string();
+            let image = reveal(cx, window, &sound);
+            let s = bounds(window, &sound);
+            assert_within(
+                px_at(&image, scale, right(s) - 6.0, centre_y(s)),
+                composite(dimmed(t.active, DISABLED_OPACITY), surface),
+                2,
+                &format!("{slug}: the sound switch is dimmed with both notifications off"),
+            );
+            let _ = reveal(cx, window, "claude-hooks-status");
+            let status = bounds(window, "claude-hooks-status");
+            let content = bounds(window, "settings-content");
+            assert!(
+                inside(status, content),
+                "{slug}: the hooks status is drawn in the content"
             );
         },
     );
@@ -891,7 +995,7 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 14] = [
         (
             "dialog_sits_where_the_board_has_it",
             dialog_sits_where_the_board_has_it,
@@ -913,6 +1017,10 @@ fn main() -> ExitCode {
             coming_soon_tag_and_dimmed_control,
         ),
         ("density_moves_the_lines", density_moves_the_lines),
+        (
+            "claude_page_rows_and_dimmed_controls",
+            claude_page_rows_and_dimmed_controls,
+        ),
         (
             "toast_pill_where_the_board_has_it",
             toast_pill_where_the_board_has_it,

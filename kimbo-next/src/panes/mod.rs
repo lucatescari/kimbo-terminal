@@ -10,8 +10,11 @@ mod tree;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{App, Entity, Subscription};
+use std::time::Instant;
 
+use gpui::{App, Entity, Subscription, Task};
+
+use crate::tabs::Badge;
 use crate::term_view::TerminalView;
 
 pub use cwd::local_osc7_path;
@@ -31,6 +34,11 @@ pub(crate) struct PaneSlot {
     /// The shell process's folder as last read (when the pane opened, by
     /// the cwd poll, when its tab comes to the front).
     pub(crate) polled: Option<PathBuf>,
+    /// What its head's badge dot shows; cleared when it takes the focus.
+    pub(crate) badge: Option<Badge>,
+    /// While a bell flashes it: when the flash ends, and the timer that
+    /// ends it.
+    pub(crate) flash: Option<(Instant, Task<()>)>,
     pub(crate) _events: Subscription,
 }
 
@@ -175,7 +183,6 @@ impl PaneGroup {
         self.panes.get(&id)
     }
 
-    #[cfg(test)]
     pub(crate) fn slot_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot> {
         self.panes.get_mut(&id)
     }
@@ -188,14 +195,32 @@ impl PaneGroup {
         self.panes.iter_mut().map(|(id, slot)| (*id, slot))
     }
 
-    /// Makes `id` the focused pane. False (nothing changed) when `id` is
-    /// not in the group.
+    /// Makes `id` the focused pane, which clears its badge. False
+    /// (nothing changed) when `id` is not in the group.
     pub(crate) fn focus(&mut self, id: PaneId) -> bool {
-        if !self.panes.contains_key(&id) {
+        let Some(slot) = self.panes.get_mut(&id) else {
             return false;
-        }
+        };
+        slot.badge = None;
         self.active = id;
         true
+    }
+
+    /// Sets pane `id`'s badge (`None` clears it). It goes with the pane.
+    pub fn set_pane_badge(&mut self, id: PaneId, badge: Option<Badge>) {
+        if let Some(slot) = self.panes.get_mut(&id) {
+            slot.badge = badge;
+        }
+    }
+
+    /// When pane `id`'s bell flash ends; `None` while it does not flash.
+    pub fn flash_until(&self, id: PaneId) -> Option<Instant> {
+        self.panes.get(&id)?.flash.as_ref().map(|(until, _)| *until)
+    }
+
+    /// Pane `id`'s badge, if any.
+    pub fn pane_badge(&self, id: PaneId) -> Option<Badge> {
+        self.panes.get(&id)?.badge
     }
 
     /// The pane after (or before) the focused one in tree order, wrapping;

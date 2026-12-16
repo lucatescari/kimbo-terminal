@@ -8,7 +8,7 @@ use gpui::{
     MouseButton, Role, ScrollEvent, SharedString,
 };
 
-use super::{ToastKind, ToastPosition, ToastState, MOTION};
+use super::{ToastAccent, ToastKind, ToastPosition, ToastState, MOTION};
 use crate::look::metrics::{
     LINE, RADIUS_PILL, TAB_ROW_LINE_Y, TOAST_BOTTOM, TOAST_GAP, TOAST_HEIGHT, TOAST_ICON,
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
@@ -22,6 +22,11 @@ use crate::window::KimboWindow;
 const SLIDE_IN: f32 = 12.0;
 const SLIDE_OUT: f32 = 8.0;
 const GLYPH: f32 = 14.0;
+/// The accent stripe: 3 px wide, 28 high, 6 in from the pill's left edge
+/// (inside its curve: the pill is 52 high).
+const ACCENT_WIDTH: f32 = 3.0;
+const ACCENT_HEIGHT: f32 = 28.0;
+const ACCENT_INSET: f32 = 6.0;
 
 /// The column, or `None` with no toast.
 pub(crate) fn toast_layer(
@@ -50,6 +55,10 @@ pub(crate) fn toast_layer(
                 label.push_str(detail);
             }
             let on_click = toast.on_click.clone();
+            let accent = toast.accent.map(|a| match a {
+                ToastAccent::Perm => look.color(TokenKey::Yellow),
+                ToastAccent::Stop => look.color(TokenKey::Green),
+            });
             let leaving = entry.leaving;
             let mut lines = div()
                 .flex()
@@ -118,6 +127,20 @@ pub(crate) fn toast_layer(
                     .bg(look.color(circle))
                     .child(icon(glyph, px(GLYPH), look.color(glyph_color))),
             )
+            .when_some(accent, |el, colour| {
+                // Inside the pill's curve, clear of the icon.
+                el.child(
+                    div()
+                        .absolute()
+                        .left(px(ACCENT_INSET))
+                        .top(px((TOAST_HEIGHT - ACCENT_HEIGHT) / 2.0))
+                        .w(px(ACCENT_WIDTH))
+                        .h(px(ACCENT_HEIGHT))
+                        .rounded(px(ACCENT_WIDTH / 2.0))
+                        .bg(colour)
+                        .probe(format!("toast-accent-{}", id.0)),
+                )
+            })
             .child(lines)
             .when(on_click.is_some(), |el| {
                 el.child(div().flex_1()).child(icon(

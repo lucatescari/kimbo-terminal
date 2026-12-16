@@ -71,6 +71,17 @@ pub const TAB_CLOSE: f32 = 18.0;
 pub const TAB_CLOSE_ICON: f32 = 12.0;
 pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
+/// Reduced motion: the waiting dot's ring, outside the dot.
+pub const ACTIVITY_DOT_RING: f32 = 2.0;
+pub const ACTIVITY_DOT_RING_ALPHA: f32 = 0.40;
+/// A tab whose Claude waits for the user is filled `yellow` at this alpha.
+pub const TAB_WAITING_FILL_ALPHA: f32 = 0.14;
+/// The busy and waiting dots breathe: one cycle in these, down to this
+/// opacity and scale and back.
+pub const BUSY_BREATH_MS: u64 = 1400;
+pub const WAITING_BREATH_MS: u64 = 900;
+pub const BREATH_MIN_OPACITY: f32 = 0.4;
+pub const BREATH_MIN_SCALE: f32 = 0.78;
 pub const NEW_TAB_BUTTON: f32 = 30.0;
 pub const RUN_PILL_WIDTH: f32 = 260.0;
 pub const RUN_PILL_HEIGHT: f32 = 30.0;
@@ -96,6 +107,23 @@ pub const PANE_DIVIDER_HIT: f32 = 7.0;
 pub const MIN_PANE: f32 = 80.0;
 /// Phase 2 splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
+
+// ---- Claude HUD strip (plan 6, spike 1c section 10) -------------------------
+
+/// The strip under a pane head while Claude runs there.
+pub const HUD_HEIGHT: f32 = 24.0;
+pub const HUD_PAD_X: f32 = 14.0;
+pub const HUD_GAP: f32 = 6.0;
+/// A copyable span's hover fill: radius and side padding.
+pub const HUD_COPY_RADIUS: f32 = 4.0;
+pub const HUD_COPY_PAD_X: f32 = 3.0;
+/// A stale rate-limit run is drawn at this opacity.
+pub const HUD_STALE_OPACITY: f32 = 0.55;
+/// The upgrade pill: height, text size, side padding, extra left margin.
+pub const HUD_PILL_HEIGHT: f32 = 16.0;
+pub const HUD_PILL_TEXT: f32 = 10.0;
+pub const HUD_PILL_PAD_X: f32 = 6.0;
+pub const HUD_PILL_MARGIN: f32 = 6.0;
 
 // ---- 9 Status bar ----------------------------------------------------------
 
