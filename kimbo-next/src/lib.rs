@@ -42,6 +42,7 @@ pub mod ui;
 pub mod updater;
 pub mod version;
 pub mod welcome;
+pub mod whats_new;
 mod window;
 
 use gpui::{actions, App, Application, QuitMode, TaskExt as _};

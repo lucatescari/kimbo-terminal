@@ -234,6 +234,12 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     }
 }
 
+/// Whether `v` is a `MAJOR.MINOR.PATCH` version, with an optional
+/// pre-release, as [`is_newer`] reads it.
+pub fn is_version(v: &str) -> bool {
+    parse_version(v).is_some_and(|v| v.nums.len() == 3)
+}
+
 /// True only when both versions parse and are the same version.
 pub fn same_version(a: &str, b: &str) -> bool {
     match (parse_version(a), parse_version(b)) {
