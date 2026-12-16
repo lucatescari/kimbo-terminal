@@ -4068,3 +4068,117 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
     }
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
 }
+
+// ---- Order: every page follows today's Settings ---------------------------
+
+/// Every page, section and row follows today's `src-ui/settings.ts`, the
+/// page list too. The differences kept on purpose are only settings that
+/// today's app does not have: Advanced's "Command line" section and
+/// About's "Update channel" and "Releases" rows. Today's "Tab style" row
+/// has no Kimbo Next setting yet, so it is not drawn.
+#[gpui::test]
+async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let pages: Vec<&str> = SettingsPage::ALL.iter().map(|p| p.label()).collect();
+    assert_eq!(
+        pages,
+        [
+            "General",
+            "Appearance",
+            "Font",
+            "Workspaces",
+            "Keybinds",
+            "Kimbo",
+            "Claude Code",
+            "Advanced",
+            "About"
+        ]
+    );
+    for page in SettingsPage::ALL {
+        let view = open_page(&mut vcx, a, page);
+        let sections: Vec<String> = view.read_with(&vcx, |v, _| {
+            v.sections_shown().iter().map(|s| s.to_string()).collect()
+        });
+        let rows: Vec<String> = rows_shown(&mut vcx, &view)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        let (want_sections, want_rows): (&[&str], &[&str]) = order_of(page);
+        assert_eq!(sections, want_sections, "{}: sections", page.label());
+        assert_eq!(rows, want_rows, "{}: rows", page.label());
+    }
+}
+
+/// Today's sections and setting rows per page (Workspaces' directories,
+/// Keybinds' actions and About's links are lists, not setting rows).
+fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
+    match page {
+        SettingsPage::General => (
+            &["Startup", "Window", "Bell"],
+            &[
+                "Open on launch",
+                "Default shell",
+                "Confirm before quitting with active panes",
+                "Show welcome on startup",
+                "Preview welcome popup",
+                "Background opacity",
+                "Transparent black background",
+                "Flash on bell",
+                "Play sound on bell",
+            ],
+        ),
+        SettingsPage::Appearance => (
+            &["Appearance", "Notifications", "Theme", "Community gallery"],
+            &["Density", "Notification position"],
+        ),
+        SettingsPage::Font => (
+            &["Family", "Rendering", "Preview"],
+            &["Terminal font", "Size", "Line height", "Enable ligatures"],
+        ),
+        SettingsPage::Workspaces => (
+            &["Auto-detection", "Scan directories"],
+            &["Auto-detect projects"],
+        ),
+        SettingsPage::Keybinds => (
+            &["Application", "Tabs", "Panes", "Navigation", "Editing"],
+            &[],
+        ),
+        SettingsPage::Kimbo => (
+            &["Widget", "Shell integration"],
+            &["Show Kimbo", "Corner", "Enable shell integration"],
+        ),
+        SettingsPage::ClaudeCode => (
+            &["HUD", "Branches & forks", "Notifications", "Account"],
+            &[
+                "Show Claude HUD when claude is running",
+                "Show extended fields",
+                "Show subscription plan",
+                "Show Claude rate limits",
+                "Open branches and forks automatically",
+                "Open it in",
+                "Notify on turn finished",
+                "Notify on permission needed",
+                "Play sound on macOS notification",
+                "Hooks install state",
+                "Account info",
+            ],
+        ),
+        SettingsPage::Advanced => (
+            &["Performance", "Cursor", "Config", "Command line", "Privacy"],
+            &[
+                "Scrollback lines",
+                "Cursor style",
+                "Cursor blink",
+                "Config file",
+                "Reset all settings",
+                "Command line tool",
+                "Send anonymous crash reports",
+            ],
+        ),
+        SettingsPage::About => (
+            &["Updates", "Links"],
+            &["Update channel", "Updates", "Auto-update", "Releases"],
+        ),
+    }
+}

@@ -83,12 +83,8 @@ impl PageBody for Appearance {
         let current = settings::current(cx).clone();
         let query = self.grid.query(cx);
         let mode = grid::mode(cx);
-        let grid = gpui::div()
-            .flex()
-            .flex_col()
-            .child(self.grid.body(cx))
-            .child(self.gallery.body(&query, mode, cx))
-            .into_any_element();
+        let grid = self.grid.body(cx);
+        let gallery = self.gallery.body(&query, mode, cx);
         let density = chips(
             "appearance-density",
             &[
@@ -101,15 +97,11 @@ impl PageBody for Appearance {
         .aria_label(DENSITY)
         .on_select(|d, _, cx| settings::update(cx, |s| s.prefs.density = d))
         .into_any_element();
+        // Today's order: Appearance (density), Notifications, then the
+        // theme grid, then the community gallery (with create and import).
         vec![
             Section {
-                label: Some(THEME.into()),
-                body: Some(grid),
-                footer: None,
-                rows: Vec::new(),
-            },
-            Section {
-                label: Some("Window chrome".into()),
+                label: Some("Appearance".into()),
                 body: None,
                 footer: None,
                 rows: vec![row(
@@ -128,6 +120,18 @@ impl PageBody for Appearance {
                     self.position.clone().into_any_element(),
                 )],
             },
+            Section {
+                label: Some(THEME.into()),
+                body: Some(grid),
+                footer: None,
+                rows: Vec::new(),
+            },
+            Section {
+                label: Some(gallery::GALLERY.into()),
+                body: Some(gallery),
+                footer: None,
+                rows: Vec::new(),
+            },
         ]
     }
 
@@ -142,9 +146,9 @@ impl PageBody for Appearance {
     }
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
-        let mut out = self.grid.controls(cx);
+        let mut out = vec![(POSITION.into(), self.position.focus_handle(cx))];
+        out.extend(self.grid.controls(cx));
         out.extend(self.gallery.controls());
-        out.push((POSITION.into(), self.position.focus_handle(cx)));
         out
     }
 
