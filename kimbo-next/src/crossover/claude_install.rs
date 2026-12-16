@@ -23,7 +23,10 @@
 //!   (parked in the Task 10 review);
 //! - the file is read again just before the rename, and an edit Claude
 //!   made meanwhile is merged again rather than lost; any statusLine
-//!   that is not Kimbo's is backed up before it is replaced;
+//!   that is not Kimbo's is backed up before it is replaced. A write that
+//!   lands between that last read and the rename (a window of
+//!   microseconds) is still replaced: there is no lock Claude honours,
+//!   so this is as close as a rename gets (parked in the final review);
 //! - the auto-install turns a setting on only while it is still
 //!   undecided, so a toggle the user made during the install wins;
 //! - installer jobs (the auto-install, Settings' switches and buttons,
