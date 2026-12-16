@@ -82,7 +82,7 @@ pub fn build(
         SettingsPage::Workspaces => Box::new(workspaces::Workspaces::new(window, cx)),
         SettingsPage::Keybinds => Box::new(keybinds::Keybinds::new(window, cx)),
         SettingsPage::Kimbo => Box::new(kimbo::Kimbo::new(window, cx)),
-        SettingsPage::ClaudeCode => Box::new(claude::Claude),
+        SettingsPage::ClaudeCode => Box::new(claude::Claude::new(window, cx)),
         SettingsPage::Advanced => Box::new(advanced::Advanced::new(window, cx)),
         SettingsPage::About => Box::new(about::About::new(window, cx)),
     }

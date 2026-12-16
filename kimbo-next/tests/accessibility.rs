@@ -36,7 +36,7 @@ use kimbo_next::{open_main_window, KimboWindow};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(10);
 
-const TESTS: [&str; 9] = [
+const TESTS: [&str; 10] = [
     "window_controls_and_terminal_are_labelled",
     "split_button_press_adds_a_divider",
     "palette_is_exposed_to_voiceover",
@@ -46,6 +46,7 @@ const TESTS: [&str; 9] = [
     "toasts_are_status_nodes",
     "themes_are_exposed_to_voiceover",
     "confirm_dialog_is_exposed_to_voiceover",
+    "claude_page_is_exposed_to_voiceover",
 ];
 
 type TestResult = Result<(), String>;
@@ -676,6 +677,71 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
     Ok(())
 }
 
+/// The Claude Code page: each switch is labelled with its row title and
+/// reads its state, "Open it in" is a pop-up button reading the target,
+/// Refresh is a button, and the hooks row's status is read by its text
+/// (the preview's "Not available in the preview").
+async fn claude_page_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    use kimbo_next::settings_ui::SettingsPage;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo_next::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    show_page(cx, window, SettingsPage::ClaudeCode)?;
+    let switches = [
+        ("Show Claude HUD when claude is running", "1"),
+        ("Show extended fields", "0"),
+        ("Show subscription plan", "0"),
+        ("Show Claude rate limits", "0"),
+        ("Open branches and forks automatically", "1"),
+        ("Notify on turn finished", "0"),
+        ("Notify on permission needed", "0"),
+        ("Play sound on macOS notification", "0"),
+    ];
+    let status = if cfg!(feature = "crossover") {
+        None
+    } else {
+        Some("Not available in the preview")
+    };
+    let page = |tree: &[(Node, Retained<AnyObject>)]| {
+        has(tree, HEADING_ROLE, "Claude Code")
+            && switches.iter().all(|(l, _)| has(tree, SWITCH_ROLE, l))
+            && has(tree, COMBO_ROLE, "Open it in")
+            && has(tree, "AXButton", "Refresh")
+            && status.is_none_or(|s| tree.iter().any(|(n, _)| n.label == s))
+    };
+    let tree = tree_when(cx, window, &view, page).await;
+    if !page(&tree) {
+        return Err(format!(
+            "no Claude Code page with its controls: {}",
+            dump(&tree)
+        ));
+    }
+    for (label, state) in switches {
+        let switch = find(&tree, SWITCH_ROLE, label).expect("checked above");
+        if value(switch) != state {
+            return Err(format!(
+                "the {label} switch reads {:?}, not {state:?}",
+                value(switch)
+            ));
+        }
+    }
+    let target = find(&tree, COMBO_ROLE, "Open it in").expect("checked above");
+    if value(target) != "Split side by side" {
+        return Err(format!(
+            "Open it in reads {:?}, not \"Split side by side\"",
+            value(target)
+        ));
+    }
+    Ok(())
+}
+
 /// A toast with a detail is a status node VoiceOver reads as
 /// `<message>. <detail>`.
 async fn toasts_are_status_nodes(cx: &mut AsyncApp) -> TestResult {
@@ -1028,6 +1094,7 @@ async fn run(name: &str, cx: &mut AsyncApp) -> TestResult {
         "confirm_dialog_is_exposed_to_voiceover" => {
             confirm_dialog_is_exposed_to_voiceover(cx).await
         }
+        "claude_page_is_exposed_to_voiceover" => claude_page_is_exposed_to_voiceover(cx).await,
         other => Err(format!("unknown test {other}")),
     }
 }

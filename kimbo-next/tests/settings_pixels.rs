@@ -672,6 +672,63 @@ fn coming_soon_tag_and_dimmed_control() {
     );
 }
 
+/// The Claude Code page on Metal: an on switch is accent; the rate-limit
+/// switch (off) is drawn dimmed in the preview, which writes nothing of
+/// Claude's, and plain in the crossover build; the sound switch is dimmed
+/// while both notifications are off; the hooks status is drawn in the row.
+fn claude_page_rows_and_dimmed_controls() {
+    for_themes(
+        "claude",
+        BOARD,
+        SettingsPage::ClaudeCode,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let t = &theme.tokens;
+            let scale = scale_factor(cx, window);
+            let hud = format!("switch:{}", "Show Claude HUD when claude is running");
+            let image = reveal(cx, window, &hud);
+            let surface = content_surface(&image, scale);
+            let on = bounds(window, &hud);
+            assert_within(
+                px_at(&image, scale, left(on) + 4.0, centre_y(on)),
+                composite(t.accent, surface),
+                1,
+                &format!("{slug}: the HUD switch is on (accent)"),
+            );
+            let rate = "switch:Show Claude rate limits".to_string();
+            let image = reveal(cx, window, &rate);
+            let off = bounds(window, &rate);
+            let opacity = if cfg!(feature = "crossover") {
+                1.0
+            } else {
+                DISABLED_OPACITY
+            };
+            assert_within(
+                px_at(&image, scale, right(off) - 6.0, centre_y(off)),
+                composite(dimmed(t.active, opacity), surface),
+                2,
+                &format!("{slug}: the rate-limit switch's track at opacity {opacity}"),
+            );
+            let sound = "switch:Play sound on macOS notification".to_string();
+            let image = reveal(cx, window, &sound);
+            let s = bounds(window, &sound);
+            assert_within(
+                px_at(&image, scale, right(s) - 6.0, centre_y(s)),
+                composite(dimmed(t.active, DISABLED_OPACITY), surface),
+                2,
+                &format!("{slug}: the sound switch is dimmed with both notifications off"),
+            );
+            let _ = reveal(cx, window, "claude-hooks-status");
+            let status = bounds(window, "claude-hooks-status");
+            let content = bounds(window, "settings-content");
+            assert!(
+                inside(status, content),
+                "{slug}: the hooks status is drawn in the content"
+            );
+        },
+    );
+}
+
 fn density_moves_the_lines() {
     for_themes(
         "density",
@@ -891,7 +948,7 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 14] = [
         (
             "dialog_sits_where_the_board_has_it",
             dialog_sits_where_the_board_has_it,
@@ -913,6 +970,10 @@ fn main() -> ExitCode {
             coming_soon_tag_and_dimmed_control,
         ),
         ("density_moves_the_lines", density_moves_the_lines),
+        (
+            "claude_page_rows_and_dimmed_controls",
+            claude_page_rows_and_dimmed_controls,
+        ),
         (
             "toast_pill_where_the_board_has_it",
             toast_pill_where_the_board_has_it,

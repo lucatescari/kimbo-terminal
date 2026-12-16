@@ -1988,4 +1988,203 @@ mod claude_install {
         assert!(!app.tmp.claude().join("kimbo-statusline.sh").exists());
         assert!(app.toasts().is_empty(), "{:?}", app.toasts());
     }
+
+    // Settings' Claude Code page writes through the installer.
+
+    /// Opens Settings at the Claude Code page in `app`'s window, at the
+    /// board's size.
+    fn claude_page(app: &mut App) -> gpui::Entity<kimbo_next::settings_ui::SettingsView> {
+        use kimbo_next::settings_ui::SettingsPage;
+        app.vcx
+            .simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        app.handle
+            .update(&mut app.vcx, |root, window, cx| {
+                root.open_settings(Some(SettingsPage::ClaudeCode), window, cx)
+            })
+            .unwrap();
+        settle(&mut app.vcx);
+        app.handle
+            .update(&mut app.vcx, |root, _, _| root.settings_view().cloned())
+            .unwrap()
+            .expect("Settings is open")
+    }
+
+    fn settle(vcx: &mut VisualTestContext) {
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(20));
+            vcx.run_until_parked();
+        }
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+    }
+
+    fn drawn(vcx: &mut VisualTestContext, name: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        vcx.debug_bounds(Box::leak(name.to_string().into_boxed_str()))
+    }
+
+    /// Scrolls the page until `name` is inside the content, then clicks it.
+    fn click(vcx: &mut VisualTestContext, name: &str) {
+        for _ in 0..100 {
+            let b = drawn(vcx, name).unwrap_or_else(|| panic!("{name} was not drawn"));
+            let c = drawn(vcx, "settings-content").expect("the content");
+            let pad = gpui::px(32.0);
+            if b.top() >= c.top() + pad && b.bottom() <= c.bottom() - pad {
+                vcx.simulate_click(b.center(), gpui::Modifiers::none());
+                settle(vcx);
+                return;
+            }
+            let lines = if b.bottom() > c.bottom() - pad {
+                -1.0
+            } else {
+                1.0
+            };
+            vcx.simulate_event(gpui::ScrollEvent {
+                position: c.center(),
+                delta: gpui::ScrollDelta::Lines(gpui::point(0.0, lines)),
+                modifiers: gpui::Modifiers::none(),
+                touch_phase: gpui::TouchPhase::Moved,
+                ..Default::default()
+            });
+            settle(vcx);
+        }
+        panic!("{name} never scrolled into view");
+    }
+
+    /// Settles until the hooks row shows `want` (status | button).
+    fn hooks_row(
+        vcx: &mut VisualTestContext,
+        view: &gpui::Entity<kimbo_next::settings_ui::SettingsView>,
+        want: &str,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let shown = vcx.update(|_, cx| view.read(cx).value_shown("Hooks install state", cx));
+            if shown.as_deref() == Some(want) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the hooks row shows {shown:?}, not {want}"
+            );
+            settle(vcx);
+        }
+    }
+
+    #[gpui::test]
+    async fn hooks_row_installs_and_uninstalls(cx: &mut TestAppContext) {
+        let mut app = app(cx, |_| {}).await;
+        std::fs::create_dir_all(app.tmp.claude()).unwrap();
+        std::fs::write(app.tmp.settings(), OTHERS).unwrap();
+        let view = claude_page(&mut app);
+        hooks_row(&mut app.vcx, &view, "Not installed | Install");
+
+        click(&mut app.vcx, "button:Install");
+        hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
+        let v = json(&app.tmp.settings());
+        let notify = app.tmp.claude().join("kimbo-notify.sh");
+        for event in ["Stop", "Notification"] {
+            let entries = v
+                .pointer(&format!("/hooks/{event}"))
+                .unwrap()
+                .as_array()
+                .unwrap();
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.pointer("/hooks/0/command").and_then(|c| c.as_str())
+                        == Some(notify.to_str().unwrap())),
+                "{event}: {v}"
+            );
+        }
+        assert_eq!(v["model"], "opus", "other keys kept");
+        assert!(notify.exists());
+
+        click(&mut app.vcx, "button:Uninstall");
+        hooks_row(&mut app.vcx, &view, "Not installed | Install");
+        let v = json(&app.tmp.settings());
+        assert_eq!(
+            v.pointer("/hooks/Stop/0/hooks/0/command")
+                .and_then(|c| c.as_str()),
+            Some("/opt/other/stop.sh"),
+            "only Kimbo's entries went: {v}"
+        );
+        assert!(v.pointer("/hooks/Notification").is_none(), "{v}");
+        assert!(!notify.exists());
+
+        // A notification switch keeps the hooks in step (today's sync).
+        click(&mut app.vcx, "switch:Notify on turn finished");
+        hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
+        assert_eq!(app.prefs().1, Tri::On);
+        click(&mut app.vcx, "switch:Notify on turn finished");
+        hooks_row(&mut app.vcx, &view, "Not installed | Install");
+        assert_eq!(app.prefs().1, Tri::Off);
+
+        // A settings file that does not parse: the error toast, nothing written.
+        std::fs::write(app.tmp.settings(), "{ broken").unwrap();
+        click(&mut app.vcx, "button:Install");
+        hooks_row(&mut app.vcx, &view, "Unknown | Install");
+        assert_eq!(
+            std::fs::read_to_string(app.tmp.settings()).unwrap(),
+            "{ broken"
+        );
+        let errors: Vec<_> = app
+            .toasts()
+            .into_iter()
+            .filter(|t| t.kind == ToastKind::Error)
+            .map(|t| t.message)
+            .collect();
+        assert_eq!(errors, ["Couldn't install Claude hooks"]);
+    }
+
+    #[gpui::test]
+    async fn rate_switch_backs_up_and_says_so(cx: &mut TestAppContext) {
+        let mut app = app(cx, |_| {}).await;
+        std::fs::create_dir_all(app.tmp.claude()).unwrap();
+        let theirs = r#"{"statusLine":{"type":"command","command":"~/bar.sh"}}"#;
+        std::fs::write(app.tmp.settings(), theirs).unwrap();
+        let _view = claude_page(&mut app);
+        click(&mut app.vcx, "switch:Show Claude rate limits");
+        assert_eq!(app.prefs().0, Tri::On);
+        let status = app.tmp.claude().join("kimbo-statusline.sh");
+        assert_eq!(
+            json(&app.tmp.settings())
+                .pointer("/statusLine/command")
+                .and_then(|c| c.as_str()),
+            Some(status.to_str().unwrap())
+        );
+        let backup = json(&app.tmp.own().join("claude-statusline-backup.json"));
+        assert_eq!(backup["original_status_line"]["command"], "~/bar.sh");
+        let shown: Vec<_> = app
+            .toasts()
+            .into_iter()
+            .map(|t| (t.kind, t.message, t.detail))
+            .collect();
+        assert_eq!(
+            shown,
+            [(
+                ToastKind::Success,
+                "Rate-limit display enabled".to_string(),
+                Some(
+                    "Your statusLine (~/bar.sh) was saved. It comes back when you turn this off."
+                        .to_string()
+                )
+            )]
+        );
+
+        // Off: theirs comes back.
+        click(&mut app.vcx, "switch:Show Claude rate limits");
+        assert_eq!(app.prefs().0, Tri::Off);
+        assert_eq!(
+            json(&app.tmp.settings())
+                .pointer("/statusLine/command")
+                .and_then(|c| c.as_str()),
+            Some("~/bar.sh")
+        );
+        assert!(app
+            .toasts()
+            .iter()
+            .any(|t| t.kind == ToastKind::Info && t.message == "Rate-limit display disabled"));
+    }
 }

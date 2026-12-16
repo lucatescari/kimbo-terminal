@@ -813,6 +813,12 @@ pub fn sidecar_dir(cx: &App) -> Option<PathBuf> {
         })
 }
 
+/// The app's installer, once [`start`] ran (Settings' Claude Code page
+/// writes through it).
+pub fn installer(cx: &App) -> Option<Arc<ClaudeInstaller>> {
+    cx.try_global::<AutoInstall>().map(|a| a.installer.clone())
+}
+
 /// [`start`] with the running bundle's helpers ([`sidecar_dir`]).
 pub fn start_from_bundle(cx: &mut App) {
     if let Some(dir) = sidecar_dir(cx) {
