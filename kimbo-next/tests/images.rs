@@ -471,7 +471,8 @@ fn claude_code_image_bytes(png: &[u8]) -> Vec<u8> {
 }
 
 // What a user sees when Claude Code shows an image: the shell gets the
-// variable that turns Claude Code's images on, and the placeholder cells
+// variables that turn Claude Code's images and its thumbnails of the
+// images it reads on, and the placeholder cells
 // draw the image over exactly their 6 x 2 cells, not as text.
 #[gpui::test]
 async fn claude_code_kitty_image_draws_over_its_placeholder_cells(cx: &mut TestAppContext) {
@@ -480,6 +481,10 @@ async fn claude_code_kitty_image_draws_over_its_placeholder_cells(cx: &mut TestA
     send(&mut vcx, &view, "env:CLAUDE_CODE_FORCE_TERMINAL_IMAGES");
     wait_for(&mut vcx, &view, "the variable", |v| {
         v.visible_text().get(1).is_some_and(|r| r == "1")
+    });
+    send(&mut vcx, &view, "env:CLAUDE_CODE_IMAGE_THUMBNAILS");
+    wait_for(&mut vcx, &view, "the thumbnails variable", |v| {
+        v.visible_text().get(2).is_some_and(|r| r == "1")
     });
 
     let cell = vcx.update(|_, cx| view.read(cx).cell_size());
