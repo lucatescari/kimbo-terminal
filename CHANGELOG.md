@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Kimbo 2: calmer notifications.** Toasts now show a single clear icon coloured by meaning instead of a filled ball: a green check for done, a red alert for errors, an info circle for notes. Claude's notifications lose the coloured stripe: finished shows a green check and needs permission shows a yellow shield.
 - **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
+- **Kimbo 2: window and cursor settings moved to Appearance.** Background opacity and Transparent black background were on General. Cursor style and Cursor blink were on Advanced. They are now in Window and Cursor sections on Appearance. They work as before.
 
 ### Fixed
 
