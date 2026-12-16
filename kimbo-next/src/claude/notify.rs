@@ -23,7 +23,7 @@ use super::monitor::ClaudeMonitor;
 use crate::panes::PaneId;
 use crate::settings::model::Tri;
 use crate::tabs::Badge;
-use crate::toast::{Toast, ToastAccent};
+use crate::toast::Toast;
 use crate::KimboWindow;
 
 /// A stop this soon after a permission notification of the same session
@@ -327,19 +327,16 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         } else if !focused {
             root.set_pane_badge(ix, pane, Some(badge), cx);
         }
-        let (text, accent) = match kind {
-            NotifyKind::Stop => (format!("Claude finished in {label}"), ToastAccent::Stop),
-            NotifyKind::Notification => (
-                format!("Claude needs permission in {label}"),
-                ToastAccent::Perm,
-            ),
-        };
-        let mut toast = Toast::info(text)
-            .duration(TOAST_DURATION)
-            .accent(accent)
-            // The window is being updated while its toast is clicked:
-            // focus once that is over.
-            .on_click(move |_, cx| cx.defer(move |cx| focus_pane(cx, pane, false)));
+        let mut toast = match kind {
+            NotifyKind::Stop => Toast::finished(format!("Claude finished in {label}")),
+            NotifyKind::Notification => {
+                Toast::needs_permission(format!("Claude needs permission in {label}"))
+            }
+        }
+        .duration(TOAST_DURATION)
+        // The window is being updated while its toast is clicked:
+        // focus once that is over.
+        .on_click(move |_, cx| cx.defer(move |cx| focus_pane(cx, pane, false)));
         if let Some(message) = message {
             toast = toast.detail(message);
         }

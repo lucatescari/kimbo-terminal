@@ -27,8 +27,12 @@ pub enum Icon {
     Terminal,
     Copy,
     Check,
+    /// Lucide `info`, `circle-check`, `circle-alert` and `shield-alert`:
+    /// the toasts' icons (see THIRD_PARTY_NOTICES.md).
     Info,
-    Alert,
+    CircleCheck,
+    CircleAlert,
+    ShieldAlert,
     SlidersVertical,
     Layers,
     KimboTerminal,
@@ -44,7 +48,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 29] = [
+    pub const ALL: [Icon; 31] = [
         Icon::Split,
         Icon::Settings,
         Icon::Close,
@@ -62,7 +66,9 @@ impl Icon {
         Icon::Copy,
         Icon::Check,
         Icon::Info,
-        Icon::Alert,
+        Icon::CircleCheck,
+        Icon::CircleAlert,
+        Icon::ShieldAlert,
         Icon::SlidersVertical,
         Icon::Layers,
         Icon::KimboTerminal,
@@ -96,7 +102,9 @@ impl Icon {
             Icon::Copy => "icons/copy.svg",
             Icon::Check => "icons/check.svg",
             Icon::Info => "icons/info.svg",
-            Icon::Alert => "icons/alert.svg",
+            Icon::CircleCheck => "icons/circle-check.svg",
+            Icon::CircleAlert => "icons/circle-alert.svg",
+            Icon::ShieldAlert => "icons/shield-alert.svg",
             Icon::SlidersVertical => "icons/sliders-vertical.svg",
             Icon::Layers => "icons/layers.svg",
             Icon::KimboTerminal => "icons/smile-terminal.svg",
@@ -135,7 +143,7 @@ macro_rules! mascot {
 pub const APP_ICON: &str = "app-icon.png";
 
 /// Every bundled asset: its path and its bytes.
-const ASSETS: [(&str, &[u8]); 34] = [
+const ASSETS: [(&str, &[u8]); 36] = [
     (
         APP_ICON,
         include_bytes!("../../assets/app-icon.png") as &[u8],
@@ -164,7 +172,9 @@ const ASSETS: [(&str, &[u8]); 34] = [
     asset!("dot.svg"),
     asset!("check.svg"),
     asset!("info.svg"),
-    asset!("alert.svg"),
+    asset!("circle-check.svg"),
+    asset!("circle-alert.svg"),
+    asset!("shield-alert.svg"),
     asset!("sliders-vertical.svg"),
     asset!("layers.svg"),
     asset!("smile-terminal.svg"),
@@ -201,7 +211,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_served() {
-        assert_eq!(Icon::ALL.len(), 29);
+        assert_eq!(Icon::ALL.len(), 31);
         for icon in Icon::ALL {
             let bytes = KimboAssets
                 .load(icon.path())
@@ -214,7 +224,7 @@ mod tests {
             assert!(text.contains(r#"stroke-linejoin="round""#), "{icon:?}");
         }
         assert!(KimboAssets.load("icons/missing.svg").unwrap().is_none());
-        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 30);
+        assert_eq!(KimboAssets.list("icons/").unwrap().len(), 32);
         assert_eq!(KimboAssets.list("mascot/").unwrap().len(), 3);
         let icon = KimboAssets
             .load(APP_ICON)

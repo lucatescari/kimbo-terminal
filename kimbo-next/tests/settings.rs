@@ -1170,14 +1170,12 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
 // The General page
 // ---------------------------------------------------------------------------
 
-const GENERAL_ROWS: [&str; 9] = [
+const GENERAL_ROWS: [&str; 7] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
     "Show welcome on startup",
     "Preview welcome popup",
-    "Background opacity",
-    "Transparent black background",
     "Flash on bell",
     "Play sound on bell",
 ];
@@ -1303,10 +1301,6 @@ async fn general_page_lists_todays_rows(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(titles, GENERAL_ROWS);
     assert_eq!(
-        value_shown(&mut vcx, &view, "Background opacity").as_deref(),
-        Some("100%")
-    );
-    assert_eq!(
         description_of(&mut vcx, &view, "Default shell"),
         "Detected at /bin/zsh"
     );
@@ -1319,7 +1313,6 @@ async fn general_page_lists_todays_rows(cx: &mut TestAppContext) {
 async fn general_controls_save_and_apply(cx: &mut TestAppContext) {
     let home = install(cx);
     let (a, mut vcx_a) = open(cx).await;
-    let (b, mut vcx_b) = open(cx).await;
     vcx_a.update(|window, _| window.activate_window());
     vcx_a.run_until_parked();
     let view = open_general(&mut vcx_a, a);
@@ -1358,6 +1351,16 @@ async fn general_controls_save_and_apply(cx: &mut TestAppContext) {
     assert!(switch_off(&mut vcx_a, "Show welcome on startup"));
     wait_saved(&mut vcx_a);
     assert!(!own_config(&home).welcome.show_on_startup, "saved to disk");
+}
+
+#[gpui::test]
+async fn transparent_black_switch_applies_live_in_every_window(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    open_appearance(&mut vcx_a, a);
 
     // Transparent black background: off, live in both windows.
     for (h, vcx) in [(a, &mut vcx_a), (b, &mut vcx_b)] {
@@ -1382,7 +1385,7 @@ async fn general_controls_save_and_apply(cx: &mut TestAppContext) {
 async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut TestAppContext) {
     let home = install(cx);
     let (handle, mut vcx) = open(cx).await;
-    let view = open_general(&mut vcx, handle);
+    let view = open_appearance(&mut vcx, handle);
     let track = reveal(&mut vcx, "slider-track:Background opacity");
     let y = track.center().y;
     let saves = saves_run(&mut vcx);
@@ -1487,7 +1490,7 @@ async fn show_welcome_opens_the_popup_over_settings(cx: &mut TestAppContext) {
     assert!(settings(&mut vcx, handle).is_some());
 }
 
-/// Starts an opacity drag on the General page and moves it to 40 %
+/// Starts an opacity drag on the Appearance page and moves it to 40 %
 /// (previewed in the shared look, nothing saved).
 fn drag_opacity_to_40(vcx: &mut VisualTestContext) {
     let track = reveal(vcx, "slider-track:Background opacity");
@@ -1521,7 +1524,7 @@ async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
     let saves = saves_run(&mut vcx_a);
 
     // Closed with Escape, no release.
-    open_general(&mut vcx_a, a);
+    open_appearance(&mut vcx_a, a);
     drag_opacity_to_40(&mut vcx_a);
     draw(&mut vcx_b);
     assert!((bar_alpha(&mut vcx_b) - 0.4).abs() < 1e-3, "B previews too");
@@ -1534,7 +1537,7 @@ async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
     assert_eq!(bar_alpha(&mut vcx_b), 1.0, "B's title bar is opaque again");
 
     // A page switch, no release.
-    let view = open_general(&mut vcx_a, a);
+    let view = open_appearance(&mut vcx_a, a);
     drag_opacity_to_40(&mut vcx_a);
     vcx_a.update(|window, cx| view.update(cx, |v, cx| v.set_page(SettingsPage::About, window, cx)));
     settle(&mut vcx_a);
@@ -1562,7 +1565,7 @@ async fn closing_the_window_mid_drag_restores_the_saved_opacity(cx: &mut TestApp
     vcx_a.run_until_parked();
     let saves = saves_run(&mut vcx_a);
 
-    open_general(&mut vcx_a, a);
+    open_appearance(&mut vcx_a, a);
     drag_opacity_to_40(&mut vcx_a);
     draw(&mut vcx_b);
     let bar_alpha = |vcx: &mut VisualTestContext| {
@@ -1641,7 +1644,37 @@ async fn appearance_shows_the_built_in_themes_and_the_active_one(cx: &mut TestAp
         .into_iter()
         .map(|(t, _)| t)
         .collect();
-    assert_eq!(titles, ["Density", "Notification position"]);
+    assert_eq!(
+        titles,
+        [
+            "Density",
+            "App icon",
+            "Border around a single pane",
+            "Fit tabs to their titles",
+            "Background opacity",
+            "Transparent black background",
+            "Cursor style",
+            "Cursor blink",
+            "Notification position",
+        ]
+    );
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).sections_shown().to_vec()),
+        [
+            "Appearance",
+            "Window",
+            "Cursor",
+            "Notifications",
+            "Theme",
+            "Community gallery"
+        ]
+        .map(gpui::SharedString::from)
+        .to_vec()
+    );
+    assert_eq!(
+        value_shown(&mut vcx, &view, "Background opacity").as_deref(),
+        Some("100%")
+    );
     assert_eq!(
         description_of(&mut vcx, &view, "Density"),
         "Affects padding and row heights in Settings."
@@ -3547,8 +3580,6 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
                 "Scrollback lines".to_string(),
                 "How many lines Kimbo keeps in memory per pane.".to_string()
             ),
-            ("Cursor style".to_string(), String::new()),
-            ("Cursor blink".to_string(), String::new()),
             (
                 "Config file".to_string(),
                 "~/Library/Application Support/kimbo-next/config.toml".to_string()
@@ -3573,7 +3604,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
     );
     assert_eq!(
         vcx_a.update(|_, cx| view.read(cx).sections_shown().to_vec()),
-        ["Performance", "Cursor", "Config", "Command line", "Privacy"]
+        ["Performance", "Config", "Command line", "Privacy"]
             .map(gpui::SharedString::from)
             .to_vec()
     );
@@ -3602,6 +3633,22 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
         "no decimals"
     );
 
+    wait_saved(&mut vcx_a);
+    let saved = own_config(&home);
+    assert_eq!(saved.scrollback.lines, 2000);
+}
+
+/// Cursor style and blink (Appearance) apply live to every pane in every
+/// window and save.
+#[gpui::test]
+async fn cursor_controls_apply_live(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_a.update(|window, _| window.activate_window());
+    vcx_a.run_until_parked();
+    open_appearance(&mut vcx_a, a);
+
     click_on(&mut vcx_a, "chip:Bar");
     draw(&mut vcx_b);
     let view_b = front_view(&mut vcx_b, b);
@@ -3620,7 +3667,6 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
     }
     wait_saved(&mut vcx_a);
     let saved = own_config(&home);
-    assert_eq!(saved.scrollback.lines, 2000);
     assert_eq!(saved.cursor.style, "bar");
     assert!(!saved.cursor.blink);
 }
@@ -4117,26 +4163,35 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {
         SettingsPage::General => (
-            &["Startup", "Window", "Bell"],
+            &["Startup", "Bell"],
             &[
                 "Open on launch",
                 "Default shell",
                 "Confirm before quitting with active panes",
                 "Show welcome on startup",
                 "Preview welcome popup",
-                "Background opacity",
-                "Transparent black background",
                 "Flash on bell",
                 "Play sound on bell",
             ],
         ),
         SettingsPage::Appearance => (
-            &["Appearance", "Notifications", "Theme", "Community gallery"],
+            &[
+                "Appearance",
+                "Window",
+                "Cursor",
+                "Notifications",
+                "Theme",
+                "Community gallery",
+            ],
             &[
                 "Density",
                 "App icon",
                 "Border around a single pane",
                 "Fit tabs to their titles",
+                "Background opacity",
+                "Transparent black background",
+                "Cursor style",
+                "Cursor blink",
                 "Notification position",
             ],
         ),
@@ -4173,11 +4228,9 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             ],
         ),
         SettingsPage::Advanced => (
-            &["Performance", "Cursor", "Config", "Command line", "Privacy"],
+            &["Performance", "Config", "Command line", "Privacy"],
             &[
                 "Scrollback lines",
-                "Cursor style",
-                "Cursor blink",
                 "Config file",
                 "Reset all settings",
                 "Command line tool",

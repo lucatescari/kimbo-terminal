@@ -24,7 +24,7 @@ use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
 use kimbo_next::panes::{PaneId, SplitDirection};
 use kimbo_next::settings::{self, model::Tri};
 use kimbo_next::tabs::Badge;
-use kimbo_next::toast::{ToastAccent, ToastInfo};
+use kimbo_next::toast::{ToastInfo, ToastKind};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
 
 const PERM: &str = "Claude needs your permission to use Bash";
@@ -290,7 +290,7 @@ async fn stop_in_hidden_tab_badges_and_toasts(cx: &mut TestAppContext) {
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert_eq!(shown[0].message, format!("Claude finished in {tab}"));
     assert_eq!(shown[0].detail, None);
-    assert_eq!(shown[0].accent, Some(ToastAccent::Stop));
+    assert_eq!(shown[0].kind, ToastKind::Finished);
     let durations = a
         .update(&mut vcx, |root, _, _| root.toast_durations())
         .unwrap();
@@ -336,7 +336,7 @@ async fn permission_in_front_tab_badges_the_pane(cx: &mut TestAppContext) {
         format!("Claude needs permission in {tab}")
     );
     assert_eq!(shown[0].detail.as_deref(), Some(PERM));
-    assert_eq!(shown[0].accent, Some(ToastAccent::Perm));
+    assert_eq!(shown[0].kind, ToastKind::NeedsPermission);
 }
 
 #[gpui::test]

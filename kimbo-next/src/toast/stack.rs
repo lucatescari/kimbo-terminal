@@ -8,7 +8,7 @@ use gpui::{
     SharedString, Window,
 };
 
-use super::{ToastAccent, ToastKind, ToastPosition, ToastState};
+use super::{ToastPosition, ToastState};
 use crate::look::metrics::{
     LINE, RADIUS_PILL, TAB_ROW_LINE_Y, TOAST_BOTTOM, TOAST_GAP, TOAST_HEIGHT, TOAST_ICON,
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
@@ -22,13 +22,9 @@ use crate::window::KimboWindow;
 /// Slide distance in, and out (towards the edge the stack sits at).
 const SLIDE_IN: f32 = 12.0;
 const SLIDE_OUT: f32 = 8.0;
-const GLYPH: f32 = 14.0;
-/// The accent stripe: 3 px wide, 28 high, 6 in from the pill's left edge
-/// (inside its curve: the pill is 52 high).
-const ACCENT_WIDTH: f32 = 3.0;
-const ACCENT_HEIGHT: f32 = 28.0;
-const ACCENT_INSET: f32 = 6.0;
-
+/// The icon: Lucide's circle fills its 24 box to 2 px of the edge, so 20
+/// px reads like the old 22 px ball without the fill.
+const GLYPH: f32 = 20.0;
 /// The column, or `None` with no toast.
 pub(crate) fn toast_layer(
     state: &mut ToastState,
@@ -57,21 +53,13 @@ pub(crate) fn toast_layer(
             };
             let id = entry.id;
             let toast = &entry.toast;
-            let (circle, glyph, glyph_color) = match toast.kind {
-                ToastKind::Success => (TokenKey::Accent, Icon::Check, TokenKey::OnAccent),
-                ToastKind::Info => (TokenKey::Active, Icon::Info, TokenKey::Fg),
-                ToastKind::Error => (TokenKey::Red, Icon::Alert, TokenKey::OnAccent),
-            };
+            let (glyph, glyph_color) = toast.kind.icon();
             let mut label = toast.message.to_string();
             if let Some(detail) = &toast.detail {
                 label.push_str(". ");
                 label.push_str(detail);
             }
             let on_click = toast.on_click.clone();
-            let accent = toast.accent.map(|a| match a {
-                ToastAccent::Perm => look.color(TokenKey::Yellow),
-                ToastAccent::Stop => look.color(TokenKey::Green),
-            });
             let mut lines = div()
                 .flex()
                 .flex_col()
@@ -139,24 +127,10 @@ pub(crate) fn toast_layer(
                         .items_center()
                         .justify_center()
                         .size(px(TOAST_ICON))
-                        .rounded(px(RADIUS_PILL))
-                        .bg(look.color(circle))
+                        .debug_selector(move || format!("toast-icon-{}", id.0))
+                        .probe(format!("toast-icon-{}", id.0))
                         .child(icon(glyph, px(GLYPH), look.color(glyph_color))),
                 )
-                .when_some(accent, |el, colour| {
-                    // Inside the pill's curve, clear of the icon.
-                    el.child(
-                        div()
-                            .absolute()
-                            .left(px(ACCENT_INSET))
-                            .top(px((TOAST_HEIGHT - ACCENT_HEIGHT) / 2.0))
-                            .w(px(ACCENT_WIDTH))
-                            .h(px(ACCENT_HEIGHT))
-                            .rounded(px(ACCENT_WIDTH / 2.0))
-                            .bg(colour)
-                            .probe(format!("toast-accent-{}", id.0)),
-                    )
-                })
                 .child(lines)
                 .when(on_click.is_some(), |el| {
                     el.child(div().flex_1()).child(icon(

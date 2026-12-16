@@ -18,10 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Kimbo 2 uses less CPU while idle.** The Claude panel no longer lists every process on your Mac every two seconds. It looks only at the programs running in your panes, and reads Claude's settings file again only when it changed.
+- **Kimbo 2: calmer notifications.** Toasts now show a single clear icon coloured by meaning instead of a filled ball: a green check for done, a red alert for errors, an info circle for notes. Claude's notifications lose the coloured stripe: finished shows a green check and needs permission shows a yellow shield.
 - **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
+- **Kimbo 2: window and cursor settings moved to Appearance.** Background opacity and Transparent black background were on General. Cursor style and Cursor blink were on Advanced. They are now in Window and Cursor sections on Appearance. They work as before.
 
 ### Fixed
 
+- **Kimbo 2: the Settings window has round corners all around.** The side list of pages filled the corners on its side, so they showed square. They now follow the window's rounded edge in Kimbo Dark and Kimbo Light.
 - **Kimbo 2: voice input works in programs run in Kimbo.** Claude Code's voice mode and other tools can now ask for the microphone. macOS shows its usual permission prompt the first time.
 - **Kimbo 2: block characters and powerline separators fill their cells.** Prompt themes with arrow segments no longer show a fringe where a segment ends, block art (like the Claude Code mascot) has no lines through it, and box-drawing lines meet across rows at any line height.
 - **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.

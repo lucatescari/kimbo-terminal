@@ -1,5 +1,5 @@
-//! General: window behaviour and startup (today's General page).
-//! Startup, Window and Bell; every row is live.
+//! General: startup and the bell (today's General page, less the Window
+//! rows, which are on Appearance). Every row is live.
 
 use std::path::Path;
 
@@ -7,8 +7,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look;
-use crate::look::widgets::{button, switch, ButtonKind, Select, SelectEvent, Slider, SliderEvent};
+use crate::look::widgets::{button, switch, ButtonKind, Select, SelectEvent};
 use crate::settings::model::{detect_shell, shell_path, OpenOnLaunch, ShellChoice};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::{SettingsEvent, SettingsView};
@@ -18,8 +17,6 @@ const DEFAULT_SHELL: &str = "Default shell";
 const CONFIRM_QUIT: &str = "Confirm before quitting with active panes";
 const SHOW_WELCOME: &str = "Show welcome on startup";
 const PREVIEW_WELCOME: &str = "Preview welcome popup";
-const OPACITY: &str = "Background opacity";
-const TRANSPARENT_BLACK: &str = "Transparent black background";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
 /// The board's secondary button height.
@@ -28,18 +25,12 @@ const BUTTON_HEIGHT: f32 = 32.0;
 pub(super) struct General {
     open_on_launch: Entity<Select>,
     shell: Entity<Select>,
-    opacity: Entity<Slider>,
     preview_focus: FocusHandle,
     confirm_quit_focus: FocusHandle,
     show_welcome_focus: FocusHandle,
-    transparent_black_focus: FocusHandle,
     bell_visual_focus: FocusHandle,
     bell_sound_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
-}
-
-fn percent(v: f64) -> String {
-    format!("{v}%")
 }
 
 /// The shell new panes start: the stored one, else `$SHELL`, else zsh.
@@ -89,17 +80,6 @@ impl General {
                 cx,
             )
         });
-        let opacity = cx.new(|cx| {
-            Slider::new(
-                OPACITY,
-                0.0,
-                100.0,
-                1.0,
-                f64::from(current.prefs.background_opacity),
-                percent,
-                cx,
-            )
-        });
         let subscriptions = vec![
             cx.subscribe(&open_on_launch, |_, _, event: &SelectEvent, cx| {
                 let SelectEvent::Changed(value) = event;
@@ -114,23 +94,13 @@ impl General {
                     settings::update(cx, |s| s.config.general.default_shell = path);
                 }
             }),
-            // Live on every move (the shared look, every window), saved
-            // once on release.
-            cx.subscribe(&opacity, |_, _, event: &SliderEvent, cx| match *event {
-                SliderEvent::Changed(v) => look::set_opacity(cx, (v / 100.0) as f32),
-                SliderEvent::Committed(v) => {
-                    settings::update(cx, |s| s.prefs.background_opacity = v.round() as u8)
-                }
-            }),
         ];
         General {
             open_on_launch,
             shell,
-            opacity,
             preview_focus: cx.focus_handle(),
             confirm_quit_focus: cx.focus_handle(),
             show_welcome_focus: cx.focus_handle(),
-            transparent_black_focus: cx.focus_handle(),
             bell_visual_focus: cx.focus_handle(),
             bell_sound_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -217,29 +187,10 @@ impl PageBody for General {
                             |s, on| s.config.welcome.show_on_startup = on,
                         ),
                     ),
-                    row(PREVIEW_WELCOME, "Opens the first-run popup right now.", preview),
-                ],
-            },
-            Section {
-                label: Some("Window".into()),
-                body: None,
-                footer: None,
-                rows: vec![
                     row(
-                        OPACITY,
-                        "Lower values make the window translucent.",
-                        self.opacity.clone().into_any_element(),
-                    ),
-                    row(
-                        TRANSPARENT_BLACK,
-                        "CLI tools that print on black render against the window instead of solid dark blocks.",
-                        setting_switch(
-                            "general-transparent-black",
-                            TRANSPARENT_BLACK,
-                            current.prefs.transparent_black_bg,
-                            &self.transparent_black_focus,
-                            |s, on| s.prefs.transparent_black_bg = on,
-                        ),
+                        PREVIEW_WELCOME,
+                        "Opens the first-run popup right now.",
+                        preview,
                     ),
                 ],
             },
@@ -282,13 +233,6 @@ impl PageBody for General {
         self.open_on_launch
             .update(cx, |s, cx| s.set_value(startup, cx));
         self.shell.update(cx, |s, cx| s.set_value(shell, cx));
-        // A running drag keeps the value under the pointer.
-        let opacity = f64::from(current.prefs.background_opacity);
-        self.opacity.update(cx, |s, cx| {
-            if !s.dragging() {
-                s.set_value(opacity, cx)
-            }
-        });
     }
 
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
@@ -298,32 +242,8 @@ impl PageBody for General {
             (CONFIRM_QUIT.into(), self.confirm_quit_focus.clone()),
             (SHOW_WELCOME.into(), self.show_welcome_focus.clone()),
             (PREVIEW_WELCOME.into(), self.preview_focus.clone()),
-            (OPACITY.into(), self.opacity.focus_handle(cx)),
-            (
-                TRANSPARENT_BLACK.into(),
-                self.transparent_black_focus.clone(),
-            ),
             (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
             (BELL_SOUND.into(), self.bell_sound_focus.clone()),
         ]
-    }
-
-    fn leave(&mut self, cx: &mut App) {
-        // A drag cut short (no release) previewed an opacity that was
-        // never saved: the saved one comes back in every window.
-        if !self.opacity.read(cx).dragging() {
-            return;
-        }
-        let saved = settings::current(cx).prefs.background_opacity;
-        self.opacity
-            .update(cx, |s, cx| s.cancel_drag(f64::from(saved), cx));
-        look::set_opacity(cx, f32::from(saved) / 100.0);
-    }
-
-    fn value_shown(&self, label: &str, cx: &App) -> Option<String> {
-        match label {
-            OPACITY => Some(self.opacity.read(cx).shown()),
-            _ => None,
-        }
     }
 }
