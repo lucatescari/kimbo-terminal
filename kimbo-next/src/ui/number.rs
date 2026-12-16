@@ -222,6 +222,7 @@ impl Render for NumberField {
             ring,
         );
         let label = self.aria_label.clone();
+        let cursor_name = format!("number:{label}");
         let field = self.field.clone();
         let el = div()
             .id("number")
@@ -267,6 +268,7 @@ impl Render for NumberField {
             )
             .overflow_hidden()
             .child(self.field.clone());
+        let el = super::cursor::set(el, super::cursor::FIELD, cursor_name, window);
         swallow_mouse(div().flex_none()).child(tab_moves(el))
     }
 }

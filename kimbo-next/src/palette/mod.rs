@@ -694,6 +694,7 @@ impl CommandPalette {
             .when(!selected, |el| {
                 el.child(ring(look.color(TokenKey::LineStrong)))
             })
+            .cursor(crate::ui::cursor::control(false))
             .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
     }
 
@@ -882,6 +883,7 @@ impl CommandPalette {
                     .child(label),
             )
             .child(hint)
+            .cursor(crate::ui::cursor::control(false))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.hover_row(row, event, cx)
             }))

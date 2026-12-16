@@ -99,6 +99,7 @@ pub fn icon_button(
         .rounded(px(radius))
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(active))
+        .cursor(crate::ui::cursor::control(false))
         .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg2)))
 }
 

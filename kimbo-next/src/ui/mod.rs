@@ -20,6 +20,7 @@
 //! component's first frame. Motion never holds input.
 
 pub mod card;
+pub mod cursor;
 pub mod motion;
 pub mod number;
 pub mod overlay;
@@ -263,6 +264,12 @@ impl RenderOnce for Switch {
                     .bg(knob)
                     .shadow(vec![raised_shadow(&look)]),
             );
+        el = cursor::set(
+            el,
+            cursor::control(self.disabled),
+            format!("switch:{label}"),
+            window,
+        );
         if !self.disabled {
             let on = self.on;
             // gpui gives a tracked handle no tab stop of its own.
@@ -490,6 +497,7 @@ impl RenderOnce for Button {
         let fg = look.color(self.text_color.unwrap_or(fg));
         let fill = button_fill(&look, self.kind, hover, press);
         let label = self.label.clone();
+        let cursor_name = format!("button:{}", self.label);
         let mut el = text::desc(div())
             .id(self.id)
             .debug_selector(move || format!("button:{label}"))
@@ -522,6 +530,7 @@ impl RenderOnce for Button {
                 el.child(icon(glyph, px(ICON_SIZE), fg))
             })
             .child(self.label);
+        el = cursor::set(el, cursor::control(self.disabled), cursor_name, window);
         if self.disabled {
             el = el.opacity(DISABLED_OPACITY);
         } else {
@@ -668,6 +677,7 @@ impl RenderOnce for IconButton {
             press,
         );
         let selector = self.id.to_string();
+        let cursor_name = selector.clone();
         let mut el = div()
             .id(self.id)
             .debug_selector(move || selector.clone())
@@ -686,6 +696,12 @@ impl RenderOnce for IconButton {
                     .collect(),
             )
             .child(icon(self.glyph, px(ICON_SIZE), look.color(TokenKey::Fg2)));
+        el = cursor::set(
+            el,
+            cursor::control(self.disabled),
+            cursor_name.clone(),
+            window,
+        );
         if self.disabled {
             el = el.opacity(DISABLED_OPACITY);
         } else {
@@ -693,8 +709,7 @@ impl RenderOnce for IconButton {
                 el.track_focus(&focus.tab_stop(true))
                     .tab_index(0)
                     .key_context(context(BUTTON_CONTEXT)),
-            )
-            .cursor_pointer();
+            );
             el = track_pointer(el, &motion);
             if let Some(f) = self.on_click {
                 let g = f.clone();
@@ -990,6 +1005,12 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
                     .size_full(),
                 )
                 .child(label);
+            seg = cursor::set(
+                seg,
+                cursor::control(self.disabled),
+                format!("chip:{label}"),
+                window,
+            );
             if let Some(f) = on_select.clone() {
                 seg = seg.on_click(move |event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() && !selected {
@@ -1272,8 +1293,9 @@ impl RenderOnce for NavFace {
             .rounded(px(RADIUS_ROW_TIGHT))
             .text_color(fg)
             .bg(fill)
-            .child(icon(self.glyph, px(ICON_SIZE), fg))
-            .child(self.label);
+            .child(icon(self.glyph, px(ICON_SIZE), fg));
+        let name = format!("nav:{}", self.label);
+        let el = cursor::set(el.child(self.label), cursor::control(false), name, window);
         el.on_hover({
             let state = state.downgrade();
             move |h, _, cx| {

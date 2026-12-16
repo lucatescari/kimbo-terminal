@@ -328,6 +328,12 @@ impl Select {
                     el.child(icon(Icon::Check, px(ICON_SIZE), fg))
                 });
             if open {
+                option = super::cursor::set(
+                    option,
+                    super::cursor::control(false),
+                    format!("option:{option_label}"),
+                    window,
+                );
                 option = option
                     .role(Role::ListBoxOption)
                     .aria_label(option_label.clone())
@@ -513,6 +519,12 @@ impl Render for Select {
                         std::f32::consts::PI * opened,
                     ))),
             );
+        select = super::cursor::set(
+            select,
+            super::cursor::control(false),
+            format!("select:{aria}"),
+            window,
+        );
         {
             select = select
                 .track_focus(&self.focus)

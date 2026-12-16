@@ -235,6 +235,7 @@ impl FindBar {
             .role(Role::Button)
             .aria_label(label)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .cursor(crate::ui::cursor::control(false))
             .relative()
             .flex()
             .flex_none()

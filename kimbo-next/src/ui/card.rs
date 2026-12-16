@@ -298,7 +298,7 @@ impl RenderOnce for SelectableCard {
         if let Some(f) = self.on_pick.filter(|_| selectable) {
             let g = f.clone();
             el = el
-                .cursor_pointer()
+                .cursor(super::cursor::control(false))
                 .on_action(move |_: &super::Press, window, cx| f(window, cx))
                 .on_click(move |event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() {

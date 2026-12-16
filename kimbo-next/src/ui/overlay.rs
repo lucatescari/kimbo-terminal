@@ -195,7 +195,13 @@ impl RenderOnce for MenuItem {
             .whitespace_nowrap()
             .text_color(look.color(TokenKey::Fg))
             .bg(fill)
-            .child(self.label);
+            .child(self.label.clone());
+        el = super::cursor::set(
+            el,
+            super::cursor::control(false),
+            format!("menu-item:{}", self.label),
+            window,
+        );
         el = super::track_pointer(el, &state);
         if let Some(f) = self.on_click {
             el = el.on_click(move |_: &ClickEvent, window, cx| f(window, cx));
