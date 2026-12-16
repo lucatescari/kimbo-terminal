@@ -58,6 +58,9 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
+# libproc and sysctl for the Claude probe's process walk (src/claude/probe.rs).
+# Already in the lock through gpui's tree.
+libc = "0.2"
 # Config hot reload (src/settings/watch.rs). The same version kimbo-config
 # already brings into this lockfile. kqueue, not FSEvents: FSEvents drops
 # events unflagged while the system writes many files (watch.rs). This also

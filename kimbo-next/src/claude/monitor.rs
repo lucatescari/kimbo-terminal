@@ -9,8 +9,9 @@
 //!   every [`ACTIVE_POLL`] while any pane runs Claude, else every
 //!   [`IDLE_POLL`].
 //!
-//! A tick takes one process table for all of its panes, and every probe
-//! (`ps`, Claude's files, `claude auth status`) runs on the background
+//! A tick takes one process table for all of its panes (their descendants
+//! only, from the kernel; nothing is spawned), and every probe (the
+//! process walk, Claude's files, `claude auth status`) runs on the background
 //! executor: the UI thread only gathers the panes and applies the answer.
 //! A probe that fails keeps the last state. The loop lives as long as the
 //! global; with no window it sleeps and probes nothing, and a closed pane
@@ -29,12 +30,12 @@ use gpui::{App, AsyncApp, Global, Task};
 use kimbo_claude_statusline::RateLimits;
 use kimbo_terminal::ClaudeStatus;
 
-use super::account::{fetch_account_info, AccountCache, AccountInfo};
+use super::account::{fetch_account_info, AccountCache, AccountInfo, SignalReader};
 use super::activity::{pane_activity, tab_activity, Activity, PaneActivity};
 use super::hud::{hud_segments, HudPrefs, HudSegment};
 use super::limits::read_rate_limits;
 use super::probe::{
-    read_process_table, status_with_cwd, tab_states, PaneClaudeState, ProcessTable, PROBE_BUDGET,
+    read_descendant_table, status_with_cwd, tab_states, PaneClaudeState, ProcessTable,
 };
 use super::title::classify_title;
 use super::ClaudeEnv;
@@ -91,7 +92,8 @@ pub enum MonitorEvent {
 
 /// A session status and the folder from its session file.
 type StatusAndCwd = (ClaudeStatus, Option<PathBuf>);
-type TableSource = Arc<dyn Fn() -> Option<ProcessTable> + Send + Sync>;
+/// The process table under the given pane pids (their descendants only).
+type TableSource = Arc<dyn Fn(&[u32]) -> Option<ProcessTable> + Send + Sync>;
 type Subscriber = Box<dyn FnMut(&MonitorEvent, &mut App)>;
 
 /// What windows show, compared before each update so an unchanged tick
@@ -115,6 +117,8 @@ pub struct ClaudeMonitor {
     /// not make every window redraw.
     seen_jobs: RefCell<HashSet<String>>,
     table_source: TableSource,
+    /// `.claude.json`'s account signal, parsed again only when it changed.
+    signals: Arc<SignalReader>,
     subscribers: Rc<RefCell<Vec<Subscriber>>>,
     ticks: Cell<u64>,
     hud_probes: Cell<u64>,
@@ -128,7 +132,8 @@ impl Default for ClaudeMonitor {
         Self {
             shown: Shown::default(),
             seen_jobs: RefCell::default(),
-            table_source: Arc::new(|| read_process_table(PROBE_BUDGET)),
+            table_source: Arc::new(|roots| Some(read_descendant_table(roots))),
+            signals: Arc::default(),
             subscribers: Rc::default(),
             ticks: Cell::new(0),
             hud_probes: Cell::new(0),
@@ -164,8 +169,9 @@ impl ClaudeMonitor {
         static_empty(cx)
     }
 
-    /// Test seam: where the process table comes from (`ps` by default).
-    /// Called on the background executor.
+    /// Test seam: where the process table comes from (by default the
+    /// kernel's list of each pane's descendants). Called on the background
+    /// executor.
     pub fn set_table_source(
         cx: &mut App,
         source: Box<dyn Fn() -> Option<ProcessTable> + Send + Sync>,
@@ -173,7 +179,7 @@ impl ClaudeMonitor {
         if !cx.has_global::<ClaudeMonitor>() {
             cx.set_global(ClaudeMonitor::default());
         }
-        cx.global_mut::<ClaudeMonitor>().table_source = Arc::from(source);
+        cx.global_mut::<ClaudeMonitor>().table_source = Arc::new(move |_| source());
     }
 
     /// Calls `f` with every [`MonitorEvent`] from now on.
@@ -247,15 +253,15 @@ impl ClaudeMonitor {
     /// gives the account.
     pub fn refresh_account(cx: &mut App, force: bool) -> Task<Option<AccountInfo>> {
         let env = super::env(cx).clone();
-        let cache = cx
+        let (cache, signals) = cx
             .try_global::<ClaudeMonitor>()
-            .map(|m| m.shown.account.clone())
+            .map(|m| (m.shown.account.clone(), m.signals.clone()))
             .unwrap_or_default();
         let now = cx.background_executor().now();
         cx.spawn(async move |cx: &mut AsyncApp| {
             let check = cx
                 .background_executor()
-                .spawn(async move { check_account(&env, &cache, force, now) })
+                .spawn(async move { check_account(&env, &signals, &cache, force, now) })
                 .await;
             let info = check.info.clone();
             if let Some(fetched) = check.fetched {
@@ -364,8 +370,14 @@ struct AccountCheck {
 
 /// The account: refetched when `cache` says so at `now` (or `force`).
 /// Blocking.
-fn check_account(env: &ClaudeEnv, cache: &AccountCache, force: bool, now: Instant) -> AccountCheck {
-    let signal = env.home.as_ref().and_then(AccountCache::signal);
+fn check_account(
+    env: &ClaudeEnv,
+    signals: &SignalReader,
+    cache: &AccountCache,
+    force: bool,
+    now: Instant,
+) -> AccountCheck {
+    let signal = env.home.as_ref().and_then(|home| signals.read(home));
     if cache.should_refetch(signal.as_deref(), force, now) {
         let fetched = fetch_account_info(env);
         AccountCheck {
@@ -401,6 +413,7 @@ struct Plan {
     env: ClaudeEnv,
     data: Option<DataPaths>,
     source: TableSource,
+    signals: Arc<SignalReader>,
     account: AccountCache,
     /// Panes of the tabs in front; empty with the HUD off.
     hud: Option<Vec<(PaneId, u32)>>,
@@ -468,6 +481,7 @@ impl Plan {
             env: super::env(cx).clone(),
             data: crate::settings::data(cx).cloned(),
             source: monitor.table_source.clone(),
+            signals: monitor.signals.clone(),
             account: monitor.shown.account.clone(),
             hud: prefs.enabled.then_some(front),
             live: all.iter().map(|(id, _)| *id).collect(),
@@ -485,8 +499,16 @@ impl Plan {
         };
         let hud = self.hud.as_ref().filter(|p| !p.is_empty());
         let activity = self.activity.as_ref();
-        let needs_table = hud.is_some() || activity.is_some_and(|p| !p.is_empty());
-        let table = needs_table.then(|| (self.source)()).flatten();
+        // Only the panes' own process trees are walked.
+        let mut roots: Vec<u32> = hud
+            .into_iter()
+            .chain(activity)
+            .flatten()
+            .map(|&(_, pid)| pid)
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let table = (!roots.is_empty()).then(|| (self.source)(&roots)).flatten();
         if let (Some(panes), Some(table)) = (hud, table.as_ref()) {
             let statuses: Vec<_> = panes
                 .iter()
@@ -494,7 +516,7 @@ impl Plan {
                 .collect();
             // The account and limits matter only with a session to show.
             if statuses.iter().any(|(_, s)| s.is_some()) {
-                let check = check_account(&self.env, &self.account, false, self.now);
+                let check = check_account(&self.env, &self.signals, &self.account, false, self.now);
                 if let Some(fetched) = check.fetched {
                     found.account = Some((fetched, check.signal.clone()));
                 }

@@ -6,6 +6,9 @@
 //! it blocks for up to [`ACCOUNT_BUDGET`]: callers run it on a background
 //! executor, never on the UI thread.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use kimbo_terminal::run_shell_with_deadline;
@@ -177,6 +180,70 @@ impl AccountCache {
     }
 }
 
+/// What identifies one version of `.claude.json` without reading it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+}
+
+impl FileStamp {
+    /// `path`'s stamp (a symlink followed), `None` when it is not a
+    /// regular file.
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).ok()?;
+        meta.is_file().then(|| FileStamp {
+            path: path.to_path_buf(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+        })
+    }
+}
+
+/// [`AccountCache::signal`], parsed again only when `.claude.json`
+/// changed (its mtime, size or inode). The file holds every project's
+/// history and Claude rewrites it often, but the HUD asks for the signal
+/// every tick. Shared between ticks; blocking file I/O.
+#[derive(Debug, Default)]
+pub struct SignalReader {
+    last: Mutex<Option<(FileStamp, Option<String>)>>,
+    parses: AtomicU32,
+}
+
+impl SignalReader {
+    /// The account signal in `home`'s `.claude.json` now.
+    pub fn read(&self, home: &ClaudeHome) -> Option<String> {
+        let path = home.claude_json();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        // Stamped before the read: a write in between moves the stamp, so
+        // the next call reads again.
+        let Some(stamp) = FileStamp::of(&path) else {
+            *last = None;
+            return None;
+        };
+        if let Some((seen, signal)) = last.as_ref() {
+            if *seen == stamp {
+                return signal.clone();
+            }
+        }
+        self.parses.fetch_add(1, Ordering::Relaxed);
+        let signal = AccountCache::signal(home);
+        *last = Some((stamp, signal.clone()));
+        signal
+    }
+
+    /// How many times the file was read and parsed (test seam).
+    pub fn parses(&self) -> u32 {
+        self.parses.load(Ordering::Relaxed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +395,56 @@ mod tests {
         std::fs::remove_file(home.claude_json()).unwrap();
         std::fs::create_dir(home.claude_json()).unwrap();
         assert_eq!(AccountCache::signal(&home), None);
+    }
+
+    /// `.claude.json` is parsed again only when it changed: the same
+    /// mtime and size give the last answer without reading it (a swap of
+    /// bytes behind an unchanged mtime and size is not seen), and a write
+    /// that moves either is seen at once.
+    #[test]
+    fn signal_is_reread_only_when_the_file_changes() {
+        use std::time::SystemTime;
+        let tmp = Tmp::new();
+        let home = ClaudeHome::new(&tmp.0);
+        let reader = SignalReader::default();
+        let a = r#"{"projects":{},"oauthAccount":{"emailAddress":"a@x"}}"#;
+        let b = r#"{"projects":{},"oauthAccount":{"emailAddress":"b@x"}}"#;
+        let set_mtime = |t: SystemTime| {
+            std::fs::File::options()
+                .write(true)
+                .open(home.claude_json())
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        std::fs::write(home.claude_json(), a).unwrap();
+        set_mtime(t0);
+        assert_eq!(reader.read(&home).as_deref(), Some("a@x"));
+        assert_eq!(reader.parses(), 1);
+        // Same bytes count, same mtime: not read again.
+        std::fs::write(home.claude_json(), b).unwrap();
+        set_mtime(t0);
+        assert_eq!(reader.read(&home).as_deref(), Some("a@x"), "re-read");
+        assert_eq!(reader.parses(), 1);
+        // A new mtime: read again.
+        set_mtime(t0 + Duration::from_secs(1));
+        assert_eq!(reader.read(&home).as_deref(), Some("b@x"));
+        assert_eq!(reader.parses(), 2);
+        // A new size under the same mtime: read again.
+        std::fs::write(home.claude_json(), r#"{"oauthAccount":{}}"#).unwrap();
+        set_mtime(t0 + Duration::from_secs(1));
+        assert_eq!(reader.read(&home), None);
+        assert_eq!(reader.parses(), 3);
+        // Gone: none, and a file written back is read.
+        std::fs::remove_file(home.claude_json()).unwrap();
+        assert_eq!(reader.read(&home), None);
+        std::fs::write(home.claude_json(), a).unwrap();
+        assert_eq!(reader.read(&home).as_deref(), Some("a@x"));
+        // A folder where the file should be is not read.
+        std::fs::remove_file(home.claude_json()).unwrap();
+        std::fs::create_dir(home.claude_json()).unwrap();
+        assert_eq!(reader.read(&home), None);
     }
 
     #[test]
