@@ -1718,6 +1718,81 @@ async fn hidden_tab_bell_badges(cx: &mut TestAppContext) {
     );
 }
 
+/// Ruling P6C-11: the front tab's bell badge clears when the pane that
+/// rang takes focus, and when the window becomes key with that pane
+/// focused; another pane taking focus does not clear it.
+#[gpui::test]
+async fn front_tab_bell_badge_clears_when_its_pane_is_watched(cx: &mut TestAppContext) {
+    bell_app(cx);
+    let (handle, mut vcx) = open(cx).await;
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(kimbo_next::panes::SplitDirection::Right, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    let both = ids(&mut vcx, handle, 0);
+    let (one, two) = (both[0], both[1]);
+    assert_eq!(active_pane(&mut vcx, handle), two, "the new pane has focus");
+    let badge = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |root, _, _| root.tabs().badge(0))
+            .expect("window open")
+    };
+
+    // The pane beside the focused one rings: the front tab gets the dot.
+    ring(&mut vcx, handle, 0, one);
+    wait_until(&mut vcx, "the front tab's badge", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    // Focusing it clears the dot.
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.focus_pane(one, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    assert_eq!(badge(&mut vcx), None, "the bell pane took focus");
+
+    // Not the key window: the focused pane's bell badges the tab, and the
+    // window becoming key clears it.
+    vcx.deactivate_window();
+    ring(&mut vcx, handle, 0, one);
+    wait_until(&mut vcx, "the badge of a window in the back", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(
+        badge(&mut vcx),
+        None,
+        "the window became key on the bell pane"
+    );
+
+    // Focusing another pane than the one that rang keeps the dot.
+    vcx.deactivate_window();
+    ring(&mut vcx, handle, 0, two);
+    wait_until(&mut vcx, "the badge again", |vcx| {
+        badge(vcx) == Some(kimbo_next::tabs::Badge::Bell)
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(
+        badge(&mut vcx),
+        Some(kimbo_next::tabs::Badge::Bell),
+        "pane 1 has focus, pane 2 rang"
+    );
+    handle
+        .update(&mut vcx, |root, window, cx| {
+            root.focus_pane(two, window, cx)
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    assert_eq!(badge(&mut vcx), None);
+}
+
 #[gpui::test]
 async fn visual_off_no_flash(cx: &mut TestAppContext) {
     bell_app(cx);

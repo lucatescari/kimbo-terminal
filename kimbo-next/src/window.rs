@@ -648,6 +648,10 @@ impl KimboWindow {
             self.tabs.clear_hover();
         }
         if focused {
+            // Ruling P6C-11: key again on the pane that rang.
+            if self.tabs.clear_watched_bell(true) {
+                cx.notify();
+            }
             self.activated_since_press = true;
             self.vibrancy_dark = is_dark(look::current(cx));
             refresh_vibrancy(window, self.vibrancy_dark);

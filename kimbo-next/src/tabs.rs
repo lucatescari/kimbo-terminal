@@ -170,6 +170,9 @@ struct Tab {
     /// The most urgent thing that happened since the tab was last
     /// selected ([`Tabs::set_badge`]).
     badge: Option<Badge>,
+    /// The panes whose bell gave the tab [`Badge::Bell`] since it was
+    /// last selected (ruling P6C-11, [`Tabs::clear_watched_bell`]).
+    bell_panes: Vec<PaneId>,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
     /// Wall time of the last `hibernate()` call, which runs on the UI
@@ -593,6 +596,7 @@ impl Tabs {
             user_name: None,
             title_override: None,
             badge: None,
+            bell_panes: Vec::new(),
             hidden: None,
             hibernate_took: None,
         });
@@ -814,6 +818,7 @@ impl Tabs {
                 user_name,
                 title_override,
                 badge: None,
+                bell_panes: Vec::new(),
                 hidden: None,
                 hibernate_took: None,
             },
@@ -991,6 +996,7 @@ impl Tabs {
         if !tab.panes.focus(pane) {
             return;
         }
+        self.clear_watched_bell(window.is_window_active());
         self.dim_unfocused(self.active, cx);
         self.focus_active(window, cx);
         cx.notify();
@@ -1264,6 +1270,7 @@ impl Tabs {
         let tab = &mut self.tabs[ix];
         let was_hidden = tab.hidden.take().is_some();
         tab.badge = None;
+        tab.bell_panes.clear();
         for (_, slot) in tab.panes.slots_mut() {
             slot.view.update(cx, |view, cx| view.set_visible(true, cx));
             if was_hidden {
@@ -1467,9 +1474,34 @@ impl Tabs {
         }
         let tab = &self.tabs[ix];
         let watched = window_active && ix == self.active && tab.panes.active() == pane;
-        if !watched && self.set_badge(ix, Badge::Bell) {
-            cx.notify();
+        if !watched {
+            let tab = &mut self.tabs[ix];
+            if !tab.bell_panes.contains(&pane) {
+                tab.bell_panes.push(pane);
+            }
+            if self.set_badge(ix, Badge::Bell) {
+                cx.notify();
+            }
         }
+    }
+
+    /// Ruling P6C-11: the tab in front loses its [`Badge::Bell`] once the
+    /// user watches a pane that rang, that is when it is the focused pane
+    /// and `window_active` (the window is key). Selecting the tab is not
+    /// needed: it is in front already. Gives whether the badge cleared.
+    pub(crate) fn clear_watched_bell(&mut self, window_active: bool) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        if !window_active
+            || tab.badge != Some(Badge::Bell)
+            || !tab.bell_panes.contains(&tab.panes.active())
+        {
+            return false;
+        }
+        tab.badge = None;
+        tab.bell_panes.clear();
+        true
     }
 
     fn on_engine_event(
