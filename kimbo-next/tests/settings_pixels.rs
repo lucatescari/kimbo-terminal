@@ -1649,9 +1649,147 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
     );
 }
 
+/// How far in from each edge the corner probe sits: well outside the
+/// `RADIUS_DIALOG` arc (a point `d` in on both axes is outside it while
+/// `d < r (1 - 1/sqrt 2)`, about 7 px at 24), clear of the 1 px border
+/// and its ring.
+const CORNER_IN: f32 = 2.5;
+/// How far outside the dialog the reference pixel for a corner sits.
+const OUTSIDE: f32 = 1.5;
+/// How far a corner probe may stray from its reference: the dialog's
+/// soft `0 8 24` shadow changes a little over the few px between them.
+const CORNER_LEVELS: u8 = 6;
+
+/// Saves a crop of `image` around the dialog's four corners when
+/// `KIMBO_CORNER_CROPS` names a directory (for the PR's before and after).
+fn save_corner_crops(image: &RgbaImage, scale: f32, dialog: Bounds<Pixels>, tag: &str) {
+    let Some(dir) = std::env::var_os("KIMBO_CORNER_CROPS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("crop directory");
+    let side = 48.0;
+    let (x0, y0, w, h) = rect(dialog);
+    for (corner, cx, cy) in [
+        ("top-left", x0 - 8.0, y0 - 8.0),
+        ("top-right", x0 + w + 8.0 - side, y0 - 8.0),
+        ("bottom-left", x0 - 8.0, y0 + h + 8.0 - side),
+        ("bottom-right", x0 + w + 8.0 - side, y0 + h + 8.0 - side),
+    ] {
+        let crop = image::imageops::crop_imm(
+            image,
+            (cx * scale) as u32,
+            (cy * scale) as u32,
+            (side * scale) as u32,
+            (side * scale) as u32,
+        )
+        .to_image();
+        let big = image::imageops::resize(
+            &crop,
+            crop.width() * 4,
+            crop.height() * 4,
+            image::imageops::FilterType::Nearest,
+        );
+        big.save(dir.join(format!("{tag}-{corner}.png")))
+            .expect("save crop");
+    }
+}
+
+/// The dialog is rounded at all four corners on every page, scrolled to
+/// the top and to the end, at the board's size and in the smallest
+/// window: just inside the corner square but outside the `RADIUS_DIALOG`
+/// arc the frame shows the scrim (and the dialog's shadow), never the
+/// fill of the dialog, its nav or its content.
+fn dialog_corners_are_rounded() {
+    let mut wrong = Vec::new();
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let t = &theme.tokens;
+        for (size_name, size) in [("board", BOARD), ("min", MIN_WINDOW)] {
+            let mut cx = app_in(&theme, &format!("corners-{slug}-{size_name}"));
+            let window = board(&mut cx, size);
+            let before = capture(&mut cx, window);
+            let scale = scale_factor(&mut cx, window);
+            dispatch(&mut cx, window, kimbo_next::OpenSettings);
+            let view = settings_view(&mut cx, window);
+            for page in SettingsPage::ALL {
+                cx.update_window(window.into(), |_, window, cx| {
+                    view.update(cx, |v, cx| v.set_page(page, window, cx))
+                })
+                .expect("window open");
+                cx.run_until_parked();
+                for scrolled in [false, true] {
+                    let mut after = frame(&mut cx, window);
+                    if scrolled {
+                        let content = bounds(window, "settings-content");
+                        for _ in 0..40 {
+                            wheel(&mut cx, window, content.center(), -200.0);
+                        }
+                        after = frame(&mut cx, window);
+                    }
+                    let dialog = bounds(window, "settings-dialog");
+                    let state = if scrolled { "end" } else { "top" };
+                    if page == SettingsPage::Appearance && size_name == "board" {
+                        save_corner_crops(&after, scale, dialog, &format!("{slug}-{state}"));
+                    }
+                    let (x0, y0, w, h) = rect(dialog);
+                    let (x1, y1) = (x0 + w, y0 + h);
+                    let d = CORNER_IN;
+                    // Each corner probe and its reference just outside the
+                    // dialog, diagonally out from the same corner. Both lie
+                    // in the scrim and in the same soft falloff of the
+                    // dialog's shadow, so the probe is the scrim over what
+                    // was there, darkened by the shadow as the reference is.
+                    for (corner, (x, y), (ox, oy)) in [
+                        ("top left", (x0 + d, y0 + d), (x0 - OUTSIDE, y0 - OUTSIDE)),
+                        (
+                            "top right",
+                            (x1 - d - 0.5, y0 + d),
+                            (x1 + OUTSIDE - 0.5, y0 - OUTSIDE),
+                        ),
+                        (
+                            "bottom left",
+                            (x0 + d, y1 - d - 0.5),
+                            (x0 - OUTSIDE, y1 + OUTSIDE - 0.5),
+                        ),
+                        (
+                            "bottom right",
+                            (x1 - d - 0.5, y1 - d - 0.5),
+                            (x1 + OUTSIDE - 0.5, y1 + OUTSIDE - 0.5),
+                        ),
+                    ] {
+                        let got = px_at(&after, scale, x, y);
+                        let scrim = composite(t.scrim, px_at(&before, scale, x, y));
+                        let shade = {
+                            let drawn = px_at(&after, scale, ox, oy);
+                            let scrim = composite(t.scrim, px_at(&before, scale, ox, oy));
+                            [0, 1, 2].map(|i| i16::from(drawn[i]) - i16::from(scrim[i]))
+                        };
+                        let expected =
+                            [0, 1, 2].map(|i| (i16::from(scrim[i]) + shade[i]).clamp(0, 255) as u8);
+                        if (0..3).any(|i| got[i].abs_diff(expected[i]) > CORNER_LEVELS) {
+                            wrong.push(format!(
+                                "{slug} {size_name} {page:?} ({state}): the {corner} corner \
+                                 at ({x}, {y}) shows rgb{:?}, not the shaded scrim rgb{:?} \
+                                 (surface is rgb{:?}, chrome rgb{:?})",
+                                &got[..3],
+                                expected,
+                                [t.surface.r, t.surface.g, t.surface.b],
+                                [t.chrome.r, t.chrome.g, t.chrome.b],
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "square corners:\n{}", wrong.join("\n"));
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 25] = [
+    let tests: [(&str, fn()); 26] = [
+        ("dialog_corners_are_rounded", dialog_corners_are_rounded),
         (
             "select_shadow_falls_off_without_bands",
             select_shadow_falls_off_without_bands,
