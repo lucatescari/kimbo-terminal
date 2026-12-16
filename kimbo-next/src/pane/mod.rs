@@ -203,12 +203,29 @@ impl ReaderProbe {
 /// than answer XTVERSION as another terminal.
 pub const CLAUDE_IMAGES_ENV: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES";
 
-/// Sets [`CLAUDE_IMAGES_ENV`] to `1` in a shell's `env` when the engine
-/// draws kitty graphics, unless the app's environment (`inherited`) or
-/// `env` already has it: a value the user set wins.
-pub fn add_image_env(env: &mut Vec<(String, String)>, kitty_graphics: bool, inherited: bool) {
-    if kitty_graphics && !inherited && !env.iter().any(|(k, _)| k == CLAUDE_IMAGES_ENV) {
-        env.push((CLAUDE_IMAGES_ENV.into(), "1".into()));
+/// With this variable `1` (and the fullscreen renderer), Claude Code also
+/// shows a thumbnail of each image it reads, in Ghostty and kitty alike.
+/// Without it, images stay a `Read image` line in any terminal.
+pub const CLAUDE_THUMBNAILS_ENV: &str = "CLAUDE_CODE_IMAGE_THUMBNAILS";
+
+/// The variables [`add_image_env`] sets.
+pub const CLAUDE_IMAGE_ENVS: [&str; 2] = [CLAUDE_IMAGES_ENV, CLAUDE_THUMBNAILS_ENV];
+
+/// Sets each of [`CLAUDE_IMAGE_ENVS`] to `1` in a shell's `env` when the
+/// engine draws kitty graphics, unless the app's environment
+/// (`inherited`) or `env` already has it: a value the user set wins.
+pub fn add_image_env(
+    env: &mut Vec<(String, String)>,
+    kitty_graphics: bool,
+    inherited: impl Fn(&str) -> bool,
+) {
+    if !kitty_graphics {
+        return;
+    }
+    for name in CLAUDE_IMAGE_ENVS {
+        if !inherited(name) && !env.iter().any(|(k, _)| k == name) {
+            env.push((name.into(), "1".into()));
+        }
     }
 }
 
@@ -234,11 +251,10 @@ impl Pane {
             .as_ref()
             .and_then(|dir| std::fs::canonicalize(dir).ok())
             .filter(|dir| dir.is_dir());
-        let inherited = std::env::var_os(CLAUDE_IMAGES_ENV).is_some();
         add_image_env(
             &mut opts.env,
             engine.capabilities().kitty_graphics,
-            inherited,
+            |name| std::env::var_os(name).is_some(),
         );
         let pty = PtySession::with_options(PtyOptions {
             shell: opts.shell,
@@ -783,21 +799,32 @@ mod image_env_tests {
 
     #[test]
     fn claude_code_images_are_turned_on_only_by_an_engine_that_draws_them() {
+        let one = |k: &str| (k.to_string(), "1".to_string());
         let mut env = vec![("A".to_string(), "b".to_string())];
-        add_image_env(&mut env, true, false);
-        assert!(env.contains(&(CLAUDE_IMAGES_ENV.to_string(), "1".to_string())));
+        add_image_env(&mut env, true, |_| false);
+        assert!(env.contains(&one(CLAUDE_IMAGES_ENV)));
+        assert!(env.contains(&one(CLAUDE_THUMBNAILS_ENV)));
 
         let mut env = Vec::new();
-        add_image_env(&mut env, false, false);
+        add_image_env(&mut env, false, |_| false);
         assert!(env.is_empty(), "alacritty draws no kitty graphics");
 
         // The user's own value wins, from the app's environment or the
-        // pane's.
+        // pane's, one variable at a time.
         let mut env = Vec::new();
-        add_image_env(&mut env, true, true);
+        add_image_env(&mut env, true, |_| true);
         assert!(env.is_empty());
-        let mut env = vec![(CLAUDE_IMAGES_ENV.to_string(), "0".to_string())];
-        add_image_env(&mut env, true, false);
-        assert_eq!(env, vec![(CLAUDE_IMAGES_ENV.to_string(), "0".to_string())]);
+        let mut env = Vec::new();
+        add_image_env(&mut env, true, |k| k == CLAUDE_THUMBNAILS_ENV);
+        assert_eq!(env, vec![one(CLAUDE_IMAGES_ENV)]);
+        let mut env = vec![(CLAUDE_THUMBNAILS_ENV.to_string(), "0".to_string())];
+        add_image_env(&mut env, true, |_| false);
+        assert_eq!(
+            env,
+            vec![
+                (CLAUDE_THUMBNAILS_ENV.to_string(), "0".to_string()),
+                one(CLAUDE_IMAGES_ENV)
+            ]
+        );
     }
 }
