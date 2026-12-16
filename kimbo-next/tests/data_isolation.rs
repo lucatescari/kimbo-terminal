@@ -594,6 +594,13 @@ while :; do sleep 1; done
 /// the session file the fake `claude` itself wrote, which Kimbo left as
 /// it was written), the test's notify socket still accepts and no other
 /// `notify.sock` exists. Its own writes landed in `kimbo-next/`.
+///
+/// It runs in both builds on purpose. The self-test starts Claude's side
+/// through `start_claude`, as `run()` does, but never the crossover
+/// writers (notify socket, installer), which `run()` alone starts. So
+/// under `--features crossover` it checks that the shared Claude read
+/// path writes nothing there either; it does not cover the crossover
+/// writers, which tests/crossover.rs covers against temp homes.
 #[test]
 fn preview_never_writes_claude_or_kimbo_files() {
     let home = Home(PathBuf::from(format!(

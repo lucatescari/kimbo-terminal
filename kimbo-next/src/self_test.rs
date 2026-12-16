@@ -275,21 +275,8 @@ pub fn run(args: SelfTestArgs) -> i32 {
             }
         }
         if args.claude.is_some() {
-            // As `run()`: Claude's files read from `$HOME`, its commands
-            // on `$PATH`, the monitor and the branch watcher started.
-            crate::claude::install(
-                cx,
-                crate::claude::ClaudeEnv {
-                    home: crate::claude::ClaudeHome::from_env(),
-                    path: std::env::var_os("PATH").unwrap_or_default(),
-                    shell: std::env::var("SHELL")
-                        .ok()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "/bin/zsh".into()),
-                },
-            );
-            crate::claude::monitor::ClaudeMonitor::start(cx);
-            crate::claude::lineage::start(cx);
+            // As `run()` starts it (the crossover writers excepted).
+            crate::start_claude(cx);
         }
         cx.spawn(
             async move |cx: &mut AsyncApp| match run_script(&args, cx).await {

@@ -345,6 +345,29 @@ pub fn install_startup(cx: &mut App) {
     themes::library::ThemeLibrary::init(cx, data);
 }
 
+/// Claude's side as the app runs it, for `run()` and the self-test alike:
+/// Claude's files read from `$HOME`, its commands on `$PATH` (with
+/// `$SHELL`), the HUD monitor (strips and tab dots for every window,
+/// polled off the UI thread) and the branch watcher (branches and forks
+/// open beside their pane). The crossover writers (notify socket,
+/// installer) are started by `run()` only. Call after
+/// [`install_startup`].
+pub(crate) fn start_claude(cx: &mut App) {
+    claude::install(
+        cx,
+        claude::ClaudeEnv {
+            home: claude::ClaudeHome::from_env(),
+            path: std::env::var_os("PATH").unwrap_or_default(),
+            shell: std::env::var("SHELL")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "/bin/zsh".into()),
+        },
+    );
+    claude::monitor::ClaudeMonitor::start(cx);
+    claude::lineage::start(cx);
+}
+
 /// Starts the app and opens the main window. Blocks until the app quits.
 /// The look and tabs come from kimbo-next's folder and today's Kimbo folder
 /// (read only), through [`data::DataPaths`].
@@ -363,23 +386,8 @@ pub fn run() {
         os::begin_launch(cx);
         init(cx);
         cx.set_global(links::open::PathResolver::from_env());
-        claude::install(
-            cx,
-            claude::ClaudeEnv {
-                home: claude::ClaudeHome::from_env(),
-                path: std::env::var_os("PATH").unwrap_or_default(),
-                shell: std::env::var("SHELL")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "/bin/zsh".into()),
-            },
-        );
         install_startup(cx);
-        // HUD strips and tab dots for every window, polled off the UI
-        // thread.
-        claude::monitor::ClaudeMonitor::start(cx);
-        // Claude branches and forks open beside their pane.
-        claude::lineage::start(cx);
+        start_claude(cx);
         // Claude's hook events on today's socket (crossover build only).
         #[cfg(feature = "crossover")]
         crossover::notify_socket::start(cx);
