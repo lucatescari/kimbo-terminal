@@ -20,7 +20,7 @@ use gpui::{
 };
 use kimbo_config::look::GEIST_MONO;
 
-use super::tab_motion::{strip_room, tab_width, Ghost, LiveTab, Slot};
+use super::tab_motion::{strip_room, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::{chord_for_action, with_chord};
@@ -577,18 +577,35 @@ pub fn tab_row(
             dragged: dragged == Some(ix),
         })
         .collect();
-    let width = tab_width(
-        strip_room(f32::from(window.viewport_size().width)),
-        tabs.len(),
-    );
+    // Whether the tabs fit and how wide they are comes from the window's
+    // width alone, in this frame: no frame waits on the last one's layout,
+    // so a resize never shows a frame of tabs that do not fit.
+    let room = strip_room(f32::from(window.viewport_size().width));
+    let layout = strip.lay_out(room, tabs.len());
     let now = cx.background_executor().now();
     let frame = strip
         .tab_motion_mut()
-        .frame(&live, width, now, !motion.still);
+        .frame(&live, layout.tab_width, room, now, !motion.still);
     if frame.running {
         window.request_animation_frame();
     }
-    let extent = frame.extent;
+    let active = (!tabs.is_empty())
+        .then(|| {
+            frame
+                .slots
+                .iter()
+                .find(|slot| slot.tab == Some(tabs.active()))
+                .map(|slot| (tabs.id(tabs.active()), slot.left, slot.left + slot.width))
+        })
+        .flatten();
+    strip.place(
+        room,
+        tabs.len(),
+        layout,
+        frame.extent,
+        active,
+        frame.running,
+    );
     let tab_list = div()
         .id("tab-list")
         .debug_selector(|| "tab-list".into())
@@ -597,6 +614,10 @@ pub fn tab_row(
         .items_center()
         .gap(px(TAB_GAP))
         .min_w_0()
+        // Overflowing, the list is exactly as wide as the room it is seen
+        // through, so the arrows and the scroll range never depend on how
+        // the row's flex layout shared out the room.
+        .when(layout.overflow, |el| el.flex_none().w(px(layout.view)))
         .overflow_x_scroll()
         .track_scroll(strip.scroll_handle())
         .on_scroll({
@@ -631,7 +652,7 @@ pub fn tab_row(
                     (None, None) => unreachable!("a slot is a tab or a closing tab"),
                 }),
         );
-    let overflow = strip.overflows();
+    let overflow = layout.overflow;
     let tab_strip = div()
         .id("tab-strip")
         .flex()
@@ -642,24 +663,6 @@ pub fn tab_row(
         .when(overflow, |el| el.child(scroll_arrow(look, false, root)))
         .child(tab_list)
         .when(overflow, |el| el.child(scroll_arrow(look, true, root)));
-    // After layout: whether the tabs fit in the room the strip got. The
-    // tabs keep their width, so the strip is narrower than its tabs only
-    // when the row is full; a change shows or hides the arrows in the
-    // next frame.
-    let measure = {
-        let cell = strip.overflow_cell();
-        let root_id = root.entity_id();
-        move |bounds: Vec<gpui::Bounds<gpui::Pixels>>, _: &mut Window, cx: &mut App| {
-            let Some(strip_box) = bounds.first() else {
-                return;
-            };
-            let now = extent > f32::from(strip_box.size.width) + 0.5;
-            if now != cell.get() {
-                cell.set(now);
-                cx.defer(move |cx| cx.notify(root_id));
-            }
-        }
-    };
     div()
         .flex_none()
         .w_full()
@@ -667,7 +670,6 @@ pub fn tab_row(
         .flex_col()
         .child(
             div()
-                .on_children_prepainted(measure)
                 .id("tab-row")
                 .debug_selector(|| "tab-row".into())
                 .w_full()

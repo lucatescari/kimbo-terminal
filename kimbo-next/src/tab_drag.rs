@@ -17,13 +17,11 @@
 //! scrolls it with a horizontal wheel or trackpad, and with a vertical
 //! wheel too since it only scrolls sideways.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{point, px, App, ScrollHandle, Task};
 
-use crate::chrome::tab_motion::TabMotion;
+use crate::chrome::tab_motion::{keep_in_view, strip_layout, StripLayout, TabMotion};
 use crate::look::metrics::{TAB_GAP, TAB_ROW_HEIGHT};
 use crate::tabs::{TabId, Tabs};
 
@@ -144,12 +142,15 @@ pub struct Preview {
 /// The tab row's scroll and drag state, kept by the window.
 pub struct TabStrip {
     scroll: ScrollHandle,
-    /// The arrows show (decided from the last frame's layout).
-    overflow: Rc<Cell<bool>>,
+    /// The arrows show (this frame's [`StripLayout`]).
+    overflow: bool,
     drag: Option<TabDrag>,
-    /// The tab that was in front when last drawn, to scroll a newly
-    /// activated tab into view.
-    shown_active: Option<TabId>,
+    /// The strip's room, its number of tabs and the tab in front when
+    /// last drawn: a change keeps the tab in front in view.
+    shown: Option<(f32, usize, TabId)>,
+    /// The tab in front is held in view until the row is at rest or the
+    /// user scrolls it.
+    follow: bool,
     anim: Option<Task<()>>,
     auto_scroll: Option<Task<()>>,
     /// The auto-scroll task is still looping.
@@ -168,9 +169,10 @@ impl TabStrip {
     pub fn new() -> Self {
         TabStrip {
             scroll: ScrollHandle::new(),
-            overflow: Rc::new(Cell::new(false)),
+            overflow: false,
             drag: None,
-            shown_active: None,
+            shown: None,
+            follow: false,
             anim: None,
             auto_scroll: None,
             auto_running: false,
@@ -191,13 +193,57 @@ impl TabStrip {
         &self.scroll
     }
 
-    pub(crate) fn overflow_cell(&self) -> Rc<Cell<bool>> {
-        self.overflow.clone()
+    /// Whether the tabs do not fit (the arrows show).
+    pub fn overflows(&self) -> bool {
+        self.overflow
     }
 
-    /// Whether the tabs did not fit in the last frame (the arrows show).
-    pub fn overflows(&self) -> bool {
-        self.overflow.get()
+    /// This frame's layout of `n` tabs in a strip with `room`: whether
+    /// they overflow (with hysteresis on the last frame's answer) and how
+    /// wide they are.
+    pub(crate) fn lay_out(&mut self, room: f32, n: usize) -> StripLayout {
+        let layout = strip_layout(room, n, self.overflow);
+        self.overflow = layout.overflow;
+        layout
+    }
+
+    /// Sets this frame's scroll position before the strip is laid out: at
+    /// the start when the tabs fit; otherwise within the range of tabs
+    /// `extent` wide seen through `layout.view`, and, after a resize, a
+    /// tab opened or closed or another tab brought to the front, moved
+    /// the least that shows the tab in front (`active`: its id and its
+    /// left and right edge) whole, until the row is at rest (`running`)
+    /// or the user scrolls.
+    pub(crate) fn place(
+        &mut self,
+        room: f32,
+        n: usize,
+        layout: StripLayout,
+        extent: f32,
+        active: Option<(TabId, f32, f32)>,
+        running: bool,
+    ) {
+        if let Some((id, _, _)) = active {
+            if self.shown != Some((room, n, id)) {
+                self.shown = Some((room, n, id));
+                self.follow = true;
+            }
+        }
+        let x = if layout.overflow {
+            let span = active
+                .filter(|_| self.follow && self.drag.is_none())
+                .map(|(_, left, right)| (left, right));
+            keep_in_view(self.scrolled(), extent, layout.view, span)
+        } else {
+            0.0
+        };
+        if (x - self.scrolled()).abs() >= 0.01 {
+            self.anim = None;
+            self.scroll.set_offset(point(px(-x), px(0.0)));
+        }
+        if !running {
+            self.follow = false;
+        }
     }
 
     /// How far (px) the strip is scrolled from its start.
@@ -224,6 +270,7 @@ impl TabStrip {
     /// eased scroll, which stops.
     pub(crate) fn wheel(&mut self) {
         self.anim = None;
+        self.follow = false;
     }
 
     /// The strip's left and right edges on screen (last frame).
@@ -258,22 +305,6 @@ impl TabStrip {
             ix += 1;
         }
         out
-    }
-
-    /// Notes the tab in front; a different one than last drawn is
-    /// scrolled into view if it is clipped (gpui scrolls the least).
-    pub(crate) fn follow_active(&mut self, tabs: &Tabs) {
-        if tabs.is_empty() {
-            return;
-        }
-        let id = tabs.id(tabs.active());
-        if self.shown_active != Some(id) {
-            self.shown_active = Some(id);
-            self.anim = None;
-            let child = self.motion.child_of(tabs.active());
-            self.scroll
-                .scroll_to_item(child.unwrap_or_else(|| tabs.active()));
-        }
     }
 
     /// A primary press on tab `id` at `x`.
@@ -439,6 +470,7 @@ impl TabStrip {
     }
 
     pub(crate) fn set_anim(&mut self, task: Option<Task<()>>) {
+        self.follow = false;
         self.anim = task;
     }
 }

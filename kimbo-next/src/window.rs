@@ -2545,7 +2545,6 @@ impl Render for KimboWindow {
             .map(|info| status_strings(info, width, home().as_deref()));
         let look = look::current(cx);
         let root = cx.entity();
-        self.tab_strip.follow_active(&self.tabs);
         let row = tab_row(
             &self.tabs,
             &mut self.tab_strip,

@@ -433,3 +433,71 @@ async fn losing_focus_clears_tab_hover(cx: &mut TestAppContext) {
     assert!(!hovered(&mut vcx));
     assert_eq!(bounds(&mut vcx, TAB_CLOSE[0]), None);
 }
+
+/// One frame drawn with the clock where it is: a width that eased instead
+/// of following the window would show here as a tab between widths.
+fn frame_now(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+}
+
+/// The owner's bug (Kimbo Next UI bugs, 1): eleven tabs while the window
+/// is resized, narrower then wider, a few pixels a frame. In every frame
+/// the tab in front (the sixth) is shown whole inside the tab list, every
+/// tab is the width the layout gives that window at once (no ease runs),
+/// and the arrows show or go at most once each way.
+#[gpui::test]
+async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
+    use kimbo_next::chrome::tab_motion::{strip_layout, strip_room};
+    install(cx, IDLE, "");
+    let (handle, mut vcx) = open(cx).await;
+    for _ in 1..11 {
+        vcx.simulate_keystrokes("cmd-t");
+    }
+    vcx.simulate_keystrokes("cmd-6");
+    draw(&mut vcx);
+    assert_eq!(tab_count(&mut vcx, handle), 11);
+    assert_eq!(active_tab(&mut vcx, handle), 5);
+
+    let narrowing: Vec<f32> = (0..=110).map(|k| 1600.0 - k as f32 * 9.0).collect();
+    let widening: Vec<f32> = narrowing.iter().rev().copied().collect();
+    let mut overflow_prev = None::<bool>;
+    for (sweep, widths) in [("narrowing", narrowing), ("widening", widening)] {
+        let mut arrows: Option<bool> = None;
+        let mut toggles = 0;
+        for width in widths {
+            vcx.simulate_resize(size(px(width), px(500.0)));
+            frame_now(&mut vcx);
+            let shown = vcx.debug_bounds("tab-scroll-right").is_some();
+            assert_eq!(
+                shown,
+                vcx.debug_bounds("tab-scroll-left").is_some(),
+                "{sweep} at {width}: only one arrow"
+            );
+            if arrows.is_some_and(|a| a != shown) {
+                toggles += 1;
+            }
+            arrows = Some(shown);
+            let layout = strip_layout(strip_room(width), 11, overflow_prev.unwrap_or(false));
+            overflow_prev = Some(layout.overflow);
+            assert_eq!(shown, layout.overflow, "{sweep} at {width}: arrows");
+            let list = vcx.debug_bounds("tab-list").expect("tab list drawn");
+            let active = vcx.debug_bounds("tab-5").expect("tab 6 drawn");
+            assert!(
+                active.left() >= list.left() - px(0.01)
+                    && active.right() <= list.right() + px(0.01),
+                "{sweep} at {width}: the tab in front {active:?} is cut by the list {list:?}"
+            );
+            for (ix, name) in [(0, "tab-0"), (5, "tab-5"), (10, "tab-10")] {
+                if let Some(tab) = vcx.debug_bounds(name) {
+                    assert_eq!(
+                        tab.size.width,
+                        px(layout.tab_width),
+                        "{sweep} at {width}: tab {ix} eases its width"
+                    );
+                }
+            }
+        }
+        assert!(toggles <= 1, "{sweep}: the arrows changed {toggles} times");
+    }
+}

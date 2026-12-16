@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use crate::look::metrics::{
     NEW_TAB_BUTTON, RUN_PILL_WIDTH, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_ROW_PAD_X,
 };
+use crate::tab_drag::ARROW_BUTTON;
 use crate::tabs::TabId;
 
 /// How long a tab takes to grow in, shrink out, slide aside or settle.
@@ -47,6 +48,77 @@ pub fn tab_width(room: f32, n: usize) -> f32 {
     }
     let share = (room - TAB_GAP * (n - 1) as f32) / n as f32;
     share.floor().clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+}
+
+/// How much wider than its tabs need the strip must get before tabs that
+/// overflowed fit again and the arrows go: a window resized by a pixel or
+/// two back and forth at the threshold does not make them flicker.
+pub const ARROW_HYSTERESIS: f32 = 16.0;
+
+/// The room the two overflow arrows take from the strip: each arrow and
+/// the gap beside it.
+pub const ARROWS_ROOM: f32 = 2.0 * (ARROW_BUTTON + TAB_GAP);
+
+/// How the strip lays out `n` tabs in a frame: decided from the numbers
+/// alone, never from a measured layout, so a frame never waits for the
+/// last one to know whether its tabs fit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StripLayout {
+    /// Every tab's width.
+    pub tab_width: f32,
+    /// The tabs do not fit at their least width: the strip scrolls and
+    /// shows its arrows.
+    pub overflow: bool,
+    /// The width the tab list is seen through.
+    pub view: f32,
+}
+
+/// The layout of `n` tabs in a strip with `room` (see [`strip_room`]);
+/// `was_overflowing` is the last frame's answer, for the hysteresis
+/// ([`ARROW_HYSTERESIS`]). Tabs shrink to [`TAB_MIN_WIDTH`] before the
+/// strip scrolls.
+pub fn strip_layout(room: f32, n: usize, was_overflowing: bool) -> StripLayout {
+    let need = if n == 0 {
+        0.0
+    } else {
+        n as f32 * TAB_MIN_WIDTH + (n - 1) as f32 * TAB_GAP
+    };
+    let slack = if was_overflowing {
+        ARROW_HYSTERESIS
+    } else {
+        0.0
+    };
+    let overflow = n > 1 && need > room - slack;
+    if overflow {
+        StripLayout {
+            tab_width: TAB_MIN_WIDTH,
+            overflow,
+            view: (room - ARROWS_ROOM).max(TAB_MIN_WIDTH),
+        }
+    } else {
+        StripLayout {
+            tab_width: tab_width(room, n),
+            overflow,
+            view: room,
+        }
+    }
+}
+
+/// Where a strip scrolled to `scrolled` should be, with tabs `extent`
+/// wide seen through `view`: within its range, and, given the span of the
+/// tab in front (`active`, left and right edge in the strip), moved the
+/// least that shows that tab whole.
+pub fn keep_in_view(scrolled: f32, extent: f32, view: f32, active: Option<(f32, f32)>) -> f32 {
+    let max = (extent - view).max(0.0);
+    let mut x = scrolled.clamp(0.0, max);
+    if let Some((left, right)) = active {
+        if right - left >= view || left < x {
+            x = left;
+        } else if right > x + view {
+            x = right - view;
+        }
+    }
+    x.clamp(0.0, max)
 }
 
 /// A CSS timing function.
@@ -199,6 +271,8 @@ pub struct Slot {
     /// The live tab's index, `None` for a closing one.
     pub tab: Option<usize>,
     pub ghost: Option<Ghost>,
+    /// Its left edge in the strip as laid out (drag shift left out).
+    pub left: f32,
     pub width: f32,
     /// Negative margins that take up the gap of a tab growing in or
     /// shrinking out, so the row does not jump by a gap at either end.
@@ -273,6 +347,8 @@ fn on(b: bool) -> f32 {
 pub struct TabMotion {
     items: Vec<Item>,
     drawn: bool,
+    /// The strip's room in the last frame: a different one is a resize.
+    room: Option<f32>,
 }
 
 impl TabMotion {
@@ -295,11 +371,22 @@ impl TabMotion {
         self.items.iter().any(|item| item.ghost.is_some())
     }
 
-    /// The frame for the tabs `live` (in order), each `width` wide, at
-    /// `now`; every change instant without `animate`.
-    pub fn frame(&mut self, live: &[LiveTab], width: f32, now: Instant, animate: bool) -> Frame {
+    /// The frame for the tabs `live` (in order), each `width` wide in a
+    /// strip with `room`, at `now`; every change instant without
+    /// `animate`. A width that changes with the room (the window was
+    /// resized) is never animated: the tabs follow the window at once.
+    pub fn frame(
+        &mut self,
+        live: &[LiveTab],
+        width: f32,
+        room: f32,
+        now: Instant,
+        animate: bool,
+    ) -> Frame {
         let animate = animate && self.drawn;
         self.drawn = true;
+        let resized = self.room.is_some_and(|r| (r - room).abs() > 0.01);
+        self.room = Some(room);
         let old = std::mem::take(&mut self.items);
         let old_live: Vec<TabId> = old
             .iter()
@@ -338,7 +425,9 @@ impl TabMotion {
                 item.presence.retarget(1.0, now, animate);
                 item.label = tab.label.clone();
                 item.number = ix + 1;
-                item.width.retarget(width, now, animate);
+                // Only a tab that opened or closed eases the others' width;
+                // a resize moves them at once (and ends a running ease).
+                item.width.retarget(width, now, animate && !resized);
                 item.highlight
                     .retarget(on(tab.active || tab.hovered), now, animate);
                 item.active.retarget(on(tab.active), now, animate);
@@ -433,6 +522,7 @@ impl TabMotion {
                     None
                 },
                 ghost: item.ghost.clone(),
+                left: *left,
                 width: item.width.value(now) * item.presence.value(now),
                 margin_left: *ml,
                 margin_right: *mr,
@@ -528,6 +618,7 @@ mod tests {
     }
 
     const W: f32 = 180.0;
+    const ROOM: f32 = 1000.0;
 
     #[test]
     fn widths_share_the_room_between_min_and_max() {
@@ -567,15 +658,15 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(3);
         let mut m = TabMotion::new();
-        let first = m.frame(&live(&id, 0), W, t0, true);
+        let first = m.frame(&live(&id, 0), W, ROOM, t0, true);
         let mut tabs = live(&id, 0);
         tabs[1].label = "a much longer title than before".into();
         tabs[1].hovered = true;
         tabs[1].show_close = true;
-        let f = m.frame(&tabs, W, t0 + Duration::from_millis(10), true);
+        let f = m.frame(&tabs, W, ROOM, t0 + Duration::from_millis(10), true);
         assert_eq!(widths(&f), widths(&first));
         assert_eq!(lefts(&f), lefts(&first));
-        let f = m.frame(&live(&id, 2), W, t0 + Duration::from_millis(20), true);
+        let f = m.frame(&live(&id, 2), W, ROOM, t0 + Duration::from_millis(20), true);
         assert_eq!(lefts(&f), lefts(&first));
         assert!(f.running, "the colours fade");
     }
@@ -585,13 +676,13 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(3);
         let mut m = TabMotion::new();
-        let f = m.frame(&live(&id, 0), W, t0, true);
+        let f = m.frame(&live(&id, 0), W, ROOM, t0, true);
         assert_eq!(widths(&f), vec![W; 3]);
         assert!(!f.running);
-        let f = m.frame(&live(&id[..2], 0), W, t0, false);
+        let f = m.frame(&live(&id[..2], 0), W, ROOM, t0, false);
         assert_eq!(widths(&f), vec![W; 2], "a close is instant");
         assert!(!f.running);
-        let f = m.frame(&live(&id, 2), W, t0, false);
+        let f = m.frame(&live(&id, 2), W, ROOM, t0, false);
         assert_eq!(widths(&f), vec![W; 3], "an open is instant");
         assert_eq!(f.slots[2].highlight, 1.0);
         assert_eq!(f.slots[0].highlight, 0.0);
@@ -602,18 +693,18 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(3);
         let mut m = TabMotion::new();
-        m.frame(&live(&[id[0], id[2]], 0), W, t0, true);
-        let f = m.frame(&live(&id, 1), W, t0, true);
+        m.frame(&live(&[id[0], id[2]], 0), W, ROOM, t0, true);
+        let f = m.frame(&live(&id, 1), W, ROOM, t0, true);
         assert_eq!(widths(&f), vec![W, 0.0, W]);
         assert_eq!(lefts(&f)[2], W + TAB_GAP, "no jump by a gap");
         assert_eq!(f.extent, 2.0 * W + TAB_GAP);
         assert_eq!(f.slots[1].highlight, 1.0, "its colours at once");
-        let mid = m.frame(&live(&id, 1), W, t0 + TAB_SLIDE / 2, true);
+        let mid = m.frame(&live(&id, 1), W, ROOM, t0 + TAB_SLIDE / 2, true);
         let w = mid.slots[1].width;
         assert!(w > 0.0 && w < W, "half way: {w}");
         let third = lefts(&mid)[2];
         assert!(third > W + TAB_GAP && third < 2.0 * (W + TAB_GAP));
-        let end = m.frame(&live(&id, 1), W, t0 + TAB_SLIDE, true);
+        let end = m.frame(&live(&id, 1), W, ROOM, t0 + TAB_SLIDE, true);
         assert_eq!(widths(&end), vec![W; 3]);
         assert_eq!(lefts(&end)[2], 2.0 * (W + TAB_GAP));
         assert!(!end.running);
@@ -624,8 +715,8 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(3);
         let mut m = TabMotion::new();
-        m.frame(&live(&id, 1), W, t0, true);
-        let f = m.frame(&live(&[id[0], id[2]], 0), W, t0, true);
+        m.frame(&live(&id, 1), W, ROOM, t0, true);
+        let f = m.frame(&live(&[id[0], id[2]], 0), W, ROOM, t0, true);
         assert_eq!(f.slots.len(), 3);
         assert_eq!(f.slots[1].tab, None);
         assert_eq!(f.slots[2].tab, Some(1));
@@ -635,10 +726,10 @@ mod tests {
         assert_eq!(ghost.active, 1.0);
         assert_eq!(lefts(&f)[2], 2.0 * (W + TAB_GAP), "it starts in place");
         assert_eq!(m.child_of(1), Some(2));
-        let mid = m.frame(&live(&[id[0], id[2]], 0), W, t0 + TAB_SLIDE / 2, true);
+        let mid = m.frame(&live(&[id[0], id[2]], 0), W, ROOM, t0 + TAB_SLIDE / 2, true);
         let w = mid.slots[1].width;
         assert!(w > 0.0 && w < W, "half way: {w}");
-        let end = m.frame(&live(&[id[0], id[2]], 0), W, t0 + TAB_SLIDE, true);
+        let end = m.frame(&live(&[id[0], id[2]], 0), W, ROOM, t0 + TAB_SLIDE, true);
         assert_eq!(end.slots.len(), 2, "gone once shrunk");
         assert_eq!(lefts(&end), vec![0.0, W + TAB_GAP]);
         assert_eq!(end.extent, 2.0 * W + TAB_GAP, "no gap left behind");
@@ -651,13 +742,13 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(2);
         let mut m = TabMotion::new();
-        m.frame(&live(&id, 0), W, t0, true);
-        m.frame(&live(&id[1..], 0), W, t0, true);
-        let mid = m.frame(&live(&id[1..], 0), W, t0 + TAB_SLIDE / 2, true);
+        m.frame(&live(&id, 0), W, ROOM, t0, true);
+        m.frame(&live(&id[1..], 0), W, ROOM, t0, true);
+        let mid = m.frame(&live(&id[1..], 0), W, ROOM, t0 + TAB_SLIDE / 2, true);
         assert_eq!(mid.slots.len(), 2);
         let l = lefts(&mid)[1];
         assert!(l > 0.0 && l < W + TAB_GAP, "half way: {l}");
-        let end = m.frame(&live(&id[1..], 0), W, t0 + TAB_SLIDE, true);
+        let end = m.frame(&live(&id[1..], 0), W, ROOM, t0 + TAB_SLIDE, true);
         assert_eq!(lefts(&end), vec![0.0]);
         assert_eq!(end.extent, W);
     }
@@ -668,28 +759,28 @@ mod tests {
         let id = ids(3);
         let step = W + TAB_GAP;
         let mut m = TabMotion::new();
-        m.frame(&live(&id, 0), W, t0, true);
+        m.frame(&live(&id, 0), W, ROOM, t0, true);
         // Tab 0 dragged right past tab 1: tab 1 slides left.
         let mut tabs = live(&id, 0);
         tabs[0].dragged = true;
         tabs[0].shift = step + 10.0;
         tabs[1].shift = -step;
-        let f = m.frame(&tabs, W, t0, true);
+        let f = m.frame(&tabs, W, ROOM, t0, true);
         assert_eq!(f.slots[0].shift, step + 10.0, "the dragged tab follows");
         assert_eq!(f.slots[1].shift, 0.0, "the neighbour starts in place");
-        let mid = m.frame(&tabs, W, t0 + TAB_SLIDE / 2, true);
+        let mid = m.frame(&tabs, W, ROOM, t0 + TAB_SLIDE / 2, true);
         assert!(mid.slots[1].shift < 0.0 && mid.slots[1].shift > -step);
         let t1 = t0 + TAB_SLIDE;
-        let at_rest = m.frame(&tabs, W, t1, true);
+        let at_rest = m.frame(&tabs, W, ROOM, t1, true);
         assert_eq!(at_rest.slots[1].shift, -step);
         let before = lefts(&at_rest);
         // The drop: tab 0 moves to index 1.
         let dropped = live(&[id[1], id[0], id[2]], 1);
-        let f = m.frame(&dropped, W, t1, true);
+        let f = m.frame(&dropped, W, ROOM, t1, true);
         let after = lefts(&f);
         assert_eq!(after[0], before[1], "the neighbour does not jump");
         assert_eq!(after[1], before[0], "the dropped tab starts where it was");
-        let end = m.frame(&dropped, W, t1 + TAB_SLIDE, true);
+        let end = m.frame(&dropped, W, ROOM, t1 + TAB_SLIDE, true);
         assert_eq!(lefts(&end), vec![0.0, step, 2.0 * step], "settled");
     }
 
@@ -698,14 +789,14 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(2);
         let mut m = TabMotion::new();
-        m.frame(&live(&id, 0), W, t0, true);
+        m.frame(&live(&id, 0), W, ROOM, t0, true);
         let mut tabs = live(&id, 0);
         tabs[0].dragged = true;
         tabs[0].shift = 40.0;
-        m.frame(&tabs, W, t0, true);
-        let f = m.frame(&live(&id, 0), W, t0, true);
+        m.frame(&tabs, W, ROOM, t0, true);
+        let f = m.frame(&live(&id, 0), W, ROOM, t0, true);
         assert_eq!(f.slots[0].shift, 40.0);
-        let mid = m.frame(&live(&id, 0), W, t0 + TAB_SLIDE / 2, true);
+        let mid = m.frame(&live(&id, 0), W, ROOM, t0 + TAB_SLIDE / 2, true);
         assert!(mid.slots[0].shift > 0.0 && mid.slots[0].shift < 40.0);
     }
 
@@ -714,10 +805,139 @@ mod tests {
         let t0 = Instant::now();
         let id = ids(2);
         let mut m = TabMotion::new();
-        m.frame(&live(&id[..1], 0), W, t0, true);
-        m.frame(&live(&id, 1), W, t0, true);
-        let f = m.frame(&live(&id, 1), W, t0 + Duration::from_millis(10), false);
+        m.frame(&live(&id[..1], 0), W, ROOM, t0, true);
+        m.frame(&live(&id, 1), W, ROOM, t0, true);
+        let f = m.frame(
+            &live(&id, 1),
+            W,
+            ROOM,
+            t0 + Duration::from_millis(10),
+            false,
+        );
         assert_eq!(widths(&f), vec![W, W]);
         assert!(!f.running);
+    }
+
+    #[test]
+    fn a_resize_moves_the_widths_at_once() {
+        let t0 = Instant::now();
+        let id = ids(3);
+        let mut m = TabMotion::new();
+        m.frame(&live(&id, 0), W, ROOM, t0, true);
+        let f = m.frame(&live(&id, 0), 150.0, ROOM - 90.0, t0, true);
+        assert_eq!(widths(&f), vec![150.0; 3], "no ease after a resize");
+        assert!(!f.running, "a resize starts no animation");
+        // A tab opening mid-way still grows in, and a resize during that
+        // ends the others' width ease but not its growing in.
+        let f = m.frame(&live(&ids(4), 3), 120.0, ROOM - 90.0, t0, true);
+        assert!(f.running);
+        let f = m.frame(&live(&ids(4), 3), 110.0, ROOM - 130.0, t0, true);
+        assert_eq!(&widths(&f)[..3], &[110.0; 3]);
+        assert_eq!(f.slots[3].width, 0.0, "the new tab still grows in");
+    }
+
+    /// The owner's bug: eleven tabs while the window is resized. Every
+    /// room from wide to narrow and back, a pixel and a fraction apart:
+    /// the arrows change at most once each way, no frame animates, and
+    /// the tab in front is always shown whole.
+    #[test]
+    fn resizing_eleven_tabs_is_calm() {
+        let t0 = Instant::now();
+        let id = ids(11);
+        let active = 5;
+        for (sweep, rooms) in [
+            (
+                "narrowing",
+                (0..=1800)
+                    .rev()
+                    .map(|k| 200.0 + k as f32 * 0.75)
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "widening",
+                (0..=1800).map(|k| 200.0 + k as f32 * 0.75).collect(),
+            ),
+        ] {
+            let mut m = TabMotion::new();
+            let mut overflow = None::<bool>;
+            let mut toggles = 0;
+            let mut scrolled = 0.0;
+            for (k, room) in rooms.iter().copied().enumerate() {
+                let layout = strip_layout(room, id.len(), overflow.unwrap_or(false));
+                if overflow.is_some_and(|o| o != layout.overflow) {
+                    toggles += 1;
+                }
+                overflow = Some(layout.overflow);
+                let f = m.frame(
+                    &live(&id, active),
+                    layout.tab_width,
+                    room,
+                    t0 + Duration::from_millis(16 * k as u64),
+                    true,
+                );
+                assert!(!f.running, "{sweep}: an animation runs at {room}");
+                assert!(widths(&f).iter().all(|w| *w == layout.tab_width));
+                let slot = &f.slots[active];
+                let span = (slot.left, slot.left + slot.width);
+                if layout.overflow {
+                    scrolled = keep_in_view(scrolled, f.extent, layout.view, Some(span));
+                    assert!(
+                        span.0 >= scrolled - 0.01 && span.1 <= scrolled + layout.view + 0.01,
+                        "{sweep}: tab {active} {span:?} cut by the view at {scrolled} \
+                         ({} wide) at room {room}",
+                        layout.view
+                    );
+                    assert!(scrolled <= (f.extent - layout.view).max(0.0));
+                } else {
+                    scrolled = 0.0;
+                    assert!(
+                        f.extent <= room + 0.01,
+                        "{sweep}: tabs past the room {room}"
+                    );
+                }
+            }
+            assert_eq!(toggles, 1, "{sweep}: the arrows changed {toggles} times");
+        }
+    }
+
+    #[test]
+    fn the_arrows_do_not_flicker_at_the_threshold() {
+        let n = 11;
+        let need = n as f32 * TAB_MIN_WIDTH + (n - 1) as f32 * TAB_GAP;
+        let mut overflow = strip_layout(need - 1.0, n, false).overflow;
+        assert!(overflow);
+        for k in 0..40 {
+            // A pixel or a few either side of the threshold.
+            let room = need + if k % 2 == 0 { 3.0 } else { -2.0 };
+            let next = strip_layout(room, n, overflow).overflow;
+            assert!(next, "the arrows went at {room}");
+            overflow = next;
+        }
+        assert!(!strip_layout(need + ARROW_HYSTERESIS, n, true).overflow);
+        assert!(!strip_layout(need, n, false).overflow, "they fit exactly");
+        // Tabs shrink down to their least width before the strip scrolls.
+        assert_eq!(strip_layout(need, n, false).tab_width, TAB_MIN_WIDTH);
+    }
+
+    #[test]
+    fn the_view_keeps_the_tab_in_front_whole_and_never_jumps() {
+        // Within the range.
+        assert_eq!(keep_in_view(500.0, 1000.0, 400.0, None), 500.0);
+        assert_eq!(keep_in_view(900.0, 1000.0, 400.0, None), 600.0);
+        assert_eq!(keep_in_view(-5.0, 1000.0, 400.0, None), 0.0);
+        // Already shown whole: it stays.
+        assert_eq!(
+            keep_in_view(100.0, 1000.0, 400.0, Some((150.0, 250.0))),
+            100.0
+        );
+        // Cut at the right or the left: the least move that shows it.
+        assert_eq!(
+            keep_in_view(100.0, 1000.0, 400.0, Some((450.0, 550.0))),
+            150.0
+        );
+        assert_eq!(
+            keep_in_view(300.0, 1000.0, 400.0, Some((250.0, 350.0))),
+            250.0
+        );
     }
 }

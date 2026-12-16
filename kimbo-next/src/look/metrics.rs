@@ -75,9 +75,11 @@ pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
 /// a 24-character name and the close button; the boards' tabs are
 /// narrower, so a full row stays compact)...
 pub const TAB_MAX_WIDTH: f32 = 200.0;
-/// ...and no narrower than this (the index, a few letters of the name,
-/// the dot and the close button); past it the strip scrolls.
-pub const TAB_MIN_WIDTH: f32 = 120.0;
+/// ...and no narrower than this: the index, the first letters of the
+/// name, the dot and the close button (today's tabs shrink to their
+/// number and a short name before the bar scrolls); past it the strip
+/// scrolls.
+pub const TAB_MIN_WIDTH: f32 = 100.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
 /// Reduced motion: the waiting dot's ring, outside the dot.
 pub const ACTIVITY_DOT_RING: f32 = 2.0;
