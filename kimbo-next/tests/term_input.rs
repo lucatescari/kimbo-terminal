@@ -23,9 +23,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, ClipboardItem, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
-    VisualTestContext, WindowHandle,
+    point, ClipboardEntry, ClipboardItem, ClipboardString, Entity, ExternalPaths, Image,
+    ImageFormat, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+    WindowHandle,
 };
 use kimbo_next::engine::{EngineKind, MouseFormat, OptionAsAlt};
 use kimbo_next::term_view::input::key_input_from;
@@ -319,6 +320,8 @@ fn key_table() {
         ("ctrl-c", b"\x03"),
         ("ctrl-a", b"\x01"),
         ("ctrl-d", b"\x04"),
+        // Claude Code reads the clipboard's image on Ctrl+V.
+        ("ctrl-v", b"\x16"),
         ("alt-b->∫", b"\x1bb"),
         ("alt-shift-b->ı", b"\x1bB"),
         ("alt-!->⁄", b"\x1b!"),
@@ -360,6 +363,16 @@ fn key_table() {
     assert_eq!(
         encoded_after(b"\x1b[>1u", "ctrl-[", both).as_deref(),
         Some(kitty_ctrl_bracket)
+    );
+    // Ctrl+V with kitty flags: kimbo-vt's `CSI 118;5u`, the form the
+    // program asked for.
+    let kitty_ctrl_v: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[118;5u",
+        EngineKind::Alacritty => b"\x16",
+    };
+    assert_eq!(
+        encoded_after(b"\x1b[>1u", "ctrl-v", both).as_deref(),
+        Some(kitty_ctrl_v)
     );
     // A modifier on its own is no key press for the program.
     assert_eq!(encoded("shift", both), None);
@@ -463,6 +476,89 @@ async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
     vcx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("a\nb".into())));
     vcx.simulate_keystrokes("cmd-v");
     expect_received(&mut vcx, &view, b"a\rb");
+}
+
+/// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): today's app
+/// (xterm.js) pastes the empty `text/plain` and still writes the
+/// bracketed paste markers, which Claude Code reads as "attach the
+/// clipboard's image". The clipboard is the test platform's, never the
+/// user's.
+#[gpui::test]
+async fn cmd_v_with_an_image_only_clipboard_sends_the_empty_bracketed_pair(
+    cx: &mut TestAppContext,
+) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+}
+
+/// Without bracketed paste the empty text sends nothing: the key typed
+/// after ⌘V is the only byte the program reads.
+#[gpui::test]
+async fn cmd_v_with_an_image_only_clipboard_sends_nothing_without_mode_2004(
+    cx: &mut TestAppContext,
+) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.update(|_, cx| cx.write_to_clipboard(image_only_clipboard()));
+    vcx.simulate_keystrokes("cmd-v a");
+    expect_received(&mut vcx, &view, b"a");
+    expect_nothing_more(&mut vcx, &view, b"a");
+}
+
+/// Finder's copied files: WebKit hides `text/plain` while files are on
+/// the clipboard, so today's app pastes the empty text, neither the
+/// names Finder writes nor the paths.
+#[gpui::test]
+async fn cmd_v_with_finder_files_pastes_the_empty_text(cx: &mut TestAppContext) {
+    install(cx, &hex_script("\\033[?2004h"));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    let files = ClipboardItem {
+        entries: vec![
+            ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![std::path::PathBuf::from("/Users/me/Desktop/shot.png")].into(),
+            )),
+            ClipboardEntry::String(ClipboardString::new("shot.png".into())),
+        ],
+    };
+    vcx.update(|_, cx| cx.write_to_clipboard(files));
+    vcx.simulate_keystrokes("cmd-v");
+    expect_received(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+    expect_nothing_more(&mut vcx, &view, b"\x1b[200~\x1b[201~");
+}
+
+/// Control+V reaches the program (Claude Code reads the clipboard's
+/// image on it): 0x16 in the legacy encoding, and kimbo-vt's
+/// `CSI 118;5u` once the program set kitty keyboard flags (it asked for
+/// Ctrl+V in that form; alacritty has no kitty encoder). No Kimbo binding
+/// takes it.
+#[gpui::test]
+async fn ctrl_v_reaches_the_program(cx: &mut TestAppContext) {
+    install(cx, &hex_script(""));
+    let (_handle, mut vcx, view) = open_hex(cx).await;
+    vcx.simulate_keystrokes("ctrl-v");
+    expect_received(&mut vcx, &view, b"\x16");
+    expect_nothing_more(&mut vcx, &view, b"\x16");
+
+    relaunch(cx, &hex_script("\\033[>1u"));
+    let (_handle, mut kitty, kitty_view) = open_hex(cx).await;
+    kitty.simulate_keystrokes("ctrl-v");
+    let want: &[u8] = match EngineKind::from_env() {
+        EngineKind::KimboVt => b"\x1b[118;5u",
+        EngineKind::Alacritty => b"\x16",
+    };
+    expect_received(&mut kitty, &kitty_view, want);
+    expect_nothing_more(&mut kitty, &kitty_view, want);
+}
+
+fn image_only_clipboard() -> ClipboardItem {
+    ClipboardItem::new_image(&Image::from_bytes(
+        ImageFormat::Png,
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+    ))
 }
 
 async fn paste_into_a_slow_reader(cx: &mut TestAppContext, lines: usize) {

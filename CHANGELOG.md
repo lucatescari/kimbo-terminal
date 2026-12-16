@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
 
+### Fixed
+
+- **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.
+
 ## 1.2.9 - 2026-12-16
 
 ### Added

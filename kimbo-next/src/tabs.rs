@@ -1023,7 +1023,8 @@ impl Tabs {
     /// Files dropped on pane `pane` of the tab in front: their quoted
     /// paths ([`crate::file_drop::join_paths_for_paste`]) are pasted into
     /// it (bracketed when its program asked; a refused paste rings the
-    /// bell), and it takes focus. An unknown pane does nothing.
+    /// bell), and it takes focus. An unknown pane, or no path, does
+    /// nothing (today's `drag-drop.ts`).
     pub fn drop_paths(
         &mut self,
         pane: PaneId,
@@ -1031,6 +1032,9 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<KimboWindow>,
     ) {
+        if paths.is_empty() {
+            return;
+        }
         let Some(view) = self
             .tabs
             .get(self.active)
