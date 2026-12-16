@@ -53,8 +53,9 @@ pub use slider::{Slider, SliderEvent};
 use crate::look::metrics::{
     BUTTON_HEIGHTS, BUTTON_PADS_X, CHIP_HEIGHT, CHIP_PAD_X, COMING_SOON_GAP, COMING_SOON_HEIGHT,
     COMING_SOON_PAD_X, DISABLED_OPACITY, ICON_SIZE, LINE, NAV_ITEM_GAP, NAV_ITEM_PAD_X,
-    RADIUS_PILL, RADIUS_ROW_TIGHT, SECTION_LABEL_MARGIN_BOTTOM, SETTINGS_ROW_GAP,
-    SETTINGS_ROW_TEXT_GAP, SWITCH_HEIGHT, SWITCH_INSET, SWITCH_KNOB, SWITCH_WIDTH,
+    RADIUS_PILL, RADIUS_ROW_TIGHT, SECTION_LABEL_MARGIN_BOTTOM, SETTINGS_ROW_DESC_MAX_WIDTH,
+    SETTINGS_ROW_GAP, SETTINGS_ROW_STACKED_GAP, SETTINGS_ROW_TEXT_GAP, SWITCH_HEIGHT, SWITCH_INSET,
+    SWITCH_KNOB, SWITCH_WIDTH,
 };
 use crate::look::ui::icon;
 use crate::look::{current, text, Icon, TokenKey};
@@ -1036,7 +1037,8 @@ pub fn density_nav_height(d: Density) -> f32 {
 }
 
 /// A settings row: title (`body` `fg`) and an optional description
-/// (`desc` `fg-2`) on the left, `control` on the right, gap 24, a 1 px
+/// (`desc` `fg-2`, wrapping at [`SETTINGS_ROW_DESC_MAX_WIDTH`]) on the
+/// left, `control` on the right, centred on the text, gap 24, a 1 px
 /// `line` below unless `last`.
 pub fn settings_row(
     title: impl Into<SharedString>,
@@ -1045,11 +1047,12 @@ pub fn settings_row(
     last: bool,
     density: Density,
 ) -> Div {
-    settings_row_code(title, description, None, control, last, density)
+    settings_row_code(title, description, None, control, last, density, false)
 }
 
 /// [`settings_row`] with `code` after the description, in Geist Mono 12
-/// (`fg-2`): a path such as the detected shell.
+/// (`fg-2`): a path such as the detected shell. `stacked`: the control
+/// sits under the text instead, at the left (a narrow Settings).
 pub fn settings_row_code(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -1057,26 +1060,44 @@ pub fn settings_row_code(
     control: impl IntoElement,
     last: bool,
     density: Density,
+    stacked: bool,
 ) -> Div {
     // No `cx` here: the colours come from children that read the look
     // when they are drawn.
     let pad = density_row_pad(density);
-    div()
+    let text = RowText {
+        title: title.into(),
+        description,
+        code,
+    };
+    let control = div()
         .flex()
+        .flex_none()
         .items_center()
-        .gap(px(SETTINGS_ROW_GAP))
-        .py(px(pad))
-        .child(RowText {
-            title: title.into(),
-            description,
-            code,
-        })
-        .child(div().flex_none().child(control.into_any_element()))
+        .child(control.into_any_element());
+    let row = if stacked {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(SETTINGS_ROW_STACKED_GAP))
+            .child(text)
+            .child(control)
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SETTINGS_ROW_GAP))
+            .child(text)
+            .child(control)
+    };
+    row.py(px(pad))
         .when(!last, |el| el.child(RowLine))
         .relative()
 }
 
-/// The left column of a row.
+/// The left column of a row: it takes what the control leaves, and its
+/// description wraps inside it.
 #[derive(IntoElement)]
 struct RowText {
     title: SharedString,
@@ -1087,33 +1108,49 @@ struct RowText {
 impl RenderOnce for RowText {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = current(cx);
+        // Word by word, so a code span after the text flows on with it
+        // and every line breaks inside the column (one text run in a
+        // flex row would keep its full width and run under the control).
+        let mut words: Vec<gpui::AnyElement> = Vec::new();
+        if let Some(d) = &self.description {
+            for word in d.split_inclusive(' ') {
+                words.push(
+                    div()
+                        .child(SharedString::from(word.to_string()))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some(c) = self.code {
+            words.push(
+                div()
+                    .font_family(GEIST_MONO)
+                    .text_size(px(CODE_SIZE))
+                    .child(c)
+                    .into_any_element(),
+            );
+        }
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
+            .w_full()
             .gap(px(SETTINGS_ROW_TEXT_GAP))
             .child(
                 text::body(div())
                     .text_color(look.color(TokenKey::Fg))
                     .child(self.title),
             )
-            .when(self.description.is_some() || self.code.is_some(), |el| {
+            .when(!words.is_empty(), |el| {
                 el.child(
                     text::desc(div())
                         .flex()
                         .flex_wrap()
                         .items_baseline()
+                        .max_w(px(SETTINGS_ROW_DESC_MAX_WIDTH))
                         .text_color(look.color(TokenKey::Fg2))
-                        .when_some(self.description, |el, d| el.child(d))
-                        .when_some(self.code, |el, c| {
-                            el.child(
-                                div()
-                                    .font_family(GEIST_MONO)
-                                    .text_size(px(CODE_SIZE))
-                                    .child(c),
-                            )
-                        }),
+                        .children(words),
                 )
             })
     }

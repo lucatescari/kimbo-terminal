@@ -1065,6 +1065,139 @@ fn settings_fit_the_min_window() {
     );
 }
 
+/// Every pixel of `image` in the box `x0..x1` by `y0..y1` (points) is
+/// `want`, give or take 1.
+fn assert_blank(
+    image: &RgbaImage,
+    scale: f32,
+    (x0, x1): (f32, f32),
+    (y0, y1): (f32, f32),
+    want: [u8; 4],
+    what: &str,
+) {
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            assert_within(
+                px_at(image, scale, x, y),
+                want,
+                1,
+                &format!("{what} at ({x}, {y})"),
+            );
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+}
+
+const CRASH: &str = "Send anonymous crash reports";
+
+/// The crash report row's long description wraps inside its column: it
+/// takes more than one line, the gap before the switch and everything
+/// under the switch stay the content's surface (it ran on under the
+/// switch, cut off at the edge), and the switch sits centred on the text.
+fn long_description_wraps_beside_its_control() {
+    for_themes(
+        "wrap",
+        BOARD,
+        SettingsPage::Advanced,
+        |theme, cx, window, _| {
+            let slug = &theme.slug;
+            let scale = scale_factor(cx, window);
+            let row_name = row_selector(6);
+            let image = reveal(cx, window, &row_name);
+            let surface = content_surface(&image, scale);
+            let row = bounds(window, &row_name);
+            let control = bounds(window, &format!("switch:{CRASH}"));
+            // Pad 14 twice, the 18 px title, 2, then 16 px lines.
+            assert!(
+                f32::from(row.size.height) >= 28.0 + 18.0 + 2.0 + 2.0 * 16.0,
+                "{slug}: the description takes two lines or more ({row:?})"
+            );
+            assert!(
+                (centre_y(control) - centre_y(row)).abs() <= 1.0,
+                "{slug}: the switch {control:?} is centred on the row {row:?}"
+            );
+            assert!(
+                (right(control) - right(row)).abs() <= 0.5,
+                "{slug}: the switch ends the row"
+            );
+            let gap = kimbo_next::look::metrics::SETTINGS_ROW_GAP;
+            assert_blank(
+                &image,
+                scale,
+                (left(control) - gap + 1.0, left(control) - 1.0),
+                (top(row) + 1.0, bottom(row) - 2.0),
+                surface,
+                &format!("{slug}: the gap before the switch"),
+            );
+            assert_blank(
+                &image,
+                scale,
+                (left(control), right(control)),
+                (bottom(control) + 3.0, bottom(row) - 2.0),
+                surface,
+                &format!("{slug}: under the switch"),
+            );
+            assert_blank(
+                &image,
+                scale,
+                (left(control), right(control)),
+                (top(row) + 1.0, top(control) - 3.0),
+                surface,
+                &format!("{slug}: over the switch"),
+            );
+        },
+    );
+}
+
+/// In the smallest window every row of every page stacks its control
+/// under its text and nothing runs past it: the content's right padding
+/// beside each row is the surface, and each row's control lies inside it.
+fn no_row_overflows_the_narrowest_settings() {
+    for theme in themes() {
+        let slug = theme.slug.clone();
+        let mut cx = app_in(&theme, &format!("narrow-{slug}"));
+        let window = board(&mut cx, MIN_WINDOW);
+        for page in SettingsPage::ALL {
+            open_settings(&mut cx, window, page);
+            let view = settings_view(&mut cx, window);
+            let count = cx.update(|cx| view.read(cx).rows_shown().len());
+            let scale = scale_factor(&mut cx, window);
+            for ix in 0..count {
+                let name = row_selector(ix);
+                let image = reveal(&mut cx, window, &name);
+                let surface = content_surface_narrow(&image, scale, window);
+                let row = bounds(window, &name);
+                let content = bounds(window, "settings-content");
+                assert!(
+                    right(row) <= right(content),
+                    "{slug} {page:?} row {ix}: {row:?} inside {content:?}"
+                );
+                assert_blank(
+                    &image,
+                    scale,
+                    (right(row) + 2.0, right(content) - 8.0),
+                    (top(row) + 1.0, bottom(row) - 1.0),
+                    surface,
+                    &format!("{slug} {page:?} row {ix}: right of the row"),
+                );
+            }
+        }
+    }
+}
+
+/// The content's surface in a narrow window: a point of its top padding.
+fn content_surface_narrow(
+    image: &RgbaImage,
+    scale: f32,
+    window: WindowHandle<KimboWindow>,
+) -> [u8; 4] {
+    let content = bounds(window, "settings-content");
+    px_at(image, scale, right(content) - 8.0, top(content) + 8.0)
+}
+
 fn theme_switch_recolours_open_settings_in_both_windows() {
     let [dark, light] = themes();
     let mut cx = app_in(&dark, "switch-both");
@@ -1104,7 +1237,15 @@ fn theme_switch_recolours_open_settings_in_both_windows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 15] = [
+    let tests: [(&str, fn()); 17] = [
+        (
+            "long_description_wraps_beside_its_control",
+            long_description_wraps_beside_its_control,
+        ),
+        (
+            "no_row_overflows_the_narrowest_settings",
+            no_row_overflows_the_narrowest_settings,
+        ),
         (
             "dialog_sits_where_the_board_has_it",
             dialog_sits_where_the_board_has_it,
