@@ -522,6 +522,10 @@ impl SettingsView {
             .pt(px(NAV_PAD_TOP))
             .px(px(NAV_PAD_X))
             .pb(px(NAV_PAD_BOTTOM))
+            // gpui clips the dialog's children to a square, not to its
+            // rounded corners: the nav's fill takes the dialog's inner
+            // curve on its left, or its corners show square.
+            .rounded_l(px(RADIUS_DIALOG - LINE))
             .bg(look.color(TokenKey::Chrome))
             .border_r(px(LINE))
             .border_color(look.color(TokenKey::Line))
