@@ -788,6 +788,10 @@ fn preview_never_writes_claude_or_kimbo_files() {
     assert_eq!(result["tabs_before_quit"], 2);
     assert_eq!(result["tabs_after_cancel"], 2, "Cancel closed nothing");
     assert_eq!(result["claude_still_runs"], true);
+    // The link question and the quit question never brought the app to
+    // the front (keys typed in another app must not reach its shells).
+    assert_eq!(result["active_after_link"], false, "{result}");
+    assert_eq!(result["active_after_quit_question"], false, "{result}");
 
     // The writes happened, under kimbo-next/.
     let own = h.join("Library/Application Support/kimbo-next");

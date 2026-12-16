@@ -23,6 +23,15 @@ pub fn show_about_panel() {
     macos::show_about_panel();
 }
 
+/// `-[NSApplication isActive]`: whether the app is the active app. False
+/// off the main thread and on other platforms.
+pub fn app_is_active() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::app_is_active();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Whether the key being handled is a repeat of a key held down. A close
 /// action ignores repeats, so holding ⌘W a moment closes one pane, not
 /// one per repeat and then the tab. False off the main thread (gpui's

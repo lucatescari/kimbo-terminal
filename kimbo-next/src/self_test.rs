@@ -55,8 +55,10 @@
 //!     `ui-prefs.json`) and wait for a strip that shows the plan.
 //! C4. Hand `url` to the app's URL handler as AppKit would, answer its
 //!     question with Open, and wait for the new tab's folder title. The
-//!     app is hidden again afterwards, so typing elsewhere never reaches
-//!     its shells.
+//!     self-test never activates the app (`os::set_never_activate`), so
+//!     neither the question nor the new tab brings it to the front and
+//!     typing elsewhere never reaches its shells; the report says whether
+//!     the app was active.
 //! C5. Ask to quit (the `Quit` action) while `claude` runs in the first
 //!     tab: the quit question shows; answer Cancel and check nothing
 //!     closed. The report is written, then the app quits as in step 15.
@@ -248,6 +250,8 @@ pub fn run(args: SelfTestArgs) -> i32 {
         eprintln!("kimbo-next: self-test still running after {TIMEOUT:?}, ending it");
         std::process::exit(3);
     });
+    // Nothing in the self-test brings the app or its window to the front.
+    crate::os::set_never_activate();
     crate::application().run(move |cx| {
         crate::init(cx);
         crate::install_startup(cx);
@@ -399,8 +403,7 @@ async fn drive_claude(url: &str, cx: &mut AsyncApp) -> anyhow::Result<serde_json
     while window.read_with(cx, |root, _| root.tabs().len())? != tabs_at_start + 1 {
         cx.background_executor().timer(POLL).await;
     }
-    // The question brought the app to the front: give the focus back.
-    cx.update(|cx| cx.hide());
+    let active_after_link = cx.update(|_| crate::platform::app_is_active());
     let link_ix = tabs_at_start;
     wait_for_frame(&window, link_ix, cx).await?;
     send(&window, link_ix, TITLE_COMMAND, cx)?;
@@ -429,6 +432,7 @@ async fn drive_claude(url: &str, cx: &mut AsyncApp) -> anyhow::Result<serde_json
     {
         cx.background_executor().timer(POLL).await;
     }
+    let active_after_quit_question = cx.update(|_| crate::platform::app_is_active());
     let tabs_after_cancel = window.read_with(cx, |root, _| root.tabs().len())?;
     let claude_still_runs = cx.update(|cx| ClaudeMonitor::global(cx).pane(pane).is_some());
 
@@ -443,6 +447,8 @@ async fn drive_claude(url: &str, cx: &mut AsyncApp) -> anyhow::Result<serde_json
         "hud_with_plan": hud_with_plan,
         "link_question": link_question,
         "link_tab_title": link_tab_title,
+        "active_after_link": active_after_link,
+        "active_after_quit_question": active_after_quit_question,
         "tabs_before_quit": tabs_before_quit,
         "quit_question": quit_question,
         "quit_body": quit_body,

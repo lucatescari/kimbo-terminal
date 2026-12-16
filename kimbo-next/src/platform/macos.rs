@@ -115,6 +115,12 @@ pub(super) fn show_about_panel() {
     app.orderFrontStandardAboutPanel(None);
 }
 
+/// `-[NSApplication isActive]`, on the main thread only.
+pub(super) fn app_is_active() -> bool {
+    MainThreadMarker::new()
+        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())
+}
+
 thread_local! {
     /// The sound playing: `NSSound` stops when its last reference goes,
     /// so the latest one is kept until the next replaces it.

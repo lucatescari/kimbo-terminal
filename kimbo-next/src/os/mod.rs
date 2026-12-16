@@ -30,6 +30,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Application, Task, TaskExt as _, WindowHandle};
@@ -482,6 +483,23 @@ enum Asking {
 
 impl gpui::Global for Asks {}
 
+/// Set once by the self-test (`self_test::run`): nothing may bring the app
+/// or a window to the front, so keys typed in another app never reach the
+/// test's shells.
+static NEVER_ACTIVATE: AtomicBool = AtomicBool::new(false);
+
+/// Turns on "never activate" for the rest of the process. Only
+/// `self_test::run` calls it.
+pub(crate) fn set_never_activate() {
+    NEVER_ACTIVATE.store(true, Ordering::SeqCst);
+}
+
+/// Whether the app may bring itself or a window to the front (false in
+/// the self-test, [`set_never_activate`]).
+pub(crate) fn may_activate() -> bool {
+    !NEVER_ACTIVATE.load(Ordering::SeqCst)
+}
+
 /// Asks about the next waiting link, unless a question is up: in the
 /// active window (else the first; with none, a fresh window opens with its
 /// default tab first). Open opens it, Cancel drops it; then the next.
@@ -530,7 +548,9 @@ fn ask_next(cx: &mut App) {
 /// Shows the question for `request` in `window`. Under another dialog the
 /// link is dropped (as a drop there is), and the next is asked.
 fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App) {
-    cx.activate(true);
+    if may_activate() {
+        cx.activate(true);
+    }
     // Cancel is the default (Enter and Space mean Cancel), and keys wait
     // out the guard: a page's link is never approved by a stray Return.
     let spec = ConfirmSpec {
@@ -540,7 +560,9 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
     };
     let dir = request.dir.clone();
     let asked = window.update(cx, |root, win, cx| {
-        win.activate_window();
+        if may_activate() {
+            win.activate_window();
+        }
         // The launch welcome alone gives way to the question.
         root.close_lone_welcome(win, cx);
         root.ask(
@@ -550,9 +572,10 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
                     if request.new_window {
                         let opening = open_fresh_window_at(request.dir, cx);
                         cx.spawn(async move |_, cx| match opening.await {
-                            Ok(window) => {
+                            Ok(window) if may_activate() => {
                                 let _ = window.update(cx, |_, window, _| window.activate_window());
                             }
+                            Ok(_) => {}
                             Err(error) => log::error!("could not open a window: {error:#}"),
                         })
                         .detach();
@@ -595,7 +618,9 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
 /// Opens `requests` one after the other, so a window the first opens takes
 /// the next.
 fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
-    cx.activate(true);
+    if may_activate() {
+        cx.activate(true);
+    }
     cx.spawn(async move |cx| {
         for request in requests {
             let target = if request.new_window {
@@ -609,7 +634,9 @@ fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
                         // The launch welcome alone gives way to the folder.
                         root.close_lone_welcome(window, cx);
                         let opened = root.open_folder_tab(request.dir.clone(), window, cx);
-                        window.activate_window();
+                        if may_activate() {
+                            window.activate_window();
+                        }
                         opened
                     });
                     match opened {
@@ -624,9 +651,10 @@ fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
                 None => {
                     let opening = cx.update(|cx| open_fresh_window_at(request.dir, cx));
                     match opening.await {
-                        Ok(window) => {
+                        Ok(window) if may_activate() => {
                             let _ = window.update(cx, |_, window, _| window.activate_window());
                         }
+                        Ok(_) => {}
                         Err(error) => log::error!("could not open a window: {error:#}"),
                     }
                 }

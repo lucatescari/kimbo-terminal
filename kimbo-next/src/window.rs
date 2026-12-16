@@ -3200,7 +3200,7 @@ pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
     let asked = front.map(|w| {
         w.update(cx, |root, window, cx| {
             root.ask_quit(busy, window, cx);
-            if root.confirm.is_some() {
+            if root.confirm.is_some() && crate::os::may_activate() {
                 cx.activate(true);
                 window.activate_window();
             }
