@@ -4073,7 +4073,8 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
 
 /// Every page, section and row follows today's `src-ui/settings.ts`, the
 /// page list too. The differences kept on purpose are only settings that
-/// today's app does not have: Appearance's "Choose your Kimbo" section,
+/// today's app does not have: Appearance's "App icon" row and "Choose
+/// your Kimbo" section,
 /// Advanced's "Command line" section and About's "Update channel" and
 /// "Releases" rows. Today's "Tab style" row
 /// has no Kimbo Next setting yet, so it is not drawn.
@@ -4137,7 +4138,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Theme",
                 "Community gallery",
             ],
-            &["Density", "Notification position"],
+            &["Density", "App icon", "Notification position"],
         ),
         SettingsPage::Font => (
             &["Family", "Rendering", "Preview"],
@@ -4188,6 +4189,52 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
             &["Update channel", "Updates", "Auto-update", "Releases"],
         ),
     }
+}
+
+// ---- App icon ----------------------------------------------------------------
+
+/// Settings > Appearance > App icon: Dark saves `appIcon` in the own
+/// ui-prefs.json and hands Dark to the platform icon seam (AppKit's
+/// `applicationIconImage` in the app); Automatic hands the icon back.
+#[gpui::test]
+async fn app_icon_dark_sets_the_dock_icon(cx: &mut TestAppContext) {
+    use kimbo_next::settings::model::AppIcon;
+    use std::sync::{Arc, Mutex};
+    let set: Arc<Mutex<Vec<AppIcon>>> = Arc::default();
+    let seen = set.clone();
+    cx.update(|cx| kimbo_next::app_icon::set_seam(cx, move |icon| seen.lock().unwrap().push(icon)));
+    let home = install(cx);
+    assert!(
+        set.lock().unwrap().is_empty(),
+        "Automatic at launch sets nothing"
+    );
+    let (handle, mut vcx) = open(cx).await;
+    open_appearance(&mut vcx, handle);
+    click_on(&mut vcx, "chip:Dark");
+    wait_saved(&mut vcx);
+    assert_eq!(current_settings(&mut vcx).prefs.app_icon, AppIcon::Dark);
+    assert_eq!(own_prefs(&home)["appIcon"], "dark");
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Dark]);
+    click_on(&mut vcx, "chip:Automatic");
+    wait_saved(&mut vcx);
+    assert_eq!(own_prefs(&home)["appIcon"], "automatic");
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Dark, AppIcon::Automatic]);
+}
+
+/// A saved Light is set once at launch, before any window opens.
+#[gpui::test]
+async fn app_icon_light_is_set_at_launch(cx: &mut TestAppContext) {
+    use kimbo_next::settings::model::AppIcon;
+    use std::sync::{Arc, Mutex};
+    let set: Arc<Mutex<Vec<AppIcon>>> = Arc::default();
+    let seen = set.clone();
+    cx.update(|cx| kimbo_next::app_icon::set_seam(cx, move |icon| seen.lock().unwrap().push(icon)));
+    install_with(cx, |home| {
+        let own = home.join("Library/Application Support/kimbo-next");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("ui-prefs.json"), r#"{"appIcon": "light"}"#).unwrap();
+    });
+    assert_eq!(*set.lock().unwrap(), [AppIcon::Light]);
 }
 
 // ---- Choose your Kimbo ------------------------------------------------------

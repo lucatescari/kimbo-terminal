@@ -1,5 +1,6 @@
-//! Appearance: density, notifications, the mascot's skin and the themes
-//! (today's page, plus Choose your Kimbo, a Kimbo Next setting).
+//! Appearance: density, the app icon, notifications, the mascot's skin
+//! and the themes (today's page, plus App icon and Choose your Kimbo,
+//! Kimbo Next settings).
 //!
 //! Theme is the installed theme grid with its search and filter
 //! ([`grid`]), then the community gallery, Create theme… and Import from
@@ -18,13 +19,15 @@ use crate::look::widgets::{chips, pick_card, tokens, Probe, Select, SelectEvent}
 use crate::look::{self, text, TokenKey};
 use crate::mascot::skin;
 use crate::mascot::Picture;
-use crate::settings::model::Density;
+use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
 use gallery::Gallery;
 use grid::{Grid, THEME};
 
 const DENSITY: &str = "Density";
+/// The Dock icon row (a Kimbo Next setting).
+pub const APP_ICON: &str = "App icon";
 const POSITION: &str = "Notification position";
 const POSITIONS: [(&str, &str); 2] = [("bottom", "Bottom"), ("top", "Top")];
 /// The skin picker's section (a Kimbo Next setting).
@@ -157,19 +160,39 @@ impl PageBody for Appearance {
         .aria_label(DENSITY)
         .on_select(|d, _, cx| settings::update(cx, |s| s.prefs.density = d))
         .into_any_element();
+        let app_icon = chips(
+            "appearance-app-icon",
+            &[
+                (AppIcon::Automatic, "Automatic"),
+                (AppIcon::Light, "Light"),
+                (AppIcon::Dark, "Dark"),
+            ],
+            current.prefs.app_icon,
+        )
+        .aria_label(APP_ICON)
+        .on_select(|icon, _, cx| settings::update(cx, |s| s.prefs.app_icon = icon))
+        .into_any_element();
         // Today's order: Appearance (density), Notifications, then the
         // theme grid, then the community gallery (with create and import).
-        // Choose your Kimbo (not in today's app) sits before the themes.
+        // Choose your Kimbo (not in today's app) sits before the themes,
+        // App icon (not in today's app either) after Density.
         vec![
             Section {
                 label: Some("Appearance".into()),
                 body: None,
                 footer: None,
-                rows: vec![row(
-                    DENSITY,
-                    "Affects padding and row heights in Settings.",
-                    density,
-                )],
+                rows: vec![
+                    row(
+                        DENSITY,
+                        "Affects padding and row heights in Settings.",
+                        density,
+                    ),
+                    row(
+                        APP_ICON,
+                        "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo Next is open.",
+                        app_icon,
+                    ),
+                ],
             },
             Section {
                 label: Some("Notifications".into()),

@@ -170,3 +170,29 @@ pub(super) fn key_is_held() -> bool {
         event.r#type() == objc2_app_kit::NSEventType::KeyDown && event.isARepeat()
     })
 }
+
+/// `NSApp.applicationIconImage = [[NSImage alloc] initWithData:png]`, or
+/// `nil` (the bundle's icon) for `None`. Main thread only.
+pub(super) fn set_app_icon(png: Option<&'static [u8]>) {
+    use objc2::AllocAnyThread as _;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let image = match png {
+        None => None,
+        Some(png) => {
+            let data = objc2_foundation::NSData::with_bytes(png);
+            match objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data) {
+                Some(image) => Some(image),
+                None => {
+                    log::warn!("app icon: AppKit could not read the picture");
+                    return;
+                }
+            }
+        }
+    };
+    // SAFETY: on the main thread (checked above); a nil image restores the
+    // bundle's icon, as AppKit documents.
+    unsafe { app.setApplicationIconImage(image.as_deref()) };
+}

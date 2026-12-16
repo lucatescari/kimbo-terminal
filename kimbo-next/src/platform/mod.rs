@@ -60,3 +60,15 @@ pub fn alert_sound() {
     #[cfg(target_os = "macos")]
     macos::alert_sound();
 }
+
+/// Sets the running app's icon (`NSApplication.applicationIconImage`,
+/// what the Dock shows while the app runs) to `png`, or hands it back to
+/// the bundle's icon for `None`. The bundle on disk is not touched. Does
+/// nothing off the main thread (gpui's test platform), for a picture
+/// AppKit cannot read, and on other platforms.
+pub fn set_app_icon(png: Option<&'static [u8]>) {
+    #[cfg(target_os = "macos")]
+    macos::set_app_icon(png);
+    #[cfg(not(target_os = "macos"))]
+    drop(png);
+}
