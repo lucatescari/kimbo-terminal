@@ -54,6 +54,7 @@ const CONTENT_BLANK: (f32, f32) = (700.0, 120.0);
 const NAV_BLANK: (f32, f32) = (190.0, 400.0);
 
 const SHOW_WELCOME: &str = "Show welcome on startup";
+const CURSOR_BLINK: &str = "Cursor blink";
 const TRANSPARENT_BLACK: &str = "Transparent black background";
 const OPEN_ON_LAUNCH: &str = "Open on launch";
 const DEFAULT_SHELL: &str = "Default shell";
@@ -428,14 +429,14 @@ fn switch_on_and_off_colours() {
     for_themes(
         "switch",
         BOARD,
-        SettingsPage::General,
+        SettingsPage::Appearance,
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let t = &theme.tokens;
             let scale = scale_factor(cx, window);
             cx.update(|cx| settings::update(cx, |s| s.prefs.transparent_black_bg = false));
             cx.run_until_parked();
-            let on_name = format!("switch:{SHOW_WELCOME}");
+            let on_name = format!("switch:{CURSOR_BLINK}");
             let image = reveal(cx, window, &on_name);
             let surface = content_surface(&image, scale);
             let on = bounds(window, &on_name);
@@ -546,7 +547,7 @@ fn slider_track_and_knob() {
     for_themes(
         "slider",
         BOARD,
-        SettingsPage::General,
+        SettingsPage::Appearance,
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let t = &theme.tokens;

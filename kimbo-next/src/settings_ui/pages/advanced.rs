@@ -1,7 +1,7 @@
-//! Advanced: history, cursor, the config file and the reset, the command
+//! Advanced: history, the config file and the reset, the command
 //! line tool (`crate::cli`: installed only on a click here), and the crash
 //! report opt-in (`crate::telemetry`, read at launch, so turning it on says
-//! it takes effect after a restart; turning it off closes the client now). Scrollback and cursor apply live to every
+//! it takes effect after a restart; turning it off closes the client now). Scrollback applies live to every
 //! pane in every window through the settings store.
 
 use gpui::prelude::*;
@@ -16,7 +16,7 @@ use std::rc::Rc;
 use super::{PageBody, Row, Section};
 use crate::cli::{CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
-use crate::look::widgets::{button, chips, switch, ButtonKind, NumberField, NumberFieldEvent};
+use crate::look::widgets::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
@@ -24,8 +24,6 @@ use crate::toast::{self, Toast};
 use crate::window::KimboWindow;
 
 const SCROLLBACK_LABEL: &str = "Scrollback lines";
-const CURSOR_STYLE: &str = "Cursor style";
-const CURSOR_BLINK: &str = "Cursor blink";
 const CONFIG: &str = "Config file";
 const RESET: &str = "Reset all settings";
 const CRASH: &str = "Send anonymous crash reports";
@@ -43,32 +41,6 @@ const OWN_UNDER_HOME: &str = if cfg!(feature = "crossover") {
 } else {
     "Library/Application Support/kimbo-next"
 };
-
-/// The cursor styles, as stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Style {
-    Block,
-    Underline,
-    Bar,
-}
-
-impl Style {
-    fn of(stored: &str) -> Style {
-        match stored {
-            "underline" => Style::Underline,
-            "bar" => Style::Bar,
-            _ => Style::Block,
-        }
-    }
-
-    fn stored(self) -> &'static str {
-        match self {
-            Style::Block => "block",
-            Style::Underline => "underline",
-            Style::Bar => "bar",
-        }
-    }
-}
 
 /// The own config.toml with `~` for the home folder.
 fn shown_path(data: Option<&DataPaths>) -> String {
@@ -214,7 +186,6 @@ pub(super) struct Advanced {
     scrollback: Entity<NumberField>,
     cli: Rc<RefCell<CliRow>>,
     cli_focus: FocusHandle,
-    blink_focus: FocusHandle,
     crash_focus: FocusHandle,
     open_focus: FocusHandle,
     reset_focus: FocusHandle,
@@ -250,7 +221,6 @@ impl Advanced {
                 busy: false,
             })),
             cli_focus: cx.focus_handle(),
-            blink_focus: cx.focus_handle(),
             crash_focus: cx.focus_handle(),
             open_focus: cx.focus_handle(),
             reset_focus: cx.focus_handle(),
@@ -271,29 +241,6 @@ fn row(title: &'static str, description: Option<&'static str>, control: AnyEleme
 impl PageBody for Advanced {
     fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
         let current = settings::current(cx).clone();
-        let style = chips(
-            "advanced-cursor-style",
-            &[
-                (Style::Block, "Block"),
-                (Style::Underline, "Underline"),
-                (Style::Bar, "Bar"),
-            ],
-            Style::of(&current.config.cursor.style),
-        )
-        .aria_label(CURSOR_STYLE)
-        .on_select(|style, _, cx| {
-            settings::update(cx, |s| s.config.cursor.style = style.stored().into())
-        })
-        .into_any_element();
-        let blink = switch(
-            "advanced-cursor-blink",
-            current.config.cursor.blink,
-            false,
-            CURSOR_BLINK,
-        )
-        .track_focus(&self.blink_focus)
-        .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.cursor.blink = on))
-        .into_any_element();
         let open = button(
             "advanced-open-config",
             "Open in editor",
@@ -362,15 +309,6 @@ impl PageBody for Advanced {
                 )],
             },
             Section {
-                label: Some("Cursor".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(CURSOR_STYLE, None, style),
-                    row(CURSOR_BLINK, None, blink),
-                ],
-            },
-            Section {
                 label: Some("Config".into()),
                 body: None,
                 footer: None,
@@ -427,7 +365,6 @@ impl PageBody for Advanced {
     fn controls(&self, cx: &App) -> Vec<(SharedString, FocusHandle)> {
         vec![
             (SCROLLBACK_LABEL.into(), self.scrollback.focus_handle(cx)),
-            (CURSOR_BLINK.into(), self.blink_focus.clone()),
             ("Open in editor".into(), self.open_focus.clone()),
             ("Reset…".into(), self.reset_focus.clone()),
         ]
@@ -470,13 +407,5 @@ mod tests {
         assert_eq!(shown_path(None), want);
         let elsewhere = DataPaths::new(PathBuf::from("/a/kimbo"), PathBuf::from("/b/next"));
         assert_eq!(shown_path(Some(&elsewhere)), "/b/next/config.toml");
-    }
-
-    #[test]
-    fn cursor_styles_round_trip() {
-        for style in [Style::Block, Style::Underline, Style::Bar] {
-            assert_eq!(Style::of(style.stored()), style);
-        }
-        assert_eq!(Style::of("nonsense"), Style::Block);
     }
 }
