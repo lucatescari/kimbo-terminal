@@ -36,6 +36,15 @@ pub enum ToastPosition {
     Top,
 }
 
+/// A coloured stripe at the left inside the pill, for Claude's
+/// notifications: `Perm` (needs permission) `yellow`, `Stop` (finished)
+/// `green`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastAccent {
+    Perm,
+    Stop,
+}
+
 /// What a click on a toast runs.
 pub type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -47,6 +56,7 @@ pub struct Toast {
     /// `None`: stays until clicked.
     pub duration: Option<Duration>,
     pub on_click: Option<ToastAction>,
+    pub accent: Option<ToastAccent>,
 }
 
 impl Toast {
@@ -57,6 +67,7 @@ impl Toast {
             detail: None,
             duration: Some(DEFAULT_DURATION),
             on_click: None,
+            accent: None,
         }
     }
 
@@ -88,6 +99,11 @@ impl Toast {
         self
     }
 
+    pub fn accent(mut self, accent: ToastAccent) -> Self {
+        self.accent = Some(accent);
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
         self
@@ -101,6 +117,7 @@ pub struct ToastInfo {
     pub kind: ToastKind,
     pub message: String,
     pub detail: Option<String>,
+    pub accent: Option<ToastAccent>,
 }
 
 pub(crate) struct Entry {
@@ -137,6 +154,7 @@ impl ToastState {
                 kind: e.toast.kind,
                 message: e.toast.message.to_string(),
                 detail: e.toast.detail.as_ref().map(|d| d.to_string()),
+                accent: e.toast.accent,
             })
             .collect()
     }

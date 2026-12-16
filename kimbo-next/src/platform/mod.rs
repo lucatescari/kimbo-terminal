@@ -43,3 +43,11 @@ pub fn play_wav(wav: Vec<u8>) {
     #[cfg(not(target_os = "macos"))]
     drop(wav);
 }
+
+/// Plays the user's macOS alert sound once (`NSBeep`), without blocking.
+/// Does nothing off the main thread (gpui's test platform) and on other
+/// platforms.
+pub fn alert_sound() {
+    #[cfg(target_os = "macos")]
+    macos::alert_sound();
+}

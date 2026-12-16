@@ -184,6 +184,10 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
     cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
+    // Who posts system notifications (gpui's platforms that need it;
+    // macOS takes the bundle's). A click on Claude's focuses its pane.
+    cx.set_app_identity(cli::BUNDLE_ID, APP_NAME);
+    cx.on_system_notification_response(claude::notify::on_system_notification_response);
     // The keymap: today's defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
@@ -372,6 +376,7 @@ pub fn run() {
         claude::monitor::ClaudeMonitor::start(cx);
         // The bell's beep reaches the speaker in the app only.
         bell::enable_sound(cx);
+        claude::notify::enable_sound(cx);
         themes::catalog::init(cx, std::sync::Arc::new(themes::catalog::HttpCatalog::new()));
         // Edits of config.toml and ui-prefs.json apply live.
         settings::watch::start(cx);

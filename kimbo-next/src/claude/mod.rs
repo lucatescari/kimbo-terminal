@@ -24,6 +24,7 @@ pub mod hud;
 pub mod hud_view;
 pub mod limits;
 pub mod monitor;
+pub mod notify;
 pub mod pricing;
 pub mod probe;
 pub mod title;

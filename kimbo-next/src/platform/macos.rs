@@ -139,6 +139,19 @@ pub(super) fn play_wav(wav: Vec<u8>) {
     PLAYING.with(|p| *p.borrow_mut() = Some(sound));
 }
 
+/// The user's alert sound (`NSBeep`, AppKit's own function; declared here
+/// so objc2-app-kit needs no further feature). Main thread only.
+pub(super) fn alert_sound() {
+    extern "C" {
+        fn NSBeep();
+    }
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    // SAFETY: NSBeep takes no arguments and is called on the main thread.
+    unsafe { NSBeep() };
+}
+
 /// Whether AppKit is dispatching a key down that repeats because the key
 /// is held (`NSApp.currentEvent.isARepeat`). gpui hands such a repeat to
 /// the keymap as a fresh press. False off the main thread.

@@ -542,9 +542,101 @@ fn bell_flash_tints_only_its_pane() {
     assert_within(pixel(&after, scale, at), bg, 2, "the flash outlived 140 ms");
 }
 
+/// Shows `toast` in `window` and lets its slide in finish.
+fn toast_in(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    toast: kimbo_next::toast::Toast,
+) -> kimbo_next::toast::ToastId {
+    let id = cx
+        .update(|cx| window.update(cx, |root, _, cx| root.show_toast(toast, cx)))
+        .expect("window open");
+    cx.background_executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    id
+}
+
+/// Claude's notification toasts carry a stripe at the left inside the
+/// pill: `yellow` for permission, `green` for finished. Window B's plain
+/// toast, at the same place, shows the pill's own fill.
+fn toast_accent_stripes() {
+    use kimbo_next::toast::{Toast, ToastAccent};
+    let t = dark().tokens;
+    let mut cx = app("accent");
+    let a = window(&mut cx);
+    let b = window(&mut cx);
+    activate(&mut cx, a);
+    let perm = toast_in(
+        &mut cx,
+        a,
+        Toast::info("Claude needs permission in t")
+            .accent(ToastAccent::Perm)
+            .sticky(),
+    );
+    let plain = toast_in(
+        &mut cx,
+        b,
+        Toast::info("Claude needs permission in t").sticky(),
+    );
+
+    let image = frame(&mut cx, a);
+    let scale = scale_factor(&mut cx, a);
+    let stripe = bounds(a, &format!("toast-accent-{}", perm.0));
+    assert_eq!(f32::from(stripe.size.width), 3.0, "3 px wide");
+    let pill = bounds(a, &format!("toast-{}", perm.0));
+    assert!(
+        pill.contains(&stripe.origin) && pill.contains(&stripe.bottom_right()),
+        "inside the pill"
+    );
+    let at = stripe.center();
+    assert_within(
+        pixel(&image, scale, at),
+        rgb(t.ansi[3]),
+        2,
+        "the perm stripe is yellow",
+    );
+    // Just right of the stripe: the pill's fill.
+    let fill = pixel(&image, scale, gpui::point(at.x + px(6.0), at.y));
+    assert!(
+        distance(fill, rgb(t.ansi[3])) > 40,
+        "the stripe is 3 px only"
+    );
+
+    let other = frame(&mut cx, b);
+    assert!(
+        probe::bounds(b.window_id(), &format!("toast-accent-{}", plain.0)).is_none(),
+        "window B's plain toast has no stripe"
+    );
+    let b_pill = bounds(b, &format!("toast-{}", plain.0));
+    assert_eq!(b_pill.origin, pill.origin, "same place in both windows");
+    assert_within(
+        pixel(&other, scale, at),
+        fill,
+        2,
+        "window B shows the pill's fill",
+    );
+
+    let stop = toast_in(
+        &mut cx,
+        b,
+        Toast::info("Claude finished in t")
+            .accent(ToastAccent::Stop)
+            .sticky(),
+    );
+    let image = frame(&mut cx, b);
+    let stripe = bounds(b, &format!("toast-accent-{}", stop.0));
+    assert_within(
+        pixel(&image, scale, stripe.center()),
+        rgb(t.ansi[2]),
+        2,
+        "the stop stripe is green",
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
         ("hud_colours_in_pixels", hud_colours_in_pixels),
         ("stale_limits_are_dimmed", stale_limits_are_dimmed),
         (
@@ -559,6 +651,7 @@ fn main() -> ExitCode {
             "bell_flash_tints_only_its_pane",
             bell_flash_tints_only_its_pane,
         ),
+        ("toast_accent_stripes", toast_accent_stripes),
     ];
     let names: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
     let selected = selection.select(&names);
