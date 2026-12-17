@@ -436,7 +436,7 @@ fn install_live(cx: &mut TestAppContext) -> PathBuf {
         kimbo_next::init(cx);
         kimbo_next::settings::store::install(
             cx,
-            Some(kimbo_next::data::DataPaths::from_home(&home)),
+            Some(kimbo_next::data::DataPaths::for_home(&home)),
         );
         cx.set_global(launch);
         cx.set_global(QuitRequests::default());
@@ -679,7 +679,7 @@ async fn quit_lists_busy_tabs(cx: &mut TestAppContext) {
     assert_eq!(
         dialog_copy(cx, b),
         Some((
-            "Quit Kimbo Next?".into(),
+            "Quit Kimbo?".into(),
             "2 panes across 2 tabs (a, b) are still running. Quit and terminate them?".into()
         ))
     );
@@ -712,11 +712,12 @@ async fn dont_ask_again_turns_the_pref_off(cx: &mut TestAppContext) {
     assert_eq!(pane_count(cx, b), 1, "the confirmed close did not run");
     cx.update(|cx| kimbo_next::settings::store::flush_blocking(cx));
     let prefs: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/ui-prefs.json"))
-            .expect("own ui-prefs.json"),
+        &std::fs::read_to_string(home.join("Library/Application Support/kimbo/ui-prefs.json"))
+            .expect("ui-prefs.json"),
     )
     .expect("parses");
-    assert_eq!(prefs["confirmQuit"], serde_json::json!(false));
+    // A fresh file has the wrapped shape.
+    assert_eq!(prefs["prefs"]["confirmQuit"], serde_json::json!(false));
 
     activate(cx, a);
     split(cx, a);
@@ -929,7 +930,7 @@ async fn quit_over_settings_stays_and_confirms(cx: &mut TestAppContext) {
     draw(&mut vcx);
     assert_eq!(
         dialog_copy(cx, b).map(|(title, _)| title),
-        Some("Quit Kimbo Next?".into()),
+        Some("Quit Kimbo?".into()),
         "the question went away by itself"
     );
     assert_eq!(quits(cx), 0, "quit before the answer");

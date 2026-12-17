@@ -33,36 +33,31 @@ const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
 /// The board's secondary button height.
 const BUTTON_HEIGHT: f32 = 32.0;
-/// The own folder under the home folder, as [`DataPaths::for_home`] makes
-/// it: what the Config file row shows after `~/` (today's folder in the
-/// crossover build).
-const OWN_UNDER_HOME: &str = if cfg!(feature = "crossover") {
-    "Library/Application Support/kimbo"
-} else {
-    "Library/Application Support/kimbo-next"
-};
+/// The data folder under the home folder, as [`DataPaths::for_home`]
+/// makes it: what the Config file row shows after `~/`.
+const DATA_UNDER_HOME: &str = "Library/Application Support/kimbo";
 
-/// The own config.toml with `~` for the home folder.
+/// The config.toml with `~` for the home folder.
 fn shown_path(data: Option<&DataPaths>) -> String {
-    let fallback = format!("~/{OWN_UNDER_HOME}/{CONFIG_FILE}");
+    let fallback = format!("~/{DATA_UNDER_HOME}/{CONFIG_FILE}");
     let Some(data) = data else {
         return fallback;
     };
-    let Some(path) = data.own_path(CONFIG_FILE) else {
+    let Some(path) = data.path(CONFIG_FILE) else {
         return fallback;
     };
     let home = data
-        .own()
+        .dir()
         .ancestors()
         .nth(3)
-        .filter(|home| home.join(OWN_UNDER_HOME) == data.own());
+        .filter(|home| home.join(DATA_UNDER_HOME) == data.dir());
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rel) => format!("~/{}", rel.display()),
         None => path.display().to_string(),
     }
 }
 
-/// Open in editor: writes the own config.toml from the current settings
+/// Open in editor: writes the config.toml from the current settings
 /// when it does not exist yet (off the UI thread, through the store's
 /// ordered writer), then opens it with the system's editor. A failed
 /// write shows an error toast in `window`.
@@ -70,7 +65,7 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
     let Some(data) = settings::data(cx).cloned() else {
         return;
     };
-    let Some(path) = data.own_path(CONFIG_FILE) else {
+    let Some(path) = data.path(CONFIG_FILE) else {
         return;
     };
     let written = settings::store::materialise_config(cx);
@@ -96,7 +91,7 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
 }
 
 /// Reset…: asks first; `Reset` puts every setting back to its default,
-/// both own files rewritten and applied live.
+/// both files rewritten and applied live.
 fn ask_reset(window: &mut Window, cx: &mut App) {
     let answer = window.prompt(
         PromptLevel::Warning,
@@ -397,15 +392,10 @@ mod tests {
     #[test]
     fn config_path_is_shown_under_the_home_folder() {
         let data = DataPaths::for_home(std::path::Path::new("/Users/someone"));
-        let folder = if cfg!(feature = "crossover") {
-            "kimbo"
-        } else {
-            "kimbo-next"
-        };
-        let want = format!("~/Library/Application Support/{folder}/config.toml");
+        let want = "~/Library/Application Support/kimbo/config.toml";
         assert_eq!(shown_path(Some(&data)), want);
         assert_eq!(shown_path(None), want);
-        let elsewhere = DataPaths::new(PathBuf::from("/a/kimbo"), PathBuf::from("/b/next"));
-        assert_eq!(shown_path(Some(&elsewhere)), "/b/next/config.toml");
+        let elsewhere = DataPaths::new(PathBuf::from("/b/kimbo"));
+        assert_eq!(shown_path(Some(&elsewhere)), "/b/kimbo/config.toml");
     }
 }

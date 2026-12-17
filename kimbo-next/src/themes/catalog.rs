@@ -502,7 +502,7 @@ mod tests {
     const DRACULA: &[u8] = include_bytes!("../../tests/fixtures/themes/dracula.json");
 
     fn setup(cx: &mut TestAppContext, home: &Path, fake: FakeCatalog) -> Arc<FakeCatalog> {
-        let data = DataPaths::from_home(home);
+        let data = DataPaths::for_home(home);
         let fake = Arc::new(fake);
         let source: Arc<dyn ThemeCatalog> = fake.clone();
         cx.update(|cx| {
@@ -571,8 +571,8 @@ mod tests {
     #[gpui::test]
     fn offline_index_gives_offline_state(cx: &mut TestAppContext) {
         let t = temp("offline");
-        let data = DataPaths::from_home(&t.0);
-        let own = data.own().join(THEMES_DIR);
+        let data = DataPaths::for_home(&t.0);
+        let own = data.dir().join(THEMES_DIR);
         fs::create_dir_all(&own).unwrap();
         fs::write(own.join("dracula.json"), DRACULA).unwrap();
         setup(cx, &t.0, FakeCatalog::offline());
@@ -627,8 +627,8 @@ mod tests {
         let task = cx.update(|cx| install(cx, "dracula"));
         cx.run_until_parked();
         cx.foreground_executor().block_test(task).unwrap();
-        let written = DataPaths::from_home(&t.0)
-            .own()
+        let written = DataPaths::for_home(&t.0)
+            .dir()
             .join(THEMES_DIR)
             .join("dracula.json");
         assert_eq!(fs::read(&written).unwrap(), DRACULA);
@@ -686,7 +686,7 @@ mod tests {
             attempt(cx, "../evil"),
             Err(InstallError::Invalid(ImportError::BadName))
         ));
-        let own = DataPaths::from_home(&t.0).own().join(THEMES_DIR);
+        let own = DataPaths::for_home(&t.0).dir().join(THEMES_DIR);
         let written: Vec<_> = fs::read_dir(&own)
             .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
             .unwrap_or_default();
@@ -734,7 +734,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let own = DataPaths::from_home(&t.0).own().join(THEMES_DIR);
+        let own = DataPaths::for_home(&t.0).dir().join(THEMES_DIR);
         let theirs = br##"{"name":"Mine","base":"dark","tokens":{"bg":"#010203"}}"##;
         cx.update(|cx| {
             ThemeLibrary::install_bytes(cx, "mine", theirs).unwrap();

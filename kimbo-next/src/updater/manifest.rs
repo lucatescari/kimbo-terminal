@@ -1,23 +1,12 @@
-//! The two manifest shapes: Kimbo Next's `next.json` (written by
-//! `scripts/release-next.sh`) and today's Tauri `latest.json`, and the checks
-//! every value must pass before the updater acts on it.
+//! The manifest: the Tauri `latest.json` the release script writes, and
+//! the checks every value must pass before the updater acts on it.
 
-use super::{UpdateError, MAX_SIZE};
+use super::UpdateError;
 use base64::Engine;
 use serde_json::Value;
 
-/// Every Kimbo Next DMG URL starts with this.
-pub const NEXT_DMG_PREFIX: &str =
-    "https://github.com/lucatescari/kimbo-terminal/releases/download/next/";
-
 /// Every Tauri updater artifact URL starts with this.
 pub const RELEASES_PREFIX: &str = "https://github.com/lucatescari/kimbo-terminal/releases/";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArtifactKind {
-    Dmg,
-    AppTarGz,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -30,7 +19,6 @@ pub struct Release {
     /// The minisign `.sig` text (already base64-decoded).
     pub signature: String,
     pub notes: Option<String>,
-    pub kind: ArtifactKind,
 }
 
 impl Release {
@@ -67,53 +55,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, UpdateError> {
         .ok_or_else(|| bad(format!("{key} is missing")))
 }
 
-/// Parse and validate `next.json` (try-kimbo-next's rules): the URL is this
-/// version's DMG under [`NEXT_DMG_PREFIX`], `sha256` is 64 hex digits,
-/// `size` is under 1 GB.
-pub fn parse_next_json(bytes: &[u8]) -> Result<Release, UpdateError> {
-    let v: Value =
-        serde_json::from_slice(bytes).map_err(|e| bad(format!("next.json is not valid: {e}")))?;
-    let version = str_field(&v, "version")?.to_string();
-    if parse_version(&version).is_none_or(|p| !p.pre.is_empty()) {
-        return Err(bad(format!("bad version {version:?}")));
-    }
-    let url = str_field(&v, "url")?.to_string();
-    // The prefix pins scheme, host, repo and tag; the rest must be exactly
-    // this version's file name (no other path, query or fragment).
-    let want = format!("Kimbo-Next_{version}_aarch64.dmg");
-    if url.strip_prefix(NEXT_DMG_PREFIX) != Some(want.as_str()) {
-        return Err(bad(format!("url {url:?} is not this release's DMG")));
-    }
-    let sha = str_field(&v, "sha256")?;
-    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(bad("sha256 is not 64 hex digits"));
-    }
-    let size = match v.get("size") {
-        None | Some(Value::Null) => None,
-        Some(s) => {
-            let n = s.as_u64().ok_or_else(|| bad("size is not a number"))?;
-            if n == 0 || n >= MAX_SIZE {
-                return Err(bad(format!("size {n} is out of range")));
-            }
-            Some(n)
-        }
-    };
-    Ok(Release {
-        version,
-        build_id: v
-            .get("build_id")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        url,
-        size,
-        sha256: Some(sha.to_ascii_lowercase()),
-        signature: decode_sig(str_field(&v, "signature")?)?,
-        notes: v.get("notes").and_then(Value::as_str).map(str::to_string),
-        kind: ArtifactKind::Dmg,
-    })
-}
-
-/// Parse today's Tauri `latest.json` for `platform` (`darwin-aarch64`):
+/// Parse the Tauri `latest.json` for `platform` (`darwin-aarch64`):
 /// `platforms[platform].{url, signature}`, `version` with a leading `v`
 /// stripped, `notes`. The URL must be a `.tar.gz` under [`RELEASES_PREFIX`].
 pub fn parse_tauri_latest(bytes: &[u8], platform: &str) -> Result<Release, UpdateError> {
@@ -144,7 +86,6 @@ pub fn parse_tauri_latest(bytes: &[u8], platform: &str) -> Result<Release, Updat
         sha256: None,
         signature: decode_sig(str_field(entry, "signature")?)?,
         notes: v.get("notes").and_then(Value::as_str).map(str::to_string),
-        kind: ArtifactKind::AppTarGz,
     })
 }
 

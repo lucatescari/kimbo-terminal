@@ -1,6 +1,6 @@
 //! The Window menu on a real app: AppKit lists every open window in
 //! `NSApp.windowsMenu` by its title, which is the window's active tab
-//! label followed by ` · Kimbo Next`. Also ⌘⇧T (Reopen Closed Tab)
+//! label followed by ` · Kimbo`. Also ⌘⇧T (Reopen Closed Tab)
 //! through AppKit, where the File menu's key equivalent and gpui's keymap
 //! both see the key.
 //!
@@ -256,8 +256,8 @@ async fn two_windows(
     cd(cx, second, &b)?;
     let main_ns = ns_window_of(cx, main)?;
     let second_ns = ns_window_of(cx, second)?;
-    wait_item_title(cx, &main_ns, "a · Kimbo Next").await?;
-    wait_item_title(cx, &second_ns, "b · Kimbo Next").await?;
+    wait_item_title(cx, &main_ns, "a · Kimbo").await?;
+    wait_item_title(cx, &second_ns, "b · Kimbo").await?;
     Ok((main, second))
 }
 
@@ -270,7 +270,7 @@ async fn window_menu_lists_every_window_by_its_tab(cx: &mut AsyncApp, root: &Pat
     let main_ns = ns_window_of(cx, main)?;
     let second_ns = ns_window_of(cx, second)?;
     let all = titles();
-    for want in ["a · Kimbo Next", "b · Kimbo Next", "Bring All to Front"] {
+    for want in ["a · Kimbo", "b · Kimbo", "Bring All to Front"] {
         if !all.iter().any(|t| t == want) {
             return Err(format!("the Window menu has no {want:?}: {all:?}"));
         }
@@ -285,9 +285,9 @@ async fn window_menu_lists_every_window_by_its_tab(cx: &mut AsyncApp, root: &Pat
     )
     .await?;
     cd(cx, second, &folder(root, "c"))?;
-    wait_item_title(cx, &second_ns, "c · Kimbo Next").await?;
+    wait_item_title(cx, &second_ns, "c · Kimbo").await?;
     // The window not touched keeps its title.
-    if item_title(&main_ns).as_deref() != Some("a · Kimbo Next") {
+    if item_title(&main_ns).as_deref() != Some("a · Kimbo") {
         return Err(format!(
             "the main window's item changed: {:?}",
             item_title(&main_ns)
@@ -300,11 +300,11 @@ async fn window_menu_lists_every_window_by_its_tab(cx: &mut AsyncApp, root: &Pat
     wait_for(
         cx,
         || format!("the closed window's item to go: {:?}", titles()),
-        |_| !titles().iter().any(|t| t == "c · Kimbo Next"),
+        |_| !titles().iter().any(|t| t == "c · Kimbo"),
     )
     .await?;
     let all = titles();
-    if !all.iter().any(|t| t == "a · Kimbo Next") {
+    if !all.iter().any(|t| t == "a · Kimbo") {
         return Err(format!("the main window's item went too: {all:?}"));
     }
     Ok(())

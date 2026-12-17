@@ -1,16 +1,15 @@
-//! Claude Code integration: where Claude's files are, and which build may
-//! write to what Kimbo shares with today's app.
+//! Claude Code integration: where Claude's files are, what Kimbo reads
+//! there and what it writes.
 //!
 //! Every read of Claude's folder goes through a [`ClaudeHome`], which tests
 //! point at a temp folder: no code here names the user's real home. Only
 //! [`crate::run`] builds one from `$HOME` ([`ClaudeHome::from_env`]), so a
 //! test that installs no [`ClaudeEnv`] reads nothing of Claude's.
 //!
-//! The preview build reads `~/.claude/sessions`, `~/.claude/projects`,
-//! `~/.claude/jobs` and `~/.claude.json` and writes nothing of Claude's.
-//! Writing Claude's settings, its hook scripts or binding today's socket
-//! lives in `crate::crossover`, compiled only with the `crossover` feature
-//! ([`INTEGRATION`]); `scripts/check-data-rule.sh` keeps it there.
+//! Kimbo reads `~/.claude/sessions`, `~/.claude/projects`,
+//! `~/.claude/jobs` and `~/.claude.json`. Writing Claude's settings and
+//! its hook scripts lives in [`claude_install`], binding the notify socket
+//! in [`notify_socket`]; `scripts/check-data-rule.sh` keeps them there.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,12 +19,14 @@ use gpui::{App, Global};
 
 pub mod account;
 pub mod activity;
+pub mod claude_install;
 pub mod hud;
 pub mod hud_view;
 pub mod limits;
 pub mod lineage;
 pub mod monitor;
 pub mod notify;
+pub mod notify_socket;
 pub mod pricing;
 pub mod probe;
 pub mod title;
@@ -121,30 +122,6 @@ pub fn env(cx: &App) -> &ClaudeEnv {
     cx.try_global::<ClaudeEnv>().unwrap_or(&NONE)
 }
 
-/// Which build this is, for what Kimbo shares with today's app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Integration {
-    /// The preview: reads Claude's files, writes nothing shared.
-    Preview,
-    /// The crossover build, which replaces today's app.
-    Crossover,
-}
-
-impl Integration {
-    /// Whether this build may write Claude's settings and hook scripts and
-    /// bind today's notify socket.
-    pub fn can_write_shared(self) -> bool {
-        self == Integration::Crossover
-    }
-}
-
-/// This build: [`Integration::Crossover`] iff the `crossover` feature is on.
-pub const INTEGRATION: Integration = if cfg!(feature = "crossover") {
-    Integration::Crossover
-} else {
-    Integration::Preview
-};
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,16 +135,6 @@ mod tests {
         assert_eq!(home.sessions_dir(), Path::new("/t/.claude/sessions"));
         assert_eq!(home.projects_dir(), Path::new("/t/.claude/projects"));
         assert_eq!(home.jobs_dir(), Path::new("/t/.claude/jobs"));
-    }
-
-    #[test]
-    fn integration_follows_the_feature() {
-        assert_eq!(
-            cfg!(feature = "crossover"),
-            INTEGRATION == Integration::Crossover
-        );
-        assert!(!Integration::Preview.can_write_shared());
-        assert!(Integration::Crossover.can_write_shared());
     }
 
     #[gpui::test]

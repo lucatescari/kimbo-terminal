@@ -901,15 +901,15 @@ async fn a_press_on_the_scrim_closes_and_reaches_nothing(cx: &mut TestAppContext
 /// pane's folder and `printf` sets a title.
 const EVAL_SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do eval \"$l\"; done";
 
-/// Today's config (legacy folder) with `scan_dirs` and auto detect off.
+/// The config (in the data folder) with `scan_dirs` and auto detect off.
 fn write_legacy_config(home: &std::path::Path, scan_dirs: &str) {
     let legacy = home.join("Library/Application Support/kimbo");
-    std::fs::create_dir_all(&legacy).expect("legacy folder");
+    std::fs::create_dir_all(&legacy).expect("data folder");
     std::fs::write(
         legacy.join("config.toml"),
         format!("[workspace]\nscan_dirs = [{scan_dirs}]\nauto_detect = false\n"),
     )
-    .expect("legacy config");
+    .expect("config");
 }
 
 /// Panes run [`EVAL_SCRIPT`]; the projects come from a temporary home
@@ -932,7 +932,7 @@ fn install_projects(cx: &mut TestAppContext) -> std::path::PathBuf {
     cx.update(|cx| {
         cx.set_global(ProjectSource {
             home: home.clone(),
-            paths: DataPaths::from_home(&home),
+            paths: DataPaths::for_home(&home),
         })
     });
     home
@@ -1265,7 +1265,7 @@ fn install_themes(cx: &mut TestAppContext) {
         ],
     );
     cx.update(|cx| {
-        let data = DataPaths::from_home(&home);
+        let data = DataPaths::for_home(&home);
         kimbo_next::settings::store::install(cx, Some(data.clone()));
         ThemeLibrary::init(cx, data);
     });

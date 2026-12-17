@@ -36,7 +36,7 @@ impl ProjectSource {
         let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
         let home = PathBuf::from(home);
         Some(ProjectSource {
-            paths: DataPaths::from_home(&home),
+            paths: DataPaths::for_home(&home),
             home,
         })
     }

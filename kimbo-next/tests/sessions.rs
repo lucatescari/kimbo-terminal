@@ -1,10 +1,10 @@
 //! Sessions on the gpui test platform: what Quit and the periodic save put
 //! on disk (the split tree, each pane's scrollback file), read back from
-//! Kimbo Next's own folder the way the next launch reads it.
+//! the data folder the way the next launch reads it.
 //!
 //! Every pane runs a real `/bin/sh` with an empty `ENV` and a temporary
 //! `HOME` ([`TerminalLaunch::isolated_sh`]); every store is under a temp
-//! root, today's folder is `root/legacy` and must never appear.
+//! root, the data folder is `root/own`.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ fn root(tag: &str) -> PathBuf {
 }
 
 fn data(root: &Path) -> DataPaths {
-    DataPaths::new(root.join("legacy"), root.join("own"))
+    DataPaths::new(root.join("own"))
 }
 
 fn install(cx: &mut TestAppContext, root: &Path) {
@@ -185,10 +185,6 @@ async fn quit_writes_splits_and_scrollback(cx: &mut TestAppContext) {
     );
     assert!(right_file.contains("right-marker"), "{right_file:?}");
     assert!(!left_file.contains("right-marker"));
-    assert!(
-        !root.join("legacy").exists(),
-        "today's folder is never created"
-    );
 }
 
 fn ksb_files(root: &Path) -> Vec<String> {
@@ -551,7 +547,6 @@ async fn restores_every_window_with_splits(cx: &mut TestAppContext) {
         Some(win2.into()),
         "the window in front last is in front"
     );
-    assert!(!root.join("legacy").exists(), "today's folder untouched");
 }
 
 #[gpui::test]
@@ -743,42 +738,22 @@ async fn startup_home_ignores_the_saved_windows(cx: &mut TestAppContext) {
     );
 }
 
-/// Today's Kimbo's v1 session in today's folder: both windows open, and
-/// today's folder is only read.
+/// A Kimbo 1 (v1) session.json in the data folder: both windows open.
 #[gpui::test]
-async fn restore_from_todays_session_is_read_only(cx: &mut TestAppContext) {
-    let root = root("restore-legacy");
+async fn restore_from_a_kimbo_1_session(cx: &mut TestAppContext) {
+    let root = root("restore-v1");
     let (a, w) = (dir(&root, "a"), dir(&root, "w"));
-    let legacy = root.join("legacy");
-    std::fs::create_dir_all(&legacy).unwrap();
+    let own = root.join("own");
+    std::fs::create_dir_all(&own).unwrap();
     let json = format!(
         r#"{{"version":1,"windows":{{"main":{{"tabs":[{{"cwd":"{}","name":"a"}}],"activeIndex":0,"savedAt":5}},"win-2":{{"tabs":[{{"cwd":"{}","name":"w"}}],"activeIndex":0,"savedAt":4}}}}}}"#,
         a.display(),
         w.display()
     );
-    std::fs::write(legacy.join("session.json"), &json).unwrap();
-    let listing = |p: &Path| {
-        let mut v: Vec<_> = std::fs::read_dir(p)
-            .unwrap()
-            .map(|e| {
-                let e = e.unwrap();
-                (e.file_name(), e.metadata().unwrap().modified().unwrap())
-            })
-            .collect();
-        v.sort();
-        v
-    };
-    let before = listing(&legacy);
+    std::fs::write(own.join("session.json"), &json).unwrap();
     install(cx, &root);
     open_launch(cx).await;
-    assert_eq!(kimbo_windows(cx).len(), 2, "both of today's windows");
-    cx.executor().advance_clock(kimbo_next::AUTOSAVE_EVERY * 3);
-    cx.run_until_parked();
-    assert_eq!(listing(&legacy), before, "today's folder unchanged");
-    assert_eq!(
-        std::fs::read_to_string(legacy.join("session.json")).unwrap(),
-        json
-    );
+    assert_eq!(kimbo_windows(cx).len(), 2, "both saved windows");
 }
 
 /// Window bounds: a window saved where a display still shows it opens
@@ -959,7 +934,6 @@ async fn two_windows_save_both_entries(cx: &mut TestAppContext) {
     assert_eq!(session.windows[1].tabs.len(), 2, "win-2: {w:?}");
     assert!(holds(&m, "a") && !holds(&m, "b"), "main's folders: {m:?}");
     assert!(holds(&w, "b") && !holds(&w, "a"), "win-2's folders: {w:?}");
-    assert!(!root.join("legacy").exists(), "today's folder untouched");
 }
 
 /// Closing win-2 (CloseWindow) while main stays open drops win-2 from

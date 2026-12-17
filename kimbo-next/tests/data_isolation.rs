@@ -1,19 +1,19 @@
-//! Kimbo Next starts from today's Kimbo data and never changes it.
+//! The self-test writes inside Kimbo's data folder and nowhere else.
 //!
 //! The real binary runs `--self-test` against a temporary `HOME` holding a
-//! full set of today's files: settings, themes, UI prefs, a session with
-//! three tabs, the WebKit store, Claude's settings and a live notify socket
-//! this test holds. The self-test drives the app through the user's paths
-//! (theme switch, a tab opened and closed, a theme import) and quits. Then:
-//! every one of today's files is byte for byte unchanged (size, SHA-256,
-//! mtime, mode), the socket still accepts, the writes landed in
-//! `kimbo-next/`, and the app started with today's tabs, theme and font.
+//! full set of Kimbo's files (settings, themes, UI prefs, a session with
+//! three tabs), the WebKit store, Claude's settings and a live notify
+//! socket this test holds. The self-test drives the app through the user's
+//! paths (theme switch, a tab opened and closed, a theme import) and quits.
+//! Then: every file outside the data folder is byte for byte unchanged
+//! (size, SHA-256, mtime, mode), the socket still accepts, the writes
+//! landed in the data folder, and the app started with the saved tabs,
+//! theme and font.
 //!
-//! `preview_never_writes_claude_or_kimbo_files` runs the self-test's
-//! Claude script (a fake `claude` in a pane for three HUD ticks, a
-//! `kimbo-next://` link, a quit asked with a busy pane and cancelled)
-//! over a full set of Claude's files; `preview_binary_has_no_socket_path`
-//! looks for the shared paths in the built binary.
+//! `self_test_never_writes_claude_files` runs the self-test's Claude
+//! script (a fake `claude` in a pane for three HUD ticks, a `kimbo://`
+//! link, a quit asked with a busy pane and cancelled) over a full set of
+//! Claude's files.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,9 +30,8 @@ use sha2::{Digest, Sha256};
 /// The self-test quits by itself well within this (its own limit is 60 s).
 const RUN_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Today's data, relative to `HOME`.
-const TODAYS_ROOTS: [&str; 5] = [
-    "Library/Application Support/kimbo",
+/// What the self-test must leave alone, relative to `HOME`.
+const UNTOUCHED_ROOTS: [&str; 4] = [
     ".kimbo",
     ".claude",
     ".claude.json",
@@ -78,7 +77,7 @@ fn snapshot(home: &Path) -> BTreeMap<PathBuf, Entry> {
         let kind = if ft.is_dir() {
             Kind::Dir
         } else if ft.is_file() {
-            let bytes = fs::read(path).expect("read today's file");
+            let bytes = fs::read(path).expect("read the file");
             Kind::File(meta.len(), Sha256::digest(&bytes).into())
         } else if ft.is_socket() {
             Kind::Socket(meta.ino())
@@ -107,7 +106,7 @@ fn snapshot(home: &Path) -> BTreeMap<PathBuf, Entry> {
         }
     }
     let mut out = BTreeMap::new();
-    for root in TODAYS_ROOTS {
+    for root in UNTOUCHED_ROOTS {
         walk(&home.join(root), home, &mut out);
     }
     out
@@ -173,33 +172,32 @@ fn self_test_flag_is_refused_without_the_env_var() {
     );
     assert!(!out.exists(), "no self-test result was written");
     assert!(
-        !h.join("Library/Application Support/kimbo-next").exists(),
+        !h.join("Library/Application Support/kimbo").exists(),
         "no data folder was created"
     );
 }
 
 #[test]
-fn preview_session_leaves_todays_files_untouched() {
+fn self_test_session_writes_only_into_the_data_folder() {
     let home = Home(PathBuf::from(format!(
         "/private/tmp/kn-iso-{}",
         std::process::id()
     )));
     let _ = fs::remove_dir_all(&home.0);
     let h = &home.0;
-    let legacy = h.join("Library/Application Support/kimbo");
+    let data = h.join("Library/Application Support/kimbo");
 
     write(
-        &legacy.join("config.toml"),
+        &data.join("config.toml"),
         "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n\n[scrollback]\nlines = 20000\n",
     );
     write(
-        &legacy.join("themes/fixture-red.json"),
+        &data.join("themes/fixture-red.json"),
         theme("Fixture Red", "#aa2233"),
     );
-    write(&legacy.join("themes/other.json"), theme("Other", "#123456"));
-    // A theme in today's folder: listed, never uninstalled from here.
-    write(&legacy.join("themes/nord.json"), theme("Nord", "#2e3440"));
-    write(&legacy.join("ui-prefs.json"), "{\"sidebar\":true}\n");
+    write(&data.join("themes/other.json"), theme("Other", "#123456"));
+    write(&data.join("themes/nord.json"), theme("Nord", "#2e3440"));
+    write(&data.join("ui-prefs.json"), "{\"sidebar\":true}\n");
     let work: Vec<PathBuf> = ["a", "b", "c"]
         .iter()
         .map(|n| h.join("work").join(n))
@@ -231,7 +229,7 @@ fn preview_session_leaves_todays_files_untouched() {
         .collect(),
     };
     write(
-        &legacy.join("session.json"),
+        &data.join("session.json"),
         serde_json::to_vec_pretty(&session).expect("session json"),
     );
     write(
@@ -275,7 +273,10 @@ fn preview_session_leaves_todays_files_untouched() {
     let out = h.join("out.json");
 
     let before = snapshot(h);
-    assert!(before.len() > 10, "the snapshot sees today's files");
+    assert!(
+        before.len() >= 6,
+        "the snapshot sees the files outside the data folder: {before:?}"
+    );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_kimbo-next"))
         .arg("--self-test")
@@ -315,11 +316,11 @@ fn preview_session_leaves_todays_files_untouched() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // Today's files, the socket and Claude's settings are unchanged.
+    // The WebKit store, the socket and Claude's settings are unchanged.
     let after = snapshot(h);
     assert_eq!(
         after, before,
-        "today's files, socket and Claude settings are unchanged"
+        "the WebKit store, the socket and Claude's settings are unchanged"
     );
     let _client = UnixStream::connect(&sock).expect("the test's socket still accepts");
     listener.set_nonblocking(true).expect("nonblocking");
@@ -340,7 +341,7 @@ fn preview_session_leaves_todays_files_untouched() {
     let canon_work: Vec<PathBuf> = work.iter().map(|d| canon(d)).collect();
     let canon_home = canon(h);
 
-    // It starts the same way today's Kimbo would: one tab per saved tab,
+    // It starts the way Kimbo 1 would: one tab per saved tab,
     // in its folder, and the tab with no folder in HOME.
     let titles: Vec<PathBuf> = result["tab_titles"]
         .as_array()
@@ -359,12 +360,11 @@ fn preview_session_leaves_todays_files_untouched() {
     // Run from `target/`, with no bundle: the dev fallback.
     assert_eq!(result["version"], "0.0.0-dev");
 
-    // The writes happened, under kimbo-next/.
-    let own = h.join("Library/Application Support/kimbo-next");
+    // The writes happened, in the data folder.
     let theme_after = result["theme_after"].as_str().expect("theme_after");
     let config: AppConfig =
-        toml::from_str(&fs::read_to_string(own.join("config.toml")).expect("own config.toml"))
-            .expect("own config parses");
+        toml::from_str(&fs::read_to_string(data.join("config.toml")).expect("config.toml"))
+            .expect("config parses");
     // The theme switch was saved; the outside edit (step 13) replaced it
     // later, so the self-test read the file back right after the switch.
     assert_eq!(
@@ -377,23 +377,23 @@ fn preview_session_leaves_todays_files_untouched() {
     );
     assert_eq!(
         config.scrollback.lines, 20000,
-        "the rest of today's settings came along"
+        "the keys the self-test did not change stay"
     );
     assert!(
-        own.join("themes/imported.json").exists(),
+        data.join("themes/imported.json").exists(),
         "the theme was imported"
     );
     assert_eq!(result["imported_theme"], "imported");
-    // Install from the gallery, then uninstall: the own file came and went.
+    // Install from the gallery, then uninstall: the file came and went.
     assert_eq!(result["installed_theme"], "gallery-green");
     assert_eq!(result["uninstalled"], "gallery-green");
     assert!(
-        !own.join("themes/gallery-green.json").exists(),
-        "the uninstalled theme is gone from own themes/"
+        !data.join("themes/gallery-green.json").exists(),
+        "the uninstalled theme is gone from themes/"
     );
     assert!(
-        !legacy.join("themes/gallery-green.json").exists(),
-        "nothing was installed into today's folder"
+        data.join("themes/nord.json").exists(),
+        "the other themes stay"
     );
     assert_eq!(
         result["reopened_tabs"], 1,
@@ -413,7 +413,7 @@ fn preview_session_leaves_todays_files_untouched() {
         "⌘T opens in the front tab's live folder"
     );
 
-    // Settings (steps 8 to 13): every change is in the own config.toml,
+    // Settings (steps 8 to 13): every change is in config.toml,
     // and the outside edit was applied live by the hot reload.
     assert_eq!(result["settings_font_size"], 15.0, "font size applied live");
     assert_eq!(result["settings_toast_position"], "top");
@@ -445,34 +445,31 @@ fn preview_session_leaves_todays_files_untouched() {
         "the scan directory was added"
     );
     assert_eq!(config.theme.name, "kimbo-light", "the outside edit stays");
-    assert!(
-        !own.join("ui-prefs.json").exists(),
-        "no UI pref changed, so no own ui-prefs.json"
+    assert_eq!(
+        fs::read_to_string(data.join("ui-prefs.json")).expect("ui-prefs.json"),
+        "{\"sidebar\":true}\n",
+        "no UI pref changed, so ui-prefs.json was not written"
     );
     assert!(
-        own.join("shell/kimbo-init.zsh").exists(),
+        data.join("shell/kimbo-init.zsh").exists(),
         "the shell integration scripts were written"
     );
     assert_eq!(
         result["settings_shell_dir"],
-        own.join("shell").display().to_string()
+        data.join("shell").display().to_string()
     );
     assert!(
-        !legacy.join("shell").exists(),
-        "no shell/ in today's folder"
-    );
-    assert!(
-        !legacy.join("config.toml.bak").exists(),
-        "no config.toml.bak in today's folder"
+        !data.join("config.toml.bak").exists(),
+        "the config was never broken, so no config.toml.bak"
     );
 
     // The saved session: the third tab (its shell exited) was closed, the first
     // tab was brought to the front (active 0, not the saved 1), the first
     // tab's live folder is where it moved to, and the HOME tab kept HOME.
-    let session_bytes = fs::read(own.join("session.json")).expect("own session.json");
+    let session_bytes = fs::read(data.join("session.json")).expect("session.json");
     let raw: serde_json::Value = serde_json::from_slice(&session_bytes).expect("session json");
-    assert_eq!(raw["version"], 2, "own session.json is version 2");
-    let saved = kimbo_next::session::parse(&session_bytes).expect("own session parses");
+    assert_eq!(raw["version"], 2, "session.json is now version 2");
+    let saved = kimbo_next::session::parse(&session_bytes).expect("the session parses");
     // The quit saved every pane's scrollback, and session.json names only
     // files that exist.
     let names: Vec<String> = saved
@@ -489,18 +486,14 @@ fn preview_session_leaves_todays_files_untouched() {
     assert!(!names.is_empty(), "the quit saved scrollback: {raw}");
     for name in &names {
         assert!(
-            own.join("sessions").join(name).is_file(),
-            "session.json names {name}, which is not in own sessions/"
+            data.join("sessions").join(name).is_file(),
+            "session.json names {name}, which is not in sessions/"
         );
     }
     assert!(
         result["scrollback_files"].as_u64().is_some_and(|n| n > 0),
         "the self-test saw scrollback files: {}",
         result["scrollback_files"]
-    );
-    assert!(
-        !legacy.join("sessions").exists(),
-        "no sessions/ in today's folder"
     );
     let main = &saved.windows[0];
     assert_eq!(main.key, "main");
@@ -573,7 +566,7 @@ const SESSION: &str = "6523937f-34ba-4eec-b5f8-615d4958802f";
 /// A fake `claude`: answers `auth status` and `agents --json` as Claude
 /// does; run bare (typed in the pane) it is a session: it writes its
 /// `sessions/<pid>.json` as Claude does, keeps a copy and its pid in
-/// `$HOME/fake/` (outside today's files, for the test), and runs until
+/// `$HOME/fake/` (outside the watched files, for the test), and runs until
 /// killed.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 case "$1 $2" in
@@ -588,21 +581,18 @@ echo "$$" > "$HOME/fake/claude.pid"
 while :; do sleep 1; done
 "#;
 
-/// The default (preview) build, driven through Claude's paths, writes
-/// nothing of Claude's or today's Kimbo's: `~/.claude`, `~/.claude.json`,
-/// `~/.kimbo` and today's folder are byte for byte what they were (but
-/// the session file the fake `claude` itself wrote, which Kimbo left as
-/// it was written), the test's notify socket still accepts and no other
-/// `notify.sock` exists. Its own writes landed in `kimbo-next/`.
+/// The self-test, driven through Claude's paths, writes nothing of
+/// Claude's: `~/.claude`, `~/.claude.json` and `~/.kimbo` are byte for
+/// byte what they were (but the session file the fake `claude` itself
+/// wrote, which Kimbo left as it was written), the test's notify socket
+/// still accepts and no other `notify.sock` exists. Its own writes landed
+/// in the data folder.
 ///
-/// It runs in both builds on purpose. The self-test starts Claude's side
-/// through `start_claude`, as `run()` does, but never the crossover
-/// writers (notify socket, installer), which `run()` alone starts. So
-/// under `--features crossover` it checks that the shared Claude read
-/// path writes nothing there either; it does not cover the crossover
-/// writers, which tests/crossover.rs covers against temp homes.
+/// The self-test starts Claude's side through `start_claude`, as `run()`
+/// does, but never the writers (notify socket, installer), which `run()`
+/// alone starts; tests/system_writes.rs covers those against temp homes.
 #[test]
-fn preview_never_writes_claude_or_kimbo_files() {
+fn self_test_never_writes_claude_files() {
     let home = Home(PathBuf::from(format!(
         "/private/tmp/kn-cl-{}",
         std::process::id()
@@ -638,7 +628,7 @@ fn preview_never_writes_claude_or_kimbo_files() {
         &h.join(".claude.json"),
         r#"{"projects":{},"oauthAccount":{"emailAddress":"ada@example.com"}}"#,
     );
-    // Today's Kimbo: its rate-limit shim's cache, and its socket.
+    // Kimbo's rate-limit shim's cache, and the notify socket.
     write(
         &h.join("Library/Application Support/kimbo/claude-rate-limits.json"),
         format!(
@@ -714,7 +704,7 @@ fn preview_never_writes_claude_or_kimbo_files() {
     now.mtime_ns = was.mtime_ns;
     assert_eq!(
         after, before,
-        "~/.claude, ~/.claude.json, ~/.kimbo and today's folder are unchanged"
+        "~/.claude, ~/.claude.json and ~/.kimbo are unchanged"
     );
 
     // The test's socket still accepts; no other notify.sock anywhere.
@@ -787,7 +777,7 @@ fn preview_never_writes_claude_or_kimbo_files() {
         canon(&linked).display().to_string(),
         "the link opened a tab in its folder"
     );
-    assert_eq!(result["quit_question"], "Quit Kimbo Next?");
+    assert_eq!(result["quit_question"], "Quit Kimbo?");
     assert!(
         result["quit_body"].as_str().is_some_and(|b| !b.is_empty()),
         "{result}"
@@ -800,41 +790,14 @@ fn preview_never_writes_claude_or_kimbo_files() {
     assert_eq!(result["active_after_link"], false, "{result}");
     assert_eq!(result["active_after_quit_question"], false, "{result}");
 
-    // The writes happened, under kimbo-next/.
-    let own = h.join("Library/Application Support/kimbo-next");
+    // The writes happened, in the data folder.
+    let data = h.join("Library/Application Support/kimbo");
     let prefs: serde_json::Value =
-        serde_json::from_slice(&fs::read(own.join("ui-prefs.json")).expect("own ui-prefs.json"))
+        serde_json::from_slice(&fs::read(data.join("ui-prefs.json")).expect("ui-prefs.json"))
             .expect("ui prefs json");
-    assert_eq!(prefs["claudeHudShowPlan"], true, "the HUD toggle was saved");
-    assert!(own.join("session.json").exists(), "the session was saved");
-}
-
-/// The shared paths only the crossover build may touch, as they would
-/// appear in the binary's data.
-const SHARED_NEEDLES: [&str; 4] = [
-    "notify.sock",
-    "settings.json",
-    "kimbo-notify.sh",
-    "kimbo-statusline.sh",
-];
-
-/// The binary this test run built (the default, preview build): none of
-/// the shared paths is in it. In the crossover build the same search
-/// finds them, so the search can fail.
-#[test]
-fn preview_binary_has_no_socket_path() {
-    let bytes = fs::read(env!("CARGO_BIN_EXE_kimbo-next")).expect("the built binary");
-    let found: Vec<&str> = SHARED_NEEDLES
-        .iter()
-        .copied()
-        .filter(|needle| bytes.windows(needle.len()).any(|w| w == needle.as_bytes()))
-        .collect();
-    if cfg!(feature = "crossover") {
-        assert!(
-            found.contains(&"notify.sock") && found.contains(&"kimbo-notify.sh"),
-            "the crossover build names the socket and the hook script: {found:?}"
-        );
-    } else {
-        assert!(found.is_empty(), "the preview binary names {found:?}");
-    }
+    assert_eq!(
+        prefs["prefs"]["claudeHudShowPlan"], true,
+        "the HUD toggle was saved"
+    );
+    assert!(data.join("session.json").exists(), "the session was saved");
 }

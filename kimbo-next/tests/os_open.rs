@@ -1,7 +1,7 @@
 //! The URL scheme and folders from Finder (plan 6 Task 25, decision D).
 //!
 //! `parse_open_url` is the one gate between an untrusted URL (any web page
-//! can trigger `kimbo-next://`) and a new tab: hostile shapes must each be
+//! can trigger `kimbo://`) and a new tab: hostile shapes must each be
 //! refused with their own error and open nothing. The gpui tests open real
 //! windows on the test platform; every pane runs a real `/bin/sh` with an
 //! empty `ENV` and a temporary `HOME`, and the folder a tab opened in is the
@@ -79,10 +79,7 @@ fn file_url(path: &Path) -> String {
 
 #[test]
 fn parses_open_urls() {
-    #[cfg(feature = "crossover")]
     assert_eq!(URL_SCHEME, "kimbo");
-    #[cfg(not(feature = "crossover"))]
-    assert_eq!(URL_SCHEME, "kimbo-next");
 
     let tmp = Temp::new("parse");
     let ab = tmp.path().join("a b");
@@ -248,7 +245,8 @@ fn hostile_open_urls_open_nothing_bad() {
             OpenError::WrongScheme,
         ),
         (
-            format!("{}://open?path={}", other_scheme(), enc(d)),
+            // The former preview build's scheme.
+            format!("kimbo-next://open?path={}", enc(d)),
             OpenError::WrongScheme,
         ),
         (d.to_string(), OpenError::WrongScheme),
@@ -272,15 +270,6 @@ fn hostile_open_urls_open_nothing_bad() {
     urls.insert(3, format!("{s}://run?x=1"));
     assert_eq!(open_requests(&urls).len(), MAX_OPENS_PER_EVENT);
     assert_eq!(MAX_OPENS_PER_EVENT, 16);
-}
-
-/// The scheme of the other build: a crossover URL is not this build's.
-fn other_scheme() -> &'static str {
-    if URL_SCHEME == "kimbo" {
-        "kimbo-next"
-    } else {
-        "kimbo"
-    }
 }
 
 // ---- gpui ----
@@ -556,7 +545,7 @@ async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         cx.set_global(kimbo_next::startup::Startup::load(
-            kimbo_next::data::DataPaths::new(home.join("legacy"), own.clone()),
+            kimbo_next::data::DataPaths::new(own.clone()),
             &kimbo_next::settings::model::Settings::defaults(),
         ));
     });
@@ -607,7 +596,7 @@ async fn reopen_with_no_window_opens_one(cx: &mut TestAppContext) {
 
 // ---- ruling P6C-5: rate limit and consent for links ----
 
-/// A page that loops `location = "kimbo-next://..."` sends one URL per
+/// A page that loops `location = "kimbo://..."` sends one URL per
 /// event: at most 16 link opens in 10 s, even when each is answered.
 /// Folders from Finder are user gestures and are not limited.
 #[gpui::test]
@@ -649,7 +638,7 @@ async fn link_asks_before_opening(cx: &mut TestAppContext) {
     let shown = canonical(&home).join("projx");
     assert_eq!(
         body,
-        format!("A link wants to open Kimbo Next in {}.", shown.display())
+        format!("A link wants to open Kimbo in {}.", shown.display())
     );
     answer(cx, a, false);
     assert!(consent(cx, a).is_none(), "closed");
@@ -1003,7 +992,7 @@ fn binary_cli_mode_never_starts_the_app() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "Kimbo Next 0.0.0-dev (dev)\n"
+        "Kimbo 0.0.0-dev (dev)\n"
     );
     let out = run(&["--cli", "--bogus", "--data-dir"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
@@ -1011,6 +1000,16 @@ fn binary_cli_mode_never_starts_the_app() {
         String::from_utf8_lossy(&out.stderr).contains("unknown option: --bogus"),
         "{out:?}"
     );
+}
+
+/// A folder of stand-in Claude helpers (never run) for bundle-app.sh.
+fn stand_in_sidecars(tmp: &Temp) -> PathBuf {
+    let dir = tmp.path().join("sidecars");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["kimbo-claude-notify", "kimbo-claude-statusline"] {
+        std::fs::write(dir.join(name), "not a real helper").unwrap();
+    }
+    dir
 }
 
 /// The bundle carries the launcher at Contents/Resources/bin, executable,
@@ -1027,15 +1026,16 @@ fn bundle_carries_the_launcher() {
         .arg("1.2.3")
         .arg("test")
         .arg(tmp.path().join("out"))
+        .arg(stand_in_sidecars(&tmp))
         .output()
         .expect("bundle-app runs");
     assert!(out.status.success(), "{out:?}");
     let launcher = tmp
         .path()
-        .join("out/Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+        .join("out/Kimbo.app/Contents/Resources/bin/kimbo");
     assert_eq!(
         std::fs::read(&launcher).expect("launcher in the bundle"),
-        std::fs::read(root.join("packaging/bin/kimbo-next")).unwrap()
+        std::fs::read(root.join("packaging/bin/kimbo")).unwrap()
     );
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(&launcher).unwrap().permissions().mode();
@@ -1043,10 +1043,10 @@ fn bundle_carries_the_launcher() {
 }
 
 /// The bundle carries the appearance aware app icon: Assets.car in
-/// Contents/Resources (compiled from packaging/KimboNext.icon by actool)
+/// Contents/Resources (compiled from packaging/Kimbo.icon by actool)
 /// holds the icon for the light, dark and tintable appearances, Info.plist
-/// names it (CFBundleIconName), and the light KimboNext.icns stays the
-/// icon for macOS before 26 (CFBundleIconFile). Needs Xcode; nothing is
+/// names it (CFBundleIconName), and the light Kimbo.icns stays the icon
+/// for macOS before 26 (CFBundleIconFile). Needs Xcode; nothing is
 /// launched.
 #[test]
 fn bundle_carries_the_appearance_icons() {
@@ -1059,11 +1059,12 @@ fn bundle_carries_the_appearance_icons() {
         .arg("1.2.3")
         .arg("test")
         .arg(tmp.path().join("out"))
+        .arg(stand_in_sidecars(&tmp))
         .env_remove("KIMBO_NEXT_SKIP_ICON_CATALOG")
         .output()
         .expect("bundle-app runs");
     assert!(out.status.success(), "{out:?}");
-    let contents = tmp.path().join("out/Kimbo Next.app/Contents");
+    let contents = tmp.path().join("out/Kimbo.app/Contents");
     let plist = |key: &str| {
         let out = std::process::Command::new("plutil")
             .args(["-extract", key, "raw"])
@@ -1072,11 +1073,11 @@ fn bundle_carries_the_appearance_icons() {
             .expect("plutil runs");
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    assert_eq!(plist("CFBundleIconName"), "KimboNext");
-    assert_eq!(plist("CFBundleIconFile"), "KimboNext");
+    assert_eq!(plist("CFBundleIconName"), "Kimbo");
+    assert_eq!(plist("CFBundleIconFile"), "Kimbo");
     assert_eq!(
-        std::fs::read(contents.join("Resources/KimboNext.icns")).expect("the .icns"),
-        std::fs::read(root.join("packaging/KimboNext.icns")).unwrap(),
+        std::fs::read(contents.join("Resources/Kimbo.icns")).expect("the .icns"),
+        std::fs::read(root.join("packaging/Kimbo.icns")).unwrap(),
         "the fallback is the packaged light icon"
     );
     let car = contents.join("Resources/Assets.car");
@@ -1091,7 +1092,7 @@ fn bundle_carries_the_appearance_icons() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|r| r["AssetType"] == "IconImageStack" && r["Name"] == "KimboNext")
+        .filter(|r| r["AssetType"] == "IconImageStack" && r["Name"] == "Kimbo")
         .filter_map(|r| r["Appearance"].as_str())
         .collect();
     for appearance in [
@@ -1111,45 +1112,7 @@ fn bundle_carries_the_appearance_icons() {
         .filter(|r| r["AssetType"] == "Image")
         .filter_map(|r| r["Name"].as_str())
         .collect();
-    for name in ["KimboNext_Assets/light", "KimboNext_Assets/dark"] {
+    for name in ["Kimbo_Assets/light", "Kimbo_Assets/dark"] {
         assert!(images.contains(&name), "{name} missing: {images:?}");
     }
-}
-
-/// Without a helper folder (the preview), bundle-app.sh scans the copied
-/// binary for the shared paths and refuses a binary that names one: a
-/// crossover build never ships as the preview by mistake. A clean binary
-/// bundles.
-#[test]
-fn preview_bundle_refuses_a_binary_naming_shared_paths() {
-    let tmp = Temp::new("bundle-scan");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bundle = |name: &str, body: &[u8]| {
-        let fake = tmp.path().join(name);
-        std::fs::write(&fake, body).unwrap();
-        std::process::Command::new(root.join("scripts/bundle-app.sh"))
-            .arg(&fake)
-            .arg("1.2.3")
-            .arg("test")
-            .arg(tmp.path().join(format!("out-{name}")))
-            .output()
-            .expect("bundle-app runs")
-    };
-    for (name, needle) in [
-        ("sock", "/Users/x/.kimbo/notify.sock"),
-        ("kimbo", "%s/.kimbo/bin"),
-        ("settings", "~/.claude/settings.json"),
-    ] {
-        let mut body = b"\x7fELF\0binary bytes\0".to_vec();
-        body.extend_from_slice(needle.as_bytes());
-        body.extend_from_slice(b"\0more\0");
-        let out = bundle(name, &body);
-        assert!(!out.status.success(), "{needle} was bundled: {out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("shared path"),
-            "{out:?}"
-        );
-    }
-    let out = bundle("clean", b"\x7fELF\0a clean binary\0");
-    assert!(out.status.success(), "{out:?}");
 }

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Kimbo Next bundles the fonts below (`assets/fonts/`, compiled into the
+Kimbo bundles the fonts below (`assets/fonts/`, compiled into the
 binary). Each licence text sits next to its font. It also contains code
 ported from the projects listed under Code.
 

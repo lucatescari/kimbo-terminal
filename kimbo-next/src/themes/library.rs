@@ -1,7 +1,6 @@
-//! The installed themes: the built-ins, Kimbo Next's own `themes/` and
-//! today's (read only). Importing and installing write to the own folder
-//! only, through [`DataPaths`]; uninstalling removes own files only, never
-//! a built-in and never a file in today's folder.
+//! The installed themes: the built-ins and the data folder's `themes/`.
+//! Importing and installing write there, through [`DataPaths`];
+//! uninstalling removes those files only, never a built-in.
 
 use std::path::Path;
 
@@ -23,7 +22,7 @@ pub struct InstalledTheme {
     pub version: Option<String>,
     pub origin: Origin,
     pub preview: PreviewColors,
-    /// An own file: the card offers to uninstall it.
+    /// A file in the themes folder: the card offers to uninstall it.
     pub removable: bool,
 }
 
@@ -31,8 +30,6 @@ pub struct InstalledTheme {
 #[derive(Debug)]
 pub enum UninstallError {
     Builtin,
-    /// The theme lives in today's Kimbo folder, which Kimbo Next only reads.
-    NotOwn,
     Missing,
     Io(std::io::Error),
 }
@@ -41,10 +38,6 @@ impl std::fmt::Display for UninstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UninstallError::Builtin => write!(f, "Built-in themes cannot be removed."),
-            UninstallError::NotOwn => write!(
-                f,
-                "This theme belongs to Kimbo. Remove it there to remove it here."
-            ),
             UninstallError::Missing => write!(f, "This theme is not installed."),
             UninstallError::Io(e) => write!(f, "Could not remove the theme: {e}"),
         }
@@ -80,7 +73,7 @@ pub fn installed_of(t: LookTheme) -> InstalledTheme {
 }
 
 /// Built-ins first in [`BUILTIN_SLUGS`] order, then the rest by name (case
-/// insensitive). A slug in both folders shows once, the own one.
+/// insensitive).
 fn scan(data: Option<&DataPaths>) -> Vec<InstalledTheme> {
     let Some(data) = data else {
         return BUILTIN_SLUGS
@@ -90,8 +83,8 @@ fn scan(data: Option<&DataPaths>) -> Vec<InstalledTheme> {
             .collect();
     };
     let dirs = data.theme_dirs();
-    // `list` gives each slug once, the one `load` finds (own before
-    // today's), with the built-ins first.
+    // `list` gives each slug once, the one `load` finds, with the
+    // built-ins first.
     let mut all: Vec<InstalledTheme> = super::list(&dirs)
         .into_iter()
         .map(|e| installed_of(super::load(&e.slug, &dirs)))
@@ -201,11 +194,12 @@ impl ThemeLibrary {
         match origin {
             Origin::Own(_) => {}
             Origin::Builtin => return Err(UninstallError::Builtin),
-            Origin::KimboLegacy(_) | Origin::KimboNew(_) => return Err(UninstallError::NotOwn),
+            // Only listed for a second themes folder, which Kimbo has not.
+            Origin::KimboLegacy(_) | Origin::KimboNew(_) => return Err(UninstallError::Missing),
         }
         let data = Self::data(cx).ok_or(UninstallError::Missing)?;
         // The file first: a remove that fails leaves the theme in use.
-        data.remove_own(&format!("{THEMES_DIR}/{slug}.json"))
+        data.remove(&format!("{THEMES_DIR}/{slug}.json"))
             .map_err(UninstallError::Io)?;
         if crate::settings::current(cx).config.theme.name == slug {
             crate::settings::update(cx, |s| s.config.theme.name = "kimbo-dark".into());
@@ -256,7 +250,7 @@ mod tests {
     }
 
     fn setup(cx: &mut TestAppContext, home: &Path) -> DataPaths {
-        let data = DataPaths::from_home(home);
+        let data = DataPaths::for_home(home);
         let d = data.clone();
         cx.update(|cx| {
             crate::init(cx);
@@ -278,13 +272,11 @@ mod tests {
     #[gpui::test]
     fn installed_lists_builtins_then_by_name(cx: &mut TestAppContext) {
         let t = temp("list");
-        let data = DataPaths::from_home(&t.0);
-        let own = data.own().join(THEMES_DIR);
-        let legacy = data.legacy().join(THEMES_DIR);
+        let data = DataPaths::for_home(&t.0);
+        let own = data.dir().join(THEMES_DIR);
         theme_file(&own, "zeta", "Zeta");
         theme_file(&own, "alpha", "alpha own");
-        theme_file(&legacy, "alpha", "Alpha legacy");
-        theme_file(&legacy, "beta", "Beta");
+        theme_file(&own, "beta", "Beta");
         setup(cx, &t.0);
         let mut want: Vec<String> = BUILTIN_SLUGS.iter().map(|s| s.to_string()).collect();
         want.extend(["alpha", "beta", "zeta"].map(String::from));
@@ -296,7 +288,7 @@ mod tests {
             assert!(matches!(alpha.origin, Origin::Own(_)));
             assert!(alpha.removable);
             assert_eq!(alpha.author.as_deref(), Some("me"));
-            assert!(!all[5].removable, "today's folder is read only");
+            assert!(all[5].removable);
             assert!(all[..4].iter().all(|t| !t.removable));
             // The look cycles through the same list.
             let look: Vec<_> = look::current(cx)
@@ -334,16 +326,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn uninstall_refuses_todays_folder(cx: &mut TestAppContext) {
-        let t = temp("legacy");
-        let data = DataPaths::from_home(&t.0);
-        let legacy = data.legacy().join(THEMES_DIR);
-        theme_file(&legacy, "old", "Old");
-        let before = fs::read(legacy.join("old.json")).unwrap();
+    fn uninstall_refuses_builtins_and_unknown_slugs(cx: &mut TestAppContext) {
+        let t = temp("refuse");
+        let data = DataPaths::for_home(&t.0);
+        let own = data.dir().join(THEMES_DIR);
+        theme_file(&own, "old", "Old");
+        let before = fs::read(own.join("old.json")).unwrap();
         setup(cx, &t.0);
-        let r = cx.update(|cx| ThemeLibrary::uninstall(cx, "old"));
-        assert!(matches!(r, Err(UninstallError::NotOwn)), "{r:?}");
-        assert_eq!(fs::read(legacy.join("old.json")).unwrap(), before);
         for slug in BUILTIN_SLUGS {
             let r = cx.update(|cx| ThemeLibrary::uninstall(cx, slug));
             assert!(matches!(r, Err(UninstallError::Builtin)), "{slug}: {r:?}");
@@ -352,34 +341,34 @@ mod tests {
             let r = cx.update(|cx| ThemeLibrary::uninstall(cx, slug));
             assert!(matches!(r, Err(UninstallError::Missing)), "{slug}: {r:?}");
         }
-        assert_eq!(fs::read(legacy.join("old.json")).unwrap(), before);
+        assert_eq!(fs::read(own.join("old.json")).unwrap(), before);
         assert!(slugs(cx).contains(&"old".to_string()));
     }
 
     #[gpui::test]
     fn uninstall_refuses_an_own_file_that_links_out(cx: &mut TestAppContext) {
         let t = temp("link");
-        let data = DataPaths::from_home(&t.0);
-        let legacy = data.legacy().join(THEMES_DIR);
-        theme_file(&legacy, "linked", "Linked");
-        let own = data.own().join(THEMES_DIR);
+        let data = DataPaths::for_home(&t.0);
+        let elsewhere = t.0.join("elsewhere");
+        theme_file(&elsewhere, "linked", "Linked");
+        let own = data.dir().join(THEMES_DIR);
         fs::create_dir_all(&own).unwrap();
-        std::os::unix::fs::symlink(legacy.join("linked.json"), own.join("linked.json")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("linked.json"), own.join("linked.json")).unwrap();
         setup(cx, &t.0);
         let r = cx.update(|cx| ThemeLibrary::uninstall(cx, "linked"));
         assert!(matches!(r, Err(UninstallError::Io(_))), "{r:?}");
-        assert!(legacy.join("linked.json").exists());
+        assert!(elsewhere.join("linked.json").exists());
         assert!(fs::symlink_metadata(own.join("linked.json")).is_ok());
     }
 
     #[gpui::test]
     fn uninstall_refuses_a_symlinked_themes_folder(cx: &mut TestAppContext) {
         let t = temp("linkdir");
-        let data = DataPaths::from_home(&t.0);
+        let data = DataPaths::for_home(&t.0);
         let elsewhere = t.0.join("elsewhere");
         theme_file(&elsewhere, "moss", "Moss");
-        fs::create_dir_all(data.own()).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, data.own().join(THEMES_DIR)).unwrap();
+        fs::create_dir_all(data.dir()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, data.dir().join(THEMES_DIR)).unwrap();
         setup(cx, &t.0);
         assert!(
             slugs(cx).contains(&"moss".to_string()),
@@ -394,14 +383,14 @@ mod tests {
     #[gpui::test]
     fn a_failed_uninstall_keeps_the_active_theme(cx: &mut TestAppContext) {
         let t = temp("activelink");
-        let data = DataPaths::from_home(&t.0);
-        let legacy = data.legacy().join(THEMES_DIR);
-        theme_file(&legacy, "linked", "Linked");
-        let own = data.own().join(THEMES_DIR);
+        let data = DataPaths::for_home(&t.0);
+        let elsewhere = t.0.join("elsewhere");
+        theme_file(&elsewhere, "linked", "Linked");
+        let own = data.dir().join(THEMES_DIR);
         fs::create_dir_all(&own).unwrap();
-        std::os::unix::fs::symlink(legacy.join("linked.json"), own.join("linked.json")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("linked.json"), own.join("linked.json")).unwrap();
         fs::write(
-            data.own().join("config.toml"),
+            data.dir().join("config.toml"),
             "[theme]\nname = \"linked\"\n",
         )
         .unwrap();
@@ -419,11 +408,11 @@ mod tests {
     #[gpui::test]
     fn uninstalling_the_active_theme_switches_after_the_remove(cx: &mut TestAppContext) {
         let t = temp("active");
-        let data = DataPaths::from_home(&t.0);
-        let own_themes = data.own().join(THEMES_DIR);
+        let data = DataPaths::for_home(&t.0);
+        let own_themes = data.dir().join(THEMES_DIR);
         theme_file(&own_themes, "forest", "Forest");
         fs::write(
-            data.own().join("config.toml"),
+            data.dir().join("config.toml"),
             "[theme]\nname = \"forest\"\n",
         )
         .unwrap();

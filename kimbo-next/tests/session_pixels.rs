@@ -3,7 +3,7 @@
 //! it as it was.
 //!
 //! The pane runs a `/bin/sh` with a temporary `HOME` that prints nothing;
-//! the session and its scrollback file sit in a temporary own folder.
+//! the session and its scrollback file sit in a temporary data folder.
 //!
 //! `harness = false`, same runner as `tests/theme_pixels.rs`. Pass a
 //! substring to run only matching tests.
@@ -89,7 +89,7 @@ fn restored_colours_draw() {
     let mut cx = headless();
     let root = support::test_home("session-pixels");
     let own = root.join("own");
-    let data = DataPaths::new(root.join("legacy"), own.clone());
+    let data = DataPaths::new(own.clone());
     let cwd = root.join("work");
     std::fs::create_dir_all(&cwd).unwrap();
     scrollback_file::write(

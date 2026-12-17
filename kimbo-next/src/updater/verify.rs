@@ -6,7 +6,7 @@
 //! [`Unverified`] file (named `<file>.unverified`), and only [`verify`]
 //! makes a [`Verified`] one, under the published name.
 
-use super::manifest::{ArtifactKind, Release};
+use super::manifest::Release;
 use super::{UpdateError, UPDATER_PUBKEY};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -55,25 +55,15 @@ impl Verified {
 /// ([`apple_check_production`]). Shells out: never on the UI thread.
 ///
 /// A Tauri `.app.tar.gz` carries no code signature of its own (`codesign`
-/// refuses any tarball: "code object is not signed at all"), so for one
-/// the Apple check runs on the extracted app instead, in
-/// `crossover::bundle_swap::stage`, before anything is swapped.
+/// refuses any tarball: "code object is not signed at all"), so the Apple
+/// check runs on the extracted app instead, in
+/// `updater::bundle_swap::stage`, before anything is swapped.
 pub fn verify(file: Unverified, release: &Release) -> Result<Verified, UpdateError> {
-    verify_with(file, release, UPDATER_PUBKEY, apple_check_for(release.kind))
-}
-
-/// The Apple check [`verify`] runs on the downloaded file itself:
-/// [`apple_check_production`] for a DMG, none for a tarball (checked once
-/// extracted).
-pub fn apple_check_for(kind: ArtifactKind) -> fn(&Path) -> Result<(), String> {
-    match kind {
-        ArtifactKind::Dmg => apple_check_production,
-        ArtifactKind::AppTarGz => checked_after_extracting,
-    }
+    verify_with(file, release, UPDATER_PUBKEY, checked_after_extracting)
 }
 
 /// A tarball's Apple check happens on the extracted app.
-fn checked_after_extracting(_: &Path) -> Result<(), String> {
+pub fn checked_after_extracting(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -139,25 +129,12 @@ fn check_file(path: &Path, release: &Release, pubkey_b64: &str) -> Result<(), St
             return Err(format!("sha256 {got} does not match the manifest's {want}"));
         }
     }
+    // Tauri tarballs are signed before the release script renames them,
+    // so the trusted comment's file name is not checked (as the Tauri
+    // updater does not).
     verifier
         .finalize()
         .map_err(|e| format!("signature check failed: {e}"))?;
-    // Only now is the trusted comment trustworthy: finalize() checked the
-    // global signature that covers it. A Kimbo Next DMG is signed under its
-    // published name (`file:<name>`), so a genuine signature for another
-    // release is refused. Tauri tarballs are signed before the release
-    // script renames them, so their name is not checked (as the Tauri
-    // updater does not).
-    if release.kind == ArtifactKind::Dmg {
-        let name = release.file_name().unwrap_or_default();
-        let want = format!("file:{name}");
-        if !sig.trusted_comment().split('\t').any(|f| f == want) {
-            return Err(format!(
-                "the signature is for another file, not {name} ({})",
-                sig.trusted_comment()
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -199,8 +176,8 @@ fn apple_requirement(team: &str) -> String {
 }
 
 /// `codesign --verify --deep --strict` with the requirement that the Team ID
-/// equals the running app's. For a DMG or an extracted `.app`; a tarball has
-/// to be extracted first. Shells out: never call it on the UI thread.
+/// equals the running app's. For an extracted `.app`; a tarball has to be
+/// extracted first. Shells out: never call it on the UI thread.
 pub fn apple_check_production(path: &Path) -> Result<(), String> {
     let team = own_app_bundle()
         .and_then(|app| team_id_of(&app))
@@ -226,18 +203,18 @@ mod tests {
     use super::*;
 
     /// A tarball's Apple check runs after extracting: on the tarball
-    /// itself it would always fail, so no update from today's latest.json
-    /// could ever install. A DMG is checked as downloaded.
+    /// itself it would always fail, so no update from latest.json could
+    /// ever install.
     #[test]
     fn tarballs_are_apple_checked_after_extracting() {
         let dir = std::env::temp_dir().join(format!("kimbo-next-tgz-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tgz = dir.join("Kimbo_2.0.1_aarch64.app.tar.gz");
         std::fs::write(&tgz, b"\x1f\x8b not signed").unwrap();
-        assert_eq!(apple_check_for(ArtifactKind::AppTarGz)(&tgz), Ok(()));
+        assert_eq!(checked_after_extracting(&tgz), Ok(()));
         assert!(
-            apple_check_for(ArtifactKind::Dmg)(&tgz).is_err(),
-            "a DMG's check runs on the file itself"
+            apple_check_production(&tgz).is_err(),
+            "the Apple check would refuse the tarball itself"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -256,12 +233,11 @@ mod tests {
         Release {
             version: "0.1.4".into(),
             build_id: None,
-            url: "https://github.com/lucatescari/kimbo-terminal/releases/download/next/Kimbo-Next_0.1.4_aarch64.dmg".into(),
+            url: "https://github.com/lucatescari/kimbo-terminal/releases/download/v0.1.4/Kimbo.app.tar.gz".into(),
             size: None,
             sha256: sha.map(str::to_string),
             signature: String::from_utf8(sig).unwrap(),
             notes: None,
-            kind: ArtifactKind::Dmg,
         }
     }
 
@@ -269,7 +245,7 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("kimbo-next-verify-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("Kimbo-Next_0.1.4_aarch64.dmg.unverified");
+        let path = dir.join("Kimbo.app.tar.gz.unverified");
         std::fs::copy(fixture("payload.bin"), &path).unwrap();
         Unverified::new(path)
     }
@@ -290,7 +266,7 @@ mod tests {
         let verified = r.expect("verifies");
         assert_eq!(
             verified.path(),
-            unverified.with_file_name("Kimbo-Next_0.1.4_aarch64.dmg")
+            unverified.with_file_name("Kimbo.app.tar.gz")
         );
         assert!(verified.path().exists());
         assert!(!unverified.exists());
@@ -317,17 +293,6 @@ mod tests {
         let file = copy_to_temp("relkey");
         let path = file.path().to_path_buf();
         let r = verify(file, &release("payload.sig", None));
-        assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn signature_for_another_name_is_refused() {
-        let file = copy_to_temp("name");
-        let path = file.path().to_path_buf();
-        let mut rel = release("payload.sig", None);
-        rel.url = rel.url.replace("0.1.4", "0.1.5");
-        let r = verify_with(file, &rel, &pubkey(), |_| Ok(()));
         assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
         assert!(!path.exists());
     }

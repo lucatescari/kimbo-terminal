@@ -486,7 +486,7 @@ impl SaverCore {
         // A generation no save could reach (a planted name) is skipped,
         // so the counter never comes near wrapping.
         let highest = data
-            .list_own(SESSIONS_DIR)
+            .list(SESSIONS_DIR)
             .unwrap_or_default()
             .iter()
             .filter_map(|n| generation_of(n))
@@ -578,7 +578,7 @@ impl SaverCore {
     /// `session` does not name and whose generation is at most `limit`,
     /// and the same for the `.<name>.ksb.<pid>.tmp` files a cut off write
     /// left. Nothing else: no other name, no folder, no symlink (neither
-    /// listed nor removed), never outside the own folder.
+    /// listed nor removed), never outside the data folder.
     fn gc(&self, session: &SessionFile, limit: u64) {
         let keep: HashSet<&str> = session
             .windows
@@ -586,7 +586,7 @@ impl SaverCore {
             .flat_map(|w| w.tabs.iter())
             .flat_map(|t| t.tree.scrollback_names())
             .collect();
-        let names = match self.data.list_own(SESSIONS_DIR) {
+        let names = match self.data.list(SESSIONS_DIR) {
             Ok(n) => n,
             Err(e) => {
                 log::warn!("could not list {SESSIONS_DIR}: {e}");
@@ -602,7 +602,7 @@ impl SaverCore {
             if generation_of(file).unwrap_or(0) > limit {
                 continue;
             }
-            if let Err(e) = self.data.remove_own(&format!("{SESSIONS_DIR}/{name}")) {
+            if let Err(e) = self.data.remove(&format!("{SESSIONS_DIR}/{name}")) {
                 log::warn!("could not remove {name}: {e}");
             }
         }
@@ -870,7 +870,7 @@ mod tests {
             std::env::temp_dir().join(format!("kimbo-next-book-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let data = DataPaths::from_home(&dir);
+        let data = DataPaths::for_home(&dir);
         (TempDir(dir), data)
     }
 
@@ -966,7 +966,7 @@ mod tests {
         }));
         assert!(crashed.is_err(), "the hook crashed the save");
         // The second save's files were written before the crash.
-        let on_disk = data.list_own(SESSIONS_DIR).unwrap();
+        let on_disk = data.list(SESSIONS_DIR).unwrap();
         assert_eq!(on_disk.len(), 4, "g1 and g2 files: {on_disk:?}");
 
         let loaded = data.load_session().expect("the last good session");
@@ -984,8 +984,8 @@ mod tests {
     #[test]
     fn gc_only_removes_own_unreferenced_files() {
         let (t, data) = setup("gc");
-        let sessions = t.0.join("Library/Application Support/kimbo-next/sessions");
-        let legacy = t.0.join("Library/Application Support/kimbo");
+        let sessions = t.0.join("Library/Application Support/kimbo/sessions");
+        let legacy = t.0.join("elsewhere");
         std::fs::create_dir_all(&sessions).unwrap();
         std::fs::create_dir_all(&legacy).unwrap();
         scrollback_file::write(&data, "main-0-0.ksb", b"old").unwrap();
@@ -1027,7 +1027,7 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(legacy_names.len(), 1, "nothing else in today's folder");
+        assert_eq!(legacy_names.len(), 1, "nothing else in the other folder");
     }
 
     /// Ruling T10-a under a race: the pane switches to the alternate
@@ -1158,7 +1158,7 @@ mod tests {
         assert!(!probe.alive(), "the frozen entry holds no engine");
         let quit = core.save_blocking(&book, SaveReason::Quit, None, Limits::default());
         assert_eq!(window_names(&quit, "win-2"), b_names, "names kept");
-        let on_disk = data.list_own(SESSIONS_DIR).unwrap();
+        let on_disk = data.list(SESSIONS_DIR).unwrap();
         assert!(on_disk.contains(&b_names[0]), "its file is not collected");
         let b_files = on_disk.iter().filter(|n| n.starts_with("win-2-")).count();
         assert_eq!(
@@ -1172,7 +1172,7 @@ mod tests {
     #[test]
     fn absurd_generations_on_disk_are_skipped() {
         let (t, data) = setup("gen-max");
-        let sessions = t.0.join("Library/Application Support/kimbo-next/sessions");
+        let sessions = t.0.join("Library/Application Support/kimbo/sessions");
         std::fs::create_dir_all(&sessions).unwrap();
         std::fs::write(sessions.join(format!("main-{}-0.ksb", u64::MAX)), "x").unwrap();
         std::fs::write(sessions.join("main-7-0.ksb"), "x").unwrap();
@@ -1183,7 +1183,7 @@ mod tests {
     #[test]
     fn gc_removes_leftover_temp_files_of_scrollback_writes_only() {
         let (t, data) = setup("gc-tmp");
-        let sessions = t.0.join("Library/Application Support/kimbo-next/sessions");
+        let sessions = t.0.join("Library/Application Support/kimbo/sessions");
         std::fs::create_dir_all(&sessions).unwrap();
         let leftover = ".main-0-3.ksb.4242.tmp";
         let keep = [

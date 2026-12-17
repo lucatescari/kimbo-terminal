@@ -1,6 +1,6 @@
-//! The themes Kimbo Next ships and how they are found. The built-ins are
-//! kimbo-config's two plus the ported classic pair; lookup keeps the 1c
-//! order (own themes, today's themes, built-ins, Kimbo Dark).
+//! The themes Kimbo ships and how they are found. The built-ins are
+//! kimbo-config's two plus the ported classic pair; lookup order is the
+//! data folder's themes, the built-ins, then Kimbo Dark.
 
 pub mod builtin;
 pub mod catalog;
@@ -23,7 +23,7 @@ const O_NONBLOCK: i32 = 0x0004;
 const O_NONBLOCK: i32 = 0o4000;
 
 /// The bytes of a theme file in a themes folder, or `None`. kimbo-config's
-/// loader reads with an unbounded `fs::read`, so Kimbo Next reads the files
+/// loader reads with an unbounded `fs::read`, so Kimbo reads the files
 /// itself: a regular file (a symlink only to one) of at most
 /// [`MAX_THEME_BYTES`]. A FIFO, a device or a folder named `*.json` would
 /// block or never end; it is skipped and logged, as is an oversized file.
@@ -128,8 +128,8 @@ fn read_in(slug: &str, dirs: &ThemeDirs) -> Option<LookTheme> {
     })
 }
 
-/// The theme for `slug`, in the 1c order: own themes, today's themes, the
-/// built-ins (Kimbo Next's four), else Kimbo Dark. Folder files are read
+/// The theme for `slug`: the data folder's themes, the built-ins (Kimbo's
+/// four), else Kimbo Dark. Folder files are read
 /// through [`read_folder_theme`] (regular files of at most 256 KiB).
 pub fn load(slug: &str, dirs: &ThemeDirs) -> LookTheme {
     read_in(slug, dirs)

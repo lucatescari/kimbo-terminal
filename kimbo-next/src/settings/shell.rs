@@ -1,12 +1,12 @@
 //! Kimbo's shell integration scripts: today's three files, embedded, and
-//! written to the own data folder's `shell/` when the user turns the
+//! written to the data folder's `shell/` when the user turns the
 //! integration on.
 
 use std::path::{Path, PathBuf};
 
 use crate::data::DataPaths;
 
-/// The folder under the own data folder that holds the scripts.
+/// The folder under the data folder that holds the scripts.
 pub const DIR: &str = "shell";
 
 /// File name and bytes of today's scripts.
@@ -25,7 +25,8 @@ pub const SCRIPTS: [(&str, &str); 3] = [
     ),
 ];
 
-/// Writes the three scripts to `own/shell/` and returns that folder.
+/// Writes the three scripts to `shell/` in the data folder and returns
+/// that folder.
 /// Running it again rewrites the same bytes. Calls run one at a time (on,
 /// off, on quickly starts two), so two never share a file's temp file.
 pub fn write_scripts(data: &DataPaths) -> anyhow::Result<PathBuf> {
@@ -34,7 +35,7 @@ pub fn write_scripts(data: &DataPaths) -> anyhow::Result<PathBuf> {
     for (name, text) in SCRIPTS {
         data.write(&format!("{DIR}/{name}"), text.as_bytes())?;
     }
-    Ok(data.own().join(DIR))
+    Ok(data.dir().join(DIR))
 }
 
 /// The script for the shell at `shell_path`, as today: a path ending in
@@ -50,7 +51,7 @@ pub fn script_for(shell_path: &str) -> &'static str {
 }
 
 /// The line to add to the shell's rc file. The path is in single quotes
-/// (the own folder lies under "Application Support", and nothing in a
+/// (the data folder lies under "Application Support", and nothing in a
 /// home folder's name may be expanded); a `'` in it becomes `'\''`.
 pub fn source_line(dir: &Path, shell_path: &str) -> String {
     let path = dir.join(script_for(shell_path)).display().to_string();
@@ -70,11 +71,11 @@ mod tests {
     }
 
     #[test]
-    fn scripts_land_in_the_own_folder_only() {
+    fn scripts_land_in_the_data_folder() {
         let home = temp_home("own");
-        let data = DataPaths::from_home(&home);
+        let data = DataPaths::for_home(&home);
         let dir = write_scripts(&data).expect("scripts written");
-        assert_eq!(dir, data.own().join("shell"));
+        assert_eq!(dir, data.dir().join("shell"));
         let today = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/resources/shell");
         for ext in ["zsh", "bash", "fish"] {
             let name = format!("kimbo-init.{ext}");
@@ -86,7 +87,6 @@ mod tests {
         }
         // Idempotent.
         assert_eq!(write_scripts(&data).unwrap(), dir);
-        assert!(!data.legacy().join("shell").exists(), "legacy untouched");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn concurrent_writes_all_succeed() {
         let home = temp_home("concurrent");
-        let data = DataPaths::from_home(&home);
+        let data = DataPaths::for_home(&home);
         let threads: Vec<_> = (0..8)
             .map(|_| {
                 let data = data.clone();
@@ -126,22 +126,22 @@ mod tests {
 
     #[test]
     fn source_line_quotes_and_picks_the_shell() {
-        let dir = Path::new("/x/Application Support/kimbo-next/shell");
+        let dir = Path::new("/x/Application Support/kimbo/shell");
         assert_eq!(
             source_line(dir, "/opt/homebrew/bin/fish"),
-            "source '/x/Application Support/kimbo-next/shell/kimbo-init.fish'"
+            "source '/x/Application Support/kimbo/shell/kimbo-init.fish'"
         );
         assert_eq!(
             source_line(dir, "/bin/bash"),
-            "source '/x/Application Support/kimbo-next/shell/kimbo-init.bash'"
+            "source '/x/Application Support/kimbo/shell/kimbo-init.bash'"
         );
         assert_eq!(
             source_line(dir, "/bin/zsh"),
-            "source '/x/Application Support/kimbo-next/shell/kimbo-init.zsh'"
+            "source '/x/Application Support/kimbo/shell/kimbo-init.zsh'"
         );
         assert_eq!(
             source_line(dir, ""),
-            "source '/x/Application Support/kimbo-next/shell/kimbo-init.zsh'"
+            "source '/x/Application Support/kimbo/shell/kimbo-init.zsh'"
         );
         // A home folder with `$`, a backquote, `"` and `'` in it: nothing
         // is expanded, and the quote is closed, escaped and reopened.

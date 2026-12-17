@@ -59,7 +59,7 @@ fn install_with(cx: &mut TestAppContext, command: Vec<String>) -> std::path::Pat
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo_next::settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        kimbo_next::settings::store::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;
@@ -368,9 +368,8 @@ async fn drag_snaps_and_saves_the_corner(cx: &mut TestAppContext) {
         "no click reaction (love) after the drag"
     );
     vcx.update(|_, cx| kimbo_next::settings::store::flush_blocking(cx));
-    let text =
-        std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/config.toml"))
-            .expect("own config.toml");
+    let text = std::fs::read_to_string(home.join("Library/Application Support/kimbo/config.toml"))
+        .expect("own config.toml");
     let config: kimbo_config::AppConfig = toml::from_str(&text).expect("parses");
     assert_eq!(config.kimbo.corner, "top_left", "{text}");
     // A plain click (no drag) is a click: love.
@@ -693,7 +692,7 @@ async fn presses_on_the_mascot_leave_no_stale_press(cx: &mut TestAppContext) {
     );
     assert_eq!(badge(&mut vcx).origin, b.origin, "the badge stayed");
     vcx.update(|_, cx| kimbo_next::settings::store::flush_blocking(cx));
-    let config = home.join("Library/Application Support/kimbo-next/config.toml");
+    let config = home.join("Library/Application Support/kimbo/config.toml");
     let corner = std::fs::read_to_string(&config)
         .ok()
         .and_then(|t| toml::from_str::<kimbo_config::AppConfig>(&t).ok())

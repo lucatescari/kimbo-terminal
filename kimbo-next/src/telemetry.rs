@@ -36,17 +36,13 @@ use crate::data::DataPaths;
 pub const SENTRY_DSN: &str = "https://91e26e0fae89dda62952208d70b71c94@o4511292110536704.ingest.de.sentry.io/4511529624076368";
 
 /// The environment events are filed under.
-pub const ENVIRONMENT: &str = if cfg!(feature = "crossover") {
-    "production"
-} else {
-    "next"
-};
+pub const ENVIRONMENT: &str = "production";
 
 /// What replaces a redacted value.
 const REDACTED: &str = "[redacted]";
 
 /// Whether the user opted in, from the settings as they are at launch
-/// (the own config.toml, else today's). Off when there is no `HOME`.
+/// (config.toml). Off when there is no `HOME`.
 pub fn enabled_at_launch(data: Option<&DataPaths>) -> bool {
     data.map(|d| {
         crate::settings::model::load(d)

@@ -87,7 +87,7 @@ impl WhatsNewEnv {
 }
 
 /// Nothing was saved in `data` before this launch: a fresh install. Any
-/// session, config, ui-prefs or themes folder, in either data folder and
+/// session, config, ui-prefs or themes folder in the data folder,
 /// readable or not, means Kimbo ran here before (a 1.x user may have only
 /// some of them).
 pub fn first_run(data: &DataPaths) -> bool {
@@ -97,9 +97,7 @@ pub fn first_run(data: &DataPaths) -> bool {
         crate::data::UI_PREFS_FILE,
         "themes",
     ];
-    ![data.legacy(), data.own()]
-        .iter()
-        .any(|dir| SAVED.iter().any(|name| dir.join(name).exists()))
+    !SAVED.iter().any(|name| data.dir().join(name).exists())
 }
 
 #[derive(Default)]
@@ -241,7 +239,7 @@ mod tests {
     #[test]
     fn any_saved_file_means_not_a_first_run() {
         let dir = temp("first-run");
-        let data = DataPaths::shared(dir.clone());
+        let data = DataPaths::new(dir.clone());
         assert!(first_run(&data), "an empty folder is a first run");
         std::fs::write(dir.join(crate::data::UI_PREFS_FILE), b"{}").unwrap();
         assert!(!first_run(&data), "ui-prefs.json alone");

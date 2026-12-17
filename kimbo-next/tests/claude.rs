@@ -262,13 +262,13 @@ async fn activity_covers_hidden_tabs(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn email_follows_claude_json_within_one_poll(cx: &mut TestAppContext) {
     let fx = install(cx);
-    // Rate limits stamped for a@x, in the own data folder.
-    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    // Rate limits stamped for a@x, in the data folder.
+    let data = kimbo_next::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
         kimbo_next::settings::store::install(cx, Some(data.clone()));
     });
     fx.put(
-        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        "Library/Application Support/kimbo/claude-rate-limits.json",
         &format!(
             r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
             now_ms() / 1000 + 7200,
@@ -330,12 +330,12 @@ async fn email_follows_claude_json_within_one_poll(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn a_timed_out_fetch_hides_the_old_limits_and_retries(cx: &mut TestAppContext) {
     let fx = install(cx);
-    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    let data = kimbo_next::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
         kimbo_next::settings::store::install(cx, Some(data.clone()));
     });
     fx.put(
-        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        "Library/Application Support/kimbo/claude-rate-limits.json",
         &format!(
             r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
             now_ms() / 1000 + 7200,
@@ -392,12 +392,12 @@ async fn a_timed_out_fetch_hides_the_old_limits_and_retries(cx: &mut TestAppCont
 #[gpui::test]
 async fn unknown_account_shows_limits_for_the_signalled_email(cx: &mut TestAppContext) {
     let fx = install(cx);
-    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    let data = kimbo_next::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
         kimbo_next::settings::store::install(cx, Some(data.clone()));
     });
     fx.put(
-        "Library/Application Support/kimbo-next/claude-rate-limits.json",
+        "Library/Application Support/kimbo/claude-rate-limits.json",
         &format!(
             r#"{{"five_hour":{{"used_percentage":47,"resets_at":{}}},"seven_day":null,"captured_at_ms":{},"version_too_old":false,"account_email":"a@x"}}"#,
             now_ms() / 1000 + 7200,
@@ -542,7 +542,7 @@ async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
     let fx = install(cx);
     // A store over the temp home: without one the settings stay the
     // defaults.
-    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    let data = kimbo_next::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
         kimbo_next::settings::store::install(cx, Some(data));
         kimbo_next::settings::update(cx, |s| s.prefs.claude_hud_enabled = false);
@@ -768,7 +768,7 @@ async fn hidden_tab_keeps_its_strip_and_grid(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
     let fx = install(cx);
-    let data = kimbo_next::data::DataPaths::from_home(&fx.home);
+    let data = kimbo_next::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
         kimbo_next::settings::store::install(cx, Some(data));
     });
@@ -1019,7 +1019,7 @@ fn install_lineage(
             .env
             .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
         cx.set_global(launch);
-        kimbo_next::settings::store::install(cx, Some(kimbo_next::data::DataPaths::from_home(&h)));
+        kimbo_next::settings::store::install(cx, Some(kimbo_next::data::DataPaths::for_home(&h)));
         kimbo_next::settings::update(cx, prefs);
         kimbo_next::claude::lineage::start(cx);
     });

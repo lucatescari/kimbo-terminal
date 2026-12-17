@@ -300,11 +300,11 @@ pub fn fit_bounds<T: Copy>(
 
 /// Removes the regular `*.tmp` files in own `sessions/` last changed more
 /// than [`STALE_TMP_AGE`] before `now` (a save cut off by a crash or a
-/// kill). Own folder only, through [`DataPaths::list_own`] and
-/// [`DataPaths::remove_own`]: no folder, no symlink (neither listed nor
+/// kill). Own folder only, through [`DataPaths::list`] and
+/// [`DataPaths::remove`]: no folder, no symlink (neither listed nor
 /// followed). Returns how many went.
 pub fn sweep_stale_tmp(data: &DataPaths, now: SystemTime) -> usize {
-    let names = match data.list_own(SESSIONS_DIR) {
+    let names = match data.list(SESSIONS_DIR) {
         Ok(n) => n,
         Err(e) => {
             log::warn!("could not list {SESSIONS_DIR}: {e}");
@@ -314,7 +314,7 @@ pub fn sweep_stale_tmp(data: &DataPaths, now: SystemTime) -> usize {
     let mut removed = 0;
     for name in names.iter().filter(|n| n.ends_with(".tmp")) {
         let rel = format!("{SESSIONS_DIR}/{name}");
-        let Some(path) = data.own_path(&rel) else {
+        let Some(path) = data.path(&rel) else {
             continue;
         };
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -331,7 +331,7 @@ pub fn sweep_stale_tmp(data: &DataPaths, now: SystemTime) -> usize {
         if !old {
             continue;
         }
-        match data.remove_own(&rel) {
+        match data.remove(&rel) {
             Ok(()) => removed += 1,
             Err(e) => log::warn!("could not remove {name}: {e}"),
         }
@@ -550,10 +550,10 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("kimbo-next-restore-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let data = DataPaths::from_home(&root);
-        let dir = data.own_path(SESSIONS_DIR).unwrap();
+        let data = DataPaths::for_home(&root);
+        let dir = data.path(SESSIONS_DIR).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
-        let legacy = root.join("Library/Application Support/kimbo");
+        let legacy = root.join("elsewhere");
         std::fs::create_dir_all(legacy.join(SESSIONS_DIR)).unwrap();
         let legacy_tmp = legacy.join(SESSIONS_DIR).join(".x.tmp");
         std::fs::write(&legacy_tmp, "legacy").unwrap();

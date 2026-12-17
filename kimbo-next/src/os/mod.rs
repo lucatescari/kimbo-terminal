@@ -4,9 +4,8 @@
 //! `-[NSApplicationDelegate application:openURLs:]` (gpui's
 //! `Application::on_open_urls`):
 //!
-//! - `kimbo-next://open?path=<percent-encoded absolute path>[&window=new]`
-//!   (`kimbo://` in the crossover build). Any web page can trigger it, so it
-//!   is untrusted input.
+//! - `kimbo://open?path=<percent-encoded absolute path>[&window=new]`. Any
+//!   web page can trigger it, so it is untrusted input.
 //! - `file://` URLs: a folder dropped on the Dock icon, Finder's Open With,
 //!   `open -a`.
 //!
@@ -40,13 +39,8 @@ use crate::confirm::{middle_truncate, printable, ConfirmButton, ConfirmSpec};
 use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_windows};
 use crate::KimboWindow;
 
-/// The URL scheme this build answers (decision 11): `kimbo-next`, or
-/// `kimbo` in the crossover build, which replaces today's app.
-pub const URL_SCHEME: &str = if cfg!(feature = "crossover") {
-    "kimbo"
-} else {
-    "kimbo-next"
-};
+/// The URL scheme the app answers (decision 11).
+pub const URL_SCHEME: &str = "kimbo";
 
 /// The most tabs one batch of URLs opens.
 pub const MAX_OPENS_PER_EVENT: usize = 16;
@@ -71,7 +65,7 @@ const QUEUE: usize = 64;
 pub struct OpenRequest {
     pub dir: PathBuf,
     pub new_window: bool,
-    /// From a `kimbo-next://` link (untrusted: rate limited and asked
+    /// From a `kimbo://` link (untrusted: rate limited and asked
     /// first), not a `file://` open from Finder or the Dock.
     pub from_link: bool,
 }

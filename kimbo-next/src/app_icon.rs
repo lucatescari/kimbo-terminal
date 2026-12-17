@@ -4,7 +4,7 @@
 //! later read the light and dark artwork from `Assets.car`
 //! (`scripts/bundle-app.sh`). Automatic leaves it at that. Light and Dark
 //! set `NSApplication.applicationIconImage` to that artwork while Kimbo
-//! Next runs; the bundle on disk is never changed (changing it would break
+//! runs; the bundle on disk is never changed (changing it would break
 //! the code signature).
 
 use gpui::{App, Global};
@@ -13,18 +13,9 @@ use crate::settings::model::AppIcon;
 
 /// The Light artwork, shaped and with macOS's margins, as the Dock draws
 /// it (`scripts/make-app-icon.sh` renders it from the bundle's icon).
-#[cfg(not(feature = "crossover"))]
 pub const DOCK_LIGHT: &[u8] = include_bytes!("../assets/app-icon/dock-light.png");
 /// The Dark artwork, likewise.
-#[cfg(not(feature = "crossover"))]
 pub const DOCK_DARK: &[u8] = include_bytes!("../assets/app-icon/dock-dark.png");
-/// The crossover build ("Kimbo") shows today's Kimbo icon, never the NEXT
-/// band (`scripts/make-app-icon.sh --kimbo`).
-#[cfg(feature = "crossover")]
-pub const DOCK_LIGHT: &[u8] = include_bytes!("../assets/app-icon/kimbo-dock-light.png");
-/// The Dark artwork, likewise.
-#[cfg(feature = "crossover")]
-pub const DOCK_DARK: &[u8] = include_bytes!("../assets/app-icon/kimbo-dock-dark.png");
 
 /// The picture the running app's icon is set to: `None` hands the icon
 /// back to macOS (the bundle's, which follows the appearance).

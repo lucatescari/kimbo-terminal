@@ -1,11 +1,11 @@
-//! Claude's hooks and statusLine for Kimbo (crossover build only), ported
-//! from today's `claude_notifications.rs` and `claude_rate_limits.rs`:
+//! Claude's hooks and statusLine for Kimbo, ported
+//! from Kimbo 1's `claude_notifications.rs` and `claude_rate_limits.rs`:
 //! - the `Stop` and `Notification` hooks in `~/.claude/settings.json`
 //!   run `~/.claude/kimbo-notify.sh`, which execs the bundled
 //!   `kimbo-claude-notify`;
 //! - the `statusLine` runs `~/.claude/kimbo-statusline.sh`, which execs
 //!   the bundled `kimbo-claude-statusline` with `KIMBO_APP_DATA` set to
-//!   Kimbo Next's own folder (where it writes the rate-limit cache);
+//!   Kimbo's data folder (where it writes the rate-limit cache);
 //! - both wrappers are rewritten at launch when present, so the paths in
 //!   Claude's settings survive an update that moves the app;
 //! - on the first Claude session of a run, both are installed once
@@ -67,7 +67,7 @@ const SETTINGS_FILE: &str = "settings.json";
 const NOTIFY_WRAPPER: &str = "kimbo-notify.sh";
 /// The statusLine wrapper, in `~/.claude`.
 const STATUSLINE_WRAPPER: &str = "kimbo-statusline.sh";
-/// The user's statusLine before Kimbo replaced it, in the own folder.
+/// The user's statusLine before Kimbo replaced it, in the data folder.
 const STATUSLINE_BACKUP_FILE: &str = "claude-statusline-backup.json";
 /// The bundled helpers, in `Contents/MacOS`.
 pub const NOTIFY_SIDECAR: &str = "kimbo-claude-notify";
@@ -537,11 +537,8 @@ pub struct ClaudeInstaller {
     /// Jobs run one at a time ([`ClaudeInstaller::exclusive`]).
     jobs: Arc<Jobs>,
     home: ClaudeHome,
-    /// Kimbo Next's own folder: the backup, `KIMBO_APP_DATA`.
-    own: PathBuf,
-    /// Today's Kimbo folder: a backup there (today's app replaced the
-    /// statusLine) is read, never written or removed.
-    legacy: PathBuf,
+    /// Kimbo's data folder: the backup, `KIMBO_APP_DATA`.
+    data_dir: PathBuf,
     /// The folder holding the bundled helpers.
     sidecars: PathBuf,
 }
@@ -551,8 +548,7 @@ impl ClaudeInstaller {
         Self {
             jobs: Arc::default(),
             home,
-            own: data.own().to_path_buf(),
-            legacy: data.legacy().to_path_buf(),
+            data_dir: data.dir().to_path_buf(),
             sidecars: sidecars.into(),
         }
     }
@@ -609,7 +605,7 @@ impl ClaudeInstaller {
     }
 
     pub fn backup_path(&self) -> PathBuf {
-        self.own.join(STATUSLINE_BACKUP_FILE)
+        self.data_dir.join(STATUSLINE_BACKUP_FILE)
     }
 
     fn sidecar(&self, name: &str) -> PathBuf {
@@ -623,7 +619,7 @@ impl ClaudeInstaller {
     fn statusline_body(&self) -> String {
         render_statusline_wrapper(
             &self.sidecar(STATUSLINE_SIDECAR).to_string_lossy(),
-            &self.own.to_string_lossy(),
+            &self.data_dir.to_string_lossy(),
         )
     }
 
@@ -804,8 +800,8 @@ impl ClaudeInstaller {
                         saved_at_ms: now_ms(),
                         original_status_line: prior,
                     };
-                    std::fs::create_dir_all(&self.own)
-                        .with_context(|| format!("creating {}", self.own.display()))?;
+                    std::fs::create_dir_all(&self.data_dir)
+                        .with_context(|| format!("creating {}", self.data_dir.display()))?;
                     let bytes = serde_json::to_vec_pretty(&backup)?;
                     write_atomic(&self.backup_path(), &bytes, 0o600, false)
                         .with_context(|| format!("writing {}", self.backup_path().display()))?;
@@ -847,21 +843,17 @@ impl ClaudeInstaller {
         Ok(action)
     }
 
-    /// The saved statusLine: own folder first, then today's (read only).
+    /// The saved statusLine, from the data folder.
     fn read_backup(&self) -> Option<StatusLineBackup> {
-        [self.backup_path(), self.legacy.join(STATUSLINE_BACKUP_FILE)]
-            .iter()
-            .find_map(|p| {
-                read_capped(p)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-            })
+        read_capped(&self.backup_path())
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
     }
 
     /// Today's statusLine removal, guarded: while the statusLine is
     /// Kimbo's, the backup's goes back (or none is left); a statusLine the
-    /// user set since stays. Then the wrapper and the own backup go.
+    /// user set since stays. Then the wrapper and the backup go.
     pub fn uninstall_statusline(&self) -> anyhow::Result<()> {
         let current = self.read_settings()?;
         let wrapper = self.statusline_wrapper_path();
@@ -1487,7 +1479,7 @@ mod tests {
         fn installer(&self) -> ClaudeInstaller {
             ClaudeInstaller::new(
                 ClaudeHome::new(&self.0),
-                &DataPaths::from_home(&self.0),
+                &DataPaths::for_home(&self.0),
                 self.0.join("sidecars"),
             )
         }
@@ -1617,7 +1609,7 @@ mod tests {
         permission: Tri,
         rate: Tri,
     ) {
-        let data = DataPaths::from_home(&home.0);
+        let data = DataPaths::for_home(&home.0);
         cx.update(|cx| {
             settings::store::install(cx, Some(data));
             settings::update(cx, |s| {

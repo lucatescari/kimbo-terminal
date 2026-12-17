@@ -20,20 +20,15 @@ fn string_value(plist: &str, key: &str) -> Option<String> {
 }
 
 #[test]
-fn both_info_plists_explain_the_microphone() {
-    for rel in ["packaging/Info.plist", "packaging/kimbo/Info.plist"] {
-        let text = string_value(&read(rel), "NSMicrophoneUsageDescription")
-            .unwrap_or_else(|| panic!("{rel} has no NSMicrophoneUsageDescription"));
-        assert!(!text.trim().is_empty(), "{rel}: empty microphone text");
-        assert!(
-            !text.contains('\u{2014}'),
-            "{rel}: em dash in user-facing text"
-        );
-        assert!(
-            !text.contains("Kimbo Next"),
-            "{rel}: the crossover build may not say Next"
-        );
-    }
+fn the_info_plist_explains_the_microphone() {
+    let text = string_value(
+        &read("packaging/Info.plist"),
+        "NSMicrophoneUsageDescription",
+    )
+    .expect("Info.plist has no NSMicrophoneUsageDescription");
+    assert!(!text.trim().is_empty(), "empty microphone text");
+    assert!(!text.contains('\u{2014}'), "em dash in user-facing text");
+    assert!(!text.contains("Kimbo Next"), "the app may not say Next");
 }
 
 #[test]

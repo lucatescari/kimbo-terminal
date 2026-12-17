@@ -1,7 +1,7 @@
 //! Kimbo: the mascot badge (shown or not, its corner), its skin
-//! (Choose your Kimbo, a Kimbo Next setting) and the shell integration
+//! (Choose your Kimbo, new in Kimbo 2) and the shell integration
 //! switch. Turning the integration on writes today's three
-//! scripts to the own data folder off the UI thread, then shows the line
+//! scripts to the data folder off the UI thread, then shows the line
 //! to add to the shell's rc file with a Copy button.
 
 use std::cell::RefCell;
@@ -27,7 +27,7 @@ use crate::settings_ui::SettingsView;
 const SHOW: &str = "Show Kimbo";
 const CORNER: &str = "Corner";
 const SHELL: &str = "Enable shell integration";
-/// The skin picker's section (a Kimbo Next setting).
+/// The skin picker's section (new in Kimbo 2).
 pub const SKIN_SECTION: &str = "Choose your Kimbo";
 /// A skin card's picture box (the mascot contained in it).
 const SKIN_PICTURE: (f32, f32) = (96.0, 83.0);

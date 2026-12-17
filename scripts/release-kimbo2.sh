@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Kimbo 2 release script: ships the Rust rewrite (kimbo-next/, built with
-# `--features crossover`) as "Kimbo" on today's UNSTABLE channel, so the
+# Kimbo 2 release script: ships the Rust rewrite (kimbo-next/) as "Kimbo"
+# on today's UNSTABLE channel, so the
 # Tauri app (1.x) on that channel updates itself to it through its own
 # updater.
 #
@@ -36,9 +36,8 @@ set -euo pipefail
 # KIMBO2_BASE (default 2.0.0), KIMBO2_MANIFEST_URL (file:// allowed, for
 # tests; --dry-run only), KIMBO_TAURI_CLI (path to the tauri CLI).
 #
-# Gates: fmt, clippy (default and crossover), the crossover build's lib
-# tests, the windowless tests/crossover.rs and data_rule_script.rs, and
-# the data rule. The GUI test targets (pixels, AppKit) are NOT run: they
+# Gates: fmt, clippy, the lib tests, the windowless tests/system_writes.rs
+# and data_rule_script.rs, and the data rule. The GUI test targets (pixels, AppKit) are NOT run: they
 # open windows. Run one release at a time.
 
 RED='\033[0;31m'
@@ -192,11 +191,10 @@ echo -e "${CYAN}Running gates...${NC}"
   cd "$NEXT_DIR"
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo clippy --workspace --all-targets --features crossover -- -D warnings
-  cargo test --lib --features crossover
+  cargo test --lib
   # Both run on gpui's headless test platform or as plain processes: no
   # window opens. The GUI targets are left out on purpose.
-  cargo test --features crossover --test crossover --test data_rule_script
+  cargo test --test system_writes --test data_rule_script
   scripts/check-data-rule.sh
 )
 fi
@@ -259,8 +257,8 @@ SIDECARS="$TMP/sidecars"
 mkdir -p "$SIDECARS"
 cp "$REPO_ROOT/target/release/kimbo-claude-statusline" "$REPO_ROOT/target/release/kimbo-claude-notify" "$SIDECARS/"
 
-echo -e "${CYAN}Building Kimbo 2 (kimbo-next, --features crossover)...${NC}"
-(cd "$NEXT_DIR" && cargo build --release --features crossover)
+echo -e "${CYAN}Building Kimbo 2 (kimbo-next)...${NC}"
+(cd "$NEXT_DIR" && cargo build --release)
 cp "$NEXT_DIR/target/release/kimbo-next" "$TMP/kimbo"
 
 # ---- Step 6: bundle -------------------------------------------------------
@@ -438,7 +436,7 @@ DMG_ARGS=()
 echo -e "${CYAN}Bundling DMG...${NC}"
 scripts/dmg/bundle_dmg.sh \
   --volname "Kimbo" \
-  --volicon "$NEXT_DIR/packaging/kimbo/Kimbo.icns" \
+  --volicon "$NEXT_DIR/packaging/Kimbo.icns" \
   --background scripts/dmg/dmg-background.tiff \
   --icon-size 128 \
   --text-size 13 \

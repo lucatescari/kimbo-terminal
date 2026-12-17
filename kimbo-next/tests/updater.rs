@@ -4,7 +4,7 @@
 //! release key, and `verify` is called with the test public key.
 
 use kimbo_next::updater::download::{download_with, fetch_manifest_with, Net, Progress};
-use kimbo_next::updater::manifest::{ArtifactKind, Release};
+use kimbo_next::updater::manifest::Release;
 use kimbo_next::updater::verify::{verify_with, Verified};
 use kimbo_next::updater::UpdateError;
 use sha2::{Digest, Sha256};
@@ -13,8 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const DMG: &str = "Kimbo-Next_0.1.4_aarch64.dmg";
-const UNVERIFIED: &str = "Kimbo-Next_0.1.4_aarch64.dmg.unverified";
+const TARBALL: &str = "Kimbo_0.1.4_aarch64.app.tar.gz";
+const UNVERIFIED: &str = "Kimbo_0.1.4_aarch64.app.tar.gz.unverified";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -90,12 +90,11 @@ impl Server {
         Release {
             version: "0.1.4".into(),
             build_id: Some("abc1234".into()),
-            url: self.url(&format!("next/{DMG}")),
+            url: self.url(&format!("v0.1.4/{TARBALL}")),
             size: Some(body.len() as u64),
             sha256: Some(sha_hex(&body)),
             signature: sig_text("payload.sig"),
             notes: None,
-            kind: ArtifactKind::Dmg,
         }
     }
 }
@@ -129,21 +128,21 @@ fn handle(mut stream: TcpStream, mode: Mode, port: u16) {
     }
     let text = String::from_utf8_lossy(&req);
     let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
-    if path == "/next.json" {
+    if path == "/latest.json" {
         return respond(&mut stream, "200 OK", "", b"{\"version\":\"0.1.4\"}");
     }
     if path == "/away.json" {
         return respond(
             &mut stream,
             "302 Found",
-            &format!("Location: http://localhost:{port}/next.json\r\n"),
+            &format!("Location: http://localhost:{port}/latest.json\r\n"),
             b"",
         );
     }
-    if path == "/real.dmg" {
+    if path == "/real.tar.gz" {
         return respond(&mut stream, "200 OK", "", &payload());
     }
-    if path != format!("/next/{DMG}") {
+    if path != format!("/v0.1.4/{TARBALL}") {
         return respond(&mut stream, "404 Not Found", "", b"not found");
     }
     let mut body = payload();
@@ -174,7 +173,7 @@ fn handle(mut stream: TcpStream, mode: Mode, port: u16) {
         Mode::RedirectOutside => respond(
             &mut stream,
             "302 Found",
-            &format!("Location: http://localhost:{port}/real.dmg\r\n"),
+            &format!("Location: http://localhost:{port}/real.tar.gz\r\n"),
             b"",
         ),
     }
@@ -225,7 +224,7 @@ fn good_download_verifies() {
     let server = Server::start(Mode::Good);
     let dir = temp_dir("good");
     // An older download in the folder goes when a new one starts.
-    std::fs::write(dir.join("Kimbo-Next_0.1.3_aarch64.dmg"), b"old").unwrap();
+    std::fs::write(dir.join("Kimbo_0.1.3_aarch64.app.tar.gz"), b"old").unwrap();
     let release = server.release();
     let mut events: Vec<Progress> = Vec::new();
     let cancel = AtomicBool::new(false);
@@ -242,9 +241,9 @@ fn good_download_verifies() {
     assert_eq!(files_in(&dir), vec![UNVERIFIED.to_string()]);
     let verified = verify_with(file, &release, &test_pubkey(), ok_check).expect("it verifies");
     let path = verified.path().to_path_buf();
-    assert_eq!(path, dir.join(DMG));
+    assert_eq!(path, dir.join(TARBALL));
     assert_eq!(std::fs::read(&path).unwrap(), payload(), "bytes on disk");
-    assert_eq!(files_in(&dir), vec![DMG.to_string()]);
+    assert_eq!(files_in(&dir), vec![TARBALL.to_string()]);
 
     let size = payload().len() as u64;
     assert!(events.len() >= 2, "several progress events: {events:?}");
@@ -341,10 +340,10 @@ fn redirect_outside_allowlist_is_refused() {
     let r = fetch_manifest_with(&server.url("away.json"), &local_net());
     assert!(r.is_err(), "{r:?}");
     // A same-host manifest is fetched.
-    let body = fetch_manifest_with(&server.url("next.json"), &local_net()).unwrap();
+    let body = fetch_manifest_with(&server.url("latest.json"), &local_net()).unwrap();
     assert_eq!(body, b"{\"version\":\"0.1.4\"}");
     // Production settings refuse plain http before connecting.
-    let r = fetch_manifest_with(&server.url("next.json"), &Net::github());
+    let r = fetch_manifest_with(&server.url("latest.json"), &Net::github());
     assert!(r.is_err(), "{r:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -378,7 +377,7 @@ fn planted_part_symlink_is_not_followed() {
     let outside = temp_dir("symlink-victim");
     let victim = outside.join("victim");
     std::fs::write(&victim, b"keep me").unwrap();
-    std::os::unix::fs::symlink(&victim, dir.join(format!("{DMG}.part"))).unwrap();
+    std::os::unix::fs::symlink(&victim, dir.join(format!("{TARBALL}.part"))).unwrap();
     let cancel = AtomicBool::new(false);
     let release = server.release();
     let verified = fetch_and_verify(&release, &dir, &mut |_| {}, &cancel).expect("downloads");
@@ -397,10 +396,11 @@ fn planted_part_symlink_is_not_followed() {
 #[path = "support/update_server.rs"]
 mod update_server;
 
-/// The preview's flows (the crossover build follows today's channels;
-/// tests/crossover.rs covers it).
-#[cfg(not(feature = "crossover"))]
-mod preview {
+/// The update flow as the user sees it: the launch toast, the About
+/// page's status line, a failed safety check and an offline check, over
+/// `latest.json` and the tarball fixture. tests/system_writes.rs covers
+/// the install itself (staging, the swap, the restart).
+mod ui {
     use super::*;
 
     use super::update_server as us;
@@ -408,24 +408,46 @@ mod preview {
     use kimbo_next::settings_ui::SettingsPage;
     use kimbo_next::updater::UpdateUi;
     use kimbo_next::KimboWindow;
+    use std::os::unix::fs::PermissionsExt;
 
-    /// `next.json` as scripts/release-next.sh writes it, for `version`'s DMG
-    /// with `dmg`'s size and sha256 and the signature in `sig`.
-    fn next_json_for(version: &str, dmg: &[u8], sig: &str) -> Vec<u8> {
+    /// `latest.json` for `version`'s tarball, signed with `sig`.
+    fn latest_json_for(version: &str, sig: &str) -> Vec<u8> {
         serde_json::json!({
-        "version": version,
-        "build_id": "abc1234",
-        "pub_date": "2026-12-15T10:00:00Z",
-        "url": format!(
-            "https://github.com/lucatescari/kimbo-terminal/releases/download/next/Kimbo-Next_{version}_aarch64.dmg"
-        ),
-        "size": dmg.len(),
-        "sha256": us::sha_hex(dmg),
-        "signature": us::sig_b64(sig),
-        "min_macos": "13.0",
-    })
-    .to_string()
-    .into_bytes()
+            "version": format!("v{version}"),
+            "notes": "notes",
+            "pub_date": "2026-12-15T10:00:00Z",
+            "platforms": {
+                "darwin-aarch64": {
+                    "signature": us::sig_b64(sig),
+                    "url": format!(
+                        "https://github.com/lucatescari/kimbo-terminal/releases/download/v{version}/Kimbo.app.tar.gz"
+                    ),
+                }
+            }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// The tarball route for `version`, as the test server serves it.
+    fn tarball_route(version: &str) -> String {
+        format!("v{version}/Kimbo.app.tar.gz")
+    }
+
+    /// A stand-in running app at `<tmp>/Kimbo.app`, so an install gets
+    /// past its first check and downloads.
+    fn running_bundle() -> PathBuf {
+        let app = us::temp_dir("bundle").join("Kimbo.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            "<plist><key>CFBundleShortVersionString</key><string>1.2.0</string></plist>",
+        )
+        .unwrap();
+        let exe = app.join("Contents/MacOS/kimbo");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app
     }
 
     fn open_about(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) {
@@ -459,20 +481,20 @@ mod preview {
         handle.update(vcx, |root, _, _| root.toasts()).unwrap()
     }
 
-    /// A newer next.json: one sticky toast "Update available: v0.1.5" in one
-    /// of two windows, still there later; a click opens Settings at About.
+    /// A newer latest.json: one sticky toast "Update available: v1.3.0" in
+    /// one of two windows, still there later; a click opens Settings at
+    /// About.
     #[gpui::test]
     async fn launch_check_toasts_once(cx: &mut TestAppContext) {
-        let dmg = payload();
         let server = us::UpServer::start(vec![(
-            "next.json",
-            us::Route::Body(next_json_for("0.1.5", &dmg, "payload.sig")),
+            "latest.json",
+            us::Route::Body(latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig")),
         )]);
         let base = server.base();
-        us::install_app(cx, |home| us::env_for(&base, home, "0.1.4"));
+        us::install_app(cx, |home| us::env_for(&base, home, "1.2.0"));
         let (a, mut vcx_a) = us::open(cx).await;
         let (b, mut vcx_b) = us::open(cx).await;
-        assert_eq!(server.hits("next.json"), 0, "no check before the delay");
+        assert_eq!(server.hits("latest.json"), 0, "no check before the delay");
         vcx_a
             .executor()
             .advance_clock(std::time::Duration::from_secs(5));
@@ -487,9 +509,9 @@ mod preview {
         us::draw(&mut vcx_b);
         let shown = all(&mut vcx_a, &mut vcx_b);
         assert_eq!(shown.len(), 1, "one toast for the app: {shown:?}");
-        assert_eq!(shown[0].message, "Update available: v0.1.5");
+        assert_eq!(shown[0].message, "Update available: v1.3.0");
         assert_eq!(shown[0].detail.as_deref(), Some("Click to install"));
-        assert_eq!(server.hits("next.json"), 1, "one check");
+        assert_eq!(server.hits("latest.json"), 1, "one check");
         // Sticky; a later check (cached) does not toast again.
         vcx_a
             .executor()
@@ -497,7 +519,7 @@ mod preview {
         vcx_a.update(|_, cx| kimbo_next::updater::state::check(cx, false));
         us::draw(&mut vcx_a);
         assert_eq!(all(&mut vcx_a, &mut vcx_b).len(), 1);
-        assert_eq!(server.hits("next.json"), 1, "the result is kept");
+        assert_eq!(server.hits("latest.json"), 1, "the result is kept");
 
         // The toast is in the window in front (B, opened last).
         assert_eq!(toasts(&mut vcx_b, b).len(), 1, "in the active window");
@@ -509,31 +531,32 @@ mod preview {
             })
             .unwrap();
         assert_eq!(page, Some(SettingsPage::About), "the click opens About");
-        assert_eq!(
-            updates_line(&mut vcx_b, b),
-            "Kimbo Next 0.1.5 is available. You have 0.1.4."
-        );
+        assert_eq!(updates_line(&mut vcx_b, b), "v1.3.0 is available.");
     }
 
-    /// Two windows, one download: started from A's About, B's About shows the
-    /// same "Downloading N%" and then the same final state; the DMG is
-    /// fetched once.
+    /// Two windows, one download: started from A's About, B's About shows
+    /// the same download line; Cancel in B stops it for both, offers
+    /// the release again, and the tarball was fetched once.
     #[gpui::test]
     async fn two_windows_share_one_download(cx: &mut TestAppContext) {
-        let dmg = payload();
+        let tarball = us::read_fixture("app-1.3.0.tar.gz");
         let gate = std::sync::Arc::new(AtomicBool::new(false));
+        let route = tarball_route("1.3.0");
         let server = us::UpServer::start(vec![
             (
-                "next.json",
-                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
+                "latest.json",
+                us::Route::Body(latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig")),
             ),
-            (
-                "next/Kimbo-Next_0.1.4_aarch64.dmg",
-                us::Route::Gated(dmg.clone(), gate.clone()),
-            ),
+            (route.as_str(), us::Route::Gated(tarball, gate.clone())),
         ]);
         let base = server.base();
-        us::install_app(cx, |home| us::env_for(&base, home, "0.1.3"));
+        let bundle = running_bundle();
+        let for_env = bundle.clone();
+        let home = us::install_app(cx, move |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.bundle = Some(for_env);
+            env
+        });
         let (a, mut vcx_a) = us::open(cx).await;
         let (b, mut vcx_b) = us::open(cx).await;
         open_about(&mut vcx_b, b);
@@ -547,136 +570,79 @@ mod preview {
         us::wait_until(&mut vcx_a, "the release", |vcx| {
             matches!(us::status(vcx), UpdateUi::Available(_))
         });
-        assert_eq!(
-            updates_line(&mut vcx_b, b),
-            "Kimbo Next 0.1.4 is available. You have 0.1.3."
-        );
-        us::click_on(&mut vcx_a, "button:Download update");
+        assert_eq!(updates_line(&mut vcx_b, b), "v1.3.0 is available.");
+        us::click_on(&mut vcx_a, "button:Download & install");
         us::wait_until(&mut vcx_b, "B showing the download", |vcx| {
-            let line = updates_line(vcx, b);
-            line.starts_with("Downloading ") && line.contains('%')
+            // latest.json has no size: "Downloading…" with no percent.
+            updates_line(vcx, b).starts_with("Downloading")
         });
         let line_b = updates_line(&mut vcx_b, b);
         assert_eq!(updates_line(&mut vcx_a, a), line_b, "both show the same");
-        assert!(
-            line_b.ends_with(" of 0.2 MB") || line_b.ends_with(" of 0.3 MB"),
-            "{line_b}"
-        );
         assert!(
             us::drawn(&mut vcx_b, "about-update-progress"),
             "B draws the bar"
         );
         assert!(us::drawn(&mut vcx_b, "button:Cancel"));
-        assert!(!us::drawn(&mut vcx_b, "button:Download update"));
+        assert!(!us::drawn(&mut vcx_b, "button:Download & install"));
         // Starting again from B while it runs starts nothing.
         vcx_b.update(|_, cx| kimbo_next::updater::state::start_install(cx));
 
+        us::click_on(&mut vcx_b, "button:Cancel");
         gate.store(true, Ordering::SeqCst);
-        us::wait_until(&mut vcx_b, "the installer opened", |vcx| {
-            us::status(vcx) == UpdateUi::Opened
-        });
-        let done = "The installer is open. Drag Kimbo Next to Applications.";
-        assert_eq!(updates_line(&mut vcx_b, b), done);
-        assert_eq!(updates_line(&mut vcx_a, a), done);
-        assert!(us::drawn(&mut vcx_b, "button:Show in Finder"));
-        assert_eq!(
-            server.hits("next/Kimbo-Next_0.1.4_aarch64.dmg"),
-            1,
-            "one download"
-        );
-    }
-
-    /// Ready, then opened: the verified DMG in the temp caches folder, marked
-    /// quarantined, handed to the opener; nothing else left there; the app
-    /// bundle is untouched.
-    #[gpui::test]
-    async fn preview_opens_the_verified_dmg(cx: &mut TestAppContext) {
-        let dmg = payload();
-        let server = us::UpServer::start(vec![
-            (
-                "next.json",
-                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
-            ),
-            (
-                "next/Kimbo-Next_0.1.4_aarch64.dmg",
-                us::Route::Body(dmg.clone()),
-            ),
-        ]);
-        let base = server.base();
-        let bundle = us::temp_dir("bundle").join("Kimbo Next.app");
-        std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        std::fs::write(bundle.join("Contents/Info.plist"), "v0.1.3").unwrap();
-        let bundle_for_env = bundle.clone();
-        let home = us::install_app(cx, move |home| {
-            let mut env = us::env_for(&base, home, "0.1.3");
-            env.bundle = Some(bundle_for_env);
-            env
-        });
-        let (_a, mut vcx) = us::open(cx).await;
-        vcx.update(|_, cx| kimbo_next::updater::state::check(cx, true));
-        us::wait_until(&mut vcx, "the release", |vcx| {
+        us::wait_until(&mut vcx_b, "the release offered again", |vcx| {
             matches!(us::status(vcx), UpdateUi::Available(_))
         });
-        vcx.update(|_, cx| kimbo_next::updater::state::start_install(cx));
-        us::wait_until(&mut vcx, "opened", |vcx| {
-            us::status(vcx) == UpdateUi::Opened
-        });
-
-        let cache = home.join("Library/Caches/com.kimbo.terminal.next/updates");
-        let want = cache.join(DMG);
-        let opened = vcx.update(|_, cx| kimbo_next::updater::state::opened_path(cx));
-        assert_eq!(opened.as_deref(), Some(want.as_path()));
-        assert_eq!(us::opened_under(&home), vec![want.clone()], "opened once");
-        assert_eq!(std::fs::read(&want).unwrap(), dmg, "the verified bytes");
-        let xattr = std::process::Command::new("/usr/bin/xattr")
-            .args(["-p", "com.apple.quarantine"])
-            .arg(&want)
-            .output()
-            .unwrap();
-        assert!(xattr.status.success(), "quarantined");
-        assert!(
-            String::from_utf8_lossy(&xattr.stdout).starts_with("0081;"),
-            "{}",
-            String::from_utf8_lossy(&xattr.stdout)
-        );
-        assert_eq!(
-            files_in(&cache),
-            vec![DMG.to_string()],
-            "no part or unverified file"
-        );
+        assert_eq!(updates_line(&mut vcx_b, b), "v1.3.0 is available.");
+        assert_eq!(updates_line(&mut vcx_a, a), "v1.3.0 is available.");
+        assert!(us::drawn(&mut vcx_a, "button:Download & install"));
+        assert_eq!(server.hits(&route), 1, "one download");
+        let cache = home.join("Library/Caches/com.kimbo.terminal/updates");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !files_in(&cache).is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the cancelled download is left: {:?}",
+                files_in(&cache)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_eq!(
             std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap(),
-            "v0.1.3",
+            "<plist><key>CFBundleShortVersionString</key><string>1.2.0</string></plist>",
             "the app bundle is untouched"
         );
     }
 
-    /// A download whose signature does not match (its sha256 does: the
-    /// manifest was made for the tampered bytes): a toast, the unverified
-    /// file deleted, nothing opened, Try again offered.
+    /// A download whose signature does not match (latest.json has no
+    /// sha256, so the signature alone catches it): a toast, the unverified
+    /// file deleted, the app untouched, Try again offered.
     #[gpui::test]
     async fn failed_check_toasts_and_deletes_the_download(cx: &mut TestAppContext) {
-        let mut dmg = payload();
-        dmg[1000] ^= 0x01;
+        let mut tarball = us::read_fixture("app-1.3.0.tar.gz");
+        tarball[100] ^= 0x01;
+        let route = tarball_route("1.3.0");
         let server = us::UpServer::start(vec![
             (
-                "next.json",
-                us::Route::Body(next_json_for("0.1.4", &dmg, "payload.sig")),
+                "latest.json",
+                us::Route::Body(latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig")),
             ),
-            (
-                "next/Kimbo-Next_0.1.4_aarch64.dmg",
-                us::Route::Body(dmg.clone()),
-            ),
+            (route.as_str(), us::Route::Body(tarball)),
         ]);
         let base = server.base();
-        let home = us::install_app(cx, |home| us::env_for(&base, home, "0.1.3"));
+        let bundle = running_bundle();
+        let for_env = bundle.clone();
+        let home = us::install_app(cx, move |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.bundle = Some(for_env);
+            env
+        });
         let (a, mut vcx) = us::open(cx).await;
         open_about(&mut vcx, a);
         us::click_on(&mut vcx, "button:Check for updates");
         us::wait_until(&mut vcx, "the release", |vcx| {
             matches!(us::status(vcx), UpdateUi::Available(_))
         });
-        us::click_on(&mut vcx, "button:Download update");
+        us::click_on(&mut vcx, "button:Download & install");
         us::wait_until(&mut vcx, "the failure", |vcx| {
             matches!(us::status(vcx), UpdateUi::Failed(_))
         });
@@ -685,33 +651,37 @@ mod preview {
         let shown = toasts(&mut vcx, a);
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert_eq!(shown[0].message, safety);
-        assert_eq!(updates_line(&mut vcx, a), safety);
+        assert_eq!(
+            updates_line(&mut vcx, a),
+            format!("Update failed: {safety}")
+        );
         assert!(us::drawn(&mut vcx, "button:Try again"));
-        let cache = home.join("Library/Caches/com.kimbo.terminal.next/updates");
+        let cache = home.join("Library/Caches/com.kimbo.terminal/updates");
         assert_eq!(
             files_in(&cache),
             Vec::<String>::new(),
             "the download is gone"
         );
-        assert!(us::opened_under(&home).is_empty(), "nothing opened");
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap(),
+            "<plist><key>CFBundleShortVersionString</key><string>1.2.0</string></plist>",
+            "the app bundle is untouched"
+        );
     }
 
-    /// The server is down: "Couldn't check for the preview (offline?)" and
-    /// Try again, which checks again.
+    /// The server is down: "Couldn't check (offline?)" and Try again,
+    /// which checks again.
     #[gpui::test]
     async fn offline_shows_try_again(cx: &mut TestAppContext) {
         let base = us::dead_base();
-        us::install_app(cx, |home| us::env_for(&base, home, "0.1.4"));
+        us::install_app(cx, |home| us::env_for(&base, home, "1.2.0"));
         let (a, mut vcx) = us::open(cx).await;
         open_about(&mut vcx, a);
         us::click_on(&mut vcx, "button:Check for updates");
         us::wait_until(&mut vcx, "the failure", |vcx| {
             matches!(us::status(vcx), UpdateUi::Failed(_))
         });
-        assert_eq!(
-            updates_line(&mut vcx, a),
-            "Couldn't check for the preview (offline?)"
-        );
+        assert_eq!(updates_line(&mut vcx, a), "Couldn't check (offline?)");
         assert!(
             toasts(&mut vcx, a).is_empty(),
             "a failed check is not a toast"

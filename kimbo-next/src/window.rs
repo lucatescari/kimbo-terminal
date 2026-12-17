@@ -68,10 +68,10 @@ const WINDOW_TITLE: &str = crate::APP_NAME;
 pub const MAX_TITLE_LABEL_CHARS: usize = 60;
 
 /// The title the OS shows for a window whose tab in front is labelled
-/// `label`: `<label> · Kimbo Next`. The label comes from programs (a tab
+/// `label`: `<label> · Kimbo`. The label comes from programs (a tab
 /// title) or folder names, so it is untrusted: control and bidi characters
 /// are dropped, it is cut to [`MAX_TITLE_LABEL_CHARS`] characters (an
-/// ellipsis marks the cut) and an empty label gives `Kimbo Next` alone.
+/// ellipsis marks the cut) and an empty label gives `Kimbo` alone.
 pub fn window_title(label: &str) -> String {
     let clean: String = label
         .chars()
@@ -1596,9 +1596,8 @@ impl KimboWindow {
         true
     }
 
-    /// Saves the session to Kimbo Next's own `session.json` (through
-    /// `DataPaths`, never today's file) when it changed since the last
-    /// save. The snapshot is taken here; the write runs on a background
+    /// Saves the session to `session.json` (through `DataPaths`) when it
+    /// changed since the last save. The snapshot is taken here; the write runs on a background
     /// thread. Returns the write, or `None` when nothing changed, there is
     /// no tab, or no `Startup` global.
     pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {

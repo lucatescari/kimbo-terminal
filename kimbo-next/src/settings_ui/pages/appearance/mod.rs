@@ -1,6 +1,6 @@
 //! Appearance: density, the app icon, the window (opacity), the cursor,
 //! notifications and the themes (today's page, plus App icon, Pane border
-//! and Fit tabs, Kimbo Next settings; Window and Cursor moved here from
+//! and Fit tabs, new in Kimbo 2; Window and Cursor moved here from
 //! General and Advanced). The mascot's skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
@@ -26,17 +26,14 @@ use gallery::Gallery;
 use grid::{Grid, THEME};
 
 const DENSITY: &str = "Density";
-/// The Dock icon row (a Kimbo Next setting).
+/// The Dock icon row (new in Kimbo 2).
 pub const APP_ICON: &str = "App icon";
-/// The App icon row's note, naming this build.
-pub const APP_ICON_DESC: &str = if cfg!(feature = "crossover") {
-    "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open."
-} else {
-    "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo Next is open."
-};
-/// The single pane border switch (a Kimbo Next setting).
+/// The App icon row's note.
+pub const APP_ICON_DESC: &str =
+    "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open.";
+/// The single pane border switch (new in Kimbo 2).
 pub const PANE_BORDER: &str = "Border around a single pane";
-/// The fitted tabs switch (a Kimbo Next setting).
+/// The fitted tabs switch (new in Kimbo 2).
 pub const FIT_TABS: &str = "Fit tabs to their titles";
 /// The window opacity slider.
 const OPACITY: &str = "Background opacity";

@@ -9,8 +9,8 @@
 //! ([`ClaudeMonitor::pane_for_session`]); anything else is dropped.
 //! [`NotifyRouter::route`] is today's `handleNotifyEvent` order.
 //!
-//! The preview build has no caller of [`deliver`] outside tests: the
-//! events come from the crossover build's socket.
+//! The events come from the notification socket
+//! (`claude::notify_socket`).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

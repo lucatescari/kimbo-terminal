@@ -6,12 +6,12 @@
 //! catppuccin-latte), Import from file and Create theme.
 //!
 //! Every test installs the settings store and the theme library on a
-//! temporary `HOME` holding two own themes (`forest`, dark, by
-//! RubenNunez, green accent; `lightroot`, light) and one in today's
-//! folder (`nord`). Panes run a real `/bin/sh` (`TerminalLaunch::
-//! isolated_sh`). The assertions read what the user sees: where the cards
-//! are drawn, which cards are drawn, the files on disk, the colour the
-//! other window's terminal paints.
+//! temporary `HOME` holding three themes in the data folder: `forest`
+//! (dark, by RubenNunez, green accent) and `lightroot` (light) in the
+//! current format, and `nord` in Kimbo 1's format. Panes run a real
+//! `/bin/sh` (`TerminalLaunch::isolated_sh`). The assertions read what
+//! the user sees: where the cards are drawn, which cards are drawn, the
+//! files on disk, the colour the other window's terminal paints.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -53,10 +53,10 @@ impl Drop for TempHome {
 }
 
 fn own_themes(home: &std::path::Path) -> std::path::PathBuf {
-    home.join("Library/Application Support/kimbo-next/themes")
+    home.join("Library/Application Support/kimbo/themes")
 }
 
-/// The three themes: two own, one in today's folder.
+/// The three themes: two in the current format, one in Kimbo 1's.
 fn write_themes(home: &std::path::Path) {
     let own = own_themes(home);
     std::fs::create_dir_all(&own).unwrap();
@@ -72,13 +72,11 @@ fn write_themes(home: &std::path::Path) {
         r##"{"name":"lightroot","base":"light","tokens":{"bg":"#f4f1ea"}}"##,
     )
     .unwrap();
-    let legacy = home.join("Library/Application Support/kimbo/themes");
-    std::fs::create_dir_all(&legacy).unwrap();
     let mut nord = kimbo_config::JsonTheme::builtin("kimbo-dark").expect("builtin theme");
     nord.name = "Nord".into();
     nord.theme_type = "dark".into();
     std::fs::write(
-        legacy.join("nord.json"),
+        own.join("nord.json"),
         serde_json::to_vec_pretty(&nord).unwrap(),
     )
     .unwrap();
@@ -103,7 +101,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
-        let data = DataPaths::from_home(&home);
+        let data = DataPaths::for_home(&home);
         kimbo_next::settings::store::install(cx, Some(data.clone()));
         ThemeLibrary::init(cx, data);
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
@@ -501,8 +499,8 @@ async fn uninstall_needs_two_clicks_within_three_seconds(cx: &mut TestAppContext
     );
     assert_eq!(theme_slug(&mut vcx_a), "kimbo-dark");
 
-    // Today's folder and the built-ins offer no X.
-    for slug in ["nord", "kimbo-dark", "kimbo-classic-light"] {
+    // The built-ins offer no X.
+    for slug in ["kimbo-dark", "kimbo-classic-light"] {
         hover(&mut vcx_a, &format!("theme-card-{slug}"));
         assert!(
             drawn(&mut vcx_a, &format!("theme-uninstall-{slug}")).is_none(),
@@ -609,8 +607,8 @@ async fn keyboard_uninstall_with_delete_on_a_focused_card(cx: &mut TestAppContex
     assert!(!cards_drawn(&mut vcx).contains(&"forest"));
     assert_eq!(theme_slug(&mut vcx), "kimbo-dark");
 
-    // A built-in and a theme in today's folder offer nothing.
-    for (label, slug) in [("Kimbo Dark", "kimbo-dark"), ("Nord", "nord")] {
+    // A built-in offers nothing.
+    for (label, slug) in [("Kimbo Dark", "kimbo-dark"), ("Kimbo Light", "kimbo-light")] {
         tab_to(&mut vcx, &view, label);
         assert!(value_shown(&mut vcx, &view, &format!("theme-uninstall-{slug}")).is_none());
         vcx.simulate_keystrokes("backspace");

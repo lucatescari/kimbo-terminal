@@ -1242,7 +1242,7 @@ async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
 
 // ---- Task 18: rename a tab ----
 
-/// Like [`install`], with a `Startup` whose own data folder is `own`, so the
+/// Like [`install`], with a `Startup` whose data folder is `own`, so the
 /// window saves `session.json` there.
 fn install_saving(cx: &mut TestAppContext, script: Option<&str>) -> PathBuf {
     let home = install(cx, script);
@@ -1252,7 +1252,7 @@ fn install_saving(cx: &mut TestAppContext, script: Option<&str>) -> PathBuf {
         cx.set_global(kimbo_next::WindowControls::recording());
         cx.set_global(kimbo_next::QuitRequests::default());
         cx.set_global(kimbo_next::startup::Startup::load(
-            kimbo_next::data::DataPaths::new(home.join("legacy"), own.clone()),
+            kimbo_next::data::DataPaths::new(own.clone()),
             &kimbo_next::settings::model::Settings::defaults(),
         ));
     });
@@ -1342,10 +1342,9 @@ async fn quit_and_restore(
     assert!(own.join("session.json").exists(), "Quit wrote the session");
     let _ = handle.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
-    let home = own.parent().unwrap().to_path_buf();
     cx.update(|cx| {
         cx.set_global(kimbo_next::startup::Startup::load(
-            kimbo_next::data::DataPaths::new(home.join("legacy"), own.to_path_buf()),
+            kimbo_next::data::DataPaths::new(own.to_path_buf()),
             &kimbo_next::settings::model::Settings::defaults(),
         ));
     });
@@ -1583,7 +1582,7 @@ fn bell_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         kimbo_next::settings::store::install(
             cx,
-            Some(kimbo_next::data::DataPaths::from_home(&home)),
+            Some(kimbo_next::data::DataPaths::for_home(&home)),
         );
     });
 }

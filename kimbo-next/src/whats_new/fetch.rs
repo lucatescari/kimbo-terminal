@@ -23,7 +23,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub fn notes_file(channel: Channel) -> &'static str {
     match channel {
         Channel::Stable => "stable.md",
-        Channel::Unstable | Channel::Next => "unstable.md",
+        Channel::Unstable => "unstable.md",
     }
 }
 
@@ -113,6 +113,5 @@ mod tests {
     fn notes_file_per_channel() {
         assert_eq!(notes_file(Channel::Stable), "stable.md");
         assert_eq!(notes_file(Channel::Unstable), "unstable.md");
-        assert_eq!(notes_file(Channel::Next), "unstable.md");
     }
 }
