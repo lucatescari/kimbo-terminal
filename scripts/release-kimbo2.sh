@@ -32,6 +32,7 @@ set -euo pipefail
 # (releases/latest/download/latest.json) stays on 1.x.
 #
 # Environment: KIMBO_ALLOW_DIRTY=1, KIMBO_SKIP_AUDIT=1 (as release.sh),
+# KIMBO_SKIP_GATES=1 (no fmt, clippy or tests: the owner's call),
 # KIMBO2_BASE (default 2.0.0), KIMBO2_MANIFEST_URL (file:// allowed, for
 # tests; --dry-run only), KIMBO_TAURI_CLI (path to the tauri CLI).
 #
@@ -183,6 +184,9 @@ else
 fi
 
 # ---- Step 3: gates (windowless only) -------------------------------------
+if [[ "${KIMBO_SKIP_GATES:-}" == "1" ]]; then
+  echo -e "${YELLOW}Skipping gates (KIMBO_SKIP_GATES=1).${NC}"
+else
 echo -e "${CYAN}Running gates...${NC}"
 (
   cd "$NEXT_DIR"
@@ -195,6 +199,7 @@ echo -e "${CYAN}Running gates...${NC}"
   cargo test --features crossover --test crossover --test data_rule_script
   scripts/check-data-rule.sh
 )
+fi
 
 # ---- Step 4: version ------------------------------------------------------
 echo -e "${CYAN}Reading the unstable channel...${NC}"
