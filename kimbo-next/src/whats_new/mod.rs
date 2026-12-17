@@ -6,13 +6,19 @@
 //! environment nothing is fetched (tests install their own, or none). The
 //! first window to open starts one check: after the launch delay it reads
 //! the record and the channel's notes on the background executor, then
-//! shows the entries [`pick::pick`] chooses. The record is written when the
-//! dialog is dismissed, or at once when there is nothing to show. A failed
+//! shows the entries [`pick::pick`] chooses in the bubble next to the badge
+//! ([`bubble`]); its Read all notes opens the full dialog ([`view`]). The
+//! record is written when the bubble, or the dialog it opened, is
+//! dismissed, or at once when there is nothing to show. A failed
 //! fetch records nothing, so the next launch tries again.
 
+pub mod bubble;
 pub mod fetch;
 pub mod notes;
+pub mod parts;
 pub mod pick;
+pub mod placement;
+pub mod rich;
 pub mod view;
 
 use std::sync::Arc;
@@ -156,7 +162,7 @@ pub fn window_opened(window: AnyWindowHandle, cx: &mut App) {
                 on_close(cx);
                 return;
             }
-            show(window, picked, env.loader(), Some(Box::new(on_close)), cx);
+            show_bubble(window, picked, env.loader(), Box::new(on_close), cx);
         });
     });
     cx.global_mut::<WhatsNewState>()._launch = Some(task);
@@ -184,7 +190,23 @@ pub fn open_latest(window: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
-/// Called once when the dialog is dismissed.
+/// After an update: the bubble next to the badge.
+fn show_bubble(
+    window: AnyWindowHandle,
+    entries: Vec<Entry>,
+    images: ImageLoader,
+    on_close: OnClose,
+    cx: &mut App,
+) {
+    let Some(handle) = window.downcast::<KimboWindow>() else {
+        return;
+    };
+    let _ = handle.update(cx, |root, window, cx| {
+        root.show_whats_new_bubble(entries, images, Some(on_close), window, cx)
+    });
+}
+
+/// Called once when What's new is dismissed.
 pub type OnClose = Box<dyn FnOnce(&mut App)>;
 
 fn show(

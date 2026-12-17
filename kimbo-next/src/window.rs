@@ -47,6 +47,7 @@ use crate::tabs::{Badge, PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
 use crate::welcome::{WelcomeEvent, WelcomeView};
+use crate::whats_new::bubble::{BubbleEvent, WhatsNewBubble};
 use crate::whats_new::notes::Entry;
 use crate::whats_new::view::{ImageLoader, WhatsNewEvent, WhatsNewView};
 use crate::QuitPending;
@@ -175,7 +176,14 @@ pub struct KimboWindow {
     whats_new_events: Option<Subscription>,
     /// What's new that arrived while the welcome was up: it shows when the
     /// welcome closes.
-    whats_new_pending: Option<(Vec<Entry>, ImageLoader, Option<crate::whats_new::OnClose>)>,
+    whats_new_pending: Option<WhatsNewPending>,
+    /// The What's new bubble next to the badge, while it is up, with the
+    /// entries and images "Read all notes" opens the dialog with.
+    whats_new_bubble: Option<(Entity<WhatsNewBubble>, Vec<Entry>, ImageLoader)>,
+    whats_new_bubble_events: Option<Subscription>,
+    /// Toasts that came while the bubble was up where they would meet it:
+    /// they show when it closes.
+    held_toasts: Vec<(ToastId, Toast)>,
     /// Called when the What's new up now is dismissed (the launch check
     /// records the version then).
     whats_new_on_close: Option<crate::whats_new::OnClose>,
@@ -593,6 +601,9 @@ impl KimboWindow {
             whats_new: None,
             whats_new_events: None,
             whats_new_pending: None,
+            whats_new_bubble: None,
+            whats_new_bubble_events: None,
+            held_toasts: Vec::new(),
             whats_new_on_close: None,
             confirm: None,
             _confirm_events: None,
@@ -1926,8 +1937,24 @@ impl KimboWindow {
 
     /// Shows `toast` in this window. A fifth live toast drops the oldest.
     pub fn show_toast(&mut self, toast: Toast, cx: &mut Context<Self>) -> ToastId {
+        if self.whats_new_bubble.is_some()
+            && self.toasts.position == ToastPosition::Bottom
+            && crate::whats_new::placement::is_bottom(crate::look::current(cx).mascot.corner)
+        {
+            // It would show over the bubble: it waits for it to close.
+            let id = self.toasts.reserve_id();
+            self.held_toasts.push((id, toast));
+            return id;
+        }
+        let id = self.toasts.reserve_id();
+        self.place_toast(id, toast, cx);
+        id
+    }
+
+    /// Shows `toast` under the id it was given.
+    fn place_toast(&mut self, id: ToastId, toast: Toast, cx: &mut Context<Self>) {
         let duration = toast.duration;
-        let id = self.toasts.push(toast, |id| {
+        self.toasts.push_as(id, toast, |id| {
             duration.map(|duration| {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     cx.background_executor().timer(duration).await;
@@ -1936,12 +1963,13 @@ impl KimboWindow {
             })
         });
         cx.notify();
-        id
     }
 
     /// Dismisses a toast: it plays its exit (none with reduce motion), then
-    /// goes. An unknown or already leaving id does nothing.
+    /// goes. An unknown or already leaving id does nothing; a held one is
+    /// dropped before it shows.
     pub fn dismiss_toast(&mut self, id: ToastId, cx: &mut Context<Self>) {
+        self.held_toasts.retain(|(held, _)| *held != id);
         let reduce = crate::ui::motion::reduced(cx);
         let Some(ix) = self
             .toasts
@@ -2437,10 +2465,16 @@ impl KimboWindow {
             return;
         }
         if self.welcome.is_some() {
-            self.whats_new_pending = Some((entries, images, on_close));
+            self.whats_new_pending = Some(WhatsNewPending {
+                entries,
+                images,
+                on_close,
+                bubble: false,
+            });
             return;
         }
-        let view = cx.new(|cx| WhatsNewView::new(entries, images, window, cx));
+        let missed = on_close.is_some();
+        let view = cx.new(|cx| WhatsNewView::new(entries, images, missed, window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             WhatsNewEvent::Dismiss => {
                 if let Some(on_close) = this.whats_new_on_close.take() {
@@ -2490,6 +2524,88 @@ impl KimboWindow {
         cx.notify();
     }
 
+    /// The What's new bubble, while it is up.
+    pub fn whats_new_bubble(&self) -> Option<&Entity<WhatsNewBubble>> {
+        self.whats_new_bubble.as_ref().map(|(b, _, _)| b)
+    }
+
+    /// Shows the What's new bubble next to the badge for `entries`,
+    /// newest first (nothing when it or the dialog is up already). While
+    /// the welcome is up it waits for it to close. `on_close` is called
+    /// when the user dismisses it, or the dialog Read all notes opens.
+    pub fn show_whats_new_bubble(
+        &mut self,
+        entries: Vec<Entry>,
+        images: ImageLoader,
+        on_close: Option<crate::whats_new::OnClose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.whats_new_bubble.is_some() || self.whats_new.is_some() || entries.is_empty() {
+            return;
+        }
+        if self.welcome.is_some() {
+            self.whats_new_pending = Some(WhatsNewPending {
+                entries,
+                images,
+                on_close,
+                bubble: true,
+            });
+            return;
+        }
+        let bubble = cx.new(|_| WhatsNewBubble::new(&entries));
+        let events = cx.subscribe_in(&bubble, window, |this, _, event, window, cx| match event {
+            BubbleEvent::Dismiss => this.dismiss_whats_new_bubble(cx),
+            // The dialog takes over, and the record waits for it.
+            BubbleEvent::ReadAll => {
+                let Some((_, entries, images)) = this.close_whats_new_bubble(cx) else {
+                    return;
+                };
+                let on_close = this.whats_new_on_close.take();
+                this.show_whats_new_then(entries, images, on_close, window, cx);
+            }
+        });
+        self.whats_new_on_close = on_close;
+        self.whats_new_bubble = Some((bubble, entries, images));
+        self.whats_new_bubble_events = Some(events);
+        cx.notify();
+    }
+
+    /// The user closed the bubble (its OK button, a key): read.
+    pub fn dismiss_whats_new_bubble(&mut self, cx: &mut Context<Self>) {
+        if self.close_whats_new_bubble(cx).is_some() {
+            if let Some(on_close) = self.whats_new_on_close.take() {
+                on_close(cx);
+            }
+        }
+    }
+
+    /// A key was pressed: the bubble closes, as read, once it has been up
+    /// for [`crate::whats_new::bubble::KEY_GRACE`].
+    fn key_closes_whats_new_bubble(&mut self, cx: &mut Context<Self>) {
+        let ready = self
+            .whats_new_bubble()
+            .is_some_and(|b| b.read(cx).keys_close());
+        if ready {
+            self.dismiss_whats_new_bubble(cx);
+        }
+    }
+
+    /// Takes the bubble down, giving back its entries and images. The
+    /// toasts it held show now.
+    fn close_whats_new_bubble(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<WhatsNewBubble>, Vec<Entry>, ImageLoader)> {
+        let up = self.whats_new_bubble.take()?;
+        self.whats_new_bubble_events = None;
+        for (id, toast) in std::mem::take(&mut self.held_toasts) {
+            self.place_toast(id, toast, cx);
+        }
+        cx.notify();
+        Some(up)
+    }
+
     /// The welcome popup, while it is up.
     pub fn welcome(&self) -> Option<&Entity<WelcomeView>> {
         self.welcome.as_ref()
@@ -2510,8 +2626,12 @@ impl KimboWindow {
                 }
                 this.close_welcome(window, cx);
                 // What's new that waited for the welcome shows now.
-                if let Some((entries, images, on_close)) = this.whats_new_pending.take() {
-                    this.show_whats_new_then(entries, images, on_close, window, cx);
+                if let Some(p) = this.whats_new_pending.take() {
+                    if p.bubble {
+                        this.show_whats_new_bubble(p.entries, p.images, p.on_close, window, cx);
+                    } else {
+                        this.show_whats_new_then(p.entries, p.images, p.on_close, window, cx);
+                    }
                 }
             }
         });
@@ -2721,6 +2841,23 @@ impl Render for KimboWindow {
             && self.settings.is_none()
             && look.mascot.enabled
             && !self.mascot.read(cx).hidden();
+        // The What's new bubble speaks for the badge (or takes its place
+        // when it is off); it hides with Settings, as the badge does.
+        let quiet = self.whats_new_bubble.is_some();
+        self.mascot.update(cx, |m, _| m.set_quiet(quiet));
+        let bubble = self
+            .whats_new_bubble
+            .as_ref()
+            .filter(|_| self.settings.is_none())
+            .map(|(bubble, _, _)| {
+                bubble.update(cx, |b, _| b.set_mascot(mascot_shown));
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(bubble.clone())
+            });
         let mascot = if mascot_shown {
             Some(self.mascot.clone())
         } else {
@@ -2743,6 +2880,11 @@ impl Render for KimboWindow {
             .track_focus(&self.focus_handle)
             // Escape ends a tab drag before the terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // A key closes the What's new bubble, as read, once it has
+                // been up a moment; the key still goes on to the terminal.
+                if !event.keystroke.is_modifier_key() {
+                    this.key_closes_whats_new_bubble(cx);
+                }
                 // Any key closes the terminal menu; Escape only does that.
                 if !event.keystroke.is_modifier_key()
                     && this.close_terminal_menu(cx)
@@ -2940,6 +3082,7 @@ impl Render for KimboWindow {
             .child(panes)
             .child(status)
             .children(mascot)
+            .children(bubble)
             .children(tab_menu)
             .children(terminal_menu)
             // Last, over everything; a child of the root so the window's
@@ -2973,6 +3116,15 @@ impl Render for KimboWindow {
             // draws it) and an open listbox.
             .children(toast_layer(&mut self.toasts, window, cx))
     }
+}
+
+/// What's new that waits for the welcome to close.
+struct WhatsNewPending {
+    entries: Vec<Entry>,
+    images: ImageLoader,
+    on_close: Option<crate::whats_new::OnClose>,
+    /// As the bubble (the launch check), else as the dialog.
+    bubble: bool,
 }
 
 /// Notes, for every press, whether it is the click that brought the

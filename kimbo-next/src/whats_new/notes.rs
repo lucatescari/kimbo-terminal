@@ -1,13 +1,56 @@
 //! The notes file: one entry per `## <version>` heading, an optional
 //! ` · <date>` after it, and a small Markdown subset inside. Text before
-//! the first entry is the owner's and is ignored.
+//! the first entry is the owner's and is ignored. A paragraph of its own
+//! that starts with `Kimbo:` is not shown as text: it is what Kimbo says
+//! about the version in the What's new bubble ([`Entry::kimbo`]).
 
 /// One version's notes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub version: String,
     pub date: Option<String>,
+    /// Kimbo's line for the bubble (`Kimbo: I got a new look!`), without
+    /// the `Kimbo:`; the first one of the entry counts.
+    pub kimbo: Option<String>,
     pub blocks: Vec<Block>,
+}
+
+/// The prefix of an entry's Kimbo line.
+pub const KIMBO_PREFIX: &str = "Kimbo:";
+
+/// What the bubble shows of an entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The entry's first paragraph.
+    pub lead: Option<Vec<Span>>,
+    /// Its first list, at most `max` items.
+    pub points: Vec<Vec<Span>>,
+    /// The list had more items than were kept, or the entry has more than
+    /// a lead and one list (pictures, headings, more text).
+    pub more: bool,
+}
+
+impl Entry {
+    /// The bubble's short version of this entry: its first paragraph and
+    /// the first `max` items of its first list.
+    pub fn summary(&self, max: usize) -> Summary {
+        let mut lead = None;
+        let mut points = Vec::new();
+        let mut more = false;
+        for block in &self.blocks {
+            match block {
+                Block::Paragraph(spans) if lead.is_none() && points.is_empty() => {
+                    lead = Some(spans.clone());
+                }
+                Block::Bullets(items) if points.is_empty() => {
+                    more |= items.len() > max;
+                    points = items.iter().take(max).cloned().collect();
+                }
+                _ => more = true,
+            }
+        }
+        Summary { lead, points, more }
+    }
 }
 
 /// A block of an entry.
@@ -199,9 +242,18 @@ impl Parse {
             last.text.truncate(trimmed);
         }
         spans.retain(|s| !s.text.is_empty());
-        if !spans.is_empty() {
-            self.push_block(Block::Paragraph(spans));
+        if spans.is_empty() {
+            return;
         }
+        if let Some(line) = kimbo_line(&spans) {
+            if let Some(entry) = &mut self.entry {
+                if entry.kimbo.is_none() {
+                    entry.kimbo = Some(line);
+                }
+            }
+            return;
+        }
+        self.push_block(Block::Paragraph(spans));
     }
 
     fn end_item(&mut self) {
@@ -235,6 +287,7 @@ impl Parse {
         self.entry = (crate::updater::manifest::is_version(version) && !known).then(|| Entry {
             version: version.to_string(),
             date: date.map(str::to_string),
+            kimbo: None,
             blocks: Vec::new(),
         });
     }
@@ -244,6 +297,14 @@ impl Parse {
             self.entries.push(entry);
         }
     }
+}
+
+/// The text after `Kimbo:` when `spans` is a Kimbo line: plain text that
+/// starts with the prefix and says something after it.
+fn kimbo_line(spans: &[Span]) -> Option<String> {
+    let plain: String = spans.iter().map(|s| s.text.as_str()).collect();
+    let rest = plain.trim_start().strip_prefix(KIMBO_PREFIX)?.trim();
+    (!rest.is_empty()).then(|| rest.to_string())
 }
 
 #[cfg(test)]
@@ -377,5 +438,29 @@ mod tests {
         let flat: String = table.iter().map(|s| s.text.as_str()).collect();
         assert!(flat.contains('a') && flat.contains('2'), "{flat:?}");
         assert_eq!(b[4], para("Hi <b>there</b>"));
+    }
+
+    #[test]
+    fn a_kimbo_line_is_kept_apart_and_not_shown() {
+        let e = parse("## 2.0.0-unstable.7\nKimbo: I got a new look!\n\nKimbo has a new look.\n\nKimbo: a second one\n");
+        assert_eq!(e[0].kimbo.as_deref(), Some("I got a new look!"));
+        assert_eq!(
+            e[0].blocks,
+            vec![para("Kimbo has a new look.")],
+            "neither Kimbo line is a block"
+        );
+        let none = parse("## 1.0.0\nKimbo has a new look.\n\nKimbo:\n");
+        assert_eq!(none[0].kimbo, None, "an empty Kimbo line says nothing");
+    }
+
+    #[test]
+    fn summary_is_the_lead_and_the_first_points() {
+        let e = parse("## 1.0.0\nLead.\n\n- one\n- two\n- three\n\n![pic](images/p.png)\n");
+        let s = e[0].summary(2);
+        assert_eq!(s.lead, Some(vec![text("Lead.")]));
+        assert_eq!(s.points, vec![vec![text("one")], vec![text("two")]]);
+        assert!(s.more, "a third point and a picture are left out");
+        let short = parse("## 1.0.0\nLead.\n\n- one\n")[0].summary(4);
+        assert!(!short.more);
     }
 }

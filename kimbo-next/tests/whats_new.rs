@@ -1,7 +1,9 @@
-//! What's new: the dialog (entries newest first, its three ways to close,
-//! images that load or drop out) and the launch check (which notes show
-//! after an update, what is recorded, and that a channel reads only its
-//! own file), against a local HTTP server on a temporary `HOME`.
+//! What's new: the dialog (entries newest first, its ways to close, images
+//! that load or drop out), the bubble the launch check shows (its voice
+//! with and without the badge, Read all notes, keys, toasts waiting for
+//! it) and the launch check (which notes show after an update, what is
+//! recorded, and that a channel reads only its own file), against a local
+//! HTTP server on a temporary `HOME`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -146,7 +148,10 @@ async fn dialog_lists_entries_newest_first_and_closes(cx: &mut TestAppContext) {
             ][..]
         )
     );
-    assert_eq!(f32::from(bounds(&mut vcx, "whats-new").size.width), 560.0);
+    assert_eq!(
+        f32::from(bounds(&mut vcx, "whats-new").size.width),
+        kimbo_next::whats_new::view::WIDTH
+    );
     bounds(&mut vcx, "whats-new-entry-0");
     bounds(&mut vcx, "whats-new-entry-1");
     vcx.simulate_keystrokes("escape");
@@ -161,6 +166,15 @@ async fn dialog_lists_entries_newest_first_and_closes(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert!(terminal_has_keys, "the keys go back to the terminal");
+}
+
+#[gpui::test]
+async fn close_button_closes(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    show(&mut vcx, handle, TWO, no_images());
+    click_on(&mut vcx, "whats-new-close");
+    assert_eq!(shown(&mut vcx, handle), None);
 }
 
 #[gpui::test]
@@ -286,6 +300,39 @@ fn quiet(vcx: &mut VisualTestContext) {
     }
 }
 
+/// The version the bubble shows, while it is up.
+fn bubble(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<String> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| {
+            root.whats_new_bubble()
+                .map(|b| b.read(cx).version().to_string())
+        })
+        .unwrap()
+}
+
+/// The bubble for `md`, shown as the launch check shows it; `read` is set
+/// when it reports the notes read.
+fn show_bubble(
+    vcx: &mut VisualTestContext,
+    handle: WindowHandle<KimboWindow>,
+    md: &str,
+) -> Arc<AtomicUsize> {
+    let read = Arc::new(AtomicUsize::new(0));
+    let reads = read.clone();
+    let list = entries(md);
+    handle
+        .update(vcx, |root, window, cx| {
+            let on_close: kimbo_next::whats_new::OnClose = Box::new(move |_| {
+                reads.fetch_add(1, Ordering::SeqCst);
+            });
+            root.show_whats_new_bubble(list, no_images(), Some(on_close), window, cx)
+        })
+        .unwrap();
+    settle(vcx);
+    read
+}
+
 fn versions(vs: &[u32]) -> Vec<String> {
     vs.iter().map(|v| format!("{U}{v}")).collect()
 }
@@ -300,7 +347,15 @@ async fn update_shows_unseen_entries_and_records_on_close(cx: &mut TestAppContex
     cx.update(|cx| kimbo_next::whats_new::install(cx, e));
     // The launch window's own open starts the check.
     let (handle, mut vcx) = open(cx).await;
-    wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
+    wait(&mut vcx, "the bubble", |vcx| bubble(vcx, handle).is_some());
+    assert_eq!(
+        bubble(&mut vcx, handle),
+        Some(format!("{U}5")),
+        "the newest"
+    );
+    assert_eq!(shown(&mut vcx, handle), None, "the bubble, not the dialog");
+    click_on(&mut vcx, "button:Read all notes (2)");
+    assert_eq!(bubble(&mut vcx, handle), None, "the dialog takes over");
     assert_eq!(shown(&mut vcx, handle), Some(versions(&[5, 4])));
     assert!(
         seen_file(&home).unwrap().contains(&format!("{U}3")),
@@ -408,6 +463,8 @@ async fn losing_the_keys_closes_without_recording(cx: &mut TestAppContext) {
     let e = env(srv.base(), &home, 5);
     cx.update(|cx| kimbo_next::whats_new::install(cx, e));
     let (handle, mut vcx) = open(cx).await;
+    wait(&mut vcx, "the bubble", |vcx| bubble(vcx, handle).is_some());
+    click_on(&mut vcx, "button:Read all notes");
     wait(&mut vcx, "the dialog", |vcx| shown(vcx, handle).is_some());
     handle
         .update(&mut vcx, |root, window, cx| {
@@ -427,4 +484,115 @@ async fn losing_the_keys_closes_without_recording(cx: &mut TestAppContext) {
         "not recorded: {:?}",
         seen_file(&home)
     );
+}
+
+// ---------------------------------------------------------------------------
+// The bubble.
+
+const KIMBO: &str =
+    "## 2.0.0-unstable.7\nKimbo: I got a new look!\n\nA new look.\n\n- one\n- two\n";
+
+fn text_of(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> (String, String) {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, cx| {
+            let b = root.whats_new_bubble().expect("the bubble is up").read(cx);
+            (b.heading(), b.ok_label().to_string())
+        })
+        .unwrap()
+}
+
+/// Nice closes it and counts as read.
+#[gpui::test]
+async fn nice_closes_the_bubble_and_reads(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let read = show_bubble(&mut vcx, handle, KIMBO);
+    bounds(&mut vcx, "whats-new-bubble");
+    assert_eq!(
+        text_of(&mut vcx, handle),
+        ("I got a new look!".into(), "Nice".into())
+    );
+    click_on(&mut vcx, "button:Nice");
+    assert_eq!(bubble(&mut vcx, handle), None);
+    assert!(try_bounds(&mut vcx, "whats-new-bubble").is_none());
+    assert_eq!(read.load(Ordering::SeqCst), 1);
+}
+
+/// With the badge off it speaks for the app, and has no tail.
+#[gpui::test]
+async fn without_the_badge_the_bubble_is_plain(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    cx.update(|cx| kimbo_next::settings::update(cx, |s| s.config.kimbo.enabled = false));
+    show_bubble(&mut vcx, handle, KIMBO);
+    assert_eq!(
+        text_of(&mut vcx, handle),
+        ("What's new in Kimbo".into(), "Got it".into())
+    );
+}
+
+/// The terminal keeps the keys. A key right after it came leaves it up
+/// (the user was typing); one after the grace closes it, as read.
+#[gpui::test]
+async fn a_key_closes_the_bubble_after_a_moment(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let read = show_bubble(&mut vcx, handle, KIMBO);
+    let terminal_has_keys = handle
+        .update(&mut vcx, |root, window, cx| {
+            root.tabs()
+                .active_view()
+                .is_some_and(|v| v.read(cx).focus_handle().contains_focused(window, cx))
+        })
+        .unwrap();
+    assert!(terminal_has_keys, "the bubble takes no keys");
+    vcx.simulate_keystrokes("a");
+    settle(&mut vcx);
+    assert!(bubble(&mut vcx, handle).is_some(), "too soon: it stays");
+    std::thread::sleep(kimbo_next::whats_new::bubble::KEY_GRACE);
+    vcx.simulate_keystrokes("b");
+    settle(&mut vcx);
+    assert_eq!(bubble(&mut vcx, handle), None);
+    assert_eq!(read.load(Ordering::SeqCst), 1);
+}
+
+fn toasts(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<String> {
+    draw(vcx);
+    handle
+        .update(vcx, |root, _, _| {
+            root.toasts().into_iter().map(|t| t.message).collect()
+        })
+        .unwrap()
+}
+
+/// In a bottom corner a toast at the bottom would meet the bubble: it
+/// waits for the bubble to close. In a top corner it shows at once.
+#[gpui::test]
+async fn toasts_wait_for_a_bubble_in_a_bottom_corner(cx: &mut TestAppContext) {
+    use kimbo_next::toast::Toast;
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    cx.update(|cx| {
+        kimbo_next::settings::update(cx, |s| s.config.kimbo.corner = "bottom_right".into())
+    });
+    show_bubble(&mut vcx, handle, KIMBO);
+    let toast = |vcx: &mut VisualTestContext, text: &str| {
+        let text = text.to_string();
+        handle
+            .update(vcx, |root, _, cx| root.show_toast(Toast::info(text), cx))
+            .unwrap();
+        settle(vcx);
+    };
+    toast(&mut vcx, "Copied");
+    assert!(toasts(&mut vcx, handle).is_empty(), "it waits");
+    click_on(&mut vcx, "button:Nice");
+    assert_eq!(toasts(&mut vcx, handle), vec!["Copied".to_string()]);
+
+    cx.update(|cx| {
+        kimbo_next::settings::update(cx, |s| s.config.kimbo.corner = "top_right".into())
+    });
+    show_bubble(&mut vcx, handle, KIMBO);
+    toast(&mut vcx, "Saved");
+    assert!(toasts(&mut vcx, handle).contains(&"Saved".to_string()));
 }

@@ -88,6 +88,7 @@ mod tests {
         Entry {
             version: format!("{U}{n}"),
             date: None,
+            kimbo: None,
             blocks: Vec::new(),
         }
     }

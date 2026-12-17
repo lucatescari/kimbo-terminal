@@ -11,6 +11,13 @@ How it works:
   `code`, [links](https://example.com) and images on their own line, like
   ![What it shows](images/picture.png). Image paths are relative to this
   folder; put the files in images/.
+- A line of its own that starts with "Kimbo:" is what Kimbo says about
+  the version, like "Kimbo: I got a new look!". It is the heading of the
+  bubble next to Kimbo and is not shown as text. With Kimbo turned off,
+  or with no such line, the heading is "What's new in Kimbo".
+- The bubble shows the newest section's first 3 bullets, or its first
+  paragraph when it has no bullets. Read all notes shows every section
+  in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
 ## 2.0.0-unstable.6

@@ -2,8 +2,9 @@
 //! motion ([`motion`]), and the reusable components every screen draws
 //! with: buttons, the switch, the segmented control, the select and its
 //! listbox, the slider, the number field, menus, dialog and toast frames,
-//! cards and the pieces a settings page is laid out with (rows, section
-//! labels, nav items, the coming-soon tag). `crate::look::widgets` is the
+//! cards, tags, bullets, the callout tail and the pieces a settings page
+//! is laid out with (rows, section labels, nav items, the coming-soon
+//! tag). `crate::look::widgets` is the
 //! same module under its older name.
 //!
 //! Every component reads the current [`Look`](crate::look::Look) when
@@ -19,6 +20,8 @@
 //! with reduced motion, in a window in the back or hidden, or on a
 //! component's first frame. Motion never holds input.
 
+pub mod bullet;
+pub mod callout;
 pub mod card;
 pub mod cursor;
 pub mod motion;
@@ -27,6 +30,7 @@ pub mod overlay;
 pub mod probe;
 pub mod select;
 pub mod slider;
+pub mod tag;
 pub mod tokens;
 
 #[cfg(test)]

@@ -242,6 +242,8 @@ pub struct Mascot {
     serial: u64,
     /// Hidden in this window until relaunch (the menu).
     hidden: bool,
+    /// Its own bubble waits: the What's new bubble speaks for it.
+    quiet: bool,
     press: Option<Press>,
     /// The badge's top left corner while it is dragged.
     drag_origin: Option<Point<Pixels>>,
@@ -291,6 +293,7 @@ impl Mascot {
             start,
             rng: seed | 1,
             bubble: None,
+            quiet: false,
             overlays: Vec::new(),
             serial: 0,
             hidden: false,
@@ -420,6 +423,17 @@ impl Mascot {
     /// The last frame drew the drag shadow (a press is held).
     pub fn dragging_shown(&self) -> bool {
         self.shown_dragging
+    }
+
+    /// While `quiet`, its reactions' bubbles are not drawn (the What's new
+    /// bubble is up, and speaks for it).
+    pub(crate) fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+    }
+
+    /// Its reaction bubble, unless it is quiet.
+    fn speech(&self) -> Option<&Bubble> {
+        self.bubble.as_ref().filter(|_| !self.quiet)
     }
 
     /// The window did not draw the badge this frame.
@@ -899,7 +913,7 @@ impl Render for Mascot {
         self.shown_picture = Some(dress.picture);
         self.shown_source = Some(dress.path());
         self.shown_dragging = dragging;
-        self.shown_bubble = self.bubble.as_ref().map(|b| b.text.clone());
+        self.shown_bubble = self.speech().map(|b| b.text.clone());
         self.shown_overlays = self.overlays.iter().map(|o| o.kind).collect();
         let this = cx.entity();
 
@@ -931,8 +945,7 @@ impl Render for Mascot {
             still,
             frames: self.frames.clone(),
             bubble: self
-                .bubble
-                .as_ref()
+                .speech()
                 .map(|b| (b.text.clone(), age(b.since), b.serial)),
             overlays: self
                 .overlays
