@@ -94,7 +94,7 @@ cd kimbo-terminal
 cargo run --release
 ```
 
-That runs Kimbo straight from the build folder. To make an unsigned `Kimbo.app`, run `./scripts/release.sh --dry-run`; the app lands in `target/release-bundle/`.
+That runs Kimbo straight from the build folder. To make an unsigned `Kimbo.app`, run `./scripts/release.sh unstable --dry-run`; the app lands in `target/release-bundle/`.
 
 ## Project layout
 

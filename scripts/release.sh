@@ -1,10 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 
-# Kimbo release script: builds, signs, notarizes and publishes Kimbo to the
-# UNSTABLE channel (the rolling `unstable` pre-release on GitHub).
+# Kimbo release script: builds, signs and notarizes Kimbo and publishes it
+# to one of the two update channels.
 #
-# Usage: ./scripts/release.sh [--dry-run] [--out <dir>]
+# Usage: ./scripts/release.sh unstable|stable [--dry-run] [--out <dir>]
+#
+#   unstable  <base>-unstable.N to the rolling `unstable` pre-release. N
+#             continues the channel when it already serves this base,
+#             else 1.
+#   stable    <base> as a new release tagged v<base>, marked latest, so
+#             releases/latest/download/latest.json (read by every Kimbo on
+#             the stable channel, Kimbo 1 included) points at it. Built
+#             from the commit the live unstable build came from, it takes
+#             that build's base (the unstable build is promoted). When it
+#             is newer than what the unstable channel serves, the unstable
+#             manifest points at it too, so nobody on unstable is left
+#             behind. The notes are CHANGELOG.md's `## Unreleased` section.
+#
+# <base> is the workspace version in Cargo.toml (KIMBO_BASE overrides).
 #
 # What it makes, in <out> (default target/release-bundle):
 #   Kimbo.app                              com.kimbo.terminal
@@ -14,18 +28,15 @@ set -euo pipefail
 #                                          latest.json points at
 #   Kimbo_<v>_aarch64.dmg                  the installer
 #   latest.json                            the update manifest
-#
-# The version is <base>-unstable.N (base 2.0.0, KIMBO_BASE overrides): N
-# continues the unstable channel when it already serves this base, else 1.
+#   release-notes.md                       (stable) the release's notes
 #
 # --dry-run builds and checks everything and publishes nothing: no gh, no
 # Apple notary, no upload, no .env. The app is signed ad hoc and the
 # tarball with a throwaway key made for the run, so the artifact layout
 # and the signature format are real, the trust is not.
 #
-# The publish step only ever touches the rolling `unstable` pre-release.
-# It refuses a release that is not a pre-release, and never touches
-# `latest` or a v* tag.
+# Never re-emits or goes below a live version: the updaters ignore a
+# version that is not newer, so such a publish would reach nobody.
 #
 # Updater signing: tools/sign-update with the minisign key whose public
 # half is packaging/updater.pub (compiled into the app). The key is
@@ -35,8 +46,9 @@ set -euo pipefail
 # .env.example.
 #
 # Environment: KIMBO_ALLOW_DIRTY=1 (dry runs only), KIMBO_SKIP_AUDIT=1,
-# KIMBO_SKIP_GATES=1 (no fmt, clippy or tests), KIMBO_BASE (default
-# 2.0.0), KIMBO_MANIFEST_URL (file:// allowed, for tests; --dry-run only).
+# KIMBO_SKIP_GATES=1 (no fmt, clippy or tests), KIMBO_BASE, and for tests
+# with --dry-run only KIMBO_MANIFEST_URL and KIMBO_STABLE_MANIFEST_URL
+# (the two channels' manifests, file:// allowed).
 #
 # Gates: fmt, clippy, the lib tests, the windowless tests/system_writes.rs
 # and data_rule_script.rs, and the data rule. The test targets that open
@@ -48,8 +60,13 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-usage() { echo "usage: $0 [--dry-run] [--out <dir>]" >&2; exit 2; }
+usage() { echo "usage: $0 unstable|stable [--dry-run] [--out <dir>]" >&2; exit 2; }
 
+CHANNEL="${1:-}"
+case "$CHANNEL" in
+  unstable|stable) shift ;;
+  *) usage ;;
+esac
 DRY_RUN=0
 OUT_ARG=""
 while [[ $# -gt 0 ]]; do
@@ -65,20 +82,22 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OUT_DIR="${OUT_ARG:-$REPO_ROOT/target/release-bundle}"
 SIGN_IDENTITY="44182A302783F4D0ACA0888C54E6CAFC89709828"
-CHANNEL_TAG="unstable"
 REPO_URL="https://github.com/lucatescari/kimbo-terminal"
-MANIFEST_URL="${KIMBO_MANIFEST_URL:-$REPO_URL/releases/download/$CHANNEL_TAG/latest.json}"
-BASE="${KIMBO_BASE:-2.0.0}"
+MANIFEST_URL="${KIMBO_MANIFEST_URL:-$REPO_URL/releases/download/unstable/latest.json}"
+STABLE_MANIFEST_URL="${KIMBO_STABLE_MANIFEST_URL:-$REPO_URL/releases/latest/download/latest.json}"
+# The workspace version, `version = "X.Y.Z"` under [workspace.package].
+CARGO_VERSION=$(awk '/^\[workspace.package\]/{w=1;next} /^\[/{w=0} w && /^version *=/{gsub(/[" ]/,"",$0); sub(/version=/,""); print; exit}' Cargo.toml)
+BASE="${KIMBO_BASE:-$CARGO_VERSION}"
 # The updater public key compiled into the app (src/updater/mod.rs), the
 # key every Kimbo since 1.0 verifies updates with.
 PUBKEY_FILE="$REPO_ROOT/packaging/updater.pub"
 
-if [[ -n "${KIMBO_MANIFEST_URL:-}" && "$DRY_RUN" -eq 0 ]]; then
-  echo -e "${RED}KIMBO_MANIFEST_URL is only allowed with --dry-run. Unset it to release.${NC}" >&2
+if [[ ( -n "${KIMBO_MANIFEST_URL:-}" || -n "${KIMBO_STABLE_MANIFEST_URL:-}" ) && "$DRY_RUN" -eq 0 ]]; then
+  echo -e "${RED}KIMBO_MANIFEST_URL and KIMBO_STABLE_MANIFEST_URL are only allowed with --dry-run.${NC}" >&2
   exit 1
 fi
 if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo -e "${RED}KIMBO_BASE must look like 2.0.0, got: ${BASE}${NC}" >&2
+  echo -e "${RED}The base version must look like 2.0.0, got: ${BASE} (Cargo.toml or KIMBO_BASE)${NC}" >&2
   exit 1
 fi
 
@@ -186,49 +205,89 @@ echo -e "${CYAN}Running gates...${NC}"
 fi
 
 # ---- Step 4: version ------------------------------------------------------
-echo -e "${CYAN}Reading the unstable channel...${NC}"
-if [[ "$MANIFEST_URL" == file://* ]]; then
-  if [[ -r "${MANIFEST_URL#file://}" ]]; then
-    cp "${MANIFEST_URL#file://}" "$TMP/current.json"; HTTP_CODE=200
+# fetch_manifest <url> <out>: writes the manifest to <out> and prints its
+# version, or nothing when there is none (404). Fails on anything else.
+fetch_manifest() {
+  local url="$1" out="$2" code
+  if [[ "$url" == file://* ]]; then
+    if [[ -r "${url#file://}" ]]; then cp "${url#file://}" "$out"; code=200; else code=404; fi
   else
-    HTTP_CODE=404
+    code=$(curl -sS -L -o "$out" -w '%{http_code}' "$url") || {
+      echo -e "${RED}Could not reach ${url}. Refusing to guess a version.${NC}" >&2
+      return 1
+    }
   fi
+  case "$code" in
+    200) jq -r '.version // empty' "$out" ;;
+    404) ;;
+    *) echo -e "${RED}Unexpected HTTP ${code} from ${url}.${NC}" >&2; return 1 ;;
+  esac
+}
+# newer <a> <b>: whether version a sorts above b (X.Y.Z, a pre-release
+# such as X.Y.Z-unstable.N below its X.Y.Z).
+newer() {
+  local a="$1" b="$2" ac="${1%%-*}" bc="${2%%-*}"
+  [[ "$a" == "$b" ]] && return 1
+  if [[ "$ac" == "$bc" ]]; then
+    # Same core: a release beats a pre-release; two pre-releases by N.
+    [[ "$a" == "$ac" ]] && return 0
+    [[ "$b" == "$bc" ]] && return 1
+    [[ "$(printf '%s\n%s\n' "${a#*-}" "${b#*-}" | sort -V | tail -1)" == "${a#*-}" ]]
+    return
+  fi
+  [[ "$(printf '%s\n%s\n' "$ac" "$bc" | sort -V | tail -1)" == "$ac" ]]
+}
+
+echo -e "${CYAN}Reading the update channels...${NC}"
+PREV=$(fetch_manifest "$MANIFEST_URL" "$TMP/current.json")
+PREV_BUILD=""
+[[ -n "$PREV" ]] && PREV_BUILD=$(jq -r '.build_id // empty' "$TMP/current.json")
+
+if [[ "$CHANNEL" == "unstable" ]]; then
+  N=1
+  if [[ "$PREV" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.([0-9]+)$ && "${BASH_REMATCH[1]}" == "$BASE" ]]; then
+    N=$((BASH_REMATCH[2] + 1))
+  fi
+  VERSION="${BASE}-unstable.${N}"
+  if [[ -n "$PREV" ]] && ! newer "$VERSION" "$PREV"; then
+    echo -e "${RED}The unstable channel serves ${PREV}, not below ${VERSION}. Raise the version in Cargo.toml (or KIMBO_BASE).${NC}" >&2
+    exit 1
+  fi
+  echo "Unstable channel now: ${PREV:-nothing published}"
+  CHANNEL_TAG="unstable"
 else
-  HTTP_CODE=$(curl -sS -L -o "$TMP/current.json" -w '%{http_code}' "$MANIFEST_URL") || {
-    echo -e "${RED}Could not reach ${MANIFEST_URL}. Refusing to guess a version.${NC}" >&2
-    exit 1
-  }
-fi
-PREV=""
-case "$HTTP_CODE" in
-  200) PREV=$(jq -r '.version // empty' "$TMP/current.json") ;;
-  404) ;;
-  *) echo -e "${RED}Unexpected HTTP ${HTTP_CODE} from ${MANIFEST_URL}.${NC}" >&2; exit 1 ;;
-esac
-N=1
-if [[ "$PREV" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.([0-9]+)$ && "${BASH_REMATCH[1]}" == "$BASE" ]]; then
-  N=$((BASH_REMATCH[2] + 1))
-fi
-VERSION="${BASE}-unstable.${N}"
-# Never re-emit or go below the live version: the updaters ignore a
-# version that is not newer, so the publish would reach nobody.
-if [[ -n "$PREV" ]]; then
-  PREV_CORE="${PREV%%-*}"
-  if [[ "$PREV" == "$PREV_CORE" && "$PREV_CORE" == "$BASE" ]]; then
-    echo -e "${RED}The unstable channel serves ${BASE} itself; ${VERSION} would sort below it.${NC}" >&2
+  STABLE_PREV=$(fetch_manifest "$STABLE_MANIFEST_URL" "$TMP/stable.json")
+  VERSION="$BASE"
+  # Promotion: the commit the live unstable build came from.
+  if [[ -n "$PREV_BUILD" && "$PREV_BUILD" == "$BUILD_ID" && "$PREV" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.[0-9]+$ ]]; then
+    VERSION="${BASH_REMATCH[1]}"
+    echo "Promoting the unstable build ${PREV} (${PREV_BUILD}) to ${VERSION}."
+  fi
+  if [[ -n "$STABLE_PREV" ]] && ! newer "$VERSION" "$STABLE_PREV"; then
+    echo -e "${RED}The stable channel serves ${STABLE_PREV}, not below ${VERSION}. Raise the version in Cargo.toml (or KIMBO_BASE).${NC}" >&2
     exit 1
   fi
-  if [[ "$(printf '%s\n%s\n' "$PREV_CORE" "$BASE" | sort -V | tail -1)" != "$BASE" ]]; then
-    echo -e "${RED}The unstable channel serves ${PREV}, ahead of ${VERSION}. Refusing.${NC}" >&2
+  CHANNEL_TAG="v${VERSION}"
+  if git rev-parse -q --verify "refs/tags/${CHANNEL_TAG}" >/dev/null ||
+    { [[ "$DRY_RUN" -eq 0 ]] && git ls-remote --exit-code --tags origin "refs/tags/${CHANNEL_TAG}" >/dev/null 2>&1; }; then
+    echo -e "${RED}Tag ${CHANNEL_TAG} exists already. Refusing to reuse it.${NC}" >&2
     exit 1
   fi
+  # The release notes: CHANGELOG.md's `## Unreleased` section.
+  NOTES_FILE="$TMP/release-notes.md"
+  awk '/^## /{if(f)exit} /^## Unreleased/{f=1;next} f' CHANGELOG.md | sed -e '/./,$!d' > "$NOTES_FILE"
+  if [[ ! -s "$NOTES_FILE" ]]; then
+    echo -e "${RED}CHANGELOG.md has no '## Unreleased' notes for ${VERSION}.${NC}" >&2
+    exit 1
+  fi
+  echo "Stable channel now:   ${STABLE_PREV:-nothing published}"
+  echo "Unstable channel now: ${PREV:-nothing published}"
 fi
-echo "Unstable channel now: ${PREV:-nothing published}"
-echo "This release:         ${VERSION} (${BUILD_ID})"
+echo "This release:         ${VERSION} (${BUILD_ID}) on the ${CHANNEL} channel"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   PROMPT="Build Kimbo ${VERSION} (${BUILD_ID}) without publishing? [y/N] "
 else
-  PROMPT="Publish Kimbo ${VERSION} (${BUILD_ID}) to the UNSTABLE channel? [y/N] "
+  PROMPT="Publish Kimbo ${VERSION} (${BUILD_ID}) to the $(tr a-z A-Z <<<"$CHANNEL") channel? [y/N] "
 fi
 read -r -p "$PROMPT" ANSWER || ANSWER=""
 if [[ "$ANSWER" != "y" ]]; then
@@ -431,7 +490,7 @@ LATEST_JSON="$OUT_DIR/latest.json"
 jq -n \
   --arg version "$VERSION" \
   --arg build_id "$BUILD_ID" \
-  --arg notes "Kimbo unstable build v${VERSION} (${BUILD_ID})." \
+  --arg notes "Kimbo v${VERSION} (${BUILD_ID}). What changed: ${REPO_URL}/blob/main/CHANGELOG.md" \
   --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg sig "$(cat "$TARBALL.sig")" \
   --arg url "$TARBALL_URL" \
@@ -439,13 +498,53 @@ jq -n \
     platforms:{"darwin-aarch64":{signature:$sig, url:$url}}}' > "$LATEST_JSON"
 echo -e "  ${GREEN}Wrote:${NC} ${LATEST_JSON}"
 
-# ---- Step 13: publish (real run only, unstable only) ----------------------
+# ---- Step 13: publish (real run only) -------------------------------------
+if [[ "$CHANNEL" == "stable" ]]; then
+  cp "$NOTES_FILE" "$OUT_DIR/release-notes.md"
+fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run: nothing was uploaded."
   echo "  App:      ${APP_PATH}"
   echo "  Tarball:  ${RENAMED_TARBALL} (+ ${TARBALL}.sig)"
   echo "  DMG:      ${DMG_PATH}"
   echo "  Manifest: ${LATEST_JSON}"
+  [[ "$CHANNEL" == "stable" ]] && echo "  Notes:    ${OUT_DIR}/release-notes.md"
+  exit 0
+fi
+
+if [[ "$CHANNEL" == "stable" ]]; then
+  # A new release for this version, marked latest, the binaries with it
+  # and latest.json last: the manifest never points at a missing asset.
+  if [[ "$TARBALL_URL" != *"/releases/download/v${VERSION}/"* ]]; then
+    echo -e "${RED}Refusing: the manifest does not point at the v${VERSION} release.${NC}" >&2
+    exit 1
+  fi
+  gh release create "$CHANNEL_TAG" --target "$(git rev-parse HEAD)" --latest \
+    --title "Kimbo v${VERSION}" --notes-file "$NOTES_FILE" \
+    "$DMG_PATH" "$RENAMED_TARBALL"
+  gh release upload "$CHANNEL_TAG" "$LATEST_JSON"
+  # GitHub's latest/download redirect now leads to this version.
+  for _ in 1 2 3 4 5 6; do
+    LIVE=$(fetch_manifest "$STABLE_MANIFEST_URL" "$TMP/live.json" || true)
+    [[ "$LIVE" == "$VERSION" ]] && break
+    sleep 10
+  done
+  if [[ "$LIVE" != "$VERSION" ]]; then
+    echo -e "${YELLOW}The stable manifest still says ${LIVE:-nothing}. Check ${STABLE_MANIFEST_URL} in a minute.${NC}" >&2
+  fi
+  # Nobody on unstable is left on an older build.
+  if [[ -z "$PREV" ]] || newer "$VERSION" "$PREV"; then
+    if gh release view unstable >/dev/null 2>&1 &&
+      [[ "$(gh release view unstable --json isPrerelease -q .isPrerelease)" == "true" ]]; then
+      gh release upload unstable "$LATEST_JSON" --clobber
+      gh release edit unstable --prerelease --title "Kimbo (unstable) v${VERSION} (${BUILD_ID})" \
+        --notes "The unstable channel follows the stable release v${VERSION} until the next unstable build."
+      echo "  The unstable channel now offers ${VERSION} too."
+    fi
+  fi
+  echo -e "${GREEN}Kimbo ${VERSION} (${BUILD_ID}) published to the stable channel.${NC}"
+  echo -e "View: ${CYAN}$(gh release view "$CHANNEL_TAG" --json url -q .url)${NC}"
+  echo "Next: rename '## Unreleased' in CHANGELOG.md to '## ${VERSION} · $(date +%Y-%m-%d)' and raise the version in Cargo.toml."
   exit 0
 fi
 

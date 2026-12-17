@@ -87,8 +87,11 @@ A new theme goes to the [kimbo-themes](https://github.com/lucatescari/kimbo-them
 
 Releases come from `main` with `scripts/release.sh` (maintainer only):
 
-- `./scripts/release.sh` publishes `X.Y.Z-unstable.N` to the rolling `unstable` pre-release.
+- `./scripts/release.sh unstable` publishes `X.Y.Z-unstable.N` to the rolling `unstable` pre-release.
+- `./scripts/release.sh stable` publishes `X.Y.Z` as a new release tagged `vX.Y.Z` and marked latest, with the `## Unreleased` section of `CHANGELOG.md` as its notes. Released from the same commit as the current unstable build, it takes that build's version. When it is newer than the unstable channel's build, unstable users get it too.
 - `--dry-run` builds and checks everything, signs with a throwaway key and publishes nothing. The app lands in `target/release-bundle/`.
+
+`X.Y.Z` is the workspace version in `Cargo.toml`. After a stable release, rename `## Unreleased` to the version and date, and raise the version for the next unstable builds.
 
 It needs a clean tree, `gh`, `jq`, `cargo-audit`, the Developer ID certificate, the notary key and the updater key and password in `.env` (see `.env.example`). The script does not edit `CHANGELOG.md`: rename `## Unreleased` to the version after a stable release.
 
