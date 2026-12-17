@@ -26,6 +26,9 @@ impl Drop for TempHome {
 }
 
 /// Windows and tabs opened from now on run `/bin/sh -c script arg`.
+/// The panes' launch folder, a name shorter than any title the tests set.
+const WORK: &str = "work";
+
 fn install(cx: &mut TestAppContext, script: &str, arg: &str) {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
@@ -37,6 +40,12 @@ fn install(cx: &mut TestAppContext, script: &str, arg: &str) {
         NEXT_HOME.fetch_add(1, Ordering::Relaxed)
     ));
     let mut launch = TerminalLaunch::isolated_sh(home.clone());
+    // A short launch folder of its own, so the tab's name never depends on
+    // where the tests run from (a long checkout name would outgrow the
+    // longer title below).
+    let work = home.join(WORK);
+    std::fs::create_dir_all(&work).expect("launch folder");
+    launch.pane.cwd = Some(work);
     launch.pane.command = Some(vec![
         "/bin/sh".into(),
         "-c".into(),
@@ -251,15 +260,8 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
             .unwrap()
     };
     draw(&mut vcx);
-    // No title set: the tab is named after its launch folder, read when it
-    // opened (the shell inherits this test process's folder).
-    let launch_folder = std::env::current_dir().expect("a current folder");
-    let folder_name = launch_folder
-        .file_name()
-        .expect("not the root")
-        .to_string_lossy()
-        .into_owned();
-    assert_eq!(shown(&mut vcx), folder_name);
+    // No title set: the tab is named after its launch folder.
+    assert_eq!(shown(&mut vcx), WORK);
     let short = bounds(&mut vcx, "title").expect("title drawn");
 
     vcx.simulate_keystrokes("cmd-t");
@@ -296,11 +298,7 @@ async fn title_follows_the_active_tab(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("cmd-1");
     draw(&mut vcx);
-    assert_eq!(
-        shown(&mut vcx),
-        folder_name,
-        "the title follows the tab in front"
-    );
+    assert_eq!(shown(&mut vcx), WORK, "the title follows the tab in front");
     assert_eq!(bounds(&mut vcx, "title").expect("title drawn"), short);
 }
 

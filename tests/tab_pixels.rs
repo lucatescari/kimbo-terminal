@@ -66,7 +66,12 @@ fn app(tag: &str, reduce: bool) -> HeadlessAppContext {
     probe::clear();
     let home = support::test_home(tag);
     std::fs::create_dir_all(&home).expect("temp HOME");
+    // A short launch folder of its own, so the tabs' names (and the
+    // rename field's text) never depend on where the tests run from.
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).expect("launch folder");
     let mut launch = TerminalLaunch::isolated_sh(home);
+    launch.pane.cwd = Some(work);
     launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), SCRIPT.into()]);
     cx.update(|cx| {
         cx.set_global(launch);
