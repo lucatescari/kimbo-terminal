@@ -6,8 +6,7 @@
 //! curve), then the title with the `Active` badge when selected, then an
 //! optional meta line. A ring is drawn over the card: `line-strong` at
 //! rest, leaning toward `fg-2` on hover and press, and the theme accent
-//! (`panel.activeBorder`), [`CARD_RING`] wide, when selected, as today's
-//! `.theme-card.selected` (a 1 px accent border plus a 1 px accent ring).
+//! (`panel.activeBorder`), [`CARD_SELECTED_RING`] wide, when selected.
 
 use std::rc::Rc;
 
@@ -19,11 +18,9 @@ use gpui::{
 
 use super::motion;
 use super::{swallow_mouse, tokens, Probe};
-use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
+use crate::look::metrics::{CARD_SELECTED_RING, LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::{current, text, Look, TokenKey};
 
-/// The selected ring's width (today: 1 px border plus 1 px box-shadow).
-pub const CARD_RING: f32 = 2.0;
 pub const CARD_META_PAD_TOP: f32 = 10.0;
 pub const CARD_META_PAD_X: f32 = 14.0;
 pub const CARD_META_PAD_BOTTOM: f32 = 12.0;
@@ -166,7 +163,7 @@ impl SelectableCard {
 }
 
 /// The ring's width and colour: `line-strong` at rest, toward `fg-2` by
-/// hover and press, the accent [`CARD_RING`] wide by `picked`.
+/// hover and press, the accent [`CARD_SELECTED_RING`] wide by `picked`.
 pub fn card_ring(look: &Look, hover: f32, press: f32, picked: f32) -> (f32, gpui::Hsla) {
     let lean = (0.35 * hover + 0.25 * press).min(0.6);
     let edge = motion::mix(
@@ -175,7 +172,7 @@ pub fn card_ring(look: &Look, hover: f32, press: f32, picked: f32) -> (f32, gpui
         lean,
     );
     let colour = motion::mix(edge, look.color(TokenKey::Accent), picked);
-    (LINE + (CARD_RING - LINE) * picked, colour)
+    (LINE + (CARD_SELECTED_RING - LINE) * picked, colour)
 }
 
 impl RenderOnce for SelectableCard {
@@ -329,7 +326,7 @@ mod tests {
         assert_eq!(w, LINE);
         assert_eq!(c, look.color(TokenKey::LineStrong));
         let (w, c) = card_ring(&look, 1.0, 1.0, 1.0);
-        assert_eq!(w, CARD_RING);
+        assert_eq!(w, CARD_SELECTED_RING);
         assert_eq!(
             c,
             look.color(TokenKey::Accent),

@@ -1580,7 +1580,8 @@ fn theme_and_skin_card_rings_match() {
             let sample = |cx: &mut HeadlessAppContext, name: &str| {
                 let image = reveal(cx, window, name);
                 let card = bounds(window, name);
-                let n = (kimbo_next::ui::CARD_RING * scale).round() as u32 + 2;
+                save_shot(&image, &format!("{slug}-{}", name.replace(':', "-")));
+                let n = (kimbo_next::look::metrics::CARD_SELECTED_RING * scale).round() as u32 + 2;
                 let x0 = (left(card) * scale).round() as u32;
                 let y = ((top(card) + 130.0) * scale) as u32;
                 let px: Vec<[u8; 4]> = (0..n).map(|i| image.get_pixel(x0 + i, y).0).collect();
@@ -1597,7 +1598,7 @@ fn theme_and_skin_card_rings_match() {
             let (skin_ring, _) = sample(cx, "skin-card:classic");
             let ring = composite(t.accent, composite(t.surface, surface));
             let inner = composite(t.surface, surface);
-            let width = (kimbo_next::ui::CARD_RING * scale).round() as usize;
+            let width = (kimbo_next::look::metrics::CARD_SELECTED_RING * scale).round() as usize;
             for (i, (a, b)) in theme_ring.iter().zip(&skin_ring).enumerate() {
                 assert_within(
                     *a,

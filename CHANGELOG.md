@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Kimbo 2: What's new is a bubble next to Kimbo.** After an update, Kimbo tells you the main points in a small bubble in its corner, and you can keep working while it is up. It closes on Nice, or when you start typing. Read all notes opens every note you missed, with pictures. With Kimbo turned off, the bubble sits in Kimbo's corner on its own.
+- **Kimbo 2: a thinner ring around the selected card.** The chosen theme or Kimbo in Settings has a slimmer accent ring, closer to the lines around the focused pane and the active tab.
 - **Kimbo 2: a calmer outline around the focused pane.** The outline still uses the theme's accent color, but softened, so bright accents like orange no longer shout.
 - **Kimbo 2: a new look for Kimbo.** The app icon and the Kimbo character are now neutral black and grey, matching the app's own black, instead of the old blue tint. The dark icon's tile is a little lighter, so its edge shows against a dark Dock and it no longer looks smaller than the icons beside it.
 - **Kimbo 2: themes color the tabs and borders again.** A theme's tab colors and border color now show in Kimbo 2, as they did in Kimbo 1. With Jack-o'-Lantern, for example, the active tab's name is orange and the lines between areas are warm brown. Themes that do not set these colors look as before.
