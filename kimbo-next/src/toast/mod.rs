@@ -173,13 +173,20 @@ impl ToastState {
             .collect()
     }
 
-    pub(crate) fn push(
-        &mut self,
-        toast: Toast,
-        timer: impl FnOnce(ToastId) -> Option<Task<()>>,
-    ) -> ToastId {
+    /// A new toast's id, not yet used.
+    pub(crate) fn reserve_id(&mut self) -> ToastId {
         let id = ToastId(self.next);
         self.next += 1;
+        id
+    }
+
+    /// Adds `toast` under `id`, from [`Self::reserve_id`].
+    pub(crate) fn push_as(
+        &mut self,
+        id: ToastId,
+        toast: Toast,
+        timer: impl FnOnce(ToastId) -> Option<Task<()>>,
+    ) {
         let timer = timer(id);
         self.entries.push(Entry {
             id,
@@ -191,7 +198,6 @@ impl ToastState {
         while self.entries.len() > MAX_TOASTS {
             self.entries.remove(0);
         }
-        id
     }
 }
 

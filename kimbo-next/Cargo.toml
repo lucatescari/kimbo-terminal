@@ -359,3 +359,10 @@ harness = false
 name = "claude_pixels"
 path = "tests/claude_pixels.rs"
 harness = false
+
+# The What's new bubble and dialog in real Metal frames: same runner as
+# theme_pixels.
+[[test]]
+name = "whats_new_pixels"
+path = "tests/whats_new_pixels.rs"
+harness = false
