@@ -514,7 +514,6 @@ fn dump(tree: &[(Node, Retained<AnyObject>)]) -> String {
         .join(", ")
 }
 
-/// Shows `page` in the window's open Settings.
 fn show_page(
     cx: &mut AsyncApp,
     window: WindowHandle<KimboWindow>,
@@ -530,13 +529,13 @@ fn show_page(
 }
 
 /// The General page exposes its switches (labelled with their row titles,
-/// with their on or off state), the opacity slider with its value and
-/// range, and the two selects as combo boxes. Appearance exposes the
-/// theme cards as the radio group "Theme" with the current theme
-/// selected (each card labelled with its name, base and author), the
-/// theme search field and the filter combo box, and the density chips as
-/// the radio group "Density". After
-/// ⌘, closes the dialog, no settings node is left.
+/// with their on or off state) and the two selects as combo boxes.
+/// Appearance exposes the theme cards as the radio group "Theme" with the
+/// current theme selected (each card labelled with its name, base and
+/// author), the theme search field and the filter combo box, the density
+/// chips as the radio group "Density", and the opacity slider with its
+/// value and range. After ⌘, closes the dialog, no settings node is
+/// left.
 async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     use kimbo::settings_ui::SettingsPage;
     let (window, view) = open(cx).await?;

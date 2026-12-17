@@ -33,7 +33,6 @@ pub struct IconSeam(pub Box<dyn Fn(AppIcon)>);
 
 impl Global for IconSeam {}
 
-/// Sends every icon change to `seam` instead of AppKit (tests).
 pub fn set_seam(cx: &mut App, seam: impl Fn(AppIcon) + 'static) {
     cx.set_global(IconSeam(Box::new(seam)));
 }

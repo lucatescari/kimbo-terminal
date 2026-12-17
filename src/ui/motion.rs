@@ -233,12 +233,10 @@ impl Frame<'_> {
         self.value(key, if on { 1.0 } else { 0.0 }, spec)
     }
 
-    /// Motion may run in this frame.
     pub fn animates(&self) -> bool {
         self.animate
     }
 
-    /// Something still moves.
     pub fn running(&self) -> bool {
         self.running
     }

@@ -1,5 +1,6 @@
-//! The click that activates a background window, and the folder a new tab
-//! starts in, on the gpui test platform.
+//! The click that activates a background window, the folder a new tab
+//! starts in, tab dragging and scrolling, renaming and restoring tabs, and
+//! the bell, on the gpui test platform.
 //!
 //! Every pane runs a real `/bin/sh` with an empty `ENV` and a temporary
 //! `HOME`. The click tests' programs turn on mouse reporting (mode 1000)
@@ -144,7 +145,6 @@ fn tab_count(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> 
         .expect("window open")
 }
 
-/// The engine's screen rows.
 fn screen(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<String> {
     vcx.update(|_, cx| {
         let engine = view.read(cx).pane().engine();
@@ -298,7 +298,7 @@ async fn right_click_after_an_activating_click_is_reported(cx: &mut TestAppConte
     }
 }
 
-/// Final review: gpui clears its `first_mouse` flag only on a left
+/// gpui clears its `first_mouse` flag only on a left
 /// press, so after a right click brought the window to the front the next
 /// left press still carries it. That press is not the activating one
 /// (the window did not come to the front again) and is reported.
@@ -339,8 +339,8 @@ async fn left_click_after_a_right_click_activation_is_reported(cx: &mut TestAppC
     }
 }
 
-/// A window opened in the background whose first activation
-/// is a click gets the guard too (AppKit flags that press as well).
+/// A new window's first press, flagged `first_mouse` as AppKit flags it,
+/// gets the guard too.
 #[gpui::test]
 async fn activating_click_on_a_new_window_is_not_reported(cx: &mut TestAppContext) {
     install(cx, Some(MOUSE_SCRIPT));
@@ -1034,7 +1034,7 @@ fn sideways_wheel(vcx: &mut VisualTestContext, at: Point<Pixels>, dx: f32) {
     draw(vcx);
 }
 
-/// Final review: a tab press whose release was lost (here `b` pressed and
+/// a tab press whose release was lost (here `b` pressed and
 /// never released) is forgotten by the next press, so that press's own
 /// release (a click on the new tab button) is not taken for the old
 /// tab's: `b` does not come to the front and the button opens a tab.
@@ -1063,7 +1063,7 @@ async fn a_new_press_forgets_a_stale_tab_press(cx: &mut TestAppContext) {
     );
 }
 
-/// Merge of plans 3 and 6: no tab drag under the Settings scrim. A tab
+/// No tab drag under the Settings scrim. A tab
 /// press still held when Settings opens is forgotten, and a press on the
 /// row under the scrim starts none: dragging past `c` and releasing
 /// leaves the order and the tab in front as they were, with Settings
@@ -1106,7 +1106,7 @@ async fn no_tab_drag_under_settings(cx: &mut TestAppContext) {
     assert_eq!(active_id(&mut vcx, handle), before[0]);
 }
 
-/// Final review: while a tab is dragged over a terminal that reports the
+/// while a tab is dragged over a terminal that reports the
 /// mouse, a wheel turn and a right click there reach no program. Once
 /// the drag ends, a wheel turn is reported again.
 #[gpui::test]
@@ -1162,7 +1162,7 @@ async fn wheel_and_other_buttons_during_a_drag_reach_no_terminal(cx: &mut TestAp
     }
 }
 
-/// Final review: a press on a tab released far below the row, over the
+/// a press on a tab released far below the row, over the
 /// terminal, is not a click on the tab, even with no sideways motion.
 #[gpui::test]
 async fn release_below_the_row_is_not_a_click(cx: &mut TestAppContext) {
@@ -1187,7 +1187,7 @@ async fn release_below_the_row_is_not_a_click(cx: &mut TestAppContext) {
     assert_eq!(tab_ids(&mut vcx, handle), before);
 }
 
-/// Final review: a drag held at the right end of a strip that does not
+/// a drag held at the right end of a strip that does not
 /// overflow has nothing to scroll, so the auto-scroll loop stops instead
 /// of waking every frame.
 #[gpui::test]
@@ -1214,7 +1214,7 @@ async fn auto_scroll_stops_when_nothing_scrolls(cx: &mut TestAppContext) {
     assert!(!running(&mut vcx), "the loop runs with nothing to scroll");
 }
 
-/// Final review: a wheel turn during an arrow's eased scroll wins: the
+/// a wheel turn during an arrow's eased scroll wins: the
 /// animation stops and the strip stays where the wheel put it.
 #[gpui::test]
 async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
@@ -1239,8 +1239,6 @@ async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
         "the arrow animation overrode the wheel: {wheeled} then {at}"
     );
 }
-
-// ---- Rename a tab ----
 
 /// Like [`install`], with a `Startup` whose data folder is `own`, so the
 /// window saves `session.json` there.
@@ -1569,9 +1567,6 @@ async fn rename_keys_never_reach_the_terminal(cx: &mut TestAppContext) {
     );
     assert_eq!(label(&mut vcx, handle, 0), "qzqz");
 }
-
-// ---------------------------------------------------------------------------
-// The bell: flash, sound and badge.
 
 /// Every line the program reads is printed with printf, so `\\007` rings.
 const READ_LOOP: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; done";

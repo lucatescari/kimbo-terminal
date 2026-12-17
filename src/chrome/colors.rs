@@ -42,7 +42,6 @@ pub fn bar_background(look: &Look) -> Rgba {
     look.rgba(TokenKey::Chrome)
 }
 
-/// The look's `fg` token.
 pub fn theme_foreground(look: &Look) -> Rgba {
     look.rgba(TokenKey::Fg)
 }

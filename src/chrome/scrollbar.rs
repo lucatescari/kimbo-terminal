@@ -14,14 +14,11 @@ use gpui::{Bounds, Hsla, Pixels};
 pub const SCROLLBAR_IDLE_HIDE: Duration = Duration::from_millis(800);
 /// The fade in and the fade out.
 pub const SCROLLBAR_FADE: Duration = Duration::from_millis(150);
-/// The thumb's width.
 pub const SCROLLBAR_WIDTH: f32 = 6.0;
 /// The gap between the thumb and the pane's right edge (and the track's
 /// ends).
 pub const SCROLLBAR_INSET: f32 = 2.0;
-/// The thumb's corner radius.
 pub const SCROLLBAR_RADIUS: f32 = 3.0;
-/// The shortest thumb.
 pub const SCROLLBAR_MIN_THUMB: f32 = 24.0;
 /// The thumb's `fg` alpha at rest and hovered.
 pub const THUMB_ALPHA: f32 = 0.24;

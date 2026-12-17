@@ -1,4 +1,4 @@
-//! The URL scheme and folders from Finder (decision D).
+//! The URL scheme and folders from Finder.
 //!
 //! macOS hands the app two kinds of URL through
 //! `-[NSApplicationDelegate application:openURLs:]` (gpui's
@@ -39,7 +39,6 @@ use crate::confirm::{middle_truncate, printable, ConfirmButton, ConfirmSpec};
 use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_windows};
 use crate::KimboWindow;
 
-/// The URL scheme the app answers (decision 11).
 pub const URL_SCHEME: &str = "kimbo";
 
 /// The most tabs one batch of URLs opens.
@@ -56,7 +55,7 @@ pub const MAX_PATH_LEN: usize = 1024;
 /// The most URLs of one batch looked at; the rest are dropped unread.
 const MAX_URLS_SCANNED: usize = 256;
 
-/// URL batches waiting for the UI thread.
+/// Capacity of the channel that carries URL batches to the UI thread.
 const QUEUE: usize = 64;
 
 /// What a URL asks for: a tab at `dir` (canonical, an existing folder), in

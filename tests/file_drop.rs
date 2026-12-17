@@ -243,8 +243,6 @@ async fn two_recording_panes(
     (handle, vcx, [p, q])
 }
 
-// ---------------------------------------------------------------------------
-
 #[gpui::test]
 async fn drop_pastes_into_the_pane_under_the_pointer(cx: &mut TestAppContext) {
     let (handle, mut vcx, [(p, p_in), (q, q_in)]) = two_recording_panes(cx, "").await;
@@ -383,10 +381,8 @@ async fn drop_quotes_hostile_names(cx: &mut TestAppContext) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Drops under a dialog: Settings, the welcome popup and the palette hold
 // the keys; a Finder drop must not reach a terminal under them.
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 enum Dialog {

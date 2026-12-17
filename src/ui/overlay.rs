@@ -21,8 +21,6 @@ use crate::look::metrics::{LISTBOX_OPTION_HEIGHT, LISTBOX_PAD, RADIUS_POPOVER, R
 use crate::look::ui::floating_layer;
 use crate::look::{current, text, Look, TokenKey};
 
-// ---- Dialogs -----------------------------------------------------------------
-
 /// The entry of a dialog (or any modal layer) a view keeps while it is
 /// up. Make one when the dialog opens; [`ModalMotion::presence`] each
 /// frame.
@@ -62,8 +60,6 @@ pub fn rise<E: Styled>(el: E, presence: f32, by: f32) -> E {
     let p = presence.clamp(0.0, 1.0);
     el.relative().top(px(by * (1.0 - p))).opacity(p)
 }
-
-// ---- Popovers and menus -------------------------------------------------------
 
 /// A popover (a menu, a tooltip) that fades and rises in when it appears.
 /// Wraps the popover's panel; keeps its own motion by `id` while drawn.
@@ -252,5 +248,3 @@ impl RenderOnce for MenuItem {
         el
     }
 }
-
-// ---- Cards -------------------------------------------------------------------

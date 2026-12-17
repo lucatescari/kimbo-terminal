@@ -107,8 +107,8 @@ impl Vibrancy {
     }
 }
 
-/// Reads the vibrancy state of the real window. Fails when there is not
-/// exactly one effect view (so the caller sees the count).
+/// Reads the vibrancy state of the real window. Fails when there is no
+/// effect view (the error says how many were found).
 pub fn vibrancy(window: &Window) -> Result<Vibrancy, String> {
     let gpui = gpui_view(window)?;
     let ns_window = ns_window(window)?;

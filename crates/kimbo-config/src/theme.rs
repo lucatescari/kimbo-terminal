@@ -440,10 +440,6 @@ impl Theme {
     }
 }
 
-// ---------------------------------------------------------------------------
-// JSON-based theme types (VS Code-style)
-// ---------------------------------------------------------------------------
-
 /// A VS Code-style JSON theme with a flat `colors` map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonTheme {
@@ -614,10 +610,6 @@ impl JsonTheme {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unified theme types.
-// ---------------------------------------------------------------------------
-
 /// Source of a theme listed in the unified themes view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeSource {
@@ -655,8 +647,6 @@ pub struct ThemeSwatches {
     pub dim: Option<String>,
 }
 
-/// Unified theme entry returned by `list_unified_themes` and
-/// `themes://community-ready` event payloads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnifiedTheme {
     pub slug: String,
@@ -920,8 +910,7 @@ mod json_tests {
     #[test]
     fn test_classify_slug_builtin_wins() {
         // kimbo-dark is in BUILTIN_JSON_NAMES, so classification is Builtin
-        // even if a file exists in the user's themes dir (not tested here
-        // directly — validated in command-layer tests).
+        // even if a file exists in the user's themes dir.
         assert_eq!(
             classify_slug("kimbo-dark", &["kimbo-dark".to_string()]),
             ThemeSource::Builtin

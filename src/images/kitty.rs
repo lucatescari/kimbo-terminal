@@ -72,6 +72,7 @@ pub fn decode(img: &KittyImage) -> Result<DecodedImage, Refusal> {
 enum State {
     /// Wanted; the view has not started its decode yet.
     Wanted(Arc<KittyImage>),
+    /// Held only so the decode runs: dropping a `Task` cancels it.
     Decoding(#[allow(dead_code)] Task<()>),
     Ready(Arc<RenderImage>),
     /// The decode refused it: not tried again for this generation.

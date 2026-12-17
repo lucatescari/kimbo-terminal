@@ -138,8 +138,7 @@ pub fn copy_for(kind: ConfirmKind, busy: &[BusyPane]) -> ConfirmCopy {
     }
 }
 
-/// `describeBusy`: one pane, one tab with several, or several tabs (at
-/// most three named).
+/// One pane, one tab with several, or several tabs (at most three named).
 fn describe_busy(busy: &[BusyPane], action: &str) -> String {
     let names: Vec<String> = busy.iter().map(|b| printable(&b.tab_label)).collect();
     if names.len() == 1 {

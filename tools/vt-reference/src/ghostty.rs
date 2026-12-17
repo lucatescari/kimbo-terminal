@@ -269,8 +269,9 @@ impl GhosttyTerminal {
 
     /// Resize the grid through `ghostty_terminal_resize` (Ghostty's
     /// `Terminal.resize`: the primary screen reflows while wraparound is
-    /// on, the alternate never does). The cell size in pixels is left at 0,
-    /// which only affects pixel reports. Ghostty rejects a zero dimension
+    /// on, the alternate never does). The cell size in pixels stays what
+    /// `set_cell_size` last set (0 if never set), which only affects pixel
+    /// reports. Ghostty rejects a zero dimension
     /// without changing anything, as kimbo-vt ignores it.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let cell = self.host.borrow().cell;

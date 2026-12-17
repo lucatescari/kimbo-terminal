@@ -15,7 +15,7 @@ use crate::engine::{
     CellText, CellWidth, Color, RenderCell, RenderRow, Style, StyleFlags, TerminalEngine, Underline,
 };
 
-/// The most bytes one pane's saved scrollback takes (decision 6).
+/// The most bytes one pane's saved scrollback takes.
 pub const MAX_PANE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Rows read per engine lock.

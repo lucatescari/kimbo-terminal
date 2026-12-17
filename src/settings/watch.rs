@@ -1,4 +1,4 @@
-//! Config hot reload (decision D): a non-recursive file watcher on
+//! Config hot reload: a non-recursive file watcher on
 //! Kimbo's data folder. An edit of `config.toml` or `ui-prefs.json` there
 //! reaches every window as if made in Settings ([`super::store::replace_from_disk`],
 //! so [`super::apply::apply`]): every setting applies live, open panes'

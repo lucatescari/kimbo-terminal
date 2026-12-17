@@ -37,12 +37,11 @@ const MIN_WINDOW: Size<Pixels> = Size {
     height: px(400.0),
 };
 
-/// The dialog's 1 px edge, inside its bounds.
 const EDGE: f32 = 1.0;
 /// The label line of a group label (`text::label`, 12 / 18).
 const GROUP_LABEL_LINE: f32 = 18.0;
-/// The first row's top in the board window with an empty query: dialog top,
-/// edge, input row, chip row, divider, list padding, first group label.
+/// The top of the list in the board window with an empty query: dialog top,
+/// edge, input row, chip row, divider.
 const LIST_TOP: f32 = PALETTE_TOP + EDGE + PALETTE_INPUT_HEIGHT + PALETTE_CHIP_ROW_HEIGHT + 1.0;
 const ROW0_GROUPED: f32 = LIST_TOP
     + PALETTE_LIST_PAD
@@ -629,7 +628,7 @@ fn dimmed_rows_draw_in_fg3() {
     }
 }
 
-/// Review Focus 2: in the smallest window the panel keeps a 16 px margin,
+/// In the smallest window the panel keeps a 16 px margin,
 /// its list shrinks and scrolls, and the last row, reached with the arrow
 /// key, is fully visible and drawn selected.
 fn palette_fits_the_min_window_and_keeps_selection_visible() {

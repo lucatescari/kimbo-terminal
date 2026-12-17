@@ -23,8 +23,8 @@ fn main() -> ExitCode {
         None => return ExitCode::SUCCESS, // no $HOME — drop
     };
 
-    // Connect with a tight timeout. If kimbo isn't running (or this claude
-    // session isn't inside a kimbo pane) the connect fails quickly.
+    // If kimbo isn't running (or this claude session isn't inside a kimbo
+    // pane) the connect fails quickly.
     let mut stream = match UnixStream::connect(&sock_path) {
         Ok(s) => s,
         Err(_) => return ExitCode::SUCCESS,

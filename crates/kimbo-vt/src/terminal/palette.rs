@@ -351,12 +351,10 @@ impl Default for Palette {
 }
 
 impl Palette {
-    /// The current colour of palette entry `index`.
     pub fn color(&self, index: u8) -> Rgb {
         self.colors[usize::from(index)]
     }
 
-    /// All 256 current colours.
     pub fn colors(&self) -> &[Rgb; 256] {
         &self.colors
     }

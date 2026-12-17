@@ -9,8 +9,8 @@
 //! stubbed: the frame is drawn by gpui's `MetalHeadlessRenderer` with
 //! Apple's text system and read back (see `support`).
 //!
-//! `harness = false` for the same reason as `tests/pixels.rs` (its runner
-//! and helpers are shared). Pass a substring to run only matching tests:
+//! `harness = false`: the tests run through the shared runner in
+//! `support/runner.rs`. Pass a substring to run only matching tests:
 //! `cargo test --test term_pixels -- wide`.
 
 mod support;
@@ -214,10 +214,6 @@ fn ink(image: &RgbaImage, scale: f32, bounds: Bounds<Pixels>, background: Rgba) 
         .filter(|(_, _, p)| !matches(*p, background))
         .count()
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 /// Two cells with SGR 41 read back as the theme's ANSI red, edge to edge;
 /// the cell after them keeps the theme background.
@@ -907,7 +903,7 @@ trap winch WINCH
 printf 'ready'
 while :; do sleep 0.1; done"#;
 
-/// Review Focus 2. A full-screen program on the alternate screen redraws on
+/// A full-screen program on the alternate screen redraws on
 /// SIGWINCH. Once its trap is in place (`ready`), a first resize makes it
 /// fill the screen. A window drag through two sizes within the debounce resizes
 /// the PTY once, to the last size: `stty size` reports exactly the grid the
@@ -1164,7 +1160,7 @@ fn synchronized_output_holds_last_frame_then_times_out() {
 /// 5,000 coloured lines, then nothing more (the pane stays open).
 const COLOUR_FILL_SCRIPT: &str = r#"stty -echo; awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "\033[3%dm%05d \033[4%dmcolour\033[0m row\n", i % 8, i, (i + 3) % 8 }'; exec cat >/dev/null"#;
 
-/// Review Focus 5: a tab that was hidden and hibernated draws exactly the
+/// A tab that was hidden and hibernated draws exactly the
 /// same pixels when it comes back. The tab is scrolled 100 rows back into
 /// its history, so the frame after the round trip is read from the
 /// compressed pages (kimbo-vt) and the viewport must find the same rows.

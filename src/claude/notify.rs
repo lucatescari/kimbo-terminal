@@ -30,7 +30,6 @@ use crate::KimboWindow;
 pub const COALESCE_MS: u64 = 500;
 /// The router keeps at most this many sessions' last notification.
 pub const MAX_ENTRIES: usize = 500;
-/// How long the toast stays.
 pub const TOAST_DURATION: Duration = Duration::from_secs(15);
 /// A click on the system notification focuses the pane for this long.
 pub const FOCUS_TTL: Duration = Duration::from_secs(30);

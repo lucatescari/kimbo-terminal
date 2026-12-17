@@ -42,7 +42,8 @@ pub fn infer_base(bg: Color) -> Base {
 }
 
 /// The built-in Kimbo Dark or Light, parsed once from the embedded files.
-/// They list every token, so resolving them never asks for a base value.
+/// They set almost every token; the few left out (tab, tab-fg, tab-fg-2,
+/// border) derive from others, so resolving them never asks for a base value.
 pub fn base_tokens(base: Base) -> &'static Tokens {
     static DARK: OnceLock<Tokens> = OnceLock::new();
     static LIGHT: OnceLock<Tokens> = OnceLock::new();

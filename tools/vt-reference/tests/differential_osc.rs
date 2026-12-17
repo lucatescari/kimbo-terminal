@@ -3,10 +3,8 @@
 //!
 //! The dump carries the title, the working directory, each cell's
 //! hyperlink URI and OSC 133 content kind, and each row's prompt mark, so
-//! those are compared as values. libghostty-vt does not expose a link's
-//! id, so links with the same URI and different ids read the same (see
-//! `vt_reference::ghostty`). DCS replies are compared as the bytes each
-//! engine writes to the pty. A case that differs belongs in
+//! those are compared as values. Implicit link ids are not compared. DCS
+//! replies are compared as the bytes each engine writes to the pty. A case that differs belongs in
 //! `differences.toml`, not here.
 
 use vt_reference::Step::{Feed, Resize};

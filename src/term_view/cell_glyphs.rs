@@ -1,7 +1,8 @@
 //! Characters drawn as shapes instead of font glyphs: block elements
 //! (U+2580 to U+259F), the solid box-drawing lines and rounded corners
 //! (U+2500 to U+257F, without the dashed and double ones) and the
-//! powerline separators (U+E0B0 to U+E0BF).
+//! powerline arrows, half circles and solid corner triangles (U+E0B0 to
+//! U+E0BE, without the thin corner triangles).
 //!
 //! A font draws these inside its own ascent and descent, at fractional
 //! positions, so with a line height above 1.0 they leave gaps between
@@ -361,7 +362,7 @@ fn rounded_corner(c: char, cell: DeviceCell, light: f32) -> Vec<Shape> {
 }
 
 /// The powerline separators: the solid and thin arrows, the half circles
-/// and the corner triangles, each spanning the whole cell.
+/// and the solid corner triangles, each spanning the whole cell.
 fn powerline(c: char, cell: DeviceCell, light: f32) -> Vec<Shape> {
     use std::f32::consts::FRAC_PI_2;
     let DeviceCell { x0, y0, x1, y1 } = cell;

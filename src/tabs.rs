@@ -216,7 +216,6 @@ pub struct TakenTab {
 }
 
 impl TakenTab {
-    /// The tab's pane count.
     pub fn len(&self) -> usize {
         self.tab.panes.len()
     }
@@ -264,7 +263,6 @@ impl Tabs {
         self.tabs.is_empty()
     }
 
-    /// The index of the tab in front.
     pub fn active(&self) -> usize {
         self.active
     }
@@ -344,7 +342,6 @@ impl Tabs {
         }
     }
 
-    /// Tab `ix`'s title override, if any.
     pub fn title_override(&self, ix: usize) -> Option<&str> {
         self.tabs.get(ix)?.title_override.as_deref()
     }
@@ -408,7 +405,6 @@ impl Tabs {
         }
     }
 
-    /// Tab `ix`'s badge, if any.
     pub fn badge(&self, ix: usize) -> Option<Badge> {
         self.tabs.get(ix)?.badge
     }
@@ -626,7 +622,7 @@ impl Tabs {
     /// Opens a tab in front from a saved `entry`: its split tree with the
     /// saved directions and ratios, each leaf's shell in its saved folder
     /// ([`leaf_dir`]: missing or not a folder gives `home`), fed its saved
-    /// scrollback from own `sessions/` ([`scrollback_file::read`], which
+    /// scrollback from own `sessions/` ([`scrollback_file::read_within`], which
     /// checks size and CRC; a missing or damaged file gives a pane without
     /// it) then the restored separator ([`replay_bytes`]). The saved
     /// focused leaf is focused, and the tab keeps its user name, title
@@ -1593,7 +1589,7 @@ impl Tabs {
                     cx.notify();
                 }
             }
-            // The window sends these to its mascot (`spawn_view`).
+            // `make_slot` forwards these to the window's `on_command`.
             EngineEvent::Command(_) => {}
             // The view keeps these.
             EngineEvent::ColorsChanged

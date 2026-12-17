@@ -18,8 +18,8 @@ pub(crate) use stack::toast_layer;
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(2500);
 /// At most this many toasts at once; one more drops the oldest.
 pub const MAX_TOASTS: usize = 4;
-/// The slide and fade in (the kit's enter), and out (its exit): a
-/// leaving toast is removed once this has passed.
+/// The slide and fade in (the kit's enter). A leaving toast is removed
+/// once this has passed, a little after its quicker exit has finished.
 pub(crate) const MOTION: Duration = crate::ui::tokens::DURATION_ENTER;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

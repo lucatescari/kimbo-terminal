@@ -137,7 +137,7 @@ fn csi(params: &[u16], colons: &[usize], intermediates: &[u8], final_byte: u8) -
     }
 }
 
-// ---- Ported from Parser.zig ------------------------------------------------
+// Ported from Parser.zig
 
 #[test]
 fn esc_esc_paren_b() {
@@ -421,8 +421,6 @@ fn dcs_too_many_params() {
     assert_eq!(p.state(), State::DcsPassthrough);
     assert_eq!(ev, vec![]);
 }
-
-// ---- Added by kimbo-vt -----------------------------------------------------
 
 #[test]
 fn invalid_utf8_prints_replacement() {
@@ -938,8 +936,6 @@ fn two_parsers_do_not_share_state() {
     assert_eq!(rb.events, vec![csi(&[9], &[], &[], b'H')]);
 }
 
-/// Events with adjacent ASCII runs merged: runs may split where the input
-/// chunks split, nothing else may differ.
 /// The events with adjacent printable ASCII merged into one run: whether
 /// a byte came through `print_ascii_run` or, between non-ASCII text,
 /// through `print_chars`, depends on chunking.

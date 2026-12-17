@@ -9,7 +9,6 @@ use gpui::{
 
 use super::geometry::TrafficLight;
 
-/// Glyph colour: rgba(0, 0, 0, 0.55).
 pub fn glyph_color() -> Rgba {
     rgba(0x0000008c)
 }

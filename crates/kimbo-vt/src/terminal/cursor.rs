@@ -121,8 +121,6 @@ impl Cursor {
 }
 
 impl Core {
-    // Movement. Counts of 0 mean 1. All of it clears the pending wrap.
-
     /// CR: to the left margin, or to column 0 when the cursor is left of
     /// the margin (and origin mode is off).
     pub(crate) fn carriage_return(&mut self) {

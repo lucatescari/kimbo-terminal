@@ -118,8 +118,6 @@ impl Core {
         if y + 1 < self.rows() && y != self.region.bottom {
             // Away from the bottom of both the screen and the region (a
             // cursor below the region also lands here): one row down.
-            // Only a cursor inside the region can be above its bottom, and
-            // one outside it moves down the same way.
             self.screen.cursor.y += 1;
             return;
         }
@@ -213,8 +211,8 @@ impl Core {
         self.full_damage = true;
     }
 
-    /// Scroll a full-width region that starts below the top of the screen
-    /// up one row, discarding its top row. The cursor is on the bottom row.
+    /// Scroll a full-width region up one row, discarding its top row (it
+    /// does not feed the scrollback). The cursor is on the bottom row.
     fn scroll_region_up(&mut self) {
         let (top, bottom) = (self.region.top, self.region.bottom);
         let blank = self.screen.cursor.blank_style();

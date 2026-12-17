@@ -42,10 +42,6 @@ const ORIGIN_CAP: u64 = 256 * 1024;
 /// Most project folders searched for a transcript.
 const MAX_PROJECTS: usize = 4096;
 
-// ---------------------------------------------------------------------------
-// The process table
-// ---------------------------------------------------------------------------
-
 /// One `ps -axo pid=,ppid=,args=` snapshot: `(pid, ppid, args)` rows in
 /// `ps` order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -204,10 +200,6 @@ fn child_pids(pid: u32) -> Vec<u32> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Capped, strict reads
-// ---------------------------------------------------------------------------
-
 /// `O_NONBLOCK` from `<fcntl.h>`.
 #[cfg(target_vendor = "apple")]
 const O_NONBLOCK: i32 = 0x0004;
@@ -289,10 +281,6 @@ fn encode_cwd(cwd: &str) -> Option<String> {
     (!matches!(encoded.as_str(), "" | "." | "..") && !encoded.contains('\0')).then_some(encoded)
 }
 
-// ---------------------------------------------------------------------------
-// sessions/<pid>.json
-// ---------------------------------------------------------------------------
-
 #[derive(Deserialize)]
 struct PidSession {
     #[serde(rename = "sessionId")]
@@ -322,10 +310,6 @@ fn first_session(home: &ClaudeHome, table: &ProcessTable, root: u32) -> Option<P
         .into_iter()
         .find_map(|(pid, _)| read_pid_session(home, pid))
 }
-
-// ---------------------------------------------------------------------------
-// The transcript's totals
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct Stats {
@@ -470,10 +454,6 @@ pub fn status_with_cwd(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// Tab states and background jobs
-// ---------------------------------------------------------------------------
-
 /// Claude's live state for one pane, uninterpreted: what counts as busy is
 /// decided by the tab dot, not here.
 #[derive(Clone, Debug)]
@@ -588,10 +568,6 @@ pub fn tab_states(
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Branch origin
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct FirstLine {

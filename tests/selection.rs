@@ -114,7 +114,6 @@ async fn open(
     (handle, vcx, view)
 }
 
-/// Draws a frame.
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
@@ -226,8 +225,6 @@ fn wheel(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, lines: f32) {
 fn hello(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
     wait_shown(vcx, view, "hello world", |rows| rows[0] == "hello world");
 }
-
-// ---------------------------------------------------------------------------
 
 /// A drag from the left quarter of `h` to the right quarter of `o` selects
 /// "hello"; a press and release at one point selects nothing.
@@ -717,9 +714,6 @@ async fn cmd_l_clears_the_selection(cx: &mut TestAppContext) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Copy and select all
-
 fn clipboard(vcx: &mut VisualTestContext) -> Option<String> {
     vcx.read_from_clipboard().and_then(|item| item.text())
 }
@@ -1016,9 +1010,6 @@ async fn cmd_a_without_marks_selects_everything(cx: &mut TestAppContext) {
         "⌘A did not select everything: {all:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
-// The right click menu
 
 /// The open terminal menu's rows: `label shortcut`, `!` before a disabled
 /// item, `---` for a separator; `None` with no menu.

@@ -59,7 +59,6 @@ impl Core {
         }
     }
 
-    /// Print one character.
     #[inline]
     pub(crate) fn print(&mut self, c: char) {
         self.print_chars(std::slice::from_ref(&c));

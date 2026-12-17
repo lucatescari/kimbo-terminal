@@ -5,7 +5,8 @@
 //! `imgcat` is the shell function Kimbo ships. Echo is off, and each line
 //! the test writes is either `img:<path>` (runs `imgcat <path>`),
 //! `seq:<n>` (runs `seq 1 <n>`), `clear-bells:<n>` (ED 2, `<n>` bells and
-//! `done` in one printf) or a `printf` format. The assertions read
+//! `done` in one printf), `cat:<path>`, `env:<NAME>` (prints the variable)
+//! or a `printf` format. The assertions read
 //! what the view keeps and drew (`TerminalView::images`,
 //! `TerminalView::drawn_images`) and the engine's grid; the pixels of the
 //! same frames are covered by `tests/parity6_pixels.rs`.

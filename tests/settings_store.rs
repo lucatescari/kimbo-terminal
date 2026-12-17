@@ -235,10 +235,6 @@ fn mac(chord: &'static str) -> String {
         .unparse(OperatingSystem::Mac)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 /// The first change rewrites only the file it touches and keeps every
 /// other value already in it.
 #[gpui::test]
@@ -700,10 +696,6 @@ async fn flush_rewrites_a_file_whose_save_failed(cx: &mut TestAppContext) {
     assert_eq!(own_config(&home).scrollback.lines, 5000);
 }
 
-// ---------------------------------------------------------------------------
-// Hot reload: a real watcher on real files
-// ---------------------------------------------------------------------------
-
 const RELOAD_WITHIN: Duration = Duration::from_secs(3);
 
 /// Runs the app (and the real watcher's thread) until `cond` holds,
@@ -830,7 +822,7 @@ async fn editing_ui_prefs_applies(cx: &mut TestAppContext) {
     });
 }
 
-/// Review Focus 1: the store's own saves come back as file events; none
+/// The store's own saves come back as file events; none
 /// of them may put an older value back or show a toast.
 #[gpui::test]
 async fn own_writes_never_revert_newer_changes(cx: &mut TestAppContext) {
@@ -884,7 +876,7 @@ async fn own_writes_never_revert_newer_changes(cx: &mut TestAppContext) {
     assert_eq!(own_prefs(&home)["backgroundOpacity"], 100);
 }
 
-/// Review Focus 2: a config.toml that does not parse keeps the settings in
+/// A config.toml that does not parse keeps the settings in
 /// effect, toasts once per broken content, and is kept as config.toml.bak
 /// before the store overwrites it.
 #[gpui::test]

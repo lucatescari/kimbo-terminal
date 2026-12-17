@@ -197,7 +197,6 @@ pub enum Key {
 }
 
 impl Key {
-    /// Every key, in order.
     pub const ALL: [Key; 176] = [
         Key::Unidentified,
         Key::Backquote,
@@ -453,7 +452,6 @@ impl Key {
         )
     }
 
-    /// Whether this is a keypad key.
     pub fn is_keypad(self) -> bool {
         (Key::Numpad0 as u8..=Key::NumpadPageDown as u8).contains(&(self as u8))
     }

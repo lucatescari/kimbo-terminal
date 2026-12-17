@@ -80,7 +80,6 @@ pub struct FindBarBoxes {
     pub regex: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
-/// The find bar view.
 pub struct FindBar {
     field: Entity<QueryField>,
     match_case: bool,
@@ -119,7 +118,6 @@ impl FindBar {
         }
     }
 
-    /// The query field.
     pub fn field(&self) -> &Entity<QueryField> {
         &self.field
     }
@@ -153,12 +151,10 @@ impl FindBar {
         self.status.text()
     }
 
-    /// Where the bar and its toggles were laid out in the last frame.
     pub fn boxes(&self) -> &FindBarBoxes {
         &self.boxes
     }
 
-    /// The pane the bar searches.
     pub fn target(&self) -> Option<WeakEntity<TerminalView>> {
         self.target.clone()
     }

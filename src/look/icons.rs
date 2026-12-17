@@ -8,7 +8,6 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
 
-/// An icon the chrome draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Split,
@@ -27,8 +26,9 @@ pub enum Icon {
     Terminal,
     Copy,
     Check,
-    /// Lucide `info`, `circle-check`, `circle-alert` and `shield-alert`:
-    /// the toasts' icons (see THIRD_PARTY_NOTICES.md).
+    /// `Info` to `ShieldAlert` are the toasts' icons: Lucide `info`,
+    /// `circle-check`, `circle-alert` and `shield-alert` (see
+    /// THIRD_PARTY_NOTICES.md).
     Info,
     CircleCheck,
     CircleAlert,
@@ -82,7 +82,6 @@ impl Icon {
         Icon::Remove,
     ];
 
-    /// The asset path [`KimboAssets`] serves it at.
     pub fn path(self) -> &'static str {
         match self {
             Icon::Split => "icons/split.svg",
@@ -138,8 +137,7 @@ macro_rules! mascot {
     };
 }
 
-/// The app icon (256 x 256): where
-/// Kimbo the app is meant, as in the About page and the welcome popup.
+/// The app icon (256 x 256), used in the About page and the welcome popup.
 pub const APP_ICON: &str = "app-icon.png";
 
 /// Every bundled asset: its path and its bytes.

@@ -142,7 +142,6 @@ impl Scenario {
     }
 }
 
-/// A bench run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BenchArgs {
     pub scenario: Scenario,
@@ -651,7 +650,7 @@ async fn drive(
     // The tabs open one at a time, as a user opens them: each shows its
     // prompt and draws its first frame (which fits its grid to the window)
     // before anything runs in it and before the next one opens. Without
-    // frames (`--draw real` on a locked screen) a tab gets
+    // frames (a locked screen) a tab gets
     // `FIRST_FRAME_WAIT` and keeps the 80x24 it started with.
     for ix in 0..tabs {
         if ix > 0 {

@@ -14,7 +14,6 @@ use gpui::{point, size, Bounds, Pixels, Point, RenderImage, Size, Task};
 
 use crate::engine::RowId;
 
-/// The most images one pane keeps.
 pub const MAX_PANE_IMAGES: usize = 64;
 /// The most decoded RGBA bytes one pane keeps: four 4096 px square images.
 pub const MAX_PANE_IMAGE_BYTES: usize = 256 * 1024 * 1024;

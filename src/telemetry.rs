@@ -251,7 +251,6 @@ fn turn_off_in(hub: &sentry::Hub) {
     hub.bind_client(None);
 }
 
-/// One string, scrubbed.
 pub fn scrub_text(text: &str, home: Option<&str>) -> String {
     let mut out = text.to_string();
     if let Some(home) = home
@@ -294,8 +293,6 @@ mod tests {
     use sentry::test::TestTransport;
     use sentry::{Client, Hub, Level};
 
-    /// A hub whose client is built from `options`, sending to `transport`
-    /// instead of the network.
     /// Panic hooks are process-global and `take_hook` then `set_hook` is
     /// not atomic: two tests that install hooks at once can drop each
     /// other's layer, so every test that panics through a hook holds this.
@@ -304,6 +301,8 @@ mod tests {
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A hub whose client is built from `options`, sending to `transport`
+    /// instead of the network.
     fn hub_with(mut options: ClientOptions, transport: &Arc<TestTransport>) -> Arc<Hub> {
         options.transport = Some(Arc::new(transport.clone()));
         Arc::new(Hub::new(

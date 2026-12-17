@@ -175,7 +175,6 @@ impl Default for Modes {
 }
 
 impl Modes {
-    /// Whether `mode` is set.
     #[inline(always)]
     pub fn get(&self, mode: Mode) -> bool {
         self.values & mode.bit() != 0
@@ -211,7 +210,7 @@ impl Modes {
     }
 
     /// XTRESTORE: set `mode` to the saved value and return it. Without a
-    /// save this is the mode's default.
+    /// save this is the built-in default, not one set through `set_default`.
     pub(crate) fn restore(&mut self, mode: Mode) -> bool {
         let value = self.saved & mode.bit() != 0;
         self.set(mode, value);

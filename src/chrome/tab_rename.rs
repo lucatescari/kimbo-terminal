@@ -28,13 +28,11 @@ use crate::tabs::TabId;
 use crate::ui::{entering, menu_item, menu_panel};
 use crate::KimboWindow;
 
-/// The key context of the field's box.
 pub const KEY_CONTEXT: &str = "TabRename";
 
 /// The longest user name, in characters.
 pub const TITLE_MAX_CHARS: usize = 64;
 
-/// The menu's only item.
 pub const RENAME_ITEM: &str = "Rename";
 /// The rename field's placeholder and VoiceOver name.
 pub const FIELD_LABEL: &str = "Tab name";
@@ -95,7 +93,6 @@ pub struct TabMenu {
 }
 
 impl KimboWindow {
-    /// The index of the tab whose name is being edited.
     pub fn renaming_tab(&self) -> Option<usize> {
         let rename = self.tab_rename.as_ref()?;
         self.tabs().index_of(rename.tab)

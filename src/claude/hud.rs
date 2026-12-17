@@ -135,8 +135,9 @@ pub fn hud_segments(
         ));
     }
 
-    // The freshness trap (memory note): statusLine JSON has no email; the cache's
-    // account_email comes from ~/.claude.json. Never drop this gate.
+    // The statusLine JSON has no email; the cache's account_email comes from
+    // ~/.claude.json. Hide the limits when the two accounts differ, or they
+    // would show another account's usage.
     let mismatch = matches!((account.and_then(|a| a.email.as_deref()), limits.and_then(|l| l.account_email.as_deref())),
                             (Some(a), Some(l)) if a != l);
     let show_limits = limits.is_some_and(|l| !l.version_too_old) && !mismatch;

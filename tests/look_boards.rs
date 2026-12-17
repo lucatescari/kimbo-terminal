@@ -122,9 +122,6 @@ fn measures_path(board: &Board) -> PathBuf {
         .join(board.measures)
 }
 
-// ---------------------------------------------------------------------------
-// Geometry shared by the boards and the captures.
-
 /// A box, `x0..x1` by `y0..y1` (ends exclusive).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
@@ -309,9 +306,6 @@ fn run_boxes() -> Vec<(&'static str, Rect)> {
         ("main", cells(0, main, main + 4)),
     ]
 }
-
-// ---------------------------------------------------------------------------
-// Measuring one 1x image.
 
 fn at(img: &RgbImage, x: u32, y: u32) -> [u8; 3] {
     img.get_pixel(x, y).0
@@ -666,7 +660,6 @@ fn picture_lights(cap: &RgbImage) -> Vec<String> {
     failures
 }
 
-// ---------------------------------------------------------------------------
 // The board PNGs (only for --regen and the comparison image).
 
 fn load_board(board: &Board) -> Option<RgbImage> {
@@ -706,9 +699,6 @@ fn regen() {
         println!("wrote {}", path.display());
     }
 }
-
-// ---------------------------------------------------------------------------
-// The scene.
 
 fn dispatch(
     cx: &mut HeadlessAppContext,
@@ -882,7 +872,6 @@ fn scene(theme: &LookTheme) -> (RgbImage, TabLayout) {
     )
 }
 
-// ---------------------------------------------------------------------------
 // The tab row: the boards' content-sized tabs against the equal-width
 // layout (the spec change in the module doc).
 
@@ -1051,9 +1040,6 @@ fn tab_row_ground(measures: &Value, cap: &RgbImage, layout: &TabLayout) -> Vec<S
     }
     failures
 }
-
-// ---------------------------------------------------------------------------
-// The comparison.
 
 fn as_rect(v: &Value) -> Rect {
     let n = |i: usize| v[i].as_u64().expect("box coordinate") as u32;

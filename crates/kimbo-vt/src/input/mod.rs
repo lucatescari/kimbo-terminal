@@ -51,7 +51,6 @@ pub use paste::{
 
 pub(crate) use kitty::{KittyFlagStack, KittySetMode};
 
-/// Append the decimal digits of `n`.
 pub(crate) fn push_decimal(out: &mut Vec<u8>, n: u32) {
     let mut digits = [0u8; 10];
     let mut i = digits.len();

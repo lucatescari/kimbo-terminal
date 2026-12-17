@@ -202,7 +202,7 @@ async fn vibrancy_survives_refocus(cx: &mut AsyncApp) -> TestResult {
     Ok(())
 }
 
-/// The bar pixel at x = 300, y = 18 of a fresh frame of the real window, as
+/// The bar pixel at x = 300, mid-height of the title bar, of a fresh frame of the real window, as
 /// its own Metal renderer produces it.
 async fn bar_pixel(
     window: WindowHandle<KimboWindow>,
@@ -247,7 +247,6 @@ async fn opacity_zero_shows_desktop_through_bar(cx: &mut AsyncApp) -> TestResult
         .update(cx, |root, _, cx| root.set_opacity(0.0, cx))
         .map_err(closed)?;
     let clear = bar_pixel(window, cx).await?;
-    // alpha < 0.05
     if f32::from(clear[3]) / 255.0 >= 0.05 {
         return Err(format!(
             "opacity 0: bar pixel at (300, 18) is rgba{clear:?}, alpha not below 0.05"

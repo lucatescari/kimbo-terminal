@@ -218,12 +218,10 @@ impl<T: InternValue> Intern<T> {
         self.free.len()
     }
 
-    /// The live values, in id order.
     pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
         self.slots.iter().filter_map(|slot| slot.value.as_ref())
     }
 
-    /// Number of live entries.
     pub fn len(&self) -> usize {
         self.live
     }

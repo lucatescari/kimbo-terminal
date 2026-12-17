@@ -530,10 +530,6 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Mascot input and redraw edge cases
-// ---------------------------------------------------------------------------
-
 /// A program that turns on `setup` modes, prints `ready`, then shows every
 /// byte it receives as hex.
 fn hex_command(setup: &str) -> Vec<String> {
@@ -756,10 +752,6 @@ async fn a_window_asks_for_the_greeting_once(cx: &mut TestAppContext) {
         "one ask per window"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Corners, moods and poses
-// ---------------------------------------------------------------------------
 
 fn dragging(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> bool {
     draw(vcx);

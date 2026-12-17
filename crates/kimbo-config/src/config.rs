@@ -98,8 +98,8 @@ pub struct WelcomeConfig {
 #[serde(default)]
 pub struct TelemetryConfig {
     /// Opt-in anonymous crash/error reporting to Sentry. OFF by default.
-    /// Lives in config.toml (not localStorage) so the Rust backend can read it
-    /// at startup to decide whether to initialize Sentry. Takes effect on the
+    /// Lives in config.toml so it can be read at startup, before any window
+    /// opens, to decide whether to initialize Sentry. Takes effect on the
     /// next launch.
     pub enabled: bool,
 }
@@ -259,7 +259,6 @@ mod tests {
         assert_eq!(config.workspace.scan_dirs, vec!["~/Projects"]);
         assert!(config.kimbo.enabled);
         assert_eq!(config.kimbo.corner, "bottom_right");
-        // Telemetry is opt-in: OFF by default.
         assert!(!config.telemetry.enabled);
     }
 
@@ -288,9 +287,7 @@ name = "kimbo-dark"
 size = 16.0
 "#;
         let config: AppConfig = toml::from_str(toml_str).unwrap();
-        // Overridden value
         assert_eq!(config.font.size, 16.0);
-        // Defaults still apply
         assert_eq!(config.font.family, "JetBrains Mono");
         assert_eq!(config.theme.name, "kimbo-dark");
         assert_eq!(config.scrollback.lines, 10_000);
@@ -371,7 +368,6 @@ name = "kimbo-dark"
         assert_eq!(config.font.family, "Monaco");
         assert_eq!(config.font.size, 18.0);
         assert_eq!(config.theme.name, "kimbo-dark");
-        // Defaults for unspecified fields
         assert_eq!(config.scrollback.lines, 10_000);
     }
 

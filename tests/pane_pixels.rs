@@ -50,7 +50,6 @@ fn themes() -> [LookTheme; 2] {
     ]
 }
 
-/// Logical point `(x, y)`.
 fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
     gpui::point(px(x), px(y))
 }
@@ -193,7 +192,6 @@ fn cell(cx: &mut HeadlessAppContext, view: &Entity<TerminalView>, col: u16) -> B
         .expect("a frame was drawn")
 }
 
-/// The centre pixel of block cell 0 of `view`.
 fn block(
     cx: &mut HeadlessAppContext,
     view: &Entity<TerminalView>,
@@ -260,8 +258,6 @@ fn head_text(left: f32) -> Bounds<Pixels> {
         gpui::size(px(80.0), px(PANE_HEAD_HEIGHT - 8.0)),
     )
 }
-
-// ---------------------------------------------------------------------------
 
 /// The divider is one logical pixel of `line` over the ground; the pixel
 /// on the unfocused pane's side is its ground, the one on the focused
@@ -471,7 +467,7 @@ fn hovered_divider_takes_the_accent() {
     }
 }
 
-/// Rule 3 (the `Look` is shared): two split windows, the theme switched
+/// The `Look` is shared: two split windows, the theme switched
 /// once, and window B, which nobody touched, shows the new divider,
 /// unfocused text and heads.
 fn theme_switch_reaches_unfocused_panes_in_both_windows() {

@@ -530,7 +530,7 @@ fn memory_with_a_status_line_region_stays_in_budget() {
     let plain = memory_after_output(false);
     let region = memory_after_output(true);
     let per_cell = region as f64 / cells;
-    // The plan's budget: 8 bytes per cell plus 15 %.
+    // Budget: 8 bytes per cell plus 15 %.
     assert!(per_cell <= 9.2, "{per_cell:.3} bytes per cell");
     assert!(
         region <= plain + plain / 50,

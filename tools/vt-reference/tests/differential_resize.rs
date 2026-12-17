@@ -296,7 +296,7 @@ fn extremes_stream() -> String {
 
 const EXTREMES: [(u16, u16); 4] = [(1, 1), (300, 5), (13, 40), (80, 24)];
 
-// The plan's case: wide characters at the margin, then 80x24 -> 1x1 ->
+// Wide characters at the margin, then 80x24 -> 1x1 ->
 // 300x5 -> 13x40 -> 80x24, in the primary and in the alternate screen.
 #[test]
 fn resize_extremes_match_ghostty() {

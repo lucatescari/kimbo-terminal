@@ -70,7 +70,6 @@ pub fn test_home(tag: &str) -> std::path::PathBuf {
     test_home_root().join(tag)
 }
 
-/// Deletes every `HOME` [`test_home`] handed out in this process.
 pub fn remove_test_homes() {
     let _ = std::fs::remove_dir_all(test_home_root());
 }

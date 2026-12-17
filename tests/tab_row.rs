@@ -25,10 +25,10 @@ impl Drop for TempHome {
     }
 }
 
-/// Windows and tabs opened from now on run `/bin/sh -c script arg`.
 /// The panes' launch folder, a name shorter than any title the tests set.
 const WORK: &str = "work";
 
+/// Windows and tabs opened from now on run `/bin/sh -c script arg`.
 fn install(cx: &mut TestAppContext, script: &str, arg: &str) {
     // Why: the panes' reader threads wake the views from outside the test
     // scheduler. Cost: gpui's non-determinism check is off for this test.
@@ -136,7 +136,7 @@ async fn single_tab_has_no_close_button(cx: &mut TestAppContext) {
     );
 }
 
-/// Review Focus 5: at the minimum window size (600 x 400) with eight tabs
+/// At the minimum window size (600 x 400) with eight tabs
 /// whose titles are 80 characters, the title ends before the Split pane
 /// button, every name is cut at 200 px, and the tab list ends before the
 /// new tab button, which ends at the row's padding: a tab that does not
@@ -312,7 +312,6 @@ fn active_tab(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) ->
         .unwrap()
 }
 
-/// The centre of the control `selector` in the last frame.
 fn centre_of(vcx: &mut VisualTestContext, selector: &'static str) -> gpui::Point<Pixels> {
     bounds(vcx, selector)
         .unwrap_or_else(|| panic!("{selector} is not drawn"))

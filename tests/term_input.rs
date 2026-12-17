@@ -35,7 +35,7 @@ use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 /// How long a pane gets to show what it received.
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);
-/// The 256 KiB paste gets longer: the program sleeps a second first.
+/// The pastes get longer: the program sleeps a second first.
 const PASTE_WAIT: Duration = Duration::from_secs(30);
 const COLS: u16 = 80;
 /// 22 rows of 20 px fit between the pane head (its grid starts at y 122)
@@ -119,7 +119,6 @@ async fn open(
     (handle, vcx, view)
 }
 
-/// Draws a frame.
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
@@ -241,7 +240,7 @@ fn key(source: &'static str) -> KeyDownEvent {
     }
 }
 
-/// The bytes kimbo-vt sends for `source` (as gpui on macOS reports it) in
+/// The bytes the engine sends for `source` (as gpui on macOS reports it) in
 /// its default modes, with Option as Meta set to `option`.
 fn encoded(source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
     encoded_after(b"", source, option)

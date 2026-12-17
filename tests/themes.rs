@@ -291,10 +291,6 @@ fn hex(c: u32) -> Rgba {
     gpui::rgb(c)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[gpui::test]
 async fn grid_lists_all_installed_themes(cx: &mut TestAppContext) {
     install(cx);
@@ -556,7 +552,7 @@ async fn author_link_opens_github(cx: &mut TestAppContext) {
         "kimbo-dark",
         "the link is not the card"
     );
-    // Built-ins without a GitHub login have no link.
+    // A theme without a GitHub login has no link.
     assert!(drawn(&mut vcx, "theme-author-lightroot").is_none());
 }
 
@@ -699,10 +695,6 @@ async fn keyboard_uninstall_moves_the_focus_to_a_neighbour(cx: &mut TestAppConte
     assert!(!own_themes(&home).join("moss.json").exists());
     assert_eq!(focused(&mut vcx, &view).as_deref(), Some("Search themes"));
 }
-
-// ---------------------------------------------------------------------------
-// Community gallery, Import from file, Create theme
-// ---------------------------------------------------------------------------
 
 const INDEX: &str = include_str!("fixtures/themes/index.json");
 const DRACULA: &[u8] = include_bytes!("fixtures/themes/dracula.json");

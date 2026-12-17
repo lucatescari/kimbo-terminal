@@ -267,7 +267,6 @@ impl CommandPalette {
         }));
     }
 
-    /// The project scan is running.
     pub fn is_loading(&self) -> bool {
         self.loading
     }
@@ -304,7 +303,6 @@ impl CommandPalette {
         self.refilter(cx);
     }
 
-    /// The query field.
     pub fn field(&self) -> &Entity<QueryField> {
         &self.field
     }
@@ -318,12 +316,10 @@ impl CommandPalette {
         self.field.read(cx).text().to_string()
     }
 
-    /// The window's tab labels when the palette opened.
     pub fn tab_labels(&self) -> Vec<String> {
         self.tabs.iter().map(|(_, label)| label.clone()).collect()
     }
 
-    /// The rows shown, in order.
     pub fn labels(&self) -> Vec<SharedString> {
         (0..self.rows.len()).map(|row| self.label_of(row)).collect()
     }

@@ -278,7 +278,7 @@ fn link_table_drops_links_no_cell_holds() {
         kept_checks += 1;
     }
     assert_eq!(kept_checks, 60);
-    // 60 x 25 = 1500 distinct links read, at most 124 alive at a time.
+    // 60 x 25 = 1500 distinct links read, at most 1049 alive at a time.
     let len = e.link_table_len();
     assert!(
         len <= MIN_LINK_PRUNE + 25,

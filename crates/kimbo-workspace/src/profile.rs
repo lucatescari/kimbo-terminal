@@ -36,7 +36,6 @@ impl WorkspaceProfile {
             .join("profiles")
     }
 
-    /// Load a profile by name from the profiles directory.
     pub fn load(name: &str) -> Result<Self> {
         let path = Self::profiles_dir().join(format!("{}.toml", name));
         let content = fs::read_to_string(&path)
@@ -46,7 +45,6 @@ impl WorkspaceProfile {
         Ok(profile)
     }
 
-    /// Save this profile to the profiles directory using the workspace name.
     pub fn save(&self) -> Result<()> {
         let dir = Self::profiles_dir();
         fs::create_dir_all(&dir)
@@ -84,10 +82,6 @@ impl WorkspaceProfile {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,10 +102,8 @@ mod tests {
             ],
         };
 
-        // Serialize to TOML string.
         let toml_str = toml::to_string_pretty(&profile).expect("serialize failed");
 
-        // Deserialize back.
         let restored: WorkspaceProfile = toml::from_str(&toml_str).expect("deserialize failed");
 
         assert_eq!(profile, restored);

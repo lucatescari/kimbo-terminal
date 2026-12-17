@@ -161,7 +161,7 @@ fn parser_allocating_limit_includes_parser_added_bytes() {
 }
 
 /// A cancelled OSC never dispatches, whatever the command and wherever the
-/// cancel lands (the carried requirement).
+/// cancel lands.
 #[test]
 fn cancel_anywhere_dispatches_nothing() {
     for input in [

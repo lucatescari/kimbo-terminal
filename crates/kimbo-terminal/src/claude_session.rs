@@ -28,10 +28,6 @@ use std::time::{Duration, Instant, SystemTime};
 /// is generous headroom for slow disks or a deep process tree.
 pub const PROBE_BUDGET: Duration = Duration::from_millis(500);
 
-// ---------------------------------------------------------------------------
-// Pure parsers
-// ---------------------------------------------------------------------------
-
 use serde::Deserialize;
 
 /// What we extract from `~/.claude/sessions/<pid>.json`. Mirrors the live
@@ -224,9 +220,7 @@ pub struct ClaudeStatus {
     pub tool_count: u32,
 }
 
-/// Inner helper: given a specific pid, attempt to read a live claude
-/// session for that pid. Returns `None` when there is no
-/// `~/.claude/sessions/<pid>.json` for that pid.
+/// Returns `None` when there is no `~/.claude/sessions/<pid>.json` for `pid`.
 pub(crate) fn read_status_for_pid(pid: u32) -> Option<ClaudeStatus> {
     let home = std::env::var("HOME").ok()?;
     let sessions_path = std::path::PathBuf::from(&home)
@@ -282,10 +276,6 @@ pub fn probe_claude_status_for_pid(root: u32) -> Option<ClaudeStatus> {
     }
     None
 }
-
-// ---------------------------------------------------------------------------
-// Tab activity states
-// ---------------------------------------------------------------------------
 
 /// A background job as the UI sees it. `JobState` minus the parent id,
 /// which has already been consumed to decide which PTY the job belongs to.
@@ -422,8 +412,8 @@ fn parse_ps_line(line: &str) -> Option<(u32, u32, &str)> {
 
 /// From a `ps -axo pid=,ppid=,args=` snapshot, walk all transitive
 /// descendants of `root` (excluding `root` itself) and return their
-/// `(pid, args)` pairs. Walk order is DFS via a stack — order is not
-/// load-bearing because the probe filters by command before iterating.
+/// `(pid, args)` pairs. Walk order is DFS via a stack; callers that stop
+/// at the first descendant with a session file depend on it.
 pub(crate) fn parse_descendants_with_args(ps_output: &str, root: u32) -> Vec<(u32, String)> {
     let mut children_of: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut args_of: HashMap<u32, String> = HashMap::new();
@@ -530,10 +520,6 @@ fn newest_jsonl_uuid_in_dir(dir: &Path) -> Option<String> {
     }
     best.map(|(_, uuid)| uuid)
 }
-
-// ---------------------------------------------------------------------------
-// Probe entry point
-// ---------------------------------------------------------------------------
 
 /// Best-effort probe: walk descendants of `root`, look for a `claude`
 /// process, return its session UUID via tier-1 (args) or tier-2 (newest
@@ -727,10 +713,6 @@ pub fn run_shell_with_deadline(
 mod tests {
     use super::*;
 
-    // -----------------------------------------------------------------
-    // parse_descendants_with_args
-    // -----------------------------------------------------------------
-
     #[test]
     fn parse_descendants_with_args_finds_direct_children() {
         let ps = "\
@@ -797,10 +779,6 @@ junk junk
         assert_eq!(got, vec![100, 101]);
     }
 
-    // -----------------------------------------------------------------
-    // is_claude_command
-    // -----------------------------------------------------------------
-
     #[test]
     fn is_claude_command_accepts_bare_claude() {
         assert!(is_claude_command("claude"));
@@ -831,10 +809,6 @@ junk junk
         assert!(!is_claude_command("claude-cowork"));
         assert!(!is_claude_command("/usr/local/bin/claude-cowork"));
     }
-
-    // -----------------------------------------------------------------
-    // extract_resume_uuid
-    // -----------------------------------------------------------------
 
     #[test]
     fn extract_resume_uuid_handles_separated_form() {
@@ -876,10 +850,6 @@ junk junk
         );
     }
 
-    // -----------------------------------------------------------------
-    // encode_claude_cwd
-    // -----------------------------------------------------------------
-
     #[test]
     fn encode_claude_cwd_replaces_slashes_with_dashes() {
         assert_eq!(
@@ -893,10 +863,6 @@ junk junk
         assert_eq!(encode_claude_cwd("/"), "-");
         assert_eq!(encode_claude_cwd(""), "");
     }
-
-    // -----------------------------------------------------------------
-    // newest_jsonl_uuid_in_dir
-    // -----------------------------------------------------------------
 
     /// Tests that point HOME at a temp folder hold this, because HOME is
     /// process-wide and the test harness runs tests in parallel: without it
@@ -955,10 +921,6 @@ junk junk
         assert_eq!(got.as_deref(), Some(new_uuid));
     }
 
-    // -----------------------------------------------------------------
-    // is_uuid_v4_shape
-    // -----------------------------------------------------------------
-
     #[test]
     fn is_uuid_v4_shape_accepts_canonical_form() {
         assert!(is_uuid_v4_shape("d2c1d5a4-7f3a-4b8b-9bb3-1e5c6f9a3b2d"));
@@ -970,10 +932,6 @@ junk junk
         assert!(!is_uuid_v4_shape("d2c1d5a4_7f3a_4b8b_9bb3_1e5c6f9a3b2d"));
         assert!(!is_uuid_v4_shape("zzzzzzzz-7f3a-4b8b-9bb3-1e5c6f9a3b2d"));
     }
-
-    // -----------------------------------------------------------------
-    // parse_pid_json
-    // -----------------------------------------------------------------
 
     #[test]
     fn parse_pid_json_extracts_session_id_cwd_started_at() {
@@ -1063,10 +1021,6 @@ junk junk
         assert_eq!(got.status_updated_at_ms, None);
     }
 
-    // -----------------------------------------------------------------
-    // accumulate_jsonl_stats
-    // -----------------------------------------------------------------
-
     #[test]
     fn accumulate_jsonl_stats_empty_input() {
         let s = accumulate_jsonl_stats("");
@@ -1139,10 +1093,6 @@ not-json-at-all\n\
         let s = accumulate_jsonl_stats(jsonl);
         assert_eq!(s.message_count, 2);
     }
-
-    // -----------------------------------------------------------------
-    // probe_claude_status_for_pid (filesystem integration)
-    // -----------------------------------------------------------------
 
     #[test]
     fn probe_claude_status_for_pid_happy_path() {
@@ -1262,10 +1212,6 @@ not-json-at-all\n\
         assert_eq!(status.model, None, "decoy file outside projects/ was read");
     }
 
-    // -----------------------------------------------------------------
-    // parse_job_state
-    // -----------------------------------------------------------------
-
     #[test]
     fn parse_job_state_reads_a_live_forked_job() {
         // Shape taken verbatim from a live ~/.claude/jobs/<short>/state.json.
@@ -1330,10 +1276,6 @@ not-json-at-all\n\
         assert!(parse_job_state("{}").is_none());
     }
 
-    // -----------------------------------------------------------------
-    // read_all_jobs
-    // -----------------------------------------------------------------
-
     #[test]
     fn read_all_jobs_returns_empty_for_missing_jobs_dir() {
         // unique_temp_subdir creates `home` itself but never `home/.claude/jobs`.
@@ -1385,8 +1327,6 @@ not-json-at-all\n\
 
         let _ = std::fs::remove_dir_all(&home);
     }
-
-    // ---- attach_background ----
 
     fn pid_session(session_id: &str, status: &str) -> PidSession {
         PidSession {
@@ -1456,10 +1396,6 @@ not-json-at-all\n\
         let out = attach_background(Vec::new(), &[job("job-1", "parent-a", "active")]);
         assert!(out.is_empty());
     }
-
-    // -----------------------------------------------------------------
-    // Shell probe deadline
-    // -----------------------------------------------------------------
 
     #[test]
     fn shell_probe_returns_output_when_the_command_is_quick() {

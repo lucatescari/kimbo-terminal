@@ -196,8 +196,7 @@ fn full_scrollback_bytes() -> usize {
 #[test]
 fn flood_keeps_memory_bounded_and_ui_responsive() {
     let _flood = one_flood_at_a_time();
-    // Stage 1 report: a full 10,000-line tab at 80 columns is 6.48 MiB in
-    // kimbo-vt. An engine whose own full history is larger (alacritty) is
+    // A full 10,000-line tab at 80 columns is 6.48 MiB in kimbo-vt. An engine whose own full history is larger (alacritty) is
     // held to its own size: the bound is about what the pane adds.
     let full = (6.48 * MIB).max(full_scrollback_bytes() as f64);
     let bound = full + 12.0 * MIB;
@@ -586,10 +585,8 @@ fn pending_input_is_capped_and_refused_writes_send_nothing() {
     assert_eq!(rows[1], (large.len() + half.len()).to_string(), "{rows:?}");
 }
 
-// ---------------------------------------------------------------------------
-// Replies the engine makes outside a feed (review important 2): they reach
-// a program that prints nothing more and only reads.
-// ---------------------------------------------------------------------------
+// Replies the engine makes outside a feed reach a program that prints
+// nothing more and only reads.
 
 /// Echo off and no line buffering, so the program reads each reply as it
 /// comes; `tr` shows ESC as `E` and ends a line at the reply's final byte

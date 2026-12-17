@@ -186,7 +186,6 @@ fn tab_badges(
         .unwrap()
 }
 
-/// Every pane badge of every tab of `handle`.
 fn pane_badges(
     vcx: &mut VisualTestContext,
     handle: WindowHandle<KimboWindow>,

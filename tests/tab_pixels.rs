@@ -280,8 +280,6 @@ fn save_row(image: &RgbaImage, scale: f32, name: &str) {
         .expect("shot saved");
 }
 
-// ---------------------------------------------------------------------------
-
 /// Four tabs named like the boards' (demo-app, dev server, logs, api), the
 /// first in front: each as wide as the others.
 fn four_tabs_share_the_row() {
@@ -705,7 +703,7 @@ fn motion_only_in_the_window_in_front() {
 /// Renaming edits the name where it sits: no second box inside the pill
 /// (the field drew a `raised` box with a 1 px `fg` ring that hugged the
 /// text), the close button makes room, and the tab's outline turns
-/// `fg-2`, brighter than its resting `border`.
+/// brighter than its resting `border`.
 fn renaming_edits_the_name_in_place() {
     let mut cx = app("tab-rename", true);
     let window = with_tabs(&mut cx, 2);

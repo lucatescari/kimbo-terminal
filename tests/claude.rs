@@ -569,9 +569,6 @@ async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
     assert_eq!(fx.table.calls(), 3);
 }
 
-// ---------------------------------------------------------------------------
-// The HUD strip.
-
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
@@ -798,9 +795,6 @@ async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
         assert_eq!(drawn(&mut vcx, handle, *pane), None);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tab dot, badges and title glyphs.
 
 #[test]
 fn dot_priority_matches_the_table() {

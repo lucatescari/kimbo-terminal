@@ -26,7 +26,6 @@ pub fn enable() {
     ON.with(|on| on.set(true));
 }
 
-/// Probing is on.
 pub fn enabled() -> bool {
     ON.with(|on| on.get())
 }

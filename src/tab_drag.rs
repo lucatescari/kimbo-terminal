@@ -38,13 +38,12 @@ pub const ARROW_SCROLL_DURATION: Duration = Duration::from_millis(150);
 /// Size (px) of an overflow arrow button.
 pub const ARROW_BUTTON: f32 = 30.0;
 
-/// Whether to skip animations. `false` until the settings set it.
+/// Whether to skip animations.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReduceMotion(pub bool);
 
 impl gpui::Global for ReduceMotion {}
 
-/// Whether animations are off ([`ReduceMotion`]).
 pub fn reduce_motion(cx: &App) -> bool {
     cx.try_global::<ReduceMotion>().is_some_and(|r| r.0)
 }

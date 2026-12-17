@@ -345,7 +345,6 @@ pub fn post_key(window: &NSWindow, key_code: u16, chars: &str, modifiers: usize,
     }
 }
 
-/// A hand-made key down `NSEvent` for `window`.
 fn key_event(
     window: &NSWindow,
     key_code: u16,

@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// A key given as a file holding the base64 line, or as the line itself.
+/// Decodes a base64 line (a key or a signature) to its text.
 fn decode_key(raw: &str) -> Result<String, String> {
     let bytes = STANDARD
         .decode(raw.trim())

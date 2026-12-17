@@ -187,8 +187,6 @@ fn select(
     });
 }
 
-// ---------------------------------------------------------------------------
-
 /// "a    b" with cells 0 to 5 selected: a selected blank is `selection`
 /// over `bg`; a cell past the selection is `bg`.
 fn selection_is_drawn_over_cells() {

@@ -1035,7 +1035,7 @@ struct Hit {
 /// 1. whole, ignoring ASCII case;
 /// 2. whole across a hard wrap: CR and LF, cursor moves and other escape
 ///    sequences, and the gutter, padding and box borders next to them
-///    (spaces, `|`, box drawing) taken out;
+///    (spaces, `|`, `>`, box drawing) taken out;
 /// 3. cut off: a prefix of at least four characters that ends inside a word
 ///    of the literal and is followed by something that is not a letter or
 ///    digit (a padded column, a line end, a cursor move, the end);
@@ -1130,8 +1130,8 @@ fn is_newline(b: u8) -> bool {
     b == b'\r' || b == b'\n'
 }
 
-/// The byte length of a wrap decoration (space, tab, `|` or a box drawing
-/// character) that ends just before `end`, if there is one.
+/// The byte length of a wrap decoration (space, tab, `|`, `>` or a box
+/// drawing character) that ends just before `end`, if there is one.
 fn decoration_before(bytes: &[u8], end: usize) -> Option<usize> {
     if end >= 1 && matches!(bytes[end - 1], b' ' | b'\t' | b'|' | b'>') {
         return Some(1);
@@ -1218,12 +1218,12 @@ fn percent_decode(bytes: &[u8]) -> (Vec<u8>, Vec<(usize, usize)>) {
     (out, groups)
 }
 
+type Range = (usize, usize);
 /// The owner and repository parts (view byte ranges) of git hosting URLs
 /// (`github.com:owner/repo`, `https://gitlab.com/owner/repo`, bitbucket.org)
 /// and the account of `gh auth status` (`Logged in to github.com account
 /// owner`, or `as owner`), as `(owner, repo)`. A trailing `.git` is not
 /// part of the repository name.
-type Range = (usize, usize);
 fn git_host_parts(bytes: &[u8]) -> Vec<(Option<Range>, Option<Range>)> {
     let p = patterns();
     let mut out: Vec<(Option<Range>, Option<Range>)> = p

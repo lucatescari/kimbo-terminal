@@ -21,9 +21,8 @@
 //! clear) or the history size changed, a synchronized update ending with
 //! the same effect, a resize, and a screen switch. [`row_y`] resolves only
 //! ids of the current epoch. So this engine's ids stop resolving at the
-//! next such change instead of following the row into history (decision
-//! 24): a selection or find match on it ends there. Clearing the buffer
-//! reaches the engine as output and moves the epoch through the same
+//! next such change instead of following the row into history: a selection or find
+//! match on it ends there. Clearing the buffer reaches the engine as output and moves the epoch through the same
 //! checks. alacritty's full damage stays set until [`take_damage`] resets
 //! it, so an id taken after a scroll stops resolving at the next feed even
 //! when that feed moved no rows, until the app takes the damage: this fails
@@ -800,7 +799,7 @@ impl TerminalEngine for AlacrittyEngine {
         }
         grid.cursor.point.line = Line(0);
         // Every row moved or was erased: the old ids must not resolve to
-        // the rows that took their place (decision 24).
+        // the rows that took their place.
         core.new_epoch();
         // alacritty keeps its damage tracking private: report the redraw
         // from the next take_damage.
@@ -842,7 +841,7 @@ mod tests {
     use super::*;
 
     /// A row id survives output that moves no rows, and stops resolving at
-    /// the first scroll (decision 24).
+    /// the first scroll.
     #[test]
     fn row_ids_last_until_rows_move() {
         let mut e = AlacrittyEngine::new(20, 3, 100);

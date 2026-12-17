@@ -90,7 +90,6 @@ impl RowText {
     }
 }
 
-/// A cell: a row and a column on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CellPos {
     pub row: RowId,

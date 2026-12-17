@@ -38,7 +38,6 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// Reads the process arguments.
     pub fn from_args() -> Self {
         Self::parse(std::env::args().skip(1))
     }

@@ -120,7 +120,6 @@ impl TerminalView {
         }
     }
 
-    /// Drops the selection and redraws.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         if self.drop_selection() {
             cx.notify();
@@ -471,7 +470,6 @@ impl TerminalView {
         }
     }
 
-    /// Whether a selection drag is in progress.
     pub(crate) fn is_selecting(&self) -> bool {
         self.select_state.dragging
     }

@@ -73,7 +73,6 @@ pub fn app_menus() -> Vec<Menu> {
     ]
 }
 
-/// The Dock icon's menu: New Window.
 pub fn dock_menu() -> Vec<MenuItem> {
     vec![MenuItem::action("New Window", NewWindow)]
 }

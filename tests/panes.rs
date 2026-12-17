@@ -294,10 +294,6 @@ fn split_and_check_shells(
     (first, second)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[gpui::test]
 async fn cmd_d_splits_right_with_its_own_shell(cx: &mut TestAppContext) {
     install(cx);
@@ -537,10 +533,6 @@ async fn title_bar_split_button_splits_right(cx: &mut TestAppContext) {
     let (a, b) = (pane_bounds(&mut vcx, all[0]), pane_bounds(&mut vcx, all[1]));
     assert!(a.right() <= b.left(), "new pane {b:?} right of {a:?}");
 }
-
-// ---------------------------------------------------------------------------
-// Close pane, close tab, shell exit, hibernation of every pane
-// ---------------------------------------------------------------------------
 
 /// Like [`SCRIPT`], but the shell ends on a line "bye". The pane runs
 /// `sh -c "SCRIPT; exec sh -l"`: the script ends that outer shell itself,
@@ -959,10 +951,6 @@ async fn each_pane_head_has_its_own_selector(cx: &mut TestAppContext) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Focus
-// ---------------------------------------------------------------------------
-
 /// `id` is the tab's focused pane and its view holds the window's focus.
 fn assert_focused(
     vcx: &mut VisualTestContext,
@@ -1302,10 +1290,6 @@ async fn title_from_any_pane_labels_the_tab(cx: &mut TestAppContext) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// A press on the focused pane
-// ---------------------------------------------------------------------------
-
 /// The pane turns on mouse reporting (X10 + SGR), then records its input.
 fn mouse_recording_launch(cx: &mut gpui::App, file: &std::path::Path) {
     let mut launch = TerminalLaunch::isolated_sh(home(cx));
@@ -1361,10 +1345,6 @@ async fn press_on_focused_pane_reaches_terminal_without_notifying(cx: &mut TestA
     }
     assert_focused(&mut vcx, handle, a, "after the press");
 }
-
-// ---------------------------------------------------------------------------
-// Divider drags
-// ---------------------------------------------------------------------------
 
 /// The tab's splits in tree order (pre-order).
 fn splits(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<SplitId> {

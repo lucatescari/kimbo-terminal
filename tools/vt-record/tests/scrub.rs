@@ -577,8 +577,8 @@ fn autosuggest(prefix: &str, typed: &str) -> Vec<u8> {
     out
 }
 
-/// The shapes the re-review found: text placed by cursor moves, typos and
-/// backspaces, per-key redraws, quote markers and wide padding.
+/// Text placed by cursor moves, typos and backspaces, per-key redraws,
+/// quote markers and wide padding.
 fn screen_shapes() -> Vec<(&'static str, Vec<u8>)> {
     let wide_pad = format!(
         "\u{2502} /Users/jdoeexa{}\u{2502}\r\n\u{2502} mple/src",

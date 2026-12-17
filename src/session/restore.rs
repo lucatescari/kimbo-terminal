@@ -66,12 +66,12 @@ pub fn note_pane_cap() {
     });
 }
 
-/// Written under a restored pane's scrollback (decision 9).
+/// Written under a restored pane's scrollback.
 pub const RESTORED_SEPARATOR: &str =
     "\r\n\x1b[38;5;245m─── restored from last session ───\x1b[0m\r\n";
 
 /// A saved window must show at least this much (each way) on a display
-/// to open where it was (decision 10).
+/// to open where it was.
 pub const MIN_VISIBLE: f32 = 100.0;
 
 /// A temp file in own `sessions/` older than this is left from a save that
@@ -89,7 +89,7 @@ const MAX_RESUME_ID: usize = 64;
 /// scrollback (filtered by [`sanitise_replay`], then every style and link
 /// reset), then `separator`, then the resume hint when `resume_uuid` is a
 /// plain id. `None` when there is no scrollback and no hint: a pane that
-/// had nothing gets no separator either (decision 9).
+/// had nothing gets no separator either.
 pub fn replay_bytes(
     scrollback: Option<Vec<u8>>,
     separator: &str,

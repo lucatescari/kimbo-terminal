@@ -26,7 +26,6 @@ pub fn control(disabled: bool) -> CursorStyle {
     }
 }
 
-/// A text field's cursor.
 pub const FIELD: CursorStyle = CursorStyle::IBeam;
 
 /// `el` with the cursor `style` over it (gpui gives the element a hitbox

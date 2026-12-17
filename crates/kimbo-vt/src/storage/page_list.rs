@@ -322,7 +322,6 @@ impl PageList {
         })
     }
 
-    /// Drops all scrollback, keeping the active area.
     pub fn erase_history(&mut self) {
         for _ in 0..self.scrollback_rows() {
             self.evict_oldest();

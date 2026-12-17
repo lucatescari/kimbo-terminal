@@ -73,7 +73,6 @@ impl Params {
         }
     }
 
-    /// Number of parameters.
     pub fn len(&self) -> usize {
         usize::from(self.len)
     }

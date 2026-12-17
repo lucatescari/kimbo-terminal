@@ -1,7 +1,6 @@
 //! The palette's Themes mode: one row per installed theme, ranked by name
-//! with the palette's own [`rank`]. Moving the selection previews nothing
-//! (decision 5); Enter applies the theme through the settings, in every
-//! window, and Escape changes nothing.
+//! with the palette's own [`rank`]. Moving the selection previews nothing; Enter applies the theme through
+//! the settings, in every window, and Escape changes nothing.
 
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, App, Hsla, Rgba};

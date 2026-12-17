@@ -222,9 +222,6 @@ async fn image_loads_and_failed_image_drops(cx: &mut TestAppContext) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// The launch check and About, against a local server.
-
 #[path = "support/update_server.rs"]
 mod update_server;
 
@@ -481,9 +478,6 @@ async fn losing_the_keys_closes_without_recording(cx: &mut TestAppContext) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// The bubble.
-
 const KIMBO: &str =
     "## 2.0.0-unstable.7\nKimbo: I got a new look!\n\nA new look.\n\n- one\n- two\n";
 
@@ -514,7 +508,7 @@ async fn nice_closes_the_bubble_and_reads(cx: &mut TestAppContext) {
     assert_eq!(read.load(Ordering::SeqCst), 1);
 }
 
-/// With the badge off it speaks for the app, and has no tail.
+/// With the badge off it speaks for the app.
 #[gpui::test]
 async fn without_the_badge_the_bubble_is_plain(cx: &mut TestAppContext) {
     install(cx);

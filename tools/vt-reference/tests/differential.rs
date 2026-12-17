@@ -1,6 +1,5 @@
 //! Differential cases: the same bytes through kimbo-vt and Ghostty
-//! (libghostty-vt), compared cell by cell. Later tasks add their cases here
-//! with `differential_case`.
+//! (libghostty-vt), compared cell by cell.
 
 use vt_reference::{
     compare, compare_dumps, compare_dumps_at_limit, differential_case, ghostty_dump, kimbo_dump,

@@ -30,7 +30,6 @@ impl PaletteMode {
         PaletteMode::Themes,
     ];
 
-    /// The chip's text.
     pub fn chip_label(self) -> &'static str {
         match self {
             PaletteMode::Commands => "Commands",
@@ -389,8 +388,8 @@ pub fn filter_projects(projects: &[Project], q: &str) -> Vec<usize> {
     hits
 }
 
-/// The footer's count: `1 result` / `N results` in Commands, `project` in
-/// Projects, `tab` in Tabs.
+/// The footer's count: `1 result` or `N results` in Commands, with `tab` in
+/// Tabs and `theme` in Themes.
 pub fn count_text(mode: PaletteMode, n: usize) -> String {
     let noun = match mode {
         PaletteMode::Commands => "result",

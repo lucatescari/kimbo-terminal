@@ -1,6 +1,7 @@
 //! Checking a downloaded artifact before anything is installed: sha256 when
-//! the manifest has one, the minisign signature always, then the Apple code
-//! signature. Any failure deletes the file.
+//! the manifest has one, then the minisign signature. Any failure deletes
+//! the file. The Apple code signature is checked later, on the extracted
+//! app (`bundle_swap::stage`).
 //!
 //! The types carry the state: [`super::download::download`] gives an
 //! [`Unverified`] file (named `<file>.unverified`), and only [`verify`]
@@ -51,8 +52,8 @@ impl Verified {
 }
 
 /// Verify `file` against `release` with the release key
-/// ([`UPDATER_PUBKEY`]) and the Developer ID check
-/// ([`apple_check_production`]). Shells out: never on the UI thread.
+/// ([`UPDATER_PUBKEY`]). Reads and hashes the whole file: never on the UI
+/// thread.
 ///
 /// An update `.app.tar.gz` carries no code signature of its own (`codesign`
 /// refuses any tarball: "code object is not signed at all"), so the Apple

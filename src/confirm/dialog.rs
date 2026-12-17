@@ -150,7 +150,6 @@ pub enum ConfirmEvent {
     },
 }
 
-/// One confirm dialog.
 pub struct ConfirmDialog {
     spec: ConfirmSpec,
     focus: FocusHandle,

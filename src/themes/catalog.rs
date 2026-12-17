@@ -1,6 +1,6 @@
 //! The community theme catalog: the kimbo-themes `index.json` and its
 //! theme files, behind [`ThemeCatalog`] so tests never touch the network.
-//! [`HttpCatalog`] is the only code that calls `ureq`: HTTPS only, the
+//! [`HttpCatalog`] is the only code here that calls `ureq`: HTTPS only, the
 //! three GitHub hosts only (every redirect hop checked), a 10 s timeout and
 //! capped bodies. Fetches run on the background executor; the results are
 //! applied on the UI thread through the [`Catalog`] global.

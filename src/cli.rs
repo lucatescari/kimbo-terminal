@@ -3,7 +3,7 @@
 //!
 //! The bundle carries a launcher script, `Contents/Resources/bin/kimbo`
 //! (`packaging/bin/kimbo`), that runs the app binary with `--cli`.
-//! `main` sees `--cli` before gpui starts and runs [`run_cli`], which never
+//! `main` sees `--cli` before gpui starts and runs [`run_cli_to`], which never
 //! opens a window itself. Each folder is handed over the way
 //! Finder does it, `/usr/bin/open -a <this bundle> <folder>`, so it arrives
 //! as a `file://` URL through `application:openURLs:` and opens at once,
@@ -25,7 +25,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// The command's name.
 pub const CLI_NAME: &str = "kimbo";
 
 /// Where the link goes in production.
@@ -294,8 +293,6 @@ pub fn open_with_system(app: &AppRef) -> impl FnMut(&CliOpen) -> io::Result<()> 
     }
 }
 
-// ---- install ----
-
 /// Whether the command is installed in a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CliStatus {
@@ -349,7 +346,6 @@ impl std::fmt::Display for CliInstallError {
     }
 }
 
-/// `<link_dir>/<CLI_NAME>`.
 pub fn link_path(link_dir: &Path) -> PathBuf {
     link_dir.join(CLI_NAME)
 }

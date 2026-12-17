@@ -119,7 +119,7 @@ fn cancelled_osc_never_dispatches() {
     }
 }
 
-/// The brief's oversized-OSC case: a 10 MB OSC 52 is over Ghostty's 8 MiB
+/// An oversized OSC: a 10 MB OSC 52 is over Ghostty's 8 MiB
 /// limit, so nothing is dispatched, nothing stays allocated, and the text
 /// after it prints normally.
 #[test]
@@ -403,7 +403,7 @@ fn kitty_color_query_responses() {
 
 // --- Hyperlinks ---
 
-/// The brief's case: link text over three cells shows the URI on exactly
+/// Link text over three cells shows the URI on exactly
 /// those cells.
 #[test]
 fn osc8_spans_cells() {

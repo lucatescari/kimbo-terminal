@@ -221,7 +221,6 @@ impl DataPaths {
         Some(Self::for_home(Path::new(&home)))
     }
 
-    /// The data folder.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -463,7 +462,6 @@ impl DataPaths {
         parsed
     }
 
-    /// Writes the session to `session.json`.
     pub fn save_session(&self, session: &SessionFile) -> Result<()> {
         self.write(SESSION_FILE, &session::to_bytes(session))
     }

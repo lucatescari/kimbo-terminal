@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Get the current working directory of a process by PID.
 #[cfg(target_os = "macos")]
 fn get_cwd_of_pid(pid: u32) -> Option<PathBuf> {
     use std::ffi::OsString;
@@ -177,7 +176,7 @@ fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
 static FORKPTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl PtySession {
-    /// Spawn a new PTY session using `forkpty` + `execvp`.
+    /// Spawn a new PTY session using `forkpty` + `execve`.
     ///
     /// Shell defaults to `$SHELL` or `/bin/zsh`. Runs as a login shell (`-l`).
     /// Sets `TERM=xterm-256color`.
@@ -384,7 +383,6 @@ impl PtySession {
         })
     }
 
-    /// Write bytes to the PTY (terminal input from the user).
     pub fn write(&mut self, data: &[u8]) {
         let fd = self.master_fd.as_raw_fd();
         let mut offset = 0;
@@ -447,7 +445,6 @@ impl PtySession {
     pub fn read_blocking(&self, buf: &mut [u8]) -> io::Result<usize> {
         let fd = self.master_fd.as_raw_fd();
 
-        // Remove O_NONBLOCK
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags < 0 {
             return Err(io::Error::last_os_error());
@@ -491,7 +488,6 @@ impl PtySession {
         get_cwd_of_pid(self.child_pid)
     }
 
-    /// Get the child shell PID.
     pub fn pid(&self) -> u32 {
         self.child_pid
     }
@@ -551,7 +547,7 @@ impl PtySession {
     /// Does NOT close the master fd — that happens via the OwnedFd destructor
     /// when the session is dropped. Closing the master fd here used to seem
     /// helpful (EIO to slave can unwedge a shell stuck in a PTY write), but
-    /// in production a reader thread in PtyManager is constantly draining the
+    /// in production a pane's reader thread is constantly draining the
     /// master, so the shell never blocks on PTY-write in the first place. And
     /// libc::close from this thread doesn't actually free the kernel fd while
     /// the reader thread is mid-`read` — it just decrements the refcount —
@@ -606,11 +602,10 @@ impl PtyKiller {
 
 impl Drop for PtySession {
     fn drop(&mut self) {
-        // Safety net — the explicit close path (close_pty / quit_app) is
-        // supposed to have called kill_tree already. The idempotency guard
-        // inside kill_tree makes this a no-op in the normal flow, but it
-        // still catches sessions dropped via a path that didn't go through
-        // the manager (tests, panics that unwind across the State).
+        // Safety net: the explicit close path is supposed to have called
+        // kill_tree already. The idempotency guard inside kill_tree makes
+        // this a no-op in the normal flow, but it still catches sessions
+        // dropped via a path that didn't go through it (tests, panics).
         //
         // master_fd's OwnedFd destructor runs after this body returns and
         // closes the kernel fd — which is what unwedges a reader thread

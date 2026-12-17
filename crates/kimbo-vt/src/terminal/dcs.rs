@@ -307,7 +307,6 @@ mod tests {
         assert!(t.take_pty_output().is_empty());
     }
 
-    /// Every capability is still found through the new lookup.
     #[test]
     fn every_capability_is_answered() {
         let mut t = Terminal::new(10, 2, Config::default());

@@ -156,7 +156,6 @@ impl ClosedTabs {
         self.entries.is_empty()
     }
 
-    /// Captures still running.
     pub fn pending(&self) -> usize {
         self.pending.len()
     }
