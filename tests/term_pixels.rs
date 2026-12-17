@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, Rgba, WindowHandle};
 use image::RgbaImage;
+use kimbo::chrome::scrollbar::{SCROLLBAR_FADE, SCROLLBAR_IDLE_HIDE};
+use kimbo::chrome::tab_motion::{TAB_FADE, TAB_SLIDE};
 use kimbo::engine::conformance::row_text;
 use kimbo::engine::EngineCursor;
 use kimbo::{KimboWindow, TerminalLaunch, TerminalView};
@@ -1228,6 +1230,14 @@ fn hidden_tab_comes_back_pixel_identical() {
         shown[0].starts_with("04890"),
         "100 rows back the top row is 04890: {shown:#?}"
     );
+    // At rest, as the tab will be when it comes back: the tab row's
+    // motion (the new tab growing in, the fill and ring moving to the tab
+    // in front) played out and the scroll's thumb faded out again.
+    settle(
+        &mut cx,
+        window,
+        SCROLLBAR_IDLE_HIDE + SCROLLBAR_FADE + Duration::from_millis(20),
+    );
     let before = capture(&mut cx, window);
     let memory =
         |cx: &mut HeadlessAppContext| cx.update(|cx| first.read(cx).pane().engine().memory_bytes());
@@ -1259,12 +1269,30 @@ fn hidden_tab_comes_back_pixel_identical() {
     }
 
     select(&mut cx, 0);
-    let after = capture(&mut cx, window);
+    // The first frame back: below the tab row (whose fill and ring are
+    // still fading over to tab 1) every pixel is as before.
+    let first_back = capture(&mut cx, window);
     assert_eq!(
         cx.update(|cx| first.read(cx).viewport_offset()),
         100,
         "the viewport stayed 100 rows back"
     );
+    let scale = scale_factor(&mut cx, window);
+    let below_row = (kimbo::look::metrics::TAB_ROW_LINE_Y * scale) as usize;
+    let width = before.width() as usize;
+    let differing = before
+        .pixels()
+        .zip(first_back.pixels())
+        .skip(below_row * width)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        differing, 0,
+        "{differing} device pixels below the tab row differ in the first frame after hide, hibernate and show"
+    );
+    // The row settled, the whole window is as before.
+    settle(&mut cx, window, TAB_ROW_MOTION);
+    let after = capture(&mut cx, window);
     let differing = before
         .pixels()
         .zip(after.pixels())
@@ -1275,6 +1303,21 @@ fn hidden_tab_comes_back_pixel_identical() {
         "{differing} device pixels differ after hide, hibernate and show"
     );
     assert!(before.as_raw() == after.as_raw());
+}
+
+/// Longer than the tab row's motion: its slide and its fade.
+const TAB_ROW_MOTION: Duration = Duration::from_millis(170);
+const _: () = assert!(
+    TAB_ROW_MOTION.as_millis() > TAB_SLIDE.as_millis()
+        && TAB_ROW_MOTION.as_millis() > TAB_FADE.as_millis()
+);
+
+/// Lets motion of up to `by` play out (at least the tab row's): a frame
+/// (which starts it), the clock moved on by `by`, a frame.
+fn settle(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, by: Duration) {
+    draw(cx, window);
+    advance(cx, by.max(TAB_ROW_MOTION));
+    draw(cx, window);
 }
 
 /// Changes the settings inside `window`'s update, so the global observers

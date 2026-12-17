@@ -29,11 +29,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, HeadlessAppContext, Pixels, Size, WindowHandle};
 use image::RgbaImage;
+use kimbo::chrome::tab_motion::content_opacity;
 use kimbo::chrome::tab_row::{
     tab_close_selector, tab_dot_selector, tab_label_selector, tab_selector,
 };
 use kimbo::look::metrics::{
-    BOARD_HEIGHT, BOARD_WIDTH, TAB_HEIGHT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_ROW_TOP,
+    BOARD_HEIGHT, BOARD_WIDTH, LINE, TAB_HEIGHT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_ROW_TOP,
 };
 use kimbo::look::widgets::probe;
 use kimbo::{KimboWindow, TerminalLaunch};
@@ -198,7 +199,39 @@ fn fill_run(image: &RgbaImage, scale: f32, x0: f32, x1: f32, fill: [u8; 4]) -> f
 
 /// The fill of the tab in front (and of a hovered one) over the row.
 fn pill_fill(t: &Tokens) -> [u8; 4] {
-    composite(t.hover, composite(t.chrome, CLEAR))
+    faded_fill(t, 1.0)
+}
+
+/// That fill drawn at `opacity`: a tab's fill fades with its content
+/// while it grows in or shrinks out (`tab_motion::content_opacity`).
+fn faded_fill(t: &Tokens, opacity: f32) -> [u8; 4] {
+    let mut hover = t.hover;
+    hover.a = (f32::from(hover.a) * opacity.clamp(0.0, 1.0)).round() as u8;
+    composite(hover, row_fill(t))
+}
+
+/// The row under the tabs.
+fn row_fill(t: &Tokens) -> [u8; 4] {
+    composite(t.chrome, CLEAR)
+}
+
+/// `a` and `b` are told apart by [`fill_run`] (more than 2 levels apart).
+fn distinct(a: [u8; 4], b: [u8; 4]) -> bool {
+    (0..3).any(|i| a[i].abs_diff(b[i]) > 2)
+}
+
+/// How wide the fill of the tab in front, `w` wide, runs along
+/// [`fill_y`] when it is drawn whole: the pill's round ends (radius half
+/// its height) cut into that line, and its ring ([`LINE`] wide, inside the
+/// edge) cuts a little further. Less one device pixel of antialiasing at
+/// each end.
+fn whole_ringed_run(w: f32, scale: f32) -> f32 {
+    let r = TAB_HEIGHT / 2.0;
+    let pill_top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - TAB_HEIGHT) / 2.0;
+    let from_centre = r - (fill_y() - pill_top);
+    let inside_ring = r - LINE;
+    let cut = r - (inside_ring * inside_ring - from_centre * from_centre).sqrt();
+    w - 2.0 * cut - 2.0 / scale
 }
 
 fn write(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, ix: usize, bytes: &[u8]) {
@@ -479,11 +512,18 @@ fn a_new_tab_grows_in() {
     let run0 = fill_run(&first, scale, start, end, pill_fill(&t));
     let half = after(&mut cx, window, SLIDE / 2);
     let w1 = width(tab(window, 2));
-    let run1 = fill_run(&half, scale, start, end, pill_fill(&t));
+    // Its fill fades in with its content once it is part open.
+    let shown1 = content_opacity(w1 / WIDTH, 1.0);
+    let fill1 = faded_fill(&t, shown1);
+    assert!(
+        distinct(fill1, row_fill(&t)),
+        "half way its fill {fill1:?} at {shown1} is the row's"
+    );
+    let run1 = fill_run(&half, scale, start, end, fill1);
     let done = after(&mut cx, window, SLIDE);
     let w2 = width(tab(window, 2));
     let run2 = fill_run(&done, scale, start, end, pill_fill(&t));
-    println!("new tab width {w0} / {w1} / {w2}, fill {run0} / {run1} / {run2}");
+    println!("new tab width {w0} / {w1} / {w2}, fill {run0} / {run1} (at {shown1}) / {run2}");
     assert!(
         w0 <= 1.0 && run0 <= 1.0,
         "it does not start from nothing: {w0}, {run0}"
@@ -492,14 +532,21 @@ fn a_new_tab_grows_in() {
         w1 > 10.0 && w1 < WIDTH - 10.0 && run1 > 5.0 && run1 < WIDTH - 10.0,
         "half way it is not part grown: {w1}, {run1}"
     );
+    assert!(
+        shown1 > 0.0 && shown1 < 1.0,
+        "half way its fill is not fading in: {shown1}"
+    );
     assert_eq!(w2, WIDTH, "it ends {w2} wide");
-    assert!(run2 > WIDTH - 12.0, "its fill ends {run2} wide");
+    assert!(
+        run2 >= whole_ringed_run(WIDTH, scale),
+        "its fill ends {run2} wide"
+    );
     assert_eq!(tab(window, 1), second, "the tab before it moved");
 }
 
 /// The middle one of three tabs (in front) closes: it shrinks out where it
-/// was, its fill drawn part wide half a slide later, and the tab after it
-/// slides over from its place to the closed one's.
+/// was, its fading fill drawn part wide a quarter of a slide later, and
+/// the tab after it slides over from its place to the closed one's.
 fn close_one_of_three() {
     let mut cx = app("tab-close", false);
     let window = with_tabs(&mut cx, 3);
@@ -524,29 +571,40 @@ fn close_one_of_three() {
             left(middle),
             left(middle) + WIDTH,
             pill_fill(&t)
-        ) > WIDTH - 12.0,
+        ) >= whole_ringed_run(WIDTH, scale),
         "the closed tab's fill is not drawn whole"
     );
-    let half = after(&mut cx, window, SLIDE / 2);
+    // Its fill fades out with its content as it shrinks, gone by about
+    // 60 % of the slide (`tab_motion::content_opacity`): a quarter of the
+    // way it still shows, part wide.
+    let quarter = after(&mut cx, window, SLIDE / 4);
     let ghost = bounds(window, CLOSING);
-    let ghost1 = width(ghost);
-    let slid = left(tab(window, 1));
+    let shown = content_opacity(width(ghost) / WIDTH, 0.0);
+    let fill = faded_fill(&t, shown);
+    assert!(
+        distinct(fill, row_fill(&t)),
+        "a quarter of the way its fill {fill:?} at {shown} is the row's"
+    );
     // Its own box only: the tab sliding in after it may be fading in.
     let run = fill_run(
-        &half,
+        &quarter,
         scale,
         left(ghost),
-        left(ghost) + ghost1,
-        pill_fill(&t),
+        left(ghost) + width(ghost),
+        fill,
     );
-    println!("closing width {ghost1}, fill {run}, next tab at {slid}");
+    println!("closing width {}, fill {run} (at {shown})", width(ghost));
+    assert!(
+        run > 5.0 && run < WIDTH - 10.0,
+        "a quarter of the way its fill runs {run}"
+    );
+    let _ = after(&mut cx, window, SLIDE / 4);
+    let ghost1 = width(bounds(window, CLOSING));
+    let slid = left(tab(window, 1));
+    println!("closing width {ghost1}, next tab at {slid}");
     assert!(
         ghost1 > 10.0 && ghost1 < WIDTH - 10.0,
         "half way it is not part shrunk: {ghost1}"
-    );
-    assert!(
-        run > 5.0 && run < WIDTH - 10.0,
-        "half way its fill runs {run}"
     );
     assert!(
         slid < left(last) - 10.0 && slid > left(middle) + 10.0,
@@ -577,7 +635,8 @@ fn reduced_motion_is_instant() {
     assert_eq!(width(new), WIDTH, "the new tab is {new:?}");
     let start = left(new);
     assert!(
-        fill_run(&first, scale, start, start + WIDTH, pill_fill(&t)) > WIDTH - 12.0,
+        fill_run(&first, scale, start, start + WIDTH, pill_fill(&t))
+            >= whole_ringed_run(WIDTH, scale),
         "the new tab's fill is not whole"
     );
 
