@@ -16,6 +16,10 @@ A fast, native terminal for macOS, written in Rust. Tabs and split panes, a comm
   <img src="assets/mascot/kimbo_surprised.png" alt="Kimbo, surprised" width="96" />
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/kimbo.png" alt="Kimbo with two panes side by side: a build and git log on the left, a config file on the right, Kimbo in the corner" width="820" />
+</p>
+
 ## Download
 
 Get the latest `.dmg` from the [Releases](https://github.com/lucatescari/kimbo-terminal/releases/latest) page. Builds are signed and notarized, for Apple Silicon, and need macOS 13 (Ventura) or later. Kimbo updates itself; Settings, About shows the version and lets you pick the stable or the unstable channel.
