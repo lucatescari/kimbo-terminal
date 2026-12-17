@@ -2996,7 +2996,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kimbo"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3058,7 +3058,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-config"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-terminal"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -3095,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "kimbo-workspace"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
