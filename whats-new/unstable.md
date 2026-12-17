@@ -20,6 +20,17 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.0.0-unstable.7 · 2026-12-17
+Kimbo: I got a new look!
+
+Kimbo and the app icon have a new neutral look, and themes bring their colours to the whole window again.
+
+- Kimbo and the app icon are now black and grey, matching the app. The dark icon no longer looks smaller in a dark Dock.
+- Themes colour the tabs and the lines between areas again. With Jack-o'-Lantern, the active tab's name is orange.
+- The outline around the focused pane is softer, so bright accents no longer shout.
+- What's new now shows up as a small bubble next to Kimbo, and you can keep working while it is up. Read all notes shows everything you missed.
+- Shortcut key caps are easier to read.
+
 ## 2.0.0-unstable.6
 Kimbo now tells you what changed after an update, right here.
 
