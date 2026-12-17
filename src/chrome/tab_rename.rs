@@ -1,7 +1,8 @@
 //! Renaming a tab: a double click on its label, or right click then
-//! `Rename`, puts a one-line field in place of the label (13 px, `raised`
-//! fill, 1 px `fg` ring, radius 6, at least 8 characters wide, at most
-//! 200 px), prefilled with the label and selected.
+//! `Rename`, makes the label editable where it sits: a one-line field in
+//! the label's own place and size (13 px, no box of its own), prefilled
+//! with the label and selected. While it is open the tab's outline turns
+//! `fg-2` and its close button makes room ([`super::tab_row`]).
 //!
 //! Enter, or a click outside the field, or the field losing focus commits;
 //! Escape cancels. Committing empty text clears the user name, so the
@@ -15,13 +16,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, deferred, div, point, px, AnyElement, App, Div, Entity, FontWeight,
-    KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role, Stateful, Subscription, Window,
+    actions, anchored, deferred, div, point, px, AnyElement, App, Div, Entity, KeyBinding,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, Stateful, Subscription, Window,
 };
-use kimbo_config::look::GEIST;
 
-use crate::look::metrics::{LINE, LISTBOX_WINDOW_MARGIN, TAB_LABEL_MAX_WIDTH};
-use crate::look::{text, Look, TokenKey};
+use crate::look::metrics::LISTBOX_WINDOW_MARGIN;
+use crate::look::widgets::probe::Probe;
+use crate::look::Look;
 use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::tabs::TabId;
 use crate::ui::{entering, menu_item, menu_panel};
@@ -39,9 +40,6 @@ pub const RENAME_ITEM: &str = "Rename";
 pub const FIELD_LABEL: &str = "Tab name";
 
 const FIELD_HEIGHT: f32 = 22.0;
-const FIELD_PAD_X: f32 = 6.0;
-const FIELD_RADIUS: f32 = 6.0;
-const MIN_CHARS: usize = 8;
 const MENU_WIDTH: f32 = 140.0;
 
 actions!(
@@ -212,30 +210,17 @@ impl KimboWindow {
     }
 }
 
-/// The field that replaces tab `ix`'s label.
-pub fn editor(
-    rename: &TabRename,
-    look: &Look,
-    root: &Entity<KimboWindow>,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
+/// The field that takes tab `ix`'s label's place: the room the label
+/// had, the text where the label's text was.
+pub fn editor(rename: &TabRename, root: &Entity<KimboWindow>, cx: &App) -> Stateful<Div> {
     let shown = rename.field.read(cx).text().to_string();
-    let min = text::shaped_width(
-        window,
-        &"0".repeat(MIN_CHARS),
-        GEIST,
-        13.0,
-        FontWeight::NORMAL,
-    );
-    let wide = text::shaped_width(window, &shown, GEIST, 13.0, FontWeight::NORMAL) + px(3.0);
-    let width = f32::from(wide.max(min) + px(2.0 * FIELD_PAD_X)).min(TAB_LABEL_MAX_WIDTH);
     let commit = root.downgrade();
     let cancel = root.downgrade();
     let outside = root.downgrade();
     div()
         .id("tab-rename")
         .debug_selector(|| "tab-rename".into())
+        .probe("tab-rename")
         // VoiceOver reads it as a text field named for what it edits,
         // with the text typed so far.
         .role(Role::TextInput)
@@ -244,13 +229,10 @@ pub fn editor(
         .key_context(KEY_CONTEXT)
         .relative()
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
-        .w(px(width))
         .h(px(FIELD_HEIGHT))
-        .px(px(FIELD_PAD_X))
-        .rounded(px(FIELD_RADIUS))
-        .bg(look.color(TokenKey::Raised))
         .on_action(move |_: &Commit, window, cx| {
             let _ = commit.update(cx, |this, cx| this.commit_rename(window, cx));
         })
@@ -265,14 +247,6 @@ pub fn editor(
             let _ = outside.update(cx, |this, cx| this.commit_rename(window, cx));
         })
         .child(rename.field.clone())
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(FIELD_RADIUS))
-                .border(px(LINE))
-                .border_color(look.color(TokenKey::Fg)),
-        )
 }
 
 /// The tab menu's popover, when one is open on a tab that is still there.

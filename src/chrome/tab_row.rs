@@ -349,7 +349,10 @@ fn tab(
 ) -> Stateful<Div> {
     let dot = tabs.dot(ix, cx);
     let dot_el = dot_slot(ix, dot, tabs.dot_tooltip(ix, cx), look, motion);
-    let show_close = show_close(tabs, ix);
+    // Renaming: the name is edited in place, the close button makes room
+    // and the outline lights up (`fg-2`).
+    let renaming = editor.is_some();
+    let show_close = show_close(tabs, ix) && !renaming;
     let fill = if dot == TabDot::Waiting {
         faded(look.color(TokenKey::Yellow), TAB_WAITING_FILL_ALPHA)
     } else {
@@ -396,12 +399,11 @@ fn tab(
         .into_any_element()
     });
     // A button going away fades out without being one any more.
-    let fading = (!show_close && slot.close > 0.0).then_some((slot.close, look));
+    let fading = (!show_close && !renaming && slot.close > 0.0).then_some((slot.close, look));
     let content: Vec<AnyElement> = vec![
         number(ix + 1, look, window).into_any_element(),
-        // The rename field may shrink to the room the tab has.
         match editor {
-            Some(editor) => editor.flex_shrink(1.0).min_w_0().into_any_element(),
+            Some(editor) => editor.into_any_element(),
             None => name(label, label_colour)
                 .debug_selector(move || tab_label_selector(ix))
                 .probe(tab_label_selector(ix))
@@ -424,7 +426,7 @@ fn tab(
         look,
         content,
     )
-    // Today's `.tab { cursor: pointer }`.
+    .when(renaming, |el| el.child(ring(look.color(TokenKey::Fg2))))
     .cursor_pointer()
     // The dragged tab lifts (today's `.tab.dragging`).
     .when(dragging, |el| {
@@ -678,7 +680,7 @@ pub fn tab_row(
                     (Some(ix), _) => {
                         let editor = rename
                             .filter(|r| r.tab() == tabs.id(ix))
-                            .map(|r| tab_rename::editor(r, look, root, window, cx));
+                            .map(|r| tab_rename::editor(r, root, cx));
                         tab(
                             tabs,
                             ix,
