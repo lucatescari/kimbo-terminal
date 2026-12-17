@@ -7,47 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+Kimbo 2.0 is Kimbo rebuilt from the ground up as a native Mac app in Rust. It draws with Metal on its own terminal engine, starts faster, uses less memory and CPU, and looks and works like the Kimbo you know. It updates over Kimbo 1 in place: your settings, themes, tabs, scrollback and Claude Code setup come along.
+
 ### Added
 
-- **Kimbo 2: What's new.** After an update, Kimbo shows the notes written for the new version, with pictures. Notes are read from the repository, so they can be fixed without a new release. Settings, About opens them again.
-- **Kimbo 2: a rebuilt Kimbo, native and faster.** Your settings, themes and tabs come along.
-- **Kimbo 2: smaller tabs, if you like them.** Settings, Appearance, Fit tabs to their titles makes each tab only as wide as its title needs. Tabs never get wider than they are now. It is off by default.
-- **Kimbo 2: images from Claude Code are drawn in the terminal.** When Claude Code reads an image, like a screenshot, Kimbo 2 now shows a thumbnail of it inline, as Ghostty and kitty do. This needs Claude Code's fullscreen view (`/tui fullscreen`). Other programs that send images with the kitty graphics protocol, like `kitten icat`, work too. Images move with the text as it scrolls and go when the screen is cleared.
-- **Kimbo 2: a border around a single pane, if you like it.** Settings, Appearance, Border around a single pane outlines the focused pane even when the tab has only one. It is off by default.
-- **Kimbo Next preview: the Kimbo character is back.** The text badge is gone. Kimbo Next shows the same Kimbo picture as this app again, with the same faces, movements, hearts and sparkles, speech bubbles, drag to a corner and right-click menu.
-- **Kimbo Next preview: right-click in the terminal shows Copy, Paste and more.** The menu also has Select All, Clear, Split Right, Split Down and Find, each with its shortcut. With mouse reporting on, the right-click still goes to the program; hold Shift to open the menu.
+- **A native app.** Kimbo is now written in Rust and drawn on the GPU with Metal, on its own terminal engine, instead of a web view.
+- **What's new, from Kimbo.** After an update, Kimbo tells you the main points in a small bubble in its corner, and you can keep working while it is up. Read all notes shows everything you missed; Settings, About opens them again.
+- **Images from Claude Code in the terminal.** When Claude Code reads an image, like a screenshot, Kimbo shows a thumbnail of it inline, as Ghostty and kitty do. kitty's image protocol and iTerm2's inline images both work.
+- **A menu on right click in the terminal.** Copy, Paste, Select All, Clear, Split Right, Split Down and Find, each with its shortcut.
+- **Smaller tabs, if you like them.** Settings, Appearance, Fit tabs to their titles makes each tab only as wide as its title needs. Off by default.
+- **A border around a single pane, if you like it.** Settings, Appearance, Border around a single pane outlines the focused pane even when the tab has only one. Off by default.
+- **Voice input in programs run in Kimbo.** Claude Code's voice mode and other tools can ask for the microphone. macOS asks for permission the first time.
 
 ### Changed
 
-- **Kimbo 2: What's new is a bubble next to Kimbo.** After an update, Kimbo tells you the main points in a small bubble in its corner, and you can keep working while it is up. It closes on Nice, or when you start typing. Read all notes opens every note you missed, with pictures. With Kimbo turned off, the bubble sits in Kimbo's corner on its own.
-- **Kimbo 2: renaming a tab edits the name in place.** Double click a tab (or right click, Rename) and its name becomes editable right where it is, with no extra box. The tab's outline lights up and the close button steps aside until you press Enter or Escape.
-- **Kimbo 2: a thinner ring around the selected card.** The chosen theme or Kimbo in Settings has a slimmer accent ring, closer to the lines around the focused pane and the active tab.
-- **Kimbo 2: a calmer outline around the focused pane.** The outline still uses the theme's accent color, but softened, so bright accents like orange no longer shout.
-- **Kimbo 2: a new look for Kimbo.** The app icon and the Kimbo character are now neutral black and grey, matching the app's own black, instead of the old blue tint. The dark icon's tile is a little lighter, so its edge shows against a dark Dock and it no longer looks smaller than the icons beside it.
-- **Kimbo 2: themes color the tabs and borders again.** A theme's tab colors and border color now show in Kimbo 2, as they did in Kimbo 1. With Jack-o'-Lantern, for example, the active tab's name is orange and the lines between areas are warm brown. Themes that do not set these colors look as before.
-- **Kimbo 2: clearer key caps.** Shortcut keys read better: brighter text, a firmer edge and larger ⌘ ⇧ ⌥ symbols. On the Keybindings page each shortcut is one cap that brightens when you point at its row.
-- **Kimbo 2: no more "Run a command" box in the tab row.** The tabs get its room. ⌘K still opens the command palette.
-- **Kimbo 2 uses less CPU while Claude runs.** Watching for Claude branches and forks no longer starts a login shell every few seconds. Kimbo finds `claude` once and asks it for the session list only when Claude's sessions changed.
-- **Kimbo 2 uses less CPU while idle.** The Claude panel no longer lists every process on your Mac every two seconds. It looks only at the programs running in your panes, and reads Claude's settings file again only when it changed.
-- **Kimbo 2: calmer notifications.** Toasts now show a single clear icon coloured by meaning instead of a filled ball: a green check for done, a red alert for errors, an info circle for notes. Claude's notifications lose the coloured stripe: finished shows a green check and needs permission shows a yellow shield.
-- **Kimbo 2: Choose your Kimbo is on the Kimbo page of Settings.** It was under Appearance.
-- **Kimbo 2: window and cursor settings moved to Appearance.** Background opacity and Transparent black background were on General. Cursor style and Cursor blink were on Advanced. They are now in Window and Cursor sections on Appearance. They work as before.
+- **A new look for Kimbo.** The app icon and the Kimbo character are neutral black and grey, matching the app, instead of the old blue tint.
+- **Renaming a tab edits the name in place.** Double click a tab (or right click, Rename) and its name becomes editable right where it is. The tab's outline lights up and the close button steps aside until you press Enter or Escape.
+- **Calmer outlines.** The outline around the focused pane is softer, so bright accents like orange no longer shout, and the selected card in Settings has a thinner ring.
+- **Clearer key caps.** Shortcut keys read better: brighter text, a firmer edge and larger ⌘ ⇧ ⌥ symbols. On the Keybindings page each shortcut is one cap that brightens when you point at it.
+- **Calmer notifications.** Toasts show one clear icon coloured by meaning: a green check for done, a red alert for errors, an info circle for notes.
+- **No "Run a command" box in the tab row.** The tabs get its room. ⌘K still opens the command palette.
+- **Settings, rearranged.** Choose your Kimbo is on the Kimbo page. Background opacity, Transparent black background, Cursor style and Cursor blink are on Appearance.
+- **Less CPU while Claude runs and while idle.** Kimbo no longer starts a login shell every few seconds to watch Claude, and the Claude panel looks only at the programs running in your panes instead of every process on your Mac.
 
 ### Fixed
 
-- **Kimbo 2: the Keybindings page keeps its spacing.** On long Settings pages the gap under the description shrank to nothing.
-- **Kimbo 2: the breathing tab dot is smooth and stays centred.** The dot shrank in whole pixel steps, so it stuttered, and every other step sat half a pixel up and to the left. It now scales smoothly about its centre.
-- **Kimbo 2: no more "U" squares in Settings, Workspaces.** Each scan directory had a square with a letter meant to stand for the folder. For folders stored as full paths it showed "U" (from `/Users`) on every row. The square is gone; each row shows the folder name and its path.
-- **Kimbo 2: ⌘W closes the pane, not the whole tab.** Some config files from early Kimbo versions bind Close tab to ⌘W. Kimbo 2 then gave ⌘W to Close tab and left Close pane with no shortcut, so ⌘W in a split closed every pane. A shortcut in the config file can no longer take a key from an action you did not change, the same rule the Keybindings page follows. ⌘W closes the pane again and ⌘⇧W the tab.
-- **Kimbo 2 reports its cell size in real pixels.** On a Retina screen it told programs each cell was half as big as it is. Images that programs size to the cell, like Claude Code's thumbnails, now come out at the screen's full sharpness, as in Ghostty.
-- **Kimbo 2 tells programs its real name and version.** Asked which terminal it is (XTVERSION), it answered with an internal engine name, `kimbo-vt 0.0.0`. It now answers `kimbo` and the app's version.
-- **Kimbo 2: the Settings window has round corners all around.** The side list of pages filled the corners on its side, so they showed square. They now follow the window's rounded edge in Kimbo Dark and Kimbo Light.
-- **Kimbo 2: voice input works in programs run in Kimbo.** Claude Code's voice mode and other tools can now ask for the microphone. macOS shows its usual permission prompt the first time.
-- **Kimbo 2: block characters and powerline separators fill their cells.** Prompt themes with arrow segments no longer show a fringe where a segment ends, block art (like the Claude Code mascot) has no lines through it, and box-drawing lines meet across rows at any line height.
-- **Kimbo Next preview: pasting an image into Claude Code.** With only an image on the clipboard, ⌘V in Claude Code now attaches the image, as it does in this app. Before, nothing happened.
-- **Kimbo Next preview: pasting text with Windows line endings.** Each line now presses Enter once, as in this app, not twice. Inside a bracketed paste, line endings are now sent the way this app sends them.
-- **Kimbo Next preview: pasting into the find bar, palette and Settings fields.** A copied line that ends in a line break no longer leaves spaces at the end of the field.
-- **Kimbo Next preview: copying from the find bar, palette and Settings fields.** ⌘C now copies the selected text of the field, as in this app.
+- **⌘W closes the pane, not the whole tab,** also with config files from early Kimbo versions that bound Close tab to ⌘W.
+- **Block characters and powerline separators fill their cells.** Prompt themes with arrow segments no longer show a fringe, and block art has no gaps.
+- **Cell size in real pixels.** On a Retina screen programs were told each cell was half its size, so images sized to the cell came out too small.
+- **Kimbo tells programs its real name and version** when asked which terminal it is (XTVERSION).
+- **Pasting.** An image alone on the clipboard pastes into Claude Code; text with Windows line endings presses Enter once per line; a copied line that ends in a line break no longer leaves spaces in the find bar, palette and Settings fields; and ⌘C copies from those fields.
+- **Settings** has round corners all around, keeps its spacing on long pages, and Workspaces no longer shows a "U" square before each folder.
+- **The breathing tab dot** is smooth and stays centred.
 
 ## 1.2.9 - 2026-12-16
 
