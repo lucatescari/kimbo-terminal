@@ -769,12 +769,22 @@ mod tests {
 
     #[test]
     fn a_legacy_theme_colours_the_tabs_with_its_own_tab_keys() {
-        let sparse = parse(include_bytes!("../../tests/fixtures/themes/jack-o-lantern.json"))
-            .expect("fixture parses");
+        let sparse = parse(include_bytes!(
+            "../../tests/fixtures/themes/jack-o-lantern.json"
+        ))
+        .expect("fixture parses");
         let look = look_with(resolve(&sparse));
         let c = |s: &str| hsla(Color::parse(s).unwrap());
-        assert_eq!(tab_label_colour(&look, 1.0), c("#ff8c2e"), "tab.activeForeground");
-        assert_eq!(tab_label_colour(&look, 0.0), c("#9a6f6a"), "tab.inactiveForeground");
+        assert_eq!(
+            tab_label_colour(&look, 1.0),
+            c("#ff8c2e"),
+            "tab.activeForeground"
+        );
+        assert_eq!(
+            tab_label_colour(&look, 0.0),
+            c("#9a6f6a"),
+            "tab.inactiveForeground"
+        );
         assert_eq!(tab_fill(&look, 1.0), c("#2b1628"), "tab.activeBackground");
         assert_eq!(look.color(TokenKey::Border), c("#5c2c1c"), "panel.border");
     }

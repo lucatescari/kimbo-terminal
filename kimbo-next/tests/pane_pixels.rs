@@ -17,7 +17,7 @@ use image::RgbaImage;
 use kimbo_config::look::{builtin, Color, LookTheme};
 use kimbo_next::look::metrics::{
     status_line_y, BOARD_HEIGHT, BOARD_WIDTH, PANE_DIVIDER, PANE_DOT, PANE_HEAD_HEIGHT,
-    PANE_HEAD_PAD_X, PANE_TOP, UNFOCUSED_PANE_OPACITY,
+    PANE_HEAD_PAD_X, PANE_RING_ALPHA, PANE_TOP, UNFOCUSED_PANE_OPACITY,
 };
 use kimbo_next::look::{self, Look};
 use kimbo_next::panes::PaneId;
@@ -284,7 +284,7 @@ fn divider_is_one_line_px() {
         );
         assert_within(
             pixel(&image, scale, at(DIVIDER_X + 1.0, 400.0)),
-            composite(t.accent, bg),
+            composite(tinted(t.accent, PANE_RING_ALPHA), bg),
             1,
             &format!("{slug}: right split, the focused pane's outline right of it"),
         );
@@ -319,7 +319,7 @@ fn divider_is_one_line_px() {
         );
         assert_within(
             pixel(&image, scale, at(300.0, y + 1.0)),
-            composite(t.accent, bg),
+            composite(tinted(t.accent, PANE_RING_ALPHA), bg),
             1,
             &format!("{slug}: down split, the focused pane's outline below it"),
         );
@@ -682,15 +682,16 @@ fn tinted(c: Color, alpha: f32) -> Color {
 }
 
 /// Kimbo Next UI bugs, 3: with two panes the focused one is outlined in
-/// its theme's `panel.activeBorder` (the `accent`): one pixel at its edge
-/// and, inside it, one of the accent at 14 %; the other pane has none.
+/// its theme's `panel.activeBorder` (the `accent`): one pixel of the
+/// accent at 60 % at its edge and, inside it, one of the accent at 14 %;
+/// the other pane has none.
 /// A light and a dark theme each use their own colour.
 fn focused_pane_has_the_accent_outline() {
     for theme in themes() {
         let slug = theme.slug.clone();
         let t = &theme.tokens;
         let bg = composite(t.bg, CLEAR);
-        let accent = composite(t.accent, bg);
+        let accent = composite(tinted(t.accent, PANE_RING_ALPHA), bg);
         let mut cx = app_in(&theme, &format!("ring-{slug}"));
         cx.update(|cx| cx.set_reduce_motion(true));
         let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
@@ -725,7 +726,7 @@ fn focus_change_moves_the_outline() {
         let slug = theme.slug.clone();
         let t = &theme.tokens;
         let bg = composite(t.bg, CLEAR);
-        let accent = composite(t.accent, bg);
+        let accent = composite(tinted(t.accent, PANE_RING_ALPHA), bg);
         let mut cx = app_in(&theme, &format!("ring-move-{slug}"));
         let (window, _) = split_window(&mut cx, kimbo_next::SplitRight);
         let scale = scale_factor(&mut cx, window);
@@ -773,7 +774,7 @@ fn single_pane_outlined_with_the_setting() {
         let slug = theme.slug.clone();
         let t = &theme.tokens;
         let bg = composite(t.bg, CLEAR);
-        let accent = composite(t.accent, bg);
+        let accent = composite(tinted(t.accent, PANE_RING_ALPHA), bg);
         let mut cx = app_in(&theme, &format!("ring-always-{slug}"));
         // A settings store, so the setting can change; installing it
         // applies its theme, so the test's theme goes back on after.
@@ -829,7 +830,7 @@ fn outline_follows_a_theme_switch() {
     let bg = composite(light.tokens.bg, CLEAR);
     let image = capture(&mut cx, window);
     let (l, r, _) = outline_at(&image, scale, RIGHT_LEFT, BOARD_WIDTH);
-    let accent = composite(light.tokens.accent, bg);
+    let accent = composite(tinted(light.tokens.accent, PANE_RING_ALPHA), bg);
     assert_within(l, accent, 1, "after the switch: left edge");
     assert_within(r, accent, 1, "after the switch: right edge");
 }

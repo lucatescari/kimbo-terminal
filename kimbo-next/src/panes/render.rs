@@ -46,7 +46,8 @@ use crate::file_drop::drop_hint;
 use crate::look::metrics::{
     DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
     FIND_BAR_RIGHT, FIND_BAR_WIDTH, HUD_HEIGHT, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT,
-    PANE_HEAD_HEIGHT, PANE_RING, PANE_RING_FADE_MS, PANE_RING_TINT_ALPHA, RADIUS_PILL,
+    PANE_HEAD_HEIGHT, PANE_RING, PANE_RING_ALPHA, PANE_RING_FADE_MS, PANE_RING_TINT_ALPHA,
+    RADIUS_PILL,
 };
 use crate::look::widgets::probe::Probe;
 use crate::look::{text, ui, Look, TokenKey};
@@ -151,6 +152,8 @@ fn focus_ring(look: &Look) -> Div {
     let accent = look.color(TokenKey::Accent);
     let mut tint = accent;
     tint.a *= PANE_RING_TINT_ALPHA;
+    let mut outline = accent;
+    outline.a *= PANE_RING_ALPHA;
     div()
         .absolute()
         .top_0()
@@ -163,7 +166,7 @@ fn focus_ring(look: &Look) -> Div {
                 .left_0()
                 .size_full()
                 .border(px(PANE_RING))
-                .border_color(accent),
+                .border_color(outline),
         )
         .child(
             div()
