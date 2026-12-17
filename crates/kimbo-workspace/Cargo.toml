@@ -11,8 +11,6 @@ authors.workspace = true
 serde.workspace = true
 toml.workspace = true
 dirs.workspace = true
-fuzzy-matcher.workspace = true
-log.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]

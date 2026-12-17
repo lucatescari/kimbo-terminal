@@ -4,7 +4,6 @@ pub mod config;
 pub mod keybindings;
 pub mod look;
 pub mod theme;
-pub mod watcher;
 
 pub use config::AppConfig;
 pub use keybindings::KeybindingSet;
@@ -13,4 +12,3 @@ pub use theme::JsonTheme;
 pub use theme::RemoteThemeEntry;
 pub use theme::ResolvedTheme;
 pub use theme::Theme;
-pub use watcher::ConfigWatcher;

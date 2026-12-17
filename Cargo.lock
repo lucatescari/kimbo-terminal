@@ -1743,15 +1743,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fuzzy-matcher"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
-dependencies = [
- "thread_local",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3051,7 +3042,6 @@ name = "kimbo-claude-notify"
 version = "0.1.0"
 dependencies = [
  "libc",
- "serde",
  "serde_json",
  "tempfile",
 ]
@@ -3073,7 +3063,6 @@ dependencies = [
  "anyhow",
  "dirs 7.0.0",
  "log",
- "notify",
  "serde",
  "serde_json",
  "tempfile",
@@ -3110,8 +3099,6 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
- "fuzzy-matcher",
- "log",
  "serde",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
@@ -6075,15 +6062,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "thread_local"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
-dependencies = [
- "cfg-if",
 ]
 
 [[package]]
