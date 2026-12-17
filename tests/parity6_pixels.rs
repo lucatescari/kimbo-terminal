@@ -331,7 +331,8 @@ fn rgba(p: [u8; 4]) -> gpui::Rgba {
 /// In a window split in two, `scroll_lines` in the focused pane
 /// shows its thumb: once faded in, the thumb's centre is `fg` at 24 % over
 /// the pane's ground, and the pixel 1 px right of the thumb (in the 2 px
-/// inset) is the ground. The other pane's scrollbar strip stays ground.
+/// inset, under the focused pane's outline) is what that column is above
+/// the thumb. The other pane's scrollbar strip stays ground.
 fn thumb_pixels() {
     use kimbo::look::{Look, TokenKey};
     let mut cx = headless();
@@ -399,13 +400,23 @@ fn thumb_pixels() {
         "the thumb's centre: fg at 24 % over the ground",
     );
     assert_ne!(expected, ground, "the thumb shows against the ground");
+    // The inset is the pane's edge, where the focused pane draws its
+    // outline over the ground: `PANE_RING_ALPHA` of the accent, its outer
+    // line, in the last column. Beside the thumb it is exactly what it is
+    // above the thumb: the thumb does not reach into it.
+    let inset = bar.thumb.right() + px(1.0);
+    let inset_above = pixel(&image, scale, point(inset, bar.track.top() + px(4.0)));
+    let mut outline = Look::builtin_default().rgba(TokenKey::Accent);
+    outline.a *= kimbo::look::metrics::PANE_RING_ALPHA;
     assert_within(
-        pixel(
-            &image,
-            scale,
-            point(bar.thumb.right() + px(1.0), bar.thumb.center().y),
-        ),
-        ground,
+        inset_above,
+        support::to_u8(support::over(outline, rgba(ground))),
+        1,
+        "the inset above the thumb: the focused pane's outline over the ground",
+    );
+    assert_within(
+        pixel(&image, scale, point(inset, bar.thumb.center().y)),
+        inset_above,
         0,
         "1 px right of the thumb, in the inset",
     );

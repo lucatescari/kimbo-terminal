@@ -16,7 +16,7 @@ use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, WindowHandle};
 use image::RgbaImage;
 use kimbo::look::metrics::{
     status_line_y, BOARD_HEIGHT, BOARD_WIDTH, PANE_DIVIDER, PANE_DOT, PANE_HEAD_HEIGHT,
-    PANE_HEAD_PAD_X, PANE_RING_ALPHA, PANE_TOP, UNFOCUSED_PANE_OPACITY,
+    PANE_HEAD_PAD_X, PANE_RING_ALPHA, PANE_RING_FADE_MS, PANE_TOP, UNFOCUSED_PANE_OPACITY,
 };
 use kimbo::look::{self, Look};
 use kimbo::panes::PaneId;
@@ -53,6 +53,13 @@ fn themes() -> [LookTheme; 2] {
 /// Logical point `(x, y)`.
 fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
     gpui::point(px(x), px(y))
+}
+
+/// Lets the outline's fade (`PANE_RING_FADE_MS`, started by the frame
+/// just drawn) run to its end. Animations run on the app's clock, which in
+/// a headless app is the test clock: real time passing does not move it.
+fn settle_the_outline(cx: &mut HeadlessAppContext) {
+    cx.advance_clock(std::time::Duration::from_millis(PANE_RING_FADE_MS + 50));
 }
 
 /// `c` with its alpha multiplied by the unfocused pane opacity.
@@ -269,6 +276,8 @@ fn divider_is_one_line_px() {
         let mut cx = app_in(&theme, &format!("line-right-{slug}"));
         let (window, _) = split_window(&mut cx, kimbo::SplitRight);
         let scale = scale_factor(&mut cx, window);
+        // The split fades the outline in.
+        settle_the_outline(&mut cx);
         let image = capture(&mut cx, window);
         assert_within(
             pixel(&image, scale, at(DIVIDER_X, 400.0)),
@@ -291,6 +300,7 @@ fn divider_is_one_line_px() {
 
         let mut cx = app_in(&theme, &format!("line-down-{slug}"));
         let (window, _) = split_window(&mut cx, kimbo::SplitDown);
+        settle_the_outline(&mut cx);
         let image = capture(&mut cx, window);
         let content_bottom = status_line_y(BOARD_HEIGHT);
         let expected = PANE_TOP + (content_bottom - PANE_TOP) / 2.0;
@@ -731,9 +741,9 @@ fn focus_change_moves_the_outline() {
         let (window, _) = split_window(&mut cx, kimbo::SplitRight);
         let scale = scale_factor(&mut cx, window);
         dispatch(&mut cx, window, kimbo::FocusPaneLeft);
-        // The fade runs on the real clock here.
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        // This frame starts the fade.
         let _ = capture(&mut cx, window);
+        settle_the_outline(&mut cx);
         let image = capture(&mut cx, window);
         let (l, r, _) = outline_at(&image, scale, 0.0, DIVIDER_X);
         assert_within(l, accent, 1, &format!("{slug}: now focused, left edge"));
