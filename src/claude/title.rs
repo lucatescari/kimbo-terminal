@@ -1,5 +1,5 @@
 //! The activity glyph a TUI puts at the front of the terminal title.
-//! Today's `title-activity.ts`: Codex's spinner means working; Claude
+//! Codex's spinner means working; Claude
 //! Code's glyphs are stripped and say nothing (the monitor owns Claude's
 //! dot); every other title is left as it arrived.
 

@@ -63,7 +63,7 @@ pub struct CellColors {
 }
 
 /// A background `transparent_black` draws as the default background,
-/// today's near-black rule (src-ui/ansi-bg-transparent.ts): palette 0, 8
+/// by the near-black rule: palette 0, 8
 /// and 16, the first six grey rungs 232 to 237, and a direct colour whose
 /// channels are all at or below 0x33.
 fn is_black(color: Color) -> bool {
@@ -77,7 +77,7 @@ fn is_black(color: Color) -> bool {
 /// Resolves a cell style against the colours in effect. With
 /// `transparent_black` a black background ([`is_black`]) counts as the
 /// default background and faint is ignored, both before inverse applies
-/// (today's rewrite of those SGRs to 49 and 22, done at draw time).
+/// (as if those SGRs were 49 and 22, done at draw time).
 pub fn cell_colors(
     style: &Style,
     colors: &EngineResolvedColors,

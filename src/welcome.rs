@@ -1,7 +1,6 @@
 //! The welcome popup: a few shortcuts and two buttons, shown in the first
 //! window at launch while `welcome.show_on_startup` is on, and from the
-//! General page of Settings (today's `welcome-popup.ts`, the board's
-//! look).
+//! General page of Settings.
 //!
 //! Like the palette and Settings it never changes the window itself: it
 //! asks its window to close it through [`WelcomeEvent`]. Its caps show the

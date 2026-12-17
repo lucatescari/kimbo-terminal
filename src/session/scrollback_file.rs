@@ -5,7 +5,7 @@
 //! Layout (little endian): magic `KSB1`, `u16` version (1), `u16` flags
 //! (bit 0: the payload is an LZ4 block), `u32` raw length, `u32` stored
 //! length, `u32` CRC32 of the stored payload, then the payload. Files live
-//! in own `sessions/` only; today's app has none.
+//! in own `sessions/` only; Kimbo 1 has none.
 
 use std::fs;
 use std::io::{self, Read};

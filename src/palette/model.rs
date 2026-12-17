@@ -1,9 +1,9 @@
-//! The palette's pure model: today's commands (`src-ui/command-palette.ts`),
-//! their ranking, the project ranking, counts, modes and paths. Nothing
+//! The palette's pure model: the commands, their ranking, the project
+//! ranking, counts, modes and paths. Nothing
 //! here touches gpui state or the disk; the view (`palette/mod.rs`) reads
 //! live chords and hands the result back to the window.
 //!
-//! Today's palette keeps no usage history (no recent or most used order),
+//! The palette keeps no usage history (no recent or most used order),
 //! so nothing here is stored.
 
 use std::path::{Path, PathBuf};
@@ -103,7 +103,7 @@ pub enum CommandRun {
 
 /// One row of the Commands list.
 pub struct PaletteCommand {
-    /// Today's id.
+    /// The command's stable id.
     pub id: &'static str,
     pub label: SharedString,
     pub icon: Icon,
@@ -139,7 +139,7 @@ fn action(make: fn() -> Box<dyn Action>) -> CommandRun {
     CommandRun::Action(make)
 }
 
-/// Today's 16 commands, in the board's groups and order.
+/// The 16 commands, in their groups and order.
 pub fn commands() -> Vec<PaletteCommand> {
     use CommandGroup::{Kimbo, PanesAndTabs, Terminal};
     const SETTINGS: Option<&str> = Some("Settings");
@@ -309,7 +309,7 @@ fn is_subsequence(q: &str, text: &str) -> bool {
     want.peek().is_none()
 }
 
-/// Today's command score for query `q` (trimmed and lower-cased by the
+/// The command score for query `q` (trimmed and lower-cased by the
 /// caller): the label contains `q` (100 if it starts with it, else 80), a
 /// keyword contains it (60), the hint contains it (40), `q` is a
 /// subsequence of the label (20), else 0. `hint` is the row's live chord
@@ -346,10 +346,10 @@ pub struct Project {
     pub path: PathBuf,
 }
 
-/// The most projects listed at once, as today.
+/// The most projects listed at once.
 const MAX_PROJECTS: usize = 50;
 
-/// Today's project score for query `q` (trimmed and lower-cased): the name
+/// The project score for query `q` (trimmed and lower-cased): the name
 /// is `q` (120), starts with it (100), contains it (80), the path contains
 /// it (50), `q` is a subsequence of the name (25), else 0. Inputs are
 /// compared lower-cased.
@@ -402,7 +402,7 @@ pub fn count_text(mode: PaletteMode, n: usize) -> String {
 }
 
 /// The selection after moving `delta` rows in a list `len` long: clamped
-/// to the ends, no wrap (as today); 0 for an empty list.
+/// to the ends, no wrap; 0 for an empty list.
 pub fn clamp_selection(selected: usize, len: usize, delta: isize) -> usize {
     if len == 0 {
         return 0;

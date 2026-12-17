@@ -47,8 +47,7 @@ const ARMED_TEXT: &str = "Delete?";
 const UNINSTALL_FAILED: &str = "Couldn't remove theme";
 const REMOVE_HINT: &str = "Press Delete to remove this theme.";
 const CONFIRM_HINT: &str = "Press Delete again to remove this theme.";
-/// How long the armed X waits for the second click (today's
-/// `UNINSTALL_ARM_MS`).
+/// How long the armed X waits for the second click.
 pub const UNINSTALL_ARM: Duration = Duration::from_secs(3);
 
 // The board's toolbar.
@@ -83,7 +82,7 @@ const BLOCK_H: f32 = 12.0;
 pub(in crate::settings_ui::pages) const PREVIEW_RADIUS: f32 = RADIUS_CARD;
 const BY_SIZE: f32 = 12.0;
 
-// The uninstall X (my call, same tokens).
+// The uninstall X (same tokens).
 const X_SIZE: f32 = 20.0;
 const X_INSET: f32 = 8.0;
 const X_ICON: f32 = 12.0;
@@ -137,7 +136,7 @@ pub(super) fn mode(cx: &App) -> ThemePickerMode {
 }
 
 /// A GitHub login: ASCII letters, digits and `-`, 1 to 39 characters
-/// (my call, keeps junk out of the URL). A leading `@` is not part of it.
+/// (keeps junk out of the URL). A leading `@` is not part of it.
 pub fn github_login(author: &str) -> Option<&str> {
     let login = author.strip_prefix('@').unwrap_or(author);
     let ok = (1..=39).contains(&login.len())

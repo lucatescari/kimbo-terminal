@@ -1,9 +1,9 @@
-//! Claude Code: today's page. HUD, Branches & forks, Notifications and
+//! Claude Code: HUD, Branches & forks, Notifications and
 //! Account, every row live.
 //!
 //! What Kimbo writes into Claude's own config: the rate-limit switch
 //! installs or removes the shim, the notification switches keep the hooks
-//! in step (today's `syncHookInstall`) and the hooks row shows their state
+//! in step and the hooks row shows their state
 //! with Install, Reinstall or Uninstall. Every such write runs through the
 //! installer ([`crate::claude::claude_install`]) on the background
 //! executor.
@@ -47,7 +47,7 @@ const REFRESH: &str = "Refresh";
 const REFRESHING: &str = "Refreshing\u{2026}";
 const REFRESHED: &str = "Refreshed \u{2713}";
 const FAILED: &str = "Failed";
-/// How long Refresh reads `Refreshed ✓` or `Failed` (today's 1.5 s).
+/// How long Refresh reads `Refreshed ✓` or `Failed`.
 pub const REFRESH_RESULT_FOR: Duration = Duration::from_millis(1500);
 const BUTTON_HEIGHT: f32 = 32.0;
 const STATUS_GAP: f32 = 10.0;
@@ -71,7 +71,7 @@ impl Hooks {
         }
     }
 
-    /// Today's button for the state.
+    /// The button for the state.
     fn action(&self) -> &'static str {
         match self {
             Hooks::Installed => "Uninstall",
@@ -446,7 +446,7 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
     .detach();
 }
 
-/// Today's `syncHookInstall`, in the background: hooks go in when either
+/// Syncs the hooks in the background: hooks go in when either
 /// notification is on and they are not installed, and come out when both
 /// are off and they are there. The job queues behind a running one and
 /// reads the prefs when it runs, so it acts on the latest switch. Then

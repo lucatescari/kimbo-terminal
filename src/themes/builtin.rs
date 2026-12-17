@@ -1,5 +1,5 @@
 //! The built-in themes: kimbo-config's Kimbo Dark and Light, plus the
-//! classic pair ported from today's two built-ins.
+//! classic pair ported from Kimbo 1's two built-ins.
 
 use anyhow::{anyhow, Result};
 use kimbo_config::look::{parse, resolve, LookTheme, Origin, TokenKey, Tokens};
@@ -36,7 +36,7 @@ pub fn is_builtin(slug: &str) -> bool {
     BUILTIN_SLUGS.contains(&slug)
 }
 
-/// The 1c port rule as a pure function: a legacy `colors` theme in, the new
+/// The port rule as a pure function: a legacy `colors` theme in, the new
 /// format out with every token written (nothing left to derive at load
 /// time), keys in `TokenKey::ALL` order. "Kimbo Dark" becomes "Kimbo Classic
 /// Dark" so the port sits beside the new Kimbo Dark.

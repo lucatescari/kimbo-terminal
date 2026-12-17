@@ -65,12 +65,12 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 kimbo-config = { path = "crates/kimbo-config" }
 kimbo-vt = { path = "crates/kimbo-vt" }
-# PTY spawning and coalesced reads, shared with the shipping app.
+# PTY spawning and coalesced reads.
 kimbo-terminal = { path = "crates/kimbo-terminal" }
-# Project detection for the palette's Projects mode, shared with the
-# shipping app (src/palette/projects.rs).
+# Project detection for the palette's Projects mode
+# (src/palette/projects.rs).
 kimbo-workspace = { path = "crates/kimbo-workspace" }
-# Claude Code's status line cache, shared with the shipping app
+# Claude Code's status line cache
 # (src/claude). Its dependencies are already in the lock.
 kimbo-claude-statusline = { path = "crates/kimbo-claude-statusline" }
 anyhow = "1"
@@ -112,16 +112,15 @@ ureq = "3"
 base64 = "0.22"
 sha2 = "0.11"
 minisign-verify = "0.3"
-# Opt-in crash reports (src/telemetry.rs): the shipping app's SDK and
+# Opt-in crash reports (src/telemetry.rs): the Sentry SDK at its current
 # major. ureq (already here) is the transport, rustls the TLS, so no
 # reqwest, tokio or native-tls. Panic reports only, no `minidump` feature:
 # a native crash dump holds the main thread's stack (the environment) and
-# the module list (home paths), which `scrub` cannot clean (ruling P6C-3).
+# the module list (home paths), which `scrub` cannot clean.
 sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls"] }
 # The safety-net engine (src/engine/alacritty.rs), off by default: it exists
-# so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
-# 1b can measure both engines. Build with `--features engine-alacritty` and
-# run with KIMBO_ENGINE=alacritty.
+# as a fallback and so the bench can measure both engines. Build with
+# `--features engine-alacritty` and run with KIMBO_ENGINE=alacritty.
 alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
 
 [features]
@@ -214,7 +213,7 @@ name = "term_pixels"
 path = "tests/term_pixels.rs"
 harness = false
 
-# Plan 6 pixels (inline images): same runner pattern as term_pixels.
+# Inline image pixels: same runner pattern as term_pixels.
 [[test]]
 name = "parity6_pixels"
 path = "tests/parity6_pixels.rs"
@@ -307,7 +306,7 @@ name = "blur_probe"
 path = "tests/blur_probe.rs"
 harness = false
 
-# OS integration (first click on a background window, Task 20): asks a
+# OS integration (first click on a background window): asks a
 # real window's views what AppKit asks, in-process, so a real gpui
 # `Application` on the main thread, as vibrancy.
 [[test]]

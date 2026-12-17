@@ -1,5 +1,5 @@
 //! The command palette (⌘K) on the gpui test platform: opening and
-//! closing, today's ranking, running a command through the same action as
+//! closing, the ranking, running a command through the same action as
 //! its key, commands without a handler, the mouse, and the palette's
 //! focus never stealing keys from the terminal once it is closed.
 //!
@@ -518,12 +518,12 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
         "Close pane",
         "Open project…",
         "Clear terminal buffer",
-        // Plan 3: these open Settings.
+        // These open Settings.
         "Open settings",
         "Change theme…",
         "Change font…",
         "Edit keybinds…",
-        // The find bar (plan 4, Task 8).
+        // The find bar.
         "Find in terminal",
     ] {
         let row = row_of(&mut vcx, &p, label);
@@ -554,7 +554,7 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
 }
 
 /// "Copy selection" follows the selection of the pane the palette was
-/// opened from: dimmed without one, available with one (plan 4's Copy).
+/// opened from: dimmed without one, available with one.
 #[gpui::test]
 async fn copy_selection_follows_the_selection(cx: &mut TestAppContext) {
     install(cx);
@@ -830,7 +830,7 @@ async fn hints_follow_the_live_bindings(cx: &mut TestAppContext) {
     assert_eq!(hint(&mut vcx_b, &pb, "Change theme…"), ["Themes"]);
 }
 
-/// T7 review: with any-motion tracking on (1003, SGR 1006), the pointer
+/// With any-motion tracking on (1003, SGR 1006), the pointer
 /// moving over the open palette (the scrim and a row) sends the program
 /// nothing. Once the palette is closed, motion is reported again, so the
 /// mode was on.
@@ -869,7 +869,7 @@ async fn pointer_motion_over_the_palette_never_reaches_the_terminal(cx: &mut Tes
     }
 }
 
-/// T7 review: a press on the scrim inside the window (outside the dialog)
+/// A press on the scrim inside the window (outside the dialog)
 /// closes the palette, and the terminal under it gets nothing: with
 /// button tracking on (1000, SGR 1006) neither the press nor the release
 /// is reported.
@@ -913,7 +913,7 @@ fn write_legacy_config(home: &std::path::Path, scan_dirs: &str) {
 }
 
 /// Panes run [`EVAL_SCRIPT`]; the projects come from a temporary home
-/// with today's config `scan_dirs = ["~/code-a"]` and the projects
+/// with the config `scan_dirs = ["~/code-a"]` and the projects
 /// `~/code-a/alpha` and `~/code-a/beta`. Returns that home.
 fn install_projects(cx: &mut TestAppContext) -> std::path::PathBuf {
     let home = install_command(
@@ -1201,7 +1201,7 @@ async fn tabs_mode_survives_a_tab_closing(cx: &mut TestAppContext) {
     draw(&mut vcx);
     assert_eq!(labels(&mut vcx, &p), ["one", "two", "three"]);
 
-    // In the background the palette stays open (as today) while tab "one"
+    // In the background the palette stays open while tab "one"
     // closes.
     vcx.deactivate_window();
     handle

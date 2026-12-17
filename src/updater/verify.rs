@@ -54,7 +54,7 @@ impl Verified {
 /// ([`UPDATER_PUBKEY`]) and the Developer ID check
 /// ([`apple_check_production`]). Shells out: never on the UI thread.
 ///
-/// A Tauri `.app.tar.gz` carries no code signature of its own (`codesign`
+/// An update `.app.tar.gz` carries no code signature of its own (`codesign`
 /// refuses any tarball: "code object is not signed at all"), so the Apple
 /// check runs on the extracted app instead, in
 /// `updater::bundle_swap::stage`, before anything is swapped.
@@ -129,7 +129,7 @@ fn check_file(path: &Path, release: &Release, pubkey_b64: &str) -> Result<(), St
             return Err(format!("sha256 {got} does not match the manifest's {want}"));
         }
     }
-    // Tauri tarballs are signed before the release script renames them,
+    // Tarballs are signed before the release script renames them,
     // so the trusted comment's file name is not checked (as the Tauri
     // updater does not).
     verifier

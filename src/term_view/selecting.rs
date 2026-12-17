@@ -1,9 +1,8 @@
-//! Mouse selection in a terminal pane, by xterm.js 5's rules (today's
-//! app):
+//! Mouse selection in a terminal pane, by xterm.js 5's rules:
 //!
 //! - A left press starts a selection when the program does not track the
 //!   mouse, or with Shift held while it does (as xterm does off macOS;
-//!   today's app cannot select in such programs at all). By click count: 1
+//!   xterm.js cannot select in such programs at all). By click count: 1
 //!   by cell halves (a rectangle with Option held), 2 by words, 3 by
 //!   logical lines. Motion with the button held extends it, in the same
 //!   unit; the release ends the drag. A drag that ends where it started

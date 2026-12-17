@@ -1,4 +1,4 @@
-//! The tab row under the title bar (spec 9): pill tabs with their index,
+//! The tab row under the title bar: pill tabs with their index,
 //! name, dot slot ([`TabDot`]: Claude's activity and the tab's badge) and
 //! close button, and the new tab button. Drawn from the window's [`Tabs`] every frame;
 //! which tab is hovered lives in `Tabs`, the tabs' widths and motion in
@@ -42,9 +42,8 @@ pub const TAB_CLOSING: &str = "tab-closing";
 /// Every tab keeps the close button's place, so its right padding is the
 /// one beside the button.
 const TAB_CLOSE_PAD_RIGHT: f32 = TAB_ACTIVE_PAD_RIGHT;
-/// The dragged tab (today's `.tab.dragging`: `opacity: 0.92`,
-/// `box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35)`; its `scale(1.04)` has no
-/// gpui counterpart for a laid-out element).
+/// The dragged tab lifts: slightly transparent, with a soft shadow (no
+/// scale: gpui has none for a laid-out element).
 const DRAGGED_OPACITY: f32 = 0.92;
 const DRAGGED_SHADOW_Y: f32 = 4.0;
 const DRAGGED_SHADOW_BLUR: f32 = 16.0;
@@ -77,7 +76,7 @@ struct Motion {
     /// dot gets its ring.
     reduce: bool,
     /// No breathing (reduced motion, or the window is not in front:
-    /// ruling P6C-2, motion only where it is seen).
+    /// motion only where it is seen).
     still: bool,
 }
 
@@ -428,7 +427,7 @@ fn tab(
     )
     .when(renaming, |el| el.child(ring(look.color(TokenKey::Fg2))))
     .cursor_pointer()
-    // The dragged tab lifts (today's `.tab.dragging`).
+    // The dragged tab lifts.
     .when(dragging, |el| {
         el.opacity(DRAGGED_OPACITY).shadow(vec![BoxShadow {
             color: gpui::hsla(0.0, 0.0, 0.0, DRAGGED_SHADOW_ALPHA),
@@ -497,7 +496,7 @@ fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stat
 }
 
 /// Whether tab `ix` shows its close button: in front or hovered, and not
-/// the only tab (parity).
+/// the only tab.
 fn show_close(tabs: &Tabs, ix: usize) -> bool {
     tabs.len() > 1 && (ix == tabs.active() || tabs.is_hovered(ix))
 }
@@ -522,8 +521,7 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
 
 /// An overflow arrow at one end of the tab strip (the new tab button's
 /// look): scrolls the strip by one tab toward its side. Drawn at
-/// `opacity` (its fade). It is a control exactly while it `shown`s, as
-/// today's arrow is clickable the moment it gets `.visible`: also while
+/// `opacity` (its fade). It is a control exactly while it `shown`s: also while
 /// it fades in, never while it fades out or at its end of the scroll,
 /// where it keeps its place with no hover, click or pointer.
 fn scroll_arrow(

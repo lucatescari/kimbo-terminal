@@ -1,6 +1,6 @@
 //! Appearance: density, the app icon, the window (opacity), the cursor,
-//! notifications and the themes (today's page, plus App icon, Pane border
-//! and Fit tabs, new in Kimbo 2; Window and Cursor moved here from
+//! notifications and the themes (App icon, Pane border and Fit tabs are
+//! new in Kimbo 2; Window and Cursor moved here from
 //! General and Advanced). The mascot's skin is on the Kimbo page.
 //!
 //! Theme is the installed theme grid with its search and filter
@@ -188,7 +188,7 @@ impl PageBody for Appearance {
         .aria_label(APP_ICON)
         .on_select(|icon, _, cx| settings::update(cx, |s| s.prefs.app_icon = icon))
         .into_any_element();
-        // Today's order: Appearance (density), Notifications, then the
+        // The order: Appearance (density), Notifications, then the
         // theme grid, then the community gallery (with create and import).
         let pane_border = switch(
             "appearance-pane-border",
@@ -240,7 +240,7 @@ impl PageBody for Appearance {
         .track_focus(&self.cursor_blink_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.cursor.blink = on))
         .into_any_element();
-        // App icon, the pane border and fitted tabs (not in today's app)
+        // App icon, the pane border and fitted tabs (new in Kimbo 2)
         // sit after Density.
         vec![
             Section {

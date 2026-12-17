@@ -18,7 +18,7 @@ use super::probe::read_capped;
 use super::{ClaudeEnv, ClaudeHome};
 
 /// Longest `claude auth status` may take, login shell included, before it
-/// is killed. Today's app had no deadline.
+/// is killed.
 pub const ACCOUNT_BUDGET: Duration = Duration::from_secs(5);
 /// Most bytes of `claude auth status` output parsed.
 pub(crate) const AUTH_STATUS_CAP: usize = 64 * 1024;
@@ -88,7 +88,7 @@ pub const RETRY_BACKOFF: [Duration; 3] = [
 
 /// The last `claude auth status` answer and the account signal it was
 /// fetched under, so the command runs again only when the account may
-/// have changed (today's issue #9 fix). A failed fetch is no answer: the
+/// have changed (issue #9). A failed fetch is no answer: the
 /// account stays unknown and the fetch is tried again after
 /// [`RETRY_BACKOFF`].
 #[derive(Clone, Debug, Default, PartialEq)]

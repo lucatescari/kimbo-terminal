@@ -8,7 +8,8 @@
 //! `SENTRY_DSN` from the environment.
 //!
 //! While it is on, only Rust panics are reported. Native crashes are not:
-//! there is no minidump reporter (ruling P6C-3).
+//! there is no minidump reporter, because a minidump would carry the
+//! environment and home paths that [`scrub`] cannot reach.
 //!
 //! While it is on, every event passes [`scrub`] before it leaves the
 //! process: no machine name, no user, the home folder shown as `~`, any
@@ -19,8 +20,7 @@
 //! redacted and an `unwrap()` error payload cut off, at most 200
 //! characters; breadcrumb messages too. A panic's message also keeps only
 //! its first line, cut before its first ": ", so `expect("ctx")` on an
-//! `Err` sends "ctx" and never the error, and an assert sends no operands
-//! (ruling P6C-9).
+//! `Err` sends "ctx" and never the error, and an assert sends no operands.
 
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -31,7 +31,7 @@ use sentry::ClientOptions;
 
 use crate::data::DataPaths;
 
-/// Sentry ingest DSN, the same as the shipping app's (`src-tauri`). A
+/// Sentry ingest DSN, the same as Kimbo 1's. A
 /// client DSN is a write-only ingest key, safe to embed.
 pub const SENTRY_DSN: &str = "https://91e26e0fae89dda62952208d70b71c94@o4511292110536704.ingest.de.sentry.io/4511529624076368";
 
@@ -75,7 +75,7 @@ pub fn options(enabled: bool) -> ClientOptions {
 /// Sets up crash reports for the process when `enabled`; keep the guard
 /// for the life of the process. `None` when off: no client, nothing sent.
 ///
-/// Panic reports only (ruling P6C-3). There is no native crash reporter:
+/// Panic reports only. There is no native crash reporter:
 /// a minidump carries the main thread's stack, which holds the
 /// environment, and the module list with home paths, and [`scrub`] cannot
 /// clean a binary attachment.
@@ -181,7 +181,7 @@ static BACKTICKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").exp
 /// A panic or breadcrumb message as it may leave the process: std quotes
 /// the data it failed on (a str slice quotes the string, terminal text
 /// included), so the message is cut at " of `" and at "value: " (an
-/// `unwrap()` on an `Err` prints the error after it, ruling P6C-8), every backtick span and
+/// `unwrap()` on an `Err` prints the error after it), every backtick span and
 /// char literal becomes `<redacted>` (a lone backtick redacts the rest),
 /// and at most [`MAX_MESSAGE_CHARS`] characters stay.
 fn redact_message(text: &str) -> String {
@@ -203,7 +203,7 @@ fn redact_message(text: &str) -> String {
 
 /// Exception values and breadcrumb messages redacted
 /// ([`redact_message`]); a panic's value first keeps only its first line,
-/// cut at its first ": " (ruling P6C-9), and gets the location in front.
+/// cut at its first ": ", and gets the location in front.
 fn redact_event(event: &mut Event<'static>) {
     let at = PANIC_AT.with(|p| p.borrow_mut().take());
     for exception in event.exception.values.iter_mut() {
@@ -214,7 +214,7 @@ fn redact_event(event: &mut Event<'static>) {
             .mechanism
             .as_ref()
             .is_some_and(|m| m.ty == "panic");
-        // Ruling P6C-9: a panic message keeps only its first line (asserts
+        // A panic message keeps only its first line (asserts
         // print `left: <Debug>` below it), cut before its first ": "
         // (`expect("ctx")` on an `Err` prints `ctx: <Debug>`).
         let value = if panic {
@@ -427,7 +427,7 @@ mod tests {
         install_location_hook();
         let text = String::from("SECRET-TOKEN \u{e9}");
         Hub::run(hub.clone(), || {
-            // Today's std quotes the char; older ones (and the shape the
+            // Current std quotes the char; older ones (and the shape the
             // second panic copies) quote the whole string too.
             let end = std::hint::black_box(14);
             let result = std::panic::catch_unwind(|| text[..end].len());
@@ -478,7 +478,7 @@ mod tests {
         );
     }
 
-    /// Ruling P6C-8: `unwrap()` on an `Err` prints the error's `Debug`
+    /// `unwrap()` on an `Err` prints the error's `Debug`
     /// after "value: " (no backticks around it), so the message is cut
     /// there and the error payload never leaves the process.
     #[test]
@@ -514,7 +514,7 @@ mod tests {
         );
     }
 
-    /// Ruling P6C-9: `expect("ctx")` on an `Err` prints `ctx: <Debug>`,
+    /// `expect("ctx")` on an `Err` prints `ctx: <Debug>`,
     /// so a panic's message is cut at its first ": " and only "ctx" and
     /// the location leave the process.
     #[test]
@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(rest, "ctx");
     }
 
-    /// Ruling P6C-9 for asserts: `assert_eq!` prints `left: <Debug>` and
+    /// Asserts: `assert_eq!` prints `left: <Debug>` and
     /// `right: <Debug>` on later lines, so only the first line is kept.
     #[test]
     fn assert_eq_sends_no_operands() {
@@ -688,7 +688,7 @@ mod tests {
         );
     }
 
-    /// Ruling P6C-3: no native crash capture. `sentry::init` adds the
+    /// No native crash capture. `sentry::init` adds the
     /// integrations from `options` plus the defaults; none of them may be a
     /// minidump or crash handler, and the crates that write minidumps must
     /// not be in the build at all.

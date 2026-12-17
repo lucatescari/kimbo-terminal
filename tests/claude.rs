@@ -570,7 +570,7 @@ async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// The HUD strip (Task 5).
+// The HUD strip.
 
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
@@ -800,7 +800,7 @@ async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Tab dot, badges and title glyphs (Task 6).
+// Tab dot, badges and title glyphs.
 
 #[test]
 fn dot_priority_matches_the_table() {
@@ -988,7 +988,7 @@ async fn pane_badge_clears_on_focus(cx: &mut TestAppContext) {
     );
 }
 
-// Branches and forks (Task 11). The fake `claude` answers `agents --json`
+// Branches and forks. The fake `claude` answers `agents --json`
 // from `$HOME/agents.json`; run any other way (as the new pane's command)
 // it writes its argv, one per line, to `$HOME/claude-argv`.
 

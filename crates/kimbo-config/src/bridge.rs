@@ -1,6 +1,5 @@
-//! JSON bridge: UI prefs and session copies that the webview also keeps in
-//! localStorage, written to `ui-prefs.json` and `session.json` so a future
-//! Kimbo can read them. Writes are atomic (temp file in the same dir, then
+//! JSON bridge: UI prefs and session copies in Kimbo 1's format, kept in
+//! `ui-prefs.json` and `session.json`. Writes are atomic (temp file in the same dir, then
 //! rename) and window writes merge under a process-wide lock.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -24,7 +23,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabSession {
-    /// The webview stores `null` for a tab with no known directory; read as "".
+    /// Kimbo 1 stores `null` for a tab with no known directory; read as "".
     #[serde(default, deserialize_with = "null_as_empty")]
     pub cwd: String,
     pub name: String,

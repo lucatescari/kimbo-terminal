@@ -1,7 +1,7 @@
 //! Writes the seed corpus in `fuzz/seeds/<target>/` from the repository's
-//! test inputs: Task 9's Unicode corpus, the glitch text, Task 4's mixed
-//! stream and the committed recording, plus one input per engine feature
-//! the targets should reach. Run from `fuzz`:
+//! test inputs: the Unicode corpus, the glitch text, the mixed stream and
+//! the committed recording, plus one input per engine feature the targets
+//! should reach. Run from `fuzz`:
 //! `cargo +nightly run --release --bin make-seeds`.
 
 #[path = "../../../crates/kimbo-vt/tests/support/mixed_stream.rs"]

@@ -1,4 +1,4 @@
-//! The terminal's text overlays on the real Metal renderer (plan 4): the
+//! The terminal's text overlays on the real Metal renderer: the
 //! selection is painted in the `selection` token over the selected cells,
 //! and an unfocused pane dims it like the rest of its colours; find
 //! matches are painted in `match` under the text, the current match in
@@ -278,7 +278,7 @@ fn dimmed_pane_dims_its_selection() {
 
 /// Rows "a  b", "a  b", searched for "a  b": the oldest match is the
 /// current one, so a blank in it is `match-current`; a blank in the other
-/// match is `match` over `bg`. Ruling P4-9 selects the current match too;
+/// match is `match` over `bg`. The current match is selected too;
 /// the selection colour does not cover it.
 fn match_and_current_match_colours() {
     for theme in themes() {
@@ -697,7 +697,7 @@ fn drag_select(
     );
 }
 
-/// UI bugs, 4: a selection, made with the mouse or with ⌘A,
+/// A selection, made with the mouse or with ⌘A,
 /// is painted in the theme's `terminal.selectionBackground` under the
 /// text. "x█x  ab" selected: a selected blank is `selection` over `bg`,
 /// the block glyph (default foreground) still shows in `fg` over it, at a

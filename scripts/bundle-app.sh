@@ -107,7 +107,7 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
 plutil -replace KimboBuildId -string "$BUILD_ID" "$PLIST"
 
-# Nothing the user reads may say "Kimbo Next" (the owner's rule). The
+# Nothing the user reads may say "Kimbo Next", the old preview's name. The
 # binary, the plist and the launcher are scanned for the name as a person
 # would read it, the icon catalog for its rendition names.
 for f in "$APP/Contents/MacOS/$EXE" "$PLIST" "$APP/Contents/Resources/bin/$EXE"; do

@@ -1,6 +1,6 @@
 //! The notes file: one entry per `## <version>` heading, an optional
 //! ` · <date>` after it, and a small Markdown subset inside. Text before
-//! the first entry is the owner's and is ignored. A paragraph of its own
+//! the first entry is a preamble and is ignored. A paragraph of its own
 //! that starts with `Kimbo:` is not shown as text: it is what Kimbo says
 //! about the version in the What's new bubble ([`Entry::kimbo`]).
 
@@ -370,7 +370,7 @@ mod tests {
     }
 
     /// The notes the repository ships parse: the unstable file has its
-    /// entries, and the owner's text above them is not one.
+    /// entries, and the preamble above them is not one.
     #[test]
     fn the_shipped_notes_parse() {
         let unstable = parse(include_str!("../../whats-new/unstable.md"));

@@ -468,7 +468,7 @@ async fn cmd_w_closes_tab_then_window(cx: &mut TestAppContext) {
     );
 }
 
-/// ⌘] and ⌘[ cycle through the tabs (wrapping), as today, ⌘1 to ⌘9 pick one,
+/// ⌘] and ⌘[ cycle through the tabs (wrapping), ⌘1 to ⌘9 pick one,
 /// and keys go to the tab in front.
 #[gpui::test]
 async fn tab_shortcuts_switch_tabs(cx: &mut TestAppContext) {
@@ -584,7 +584,7 @@ async fn osc52_writes_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("hidden"));
 }
 
-/// Ruling P1-6, as today's app: a tab whose shell exits stays open with
+/// A tab whose shell exits stays open with
 /// "[Process exited]" written under the shell's last output, hidden or in
 /// front, until the user closes it (⌘W, which closes the window with the
 /// last tab).
@@ -631,7 +631,7 @@ async fn exited_shell_keeps_its_tab_until_closed(cx: &mut TestAppContext) {
 }
 
 /// Window > Close and the red light (CloseWindow) close the whole window,
-/// with all its tabs, not just the tab in front (ruling P2).
+/// with all its tabs, not just the tab in front.
 #[gpui::test]
 async fn close_window_closes_every_tab(cx: &mut TestAppContext) {
     install(cx);

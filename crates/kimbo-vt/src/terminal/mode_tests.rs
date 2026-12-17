@@ -548,7 +548,7 @@ fn the_alternate_screen_is_created_once_and_kept() {
     assert_eq!(t.core.screen.pages.rows(), 3);
 }
 
-// Task 7 carried item, state level: saved cursor and protection mode live
+// State level: saved cursor and protection mode live
 // on the screen, so switching swaps them.
 #[test]
 fn saved_cursor_and_protected_mode_are_per_screen() {

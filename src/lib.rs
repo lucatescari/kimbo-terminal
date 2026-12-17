@@ -96,8 +96,8 @@ actions!(
         /// (View > Split Down, ⌘⇧D).
         SplitDown,
         /// Focus the previous pane of the tab in front, in tree order,
-        /// wrapping (⌘↑). Today's app ignores the direction: ⌘↑ and ⌘← go
-        /// back, ⌘↓ and ⌘→ forward.
+        /// wrapping (⌘↑). The direction is ignored: ⌘↑ and ⌘← go back,
+        /// ⌘↓ and ⌘→ forward.
         FocusPaneUp,
         /// The next pane, wrapping (⌘↓).
         FocusPaneDown,
@@ -157,7 +157,7 @@ impl gpui::Global for QuitRequests {}
 /// handlers, the menu bar and the Dock menu. Call once per app, before
 /// opening windows.
 ///
-/// The bindings come from [`keys::keymap`] (today's defaults, plus the
+/// The bindings come from [`keys::keymap`] (the defaults, plus the
 /// user's overrides when [`run`] installed them first). The menu items take
 /// their shortcuts from the keymap (gpui looks the action up when it builds
 /// each `NSMenuItem`), so ⌘Q, ⌘T, ⌘W, ⌘⇧W, ⌘D, ⌘⇧D, ⌘M and ⌃⌘F stay on the
@@ -189,7 +189,7 @@ pub fn init(cx: &mut App) {
     // macOS takes the bundle's). A click on Claude's focuses its pane.
     cx.set_app_identity(cli::BUNDLE_ID, APP_NAME);
     cx.on_system_notification_response(claude::notify::on_system_notification_response);
-    // The keymap: today's defaults with the user's overrides, then the
+    // The keymap: the defaults with the user's overrides, then the
     // menu bar built from it.
     keys::keymap::init(cx);
     cx.set_dock_menu(menus::dock_menu());
@@ -315,7 +315,7 @@ pub(crate) fn save_for_exit(cx: &mut App) {
 }
 
 /// The gpui application Kimbo runs in. It quits when its last window
-/// closes, as the Tauri app does. gpui's default on macOS is
+/// closes. gpui's default on macOS is
 /// `QuitMode::Explicit`, which would leave a running app with no window and
 /// no way back to one after the red light.
 pub fn application() -> Application {

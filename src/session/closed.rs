@@ -1,5 +1,5 @@
-//! Closed tabs a window can reopen (⌘⇧T, File > Reopen Closed Tab), as
-//! today's app keeps them: per window, in memory only, never written.
+//! Closed tabs a window can reopen (⌘⇧T, File > Reopen Closed Tab): per
+//! window, in memory only, never written.
 //!
 //! A user close takes the tab off the tab row at once; its panes go to a
 //! capture ([`capture_leaves`]) on the background executor that serialises
@@ -19,7 +19,7 @@ use super::book::{serialise_locked, MAX_SESSION_BYTES};
 use super::ShapeNode;
 use crate::pane::PaneHandle;
 
-/// The most closed tabs a window keeps (today's value).
+/// The most closed tabs a window keeps.
 pub const MAX_CLOSED: usize = 10;
 
 /// How long the Claude probe may take for the whole tab.
@@ -29,7 +29,7 @@ pub const CLAUDE_PROBE_BUDGET: Duration = Duration::from_millis(300);
 /// the most the whole stack keeps (the oldest entries go first).
 pub const MAX_CLOSED_BYTES: usize = MAX_SESSION_BYTES;
 
-/// Written under a reopened pane's scrollback (today's bytes).
+/// Written under a reopened pane's scrollback.
 pub const REOPENED_SEPARATOR: &str =
     "\r\n\x1b[38;5;245m─── reopened from closed tab ───\x1b[0m\r\n";
 

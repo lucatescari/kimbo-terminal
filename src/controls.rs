@@ -6,7 +6,7 @@
 //! test platform panics on `start_window_move`, `minimize` and `zoom` and
 //! records nothing for `titlebar_double_click`. `toggle_fullscreen` goes
 //! through here too, so menu and keyboard tests observe every window
-//! command the same way (see `docs/gpui-api-notes.md`).
+//! command the same way.
 //! Keep this to exactly these six calls.
 
 use gpui::{AnyWindowHandle, App, Global, Window};

@@ -1,7 +1,7 @@
 //! Opening a link the user ⌘-clicked: URLs through the scheme gate (every
-//! `file:` URL is refused, as today's app does: an OSC 8 label hides its
+//! `file:` URL is refused: an OSC 8 label hides its
 //! target, so it could launch an app or script behind innocent text), paths
-//! resolved again off the UI thread and only within today's opener scope.
+//! resolved again off the UI thread and only within the opener scope.
 //! Link text never reaches a shell: gpui hands it to the system opener.
 
 use std::path::PathBuf;
@@ -159,11 +159,9 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// T11 security fix: every `file:` URL is refused, as in today's app
-    /// (Tauri's URL scope allows only http, https, mailto and tel). The
-    /// controller ruled refusal (AGENTS.md rule 5: this changes the
-    /// expectation of the earlier test, which let a file under the home
-    /// open, and does not weaken it).
+    /// Security fix: every `file:` URL is refused; only http, https,
+    /// mailto and tel open. This replaces an earlier expectation that let a
+    /// file under the home open: it is stricter, not a weaker test.
     #[gpui::test]
     fn file_urls_are_scoped_like_paths(cx: &mut TestAppContext) {
         let home = TempDir::new("fileurl-home");

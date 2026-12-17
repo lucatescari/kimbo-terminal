@@ -4,19 +4,16 @@
 //! program's OSC title), a dot that comes or goes, hover and the tab in
 //! front never move a neighbour.
 //!
-//! What does change the row moves, with today's timings (`src-ui`'s tab
-//! bar): a tab that opens grows in from nothing and one that closes
-//! shrinks out (its neighbours slide), the tabs between slide aside while
-//! one is dragged and the dropped tab settles into its place, all in
-//! [`TAB_SLIDE`] eased out (today's `.drag-shifting`: `transform 150ms
-//! ease-out`). The pill's fill, the name's colour, the ring of the tab in
-//! front and the close button fade in [`TAB_FADE`] with CSS `ease`
-//! (today's `.tab` and `.tab-close`: `transition: background 0.12s, color
-//! 0.12s` and `opacity 0.12s`).
+//! What does change the row moves: a tab that opens grows in from nothing
+//! and one that closes shrinks out (its neighbours slide), the tabs
+//! between slide aside while one is dragged and the dropped tab settles
+//! into its place, all in [`TAB_SLIDE`] (150 ms) eased out. The pill's
+//! fill, the name's colour, the ring of the tab in front and the close
+//! button fade in [`TAB_FADE`] (120 ms) with CSS `ease`.
 //!
 //! With reduced motion, in a window that is not in front or not shown, and
-//! in a window's first frame, every change is instant (ruling P6C-2:
-//! motion only where it is seen). Time comes from gpui's executor clock,
+//! in a window's first frame, every change is instant (motion only where
+//! it is seen). Time comes from gpui's executor clock,
 //! which tests advance.
 
 use std::time::{Duration, Instant};
@@ -916,7 +913,7 @@ mod tests {
         assert_eq!(f.slots[3].width, 0.0, "the new tab still grows in");
     }
 
-    /// The owner's bug: eleven tabs while the window is resized. Every
+    /// A past bug: eleven tabs while the window is resized. Every
     /// room from wide to narrow and back, a pixel and a fraction apart:
     /// the arrows change at most once each way, no frame animates, and
     /// the tab in front is always shown whole.
@@ -1021,10 +1018,10 @@ mod tests {
         );
     }
 
-    /// The owner's close bug (UI bugs, follow-up): tab 2 of 5
-    /// closes, sampled every 16 ms. Its footprint goes steadily to exactly
-    /// 0 with no floor, its content is gone by 60 % of the slide, and the
-    /// tabs after it slide steadily and land on the settled layout.
+    /// A past close bug: tab 2 of 5 closes, sampled every 16 ms. Its
+    /// footprint goes steadily to exactly 0 with no floor, its content is
+    /// gone by 60 % of the slide, and the tabs after it slide steadily and
+    /// land on the settled layout.
     #[test]
     fn a_close_runs_smoothly_to_the_end() {
         let t0 = Instant::now();

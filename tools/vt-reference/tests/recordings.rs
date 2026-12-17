@@ -1,8 +1,8 @@
-//! Recorded sessions replayed through kimbo-vt and Ghostty (Task 15).
+//! Recorded sessions replayed through kimbo-vt and Ghostty.
 //!
 //! Every `.kvtrec` in `crates/kimbo-vt/tests/recordings/` (committed:
-//! synthetic, or scrubbed and approved by the owner) and in
-//! `recordings/local/` (git-ignored, the owner's own) is fed to both
+//! synthetic, or scrubbed and approved by a maintainer) and in
+//! `recordings/local/` (git-ignored, your own) is fed to both
 //! engines frame by frame. The grids are compared after every resize and
 //! at the end, as `differential_steps` does. A recording is evidence: a
 //! difference is fixed in kimbo-vt or recorded in `differences.toml` (an

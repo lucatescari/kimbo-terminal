@@ -1,4 +1,4 @@
-//! The window chrome of spec 9: the title bar, the tab row, the pane head,
+//! The window chrome: the title bar, the tab row, the pane head,
 //! the status bar and the Kimbo badge, their geometry and colour logic, and
 //! the traffic light glyph paths.
 
@@ -40,9 +40,7 @@ use crate::look::{Look, TokenKey};
 /// mouse does not move, so a click still registers. The second press of
 /// a double-click (`click_count == 2`) runs the user's title bar
 /// double-click setting and does not start another move, which is what
-/// a native title bar does and what Tauri's drag region did
-/// (`detail === 2` toggles, otherwise `startDragging`). Later presses of
-/// a triple-click do nothing.
+/// a native title bar does. Later presses of a triple-click do nothing.
 pub(crate) fn drag_press(click_count: usize, window: &mut Window, cx: &mut App) {
     match click_count {
         1 => perform(WindowControl::StartMove, window, cx),

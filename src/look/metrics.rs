@@ -1,12 +1,11 @@
-//! Every size of spec sections 9 and 10, in logical px, from the boards'
-//! CSS. Only some are drawn in 1c; the others are here so phase 2 screens
-//! use the same numbers.
+//! Every size of the design, in logical px, from the design boards. Some
+//! are not drawn yet; they are here so later screens use the same numbers.
 //!
 //! Vertical layout, measured on board-00 and board-05 at x = 900: the
 //! title bar fills rows 0..44 and its 1 px `line` is row 44, so the tab row
 //! starts at y 45, its line is row 89 and the pane starts at y 90. The
 //! status bar's line is at `window_height - 29`, the bar the 28 rows below
-//! it. Spec 11 says "y = 44, 88"; the boards say 44 and 89.
+//! it. The written design says "y = 44, 88"; the boards say 44 and 89.
 
 // ---- 10.1 Shape: corner radii ---------------------------------------------
 
@@ -69,14 +68,11 @@ pub const TAB_CLOSE: f32 = 18.0;
 pub const TAB_CLOSE_ICON: f32 = 12.0;
 pub const TAB_LABEL_MAX_WIDTH: f32 = 200.0;
 /// Every tab is as wide as the others: they share the strip's room, no
-/// wider than this (today's `.tab { max-width: 240px }` held the index,
-/// a 24-character name and the close button; the boards' tabs are
-/// narrower, so a full row stays compact)...
+/// wider than this (the boards' tabs are narrower than Kimbo 1's 240 px,
+/// so a full row stays compact)...
 pub const TAB_MAX_WIDTH: f32 = 200.0;
 /// ...and no narrower than this: the index, the first letters of the
-/// name, the dot and the close button (today's tabs shrink to their
-/// number and a short name before the bar scrolls); past it the strip
-/// scrolls.
+/// name, the dot and the close button; past it the strip scrolls.
 pub const TAB_MIN_WIDTH: f32 = 100.0;
 pub const ACTIVITY_DOT: f32 = 6.0;
 /// Reduced motion: the waiting dot's ring, outside the dot.
@@ -103,18 +99,17 @@ pub const TERMINAL_PAD_TOP: f32 = 2.0;
 pub const TERMINAL_PAD_X: f32 = 14.0;
 /// The visible divider between two panes: one hairline.
 pub const PANE_DIVIDER: f32 = LINE;
-/// The invisible grab area centred on the divider (today's handle is 2 px
-/// wide and the design draws 1 px, so the grab area is wider than both).
+/// The invisible grab area centred on the divider (the design draws 1 px,
+/// too thin to grab, so the area is wider).
 pub const PANE_DIVIDER_HIT: f32 = 7.0;
 /// The least a pane may be dragged down to, along the split.
 pub const MIN_PANE: f32 = 80.0;
-/// Phase 2 splits: unfocused panes are drawn at this opacity.
+/// Splits: unfocused panes are drawn at this opacity.
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
-/// With more than one pane, the focused one is outlined (today's
-/// `.pane.active`): a `PANE_RING` line in the theme's accent
+/// With more than one pane, the focused one is outlined: a `PANE_RING`
+/// line in the theme's accent
 /// (`panel.activeBorder`) at `PANE_RING_ALPHA` at its edge, square, and inside it a second
-/// line of the accent at `PANE_RING_TINT_ALPHA` (today's
-/// `box-shadow: inset 0 0 0 1px var(--accent-tint)`, the accent at 14 %).
+/// line of the accent at `PANE_RING_TINT_ALPHA` (the accent at 14 %).
 pub const PANE_RING: f32 = LINE;
 /// The outer line is the accent at this alpha, a little quieter than the
 /// accent itself so a bright one does not shout.
@@ -124,7 +119,7 @@ pub const PANE_RING_TINT_ALPHA: f32 = 0.14;
 /// focus and into the one that took it.
 pub const PANE_RING_FADE_MS: u64 = 150;
 
-// ---- Claude HUD strip (plan 6, spike 1c section 10) -------------------------
+// ---- Claude HUD strip -----------------------------------------------------
 
 /// The strip under a pane head while Claude runs there.
 pub const HUD_HEIGHT: f32 = 24.0;
@@ -150,15 +145,14 @@ pub const STATUS_PAD_X: f32 = 14.0;
 
 // ---- 9 Mascot badge --------------------------------------------------------
 
-/// Today's picture box (`.kimbo`, 56 x 56); the picture is contained in it.
+/// The picture box (56 x 56); the picture is contained in it.
 pub const BADGE_WIDTH: f32 = 56.0;
 pub const BADGE_HEIGHT: f32 = 56.0;
-/// From the window's right (or left) edge (today's 16 px).
+/// From the window's right (or left) edge.
 pub const BADGE_MARGIN_X: f32 = 16.0;
-/// Today's gap between the picture and the bar next to it: 14 px above
-/// the 22 px status bar (`bottom: 36px`) and 14 px under the 36 + 38 px
-/// title and tab bars (`top: 88px`). Kimbo 2's bars are taller, so the
-/// gap is kept rather than the window offsets.
+/// The gap between the picture and the bar next to it, above the status
+/// bar and under the tab row. Kept from Kimbo 1, whose bars were shorter,
+/// rather than its window offsets.
 pub const BADGE_GAP: f32 = 14.0;
 /// From the window's bottom edge: the gap above the status bar's line.
 pub const BADGE_MARGIN_BOTTOM: f32 = STATUS_LINE_FROM_BOTTOM + BADGE_GAP;
@@ -222,10 +216,10 @@ pub const SLIDER_KNOB_RING: f32 = 1.5;
 
 pub const SETTINGS_ROW_PAD_Y: f32 = 14.0;
 pub const SETTINGS_ROW_GAP: f32 = 24.0;
-/// A row description's widest line (today's `.hint { max-width: 480px }`).
+/// A row description's widest line.
 pub const SETTINGS_ROW_DESC_MAX_WIDTH: f32 = 480.0;
-/// Below this content width a row stacks its control under its text
-/// (today's `.row.stacked`): beside a 210 px select the text would keep
+/// Below this content width a row stacks its control under its text:
+/// beside a 210 px select the text would keep
 /// barely 200 px.
 pub const SETTINGS_ROW_STACK_BELOW: f32 = 440.0;
 /// The gap between a stacked row's text and its control.
@@ -343,7 +337,7 @@ pub const PREVIEW_MARGIN: f32 = 8.0;
 pub const PREVIEW_PAD: f32 = 6.0;
 /// The image preview caption's line height (`mono_meta` gives none).
 pub const PREVIEW_CAPTION_LINE: f32 = 16.0;
-/// The gap between the caption's file name and its hint (today's CSS).
+/// The gap between the caption's file name and its hint.
 pub const PREVIEW_CAPTION_GAP: f32 = 12.0;
 /// The dashed `accent` outline of the pane under a file drag: its width,
 /// and how far it is inset from the pane's edge.

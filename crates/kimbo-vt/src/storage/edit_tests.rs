@@ -12,7 +12,7 @@
 //! and `verifyIntegrity` have no counterpart here yet. A test that drops
 //! such an assertion says so in a `// Dropped:` comment and is marked
 //! `(partial: ...)` in `PORTED.md`; every assertion that can be expressed
-//! today is kept exactly.
+//! now is kept exactly.
 //!
 //! Ghostty's tracked pins are expressed with [`RowId`]s, the identity the
 //! app holds on to: a pin on a row that moves is the row's id, found where
@@ -140,7 +140,7 @@ fn page_clone_from_partial() {
 // Ghostty: page.zig "Page cloneFrom graphemes".
 #[test]
 fn page_clone_from_graphemes() {
-    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
+    // Dropped: the row grapheme hint flag, which has no counterpart
     let mut src = page(10, 10);
     for y in 0..10 {
         src.row_mut(y)
@@ -169,7 +169,7 @@ fn page_clone_from_graphemes() {
 // Ghostty: page.zig "Page cloneFrom frees dst graphemes".
 #[test]
 fn page_clone_from_frees_dst_graphemes() {
-    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
+    // Dropped: the row grapheme hint flag, which has no counterpart
     let mut src = page(10, 10);
     for y in 0..10 {
         src.row_mut(y)
@@ -216,7 +216,7 @@ fn page_clone_row_from_partial() {
 // Ghostty: page.zig "Page cloneRowFrom partial grapheme in non-copied source region".
 #[test]
 fn page_clone_row_from_partial_grapheme_in_non_copied_source_region() {
-    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
+    // Dropped: the row grapheme hint flag, which has no counterpart
     let mut src = page(10, 10);
     numbered_row(&mut src, 0);
     for x in [0, 9] {
@@ -248,7 +248,7 @@ fn page_clone_row_from_partial_grapheme_in_non_copied_source_region() {
 // Ghostty: page.zig "Page cloneRowFrom partial grapheme in non-copied dest region".
 #[test]
 fn page_clone_row_from_partial_grapheme_in_non_copied_dest_region() {
-    // Dropped: the row grapheme hint flag, which has no counterpart, see Task 17
+    // Dropped: the row grapheme hint flag, which has no counterpart
     let mut src = page(10, 10);
     numbered_row(&mut src, 0);
     assert_eq!(src.interned().graphemes, 0);
@@ -283,7 +283,7 @@ fn page_clone_row_from_partial_grapheme_in_non_copied_dest_region() {
 // Ghostty: page.zig "Page cloneRowFrom partial hyperlink in same page copy".
 #[test]
 fn page_clone_row_from_partial_hyperlink_in_same_page_copy() {
-    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count, see Task 17
+    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count
     let mut page = page(10, 10);
     numbered_row(&mut page, 0);
     page.row_mut(0).set_hyperlink(7, Some(&link(0)));
@@ -315,7 +315,7 @@ fn page_clone_row_from_partial_hyperlink_in_same_page_copy() {
 // Ghostty: page.zig "Page cloneRowFrom partial hyperlink in same page omit".
 #[test]
 fn page_clone_row_from_partial_hyperlink_in_same_page_omit() {
-    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count, see Task 17
+    // Dropped: the row hyperlink hint flag and the per cell hyperlink map count
     let mut page = page(10, 10);
     numbered_row(&mut page, 0);
     page.row_mut(0).set_hyperlink(7, Some(&link(0)));
@@ -350,7 +350,7 @@ fn page_move_cells_text_only() {
 // Ghostty: page.zig "Page moveCells styled".
 #[test]
 fn page_move_cells_styled() {
-    // Dropped: the row styled hint flags and verifyIntegrity, see Task 17
+    // Dropped: the row styled hint flags and verifyIntegrity
     let mut page = page(10, 10);
     for x in 0..10u16 {
         page.row_mut(0)
@@ -813,7 +813,7 @@ fn page_list_erase_row_bounded_hyperlink_dense_row_crosses_page_boundary() {
 // Ghostty: PageList.zig "PageList scrollClear skips blank rows and stops at a spacer".
 #[test]
 fn page_list_scroll_clear_skips_blank_rows_and_stops_at_a_spacer() {
-    // Dropped: row blank and styled hint bits and verifyIntegrity, see Task 17
+    // Dropped: row blank and styled hint bits and verifyIntegrity
     let mut list = PageList::new(10, 6, 10_000);
     // From the top: text, a wide spacer head with no text, a styled cell
     // with no text, and three empty rows.
@@ -926,7 +926,7 @@ fn page_list_erase_active_regrown_rows_have_default_metadata() {
 }
 
 // Ghostty: PageList.zig "PageList reset". Dropped: the viewport, which is
-// the app's (plan 2). The top left of the active area being the first row
+// the app's. The top left of the active area being the first row
 // is that there is no scrollback.
 #[test]
 fn page_list_reset() {
@@ -939,7 +939,7 @@ fn page_list_reset() {
 }
 
 // Ghostty: PageList.zig "PageList reset moves tracked pins and marks them as garbage".
-// Dropped: the viewport pin, which is the app's (plan 2).
+// Dropped: the viewport pin, which is the app's.
 #[test]
 fn page_list_reset_moves_tracked_pins_and_marks_them_as_garbage() {
     let mut list = PageList::new(80, 24, 100);

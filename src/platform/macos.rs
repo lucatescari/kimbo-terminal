@@ -1,8 +1,8 @@
 //! Behind-window vibrancy on macOS: an `NSVisualEffectView` behind gpui's
 //! Metal view, plus `NSWindow.appearance` from the theme type.
 //!
-//! Parity with the Tauri app (`src-tauri/src/commands/window.rs`): material
-//! Tooltip, state Active, corner radius 14, re-applied on every activation.
+//! Material Tooltip, state Active, corner radius 14, re-applied on every
+//! activation.
 //!
 //! Where the view goes: gpui's raw window handle names its own `GPUIView`,
 //! whose backing layer is the `CAMetalLayer`. A subview of that view would
@@ -23,13 +23,13 @@ use objc2_app_kit::{
 use raw_window_handle::{AppKitWindowHandle, HasWindowHandle, RawWindowHandle, WindowHandle};
 use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
 
-/// Corner radius of the effect view, as in the Tauri app.
+/// Corner radius of the effect view.
 const CORNER_RADIUS: f64 = 14.0;
 
 /// The `NSVisualEffectView` material behind the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Material {
-    /// What Kimbo uses (parity with the Tauri app).
+    /// What Kimbo uses.
     #[default]
     Tooltip,
     HudWindow,

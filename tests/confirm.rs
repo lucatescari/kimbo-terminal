@@ -1,4 +1,4 @@
-//! The close and quit confirm dialog and the busy check (plan 6 Task 13).
+//! The close and quit confirm dialog and the busy check.
 //!
 //! Every test opens two real windows on the gpui test platform and asks in
 //! one of them, checking the other is untouched. The panes run a real
@@ -410,7 +410,7 @@ async fn busy_counts_real_foreground_jobs(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Task 14: every close and quit path asks first when something is busy
+// Every close and quit path asks first when something is busy
 // ---------------------------------------------------------------------------
 
 use kimbo::{ClosePane, CloseWindow, Quit, QuitRequests, WindowControl, WindowControls};
@@ -814,7 +814,7 @@ async fn red_light_on_busy_window_asks(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Fix wave: the paths Task 14 left out, and the dialog owning the window
+// More close paths, and the dialog owning the window
 // ---------------------------------------------------------------------------
 
 fn tab_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
@@ -823,7 +823,7 @@ fn tab_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usiz
         .expect("window open")
 }
 
-/// Ruling P6D-1: the x on a busy tab asks "Close tab?" like ⌘⇧W; cancel
+/// The x on a busy tab asks "Close tab?" like ⌘⇧W; cancel
 /// keeps the tab and its process. The other window is untouched.
 #[gpui::test]
 async fn tab_close_button_on_busy_tab_asks(cx: &mut TestAppContext) {
@@ -861,7 +861,7 @@ async fn tab_close_button_on_busy_tab_asks(cx: &mut TestAppContext) {
     assert_eq!(tab_count(cx, a), 1);
 }
 
-/// Ruling P6D-1: a close macOS starts on a busy window (the window's own
+/// A close macOS starts on a busy window (the window's own
 /// close request, not Kimbo's red light) is refused and asks "Close
 /// window?"; while the question shows, a second request is refused too.
 /// Confirming closes only that window.

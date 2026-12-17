@@ -1,6 +1,4 @@
-//! Path resolution, its cache and the opener scope. Ported from
-//! `src-tauri/src/commands/path.rs` (resolution), `src-ui/file-path-links.ts`
-//! (the cache) and `src-tauri/capabilities/default.json` (the scope).
+//! Path resolution, its cache and the opener scope.
 //!
 //! Everything here touches the file system: call it off the UI thread.
 
@@ -19,7 +17,7 @@ pub const MAX_CACHE: usize = 5000;
 pub const MISS_TTL: Duration = Duration::from_secs(2);
 
 /// Roots outside the home directory a path may be opened or revealed under,
-/// as today's `opener:allow-open-path` scope lists them.
+/// as the opener scope lists them.
 const SCOPE_ROOTS: [&str; 5] = [
     "/Volumes",
     "/tmp",
@@ -86,14 +84,14 @@ pub fn resolve_in(
         .find_map(|dir| found(home.join(dir).join(&expanded)))
 }
 
-/// Whether `path` may be opened or revealed: today's opener scope
+/// Whether `path` may be opened or revealed: the opener scope
 /// (`$HOME/**`, `/Volumes/**`, `/tmp/**`, `/private/tmp/**`,
 /// `/var/folders/**`, `/private/var/folders/**`), checked on the canonical
 /// path so a symlink or `..` cannot lead out of it. As with the glob `/**`,
 /// a root itself is not inside its scope.
 pub fn may_open(path: &Path, home: Option<&Path>) -> bool {
     // A path that exists is checked where it really is; one that does not
-    // cannot be opened anyway, and is checked as written (as Tauri does).
+    // cannot be opened anyway, and is checked as written.
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if !path.is_absolute()
         || path
@@ -149,7 +147,7 @@ impl PathCache {
     }
 
     /// Stores a result. Putting a key again moves it to the back of the
-    /// FIFO order, as the Map in `file-path-links.ts` does.
+    /// FIFO order, like a JavaScript `Map`.
     pub fn put(&mut self, key: PathKey, value: Option<PathBuf>, now: Instant) {
         if self.entries.remove(&key).is_some() {
             if let Some(i) = self.order.iter().position(|k| *k == key) {

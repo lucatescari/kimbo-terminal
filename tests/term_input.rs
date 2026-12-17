@@ -328,8 +328,8 @@ fn key_table() {
         ("alt-!->⁄", b"\x1b!"),
         ("alt-shift-1", b"\x1b!"),
         ("alt-.->≥", b"\x1b."),
-        // Kimbo's binding (ruling P13): Ctrl+[ is ESC, as in xterm and
-        // the Tauri app, while no kitty keyboard flags are set.
+        // Kimbo's binding: Ctrl+[ is ESC, as in xterm and Kimbo 1,
+        // while no kitty keyboard flags are set.
         ("ctrl-[", b"\x1b"),
         ("ctrl-]", b"\x1d"),
         ("ctrl-\\", b"\x1c"),
@@ -431,7 +431,7 @@ async fn shift_enter_sends_esc_cr(cx: &mut TestAppContext) {
     expect_received(&mut vcx, &view, b"\x1b\r\r");
 }
 
-/// Option types its character by default, as Kimbo does today: on a Swiss
+/// Option types its character by default: on a Swiss
 /// German layout Option+G is `@`, and the program receives exactly that.
 #[gpui::test]
 async fn option_key_types_its_character_by_default(cx: &mut TestAppContext) {
@@ -482,8 +482,8 @@ async fn cmd_v_pastes_plain_without_mode_2004(cx: &mut TestAppContext) {
     expect_nothing_more(&mut vcx, &view, b"a\rb\rc");
 }
 
-/// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): today's app
-/// (xterm.js) pastes the empty `text/plain` and still writes the
+/// An image-only clipboard (a screenshot copied with ⌃⇧⌘4): Kimbo
+/// pastes the empty `text/plain` and still writes the
 /// bracketed paste markers, which Claude Code reads as "attach the
 /// clipboard's image". The clipboard is the test platform's, never the
 /// user's.
@@ -514,7 +514,7 @@ async fn cmd_v_with_an_image_only_clipboard_sends_nothing_without_mode_2004(
 }
 
 /// Finder's copied files: WebKit hides `text/plain` while files are on
-/// the clipboard, so today's app pastes the empty text, neither the
+/// the clipboard, so Kimbo pastes the empty text, neither the
 /// names Finder writes nor the paths.
 #[gpui::test]
 async fn cmd_v_with_finder_files_pastes_the_empty_text(cx: &mut TestAppContext) {
@@ -619,8 +619,8 @@ async fn menu_paste_sends_what_cmd_v_sends(cx: &mut TestAppContext) {
     expect_nothing_more(&mut vcx, &view, both);
 }
 
-/// With mouse reporting on, a right click is the program's (as in
-/// today's app) and opens no menu; Shift+right click opens the menu and
+/// With mouse reporting on, a right click is the program's and
+/// opens no menu; Shift+right click opens the menu and
 /// sends nothing.
 #[gpui::test]
 async fn right_click_under_mouse_reporting_is_the_programs(cx: &mut TestAppContext) {

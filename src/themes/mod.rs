@@ -157,7 +157,7 @@ fn slugs_in(dir: &Path) -> Vec<String> {
 }
 
 /// The built-ins first in [`builtin::BUILTIN_SLUGS`] order (a user file
-/// shadowing one takes its place), then `own` by slug, then today's by
+/// shadowing one takes its place), then `own` by slug, then Kimbo 1's by
 /// slug, each slug once and each entry the one [`load`] returns. The order
 /// of kimbo-config's `list`, with the classic pair after Kimbo Light.
 pub fn list(dirs: &ThemeDirs) -> Vec<ThemeEntry> {

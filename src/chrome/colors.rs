@@ -7,7 +7,7 @@ use crate::look::{Look, TokenKey};
 
 /// A light's fill. Unfocused: the look's `fg` at 12 %. Focused: the
 /// `active` token at rest (the boards' grey) and the macOS colours while
-/// the pointer is over the light group (spec ruling 1).
+/// the pointer is over the light group.
 pub fn light_color(light: TrafficLight, focused: bool, hovered_group: bool, look: &Look) -> Rgba {
     if !focused {
         return Rgba {

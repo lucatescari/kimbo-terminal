@@ -1,4 +1,4 @@
-//! Web URL detection, the same rule the xterm web-links addon applies today:
+//! Web URL detection, the same rule the xterm web-links addon applies:
 //! a regex match is a link only when it parses as a URL and its text starts
 //! with the parsed `scheme://[userinfo@]host`.
 

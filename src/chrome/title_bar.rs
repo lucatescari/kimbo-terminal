@@ -1,8 +1,7 @@
-//! The self-drawn 44 px title bar (spec 9): three traffic lights (grey at
-//! rest, the macOS colours while the pointer is over them), the window
-//! title centred on the window, and two icon buttons. Drag, double-click,
-//! hover and focus behaviour are kept from 1a; parity source for those:
-//! `src-ui/title-bar.ts` in the Tauri app.
+//! The self-drawn 44 px title bar: three traffic lights (grey at rest, the
+//! macOS colours while the pointer is over them), the window title centred
+//! on the window, and two icon buttons, with a native title bar's drag,
+//! double-click, hover and focus behaviour.
 
 use std::time::{Duration, Instant};
 
@@ -38,8 +37,8 @@ pub const TITLE_INSET: f32 = TITLE_BAR_PAD_RIGHT + 2.0 * TITLE_BUTTON + TITLE_BU
 /// 12 px right), as the boards' `1fr auto 1fr` grid centres it: 2 px right
 /// of the window's centre.
 pub const TITLE_INSET_LEFT: f32 = TITLE_INSET + TITLE_BAR_PAD_LEFT - TITLE_BAR_PAD_RIGHT;
-/// The app's name at the start of the title (spec 9: a literal, not the
-/// bundle name).
+/// The app's name at the start of the title (a literal, not the bundle
+/// name).
 pub const TITLE_APP: &str = "kimbo";
 
 /// Glyph fade on group hover (`transition: opacity 0.12s`).
@@ -217,7 +216,7 @@ impl TitleBar {
 
     /// Whether the pointer is over the light group (and the window
     /// focused): the lights take their macOS colours and show glyphs.
-    /// Unfocused windows hide them, as in the Tauri app.
+    /// Unfocused windows hide them.
     pub fn glyphs_visible(&self) -> bool {
         self.focused && self.group_hovered
     }
@@ -312,7 +311,7 @@ impl Render for TitleBar {
         let group = light_group_bounds();
         let glyph_opacity = self.glyph_fade.value_at(now);
         // The 1 px `line-strong` ring of the grey lights; the 0.5 px macOS
-        // rim of the coloured ones (1a's `box-shadow: inset 0 0 0 0.5px`).
+        // rim of the coloured ones.
         let ring = self.light_ring().map(|colour| {
             let width = if self.glyphs_visible() { 0.5 } else { LINE };
             (colour, width)

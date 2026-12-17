@@ -1,7 +1,7 @@
 //! Inline images (OSC 1337) in a real pane on the gpui test platform.
 //!
 //! Every window runs zsh with no config (`-f`), an empty `ENV`, a temporary
-//! `HOME` and a fixed `PATH`, with today's `kimbo-init.zsh` sourced so
+//! `HOME` and a fixed `PATH`, with Kimbo's `kimbo-init.zsh` sourced so
 //! `imgcat` is the shell function Kimbo ships. Echo is off, and each line
 //! the test writes is either `img:<path>` (runs `imgcat <path>`),
 //! `seq:<n>` (runs `seq 1 <n>`), `clear-bells:<n>` (ED 2, `<n>` bells and
@@ -341,7 +341,7 @@ fn assert_image_cleared(vcx: &mut VisualTestContext, view: &Entity<TerminalView>
     assert_eq!(bytes, 0, "{what}: its pixels are freed");
 }
 
-/// Ruling P6-3: RIS clears the screen and the images on it.
+/// RIS clears the screen and the images on it.
 #[gpui::test]
 async fn full_reset_removes_images(cx: &mut TestAppContext) {
     let (mut vcx, view) = open_with_image(cx, None).await;
@@ -349,7 +349,7 @@ async fn full_reset_removes_images(cx: &mut TestAppContext) {
     assert_image_cleared(&mut vcx, &view, "after RIS");
 }
 
-/// Ruling P6-3: ED 2 with no shell integration clears the rows in place
+/// ED 2 with no shell integration clears the rows in place
 /// (they keep their ids), and the image on them goes too.
 #[gpui::test]
 async fn erase_display_removes_images(cx: &mut TestAppContext) {
@@ -358,7 +358,7 @@ async fn erase_display_removes_images(cx: &mut TestAppContext) {
     assert_image_cleared(&mut vcx, &view, "after ED 2");
 }
 
-/// Ruling P6-3: EL 2 on the image's top row erases that row in full.
+/// EL 2 on the image's top row erases that row in full.
 #[gpui::test]
 async fn erase_line_over_the_image_removes_it(cx: &mut TestAppContext) {
     let (mut vcx, view) = open_with_image(cx, None).await;
@@ -374,7 +374,7 @@ async fn erase_line_over_the_image_removes_it(cx: &mut TestAppContext) {
     assert_image_cleared(&mut vcx, &view, "after EL 2");
 }
 
-/// T21 follow-up: a clear followed by more events than the pane's queue
+/// A clear followed by more events than the pane's queue
 /// holds (2000 bells in the same burst) still reaches the view. The queue
 /// used to drop its oldest events past the cap, the clear among them, and
 /// the image stayed drawn over the cleared text.

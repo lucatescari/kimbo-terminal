@@ -1436,7 +1436,7 @@ fn reflow_semantic_prompt_marks() {
 
 // kimbo-vt: OSC 133 prompt marks stay with the first row of their logical
 // line through reflows that split and join it, and its rows keep their
-// identity (Task 14's prompt navigation finds the prompt row by id).
+// identity (prompt navigation finds the prompt row by id).
 #[test]
 fn reflow_keeps_prompt_rows_attached() {
     let mut l = list(10, 6);

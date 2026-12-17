@@ -1,6 +1,5 @@
-//! The shared components 1c builds (spec 10.4): key cap, icon, icon button
-//! and the floating layer's edge and shadow. The other components of 10.4
-//! are only metrics until phase 2.
+//! Shared components: key cap, icon, icon button and the floating layer's
+//! edge and shadow. The rest of the kit lives in `crate::ui`.
 
 use gpui::prelude::*;
 use gpui::{

@@ -5,7 +5,7 @@
 //!   is tinted `fg` at 8 % for [`FLASH`]; another bell restarts it.
 //! - Play sound on bell (`bell_sound`, off by default): one short beep,
 //!   at most one per [`SOUND_GAP`] however many bells arrive. The beep is
-//!   today's WebAudio tone rendered to a WAV ([`beep_wav`]) and handed to
+//!   a short sine tone rendered to a WAV ([`beep_wav`]) and handed to
 //!   AppKit ([`crate::platform::play_wav`]), which plays it without
 //!   blocking.
 //!
@@ -31,8 +31,7 @@ const START_GAIN: f64 = 0.04;
 const END_GAIN: f64 = 0.0001;
 
 /// The beep: mono 16-bit PCM at 44100 Hz, an 880 Hz sine for 80 ms whose
-/// gain ramps exponentially from 0.04 to 0.0001 (today's oscillator and
-/// `exponentialRampToValueAtTime`).
+/// gain ramps exponentially from 0.04 to 0.0001.
 pub fn beep_wav() -> Vec<u8> {
     let n = (f64::from(RATE) * LENGTH_S).round() as u32;
     let mut pcm = Vec::with_capacity(n as usize * 2);

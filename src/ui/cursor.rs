@@ -1,6 +1,5 @@
-//! The mouse cursor of every kit part, in one place, as today's CSS gives
-//! it: a pointing hand over anything clickable (`cursor: pointer`), "not
-//! allowed" over a disabled control (`cursor: not-allowed`), an I-beam
+//! The mouse cursor of every kit part, in one place: a pointing hand
+//! over anything clickable, "not allowed" over a disabled control, an I-beam
 //! over text fields, the arrow elsewhere.
 //!
 //! Test seam: with [`super::probe`] on, every cursor a kit part asks for

@@ -95,7 +95,7 @@ const TAB_CLOSE: [&str; 2] = ["tab-close-0", "tab-close-1"];
 
 const IDLE: &str = "stty -echo; exec cat >/dev/null";
 
-/// Parity: one tab has no close button. With two, the tab in front has
+/// One tab has no close button. With two, the tab in front has
 /// one and the other (not hovered) has none.
 #[gpui::test]
 async fn single_tab_has_no_close_button(cx: &mut TestAppContext) {
@@ -213,7 +213,7 @@ async fn narrow_window_clips_tabs_and_title(cx: &mut TestAppContext) {
             fully_shown += 1;
         }
     }
-    // Task 19: the tabs overflow, so the strip shows its scroll arrows
+    // The tabs overflow, so the strip shows its scroll arrows
     // (30 px each): the first tab starts at the list's left edge and the
     // ones that do not fit are cut at its right.
     assert!(
@@ -461,13 +461,13 @@ fn scroll_state(
         .unwrap()
 }
 
-/// The owner's bug (UI bugs, 1): eleven tabs while the window
+/// Eleven tabs while the window
 /// is resized, narrower then wider, a few pixels a frame. In every frame
 /// the tab in front (the sixth) is shown whole inside the tab list, every
 /// tab is the width the layout gives that window at once (no ease runs),
 /// and the arrows' room comes or goes at most once each way. While the
-/// tabs overflow, < is hidden at the start of the scroll and > at its end
-/// (today's rule), and an arrow showing or hiding moves no tab.
+/// tabs overflow, < is hidden at the start of the scroll and > at its end,
+/// and an arrow showing or hiding moves no tab.
 #[gpui::test]
 async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
     use kimbo::chrome::tab_motion::{strip_layout, strip_room};
@@ -597,7 +597,7 @@ async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
     }
 }
 
-/// The owner's close bug: tab 2 of 5 closed from its close button,
+/// Tab 2 of 5 closed from its close button,
 /// sampled every 16 ms on the test clock (tabs at their widest, so only
 /// the closing tab changes width). The closing tab's box shrinks steadily
 /// to nothing (no pill of padding left at the end), the tabs after it

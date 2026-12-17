@@ -120,7 +120,7 @@ fn reduced_motion_makes_the_switch_instant(cx: &mut TestAppContext) {
 fn a_window_in_the_back_moves_nothing(cx: &mut TestAppContext) {
     init(cx);
     let (host, vcx) = cx.add_window_view(|_, _| SwitchHost { on: false });
-    // Never activated: ruling P6C-2.
+    // Never activated: motion runs only in a window in front.
     draw(vcx);
     host.update(vcx, |h, cx| {
         h.on = true;

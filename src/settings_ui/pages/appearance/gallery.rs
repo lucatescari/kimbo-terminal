@@ -42,11 +42,11 @@ const IMPORT: &str = "Import from file";
 const IMPORT_PROMPT: &str = "Import Kimbo theme";
 const IMPORTED: &str = "Theme imported";
 const IMPORT_FAILED: &str = "Couldn't import theme";
-/// Today's link: the doc describes today's theme format.
+/// The theme format doc.
 pub const CREATE_URL: &str =
     "https://github.com/lucatescari/kimbo-terminal/blob/main/docs/themes.md";
 
-/// Today's line when every index theme is installed.
+/// The line when every index theme is installed.
 fn all_installed(n: usize) -> String {
     format!(
         "All {n} community themes are installed. Uninstall any theme above (hover → ×) to see it in the gallery again."
@@ -58,7 +58,7 @@ const PILL_INSET: f32 = 10.0;
 const PILL_HEIGHT: f32 = 26.0;
 const PILL_PAD_X: f32 = 12.0;
 const PILL_TEXT: f32 = 12.0;
-// The action row (my call).
+// The action row.
 const ACTIONS_GAP: f32 = 8.0;
 const ACTIONS_PAD_TOP: f32 = 16.0;
 const BUTTON_HEIGHT: f32 = 32.0;
@@ -108,7 +108,7 @@ fn show_in(handle: Option<WindowHandle<KimboWindow>>, toast: Toast, cx: &mut App
     }
 }
 
-/// Installs `slug` (Task 3's catalog: download, validate, write, apply)
+/// Installs `slug` (through the catalog: download, validate, write, apply)
 /// and reports the outcome in the window that asked. Does nothing while
 /// the slug is being installed.
 fn start_install(slug: &str, name: &str, window: &mut Window, cx: &mut App) {

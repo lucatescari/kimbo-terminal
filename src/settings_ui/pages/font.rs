@@ -24,7 +24,7 @@ const SIZE: &str = "Size";
 const LINE_HEIGHT_LABEL: &str = "Line height";
 const LIGATURES: &str = "Enable ligatures";
 
-/// Today's list after Geist Mono, offered when installed or bundled.
+/// Kimbo 1's font list after Geist Mono, offered when installed or bundled.
 const TODAYS_FAMILIES: [&str; 12] = [
     "JetBrains Mono",
     "Fira Code",
@@ -43,9 +43,9 @@ const TODAYS_FAMILIES: [&str; 12] = [
 const PREVIEW_PAD_Y: f32 = 12.0;
 const PREVIEW_PAD_X: f32 = 14.0;
 
-/// The family select's choices: Geist Mono, then today's twelve that are
+/// The family select's choices: Geist Mono, then the twelve above that are
 /// installed or bundled (`JetBrains Mono` is bundled), then `current`
-/// when it is none of those (today shows a custom family too).
+/// when it is none of those.
 pub fn font_choices(installed: &[String], current: &str) -> Vec<String> {
     let has = |family: &str| installed.iter().any(|name| name == family);
     let mut out = vec![GEIST_MONO.to_string()];
@@ -114,7 +114,7 @@ impl Font {
     }
 }
 
-/// Today's five preview lines in the configured font, size, line height
+/// Five preview lines in the configured font, size, line height
 /// and ligatures, on the theme's own background.
 fn preview(settings: &Settings, cx: &App) -> AnyElement {
     let look = look::current(cx);

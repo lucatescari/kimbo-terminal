@@ -1,6 +1,5 @@
-//! The menu bar, as today's app builds it (src-tauri/src/main.rs). gpui
-//! registers a top-level menu named exactly "Window" as AppKit's Windows
-//! menu (`setWindowsMenu:`), which also lists open windows.
+//! The menu bar. gpui registers a top-level menu named exactly "Window" as
+//! AppKit's Windows menu (`setWindowsMenu:`), which also lists open windows.
 
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
@@ -79,8 +78,8 @@ pub fn dock_menu() -> Vec<MenuItem> {
     vec![MenuItem::action("New Window", NewWindow)]
 }
 
-/// The app is "Kimbo": no text the user reads names a "Next" product (the
-/// owner's rule). Only "Show Next Tab" style navigation may say "Next".
+/// The app is "Kimbo": no text the user reads names a "Next" product.
+/// Only "Show Next Tab" style navigation may say "Next".
 #[cfg(test)]
 mod names {
     use std::path::Path;

@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// User keybinding overrides, persisted in config.toml as `id -> chord`
-/// (canonical lowercase-dash format, e.g. "cmd-shift-d"). The frontend owns the
-/// default bindings (see src-ui/keybindings.ts), so this map stores ONLY the
-/// user's overrides and its default is empty.
+/// (canonical lowercase-dash format, e.g. "cmd-shift-d"). The app owns the
+/// default bindings, so this map stores ONLY the user's overrides and its
+/// default is empty.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KeybindingSet {
     #[serde(default)]

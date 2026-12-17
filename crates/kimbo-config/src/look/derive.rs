@@ -1,4 +1,4 @@
-//! Turning a sparse theme into a full token set (spec 7.5).
+//! Turning a sparse theme into a full token set.
 
 use std::sync::OnceLock;
 

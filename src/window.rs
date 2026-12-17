@@ -241,7 +241,7 @@ struct PromptHintShown;
 
 impl gpui::Global for PromptHintShown {}
 
-/// How often the autosave looks for changes (today's Kimbo: 2 s). Tab
+/// How often the autosave looks for changes. Tab
 /// opens, closes, switches and pane closes also save at once.
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 
@@ -264,10 +264,10 @@ fn is_dark(look: &Look) -> bool {
     look.base() == Base::Dark
 }
 
-/// Applies behind-window vibrancy. The Tauri app re-applies it on every
-/// focus because AppKit can leave the material stuck after a Cmd-Tab, so
-/// this runs on open and on every activation; `apply_vibrancy` replaces the
-/// previous effect view instead of stacking another. gpui's test window has
+/// Applies behind-window vibrancy. AppKit can leave the material stuck
+/// after a Cmd-Tab, so this runs on open and on every activation;
+/// `apply_vibrancy` replaces the previous effect view instead of stacking
+/// another. gpui's test window has
 /// no AppKit handle, so the error is only logged.
 fn refresh_vibrancy(window: &Window, dark: bool) {
     #[cfg(target_os = "macos")]
@@ -280,8 +280,9 @@ fn refresh_vibrancy(window: &Window, dark: bool) {
     let _ = (window, dark);
 }
 
-/// `KIMBO_BLUR_PROBE=1` at start: the spike 1c blur probe
-/// (`platform::scrim_probe`) over every window this process opens.
+/// `KIMBO_BLUR_PROBE=1` at start: a diagnostic that lays a blurred,
+/// tinted panel (`platform::scrim_probe`) over every window this process
+/// opens.
 fn blur_probe_requested() -> bool {
     std::env::var_os("KIMBO_BLUR_PROBE").is_some_and(|v| v == "1")
 }
@@ -356,7 +357,7 @@ impl KimboWindow {
     fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
         let look = look::current(cx).clone();
-        // With a `Startup` global (the app), today's tabs (its look is the
+        // With a `Startup` global (the app), the restored tabs (its look is the
         // `Look` global, see `startup::install`); without one (tests, the
         // bench), one tab. A fresh window opens one tab in the default
         // folder either way.
@@ -593,7 +594,7 @@ impl KimboWindow {
             palette_events: None,
             settings: None,
             settings_events: None,
-            // Today's first page.
+            // The first page.
             settings_page: SettingsPage::Appearance,
             settings_from_find: false,
             welcome: None,
@@ -689,7 +690,7 @@ impl KimboWindow {
             self.tabs.clear_hover();
         }
         if focused {
-            // Ruling P6C-11: key again on the pane that rang.
+            // Key again on the pane that rang: its bell badge clears.
             if self.tabs.clear_watched_bell(true) {
                 cx.notify();
             }
@@ -812,7 +813,7 @@ impl KimboWindow {
     /// Opens a tab in front (⌘T, the + button, the palette) in the focused
     /// pane's folder: its OSC 7 value, else its shell's folder, else the
     /// last one read ([`crate::panes::PaneGroup::cwd`]). With none, HOME with `Startup`
-    /// (today's Kimbo), else the launch's default (tests, the bench). A
+    /// (the app), else the launch's default (tests, the bench). A
     /// shell that cannot start is logged and no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = (!self.tabs.is_empty()).then(|| {
@@ -1300,7 +1301,7 @@ impl KimboWindow {
     }
 
     /// Closes `target`, first asking when "Confirm before quitting" is on
-    /// and one of its panes runs a program (today's `close-confirm.ts`).
+    /// and one of its panes runs a program.
     /// The busy check answers in this turn when every PTY lock is free
     /// ([`busy_now`]), so an idle close acts at once; otherwise it runs off
     /// the UI thread ([`busy_panes`]) and the close follows its answer.
@@ -1385,7 +1386,7 @@ impl KimboWindow {
 
     /// The busy check answered: nothing busy closes now, else the
     /// question for `target` is asked. `Don't ask again` turns the
-    /// preference off whatever the answer (today's behaviour).
+    /// preference off whatever the answer.
     fn decide_close(
         &mut self,
         target: CloseTarget,
@@ -1597,9 +1598,9 @@ impl KimboWindow {
     }
 
     /// Saves the session to `session.json` (through `DataPaths`) when it
-    /// changed since the last save. The snapshot is taken here; the write runs on a background
-    /// thread. Returns the write, or `None` when nothing changed, there is
-    /// no tab, or no `Startup` global.
+    /// changed since the last save. The snapshot is taken here; the write runs
+    /// on a background thread. Returns the write, or `None` when nothing
+    /// changed, there is no tab, or no `Startup` global.
     pub(crate) fn autosave(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
         let entry = self.book_window(cx)?;
         if !self.record(entry, false, cx) {
@@ -1618,7 +1619,7 @@ impl KimboWindow {
     }
 
     /// The window is closing; the autosave stops so nothing written later
-    /// replaces its final state. As in today's Kimbo, only windows still
+    /// replaces its final state. Only windows still
     /// open at quit stay in the session:
     /// - another session window stays open: the entry leaves the book and
     ///   `session.json` is rewritten without it, in the background (its
@@ -2205,8 +2206,8 @@ impl KimboWindow {
         self.prompt_hint(window, cx);
     }
 
-    /// The hint for a prompt jump without shell integration (today's
-    /// toast); a click opens Settings at the Kimbo page.
+    /// The hint for a prompt jump without shell integration (a toast); a
+    /// click opens Settings at the Kimbo page.
     fn prompt_hint(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let toast = Toast::info("Jump-to-prompt needs shell integration")
@@ -2240,7 +2241,7 @@ impl KimboWindow {
     /// with the keys in its field and its text selected (a kept query
     /// searches again at once), or closes it. From an open Settings it
     /// closes Settings and puts the keys in the field (one overlay holds
-    /// the keys at a time, as the palette does with ruling S8-2).
+    /// the keys at a time, as the palette does).
     pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
             self.close_settings(window, cx);
@@ -2687,8 +2688,7 @@ impl KimboWindow {
         cx.notify();
     }
 
-    /// ⌘,: closed, open at the page shown last; open, close (today's
-    /// `toggleSettings`).
+    /// ⌘,: closed, open at the page shown last; open, close.
     fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
             self.close_settings(window, cx);
@@ -2698,7 +2698,7 @@ impl KimboWindow {
     }
 
     /// The focused pane or the tab in front may have changed: an open find
-    /// bar moves to the focused pane (ruling A3), clearing the old one's
+    /// bar moves to the focused pane, clearing the old one's
     /// highlights. A window whose last terminal went closes the bar.
     pub fn after_focus_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.find_open {
@@ -2863,8 +2863,7 @@ impl Render for KimboWindow {
             self.mascot.update(cx, |m, _| m.not_drawn());
             None
         };
-        // Every window greets once, after its first frame (today each
-        // window runs its own Kimbo, which greets when it mounts).
+        // Every window greets once, after its first frame.
         if !std::mem::replace(&mut self.asked_app_start, true)
             && crate::mascot::view::window_greets(cx)
         {
@@ -3010,7 +3009,7 @@ impl Render for KimboWindow {
                 }
             }))
             // ⌘O: closed, open on Projects; open on Projects, close; open in
-            // another mode, switch to Projects (today's toggleProjectsPalette).
+            // another mode, switch to Projects.
             .on_action(cx.listener(|this, _: &ToggleProjects, window, cx| {
                 let mode = this.palette.as_ref().map(|p| p.read(cx).mode());
                 if mode == Some(PaletteMode::Projects) {
@@ -3022,8 +3021,7 @@ impl Render for KimboWindow {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.toggle_settings(window, cx)),
             )
-            // Palette rows: open at the page, or switch an open dialog to it
-            // (today's `openSettingsToCategory`).
+            // Palette rows: open at the page, or switch an open dialog to it.
             .on_action(cx.listener(|this, _: &OpenSettingsAppearance, window, cx| {
                 this.open_settings(Some(SettingsPage::Appearance), window, cx)
             }))
@@ -3087,7 +3085,7 @@ impl Render for KimboWindow {
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
             .children(self.palette.clone())
-            // Settings: above the palette slot (and plan 4's find bar),
+            // Settings: above the palette slot (and the find bar),
             // below the toasts.
             .children(self.settings.clone())
             // The welcome, when Settings is not open (else the dialog
@@ -3432,7 +3430,8 @@ fn is_later_window_key(key: &str) -> bool {
 }
 
 /// `main` when no open or saved window has it, else `win-<n>`, the lowest
-/// `n` from 2 not in `taken` (today's labels).
+/// `n` from 2 not in `taken` (Kimbo 1's window labels, kept for its
+/// sessions).
 pub(crate) fn free_window_key(taken: &[String]) -> String {
     if !taken.iter().any(|k| k == MAIN_WINDOW) {
         return MAIN_WINDOW.to_string();

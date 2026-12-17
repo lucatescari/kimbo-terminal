@@ -1,4 +1,4 @@
-//! Shortcut capture for the Keybinds page (today's `capturing` guard).
+//! Shortcut capture for the Keybinds page.
 //!
 //! Starting a capture suspends the keymap ([`keymap::suspend`]) and moves
 //! the keys to the capture element, whose capture-phase key handler takes

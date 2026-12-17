@@ -1,5 +1,5 @@
-//! Differential cases for cursor movement, editing and scrolling regions
-//! (Task 6): every operation with margins set and unset, at several cursor
+//! Differential cases for cursor movement, editing and scrolling regions:
+//! every operation with margins set and unset, at several cursor
 //! positions, through kimbo-vt and Ghostty.
 //!
 //! Each case ends by printing a marker, so the cursor position and a

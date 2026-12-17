@@ -294,7 +294,7 @@ fn csi_change_cursor() {
     assert_eq!(ev, vec![csi(&[3], &[], b" ", b'q')]);
 }
 
-// OSC dispatch (parsing the payload into a command) is Task 4. The parser's
+// OSC dispatch (parsing the payload into a command) is `osc`'s. The parser's
 // part is to stream the bytes and report the terminator.
 #[test]
 fn osc_change_window_title() {
@@ -624,7 +624,7 @@ fn too_many_intermediates_are_dropped_not_fatal() {
 #[test]
 fn osc_streams_bytes_and_start_end() {
     // 104 and 105 with no argument, 112 incomplete: the parser reports the
-    // bytes; turning them into reset commands is Task 4.
+    // bytes; turning them into reset commands is `osc`'s.
     for body in [&b"112"[..], b"104", b"105"] {
         let mut input = b"\x1b]".to_vec();
         input.extend(body);

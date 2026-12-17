@@ -1,13 +1,12 @@
-//! Find in a terminal pane, by xterm addon-search's rules as today's app
-//! uses it:
+//! Find in a terminal pane, by xterm addon-search's rules:
 //!
 //! - [`TerminalView::find`] runs a query over the whole buffer, oldest
 //!   match first ([`find_all`], at most [`MATCH_LIMIT`]). A new query
 //!   (`Restart`, or a query that differs from the last) starts at the
 //!   first match at or after the previous current match's start, else at
-//!   the oldest match (ruling P4-7). `Next` and `Prev` step and wrap;
+//!   the oldest match. `Next` and `Prev` step and wrap;
 //!   `Prev` with no current match goes to the last.
-//! - The current match is selected (ruling P4-9), so Copy copies it. The
+//! - The current match is selected, so Copy copies it. The
 //!   selection colour is not drawn over it while the selection is exactly
 //!   that match: the current match shows in `match-current`.
 //! - When the current match changes and its row is off screen, the
@@ -259,7 +258,7 @@ impl TerminalView {
         }
     }
 
-    /// Selects the current match (ruling P4-9) and scrolls its row to the
+    /// Selects the current match and scrolls its row to the
     /// middle when it is off screen.
     fn show_current_match(&mut self, _cx: &mut Context<Self>) {
         let Some(m) = self.find.as_ref().and_then(FindState::current_match) else {

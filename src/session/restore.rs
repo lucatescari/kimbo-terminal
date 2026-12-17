@@ -21,8 +21,8 @@ use super::model::SavedBounds;
 use super::scrollback_file::SESSIONS_DIR;
 use crate::data::DataPaths;
 
-/// The most panes one launch restores, all windows together (ruling,
-/// 2026-12-15): a damaged or hostile session.json cannot start thousands
+/// The most panes one launch restores, all windows together, so a
+/// damaged or hostile session.json cannot start thousands
 /// of shells. Panes past it are not spawned.
 pub const MAX_RESTORED_PANES: usize = 256;
 
@@ -112,7 +112,7 @@ pub fn replay_bytes(
     Some(out)
 }
 
-/// Today's resume hint line, for an id of `[0-9A-Za-z-]` only.
+/// The resume hint line, for an id of `[0-9A-Za-z-]` only.
 fn resume_hint(uuid: &str) -> Option<String> {
     let ok = !uuid.is_empty()
         && uuid.len() <= MAX_RESUME_ID
@@ -250,7 +250,7 @@ fn push_link(out: &mut String, body: &str, ok: bool) {
 }
 
 /// Where a restored leaf's shell starts: its saved folder (`~/` is
-/// `home`) while that is an existing folder, else `home`, as today.
+/// `home`) while that is an existing folder, else `home`.
 pub fn leaf_dir(cwd: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
     let saved = cwd.and_then(|c| match c.strip_prefix("~/") {
         Some(rest) => home.map(|h| h.join(rest)),

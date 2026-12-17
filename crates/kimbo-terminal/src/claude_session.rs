@@ -102,7 +102,7 @@ pub struct JobState {
     pub tempo: Option<String>,
     pub in_flight_tasks: u32,
     /// ISO 8601, verbatim. Kept as a string because this crate has no date
-    /// dependency and `Date.parse` handles it for free on the JS side.
+    /// dependency.
     pub updated_at: Option<String>,
     pub detail: Option<String>,
 }
@@ -211,8 +211,7 @@ pub(crate) fn accumulate_jsonl_stats(body: &str) -> JsonlStats {
     stats
 }
 
-/// What the JS HUD renders. JSON-serializable so the Tauri command
-/// can return this directly to the frontend.
+/// What the Claude HUD renders. JSON-serializable.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ClaudeStatus {
     pub session_id: String,
@@ -288,7 +287,7 @@ pub fn probe_claude_status_for_pid(root: u32) -> Option<ClaudeStatus> {
 // Tab activity states
 // ---------------------------------------------------------------------------
 
-/// A background job as the frontend sees it. `JobState` minus the parent id,
+/// A background job as the UI sees it. `JobState` minus the parent id,
 /// which has already been consumed to decide which PTY the job belongs to.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BackgroundJobState {
@@ -300,8 +299,7 @@ pub struct BackgroundJobState {
 }
 
 /// Raw Claude Code state for one PTY. Deliberately uninterpreted: every
-/// decision about what counts as busy lives in `src-ui/claude-activity.ts`,
-/// where it is a pure function with tests.
+/// decision about what counts as busy is left to the caller.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PtyClaudeState {
     pub pty_id: u32,
@@ -380,10 +378,8 @@ fn read_all_jobs(home: &str) -> Vec<JobState> {
 /// `ps` snapshot missed `PROBE_BUDGET`) so the caller can tell "we don't
 /// know" apart from `Some(vec![])`, the genuine "no Claude anywhere" answer.
 /// Collapsing those into the same empty `Vec` made a slow `ps` on a loaded
-/// machine look identical to every tab's Claude session having vanished —
-/// see `claude_tab_states` in `src-tauri/src/commands/claude.rs` and
-/// `runTick` in `src-ui/tab-activity.ts` for how each side holds last state
-/// on `None` instead of painting `none`.
+/// machine look identical to every tab's Claude session having vanished.
+/// A caller holds its last state on `None` instead of painting `none`.
 pub fn probe_claude_tab_states(pty_pids: &[(u32, u32)]) -> Option<Vec<PtyClaudeState>> {
     if pty_pids.is_empty() {
         return Some(Vec::new());

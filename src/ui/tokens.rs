@@ -8,8 +8,8 @@
 //! from the theme's tokens ([`crate::look::TokenKey`]) when it is drawn,
 //! so every theme, light and dark, works.
 //!
-//! The motion follows Kimbo's own timings (today's `src-ui` CSS:
-//! 120 ms colour fades, 150 ms switch, 200 ms toast) and takes its
+//! The motion follows Kimbo's own timings (120 ms colour fades, 150 ms
+//! switch, 200 ms toast) and takes its
 //! curves from Bitforge UI's foundations: a critically damped spring
 //! for things that travel (no overshoot), Material's standard curve for
 //! colour, and the soft ease out for overlays that enter.
@@ -49,10 +49,10 @@ pub mod space {
 
 // ---- Motion ----------------------------------------------------------------
 
-/// Hover and press fills, text colour: today's `transition: 0.12s`.
+/// Hover and press fills, text colour: 120 ms.
 pub const DURATION_FAST: Duration = Duration::from_millis(120);
 /// A switch's knob and track, a segmented pill, a slider's thumb: 200 ms
-/// (Bitforge's `duration-base`, a touch slower than today's 150 ms so the
+/// (Bitforge's `duration-base`, a touch slower than 150 ms so the
 /// spring reads).
 pub const DURATION_BASE: Duration = Duration::from_millis(200);
 /// An overlay entering (listbox, menu, dialog, toast): Bitforge's
@@ -77,7 +77,7 @@ pub enum Curve {
     Spring(f32),
 }
 
-/// CSS `ease`, today's default for colour.
+/// CSS `ease`, the default for colour.
 pub const EASE: Curve = Curve::Bezier(0.25, 0.1, 0.25, 1.0);
 /// CSS `ease-out`.
 pub const EASE_OUT: Curve = Curve::Bezier(0.0, 0.0, 0.58, 1.0);
@@ -174,9 +174,9 @@ pub const FOCUS: Spec = Spec {
 };
 
 /// How far an overlay rises as it enters (Bitforge's 4 px; Kimbo's
-/// toasts keep today's 12).
+/// toasts keep 12).
 pub const ENTER_RISE: f32 = 4.0;
-/// A dialog's card rises a little further (today's `rise-in`: 8 px).
+/// A dialog's card rises a little further.
 pub const DIALOG_RISE: f32 = 8.0;
 /// Where an entering popover's size starts, as a share of its full size
 /// (it opens from its anchor).
@@ -247,7 +247,7 @@ impl ShadowLayer {
 
 /// The keyboard focus ring: `accent` at this alpha, this wide, outside the
 /// control's edge (Bitforge's 3 px halo at 35 %). Only for keyboard focus,
-/// as today's `:focus-visible`.
+/// like CSS's `:focus-visible`.
 pub const FOCUS_RING_WIDTH: f32 = 3.0;
 pub const FOCUS_RING_ALPHA: f32 = 0.35;
 

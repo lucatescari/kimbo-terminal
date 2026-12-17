@@ -1,4 +1,4 @@
-//! Kimbo's picture as today draws it (`src-ui/kimbo.css`): one of three
+//! Kimbo's picture: one of three
 //! PNGs contained in a 56 x 56 box, under a drop shadow, dimmed for sad and
 //! sleepy, moved by the mood's CSS transform.
 //!
@@ -20,7 +20,7 @@ use super::motion::Transform;
 use super::Mood;
 use crate::look::icons::KimboAssets;
 
-/// The box the picture is contained in (today's `.kimbo` 56 x 56).
+/// The box the picture is contained in (56 x 56).
 pub const BOX: f32 = 56.0;
 /// The PNGs' size in pixels.
 pub const PNG_SIZE: (u32, u32) = (673, 581);
@@ -31,7 +31,7 @@ pub const ROOM: f32 = 32.0;
 /// offset (4 px) fade out well inside it.
 const SHADOW_ROOM: f32 = 24.0;
 
-/// One of today's three expressions.
+/// One of the three expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Picture {
     /// `kimbo_normal.png`: idle, sleepy, focused and sad.
@@ -59,7 +59,7 @@ impl Picture {
     }
 }
 
-/// Today's per-mood CSS filter: `saturate()` then `brightness()`.
+/// The per-mood filter, as CSS's `saturate()` then `brightness()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Filter {
     pub saturate: f32,
@@ -71,12 +71,12 @@ impl Filter {
         saturate: 1.0,
         brightness: 1.0,
     };
-    /// `.mood-sad`: `saturate(0.7) brightness(0.9)`.
+    /// Sad: `saturate(0.7) brightness(0.9)`.
     pub const SAD: Filter = Filter {
         saturate: 0.7,
         brightness: 0.9,
     };
-    /// `.mood-sleepy`: `brightness(0.85)`.
+    /// Sleepy: `brightness(0.85)`.
     pub const SLEEPY: Filter = Filter {
         saturate: 1.0,
         brightness: 0.85,
@@ -116,13 +116,13 @@ pub struct Shadow {
 }
 
 impl Shadow {
-    /// `.kimbo`: `drop-shadow(0 2px 6px rgba(0,0,0,0.4))`.
+    /// At rest: `drop-shadow(0 2px 6px rgba(0,0,0,0.4))`.
     pub const REST: Shadow = Shadow {
         dy: 2.0,
         blur: 6.0,
         alpha: 0.4,
     };
-    /// `.kimbo.dragging`: `drop-shadow(0 4px 12px rgba(0,0,0,0.6))`.
+    /// While dragged: `drop-shadow(0 4px 12px rgba(0,0,0,0.6))`.
     pub const DRAG: Shadow = Shadow {
         dy: 4.0,
         blur: 12.0,

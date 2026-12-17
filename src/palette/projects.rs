@@ -1,6 +1,5 @@
-//! The projects the palette's Projects mode lists: today's `list_projects`
-//! (src-tauri/src/commands/workspace.rs), with `~` expanded against the
-//! given home instead of the platform's home lookup.
+//! The projects the palette's Projects mode lists, with `~` expanded
+//! against the given home instead of the platform's home lookup.
 //!
 //! The scan reads folders on disk, so the palette runs it on the
 //! background executor, never on the UI thread.
@@ -13,10 +12,10 @@ use kimbo_workspace::scan_directory;
 use super::model::Project;
 use crate::data::DataPaths;
 
-/// How deep each folder is scanned, as today.
+/// How deep each folder is scanned.
 const SCAN_DEPTH: usize = 2;
 
-/// The folders under home scanned when `auto_detect` is on, as today.
+/// The folders under home scanned when `auto_detect` is on.
 const HOME_SUBDIRS: [&str; 4] = ["src", "dev", "repos", "code"];
 
 /// Where Projects mode finds its projects: the home `~` stands for and
@@ -76,7 +75,7 @@ fn expand_tilde(path: &str, home: &Path) -> PathBuf {
     }
 }
 
-/// Today's project list: every `config.workspace.scan_dirs` entry (`~`
+/// The project list: every `config.workspace.scan_dirs` entry (`~`
 /// against `home`) scanned two levels deep, in order; then, when
 /// `auto_detect` is on, `home/{src,dev,repos,code}` where they exist,
 /// skipping projects already listed. Missing or unreadable folders add

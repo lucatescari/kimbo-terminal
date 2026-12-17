@@ -3,7 +3,7 @@
 //!
 //! No renderer is stubbed. The first seven tests (light colours, bar
 //! height, resize, two windows, hover glyphs, theme recolour, startup from
-//! today's data) draw through gpui's
+//! saved data) draw through gpui's
 //! `MetalHeadlessRenderer` (`support::headless`) and read the frame back; the
 //! last one opens a real `NSWindow` through a real gpui `Application`, enters
 //! and leaves native fullscreen, and asks AppKit about its own buttons.
@@ -379,9 +379,9 @@ fn theme_switch_recolours_bar_pixels() {
 /// three tabs) draws its bar in that theme's colour, opens the three tabs,
 /// and writes nothing: the folder holds the same files after opening.
 ///
-/// The bar is probed at x 300 in the middle of the 1c bar (y 22 of 44),
+/// The bar is probed at x 300 in the middle of the bar (y 22 of 44),
 /// away from the lights and the title. Its colour is the theme file's
-/// `titleBar.background`, which the 1c look reads as the `chrome` token.
+/// `titleBar.background`, which the look reads as the `chrome` token.
 fn startup_from_saved_data_colours_bar_and_opens_tabs() {
     use kimbo::data::DataPaths;
     use kimbo::look::metrics::TITLE_BAR_HEIGHT;

@@ -746,7 +746,7 @@ fn theme_card_corners_show_what_is_behind() {
 }
 
 /// A test-only Settings row whose control is "Coming soon": every row of
-/// the app went live (the bell rows in plan 6 Task 8), but the widget stays
+/// the app went live, but the widget stays
 /// for the next one, so its look is checked on a fixture row drawn with the
 /// app's own `settings_row`, `coming_soon_for` and `switch` on `surface`.
 struct ComingSoonFixture;
@@ -1285,7 +1285,7 @@ fn about_icon_is_the_app_icon() {
 // ---- The kit's motion in real frames ----------------------------------------
 
 /// Turns the kit's motion on (the suite runs reduced) for the window in
-/// front, which is active: ruling P6C-2 lets it move.
+/// front, which is active, so it may move.
 fn motion_on(cx: &mut HeadlessAppContext) {
     cx.update(|cx| {
         cx.set_reduce_motion(false);

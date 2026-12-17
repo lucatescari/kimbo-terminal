@@ -14,7 +14,7 @@ use gpui::SharedString;
 
 pub(crate) use stack::toast_layer;
 
-/// How long a toast stays unless it says otherwise (today's 2500 ms).
+/// How long a toast stays unless it says otherwise.
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(2500);
 /// At most this many toasts at once; one more drops the oldest.
 pub const MAX_TOASTS: usize = 4;
@@ -107,7 +107,7 @@ impl Toast {
         self
     }
 
-    /// Stays until clicked (today's `durationMs: 0`).
+    /// Stays until clicked.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
         self

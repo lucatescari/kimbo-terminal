@@ -1,4 +1,4 @@
-//! The URL scheme and folders from Finder (plan 6 Task 25, decision D).
+//! The URL scheme and folders from Finder.
 //!
 //! `parse_open_url` is the one gate between an untrusted URL (any web page
 //! can trigger `kimbo://`) and a new tab: hostile shapes must each be
@@ -594,7 +594,7 @@ async fn reopen_with_no_window_opens_one(cx: &mut TestAppContext) {
     assert_eq!(kimbo_windows(cx).len(), 1);
 }
 
-// ---- ruling P6C-5: rate limit and consent for links ----
+// ---- Rate limit and consent for links ----
 
 /// A page that loops `location = "kimbo://..."` sends one URL per
 /// event: at most 16 link opens in 10 s, even when each is answered.
@@ -899,7 +899,7 @@ async fn path_checks_run_off_the_calling_task(cx: &mut TestAppContext) {
     assert_eq!(tab_count(cx, a), 2);
 }
 
-// ---- Task 26: the command line tool ----
+// ---- The command line tool ----
 
 /// Runs the tool in `cwd` and returns what macOS hands the app for each
 /// target: a folder as the `file://` URL `open -a` delivers through
@@ -924,7 +924,7 @@ fn cli_urls(args: &[&str], cwd: &Path) -> Vec<String> {
     urls
 }
 
-/// Ruling P6C-6: the tool opens folders like Finder, a local user action,
+/// The tool opens folders like Finder, a local user action,
 /// so there is no question and no link rate limit: more runs than the
 /// limit all open their tab.
 #[gpui::test]

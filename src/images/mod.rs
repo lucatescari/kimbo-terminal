@@ -21,7 +21,7 @@ use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits};
 use crate::links::preview::{dimensions, sniff, MAX_BYTES, MAX_DECODED_PIXELS, MAX_SOURCE_EDGE};
 
 /// The longest edge of a decoded image, in pixels; a bigger one is scaled
-/// down to it (today's cap).
+/// down to it.
 pub const MAX_EDGE: u32 = 4096;
 /// The default box, in cells, for an image with no width and no height.
 pub const DEFAULT_COLS: u32 = 40;
@@ -151,7 +151,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The reason in the fallback line (today's words).
+    /// The reason in the fallback line.
     pub fn reason(self) -> &'static str {
         match self {
             Refusal::TooLarge | Refusal::Invalid => "too large or invalid",
@@ -421,7 +421,7 @@ fn decode_base64_head(input: &[u8], max: usize) -> Result<Vec<u8>, Refusal> {
 
 /// The size in terminal cells (columns, rows) an image of `px` pixels
 /// takes, given the cell size in pixels and the viewport in cells.
-/// Today's rules: an axis in cells, px or % sets its pixels, aspect is kept
+/// The rules: an axis in cells, px or % sets its pixels, aspect is kept
 /// unless `preserveAspectRatio=0`, an image with no size at all fits the
 /// default box (40 x 12 cells) and never enlarges, and nothing is wider
 /// than the viewport.
@@ -472,7 +472,7 @@ pub fn cells_for(
 }
 
 /// The line printed where an image is not drawn:
-/// `[inline image: <name>, <geometry>, <size>, <reason>]`, today's text.
+/// `[inline image: <name>, <geometry>, <size>, <reason>]`.
 /// `bytes` is the data's size when the sequence carried it; the `size`
 /// argument wins. The name came from the program, so control characters
 /// (an escape sequence inside the name) and bidi controls (which could

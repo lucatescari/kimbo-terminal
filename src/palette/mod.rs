@@ -196,7 +196,7 @@ impl CommandPalette {
         let field_focus = field.focus_handle(cx);
         // The focus leaving the palette (to a terminal, after a command
         // key) closes it. gpui also reports a focus out when the window
-        // stops being key; the palette stays open then, as today, and has
+        // stops being key; the palette stays open then, and has
         // the keys again when the window comes back.
         let focus_out = cx.on_focus_out(&field_focus, window, |_, _, window, cx| {
             if window.is_window_active() {
@@ -433,7 +433,7 @@ impl CommandPalette {
     }
 
     /// Recomputes the rows for the query: an empty query lists every
-    /// command under its group, unscored, as today; any other query one
+    /// command under its group, unscored; any other query one
     /// ranked list. The first row is selected.
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let q = self.field.read(cx).text().trim().to_lowercase();

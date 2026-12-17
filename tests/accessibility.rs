@@ -378,7 +378,7 @@ async fn palette_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
 
 /// After ⌘, the tree holds the Settings dialog: a navigation "Settings
 /// sections" of nine items in `SettingsPage::ALL` order, the current page
-/// (Appearance, the first page today) selected, and a heading with the
+/// (Appearance, the first page) selected, and a heading with the
 /// page's name.
 async fn settings_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     use kimbo::settings_ui::SettingsPage;
@@ -608,8 +608,8 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
         ));
     }
     let slider = find(&tree, SLIDER_ROLE, "Background opacity").expect("checked above");
-    // The value is the slider's value text (as the row shows it, and as
-    // today's `aria-valuetext`); the range is numeric.
+    // The value is the slider's value text (as the row shows it); the
+    // range is numeric.
     let reading = (value(slider), number(slider, false), number(slider, true));
     if reading != ("100%".into(), "0".into(), "100".into()) {
         return Err(format!(
@@ -821,7 +821,7 @@ fn gallery_entry(
     }
 }
 
-/// The theme surfaces of plan 5 in the AX tree. Appearance: the radio
+/// The theme surfaces in the AX tree. Appearance: the radio
 /// group "Theme" holds one radio button per installed theme, labelled
 /// `<name>, <Dark|Light> theme[, by <author>]`; the group "Community
 /// gallery" holds a group per community theme (a fake index, no network)
@@ -1086,7 +1086,7 @@ async fn confirm_dialog_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult
     Ok(())
 }
 
-/// Plan 6's surfaces as VoiceOver reads them, in the real window:
+/// Newer surfaces as VoiceOver reads them, in the real window:
 /// - the Claude HUD strip is a group "Claude Code session" whose copyable
 ///   spans are buttons "Copy email" and "Copy resume command" (a second
 ///   window, whose pane runs no Claude, shows no strip);

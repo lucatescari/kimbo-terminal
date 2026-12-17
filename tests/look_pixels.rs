@@ -359,12 +359,12 @@ fn nerd_glyph_in_jetbrains_nerd_family() {
 }
 
 // ---------------------------------------------------------------------------
-// Terminal colours from tokens (spec 11 P2, terminal part).
+// Terminal colours from tokens.
 // ---------------------------------------------------------------------------
 
 const ANSI_BLOCKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ansi-blocks.sh");
 
-/// A today's-format theme file from the repo, ported through the resolver.
+/// A Kimbo 1 format theme file from the repo, ported through the resolver.
 fn ported(slug: &str, bytes: &[u8]) -> LookTheme {
     let sparse = parse(bytes).expect("repo legacy theme parses");
     LookTheme {
@@ -521,7 +521,7 @@ fn theme_switch_reaches_the_untouched_window() {
 }
 
 // ---------------------------------------------------------------------------
-// Title bar and tab row against tokens (spec 11 P2, chrome part; P3).
+// Title bar and tab row against tokens.
 // ---------------------------------------------------------------------------
 
 /// Kimbo Dark, Kimbo Light and the two repo legacy themes, ported.
@@ -1276,7 +1276,7 @@ fn hovered_inactive_tab_takes_the_hover_fill() {
 }
 
 // ---------------------------------------------------------------------------
-// Pane head, status bar and the badge against tokens (spec 11 P2, rest).
+// Pane head, status bar and the badge against tokens.
 // ---------------------------------------------------------------------------
 
 /// The HOME this process runs with, what the status bar shortens to `~`.
@@ -1410,7 +1410,7 @@ fn pane_status_and_badge_match_tokens() {
                 &format!("{slug}: {what}"),
             );
         }
-        // The badge holds today's picture: its title bar's yellow light,
+        // The badge holds the bundled picture: its title bar's yellow light,
         // and the picture's shadow just under its bottom edge.
         let light = pixel(&image, scale, yellow_light(badge));
         assert!(
@@ -1704,7 +1704,7 @@ fn head_and_status_text_colours_match_tokens() {
 }
 
 // ---------------------------------------------------------------------------
-// Pane divider states (plan 1, Task 5).
+// Pane divider states.
 // ---------------------------------------------------------------------------
 
 fn mouse(

@@ -1,4 +1,4 @@
-//! The window against the design boards (spec 11 P4): a 1280 x 800 window
+//! The window against the design boards: a 1280 x 800 window
 //! set up like board-00 (Kimbo Dark) and board-05 (Kimbo Light), drawn on
 //! the real Metal renderer at 2x, box-downsampled to 1x and compared with
 //! measures taken from the boards:
@@ -20,20 +20,21 @@
 //!   `main`): the mean of the 10 % most saturated ink pixels (the farthest
 //!   from the ground among equals), within 16 levels per channel.
 //!
-//! Masked, because 1c does not build them: content right of x 640 between
-//! the tab row and the status bar (splits), the find bar with its shadow
-//! and its match highlights, the status bar's left text (the board shows a
-//! placeholder, kimbo the real shell), and the window's rounded
-//! corners (AppKit draws those, not gpui).
+//! Masked, because the window does not draw them as the boards do:
+//! content right of x 640 between the tab row and the status bar
+//! (splits), the find bar with its shadow and its match highlights, the
+//! status bar's left text (the board shows a placeholder, kimbo the real
+//! shell), and the window's rounded corners (AppKit draws those, not
+//! gpui).
 //!
 //! The boards are not committed (`docs/` is ignored). The measures are:
 //! `cargo test --test look_boards -- --regen` reads the boards from
 //! `notes/superpowers/design-reference/grok-redesign/` (local only) and rewrites
 //! `tests/fixtures/boards/*.json`. When the boards are on disk, a run also
 //! writes the board, the capture, their difference and the masks to
-//! `docs/spike-1c-board-{dark,light}.png` for the owner (not an assertion).
+//! `docs/spike-1c-board-{dark,light}.png` to look at (not an assertion).
 //!
-//! Spec change (owner ruling, 2026-12-16): every tab is as wide as the
+//! Design change (2026-12-16): every tab is as wide as the
 //! others (`chrome::tab_motion`), where the boards draw each tab as wide
 //! as its content. The board's own tab geometry is superseded, nothing
 //! else: the tab row's checks follow the equal-width layout (see
@@ -44,7 +45,7 @@
 //! the row are replaced by the layout's ground and the active tab's fill,
 //! in the board's colours.
 //!
-//! Spec change (owner ruling, 2026-12-16): the "Run a command" pill at
+//! Design change (2026-12-16): the "Run a command" pill at
 //! the right of the tab row is gone (⌘K still opens the palette). The
 //! board's pill is superseded: its edge is not checked, and the row right
 //! of the new tab button must be the row's ground.
@@ -232,9 +233,9 @@ impl Masks {
 
     /// The masks for the text lines: these plus the cursor cell after the
     /// last prompt. kimbo draws the block cursor over the whole 20 px
-    /// cell, as today's Kimbo (xterm.js) does, while the board draws it
+    /// cell, as Kimbo 1 (xterm.js) did, while the board draws it
     /// 8 x 16 (`.cur`, vertical-align -3px). The cursor stays a full cell
-    /// for parity (ruling T8-a), so only its cell is left out of the last
+    /// on purpose, so only its cell is left out of the last
     /// row's box and mass; the rest of the row is compared as usual. One
     /// pixel wider each side, as the board's cursor is 8 px on a 7.5 px
     /// cell.
@@ -348,7 +349,7 @@ fn ground(img: &RgbImage, r: Rect, masks: &Masks) -> [u8; 3] {
 const INK: u8 = 24;
 
 /// How far a text line's ink mass may be from the board's: from 10 %
-/// lighter to 45 % heavier. Ruling T8-a. The boards were drawn by Chrome
+/// lighter to 45 % heavier. The boards were drawn by Chrome
 /// (Skia) at 1x with `-webkit-font-smoothing: antialiased`; kimbo
 /// draws through CoreText at 2x, which dilates strokes by the text
 /// colour's luminance (macOS font smoothing, as native text), and is then
@@ -635,7 +636,7 @@ fn measure_board(board: &Board, img: &RgbImage) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// The board PNGs (only for --regen and the owner's comparison image).
+// The board PNGs (only for --regen and the comparison image).
 
 fn load_board(board: &Board) -> Option<RgbImage> {
     let path = boards_dir().join(board.png);
@@ -1091,7 +1092,7 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
             .collect(),
     );
     for (name, want) in measures["edges"].as_object().expect("edges") {
-        // Superseded by the 2026-12-16 ruling (see the module docs).
+        // Superseded by the 2026-12-16 design change (see the module docs).
         if name == "command pill" {
             continue;
         }
@@ -1206,7 +1207,7 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
     failures
 }
 
-/// The owner's picture: board and window side by side, their difference
+/// The comparison picture: board and window side by side, their difference
 /// (x4) and the masks over the window.
 fn write_comparison(board: &Board, img: &RgbImage, cap: &RgbImage) {
     let masks = Masks::new();

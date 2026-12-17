@@ -18,7 +18,7 @@ use gpui::{point, px, Bounds, Image, ImageFormat, Pixels, Point, RenderImage, Si
 
 use crate::look::metrics::{PREVIEW_GAP, PREVIEW_MARGIN, PREVIEW_MAX_EDGE};
 
-/// The largest file a preview reads (today's cap).
+/// The largest file a preview reads.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// The most pixels a preview decodes, every frame counted (a 6K screenshot
 /// fits). A small file can promise a huge image; this keeps the decode and
@@ -148,8 +148,7 @@ pub fn thumb_size(w: f32, h: f32) -> Size<Pixels> {
 
 /// Where a preview of `size` goes for the link at `link` in a window of
 /// `window`: centred over the link, [`PREVIEW_GAP`] above it, or below it
-/// when there is no room above, kept [`PREVIEW_MARGIN`] inside the window
-/// (today's `place`).
+/// when there is no room above, kept [`PREVIEW_MARGIN`] inside the window.
 pub fn place(link: Bounds<Pixels>, size: Size<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let (ww, wh) = (f32::from(window.width), f32::from(window.height));

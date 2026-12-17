@@ -4,7 +4,7 @@
 //! Dividers stay where they are when other panes close or split: a closed
 //! pane's sibling takes the parent's slot with its own ratio, and no other
 //! split is touched. Focus order is tree order, wrapping, whatever the
-//! split directions (today's app cycles the leaves the same way).
+//! split directions.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -40,7 +40,7 @@ impl SplitId {
     }
 }
 
-/// `Right`: side by side (today's "vertical"). `Down`: stacked (today's
+/// `Right`: side by side (Kimbo 1's "vertical"). `Down`: stacked (Kimbo 1's
 /// "horizontal").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -310,8 +310,7 @@ impl PaneTree {
 /// The first child's new share when a divider is dragged `delta` px from
 /// where it started at `start_ratio` of a split `container_len` long.
 /// The first child keeps at least [`MIN_PANE`], and so does the second
-/// unless the container is too short for both (then the first wins, as in
-/// today's `max(MIN, ...)`).
+/// unless the container is too short for both (then the first wins).
 pub fn dragged_ratio(start_ratio: f32, container_len: f32, delta: f32) -> f32 {
     if container_len <= 0.0 {
         return start_ratio;

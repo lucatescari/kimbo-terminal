@@ -6,7 +6,7 @@
 //! while a session runs there ([`crate::claude::hud_view`]), and the
 //! terminal.
 //!
-//! A divider drags with the primary button (today's `split-handle-drag.ts`):
+//! A divider drags with the primary button:
 //! its grab area, [`PANE_DIVIDER_HIT`] wide and drawn over the panes on
 //! either side, shows the resize cursor, turns the line `accent` while
 //! hovered or dragged, and takes the press, so the pane under it is not
@@ -360,7 +360,7 @@ impl Ctx<'_> {
             // A press anywhere in the pane focuses it first; the press then
             // reaches the terminal as before (selection, mouse reporting).
             // The click that brought the window to the front only focuses
-            // (today's xterm did the same): it is not reported to the
+            // (as xterm.js does): it is not reported to the
             // program and starts no selection.
             // Under an open dialog the press is not the pane's: the
             // dialog keeps the keys.

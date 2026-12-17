@@ -25,7 +25,7 @@ use serde::Deserialize;
 use super::ClaudeHome;
 use crate::panes::PaneId;
 
-/// Cap on one `ps` snapshot, as today.
+/// Cap on one `ps` snapshot.
 pub const PROBE_BUDGET: Duration = Duration::from_millis(500);
 /// Largest `sessions/<pid>.json` read.
 pub(crate) const SESSION_FILE_CAP: u64 = 64 * 1024;

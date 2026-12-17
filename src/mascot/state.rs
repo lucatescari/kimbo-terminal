@@ -1,5 +1,5 @@
 //! The mood machine: priorities, reaction timers and the sleepy timer, with
-//! the clock passed in (today's `createKimboState`).
+//! the clock passed in.
 
 use super::Now;
 
@@ -108,8 +108,8 @@ impl MoodMachine {
         self.idle_deadline = Some(now.ms + IDLE_AFTER);
     }
 
-    /// Fires due timers, in the order their deadlines passed (today's
-    /// timers fire that way; the sleepy timer goes first on a tie). Returns
+    /// Fires due timers, in the order their deadlines passed (the sleepy
+    /// timer goes first on a tie). Returns
     /// the new mood when it changed.
     pub fn tick(&mut self, now: Now) -> Option<Mood> {
         let before = self.current;
@@ -204,8 +204,8 @@ mod tests {
         assert_eq!(m.tick(at(241_000)), Some(Mood::Sleepy));
     }
 
-    /// One late tick past both deadlines fires them in time order, as
-    /// today's timers do: the later one decides the mood.
+    /// One late tick past both deadlines fires them in time order: the
+    /// later one decides the mood.
     #[test]
     fn late_tick_fires_timers_in_time_order() {
         // The reaction ends (119 200) before Kimbo gets sleepy (120 000).

@@ -1,4 +1,4 @@
-//! The settings model: today's `config.toml` and `ui-prefs.json` as typed,
+//! The settings model: `config.toml` and `ui-prefs.json` as typed,
 //! normalised values. Pure logic, no gpui.
 
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ pub struct UiPrefs {
     pub app_icon: AppIcon,
     /// Outline the focused pane even when it is its tab's only pane
     /// (`paneBorderAlways`, new in Kimbo 2). Off: the outline shows only
-    /// in a split, as in today's app.
+    /// in a split, as in Kimbo 1.
     pub pane_border_always: bool,
     /// Each tab only as wide as its number, name, dot and close button
     /// need, never wider than the shared width (`tabsFitTitles`, Kimbo
@@ -131,7 +131,7 @@ fn tri_from(v: &Value) -> Option<Tri> {
 }
 
 /// Every key [`prefs_to_json`] can write. A key not listed here is the
-/// user's or another Kimbo's (today's `tabStyle`, say) and is kept as it is
+/// user's or another Kimbo's (Kimbo 1's `tabStyle`, say) and is kept as it is
 /// when the file is written ([`prefs_bytes`]).
 pub const PREF_KEYS: &[&str] = &[
     "density",
@@ -167,7 +167,7 @@ fn prefs_object(o: &Map<String, Value>) -> &Map<String, Value> {
 }
 
 /// Not an object or not JSON: defaults and the error text. Otherwise each
-/// known key is read on its own, from today's wrapped file too.
+/// known key is read on its own, from Kimbo 1's wrapped file too.
 pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     let mut p = UiPrefs::default();
     let v: Value = match serde_json::from_slice(bytes) {
@@ -282,7 +282,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
 
 /// The bytes to write for `ui-prefs.json`: the prefs laid over `base`
 /// (the file as it was read or last written), so keys this build does not
-/// know stay, and today's wrapped shape (`{"version":1,"prefs":{...}}`)
+/// know stay, and Kimbo 1's wrapped shape (`{"version":1,"prefs":{...}}`)
 /// stays wrapped. Without a usable base: the wrapped shape, which Kimbo 1
 /// also reads.
 pub fn prefs_bytes(prefs: &UiPrefs, base: Option<&[u8]>) -> Vec<u8> {
@@ -357,7 +357,7 @@ impl PartialEq for Settings {
 }
 
 impl Settings {
-    /// Today's defaults with the 1c font, normalised.
+    /// The defaults with Geist Mono, normalised.
     pub fn defaults() -> Settings {
         let mut config = AppConfig::default();
         config.font.family = GEIST_MONO.into();
@@ -509,7 +509,7 @@ pub fn config_bytes(config: &AppConfig) -> Vec<u8> {
         .into_bytes()
 }
 
-/// Today's `detectShell`.
+/// The shell choice for a shell path.
 pub fn detect_shell(path: &str) -> ShellChoice {
     if path.ends_with("fish") {
         ShellChoice::Fish
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(Density::parse("nope"), None);
     }
 
-    /// Today's app writes `ui-prefs.json` wrapped
+    /// Kimbo 1 writes `ui-prefs.json` wrapped
     /// (`{"version":1,"prefs":{...}}`, kimbo_config::bridge); its prefs
     /// are read, not ignored.
     #[test]
@@ -845,8 +845,8 @@ mod tests {
         assert_eq!(p.notify_on_stop, Tri::Off);
     }
 
-    /// A save keeps the keys this build does not know, and today's wrapped
-    /// shape, so today's app still reads its file after a rollback.
+    /// A save keeps the keys this build does not know, and Kimbo 1's wrapped
+    /// shape, so Kimbo 1 still reads its file after a rollback.
     #[test]
     fn prefs_bytes_keep_unknown_keys_and_todays_shape() {
         let today = br#"{"version":1,"prefs":{"density":"compact","tabStyle":"chevron","notifyOnStop":true}}"#;
@@ -878,7 +878,7 @@ mod tests {
     }
 
     /// A config save keeps unknown keys and sections and changes the
-    /// known ones; the result parses as today's AppConfig.
+    /// known ones; the result parses as Kimbo 1's AppConfig.
     #[test]
     fn config_file_bytes_keep_unknown_keys() {
         let base = b"future_section = { a = 1 }\n\n[theme]\nname = \"nord\"\nfuture_key = \"x\"\n\n[font]\nsize = 15.0\n";

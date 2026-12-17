@@ -1,6 +1,5 @@
 //! The confirm dialog: a title, a body, an optional checkbox and two
-//! buttons (the plan's confirm dialog look). The folder open consent
-//! (ruling P6C-5) and the close and quit questions (plan 6 Task 13) use
+//! buttons. The folder open consent and the close and quit questions use
 //! it.
 //!
 //! Like the welcome popup it never changes the window itself: it tells its

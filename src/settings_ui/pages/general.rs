@@ -1,5 +1,5 @@
-//! General: startup and the bell (today's General page, less the Window
-//! rows, which are on Appearance). Every row is live.
+//! General: startup and the bell (the Window rows are on
+//! Appearance). Every row is live.
 
 use std::path::Path;
 

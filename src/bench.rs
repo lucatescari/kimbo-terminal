@@ -1,4 +1,4 @@
-//! The spike 1b footprint and throughput harness. Compiled into every
+//! The footprint and throughput harness. Compiled into every
 //! build and inert unless `kimbo` is started with `--bench` or
 //! `--bench-gen` (see [`parse_args`]).
 //!

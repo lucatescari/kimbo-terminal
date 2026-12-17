@@ -14,13 +14,12 @@ use kimbo_vt::input::{
 };
 
 /// What Kimbo sends for Shift+Enter: ESC CR, which Claude Code and readline
-/// read as "insert a newline" rather than "submit". The Tauri app sends the
-/// same (`src-ui/terminal.ts`). Ghostty's encoder would send
-/// `CSI 27 ; 2 ; 13 ~`.
+/// read as "insert a newline" rather than "submit". Ghostty's encoder
+/// would send `CSI 27 ; 2 ; 13 ~`.
 pub const SHIFT_ENTER_BYTES: &[u8] = b"\x1b\r";
 
 /// What Kimbo sends for Ctrl+[ while no kitty keyboard flags are set: ESC,
-/// as xterm and the Tauri app do. Ghostty's encoder would send
+/// as xterm does. Ghostty's encoder would send
 /// `CSI 91 ; 5 u` (it keeps Ctrl+[ apart from Escape), which readline does
 /// not read. With kitty flags set the engine's encoding stands.
 pub const CTRL_BRACKET_BYTES: &[u8] = b"\x1b";
@@ -69,7 +68,7 @@ pub struct KeyMods {
 /// for the terminal instead of typing macOS characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OptionAsAlt {
-    /// Option types characters (Option+b is "∫"), as the Tauri app does.
+    /// Option types characters (Option+b is "∫").
     #[default]
     None,
     Left,

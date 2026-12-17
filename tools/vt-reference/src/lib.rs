@@ -2,7 +2,7 @@
 //!
 //! Feeds the same bytes to kimbo-vt and to Ghostty's engine (libghostty-vt
 //! vt-1.0.2, built from source with Zig) and compares the two as
-//! [`GridDump`]s, cell by cell. Differences the owner has accepted are listed
+//! [`GridDump`]s, cell by cell. Accepted differences are listed
 //! in `crates/kimbo-vt/tests/differences.toml`.
 //!
 //! Test and benchmark tooling only: nothing in the app depends on this crate,
@@ -206,8 +206,7 @@ pub fn compare(cols: u16, rows: u16, bytes: &[u8]) -> Result<(), Vec<String>> {
 /// engines agree or the case's entry in `differences.toml` (by `name`)
 /// records exactly the differences found. An approved entry passes
 /// silently; a pending one passes but is reported (`PENDING DIFFERENCE`
-/// on stderr) and counted for the owner's review. Later tasks add their
-/// parity cases with this.
+/// on stderr) and counted for review.
 pub fn differential_case(name: &str, cols: u16, rows: u16, bytes: &[u8]) {
     let entry = differences().into_iter().find(|d| d.name == name);
     if let Err(diffs) = compare_with(entry.as_ref(), cols, rows, bytes) {
@@ -482,7 +481,7 @@ fn compare_each_step(
 }
 
 /// Where a recording named in `differences.toml` lives: committed, or the
-/// owner's local folder.
+/// local, git-ignored folder.
 fn recording_path(file: &str) -> Option<std::path::PathBuf> {
     let next = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     [

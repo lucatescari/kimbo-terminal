@@ -138,7 +138,7 @@ macro_rules! mascot {
     };
 }
 
-/// The app icon (today's `src-ui/public/app-icon.png`, 256 x 256): where
+/// The app icon (256 x 256): where
 /// Kimbo the app is meant, as in the About page and the welcome popup.
 pub const APP_ICON: &str = "app-icon.png";
 

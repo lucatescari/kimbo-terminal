@@ -1,4 +1,4 @@
-//! Today's notify socket, `~/.kimbo/notify.sock`: Claude's hook sidecar
+//! The notify socket, `~/.kimbo/notify.sock` (Kimbo 1's path): Claude's hook sidecar
 //! (`kimbo-claude-notify`) writes one JSON line per event, and the event
 //! goes to [`crate::claude::notify::deliver`]. Crossover build only.
 //!
@@ -102,7 +102,7 @@ fn socket_is_dead(path: &Path) -> Result<bool, std::io::Error> {
     Ok(true)
 }
 
-/// Makes `path` free to bind (today's rule, stricter): nothing there is
+/// Makes `path` free to bind: nothing there is
 /// fine; a socket owned by the folder's owner that refuses connections
 /// ([`socket_is_dead`]) is removed; a live socket is
 /// [`ClearError::AlreadyListening`]; a symlink, any other file, someone
@@ -447,7 +447,7 @@ fn read_event(mut stream: UnixStream) -> Option<NotifyEvent> {
             return None;
         }
     };
-    // EOF without a newline still counts as the line, as today's reader.
+    // EOF without a newline still counts as the line.
     let end = line_end.unwrap_or(buf.len());
     if end > MAX_LINE {
         return None;

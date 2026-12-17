@@ -11,7 +11,7 @@
 //! that the UI waits for at most [`QUIT_BUDGET`].
 //!
 //! A pane on the alternate screen (vim, less, htop) shows no main-screen
-//! history, so the serialiser returns nothing for it (ruling T10-a): such
+//! history, so the serialiser returns nothing for it: such
 //! a pane keeps its last main-screen file instead of losing it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -329,7 +329,7 @@ fn handle_source(h: PaneHandle) -> Source {
 /// [`serialise_with`], but only while the engine shows the main screen:
 /// every lock (the shape and each chunk of rows) checks it first, and once
 /// the alternate screen is up no more rows are read and the result is
-/// `None` (the pane keeps its last main-screen file, ruling T10-a). Also
+/// `None` (the pane keeps its last main-screen file). Also
 /// `None` when the alternate screen is up right after.
 pub(crate) fn serialise_main_screen(
     mut with_engine: impl FnMut(&mut dyn FnMut(&dyn TerminalEngine)),
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(legacy_names.len(), 1, "nothing else in the other folder");
     }
 
-    /// Ruling T10-a under a race: the pane switches to the alternate
+    /// Alternate screen under a race: the pane switches to the alternate
     /// screen between two chunk locks of one serialise. Nothing may be
     /// saved (not the main rows read so far, not the alternate grid).
     #[test]

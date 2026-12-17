@@ -40,7 +40,7 @@ pub struct Startup {
     /// Panes the launch may still restore, all windows together (starts at
     /// [`crate::session::restore::MAX_RESTORED_PANES`]).
     pub restore_panes_left: usize,
-    /// Where a tab with no folder opens (`$HOME`), as in today's Kimbo.
+    /// Where a tab with no folder opens (`$HOME`).
     pub home: Option<PathBuf>,
 }
 

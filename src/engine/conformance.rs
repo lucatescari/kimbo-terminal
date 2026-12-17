@@ -960,11 +960,11 @@ pub fn serialised_history_replays_identically(make: &MakeEngine) {
     assert_eq!(b.history_len(), a.history_len(), "same history length");
 }
 
-/// Ruling (plan 5, task 10 review): the engines expose no main-screen
-/// history while the alternate screen is up, so `serialise` returns nothing
-/// there, and the session saver (task 12) keeps the last main-screen
-/// snapshot. Quitting inside vim therefore keeps the scrollback taken before
-/// vim started. Back on the main screen the history is saved again.
+/// The engines expose no main-screen history while the alternate screen
+/// is up, so `serialise` returns nothing there, and the session saver
+/// keeps the last main-screen snapshot. Quitting inside vim therefore
+/// keeps the scrollback taken before vim started. Back on the main screen
+/// the history is saved again.
 pub fn alt_screen_saves_nothing_main_history_returns(make: &MakeEngine) {
     let mut e = make(40, 6);
     for i in 1..=10 {

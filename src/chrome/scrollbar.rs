@@ -1,4 +1,4 @@
-//! The pane's auto-hiding scrollbar (Global Constraints, plan 6): a 6 px
+//! The pane's auto-hiding scrollbar: a 6 px
 //! thumb inset 2 px from the pane's right edge, inside the terminal's
 //! right padding, so it never covers text or takes a column. `fg` at
 //! 24 % (36 % hovered), radius 3, at least 24 px tall, no track. It fades

@@ -1,5 +1,4 @@
-//! Milestone counters and the bubble and overlay copy (today's
-//! `kimbo-milestones.ts` and the lists in `kimbo.ts`).
+//! Milestone counters and the bubble and overlay copy.
 
 use super::motion::OverlayKind;
 use super::state::Mood;
@@ -76,7 +75,7 @@ impl Milestones {
         m(bubble, Mood::Wave)
     }
 
-    /// Consults the counters for the incoming event (today's `onEvent`).
+    /// Consults the counters for the incoming event.
     pub fn on_event(&mut self, e: KimboEvent, current: Mood, now: Now) -> Option<Milestone> {
         if let Some(up) = self.check_uptime(now) {
             return Some(up);
@@ -153,13 +152,13 @@ impl Milestones {
 }
 
 /// A command's end counts as a success: exit 0, or no readable code.
-/// Today's `parseOsc133` reads `D` with no code, or a code that is not a
-/// number, as exit 0 (`Number.isFinite(n) ? n : 0`).
+/// An OSC 133 `D` with no code, or a code that is not a number, reads as
+/// exit 0.
 pub fn succeeded(exit: Option<i32>) -> bool {
     exit.unwrap_or(0) == 0
 }
 
-/// Today's `defaultMoodFor`.
+/// The mood an event sets when no milestone claims it.
 pub fn default_mood(e: KimboEvent) -> Option<Mood> {
     match e {
         KimboEvent::AppStart => Some(Mood::Wave),
@@ -178,7 +177,7 @@ pub fn default_mood(e: KimboEvent) -> Option<Mood> {
     }
 }
 
-/// Today's random bubble lists, keyed by mood.
+/// The random bubble lists, keyed by mood.
 pub const BUBBLES: &[(Mood, &[&str])] = &[
     (Mood::Happy, &["nice!", "yay!", "\u{1F44D}"]),
     (Mood::Sad, &["oops", "oof\u{2026}", "aw"]),
@@ -192,7 +191,7 @@ pub fn bubbles_for(mood: Mood) -> Option<&'static [&'static str]> {
     BUBBLES.iter().find(|(k, _)| *k == mood).map(|(_, v)| *v)
 }
 
-/// Today's `OVERLAY_FOR` (`sparkleB` is never chosen there either).
+/// The overlay each mood shows (`SparkleB` is never chosen here).
 pub fn overlay_for(mood: Mood) -> Option<OverlayKind> {
     match mood {
         Mood::Happy | Mood::Excited => Some(OverlayKind::SparkleA),
@@ -322,7 +321,7 @@ mod tests {
         ms.on_event(end(0), Mood::Idle, at(0));
         assert!(ms.on_event(end(1), Mood::Idle, at(0)).is_none());
         ms.on_event(end(1), Mood::Idle, at(0));
-        // Today's `parseOsc133` reads a bare `D` as exit 0: it ends the
+        // A bare `D` reads as exit 0: it ends the
         // failure streak instead of making it three.
         let none = KimboEvent::CommandEnd { exit: None };
         assert!(ms.on_event(none, Mood::Idle, at(0)).is_none());
@@ -409,7 +408,7 @@ mod tests {
         assert_eq!(default_mood(KimboEvent::CommandStart), Some(Mood::Focused));
         assert_eq!(default_mood(end(0)), Some(Mood::Happy));
         assert_eq!(default_mood(end(3)), Some(Mood::Sad));
-        // Today reads a missing or unreadable code as 0: a success.
+        // A missing or unreadable code reads as 0: a success.
         assert_eq!(
             default_mood(KimboEvent::CommandEnd { exit: None }),
             Some(Mood::Happy)

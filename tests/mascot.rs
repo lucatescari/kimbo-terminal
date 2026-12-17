@@ -93,8 +93,8 @@ fn advance(vcx: &mut VisualTestContext, by: Duration) {
 }
 
 /// The mood the badge drew in the last frame; `None` when no badge was
-/// drawn. The picture drawn is checked to be that mood's (today's
-/// `kimbo_normal`, `kimbo_happy` or `kimbo_surprised`).
+/// drawn. The picture drawn is checked to be that mood's
+/// (`kimbo_normal`, `kimbo_happy` or `kimbo_surprised`).
 fn face(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Option<Mood> {
     draw(vcx);
     let drawn = vcx.debug_bounds("mascot-badge").is_some();
@@ -202,7 +202,7 @@ async fn app_start_waves_then_idles(cx: &mut TestAppContext) {
     assert!(bubble(&mut vcx, handle).is_some(), "with a greeting");
     advance(&mut vcx, Duration::from_millis(1900));
     assert_eq!(face(&mut vcx, handle), Some(Mood::Idle));
-    // Today every window runs its own Kimbo, which greets when it opens:
+    // Every window runs its own Kimbo, which greets when it opens:
     // the second window waves too.
     let (b, mut vcx_b) = open(cx).await;
     assert_eq!(
@@ -300,7 +300,7 @@ async fn idle_two_minutes_is_sleepy_typing_wakes(cx: &mut TestAppContext) {
     assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
     vcx.simulate_keystrokes("a");
     assert_eq!(bubble(&mut vcx, handle).as_deref(), Some("welcome back!"));
-    // Waking up is happy (Task 16) for 1.2 s, then idle; the bubble
+    // Waking up is happy for 1.2 s, then idle; the bubble
     // stays its 2.5 s.
     assert_eq!(face(&mut vcx, handle), Some(Mood::Happy));
     advance(&mut vcx, Duration::from_millis(1300));
@@ -490,7 +490,7 @@ fn frames_over_half_a_second(
     motion_frames(vcx, handle) - before
 }
 
-/// Ruling P6C-2: the idle breathing redraws only while the window is
+/// The idle breathing redraws only while the window is
 /// active and visible; otherwise the badge rests and no frames are asked.
 #[gpui::test]
 async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
@@ -531,7 +531,7 @@ async fn breathes_only_while_active_and_visible(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// T17 review fixes
+// Mascot input and redraw edge cases
 // ---------------------------------------------------------------------------
 
 /// A program that turns on `setup` modes, prints `ready`, then shows every
@@ -554,7 +554,7 @@ fn received(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> String 
     rows(vcx, view)[1..].concat().trim().to_string()
 }
 
-/// T17 review 1: with any-motion tracking on (1003, SGR 1006), the
+/// With any-motion tracking on (1003, SGR 1006), the
 /// pointer moving over the badge and its bubble sends the program
 /// nothing. A move over the terminal itself is reported, so the mode was on.
 #[gpui::test]
@@ -635,7 +635,7 @@ fn select_word(
     selection(vcx, view)
 }
 
-/// T17 review 2: a press and release on the badge with no frame between,
+/// A press and release on the badge with no frame between,
 /// or a press whose release happens outside the window, leaves no press
 /// behind: a selection drag in the terminal afterwards still selects, and
 /// the badge does not move or snap.
@@ -703,7 +703,7 @@ async fn presses_on_the_mascot_leave_no_stale_press(cx: &mut TestAppContext) {
     );
 }
 
-/// T17 review 3: keystrokes that change nothing the mascot shows do not
+/// Keystrokes that change nothing the mascot shows do not
 /// redraw it; it still gets sleepy two minutes after the last one.
 #[gpui::test]
 async fn typing_does_not_redraw_the_mascot(cx: &mut TestAppContext) {
@@ -737,7 +737,7 @@ async fn typing_does_not_redraw_the_mascot(cx: &mut TestAppContext) {
     assert_eq!(face(&mut vcx, handle), Some(Mood::Sleepy));
 }
 
-/// T17 review 4: a window asks for the app's greeting once, not on every
+/// A window asks for the app's greeting once, not on every
 /// frame.
 #[gpui::test]
 async fn a_window_asks_for_the_greeting_once(cx: &mut TestAppContext) {
@@ -758,7 +758,7 @@ async fn a_window_asks_for_the_greeting_once(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Parity with today's kimbo.ts and kimbo-dom.ts
+// Corners, moods and poses
 // ---------------------------------------------------------------------------
 
 fn dragging(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> bool {
@@ -792,8 +792,8 @@ async fn a_small_move_is_a_click_and_the_press_shows_the_drag_shadow(cx: &mut Te
     assert_eq!(badge(&mut vcx).origin, start.origin, "back in its corner");
 }
 
-/// The corner is the window quarter the pointer is released in (today's
-/// `nearestCorner(clientX, clientY)`), for each of the four.
+/// The corner is the window quarter the pointer is released in,
+/// for each of the four.
 #[gpui::test]
 async fn a_drag_snaps_to_the_quarter_it_ends_in(cx: &mut TestAppContext) {
     install(cx);
@@ -820,7 +820,7 @@ async fn a_drag_snaps_to_the_quarter_it_ends_in(cx: &mut TestAppContext) {
     }
 }
 
-/// Today's subscriber runs on the sleepy timer too: falling asleep shows
+/// The subscriber runs on the sleepy timer too: falling asleep shows
 /// the zzz overlay (sleepy has no bubbles). Overlays go after 1.6 s.
 #[gpui::test]
 async fn falling_asleep_shows_zzz(cx: &mut TestAppContext) {
@@ -837,7 +837,7 @@ async fn falling_asleep_shows_zzz(cx: &mut TestAppContext) {
     assert!(overlays(&mut vcx, handle).is_empty(), "gone after 1.6 s");
 }
 
-/// Today's `parseOsc133` reads a bare `133;D` as exit 0: happy.
+/// A bare `133;D` reads as exit 0: happy.
 #[gpui::test]
 async fn a_bare_command_end_is_a_success(cx: &mut TestAppContext) {
     install(cx);
@@ -855,7 +855,7 @@ async fn a_bare_command_end_is_a_success(cx: &mut TestAppContext) {
 }
 
 /// The body moves while the window is active: two frames 300 ms apart
-/// draw different poses of today's keyframes (idle's breathe rises and
+/// draw different poses of the keyframes (idle's breathe rises and
 /// grows).
 #[gpui::test]
 async fn the_body_follows_the_keyframes(cx: &mut TestAppContext) {

@@ -48,7 +48,7 @@ const BOARD: Size<Pixels> = Size {
 };
 /// Each pane prints every line it reads (an OSC title, a bell).
 const SCRIPT: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; done";
-/// A tab's slide (`chrome::tab_motion::TAB_SLIDE`, today's 150 ms).
+/// A tab's slide (`chrome::tab_motion::TAB_SLIDE`, 150 ms).
 const SLIDE: Duration = Duration::from_millis(150);
 /// Each tab's width at 1280 px with up to four tabs (`TAB_MAX_WIDTH`).
 const WIDTH: f32 = 200.0;
@@ -669,9 +669,8 @@ fn renaming_edits_the_name_in_place() {
     let field = bounds(window, "tab-rename");
     let fill = pill_fill(&t);
 
-    // The field takes the label's whole room (today's box hugged the
-    // text), and its last 16 px, past the text, are the pill's own fill
-    // across the text's height: no box edge, no ring.
+    // The field takes the label's whole room, and its last 16 px, past
+    // the text, are the pill's own fill across the text's height: no box edge, no ring.
     assert!(
         (left(field) - left(label_box)).abs() <= 0.5 && width(field) >= width(label_box) - 0.5,
         "the field takes the label's place: {field:?}, the label was {label_box:?}"

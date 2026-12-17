@@ -1,5 +1,5 @@
 //! Differential cases for the byte streams of the `Screen.zig` and
-//! `stream.zig` ports of Task 17 (`crates/kimbo-vt/tests/ghostty_screen.rs`
+//! `stream.zig` ports (`crates/kimbo-vt/tests/ghostty_screen.rs`
 //! and `ghostty_stream.rs`). Ghostty's own tests call `Screen` methods or
 //! record stream actions; the ports turn each into the sequence the
 //! terminal sends for it, so these check that kimbo-vt and Ghostty agree
@@ -135,9 +135,9 @@ fn single_row_steps() -> (Vec<u8>, Vec<u8>) {
 /// With a limit of 0 lines Ghostty still keeps the rows of the page it
 /// cannot prune whole, and widening reflows them back onto the screen (23
 /// `a`s); kimbo-vt keeps no history, so one `a` is left. The same
-/// page-granular pruning as the "alt ED 22" entry; both approved by the
-/// owner. The `differences.toml` entry of kind `steps` records the exact
-/// lines; every other compared step (the linefeeds and the `b` after the
+/// page-granular pruning as the "alt ED 22" entry; both are accepted
+/// differences. The `differences.toml` entry of kind `steps` records the
+/// exact lines; every other compared step (the linefeeds and the `b` after the
 /// resize) must agree.
 #[test]
 fn zero_scrollback_reflow() {

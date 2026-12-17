@@ -165,7 +165,7 @@ fn history_length_differences_are_reported() {
 #[test]
 fn pending_differences_are_listed() {
     // Every entry of differences.toml is re-run. Pending entries pass but are
-    // listed for the owner's batch review (Task 17 counts them); an entry
+    // listed for a batch review; an entry
     // whose case no longer differs, or differs in other ways, fails.
     match vt_reference::check_differences() {
         Ok(pending) => {

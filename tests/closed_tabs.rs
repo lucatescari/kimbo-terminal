@@ -449,7 +449,7 @@ fn process_running(needle: &str) -> bool {
 }
 
 /// A pane running a process named `claude` with `--resume <id>`: the
-/// reopened pane shows today's resume hint.
+/// reopened pane shows the resume hint.
 #[gpui::test]
 async fn claude_resume_hint_is_shown(cx: &mut TestAppContext) {
     install(cx);

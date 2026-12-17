@@ -1,11 +1,11 @@
 //! Title bar behaviour under the gpui test platform.
 //!
-//! The test platform panics on `start_window_move`, `minimize` and `zoom`
-//! and records nothing for `titlebar_double_click` (see
-//! `docs/gpui-api-notes.md`). Kimbo therefore routes those calls through its
-//! own `WindowControls` seam. Tests install the recording variant, which
-//! stands in for the OS window manager only; every input event below still
-//! goes through gpui's real hit testing, hover tracking and action dispatch.
+//! The test platform panics on `start_window_move`, `minimize` and `zoom` and
+//! records nothing for `titlebar_double_click`. Kimbo therefore routes those
+//! calls through its own `WindowControls` seam. Tests install the recording
+//! variant, which stands in for the OS window manager only; every input event
+//! below still goes through gpui's real hit testing, hover tracking and action
+//! dispatch.
 
 use gpui::{
     point, px, size, AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -173,8 +173,8 @@ async fn actions_reach_the_window_without_a_click(cx: &mut TestAppContext) {
 async fn clicking_light_does_not_start_drag(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open(cx).await;
-    // The gap between two lights belongs to the light group, as in the Tauri
-    // app, so it must not start a drag either.
+    // The gap between two lights belongs to the light group, so it must
+    // not start a drag either.
     let gap = point(px(32.0), px(22.0));
     vcx.simulate_click(gap, Modifiers::none());
     assert_eq!(calls(&vcx, handle.into()), vec![]);
