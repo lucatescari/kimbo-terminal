@@ -143,6 +143,17 @@ pub fn resolve(theme: &SparseTheme) -> Tokens {
     out.insert(TokenKey::Accent, accent);
     out.insert(TokenKey::Cursor, same_as_fg(TokenKey::Cursor));
 
+    // The chrome tokens: a theme that leaves them out looks as before.
+    for (key, fallback) in [
+        (TokenKey::Tab, TokenKey::Hover),
+        (TokenKey::TabFg, TokenKey::Fg),
+        (TokenKey::TabFg2, TokenKey::Fg2),
+        (TokenKey::Border, TokenKey::Line),
+    ] {
+        let c = pick(key).unwrap_or(out[&fallback]);
+        out.insert(key, c);
+    }
+
     let surface = out[&TokenKey::Surface];
     out.insert(
         TokenKey::OnAccent,
@@ -213,7 +224,10 @@ pub fn derive_rule(key: TokenKey) -> &'static str {
         Fg2 | Fg3 => "text-step",
         Line => "fg-alpha:7",
         LineStrong => "fg-alpha:13",
-        Accent | MatchCurrent | Cursor => "fg",
+        Accent | MatchCurrent | Cursor | TabFg => "fg",
+        Tab => "same:hover",
+        TabFg2 => "same:fg-2",
+        Border => "same:line",
         OnAccent => "pick-on:accent",
         OnMatchCurrent => "pick-on:match-current",
         Match => "fg-alpha:14|9",
@@ -238,7 +252,7 @@ mod tests {
     }
 
     /// Spec 6.1, both tables: (json key, Kimbo Dark, Kimbo Light), in `ALL` order.
-    const TABLE: [(&str, &str, &str); 36] = [
+    const TABLE: [(&str, &str, &str); 40] = [
         ("bg", "#121212", "#FCFCFC"),
         ("chrome", "#161616", "#F6F6F5"),
         ("surface", "#1A1A1A", "#FFFFFF"),
@@ -259,6 +273,10 @@ mod tests {
         ("on-match-current", "#121212", "#FFFFFF"),
         ("shadow", "#0000008C", "#0000001F"),
         ("selection", "#F4F4F433", "#0A0A0A1F"),
+        ("tab", "#262626", "#EDEDEB"),
+        ("tab-fg", "#F4F4F4", "#0A0A0A"),
+        ("tab-fg-2", "#A8A8A8", "#525252"),
+        ("border", "#FFFFFF12", "#00000012"),
         ("black", "#2E2E2E", "#525252"),
         ("red", "#E38C82", "#B1433A"),
         ("green", "#A2CC9F", "#3B7A3E"),
@@ -556,6 +574,9 @@ mod tests {
             "base",
             "neutral",
             "same-hue",
+            "same:hover",
+            "same:fg-2",
+            "same:line",
         ];
         for k in TokenKey::ALL {
             assert!(vocab.contains(&derive_rule(k)), "{k:?}");

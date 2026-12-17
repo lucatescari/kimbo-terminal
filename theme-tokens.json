@@ -75,11 +75,7 @@
     }
   },
   "legacyUnused": [
-    "tab.activeBackground",
-    "tab.inactiveBackground",
-    "tab.activeForeground",
-    "tab.inactiveForeground",
-    "panel.border"
+    "tab.inactiveBackground"
   ],
   "tokens": [
     {
@@ -261,6 +257,42 @@
       "light": "#0A0A0A1F",
       "legacyKey": "terminal.selectionBackground",
       "derive": "fg-alpha:20|12"
+    },
+    {
+      "key": "tab",
+      "role": "Active tab fill",
+      "group": "surface",
+      "dark": "#262626",
+      "light": "#EDEDEB",
+      "legacyKey": "tab.activeBackground",
+      "derive": "same:hover"
+    },
+    {
+      "key": "tab-fg",
+      "role": "Active tab name",
+      "group": "text",
+      "dark": "#F4F4F4",
+      "light": "#0A0A0A",
+      "legacyKey": "tab.activeForeground",
+      "derive": "fg"
+    },
+    {
+      "key": "tab-fg-2",
+      "role": "Other tab names",
+      "group": "text",
+      "dark": "#A8A8A8",
+      "light": "#525252",
+      "legacyKey": "tab.inactiveForeground",
+      "derive": "same:fg-2"
+    },
+    {
+      "key": "border",
+      "role": "Chrome hairlines, pane dividers and the active tab outline",
+      "group": "line",
+      "dark": "#FFFFFF12",
+      "light": "#00000012",
+      "legacyKey": "panel.border",
+      "derive": "same:line"
     },
     {
       "key": "black",

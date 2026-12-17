@@ -51,13 +51,13 @@ pub(crate) fn drag_press(click_count: usize, window: &mut Window, cx: &mut App) 
     }
 }
 
-/// The 1 px `line` under a chrome row: `line` over `chrome`, as the boards
-/// composite it.
+/// The 1 px `border` under a chrome row: `border` over `chrome`, as the
+/// boards composite it (`border` is `line` unless the theme sets it).
 pub(crate) fn hairline(look: &Look) -> Div {
     div()
         .flex_none()
         .w_full()
         .h(px(LINE))
         .bg(look.color(TokenKey::Chrome))
-        .child(div().size_full().bg(look.color(TokenKey::Line)))
+        .child(div().size_full().bg(look.color(TokenKey::Border)))
 }

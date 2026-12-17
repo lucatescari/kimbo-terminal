@@ -590,7 +590,7 @@ impl Ctx<'_> {
         let fill = if self.dragging == Some(id) {
             accent
         } else {
-            self.look.color(TokenKey::Line)
+            self.look.color(TokenKey::Border)
         };
         // The visible line, inside the grab area so the grab's hover can
         // colour it.
