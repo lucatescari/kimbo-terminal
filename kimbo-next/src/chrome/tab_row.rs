@@ -246,7 +246,10 @@ fn tab_shell(
         .rounded_full()
         .when_some(fill, |el, fill| el.bg(faded(fill, shown)))
         .when(slot.active * shown > 0.0, |el| {
-            el.child(ring(faded(look.color(TokenKey::Line), slot.active * shown)))
+            el.child(ring(faded(
+                look.color(TokenKey::Border),
+                slot.active * shown,
+            )))
         })
         .child(
             div()
@@ -262,6 +265,25 @@ fn tab_shell(
                 .when(shown < 1.0, |el| el.opacity(shown))
                 .children(content),
         )
+}
+
+/// A tab's fill at `active` (0 to 1): the theme's `tab` on the active
+/// tab, `hover` under the pointer on the others.
+fn tab_fill(look: &Look, active: f32) -> Hsla {
+    blend(
+        look.color(TokenKey::Hover),
+        look.color(TokenKey::Tab),
+        active,
+    )
+}
+
+/// A tab's name at `active` (0 to 1): `tab-fg-2`, then `tab-fg`.
+fn tab_label_colour(look: &Look, active: f32) -> Hsla {
+    blend(
+        look.color(TokenKey::TabFg2),
+        look.color(TokenKey::TabFg),
+        active,
+    )
 }
 
 /// The tab's number at its shaped width (`text::exact_width`).
@@ -331,13 +353,9 @@ fn tab(
     let fill = if dot == TabDot::Waiting {
         faded(look.color(TokenKey::Yellow), TAB_WAITING_FILL_ALPHA)
     } else {
-        faded(look.color(TokenKey::Hover), slot.highlight)
+        faded(tab_fill(look, slot.active), slot.highlight)
     };
-    let label_colour = blend(
-        look.color(TokenKey::Fg2),
-        look.color(TokenKey::Fg),
-        slot.active,
-    );
+    let label_colour = tab_label_colour(look, slot.active);
     let fg3 = look.color(TokenKey::Fg3);
     let close_hover = look.color(TokenKey::Active);
     let label = tabs.label(ix);
@@ -449,12 +467,8 @@ fn tab(
 
 /// A closed tab shrinking out: what it showed last, not a control.
 fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stateful<Div> {
-    let label_colour = blend(
-        look.color(TokenKey::Fg2),
-        look.color(TokenKey::Fg),
-        ghost.active,
-    );
-    let fill = faded(look.color(TokenKey::Hover), ghost.highlight);
+    let label_colour = tab_label_colour(look, ghost.active);
+    let fill = faded(tab_fill(look, ghost.active), ghost.highlight);
     let fading = (ghost.close > 0.0).then_some((ghost.close, look));
     // Its number keeps its place but is not drawn: the tabs after it
     // were renumbered at once, so it would repeat its neighbour's.
@@ -730,4 +744,48 @@ pub fn tab_row(
         )
         .child(hairline(look))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kimbo_config::look::{builtin, parse, resolve, Color};
+
+    fn hsla(c: Color) -> Hsla {
+        gpui::Rgba {
+            r: f32::from(c.r) / 255.0,
+            g: f32::from(c.g) / 255.0,
+            b: f32::from(c.b) / 255.0,
+            a: f32::from(c.a) / 255.0,
+        }
+        .into()
+    }
+
+    fn look_with(tokens: kimbo_config::look::Tokens) -> Look {
+        let mut look = Look::builtin_default();
+        look.theme.tokens = tokens;
+        look
+    }
+
+    #[test]
+    fn a_legacy_theme_colours_the_tabs_with_its_own_tab_keys() {
+        let sparse = parse(include_bytes!("../../tests/fixtures/themes/jack-o-lantern.json"))
+            .expect("fixture parses");
+        let look = look_with(resolve(&sparse));
+        let c = |s: &str| hsla(Color::parse(s).unwrap());
+        assert_eq!(tab_label_colour(&look, 1.0), c("#ff8c2e"), "tab.activeForeground");
+        assert_eq!(tab_label_colour(&look, 0.0), c("#9a6f6a"), "tab.inactiveForeground");
+        assert_eq!(tab_fill(&look, 1.0), c("#2b1628"), "tab.activeBackground");
+        assert_eq!(look.color(TokenKey::Border), c("#5c2c1c"), "panel.border");
+    }
+
+    #[test]
+    fn a_theme_without_them_looks_as_before() {
+        let look = look_with(builtin("kimbo-dark").unwrap().tokens);
+        assert_eq!(tab_label_colour(&look, 1.0), look.color(TokenKey::Fg));
+        assert_eq!(tab_label_colour(&look, 0.0), look.color(TokenKey::Fg2));
+        assert_eq!(tab_fill(&look, 1.0), look.color(TokenKey::Hover));
+        assert_eq!(tab_fill(&look, 0.0), look.color(TokenKey::Hover));
+        assert_eq!(look.color(TokenKey::Border), look.color(TokenKey::Line));
+    }
 }

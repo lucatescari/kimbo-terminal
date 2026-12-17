@@ -34,7 +34,7 @@ pub struct SparseTheme {
     pub warnings: Vec<ParseWarning>,
 }
 
-/// The 22 legacy keys that become tokens.
+/// The 26 legacy keys that become tokens.
 pub const LEGACY_KEY_MAP: &[(&str, TokenKey)] = &[
     ("terminal.background", TokenKey::Bg),
     ("terminal.foreground", TokenKey::Fg),
@@ -58,16 +58,15 @@ pub const LEGACY_KEY_MAP: &[(&str, TokenKey)] = &[
     ("terminal.ansiBrightWhite", TokenKey::BrightWhite),
     ("titleBar.background", TokenKey::Chrome),
     ("panel.activeBorder", TokenKey::Accent),
+    ("tab.activeBackground", TokenKey::Tab),
+    ("tab.activeForeground", TokenKey::TabFg),
+    ("tab.inactiveForeground", TokenKey::TabFg2),
+    ("panel.border", TokenKey::Border),
 ];
 
 /// Legacy keys that exist in today's files but map to no token.
-pub const LEGACY_UNUSED_KEYS: &[&str] = &[
-    "tab.activeBackground",
-    "tab.inactiveBackground",
-    "tab.activeForeground",
-    "tab.inactiveForeground",
-    "panel.border",
-];
+/// Kimbo 2's inactive tabs have no fill, so the old one has no place.
+pub const LEGACY_UNUSED_KEYS: &[&str] = &["tab.inactiveBackground"];
 
 fn text(v: &Value, key: &str) -> String {
     v.get(key)
@@ -252,20 +251,32 @@ mod tests {
 
     #[test]
     fn legacy_unused_keys_do_not_warn_unknown_ones_do() {
-        let t = parse(
-            br##"{"colors":{"tab.activeBackground":"#101010","panel.border":"#202020","foo.bar":"#303030"}}"##,
-        )
-        .unwrap();
+        let t = parse(br##"{"colors":{"tab.inactiveBackground":"#101010","foo.bar":"#303030"}}"##)
+            .unwrap();
         assert!(t.set.is_empty());
         assert_eq!(t.warnings, vec![ParseWarning::UnknownKey("foo.bar".into())]);
     }
 
     #[test]
-    fn legacy_key_map_has_22_distinct_entries() {
-        assert_eq!(LEGACY_KEY_MAP.len(), 22);
+    fn legacy_key_map_has_26_distinct_entries() {
+        assert_eq!(LEGACY_KEY_MAP.len(), 26);
         let toks: std::collections::BTreeSet<_> = LEGACY_KEY_MAP.iter().map(|(_, t)| *t).collect();
-        assert_eq!(toks.len(), 22);
-        assert_eq!(LEGACY_UNUSED_KEYS.len(), 5);
+        assert_eq!(toks.len(), 26);
+        assert_eq!(LEGACY_UNUSED_KEYS.len(), 1);
+    }
+
+    #[test]
+    fn legacy_tab_and_border_keys_become_the_chrome_tokens() {
+        let t = parse(
+            br##"{"colors":{"tab.activeBackground":"#2B1628","tab.activeForeground":"#FF8C2E","tab.inactiveForeground":"#9A6F6A","panel.border":"#5C2C1C"}}"##,
+        )
+        .unwrap();
+        assert!(t.warnings.is_empty(), "{:?}", t.warnings);
+        let r = resolve(&t);
+        assert_eq!(r.tab, c("#2B1628"));
+        assert_eq!(r.tab_fg, c("#FF8C2E"));
+        assert_eq!(r.tab_fg_2, c("#9A6F6A"));
+        assert_eq!(r.border, c("#5C2C1C"));
     }
 
     #[test]

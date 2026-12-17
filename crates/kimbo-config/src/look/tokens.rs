@@ -30,6 +30,10 @@ pub enum TokenKey {
     Shadow,
     Cursor,
     Selection,
+    Tab,
+    TabFg,
+    TabFg2,
+    Border,
     Black,
     Red,
     Green,
@@ -52,8 +56,9 @@ use TokenKey::*;
 
 impl TokenKey {
     /// The 16 non-ANSI table tokens (bg through scrim), then cursor,
-    /// on-match-current, shadow, selection, then ANSI 0 to 15.
-    pub const ALL: [TokenKey; 36] = [
+    /// on-match-current, shadow, selection, then the four chrome tokens
+    /// (tab, tab-fg, tab-fg-2, border), then ANSI 0 to 15.
+    pub const ALL: [TokenKey; 40] = [
         Bg,
         Chrome,
         Surface,
@@ -74,6 +79,10 @@ impl TokenKey {
         OnMatchCurrent,
         Shadow,
         Selection,
+        Tab,
+        TabFg,
+        TabFg2,
+        Border,
         Black,
         Red,
         Green,
@@ -114,6 +123,10 @@ impl TokenKey {
             Shadow => "shadow",
             Cursor => "cursor",
             Selection => "selection",
+            Tab => "tab",
+            TabFg => "tab-fg",
+            TabFg2 => "tab-fg-2",
+            Border => "border",
             Black => "black",
             Red => "red",
             Green => "green",
@@ -185,6 +198,14 @@ pub struct Tokens {
     pub shadow: Color,
     pub cursor: Color,
     pub selection: Color,
+    /// The active tab's fill.
+    pub tab: Color,
+    /// The active tab's name.
+    pub tab_fg: Color,
+    /// The other tabs' names.
+    pub tab_fg_2: Color,
+    /// Chrome hairlines, pane dividers and the active tab's outline.
+    pub border: Color,
     /// ANSI 0 to 15: black red green yellow blue magenta cyan white, then bright.
     pub ansi: [Color; 16],
 }
@@ -214,6 +235,10 @@ impl Tokens {
             shadow: z,
             cursor: z,
             selection: z,
+            tab: z,
+            tab_fg: z,
+            tab_fg_2: z,
+            border: z,
             ansi: [z; 16],
         };
         for k in TokenKey::ALL {
@@ -247,6 +272,10 @@ impl Tokens {
             Shadow => self.shadow,
             Cursor => self.cursor,
             Selection => self.selection,
+            Tab => self.tab,
+            TabFg => self.tab_fg,
+            TabFg2 => self.tab_fg_2,
+            Border => self.border,
             _ => unreachable!("ansi keys handled above"),
         }
     }
@@ -277,6 +306,10 @@ impl Tokens {
             Shadow => &mut self.shadow,
             Cursor => &mut self.cursor,
             Selection => &mut self.selection,
+            Tab => &mut self.tab,
+            TabFg => &mut self.tab_fg,
+            TabFg2 => &mut self.tab_fg_2,
+            Border => &mut self.border,
             _ => unreachable!("ansi keys handled above"),
         };
         *slot = c;
@@ -289,7 +322,7 @@ mod tests {
 
     #[test]
     fn all_is_every_key_once_and_json_keys_round_trip() {
-        assert_eq!(TokenKey::ALL.len(), 36);
+        assert_eq!(TokenKey::ALL.len(), 40);
         let mut seen = std::collections::BTreeSet::new();
         for k in TokenKey::ALL {
             assert!(seen.insert(k), "{k:?} twice");
@@ -306,12 +339,13 @@ mod tests {
             &keys[16..20],
             ["cursor", "on-match-current", "shadow", "selection"]
         );
-        assert_eq!(keys[20], "black");
-        assert_eq!(keys[35], "bright-white");
-        for (i, k) in TokenKey::ALL[20..].iter().enumerate() {
+        assert_eq!(&keys[20..24], ["tab", "tab-fg", "tab-fg-2", "border"]);
+        assert_eq!(keys[24], "black");
+        assert_eq!(keys[39], "bright-white");
+        for (i, k) in TokenKey::ALL[24..].iter().enumerate() {
             assert_eq!(k.ansi_index(), Some(i));
         }
-        assert!(TokenKey::ALL[..20].iter().all(|k| k.ansi_index().is_none()));
+        assert!(TokenKey::ALL[..24].iter().all(|k| k.ansi_index().is_none()));
     }
 
     #[test]
