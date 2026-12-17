@@ -29,7 +29,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, HeadlessAppContext, Pixels, Size, WindowHandle};
 use image::RgbaImage;
-use kimbo::chrome::tab_row::{tab_dot_selector, tab_label_selector, tab_selector};
+use kimbo::chrome::tab_row::{
+    tab_close_selector, tab_dot_selector, tab_label_selector, tab_selector,
+};
 use kimbo::look::metrics::{
     BOARD_HEIGHT, BOARD_WIDTH, TAB_HEIGHT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_ROW_TOP,
 };
@@ -636,9 +638,84 @@ fn motion_only_in_the_window_in_front() {
     assert_eq!(width(tab(b, 2)), WIDTH, "B (behind) grew its tab in");
 }
 
+/// Renaming edits the name where it sits: no second box inside the pill
+/// (the field drew a `raised` box with a 1 px `fg` ring that hugged the
+/// text), the close button makes room, and the tab's outline turns
+/// `fg-2`, brighter than its resting `border`.
+fn renaming_edits_the_name_in_place() {
+    let mut cx = app("tab-rename", true);
+    let window = with_tabs(&mut cx, 2);
+    let t = tokens(&mut cx);
+    let scale = scale_factor(&mut cx, window);
+    let rest = frame(&mut cx, window);
+    let pill = tab(window, 1);
+    let close = bounds(window, &tab_close_selector(1));
+    let label_box = bounds(window, &tab_label_selector(1));
+    let edge = |image: &RgbaImage| {
+        let x = ((left(pill) + width(pill) / 2.0) * scale) as u32;
+        let y = (f32::from(pill.origin.y) * scale).ceil() as u32;
+        image.get_pixel(x, y).0
+    };
+    let resting_edge = edge(&rest);
+
+    cx.update_window(window.into(), |_, w, cx| {
+        let root = w.root::<KimboWindow>().flatten().expect("root");
+        root.update(cx, |this, cx| this.start_rename(1, w, cx));
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let image = frame(&mut cx, window);
+    save_row(&image, scale, "tab-rename");
+    let field = bounds(window, "tab-rename");
+    let fill = pill_fill(&t);
+
+    // The field takes the label's whole room (today's box hugged the
+    // text), and its last 16 px, past the text, are the pill's own fill
+    // across the text's height: no box edge, no ring.
+    assert!(
+        (left(field) - left(label_box)).abs() <= 0.5 && width(field) >= width(label_box) - 0.5,
+        "the field takes the label's place: {field:?}, the label was {label_box:?}"
+    );
+    let mid = f32::from(pill.origin.y) + TAB_HEIGHT / 2.0;
+    let right = left(field) + width(field);
+    let x0 = ((right - 16.0) * scale).ceil() as u32;
+    let x1 = (right * scale).floor() as u32;
+    let y0 = ((mid - 8.0) * scale) as u32;
+    let y1 = ((mid + 8.0) * scale) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = image.get_pixel(x, y).0;
+            assert!(
+                (0..3).all(|i| p[i].abs_diff(fill[i]) <= 2),
+                "no box around the name: pixel ({x}, {y}) is {p:?}, the pill is {fill:?}"
+            );
+        }
+    }
+    assert!(
+        try_bounds(window, &tab_close_selector(1)).is_none(),
+        "the close button hides while renaming"
+    );
+    for p in pixels_of(&image, scale, close) {
+        assert!(
+            (0..3).all(|i| p[i].abs_diff(fill[i]) <= 2),
+            "nothing drawn where the close button was: {p:?}"
+        );
+    }
+    let lit = edge(&image);
+    let luma = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
+    assert!(
+        luma(lit) > luma(resting_edge) + 30,
+        "the outline brightens while renaming: {lit:?} at rest {resting_edge:?}"
+    );
+}
+
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 9] = [
+    let tests: [(&str, fn()); 10] = [
+        (
+            "renaming_edits_the_name_in_place",
+            renaming_edits_the_name_in_place,
+        ),
         ("fitted_tabs_hug_their_titles", fitted_tabs_hug_their_titles),
         ("four_tabs_share_the_row", four_tabs_share_the_row),
         (

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Kimbo 2: What's new is a bubble next to Kimbo.** After an update, Kimbo tells you the main points in a small bubble in its corner, and you can keep working while it is up. It closes on Nice, or when you start typing. Read all notes opens every note you missed, with pictures. With Kimbo turned off, the bubble sits in Kimbo's corner on its own.
+- **Kimbo 2: renaming a tab edits the name in place.** Double click a tab (or right click, Rename) and its name becomes editable right where it is, with no extra box. The tab's outline lights up and the close button steps aside until you press Enter or Escape.
 - **Kimbo 2: a thinner ring around the selected card.** The chosen theme or Kimbo in Settings has a slimmer accent ring, closer to the lines around the focused pane and the active tab.
 - **Kimbo 2: a calmer outline around the focused pane.** The outline still uses the theme's accent color, but softened, so bright accents like orange no longer shout.
 - **Kimbo 2: a new look for Kimbo.** The app icon and the Kimbo character are now neutral black and grey, matching the app's own black, instead of the old blue tint. The dark icon's tile is a little lighter, so its edge shows against a dark Dock and it no longer looks smaller than the icons beside it.
