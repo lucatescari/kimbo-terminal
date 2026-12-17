@@ -1,6 +1,6 @@
 //! Many threads opening PTYs at once must all succeed.
 //!
-//! Kimbo Next spawns panes from several windows, and its tests run many app
+//! Kimbo spawns panes from several windows, and its tests run many app
 //! instances in one process. macOS `forkpty` is built on `openpty`, which uses
 //! the non-reentrant `ptsname`; spawning from two threads at the same moment
 //! used to fail now and then with "forkpty failed".

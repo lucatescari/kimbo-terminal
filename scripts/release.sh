@@ -1,13 +1,46 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-# Kimbo Terminal release script
-# Usage: ./scripts/release.sh
-# Interactive: asks for the channel. Both channels audit dependencies, build,
-# sign, notarize and run `npm run test:release`. Stable also bumps the
-# version, commits, tags, pushes and publishes a GitHub release. Unstable
-# builds X.Y.Z-unstable.N without touching git and replaces the rolling
-# `unstable` pre-release. See docs/release-identity.md.
+# Kimbo release script: builds, signs, notarizes and publishes Kimbo to the
+# UNSTABLE channel (the rolling `unstable` pre-release on GitHub).
+#
+# Usage: ./scripts/release.sh [--dry-run] [--out <dir>]
+#
+# What it makes, in <out> (default target/release-bundle):
+#   Kimbo.app                              com.kimbo.terminal
+#   Kimbo.app.tar.gz + .sig                the updater artifact and its
+#                                          minisign signature
+#   Kimbo_<v>_aarch64.app.tar.gz           the same tarball, under the name
+#                                          latest.json points at
+#   Kimbo_<v>_aarch64.dmg                  the installer
+#   latest.json                            the update manifest
+#
+# The version is <base>-unstable.N (base 2.0.0, KIMBO_BASE overrides): N
+# continues the unstable channel when it already serves this base, else 1.
+#
+# --dry-run builds and checks everything and publishes nothing: no gh, no
+# Apple notary, no upload, no .env. The app is signed ad hoc and the
+# tarball with a throwaway key made for the run, so the artifact layout
+# and the signature format are real, the trust is not.
+#
+# The publish step only ever touches the rolling `unstable` pre-release.
+# It refuses a release that is not a pre-release, and never touches
+# `latest` or a v* tag.
+#
+# Updater signing: tools/sign-update with the minisign key whose public
+# half is packaging/updater.pub (compiled into the app). The key is
+# KIMBO_UPDATER_KEY (a path, or the key itself), else
+# ~/.tauri/kimbo_updater.key, unlocked by KIMBO_UPDATER_KEY_PASSWORD. The
+# older names TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) still work. See
+# .env.example.
+#
+# Environment: KIMBO_ALLOW_DIRTY=1 (dry runs only), KIMBO_SKIP_AUDIT=1,
+# KIMBO_SKIP_GATES=1 (no fmt, clippy or tests), KIMBO_BASE (default
+# 2.0.0), KIMBO_MANIFEST_URL (file:// allowed, for tests; --dry-run only).
+#
+# Gates: fmt, clippy, the lib tests, the windowless tests/system_writes.rs
+# and data_rule_script.rs, and the data rule. The test targets that open
+# windows are NOT run. Run one release at a time.
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -15,651 +48,444 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-# Load secrets from an uncommitted .env at the repo root (gitignored). Put
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD (and any other release secrets) there so
-# they don't have to be exported by hand. See .env.example. `set -a` exports
-# every assignment made while sourcing so tauri-bundler inherits them.
+usage() { echo "usage: $0 [--dry-run] [--out <dir>]" >&2; exit 2; }
+
+DRY_RUN=0
+OUT_ARG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --out) [[ $# -ge 2 ]] || usage; OUT_ARG="$2"; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ -f "${REPO_ROOT}/.env" ]]; then
+cd "$REPO_ROOT"
+OUT_DIR="${OUT_ARG:-$REPO_ROOT/target/release-bundle}"
+SIGN_IDENTITY="44182A302783F4D0ACA0888C54E6CAFC89709828"
+CHANNEL_TAG="unstable"
+REPO_URL="https://github.com/lucatescari/kimbo-terminal"
+MANIFEST_URL="${KIMBO_MANIFEST_URL:-$REPO_URL/releases/download/$CHANNEL_TAG/latest.json}"
+BASE="${KIMBO_BASE:-2.0.0}"
+# The updater public key compiled into the app (src/updater/mod.rs), the
+# key every Kimbo since 1.0 verifies updates with.
+PUBKEY_FILE="$REPO_ROOT/packaging/updater.pub"
+
+if [[ -n "${KIMBO_MANIFEST_URL:-}" && "$DRY_RUN" -eq 0 ]]; then
+  echo -e "${RED}KIMBO_MANIFEST_URL is only allowed with --dry-run. Unset it to release.${NC}" >&2
+  exit 1
+fi
+if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo -e "${RED}KIMBO_BASE must look like 2.0.0, got: ${BASE}${NC}" >&2
+  exit 1
+fi
+
+# A real release reads the release secrets; a dry run never does.
+if [[ "$DRY_RUN" -eq 0 && -f "$REPO_ROOT/.env" ]]; then
   set -a
   # shellcheck disable=SC1091
-  source "${REPO_ROOT}/.env"
+  source "$REPO_ROOT/.env"
   set +a
   echo -e "${CYAN}Loaded secrets from .env${NC}"
 fi
 
-# Validate updater signing secrets UP FRONT — before the version bump — so a
-# missing key/password fails fast and never strands a half-bumped tree.
-# TAURI_SIGNING_PRIVATE_KEY can be the raw key contents or a path to the .key
-# file (tauri-bundler accepts both); TAURI_SIGNING_PRIVATE_KEY_PASSWORD unlocks it.
-if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  KIMBO_KEY_PATH="${HOME}/.tauri/kimbo_updater.key"
-  if [[ -f "$KIMBO_KEY_PATH" ]]; then
-    export TAURI_SIGNING_PRIVATE_KEY="$KIMBO_KEY_PATH"
-  else
-    echo -e "${RED}TAURI_SIGNING_PRIVATE_KEY not set and ${KIMBO_KEY_PATH} not found.${NC}"
-    echo "Run: npm run tauri -- signer generate -w ~/.tauri/kimbo_updater.key"
-    exit 1
-  fi
-fi
-if [[ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]]; then
-  echo -e "${RED}TAURI_SIGNING_PRIVATE_KEY_PASSWORD not set.${NC}"
-  echo "Put it in .env (see .env.example) or export it before running."
-  exit 1
-fi
+TMP=$(mktemp -d -t kimbo-release)
+DMG_STAGE=""
+cleanup() { rm -rf "$TMP" "$DMG_STAGE" 2>/dev/null || true; }
+trap cleanup EXIT
 
-# ---- Build identity ----------------------------------------------------
-# Every build is stamped with the git commit it was compiled from, so a
-# release is identified by BOTH its version and its source: "1.2.1 (a2fnd4f)".
-# That is what lets a stable release be recognised as the promotion of the
-# unstable preview that shipped the same code — the two have different
-# version strings but an identical build id. See docs/release-identity.md.
-#
-# This runs BEFORE the version-file edits below. The unstable channel
-# rewrites package.json / Cargo.toml in place for the build and restores
-# them afterwards, so a dirty-tree check made any later would always trip on
-# the script's own edits.
-UNSTABLE_URL="https://github.com/lucatescari/kimbo-terminal/releases/download/unstable/latest.json"
-
-if ! git rev-parse --git-dir >/dev/null 2>&1; then
-  echo -e "${RED}Not a git checkout — cannot stamp a build id.${NC}"
-  exit 1
-fi
+# ---- Step 1: identity and credentials ------------------------------------
 BUILD_ID=$(git rev-parse --short=7 HEAD)
-
-# A dirty tree means the stamped commit does not describe what was actually
-# built, which makes the whole identity scheme a lie. Refuse by default.
-# KIMBO_ALLOW_DIRTY=1 is an escape hatch for emergencies; it marks the id so
-# the resulting build is never mistaken for a reproducible one.
 if [[ -n "$(git status --porcelain)" ]]; then
   if [[ "${KIMBO_ALLOW_DIRTY:-}" == "1" ]]; then
     BUILD_ID="${BUILD_ID}-dirty"
-    echo -e "${YELLOW}Working tree is dirty — building as ${BUILD_ID}.${NC}"
+    echo -e "${YELLOW}Working tree is dirty, building as ${BUILD_ID}.${NC}"
   else
-    echo -e "${RED}Working tree has uncommitted changes.${NC}"
-    echo "A release's build id must describe committed source. Commit or stash first,"
-    echo "or set KIMBO_ALLOW_DIRTY=1 to build a ${BUILD_ID}-dirty preview anyway."
-    git status --short | sed 's/^/  /'
+    echo -e "${RED}Working tree is dirty. Commit or stash, or set KIMBO_ALLOW_DIRTY=1.${NC}" >&2
     exit 1
   fi
 fi
 
-# build.rs reads this instead of shelling out to git itself, so the id baked
-# into the binary and the one written to latest.json are the same string by
-# construction. Without the export they are only equal by coincidence — and
-# during an unstable build the tree is deliberately dirty, so build.rs would
-# disagree every time.
-export KIMBO_BUILD_ID="$BUILD_ID"
-echo -e "${CYAN}Build id:${NC} ${BUILD_ID}"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if [[ "$BUILD_ID" == *-dirty ]]; then
+    echo -e "${RED}A real release must be built from committed source.${NC}" >&2
+    exit 1
+  fi
+  git fetch --quiet origin || { echo -e "${RED}git fetch failed.${NC}" >&2; exit 1; }
+  if [[ -z "$(git branch -r --contains HEAD)" ]]; then
+    echo -e "${RED}HEAD (${BUILD_ID}) is not on origin. Push it first, then release.${NC}" >&2
+    exit 1
+  fi
+fi
 
-# ---- Dependency audit ----------------------------------------------------
-# The same two audits CI runs, here BEFORE the version bump so a failure
-# strands nothing. Without this a release went out while main CI was red on
-# an advisory: v1.2.2 shipped a vulnerable rustls in the updater's TLS path.
-# Accepted advisories belong in .cargo/audit.toml with a reason, not here.
-# KIMBO_SKIP_AUDIT=1 is the emergency override, e.g. for an advisory with
-# no fix yet that the release itself does not touch.
+MISSING=()
+if ! xcrun --find actool >/dev/null 2>&1; then
+  MISSING+=("Xcode 26 or later (xcrun actool, for the app icon)")
+fi
+APPLE_API_KEY_ID_VALUE="${APPLE_API_KEY_ID:-TST7M4RJDJ}"
+APPLE_API_ISSUER_VALUE="${APPLE_API_ISSUER:-277572be-01f6-4e99-9a67-336fc6fdc28e}"
+NOTARY_KEY="${APPLE_API_KEY_PATH:-${HOME}/.appstoreconnect/private_keys/AuthKey_${APPLE_API_KEY_ID_VALUE}.p8}"
+UPDATER_KEY=""
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
+    MISSING+=("signing identity ${SIGN_IDENTITY} (Developer ID Application)")
+  fi
+  [[ -f "$NOTARY_KEY" ]] || MISSING+=("notary key at ${NOTARY_KEY}")
+  UPDATER_KEY="${KIMBO_UPDATER_KEY:-${TAURI_SIGNING_PRIVATE_KEY:-}}"
+  UPDATER_KEY_PASSWORD="${KIMBO_UPDATER_KEY_PASSWORD:-${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}}"
+  if [[ -z "$UPDATER_KEY" && -f "${HOME}/.tauri/kimbo_updater.key" ]]; then
+    UPDATER_KEY="${HOME}/.tauri/kimbo_updater.key"
+  fi
+  if [[ -n "$UPDATER_KEY" && ! -f "$UPDATER_KEY" && "$UPDATER_KEY" != /* ]]; then
+    # Raw key contents rather than a path: a private file in $TMP, never
+    # printed.
+    ( umask 077; printf '%s' "$UPDATER_KEY" > "$TMP/updater.key" )
+    UPDATER_KEY="$TMP/updater.key"
+  fi
+  if [[ -z "$UPDATER_KEY" || ! -f "$UPDATER_KEY" ]]; then
+    MISSING+=("updater signing key (KIMBO_UPDATER_KEY or ~/.tauri/kimbo_updater.key)")
+  elif [[ -z "$UPDATER_KEY_PASSWORD" ]]; then
+    MISSING+=("KIMBO_UPDATER_KEY_PASSWORD")
+  fi
+  gh auth status >/dev/null 2>&1 || MISSING+=("GitHub login (gh auth status)")
+fi
+if [[ ${#MISSING[@]} -gt 0 ]]; then
+  echo -e "${RED}Cannot continue. Missing:${NC}" >&2
+  for m in "${MISSING[@]}"; do echo "  - $m" >&2; done
+  exit 1
+fi
+
+# ---- Step 2: audit --------------------------------------------------------
 if [[ "${KIMBO_SKIP_AUDIT:-}" == "1" ]]; then
   echo -e "${YELLOW}Skipping dependency audit (KIMBO_SKIP_AUDIT=1).${NC}"
 else
   echo -e "${CYAN}Auditing dependencies...${NC}"
   if ! cargo audit --version >/dev/null 2>&1; then
-    echo -e "${RED}cargo-audit is not installed.${NC}"
-    echo "Install it with: cargo install cargo-audit --locked"
+    echo -e "${RED}cargo-audit is not installed. Run: cargo install cargo-audit --locked${NC}" >&2
     exit 1
   fi
-  if ! (cd "$REPO_ROOT" && cargo audit); then
-    echo -e "${RED}cargo audit found advisories. Fix them before releasing.${NC}"
-    echo "Set KIMBO_SKIP_AUDIT=1 only if you are sure the release is unaffected."
-    exit 1
-  fi
-  if ! (cd "$REPO_ROOT" && npm audit --omit=dev --audit-level=high); then
-    echo -e "${RED}npm audit found high or critical advisories. Fix them before releasing.${NC}"
-    echo "Set KIMBO_SKIP_AUDIT=1 only if you are sure the release is unaffected."
-    exit 1
-  fi
-  echo -e "  ${GREEN}✓${NC} No known advisories"
+  cargo audit
 fi
 
-# Release channel: stable bumps version + commits/tags/pushes + publishes a
-# normal tagged GitHub release; unstable builds a preview (X.Y.Z-unstable.N)
-# with no git mutations and overwrites the rolling "unstable" pre-release.
-echo ""
-echo -e "${CYAN}Release channel?${NC}"
-echo -e "  ${GREEN}1)${NC} Stable    (official release: bumps version, commits, tags)"
-echo -e "  ${GREEN}2)${NC} Unstable  (preview build: no git changes, overwrites the 'unstable' pre-release)"
-read -p "Choose [1/2]: " CHANNEL_CHOICE
-case "$CHANNEL_CHOICE" in
-  1) CHANNEL="stable" ;;
-  2) CHANNEL="unstable" ;;
-  *) echo -e "${RED}Invalid choice${NC}"; exit 1 ;;
+# ---- Step 3: gates (windowless only) -------------------------------------
+if [[ "${KIMBO_SKIP_GATES:-}" == "1" ]]; then
+  echo -e "${YELLOW}Skipping gates (KIMBO_SKIP_GATES=1).${NC}"
+else
+echo -e "${CYAN}Running gates...${NC}"
+(
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --lib
+  # Both run on gpui's headless test platform or as plain processes: no
+  # window opens. The GUI targets are left out on purpose.
+  cargo test --test system_writes --test data_rule_script
+  scripts/check-data-rule.sh
+)
+fi
+
+# ---- Step 4: version ------------------------------------------------------
+echo -e "${CYAN}Reading the unstable channel...${NC}"
+if [[ "$MANIFEST_URL" == file://* ]]; then
+  if [[ -r "${MANIFEST_URL#file://}" ]]; then
+    cp "${MANIFEST_URL#file://}" "$TMP/current.json"; HTTP_CODE=200
+  else
+    HTTP_CODE=404
+  fi
+else
+  HTTP_CODE=$(curl -sS -L -o "$TMP/current.json" -w '%{http_code}' "$MANIFEST_URL") || {
+    echo -e "${RED}Could not reach ${MANIFEST_URL}. Refusing to guess a version.${NC}" >&2
+    exit 1
+  }
+fi
+PREV=""
+case "$HTTP_CODE" in
+  200) PREV=$(jq -r '.version // empty' "$TMP/current.json") ;;
+  404) ;;
+  *) echo -e "${RED}Unexpected HTTP ${HTTP_CODE} from ${MANIFEST_URL}.${NC}" >&2; exit 1 ;;
 esac
-
-# Get current version from package.json
-CURRENT=$(grep '"version"' package.json | head -1 | sed 's/.*"version": "\(.*\)".*/\1/')
-IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
-
-if [[ "$CHANNEL" == "stable" ]]; then
-  echo ""
-  echo -e "${CYAN}Kimbo Terminal Release${NC}"
-  echo -e "Current version: ${YELLOW}v${CURRENT}${NC}"
-
-  # ---- Version-sync rule -------------------------------------------------
-  # An unstable build declares the stable version it is a preview OF: the
-  # base of X.Y.Z-unstable.N. If the unstable channel is sitting on the very
-  # commit we are about to release, then this stable release is that preview
-  # promoted unchanged, and it must carry the version the preview promised.
-  # Anything else silently breaks the promise that testers of
-  # 1.2.1-unstable.3 were testing 1.2.1.
-  UNSTABLE_JSON=$(curl -fsSL "$UNSTABLE_URL" 2>/dev/null || true)
-  UNSTABLE_VERSION=$(jq -r '.version // empty' <<<"${UNSTABLE_JSON:-{\}}" 2>/dev/null || true)
-  UNSTABLE_BUILD_ID=$(jq -r '.build_id // empty' <<<"${UNSTABLE_JSON:-{\}}" 2>/dev/null || true)
-  PROMOTED_FROM=""
-
-  if [[ -n "$UNSTABLE_VERSION" ]]; then
-    echo -e "Unstable channel: ${YELLOW}v${UNSTABLE_VERSION}${NC} (${UNSTABLE_BUILD_ID:-no build id})"
-  else
-    echo -e "Unstable channel: ${YELLOW}nothing published${NC}"
-  fi
-  echo -e "This commit:      ${YELLOW}${BUILD_ID}${NC}"
-
-  # Builds published before build ids existed have no .build_id, so the
-  # comparison simply finds no match and we fall through to the normal
-  # prompt. Nothing to migrate.
-  #
-  # A "-dirty" id is deliberately excluded. It names a commit plus some
-  # uncommitted delta, so two dirty builds of the same commit can differ in
-  # content while sharing an id — exactly the thing this rule is supposed to
-  # rule out. Dirty previews can still be promoted, just not automatically.
-  if [[ -n "$UNSTABLE_BUILD_ID" && "$UNSTABLE_BUILD_ID" == "$BUILD_ID" \
-        && "$UNSTABLE_BUILD_ID" != *-dirty \
-        && "$UNSTABLE_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.[0-9]+$ ]]; then
-    PROMOTED_FROM="$UNSTABLE_VERSION"
-    NEW_VERSION="${BASH_REMATCH[1]}"
-  fi
-
-  if [[ -n "$PROMOTED_FROM" ]]; then
-    echo ""
-    echo -e "${GREEN}Same source as the unstable channel.${NC}"
-    echo -e "v${PROMOTED_FROM} previewed this exact commit and declared v${NEW_VERSION} as"
-    echo -e "its target, so this release is that build promoted. Version is fixed"
-    echo -e "at ${GREEN}v${NEW_VERSION}${NC} — no bump prompt."
-  else
-    echo ""
-    echo "Which version segment to bump?"
-    echo -e "  ${GREEN}1)${NC} Patch   → v${MAJOR}.${MINOR}.$((PATCH + 1))  (bug fixes)"
-    echo -e "  ${GREEN}2)${NC} Minor   → v${MAJOR}.$((MINOR + 1)).0  (new features)"
-    echo -e "  ${GREEN}3)${NC} Major   → v$((MAJOR + 1)).0.0  (breaking changes)"
-    echo -e "  ${GREEN}4)${NC} Keep    → v${CURRENT}  (use current version as-is)"
-    echo ""
-    read -p "Choose [1/2/3/4]: " CHOICE
-
-    case $CHOICE in
-      1) PATCH=$((PATCH + 1)) ;;
-      2) MINOR=$((MINOR + 1)); PATCH=0 ;;
-      3) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
-      4) ;;  # keep current
-      *) echo -e "${RED}Invalid choice${NC}"; exit 1 ;;
-    esac
-
-    NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
-
-    # Warn, don't block: a hotfix must be able to go straight to stable.
-    if [[ -n "$UNSTABLE_VERSION" ]]; then
-      echo ""
-      echo -e "${YELLOW}Note:${NC} the unstable channel shipped ${UNSTABLE_BUILD_ID:-an unknown build},"
-      echo -e "not ${BUILD_ID}. v${NEW_VERSION} therefore contains code no preview covered."
-    fi
-  fi
-
-  TAG="v${NEW_VERSION}"
-
-  # Abort if the tag already exists (avoids clobbering a prior release).
-  if git rev-parse "$TAG" >/dev/null 2>&1; then
-    echo -e "${RED}Tag ${TAG} already exists.${NC}"
+N=1
+if [[ "$PREV" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.([0-9]+)$ && "${BASH_REMATCH[1]}" == "$BASE" ]]; then
+  N=$((BASH_REMATCH[2] + 1))
+fi
+VERSION="${BASE}-unstable.${N}"
+# Never re-emit or go below the live version: the updaters ignore a
+# version that is not newer, so the publish would reach nobody.
+if [[ -n "$PREV" ]]; then
+  PREV_CORE="${PREV%%-*}"
+  if [[ "$PREV" == "$PREV_CORE" && "$PREV_CORE" == "$BASE" ]]; then
+    echo -e "${RED}The unstable channel serves ${BASE} itself; ${VERSION} would sort below it.${NC}" >&2
     exit 1
   fi
-
-  echo ""
-  echo -e "New version: ${GREEN}v${NEW_VERSION} (${BUILD_ID})${NC}"
-  read -p "Continue? [y/N]: " CONFIRM
-  if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
-    echo "Aborted."
-    exit 0
+  if [[ "$(printf '%s\n%s\n' "$PREV_CORE" "$BASE" | sort -V | tail -1)" != "$BASE" ]]; then
+    echo -e "${RED}The unstable channel serves ${PREV}, ahead of ${VERSION}. Refusing.${NC}" >&2
+    exit 1
   fi
 fi
-
-if [[ "$CHANNEL" == "unstable" ]]; then
-  # Fetch the version currently on the unstable channel (empty if none).
-  PREV_UNSTABLE=$(curl -fsSL "$UNSTABLE_URL" 2>/dev/null | jq -r '.version // empty')
-
-  if [[ "$PREV_UNSTABLE" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-unstable\.([0-9]+)$ ]]; then
-    PREV_BASE="${BASH_REMATCH[1]}"; PREV_N="${BASH_REMATCH[2]}"
-  else
-    PREV_BASE=""; PREV_N=0
-  fi
-
-  # Default next-stable target = patch bump of the committed stable version.
-  DEFAULT_BASE="${MAJOR}.${MINOR}.$((PATCH + 1))"
-  # Reuse the in-flight target only when it is STRICTLY AHEAD of the committed
-  # stable version (semver, via `sort -V`). Bases are plain X.Y.Z with no
-  # prerelease suffix, so `sort -V` orders them correctly. A plain `!=` would
-  # wrongly reuse a stale base after a minor/major stable bump landed ahead of it.
-  if [[ -n "$PREV_BASE" && "$PREV_BASE" != "$CURRENT" \
-        && "$(printf '%s\n%s\n' "$CURRENT" "$PREV_BASE" | sort -V | tail -1)" == "$PREV_BASE" ]]; then
-    # Reuse the in-flight target and bump N.
-    BASE="$PREV_BASE"; N=$((PREV_N + 1))
-  else
-    read -p "Unstable base target [${DEFAULT_BASE}]: " BASE
-    BASE="${BASE:-$DEFAULT_BASE}"; N=1
-  fi
-  NEW_VERSION="${BASE}-unstable.${N}"
-  echo -e "Unstable version: ${GREEN}v${NEW_VERSION} (${BUILD_ID})${NC}"
-  echo -e "Promoting this build to stable will release it as ${GREEN}v${BASE}${NC}."
-  read -p "Continue? [y/N]: " CONFIRM
-  [[ "$CONFIRM" == "y" || "$CONFIRM" == "Y" ]] || { echo "Aborted."; exit 0; }
-
-  # Edit version files for the build only — never committed. Restored on
-  # EXIT (combined below with the DMG_STAGE cleanup trap) so the working
-  # tree is clean again even if a later step fails under `set -e`.
-  # Cargo.lock is included because the build regenerates it with the
-  # X.Y.Z-unstable.N version entries; without restoring it the unstable path
-  # would leave `git status` dirty (violating "unstable must not mutate git").
-  RESTORE_FILES=(package.json src-tauri/tauri.conf.json Cargo.toml src-tauri/Cargo.toml \
-    crates/kimbo-terminal/Cargo.toml crates/kimbo-config/Cargo.toml crates/kimbo-workspace/Cargo.toml \
-    Cargo.lock)
-  # Cleanup is unconditional: a failed `git checkout` must NOT skip the temp-dir
-  # removal or mask the real exit code, so guard the checkout with `|| true`.
-  trap '{ git checkout -- "${RESTORE_FILES[@]}" || true; } 2>/dev/null; rm -rf "${DMG_STAGE:-}" 2>/dev/null' EXIT
+echo "Unstable channel now: ${PREV:-nothing published}"
+echo "This release:         ${VERSION} (${BUILD_ID})"
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  PROMPT="Build Kimbo ${VERSION} (${BUILD_ID}) without publishing? [y/N] "
+else
+  PROMPT="Publish Kimbo ${VERSION} (${BUILD_ID}) to the UNSTABLE channel? [y/N] "
+fi
+read -r -p "$PROMPT" ANSWER || ANSWER=""
+if [[ "$ANSWER" != "y" ]]; then
+  echo "Cancelled."
+  exit 0
 fi
 
-# ---- Step 1: Update version in all files ----
-echo ""
-echo -e "${CYAN}Updating version numbers...${NC}"
+# ---- Step 5: build --------------------------------------------------------
+echo -e "${CYAN}Building Kimbo, its Claude helpers and the signer...${NC}"
+cargo build --release -p kimbo -p kimbo-claude-statusline -p kimbo-claude-notify -p sign-update
+SIDECARS="$TMP/sidecars"
+mkdir -p "$SIDECARS"
+cp "$REPO_ROOT/target/release/kimbo-claude-statusline" "$REPO_ROOT/target/release/kimbo-claude-notify" "$SIDECARS/"
+cp "$REPO_ROOT/target/release/kimbo" "$TMP/kimbo"
+SIGNER="$REPO_ROOT/target/release/sign-update"
 
-# package.json
-sed -i '' "s/\"version\": \"${CURRENT}\"/\"version\": \"${NEW_VERSION}\"/" package.json
-
-# tauri.conf.json
-sed -i '' "s/\"version\": \"${CURRENT}\"/\"version\": \"${NEW_VERSION}\"/" src-tauri/tauri.conf.json
-
-# All Cargo.toml files (only the version = "x.y.z" line, not dependency versions)
-for f in Cargo.toml src-tauri/Cargo.toml crates/kimbo-terminal/Cargo.toml crates/kimbo-config/Cargo.toml crates/kimbo-workspace/Cargo.toml; do
-  sed -i '' "s/^version = \"${CURRENT}\"/version = \"${NEW_VERSION}\"/" "$f"
-done
-
-echo -e "  Updated 7 files to v${NEW_VERSION}"
-
-# ---- Step 2: Build signed production release ----
-echo ""
-echo -e "${CYAN}Building signed production release...${NC}"
-
-# Sign with Developer ID for Gatekeeper.
-# Code signing (use cert hash to avoid ambiguity with duplicate cert names).
-export APPLE_SIGNING_IDENTITY="44182A302783F4D0ACA0888C54E6CAFC89709828"
-
-# Notarization — Tauri expects these specific env var names:
-#   APPLE_API_KEY = the key ID (not the file path!)
-#   APPLE_API_ISSUER = the issuer UUID
-#   APPLE_API_KEY_PATH = path to .p8 file (auto-discovered from ~/.appstoreconnect/)
-export APPLE_API_KEY="${APPLE_API_KEY_ID:-TST7M4RJDJ}"
-export APPLE_API_ISSUER="${APPLE_API_ISSUER:-277572be-01f6-4e99-9a67-336fc6fdc28e}"
-
-# Updater signing secrets are validated at the very top (before the version
-# bump) so a missing key/password fails fast without stranding a bump.
-
-# Build only the .app bundle. We skip Tauri's DMG step because macOS System
-# Policy (syspolicyd) denies copy-helper from writing to /Volumes/Kimbo/Kimbo.app
-# on this machine — a persistent ExecPolicy record from a prior run. We build
-# the DMG ourselves below with create-dmg (scripts/dmg/bundle_dmg.sh), which
-# stages the app with a plain `cp -R` into a `-mountrandom` disk image instead
-# of copy-helper, sidestepping the block (verified: volname "Kimbo" builds and
-# mounts cleanly this way).
-# `createUpdaterArtifacts: true` in tauri.conf.json makes the bundler also emit
-# Kimbo.app.tar.gz + Kimbo.app.tar.gz.sig next to the .app.
-npm run tauri -- build --bundles app
-
-APP_PATH="target/release/bundle/macos/Kimbo.app"
-UPDATER_TARBALL="target/release/bundle/macos/Kimbo.app.tar.gz"
-UPDATER_SIG="${UPDATER_TARBALL}.sig"
-DMG_DIR="target/release/bundle/dmg"
-DMG_PATH="${DMG_DIR}/Kimbo_${NEW_VERSION}_aarch64.dmg"
-
-if [[ ! -d "$APP_PATH" ]]; then
-  echo -e "${RED}App bundle not found at ${APP_PATH}${NC}"
-  echo "Build may have failed. Check output above."
+# ---- Step 6: bundle -------------------------------------------------------
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+APP_PATH=$("$REPO_ROOT/scripts/bundle-app.sh" "$TMP/kimbo" "$VERSION" "$BUILD_ID" "$OUT_DIR" "$SIDECARS")
+if [[ "$APP_PATH" != "$OUT_DIR/Kimbo.app" ]]; then
+  echo -e "${RED}Expected ${OUT_DIR}/Kimbo.app, got ${APP_PATH}.${NC}" >&2
   exit 1
 fi
+echo -e "  ${GREEN}Bundled:${NC} ${APP_PATH}"
 
-echo -e "  ${GREEN}Built:${NC} ${APP_PATH}"
-
-# ---- Step 2b: Verify signing + entitlements ----
-echo ""
-echo -e "${CYAN}Verifying signed bundle...${NC}"
-
-# Signature verification.
-if codesign --verify --deep --strict "$APP_PATH" 2>/dev/null; then
-  echo -e "  ${GREEN}✓${NC} Code signature valid"
-else
-  echo -e "  ${RED}✗${NC} Code signature verification failed:"
-  codesign --verify --deep --strict --verbose=2 "$APP_PATH" || true
-  exit 1
-fi
-
-# Hardened runtime flag (required for notarization).
-if codesign -d --verbose=2 "$APP_PATH" 2>&1 | grep -qE 'flags=.*runtime'; then
-  echo -e "  ${GREEN}✓${NC} Hardened runtime enabled"
-else
-  echo -e "  ${RED}✗${NC} Hardened runtime NOT enabled (notarization will fail)"
-  exit 1
-fi
-
-# Gatekeeper assessment (notarization stapled).
-SPCTL_OUT=$(spctl --assess --type execute --verbose "$APP_PATH" 2>&1 || true)
-if echo "$SPCTL_OUT" | grep -q "accepted"; then
-  echo -e "  ${GREEN}✓${NC} Gatekeeper accepts bundle (notarized + stapled)"
-else
-  echo -e "  ${YELLOW}⚠${NC} Gatekeeper did not accept:"
-  echo "$SPCTL_OUT" | sed 's/^/      /'
-fi
-
-# Entitlements dump.
-echo ""
-echo -e "${CYAN}Entitlements:${NC}"
-ENT_PLIST=$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || true)
-if [[ -z "$ENT_PLIST" ]]; then
-  echo -e "  ${YELLOW}(none embedded)${NC}"
-else
-  if command -v plutil >/dev/null 2>&1; then
-    echo "$ENT_PLIST" | plutil -p - 2>/dev/null | sed 's/^/  /' || echo "$ENT_PLIST" | sed 's/^/  /'
-  else
-    echo "$ENT_PLIST" | sed 's/^/  /'
-  fi
-fi
-
-# Assert required entitlements are present.
-REQUIRED_ENTS=("com.apple.security.network.client")
-MISSING_ENTS=()
-for ent in "${REQUIRED_ENTS[@]}"; do
-  if ! echo "$ENT_PLIST" | grep -q "$ent"; then
-    MISSING_ENTS+=("$ent")
+# The identity the updater checks.
+PLIST="$APP_PATH/Contents/Info.plist"
+for pair in "CFBundleIdentifier=com.kimbo.terminal" "CFBundleName=Kimbo" \
+  "CFBundleDisplayName=Kimbo" "CFBundleShortVersionString=$VERSION" "KimboBuildId=$BUILD_ID"; do
+  key="${pair%%=*}" want="${pair#*=}"
+  got=$(plutil -extract "$key" raw -o - "$PLIST")
+  if [[ "$got" != "$want" ]]; then
+    echo -e "${RED}Info.plist ${key} is ${got}, not ${want}.${NC}" >&2
+    exit 1
   fi
 done
 
-if [[ ${#MISSING_ENTS[@]} -gt 0 ]]; then
-  echo ""
-  echo -e "${RED}Missing required entitlements:${NC}"
-  for ent in "${MISSING_ENTS[@]}"; do
-    echo -e "  ${RED}✗${NC} ${ent}"
-  done
-  echo -e "${RED}Aborting — fix src-tauri/entitlements.plist and rebuild.${NC}"
+# ---- Step 7: sign ---------------------------------------------------------
+# The helpers first (each a Mach-O executable inside the bundle), then the
+# app, which seals them. Hardened runtime and a timestamp for notarization.
+sign_file() {
+  # sign_file <path> [entitlements]
+  local path="$1" ents="${2:-}"
+  local args=(--force)
+  if [[ "$DRY_RUN" -eq 0 ]]; then
+    args+=(--options runtime --timestamp)
+    [[ -n "$ents" ]] && args+=(--entitlements "$ents")
+    args+=(--sign "$SIGN_IDENTITY")
+  else
+    [[ -n "$ents" ]] && args+=(--entitlements "$ents")
+    args+=(--sign -)
+  fi
+  codesign "${args[@]}" "$path"
+}
+
+echo -e "${CYAN}Signing...${NC}"
+for helper in kimbo-claude-notify kimbo-claude-statusline; do
+  sign_file "$APP_PATH/Contents/MacOS/$helper"
+done
+sign_file "$APP_PATH" "$REPO_ROOT/packaging/entitlements.plist"
+codesign --verify --deep --strict "$APP_PATH" || {
+  echo -e "${RED}Code signature verification failed.${NC}" >&2
   exit 1
+}
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  CODESIGN_INFO=$(codesign -d --verbose=2 "$APP_PATH" 2>&1 || true)
+  grep -qE 'flags=.*runtime' <<<"$CODESIGN_INFO" || {
+    echo -e "${RED}Hardened runtime NOT enabled (notarization would fail).${NC}" >&2
+    exit 1
+  }
+  grep -q 'TeamIdentifier=' <<<"$CODESIGN_INFO" || {
+    echo -e "${RED}No Team ID on the signature.${NC}" >&2
+    exit 1
+  }
+  echo -e "  ${GREEN}✓${NC} Developer ID, hardened runtime"
+else
+  echo -e "  ${YELLOW}Ad hoc signature (dry run).${NC}"
 fi
 
-echo -e "  ${GREEN}All required entitlements present${NC}"
+# ---- Step 8: notarize and staple the app (real run only) ------------------
+notarize() {
+  xcrun notarytool submit "$1" \
+    --key "$NOTARY_KEY" \
+    --key-id "$APPLE_API_KEY_ID_VALUE" \
+    --issuer "$APPLE_API_ISSUER_VALUE" \
+    --wait
+}
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  echo -e "${CYAN}Notarizing the app...${NC}"
+  ditto -c -k --keepParent "$APP_PATH" "$TMP/Kimbo.zip"
+  notarize "$TMP/Kimbo.zip"
+  xcrun stapler staple "$APP_PATH"
+  SPCTL_OUT=$(spctl --assess --type execute --verbose "$APP_PATH" 2>&1 || true)
+  grep -q "accepted" <<<"$SPCTL_OUT" || {
+    echo -e "${RED}Gatekeeper rejected the app:${NC}" >&2
+    echo "$SPCTL_OUT" >&2
+    exit 1
+  }
+  echo -e "  ${GREEN}✓${NC} Notarized and stapled"
+else
+  echo "Dry run: skipped notarization"
+fi
 
-# ---- Step 2c: Bundle, sign, notarize, and staple the DMG ----
-# We build the DMG ourselves (instead of letting Tauri do it) because Tauri's
-# copy-helper is blocked from writing to /Volumes/Kimbo/Kimbo.app on this
-# machine. create-dmg stages via `cp -R` into a `-mountrandom` image, which is
-# not blocked, so we can use the volume name "Kimbo" directly.
-#
-# The installer window is designed art: a flat dark Catppuccin base with the
-# Kimbo wordmark, both icons on light tiles (so Finder's dark label text stays
-# legible), and a drag arrow — rendered to scripts/dmg/dmg-background.tiff by
-# scripts/dmg/make-background.mjs. The window is 32pt taller than the 400pt
-# background to account for the title bar so the art sits flush (see that
-# script's header for the sizing rationale).
-echo ""
-echo -e "${CYAN}Bundling DMG (volname: Kimbo)...${NC}"
+# ---- Step 9: the updater tarball ------------------------------------------
+# Exactly one top-level entry, Kimbo.app/, and no AppleDouble (._*) or
+# extended attribute entries: the updater wants one .app in the archive,
+# and Kimbo 1's updater strips the first path component of every entry.
+TARBALL="$OUT_DIR/Kimbo.app.tar.gz"
+rm -f "$TARBALL" "$TARBALL.sig"
+COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --no-fflags \
+  -czf "$TARBALL" -C "$OUT_DIR" Kimbo.app
+TOPS=$(tar -tzf "$TARBALL" | awk -F/ '{print $1}' | sort -u)
+if [[ "$TOPS" != "Kimbo.app" ]] || tar -tzf "$TARBALL" | grep -q '/\._\|^\._'; then
+  echo -e "${RED}The tarball must hold only Kimbo.app/ (found: ${TOPS}).${NC}" >&2
+  exit 1
+fi
+# What the updater will install: extract it and check it again.
+mkdir -p "$TMP/extracted"
+tar -xzf "$TARBALL" -C "$TMP/extracted"
+codesign --verify --deep --strict "$TMP/extracted/Kimbo.app" || {
+  echo -e "${RED}The app inside the tarball does not verify.${NC}" >&2
+  exit 1
+}
+[[ "$(plutil -extract CFBundleShortVersionString raw -o - "$TMP/extracted/Kimbo.app/Contents/Info.plist")" == "$VERSION" ]] || {
+  echo -e "${RED}The app inside the tarball is not ${VERSION}.${NC}" >&2
+  exit 1
+}
 
-DMG_VOLNAME="Kimbo"
+# ---- Step 10: updater signature -------------------------------------------
+# minisign, the trusted comment binding the file name and the version,
+# which the updater compares with latest.json's version.
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  # A throwaway key for this run only: the format is real, the trust is not.
+  "$SIGNER" generate "$TMP/dry-run.key" dry-run
+  UPDATER_KEY="$TMP/dry-run.key"
+  UPDATER_KEY_PASSWORD="dry-run"
+  PUBKEY_FILE="$TMP/dry-run.key.pub"
+  cp "$PUBKEY_FILE" "$OUT_DIR/dry-run.key.pub"
+fi
+echo -e "${CYAN}Signing the tarball for the updater...${NC}"
+KIMBO_UPDATER_KEY_PASSWORD="$UPDATER_KEY_PASSWORD" \
+  "$SIGNER" sign "$UPDATER_KEY" "$TARBALL" "$VERSION"
+if [[ ! -s "$TARBALL.sig" ]]; then
+  echo -e "${RED}Updater signature was not written.${NC}" >&2
+  exit 1
+fi
+# Checked the way the app checks it, with the key the app trusts.
+TRUSTED=$("$SIGNER" verify "$PUBKEY_FILE" "$TARBALL") || {
+  echo -e "${RED}The tarball's signature does not verify with ${PUBKEY_FILE}.${NC}" >&2
+  exit 1
+}
+if [[ "$TRUSTED" != *$'\tversion:'"$VERSION" ]]; then
+  echo -e "${RED}The signature does not bind version ${VERSION}: ${TRUSTED}${NC}" >&2
+  exit 1
+fi
+echo "  Signed and verified with $(basename "$PUBKEY_FILE")"
+
+# ---- Step 11: DMG -----------------------------------------------------------
+DMG_NAME="Kimbo_${VERSION}_aarch64.dmg"
+DMG_PATH="$OUT_DIR/$DMG_NAME"
 DMG_STAGE=$(mktemp -d -t kimbo-dmg-stage)
-# Unstable already installed a combined trap (restore version files + remove
-# DMG_STAGE) above; only (re)install the plain cleanup trap for stable so we
-# don't clobber it.
-if [[ "$CHANNEL" == "stable" ]]; then
-  trap 'rm -rf "$DMG_STAGE"' EXIT
-fi
-
 cp -R "$APP_PATH" "$DMG_STAGE/"
-mkdir -p "$DMG_DIR"
 rm -f "$DMG_PATH"
-
-VOLICON_PATH="src-tauri/icons/icon.icns"
-VOLICON_ARGS=()
-if [[ -f "$VOLICON_PATH" ]]; then
-  VOLICON_ARGS=(--volicon "$VOLICON_PATH")
-fi
-
-DMG_BACKGROUND="scripts/dmg/dmg-background.tiff"
-BACKGROUND_ARGS=()
-if [[ -f "$DMG_BACKGROUND" ]]; then
-  BACKGROUND_ARGS=(--background "$DMG_BACKGROUND")
-fi
-
+DMG_ARGS=()
+# A dry run never asks Finder to lay the window out (no window opens).
+[[ "$DRY_RUN" -eq 1 ]] && DMG_ARGS+=(--skip-jenkins)
+echo -e "${CYAN}Bundling DMG...${NC}"
 scripts/dmg/bundle_dmg.sh \
-  --volname "$DMG_VOLNAME" \
-  "${VOLICON_ARGS[@]}" \
-  "${BACKGROUND_ARGS[@]}" \
+  --volname "Kimbo" \
+  --volicon "$REPO_ROOT/packaging/Kimbo.icns" \
+  --background scripts/dmg/dmg-background.tiff \
   --icon-size 128 \
   --text-size 13 \
   --icon "Kimbo.app" 180 200 \
   --app-drop-link 480 200 \
   --window-size 660 432 \
   --hide-extension "Kimbo.app" \
+  ${DMG_ARGS[@]+"${DMG_ARGS[@]}"} \
   "$DMG_PATH" \
   "$DMG_STAGE"
-
-if [[ ! -f "$DMG_PATH" ]]; then
-  echo -e "${RED}DMG bundling failed${NC}"
-  exit 1
-fi
-
-echo -e "  ${GREEN}Bundled:${NC} ${DMG_PATH}"
-
-# Sign the DMG.
-echo -e "${CYAN}Signing DMG...${NC}"
-codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$DMG_PATH"
-echo -e "  ${GREEN}✓${NC} Signed"
-
-# Notarize the DMG via notarytool.
-echo -e "${CYAN}Submitting DMG for notarization...${NC}"
-APPLE_API_KEY_P8="${APPLE_API_KEY_PATH:-${HOME}/.appstoreconnect/private_keys/AuthKey_${APPLE_API_KEY}.p8}"
-if [[ ! -f "$APPLE_API_KEY_P8" ]]; then
-  echo -e "${RED}Notary key not found at ${APPLE_API_KEY_P8}${NC}"
-  echo "Set APPLE_API_KEY_PATH or place AuthKey_${APPLE_API_KEY}.p8 under ~/.appstoreconnect/private_keys/"
-  exit 1
-fi
-xcrun notarytool submit "$DMG_PATH" \
-  --key "$APPLE_API_KEY_P8" \
-  --key-id "$APPLE_API_KEY" \
-  --issuer "$APPLE_API_ISSUER" \
-  --wait
-echo -e "  ${GREEN}✓${NC} Notarized"
-
-# Staple the ticket to the DMG.
-echo -e "${CYAN}Stapling DMG...${NC}"
-xcrun stapler staple "$DMG_PATH"
-echo -e "  ${GREEN}✓${NC} Stapled"
-
-# Gatekeeper check on the stapled DMG.
-SPCTL_DMG_OUT=$(spctl --assess --type open --context context:primary-signature --verbose "$DMG_PATH" 2>&1 || true)
-if echo "$SPCTL_DMG_OUT" | grep -q "accepted"; then
-  echo -e "  ${GREEN}✓${NC} Gatekeeper accepts DMG"
-else
-  echo -e "  ${YELLOW}⚠${NC} Gatekeeper did not accept DMG:"
-  echo "$SPCTL_DMG_OUT" | sed 's/^/      /'
-fi
-
-# ---- Step 3: Run tests ----
-echo ""
-echo -e "${CYAN}Running tests...${NC}"
-# Use the release test profile: vitest runs single-threaded
-# (--no-file-parallelism) so a busy CPU — e.g. a concurrent build — can't
-# starve the fork-worker pool into "Timeout waiting for worker to respond"
-# and abort the release. Slower, but a release gate values reliability.
-npm run test:release
-echo -e "  ${GREEN}All tests passed${NC}"
-
-# ---- Step 4: Commit, tag, push (stable only — unstable never touches git) ----
-if [[ "$CHANNEL" == "stable" ]]; then
-  echo ""
-  echo -e "${CYAN}Committing and tagging...${NC}"
-
-  git add -A
-  git commit -m "release: v${NEW_VERSION}"
-  git tag -a "$TAG" -m "Release ${TAG}"
-  git push origin HEAD
-  git push origin "$TAG"
-
-  echo -e "  ${GREEN}Pushed${NC} ${TAG}"
-fi
-
-# ---- Step 5: Create GitHub release ----
-if [[ "$CHANNEL" == "stable" ]]; then
-  echo ""
-  echo -e "${CYAN}Creating GitHub release...${NC}"
-
-  if [[ -n "$PROMOTED_FROM" ]]; then
-    PROMOTION_LINE="Promoted unchanged from the unstable build \`v${PROMOTED_FROM}\`."
-  else
-    PROMOTION_LINE="Built directly on the stable channel."
-  fi
-
-  NOTES=$(cat <<EOF
-## Kimbo v${NEW_VERSION}
-
-Build \`${BUILD_ID}\` — the commit this release was compiled from.
-${PROMOTION_LINE}
-
-### Downloads
-
-- **macOS (Apple Silicon):** \`Kimbo_${NEW_VERSION}_aarch64.dmg\`
-
-### Changes
-
-See [CHANGELOG.md](CHANGELOG.md) for details.
-EOF
-)
-
-  # ---- Step 5a: Build the updater manifest (latest.json) ----
-  # tauri-plugin-updater fetches this file from the endpoint configured in
-  # tauri.conf.json. It needs: version, pub_date, notes, platforms.<target>.url
-  # and platforms.<target>.signature (contents of Kimbo.app.tar.gz.sig).
-  echo -e "${CYAN}Building updater manifest...${NC}"
-
-  if [[ ! -f "$UPDATER_TARBALL" ]]; then
-    echo -e "${RED}Updater tarball missing at ${UPDATER_TARBALL}.${NC}"
-    echo "tauri-bundler should produce it when createUpdaterArtifacts is true."
+[[ -f "$DMG_PATH" ]] || { echo -e "${RED}DMG bundling failed.${NC}" >&2; exit 1; }
+sign_file "$DMG_PATH"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  notarize "$DMG_PATH"
+  xcrun stapler staple "$DMG_PATH"
+  SPCTL_DMG=$(spctl --assess --type open --context context:primary-signature --verbose "$DMG_PATH" 2>&1 || true)
+  grep -q "accepted" <<<"$SPCTL_DMG" || {
+    echo -e "${RED}Gatekeeper rejected the DMG:${NC}" >&2
+    echo "$SPCTL_DMG" >&2
     exit 1
-  fi
-  if [[ ! -f "$UPDATER_SIG" ]]; then
-    echo -e "${RED}Updater signature missing at ${UPDATER_SIG}.${NC}"
-    exit 1
-  fi
-
-  PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-  SIG_CONTENT=$(cat "$UPDATER_SIG")
-  TARBALL_URL="https://github.com/lucatescari/kimbo-terminal/releases/download/${TAG}/Kimbo_${NEW_VERSION}_aarch64.app.tar.gz"
-
-  LATEST_JSON="target/release/bundle/macos/latest.json"
-  # jq keeps the JSON syntactically valid regardless of what's in NOTES / SIG_CONTENT.
-  # build_id is an extra top-level key. tauri-plugin-updater deserialises the
-  # manifest without deny_unknown_fields, so older clients ignore it rather
-  # than failing to parse — verified against tauri-plugin-updater 2.10.
-  jq -n \
-    --arg version "$NEW_VERSION" \
-    --arg build_id "$BUILD_ID" \
-    --arg notes "See https://github.com/lucatescari/kimbo-terminal/releases/tag/${TAG}" \
-    --arg pub_date "$PUB_DATE" \
-    --arg sig "$SIG_CONTENT" \
-    --arg url "$TARBALL_URL" \
-    '{
-      version: $version,
-      build_id: $build_id,
-      notes: $notes,
-      pub_date: $pub_date,
-      platforms: {
-        "darwin-aarch64": { signature: $sig, url: $url }
-      }
-    }' > "$LATEST_JSON"
-  echo -e "  ${GREEN}Wrote:${NC} ${LATEST_JSON}"
-
-  # The GitHub asset name must match the URL in latest.json, hence the rename.
-  RENAMED_TARBALL="target/release/bundle/macos/Kimbo_${NEW_VERSION}_aarch64.app.tar.gz"
-  cp "$UPDATER_TARBALL" "$RENAMED_TARBALL"
-
-  gh release create "$TAG" \
-    --title "Kimbo v${NEW_VERSION}" \
-    --notes "$NOTES" \
-    "$DMG_PATH" \
-    "$RENAMED_TARBALL" \
-    "$LATEST_JSON"
-
-  echo ""
-  echo -e "${GREEN}Release v${NEW_VERSION} published!${NC}"
-  echo -e "View: ${CYAN}$(gh release view "$TAG" --json url -q .url)${NC}"
-  echo ""
+  }
 fi
 
-# ---- Step 5 (unstable): overwrite the rolling "unstable" pre-release ----
-if [[ "$CHANNEL" == "unstable" ]]; then
-  echo -e "${CYAN}Publishing to the unstable channel...${NC}"
-  # Guard the updater artifacts up front: `set -e` does NOT catch a failed
-  # `cat "$UPDATER_SIG"` inside the jq --arg command-substitution below, so a
-  # missing/stale sig or tarball would otherwise silently publish an empty
-  # "signature" to the live unstable release.
-  [[ -f "$UPDATER_TARBALL" ]] || { echo -e "${RED}Updater tarball missing at ${UPDATER_TARBALL}.${NC}"; exit 1; }
-  [[ -f "$UPDATER_SIG" ]] || { echo -e "${RED}Updater signature missing at ${UPDATER_SIG}.${NC}"; exit 1; }
-  # latest.json for the unstable manifest (same shape as stable).
-  TARBALL_URL="https://github.com/lucatescari/kimbo-terminal/releases/download/unstable/Kimbo_${NEW_VERSION}_aarch64.app.tar.gz"
-  # build_id here is what a later stable release reads back to decide whether
-  # it is promoting this exact build. Without it the sync rule cannot fire.
-  jq -n --arg version "$NEW_VERSION" \
-    --arg build_id "$BUILD_ID" \
-    --arg notes "Unstable preview build v${NEW_VERSION} (${BUILD_ID})" \
-    --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --arg sig "$(cat "$UPDATER_SIG")" --arg url "$TARBALL_URL" \
-    '{version:$version, build_id:$build_id, notes:$notes, pub_date:$pub_date,
-      platforms:{"darwin-aarch64":{signature:$sig, url:$url}}}' \
-    > "target/release/bundle/macos/latest.json"
-  RENAMED_TARBALL="target/release/bundle/macos/Kimbo_${NEW_VERSION}_aarch64.app.tar.gz"
-  cp "$UPDATER_TARBALL" "$RENAMED_TARBALL"
+# ---- Step 12: latest.json ---------------------------------------------------
+RENAMED_TARBALL="$OUT_DIR/Kimbo_${VERSION}_aarch64.app.tar.gz"
+cp "$TARBALL" "$RENAMED_TARBALL"
+TARBALL_URL="$REPO_URL/releases/download/$CHANNEL_TAG/Kimbo_${VERSION}_aarch64.app.tar.gz"
+LATEST_JSON="$OUT_DIR/latest.json"
+jq -n \
+  --arg version "$VERSION" \
+  --arg build_id "$BUILD_ID" \
+  --arg notes "Kimbo unstable build v${VERSION} (${BUILD_ID})." \
+  --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg sig "$(cat "$TARBALL.sig")" \
+  --arg url "$TARBALL_URL" \
+  '{version:$version, build_id:$build_id, notes:$notes, pub_date:$pub_date,
+    platforms:{"darwin-aarch64":{signature:$sig, url:$url}}}' > "$LATEST_JSON"
+echo -e "  ${GREEN}Wrote:${NC} ${LATEST_JSON}"
 
-  # Ensure the rolling pre-release exists, then overwrite its assets.
-  if ! gh release view unstable >/dev/null 2>&1; then
-    gh release create unstable --prerelease --title "Kimbo (unstable)" \
-      --notes "Rolling preview channel. Assets are replaced on each unstable build."
-  fi
-  gh release edit unstable --title "Kimbo (unstable) — v${NEW_VERSION} (${BUILD_ID})" \
-    --notes "$(printf '%s\n\n%s\n%s\n' \
-      "Unstable preview build v${NEW_VERSION} ($(date -u +%Y-%m-%d))." \
-      "Build \`${BUILD_ID}\` — the commit this preview was compiled from." \
-      "Promoting it to stable releases the same build as \`v${BASE}\`.")"
-
-  # Prune superseded binaries BEFORE uploading. The `--clobber` below only
-  # replaces assets with the SAME name, and the .dmg/.tar.gz names embed
-  # ${NEW_VERSION} — so it can never remove the previous build's binaries.
-  # Without this they accumulate on the rolling release forever (observed:
-  # unstable.1's dmg + tarball survived the unstable.2 publish, leaving four
-  # binaries and a stale download for anyone browsing the release page).
-  # Only latest.json has a constant name, which is why it alone was actually
-  # being replaced. Keep the current version's names in case of a re-run.
-  gh release view unstable --json assets -q '.assets[].name' 2>/dev/null \
-    | grep -E '^Kimbo_.+_aarch64\.(dmg|app\.tar\.gz)$' \
-    | grep -vx "Kimbo_${NEW_VERSION}_aarch64.dmg" \
-    | grep -vx "Kimbo_${NEW_VERSION}_aarch64.app.tar.gz" \
-    | while IFS= read -r OLD_ASSET; do
-        echo -e "  ${YELLOW}Removing superseded asset:${NC} ${OLD_ASSET}"
-        # Non-fatal: a failed prune must not abort an otherwise good publish.
-        gh release delete-asset unstable "$OLD_ASSET" --yes || true
-      done
-
-  gh release upload unstable \
-    "$DMG_PATH" "$RENAMED_TARBALL" "target/release/bundle/macos/latest.json" --clobber
-
-  echo -e "${GREEN}Unstable v${NEW_VERSION} (${BUILD_ID}) published.${NC}"
-  echo -e "View: ${CYAN}$(gh release view unstable --json url -q .url)${NC}"
+# ---- Step 13: publish (real run only, unstable only) ----------------------
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "Dry run: nothing was uploaded."
+  echo "  App:      ${APP_PATH}"
+  echo "  Tarball:  ${RENAMED_TARBALL} (+ ${TARBALL}.sig)"
+  echo "  DMG:      ${DMG_PATH}"
+  echo "  Manifest: ${LATEST_JSON}"
   exit 0
 fi
+
+# Belt and braces: the tag is a constant, but a stable target must never
+# be possible.
+if [[ "$CHANNEL_TAG" != "unstable" || "$TARBALL_URL" != *"/releases/download/unstable/"* ]]; then
+  echo -e "${RED}Refusing: this script publishes only to the unstable pre-release.${NC}" >&2
+  exit 1
+fi
+if gh release view "$CHANNEL_TAG" >/dev/null 2>&1; then
+  IS_PRE=$(gh release view "$CHANNEL_TAG" --json isPrerelease -q .isPrerelease)
+  if [[ "$IS_PRE" != "true" ]]; then
+    echo -e "${RED}The '${CHANNEL_TAG}' release is not a pre-release. Refusing to touch it.${NC}" >&2
+    exit 1
+  fi
+else
+  gh release create "$CHANNEL_TAG" --prerelease --title "Kimbo (unstable)" \
+    --notes "Rolling preview channel. Assets are replaced on each unstable build."
+fi
+gh release edit "$CHANNEL_TAG" --prerelease --title "Kimbo (unstable) v${VERSION} (${BUILD_ID})" \
+  --notes "$(printf '%s\n\n%s\n%s\n' \
+    "Kimbo unstable build v${VERSION} ($(date -u +%Y-%m-%d))." \
+    "Build \`${BUILD_ID}\`, the commit this build was compiled from." \
+    "What changed: https://github.com/lucatescari/kimbo-terminal/blob/main/CHANGELOG.md")"
+
+# Prune the superseded binaries (their names embed the version, so
+# --clobber cannot replace them), keeping this version's names.
+# (pipefail: an empty match must not end the script.)
+ASSETS=$(gh release view "$CHANNEL_TAG" --json assets -q '.assets[].name' 2>/dev/null || true)
+while IFS= read -r OLD_ASSET; do
+  [[ "$OLD_ASSET" =~ ^Kimbo_.+_aarch64\.(dmg|app\.tar\.gz)$ ]] || continue
+  [[ "$OLD_ASSET" == "$DMG_NAME" || "$OLD_ASSET" == "Kimbo_${VERSION}_aarch64.app.tar.gz" ]] && continue
+  echo -e "  ${YELLOW}Removing superseded asset:${NC} ${OLD_ASSET}"
+  gh release delete-asset "$CHANNEL_TAG" "$OLD_ASSET" --yes || true
+done <<<"$ASSETS"
+
+# The binaries first, latest.json last: the manifest never points at an
+# asset that is not there yet.
+gh release upload "$CHANNEL_TAG" "$DMG_PATH" "$RENAMED_TARBALL" --clobber
+gh release upload "$CHANNEL_TAG" "$LATEST_JSON" --clobber
+
+echo -e "${GREEN}Kimbo ${VERSION} (${BUILD_ID}) published to the unstable channel.${NC}"
+echo -e "View: ${CYAN}$(gh release view "$CHANNEL_TAG" --json url -q .url)${NC}"

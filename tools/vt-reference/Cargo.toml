@@ -1,0 +1,36 @@
+[package]
+name = "vt-reference"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Differential reference for kimbo-vt: libghostty-vt (needs Zig) and alacritty_terminal"
+
+[dependencies]
+kimbo-vt = { path = "../../crates/kimbo-vt" }
+# Ghostty's engine, built from source with Zig. The published 0.2.2 builds
+# an older Ghostty (a887df42, 2333 commits before vt-1.0.2) and its bindings
+# do not match the vt-1.0.2 C API. This revision ("vt-sys: update to
+# vt-1.0.2") builds Ghostty 573c4a21e02311ae87844af26b6a7a179f82858e, the
+# parity reference, and its bindings were generated from that commit's
+# headers. See docs/kimbo-vt-perf.md.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "1f92d006287fd02db4c38f2d466b35289bd3ab86" }
+# Benchmark comparison only.
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+# The .kvtrec recording format: recorded sessions are replayed, and their
+# differences.toml entries checked, through this crate.
+vt-record = { path = "../vt-record" }
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+# Its own workspace, outside kimbo's: run it with
+# `cargo test --manifest-path tools/vt-reference/Cargo.toml` from kimbo.
+[workspace]
+members = ["."]
+
+[[bench]]
+name = "engines"
+harness = false

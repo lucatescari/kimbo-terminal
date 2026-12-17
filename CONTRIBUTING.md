@@ -1,135 +1,97 @@
 # Contributing to Kimbo
 
-Thanks for your interest in contributing! Contributions are welcome.
+Thanks for helping. Bug reports, fixes, features and themes are all welcome.
 
-## Getting Started
+## Setting up
 
-You need macOS, Rust (stable) and Node.js 22.22 or later.
+You need a Mac with Apple Silicon on macOS 13 or later, Xcode 26 or later and [Rust](https://rustup.rs). The toolchain pinned in `rust-toolchain.toml` installs itself.
 
-1. Fork the repo and clone it
-2. Install dependencies: `npm install`
-3. Install Tauri CLI: `cargo install tauri-cli --version "^2"`
-4. Build the two helper binaries the app bundles (once, and after changing them):
-   `cargo build -p kimbo-claude-statusline -p kimbo-claude-notify`
-5. Install the browser for the browser tests (once): `npx playwright install chromium`
-6. Run in dev mode: `npm start`
-
-## Development
-
-**Frontend (TypeScript):** Source is in `src-ui/`. Vanilla TypeScript, no framework. xterm.js handles terminal rendering.
-
-**Backend (Rust):** Tauri app in `src-tauri/`, shared crates in `crates/`. PTY management, config loading, workspace detection.
-
-**Tests:**
-```bash
-npm test              # Frontend unit tests (vitest, jsdom)
-npm run test:browser  # Browser tests (real headless Chromium)
-npm run test:rust     # Rust tests (workspace crates)
-npm run check:tests   # Guardrail on browser-test stubs (see below)
-npm run test:all      # All of the above
-npm run build:frontend  # Type-check: vitest does not run tsc
+```sh
+git clone https://github.com/lucatescari/kimbo-terminal.git
+cd kimbo-terminal
+cargo run
 ```
 
-`*.browser.test.ts` files run in real headless Chromium, which has working
-WebGL2. Use them for anything jsdom cannot see: fonts, canvas, layout, and the
-xterm WebGL renderer. Do not stub `@xterm/addon-webgl` or `@xterm/xterm` there
-unless the test does not depend on rendering; `npm run check:tests` (and CI)
-fails on a stub without a `// mock-ok(<module>): <reason>` comment directly
-above it. See [AGENTS.md](AGENTS.md) for the full testing rules, which apply
-to people as much as to coding agents.
+`cargo run` starts Kimbo from the build folder with your real settings in `~/Library/Application Support/kimbo/`. To try a change without touching them, give it its own home:
 
-The app crate's tests (`cargo test -p kimbo-app`) only build on macOS; CI runs
-them in the macOS job.
+```sh
+HOME=/tmp/kimbo-home CFFIXED_USER_HOME=/tmp/kimbo-home cargo run
+```
 
-## Branching
+Both variables are needed: macOS reads the home folder from `CFFIXED_USER_HOME` for some paths.
 
-Kimbo runs a single trunk. `main` is the only long-lived branch: work happens
-on short-lived branches off `main` and merges straight back.
+## How the code is organised
 
-There is no `develop` branch. The job one would do is already done better by
-the rolling **unstable** release channel, which puts a change in front of
-people using Kimbo for real work rather than only in front of CI. The flow is:
+- `src/` is the app. `window.rs` holds a window's tabs, panes and overlays; `ui/` is the component kit every screen draws with (buttons, cards, menus, tags, the callout tail); `look/` holds the design tokens, text styles and metrics. Feature folders (`palette/`, `settings_ui/`, `mascot/`, `whats_new/`, `updater/`, `claude/` and the rest) each own one part of the app.
+- `crates/kimbo-vt` is the terminal engine. `crates/kimbo-config` reads and writes the config file and resolves themes into tokens.
+- `assets/` is compiled into the binary. `packaging/` is what the app bundle needs around it.
 
-1. branch off `main`, build, get CI green, merge back
-2. cut an unstable release from `main` when it is worth previewing
-3. promote that same build to stable once it has held up
+Build new UI from the kit in `src/ui/` and the tokens in `src/look/`, not from raw colours and sizes, so every theme works.
 
-Both channels are released from `main`, and that matters: a stable release is
-recognised as the promotion of an unstable preview by comparing the git commit
-each was built from. Releasing the two channels from different branches would
-break that link.
+## Tests
 
-## Pull Requests
+```sh
+cargo test --lib                 # unit tests
+cargo test --test whats_new      # one integration target
+./scripts/test-all.sh            # everything, one target after another, with a summary
+```
 
-- One feature or fix per PR
-- Include tests for new functionality. For a bug fix, check that the new test
-  fails without the fix, and say so in the PR
-- Tests should check what the user would see, not only that a function was called
-- Run `npm run test:all` and `npm run build:frontend` before submitting, plus the
-  Rust lint gates CI enforces:
-  ```bash
-  cargo fmt --all --check
-  cargo clippy -p kimbo-config -p kimbo-terminal -p kimbo-workspace \
-    -p kimbo-claude-statusline -p kimbo-claude-notify --all-targets -- -D warnings
-  ```
-- Add an entry under `## Unreleased` in `CHANGELOG.md` for user-facing changes
-- Keep commits focused with clear messages
+There are three kinds of integration targets in `tests/`:
 
-Every PR runs CI on GitHub Actions (`.github/workflows/ci.yml`). Three jobs are
-required to pass before merging:
+- **Behaviour tests** run on gpui's headless test platform. No window opens.
+- **Pixel tests** (`*_pixels.rs`) render real frames with Metal, headless, and check the pixels. No window opens either. Pass `KIMBO_SHOTS=<folder>` to many of them to save the frames as PNGs.
+- **AppKit tests** (`*_appkit.rs`, `term_ime.rs`, `vibrancy.rs`, `blur_probe.rs`) open real windows and need the window server. Do not type while they run: they would catch your keystrokes.
 
-- **test (ubuntu)**: npm audit, rustfmt, clippy, the test guardrail, type-check
-  and frontend build, unit tests, browser tests, Rust tests
-- **app-check (macos)**: builds the helper binaries, clippy and tests for the
-  Tauri app crate
-- **cargo audit**: known vulnerabilities in Rust dependencies
+Rules for tests, for people and coding agents alike:
 
-## Releasing (maintainer)
+1. **Test what the user sees.** If a change affects what is drawn, assert on pixels or on the rendered layout, not on "a function was called".
+2. **Shared state needs two instances.** Anything module-global (font caches, registries) is tested with at least two windows or panes, checking the one you did not touch.
+3. **Show the test fails without the fix.** Run a new bug-fix test against the unfixed code first and say in the PR that it failed for the right reason.
+4. **Never weaken a test to make it pass.** No skipping, no looser assertions. If a test is wrong, explain why in the PR.
 
-`npm run release` runs `scripts/release.sh`, which asks for the channel:
+## Before you open a pull request
 
-Both channels audit dependencies (`cargo audit`, `npm audit`), build, sign
-and notarize, then run `npm run test:release` as the gate.
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test --lib
+./scripts/check-data-rule.sh
+```
 
-- **Stable** bumps the version, then commits, tags, pushes and publishes a
-  GitHub release.
-- **Unstable** builds `X.Y.Z-unstable.N` without touching git and replaces
-  the rolling `unstable` pre-release.
+and the test targets your change touches. Then:
 
-It needs a clean tree (`KIMBO_ALLOW_DIRTY=1` overrides, and marks the build),
-`cargo install cargo-audit --locked` (`KIMBO_SKIP_AUDIT=1` overrides), `gh`,
-`jq`, and the signing secrets in `.env` (see `.env.example`). The script does
-not edit `CHANGELOG.md`: rename `## Unreleased` to the version after the
-stable release, never between an unstable preview and its promotion.
+- one fix or feature per pull request
+- a test for new behaviour, and for a bug fix a test that failed before it
+- an entry under `## Unreleased` in `CHANGELOG.md` for anything a user would notice
+- user-facing text (UI copy, changelog, PR descriptions) in plain sentences, without em dashes
+
+CI runs the same checks on every pull request (`.github/workflows/ci.yml`).
+
+## The data rule
+
+Kimbo writes files only through `DataPaths` in `src/data.rs`, which keeps every write inside `~/Library/Application Support/kimbo/` and refuses paths that lead out of it. `scripts/check-data-rule.sh` fails the build when other code writes files, opens network connections or shells out to tools like `rm`, except in the places it lists. If your change needs one of those, add it to the script's exemptions with a comment saying why.
 
 ## Themes
 
-Want to contribute a theme? See the [kimbo-themes](https://github.com/lucatescari/kimbo-themes) repo.
+A new theme goes to the [kimbo-themes](https://github.com/lucatescari/kimbo-themes) repo. [docs/themes.md](docs/themes.md) describes the format.
 
-### Changing `theme-contract.json`
+`theme-tokens.json` at the repo root lists every token a theme may set; `crates/kimbo-config` checks it against the code. kimbo-themes keeps a copy to validate submissions. If you change it here, copy it there too (`node scripts/sync-contract.mjs` in a kimbo-themes checkout) in a follow-up pull request.
 
-`theme-contract.json` at the repo root is the single description of every colour key a theme may set. Tests in both languages keep it honest: `crates/kimbo-config/src/contract.rs` pins it to the Rust resolver, `src-ui/theme-contract.test.ts` pins it to the CSS variables.
+## What's new notes
 
-kimbo-themes keeps a **synced copy** so its submission validator can check a theme without fetching across repos, and nothing automatic keeps the two in agreement. If you change the contract here, follow up in a kimbo-themes checkout:
+`whats-new/unstable.md` and `whats-new/stable.md` hold the notes Kimbo shows after an update. Kimbo reads them from `main` on GitHub, so a fix there reaches people within minutes. The top of `unstable.md` explains the format.
 
-```sh
-node scripts/sync-contract.mjs      # copies the contract across
-node scripts/gen-readme-table.mjs   # regenerates README's key table
-```
+## Branches and releases
 
-Commit both results there. Skipping it leaves kimbo-themes validating submissions against an outdated key list.
+`main` is the only long-lived branch. Work happens on short branches that merge back into it.
 
-## Reporting Issues
+Releases come from `main` with `scripts/release.sh` (maintainer only):
 
-Open an issue on GitHub with:
-- What you expected to happen
-- What actually happened
-- Steps to reproduce
-- macOS version and Kimbo version with build id (Settings > About, e.g. `1.2.5 (a2fd4f1)`)
-- Update channel (stable, unstable, or built from source)
+- `./scripts/release.sh` publishes `X.Y.Z-unstable.N` to the rolling `unstable` pre-release.
+- `--dry-run` builds and checks everything, signs with a throwaway key and publishes nothing. The app lands in `target/release-bundle/`.
 
-## Code Style
+It needs a clean tree, `gh`, `jq`, `cargo-audit`, the Developer ID certificate, the notary key and the updater key and password in `.env` (see `.env.example`). The script does not edit `CHANGELOG.md`: rename `## Unreleased` to the version after a stable release.
 
-- **Rust:** Standard `rustfmt` formatting
-- **TypeScript:** No framework, keep it simple. One module per file, one responsibility per module.
-- No unnecessary dependencies. If you can do it in 20 lines, don't add a package.
+## Reporting a bug
+
+Open an issue with what you expected, what happened, how to make it happen, your macOS version and Kimbo's version and build id from Settings, About (like `2.0.0 (a2fd4f1)`), and the update channel. Security problems go by email, see [SECURITY.md](SECURITY.md).

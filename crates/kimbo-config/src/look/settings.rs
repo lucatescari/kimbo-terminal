@@ -1,4 +1,4 @@
-//! Layered settings: kimbo-next's own `config.toml` wins per key over today's
+//! Layered settings: kimbo's own `config.toml` wins per key over today's
 //! Kimbo `config.toml`, and today's old default font counts as never chosen.
 
 pub const GEIST_MONO: &str = "Geist Mono";
@@ -97,7 +97,7 @@ fn num(v: &toml::Value) -> Option<f64> {
 /// kimbo file is checked against the old defaults, which count as never
 /// chosen. Every field is then validated and falls back on its own.
 pub fn read_layered(own: Option<&str>, kimbo: Option<&str>) -> LookSettings {
-    let own = parse_toml(own, "kimbo-next");
+    let own = parse_toml(own, "kimbo");
     let kimbo = parse_toml(kimbo, "kimbo");
     let pick = |table: &str, key: &str| -> Option<(&toml::Value, bool)> {
         get(&own, table, key)
@@ -162,7 +162,7 @@ fn is_old_default(table: &str, key: &str, value: &toml::Value) -> bool {
         }
 }
 
-/// The text kimbo-next's own `config.toml` should hold after the user
+/// The text kimbo's own `config.toml` should hold after the user
 /// picks `theme`. Arguments are the two current texts; no I/O.
 ///
 /// Own keys stay. Today's keys own does not set come along, except today's
@@ -172,7 +172,7 @@ fn is_old_default(table: &str, key: &str, value: &toml::Value) -> bool {
 /// gives the same settings as before, with the new theme.
 pub fn own_config_with_theme(own: Option<&str>, kimbo: Option<&str>, theme: &str) -> String {
     use toml::{map::Map, Value};
-    let mut out = match parse_toml(own, "kimbo-next") {
+    let mut out = match parse_toml(own, "kimbo") {
         Some(Value::Table(t)) => t,
         _ => Map::new(),
     };

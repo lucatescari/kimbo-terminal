@@ -1,5 +1,0 @@
-[advisories]
-# Nothing ignored. The zip 4.x ignores (RUSTSEC-2026-0367 to 0369) went away
-# once tauri-plugin-updater 2.14.1 moved to zip 9. Any id added here needs a
-# comment saying why it cannot reach a shipped build.
-ignore = []

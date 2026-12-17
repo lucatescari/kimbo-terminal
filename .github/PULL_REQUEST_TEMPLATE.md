@@ -14,7 +14,6 @@
 - [ ] Added or updated tests for the change
 - [ ] For a bug fix: the new test fails without the fix (say how you checked)
 - [ ] Tests check what the user would see, not only that a function was called (see `AGENTS.md`)
-- [ ] Ran `npm run test:all` locally and it passes (needs `npx playwright install chromium` once)
-- [ ] `npm run build:frontend` passes (type-check)
-- [ ] `cargo fmt --all --check` and the clippy command from CONTRIBUTING.md are clean
+- [ ] `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` and `./scripts/check-data-rule.sh` are clean
+- [ ] `cargo test --lib` and the test targets you touched pass
 - [ ] Updated `CHANGELOG.md` (under `## Unreleased`) if user-facing

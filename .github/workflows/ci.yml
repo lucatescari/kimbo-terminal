@@ -1,9 +1,5 @@
-name: CI
+name: ci
 
-# Kimbo runs a single trunk: work lands on main via short-lived branches, and
-# both release channels are cut from main. There is no long-lived integration
-# branch — the rolling unstable channel is what gets a change in front of real
-# users before it becomes stable.
 on:
   pull_request:
     branches: [main]
@@ -18,98 +14,87 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: test (ubuntu)
-    runs-on: ubuntu-latest
+  kimbo:
+    name: kimbo (macos)
+    runs-on: macos-26
+    # The pixel, vibrancy and lifecycle tests open real windows and go
+    # fullscreen; a stuck window server must not hold a runner for hours.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install npm deps
-        run: npm ci
-
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
-
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
+      # Keep in step with rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
         with:
+          toolchain: 1.100.0
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
 
-      - name: Rustfmt
-        run: cargo fmt --all --check
+      - name: Rustfmt, clippy and tests
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          scripts/check-data-rule.sh
+          cargo test --workspace
 
-      - name: Clippy (workspace crates)
-        run: >
-          cargo clippy
-          -p kimbo-config -p kimbo-terminal -p kimbo-workspace
-          -p kimbo-claude-statusline -p kimbo-claude-notify
-          --all-targets -- -D warnings
+      # The alacritty_terminal safety-net engine is behind a feature the
+      # step above does not build: lint it and run its conformance and pane
+      # tests.
+      - name: Safety-net engine (engine-alacritty feature)
+        run: |
+          cargo clippy --features engine-alacritty --all-targets -- -D warnings
+          cargo test --features engine-alacritty --test engine_alacritty
+          KIMBO_ENGINE=alacritty cargo test --features engine-alacritty --test pane
 
-      - name: Type check + frontend build
-        run: npm run build:frontend
-
-      # Browser tests must not stub the renderer without a stated reason.
-      # See scripts/check-test-mocks.mjs and AGENTS.md.
-      - name: Test guardrails
-        run: npm run check:tests
-
-      - name: Frontend unit tests
-        run: npm test
-
-      - name: Frontend browser tests
-        run: npm run test:browser
-
-      - name: Rust tests (workspace crates)
-        run: npm run test:rust
-
-  app-check:
-    name: app-check (macos)
-    runs-on: macos-latest
+  # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
+  # source with Zig, runs the differential tests and the benchmarks once in
+  # criterion's quick mode, and checks that the fuzz targets still compile.
+  # Kept out of `kimbo (macos)` so that job never needs Zig. vt-reference and
+  # fuzz are workspaces of their own (own lockfiles), outside the main one.
+  vt-reference:
+    name: vt-reference (macos)
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Keep in step with rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
         with:
-          components: clippy
+          toolchain: 1.100.0
+          components: clippy, rustfmt
+
+      # Ghostty vt-1.0.2 requires Zig 0.17.x (build.zig.zon
+      # minimum_zig_version 0.17.0).
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      # tauri-build verifies every `bundle.externalBin` exists at the
-      # `<name>-<target-triple>` path before kimbo-app's build script returns.
-      # Build each sidecar first so src-tauri/build.rs can stage them.
-      - name: Build sidecars
-        run: |
-          cargo build -p kimbo-claude-statusline
-          cargo build -p kimbo-claude-notify
-
-      - name: Clippy src-tauri
-        run: cargo clippy -p kimbo-app --all-targets -- -D warnings
-
-      # The app crate's unit tests (pty_manager, commands) only build on macOS.
-      - name: Rust tests (src-tauri)
-        run: cargo test -p kimbo-app
-
-  audit:
-    name: cargo audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-audit
-      # Fail only on actual vulnerabilities. Informational advisories
-      # (unmaintained / unsound) are surfaced as warnings but don't block CI —
-      # most come from the Linux-only GTK stack that this macOS app never ships,
-      # plus deep transitive crates we can't directly upgrade.
-      - name: cargo audit
-        run: cargo audit
+          workspaces: |
+            tools/vt-reference -> target
+            . -> target
+          key: vt-reference
+
+      - name: Clippy and differential tests (vt-reference)
+        run: |
+          cargo clippy --manifest-path tools/vt-reference/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path tools/vt-reference/Cargo.toml
+
+      # A check needs no nightly (only running cargo-fuzz does). It shares
+      # vt-reference's target directory so libghostty-vt is not built twice.
+      - name: Fuzz targets compile (fuzz)
+        working-directory: fuzz
+        env:
+          CARGO_TARGET_DIR: ../tools/vt-reference/target
+        run: cargo check --all-targets --features ghostty
+
+      - name: Benchmarks, quick mode
+        run: |
+          cargo bench -p kimbo-vt --bench throughput -- --quick
+          cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines -- --quick
+          cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory
