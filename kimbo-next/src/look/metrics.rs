@@ -239,6 +239,9 @@ pub const NAV_ITEM_HEIGHT: f32 = 36.0;
 pub const NAV_ITEM_PAD_X: f32 = 10.0;
 pub const NAV_ITEM_GAP: f32 = 10.0;
 
+/// The accent ring of a selected card (a theme, a skin): thicker than the
+/// card's 1 px resting line, in the same family as the focused pane's and
+/// the active tab's 1 px lines.
 pub const CARD_SELECTED_RING: f32 = 1.5;
 
 pub const PALETTE_WIDTH: f32 = 640.0;
