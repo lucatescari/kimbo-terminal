@@ -36,7 +36,7 @@ fn root(tag: &str) -> PathBuf {
 }
 
 /// Installs Kimbo with a `Startup` whose data lives under `root`
-/// (`own` as given, today's folder `root/legacy`).
+/// (the data folder `own` as given).
 fn install(cx: &mut TestAppContext, root: &Path, own: &Path) {
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -45,7 +45,7 @@ fn install(cx: &mut TestAppContext, root: &Path, own: &Path) {
         kimbo_next::init(cx);
         cx.set_global(kimbo_next::TerminalLaunch::isolated_sh(root.join("home")));
         cx.set_global(Startup::load(
-            DataPaths::new(root.join("legacy"), own.to_path_buf()),
+            DataPaths::new(own.to_path_buf()),
             &Settings::defaults(),
         ));
         cx.set_global(TempRoot(root.to_path_buf()));
@@ -100,10 +100,6 @@ async fn quit_saves_the_session_before_quitting(cx: &mut TestAppContext) {
     let session = kimbo_next::session::parse(saved.as_bytes()).expect("valid session");
     assert_eq!(session.windows[0].key, "main");
     assert_eq!(session.windows[0].tabs.len(), 2);
-    assert!(
-        !root.join("legacy").exists(),
-        "today's folder is never created"
-    );
     assert_eq!(
         writes(handle, &mut vcx),
         (1, false),
@@ -156,7 +152,6 @@ async fn red_light_saves_the_session_before_closing(cx: &mut TestAppContext) {
     );
     vcx.run_until_parked();
     assert_eq!(writes(handle, &mut vcx), (1, false), "queued write skipped");
-    assert!(!root.join("legacy").exists());
 }
 
 /// Closing the last tab closes the window and saves a session without that
@@ -187,12 +182,8 @@ async fn closing_the_last_tab_saves_a_session_without_it(cx: &mut TestAppContext
     vcx.run_until_parked();
     assert_eq!(saved_tabs(&own), 0, "no autosave wrote the tab back");
 
-    let next = Startup::load(
-        DataPaths::new(root.join("legacy"), own.clone()),
-        &Settings::defaults(),
-    );
+    let next = Startup::load(DataPaths::new(own.clone()), &Settings::defaults());
     assert_eq!(next.tabs, vec![None], "the next start opens one fresh tab");
-    assert!(!root.join("legacy").exists());
 }
 
 /// No `KimboWindow` in the dispatch path (no window at all): Quit still
@@ -223,7 +214,7 @@ async fn quit_with_a_failing_write_still_quits(cx: &mut TestAppContext) {
     assert!(!own.exists());
 }
 
-/// A write fails (own folder unwritable), the folder becomes writable, and
+/// A write fails (data folder unwritable), the folder becomes writable, and
 /// the next autosave with no change since writes the session: a failed
 /// write is not treated as saved.
 #[gpui::test]

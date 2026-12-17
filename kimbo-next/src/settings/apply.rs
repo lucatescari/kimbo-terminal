@@ -18,7 +18,7 @@ use crate::themes::builtin::builtin;
 use crate::themes::{list, load};
 use crate::toast::ToastPosition;
 
-/// The theme `slug` from the own `themes/`, then today's, then the
+/// The theme `slug` from the data folder's `themes/`, then the
 /// built-ins (Kimbo Dark when it is nowhere). Without folders, the
 /// built-ins only.
 fn theme_for(slug: &str, data: Option<&DataPaths>) -> LookTheme {
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn theme_for_knows_the_classic_pair_and_keeps_the_first_two() {
         let t = temp("theme-for");
-        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        let data = DataPaths::new(t.0.join("kimbo"));
         for d in [None, Some(&data)] {
             for slug in ["kimbo-dark", "kimbo-light"] {
                 assert_eq!(
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn look_for_lists_the_classic_pair() {
         let t = temp("look-for");
-        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        let data = DataPaths::new(t.0.join("kimbo"));
         let settings = Settings::defaults();
         for d in [None, Some(&data)] {
             let slugs: Vec<_> = look_for(&settings, d)

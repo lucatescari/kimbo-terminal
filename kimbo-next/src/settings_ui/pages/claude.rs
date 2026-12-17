@@ -1,14 +1,12 @@
 //! Claude Code: today's page. HUD, Branches & forks, Notifications and
 //! Account, every row live.
 //!
-//! What Kimbo writes into Claude's own config (the rate-limit shim and the
-//! notification hooks) is the crossover build's: there the rate-limit
-//! switch installs or removes the shim, the notification switches keep
-//! the hooks in step (today's `syncHookInstall`) and the hooks row shows
-//! their state with Install, Reinstall or Uninstall. Every such write
-//! runs through the crossover installer on the background executor. The
-//! preview build writes nothing of Claude's: those controls are drawn
-//! disabled with a line that says why.
+//! What Kimbo writes into Claude's own config: the rate-limit switch
+//! installs or removes the shim, the notification switches keep the hooks
+//! in step (today's `syncHookInstall`) and the hooks row shows their state
+//! with Install, Reinstall or Uninstall. Every such write runs through the
+//! installer ([`crate::claude::claude_install`]) on the background
+//! executor.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,8 +26,7 @@ use crate::settings::model::{Settings, SplitTarget, Tri};
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
 
-#[cfg(feature = "crossover")]
-use crate::crossover::claude_install as shared;
+use crate::claude::claude_install as shared;
 
 pub const HUD_ENABLED: &str = "Show Claude HUD when claude is running";
 pub const HUD_EXTENDED: &str = "Show extended fields";
@@ -44,21 +41,7 @@ pub const HOOKS: &str = "Hooks install state";
 pub const ACCOUNT: &str = "Account info";
 
 const RATE_LIMITS_DESC: &str = "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.";
-/// The preview's rate-limit row (new copy).
-/// The crossover build never shows it (nor the two preview hooks texts).
-pub const PREVIEW_RATE_NOTE: &str = if cfg!(feature = "crossover") {
-    ""
-} else {
-    "Kimbo Next shows limits when Kimbo's rate-limit shim is installed. Turn it on in Kimbo's Settings."
-};
 const HOOKS_DESC: &str = "Kimbo hooks into Claude Code's Stop and Notification events.";
-/// The preview's hooks row: its status and its note (new copy).
-pub const PREVIEW_HOOKS_STATUS: &str = "Not available in the preview";
-pub const PREVIEW_HOOKS_NOTE: &str = if cfg!(feature = "crossover") {
-    ""
-} else {
-    "Claude notifications arrive in Kimbo Next when it replaces Kimbo."
-};
 
 const REFRESH: &str = "Refresh";
 const REFRESHING: &str = "Refreshing\u{2026}";
@@ -71,7 +54,6 @@ const STATUS_GAP: f32 = 10.0;
 
 /// What the hooks row's status says.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(feature = "crossover"), allow(dead_code))]
 enum Hooks {
     Installed,
     Partial(Vec<String>),
@@ -111,8 +93,7 @@ struct State {
     hooks: Hooks,
     /// The hooks button's busy label while an install or removal runs.
     hooks_busy: Option<&'static str>,
-    /// The installer job whose hooks state the row shows (crossover).
-    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
+    /// The installer job whose hooks state the row shows.
     hooks_seq: u64,
     /// The rate-limit shim is being installed or removed.
     rate_busy: bool,
@@ -153,11 +134,6 @@ fn target_options() -> Vec<(SharedString, SharedString)> {
     .iter()
     .map(|(v, l)| (SharedString::from(*v), SharedString::from(*l)))
     .collect()
-}
-
-/// Whether this build writes Claude's config (the crossover build).
-fn writes_shared() -> bool {
-    crate::claude::INTEGRATION.can_write_shared()
 }
 
 fn row(title: &'static str, description: impl Into<SharedString>, control: AnyElement) -> Row {
@@ -230,30 +206,25 @@ impl Claude {
             .1
     }
 
-    /// Reads the hooks' state in the background (crossover build).
+    /// Reads the hooks' state in the background.
     fn load_hooks(&self, cx: &mut Context<SettingsView>) {
-        #[cfg(feature = "crossover")]
-        {
-            let Some(installer) = shared::installer(cx) else {
-                return;
-            };
-            let state = self.state.clone();
-            cx.spawn(async move |view: WeakEntity<SettingsView>, cx| {
-                let (seq, status) = cx
-                    .background_spawn(async move { installer.exclusive(|i| i.hooks_status()) })
-                    .await;
-                let mut s = state.borrow_mut();
-                if seq > s.hooks_seq {
-                    s.hooks_seq = seq;
-                    s.hooks = hooks_of(status);
-                }
-                drop(s);
-                let _ = view.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
-        #[cfg(not(feature = "crossover"))]
-        let _ = cx;
+        let Some(installer) = shared::installer(cx) else {
+            return;
+        };
+        let state = self.state.clone();
+        cx.spawn(async move |view: WeakEntity<SettingsView>, cx| {
+            let (seq, status) = cx
+                .background_spawn(async move { installer.exclusive(|i| i.hooks_status()) })
+                .await;
+            let mut s = state.borrow_mut();
+            if seq > s.hooks_seq {
+                s.hooks_seq = seq;
+                s.hooks = hooks_of(status);
+            }
+            drop(s);
+            let _ = view.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// A switch for a plain pref.
@@ -276,17 +247,12 @@ impl Claude {
     fn rate_switch(&self, current: &Settings, cx: &mut Context<SettingsView>) -> AnyElement {
         let on = current.prefs.claude_rate_limits_enabled == Tri::On;
         let busy = self.state.borrow().rate_busy;
-        let disabled = !writes_shared() || busy;
+        let disabled = busy;
+        let view = cx.entity().downgrade();
+        let state = self.state.clone();
         let el = switch("claude-rate-limits", on, disabled, RATE_LIMITS)
-            .track_focus(self.focus_of(RATE_LIMITS));
-        #[cfg(feature = "crossover")]
-        let el = {
-            let view = cx.entity().downgrade();
-            let state = self.state.clone();
-            el.on_toggle(move |on, _, cx| set_rate_limits(on, &state, &view, cx))
-        };
-        #[cfg(not(feature = "crossover"))]
-        let _ = cx;
+            .track_focus(self.focus_of(RATE_LIMITS))
+            .on_toggle(move |on, _, cx| set_rate_limits(on, &state, &view, cx));
         dim(el, disabled)
     }
 
@@ -298,29 +264,21 @@ impl Claude {
         set: fn(&mut Settings, Tri),
         cx: &mut Context<SettingsView>,
     ) -> AnyElement {
-        let el = switch(id, on, !writes_shared(), label).track_focus(self.focus_of(label));
-        #[cfg(feature = "crossover")]
-        let el = {
-            let view = cx.entity().downgrade();
-            let state = self.state.clone();
-            el.on_toggle(move |on, _, cx| {
+        let view = cx.entity().downgrade();
+        let state = self.state.clone();
+        switch(id, on, false, label)
+            .track_focus(self.focus_of(label))
+            .on_toggle(move |on, _, cx| {
                 settings::update(cx, |s| set(s, if on { Tri::On } else { Tri::Off }));
                 sync_hooks(&state, &view, cx);
             })
-        };
-        #[cfg(not(feature = "crossover"))]
-        let _ = (set, cx);
-        dim(el, !writes_shared())
+            .into_any_element()
     }
 
-    /// The hooks row's status text, then its button (crossover only).
+    /// The hooks row's status text, then its button.
     fn hooks_control(&self, cx: &mut Context<SettingsView>) -> AnyElement {
         let look = look::current(cx).clone();
-        let status_text: String = if writes_shared() {
-            self.state.borrow().hooks.label()
-        } else {
-            PREVIEW_HOOKS_STATUS.into()
-        };
+        let status_text: String = self.state.borrow().hooks.label();
         let status = text::desc(div())
             .id("claude-hooks-status")
             .debug_selector(|| "claude-hooks-status".into())
@@ -337,9 +295,6 @@ impl Claude {
             .items_center()
             .gap(px(STATUS_GAP))
             .child(status);
-        if !writes_shared() {
-            return row.into_any_element();
-        }
         let (label, busy) = {
             let s = self.state.borrow();
             (
@@ -355,12 +310,9 @@ impl Claude {
         )
         .track_focus(self.focus_of(HOOKS))
         .disabled(busy);
-        #[cfg(feature = "crossover")]
-        let el = {
-            let view = cx.entity().downgrade();
-            let state = self.state.clone();
-            el.on_click(move |_, cx| hooks_action(&state, &view, cx))
-        };
+        let view = cx.entity().downgrade();
+        let state = self.state.clone();
+        let el = el.on_click(move |_, cx| hooks_action(&state, &view, cx));
         row.child(el).into_any_element()
     }
 
@@ -429,7 +381,6 @@ fn refresh(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     .detach();
 }
 
-#[cfg(feature = "crossover")]
 fn hooks_of(status: shared::HookStatus) -> Hooks {
     match status {
         shared::HookStatus::Installed => Hooks::Installed,
@@ -439,10 +390,9 @@ fn hooks_of(status: shared::HookStatus) -> Hooks {
     }
 }
 
-/// The rate-limit switch (crossover): on installs the shim (replacing the
+/// The rate-limit switch: on installs the shim (replacing the
 /// user's own statusLine after its backup), off removes it; the pref
 /// follows only a write that worked.
-#[cfg(feature = "crossover")]
 fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     use crate::toast::{self, Toast};
     let Some(installer) = shared::installer(cx) else {
@@ -501,7 +451,6 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
 /// are off and they are there. The job queues behind a running one and
 /// reads the prefs when it runs, so it acts on the latest switch. Then
 /// the row shows the new state.
-#[cfg(feature = "crossover")]
 fn sync_hooks(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     if let Some(installer) = shared::installer(cx) {
         installer.note_prefs(shared::ClaudePrefs::of(&settings::current(cx).prefs));
@@ -510,7 +459,6 @@ fn sync_hooks(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
 }
 
 /// The hooks row's button: Install, Reinstall or Uninstall.
-#[cfg(feature = "crossover")]
 fn hooks_action(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
     let action = state.borrow().hooks.action();
     let uninstall = action == "Uninstall";
@@ -536,7 +484,6 @@ fn hooks_action(state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
 /// Runs `job` with the installer in the background (the button reading
 /// `busy` meanwhile), then shows `Couldn't <verb> Claude hooks` on an
 /// error and the hooks' new state.
-#[cfg(feature = "crossover")]
 fn run_hooks(
     state: &Shared,
     view: &WeakEntity<SettingsView>,
@@ -600,16 +547,6 @@ impl PageBody for Claude {
         let current = settings::current(cx).clone();
         let p = &current.prefs;
         let both_off = p.notify_on_stop != Tri::On && p.notify_on_permission != Tri::On;
-        let rate_desc = if writes_shared() {
-            RATE_LIMITS_DESC
-        } else {
-            PREVIEW_RATE_NOTE
-        };
-        let hooks_desc = if writes_shared() {
-            HOOKS_DESC
-        } else {
-            PREVIEW_HOOKS_NOTE
-        };
         vec![
             Section {
                 label: Some("HUD".into()),
@@ -649,7 +586,7 @@ impl PageBody for Claude {
                             |s, on| s.prefs.claude_hud_show_plan = on,
                         ),
                     ),
-                    row(RATE_LIMITS, rate_desc, self.rate_switch(&current, cx)),
+                    row(RATE_LIMITS, RATE_LIMITS_DESC, self.rate_switch(&current, cx)),
                 ],
             },
             Section {
@@ -709,11 +646,11 @@ impl PageBody for Claude {
                             "claude-notify-sound",
                             NOTIFY_SOUND,
                             p.notify_sound_enabled,
-                            !writes_shared() || both_off,
+                            both_off,
                             |s, on| s.prefs.notify_sound_enabled = on,
                         ),
                     ),
-                    row(HOOKS, hooks_desc, self.hooks_control(cx)),
+                    row(HOOKS, HOOKS_DESC, self.hooks_control(cx)),
                 ],
             },
             Section {
@@ -762,15 +699,11 @@ impl PageBody for Claude {
             ACCOUNT => Some(self.refresh_label().to_string()),
             HOOKS => {
                 let s = self.state.borrow();
-                Some(if writes_shared() {
-                    format!(
-                        "{} | {}",
-                        s.hooks.label(),
-                        s.hooks_busy.unwrap_or(s.hooks.action())
-                    )
-                } else {
-                    PREVIEW_HOOKS_STATUS.to_string()
-                })
+                Some(format!(
+                    "{} | {}",
+                    s.hooks.label(),
+                    s.hooks_busy.unwrap_or(s.hooks.action())
+                ))
             }
             _ => None,
         }

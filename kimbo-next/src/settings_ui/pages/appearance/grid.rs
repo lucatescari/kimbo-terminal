@@ -165,7 +165,7 @@ pub fn card_label(theme: &InstalledTheme) -> String {
 }
 
 /// What VoiceOver adds for a card that can be uninstalled (none for a
-/// built-in or a theme in today's folder).
+/// built-in).
 pub fn card_hint(theme: &InstalledTheme, armed: bool) -> Option<&'static str> {
     match (theme.removable, armed) {
         (false, _) => None,

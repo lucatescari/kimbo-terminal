@@ -1,8 +1,8 @@
-//! Shared by tests/updater.rs and tests/crossover.rs: a local HTTP server
-//! on 127.0.0.1 serving fixed routes, the test key's verifier, an opener
-//! that opens nothing, and the app set up on a temporary `HOME` with an
-//! updater environment that reaches only that server. No real network,
-//! no release key, nothing is ever opened, no real app is replaced.
+//! Shared by tests/updater.rs and tests/system_writes.rs: a local HTTP
+//! server on 127.0.0.1 serving fixed routes, the test key's verifier, and
+//! the app set up on a temporary `HOME` with an updater environment that
+//! reaches only that server. No real network, no release key, no real app
+//! is replaced.
 
 #![allow(dead_code)]
 
@@ -18,7 +18,7 @@ use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo_next::data::DataPaths;
 use kimbo_next::updater::download::Net;
 use kimbo_next::updater::manifest::Release;
-use kimbo_next::updater::state::{PathFn, Seams, UpdaterEnv};
+use kimbo_next::updater::state::{Seams, UpdaterEnv};
 use kimbo_next::updater::verify::{verify_with, Unverified, Verified};
 use kimbo_next::updater::{UpdateError, UpdateUi};
 use kimbo_next::{open_main_window, KimboWindow, TerminalLaunch};
@@ -57,28 +57,6 @@ const TEST_PUBKEY: &str = include_str!("../fixtures/updater/test.key.pub");
 /// Apple signed).
 pub fn test_verify(file: Unverified, release: &Release) -> Result<Verified, UpdateError> {
     verify_with(file, release, TEST_PUBKEY, |_| Ok(()))
-}
-
-/// Opens nothing; records what it was asked to open.
-pub fn record_open(path: &Path) -> Result<(), String> {
-    opened().lock().unwrap().push(path.to_path_buf());
-    Ok(())
-}
-
-pub fn opened() -> &'static Mutex<Vec<PathBuf>> {
-    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    &OPENED
-}
-
-/// The paths [`record_open`] was given under `dir`.
-pub fn opened_under(dir: &Path) -> Vec<PathBuf> {
-    opened()
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|p| p.starts_with(dir))
-        .cloned()
-        .collect()
 }
 
 pub fn ok_check(_: &Path) -> Result<(), String> {
@@ -198,18 +176,17 @@ pub fn temp_dir(tag: &str) -> PathBuf {
 
 /// The environment of a test: manifests and artifacts from `server`
 /// (artifact URLs under `releases/download/` are fetched from it), the
-/// caches folder under `home`, the test key, the recording opener.
+/// caches folder under `home`, the test key.
 pub fn env_for(server_base: &str, home: &Path, current: &str) -> UpdaterEnv {
     UpdaterEnv {
         current_version: current.into(),
-        cache_dir: home.join("Library/Caches/com.kimbo.terminal.next/updates"),
+        cache_dir: home.join("Library/Caches/com.kimbo.terminal/updates"),
         net: Net {
             allow_http: true,
             extra_hosts: vec!["127.0.0.1".into()],
             ..Net::default()
         },
         verify: test_verify,
-        open: record_open as PathFn,
         launch_delay: Duration::from_secs(5),
         seams: Seams::test_server(
             server_base,
@@ -244,7 +221,7 @@ pub fn install_app(cx: &mut TestAppContext, env: impl FnOnce(&Path) -> UpdaterEn
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo_next::settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        kimbo_next::settings::store::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;

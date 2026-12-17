@@ -68,18 +68,24 @@ expect_caught a.rs 'fn f() { std::process::Command::new("rm").arg(p).status().ok
 # Also in folders the file-write rule leaves alone.
 expect_caught updater/x.rs 'fn f() { std::os::unix::fs::symlink(a, b).ok(); }'
 expect_caught data.rs 'fn f() { Command::new("/bin/rm").arg(p).status().ok(); }'
-expect_caught crossover/bundle_swap.rs 'fn f() { Command::new("/bin/ln").status().ok(); }'
+expect_caught updater/bundle_swap.rs 'fn f() { Command::new("/bin/ln").status().ok(); }'
 # The named exemption covers its own line, not the rest of the file.
 expect_caught cli.rs 'fn f() { std::os::unix::fs::symlink(other, &here).ok(); }'
 # Only the report write is exempt in self_test.rs, not the whole file.
 expect_caught self_test.rs 'fn f() { std::fs::remove_file(p).ok(); }'
 
+# The shared paths: named only in the files that write them.
+expect_caught a.rs 'const P: &str = "/Users/x/.kimbo/notify.sock";'
+expect_caught claude/mod.rs 'const P: &str = "~/.claude/settings.json";'
+expect_allowed claude/notify_socket.rs 'const DIR: &str = ".kimbo/";'
+expect_allowed claude/claude_install.rs 'const SETTINGS: &str = "settings.json";'
+
 # Binding a Unix socket: only the notify listener may.
 expect_caught a.rs 'fn f() { let l = std::os::unix::net::UnixListener::bind(p); }'
 expect_caught a.rs 'use std::os::unix::net::UnixListener; fn f() { UnixListener::bind(p).ok(); }'
-expect_caught crossover/claude_install.rs 'fn f() { UnixListener::bind(p).ok(); }'
+expect_caught claude/claude_install.rs 'fn f() { UnixListener::bind(p).ok(); }'
 expect_caught a.rs 'fn f() { std::os::unix::net::UnixDatagram::bind(p).ok(); }'
-expect_allowed crossover/notify_socket.rs '        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;'
+expect_allowed claude/notify_socket.rs '        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;'
 expect_allowed a.rs 'fn f() {}
 #[cfg(test)]
 mod tests {
@@ -107,7 +113,7 @@ mod tests {
 }'
 expect_allowed cli.rs '        .and_then(|()| std::os::unix::fs::symlink(launcher, &link));'
 expect_allowed cli.rs '    let output = std::process::Command::new("/usr/bin/osascript")'
-expect_allowed crossover/bundle_swap.rs '    let out = std::process::Command::new("/usr/bin/tar")'
+expect_allowed updater/bundle_swap.rs '    let out = std::process::Command::new("/usr/bin/tar")'
 
 if [ "$fail" -ne 0 ]; then
   echo "check-data-rule-test: FAILED" >&2

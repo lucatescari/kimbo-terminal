@@ -123,7 +123,7 @@ fn app_in(theme: &LookTheme, tag: &str) -> HeadlessAppContext {
     std::fs::create_dir_all(&home).expect("temp HOME");
     let slug = theme.slug.clone();
     cx.update(|cx| {
-        settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        settings::store::install(cx, Some(DataPaths::for_home(&home)));
         settings::update(cx, |s| s.config.theme.name = slug);
     });
     cx.run_until_parked();
@@ -830,9 +830,8 @@ fn coming_soon_tag_and_dimmed_control() {
 }
 
 /// The Claude Code page on Metal: an on switch is accent; the rate-limit
-/// switch (off) is drawn dimmed in the preview, which writes nothing of
-/// Claude's, and plain in the crossover build; the sound switch is dimmed
-/// while both notifications are off; the hooks status is drawn in the row.
+/// switch (off) is drawn plain; the sound switch is dimmed while both
+/// notifications are off; the hooks status is drawn in the row.
 fn claude_page_rows_and_dimmed_controls() {
     for_themes(
         "claude",
@@ -855,16 +854,11 @@ fn claude_page_rows_and_dimmed_controls() {
             let rate = "switch:Show Claude rate limits".to_string();
             let image = reveal(cx, window, &rate);
             let off = bounds(window, &rate);
-            let opacity = if cfg!(feature = "crossover") {
-                1.0
-            } else {
-                DISABLED_OPACITY
-            };
             assert_within(
                 px_at(&image, scale, right(off) - 6.0, centre_y(off)),
-                composite(dimmed(t.active, opacity), surface),
+                composite(t.active, surface),
                 2,
-                &format!("{slug}: the rate-limit switch's track at opacity {opacity}"),
+                &format!("{slug}: the rate-limit switch's track at full opacity"),
             );
             let sound = "switch:Play sound on macOS notification".to_string();
             let image = reveal(cx, window, &sound);

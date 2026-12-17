@@ -693,7 +693,7 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
 /// The Claude Code page: each switch is labelled with its row title and
 /// reads its state, "Open it in" is a pop-up button reading the target,
 /// Refresh is a button, and the hooks row's status is read by its text
-/// (the preview's "Not available in the preview").
+/// ("Unknown" here: no installer runs in this test).
 async fn claude_page_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     use kimbo_next::settings_ui::SettingsPage;
     let (window, view) = open(cx).await?;
@@ -717,17 +717,13 @@ async fn claude_page_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
         ("Notify on permission needed", "0"),
         ("Play sound on macOS notification", "0"),
     ];
-    let status = if cfg!(feature = "crossover") {
-        None
-    } else {
-        Some("Not available in the preview")
-    };
+    let status = "Unknown";
     let page = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, HEADING_ROLE, "Claude Code")
             && switches.iter().all(|(l, _)| has(tree, SWITCH_ROLE, l))
             && has(tree, COMBO_ROLE, "Open it in")
             && has(tree, "AXButton", "Refresh")
-            && status.is_none_or(|s| tree.iter().any(|(n, _)| n.label == s))
+            && tree.iter().any(|(n, _)| n.label == status)
     };
     let tree = tree_when(cx, window, &view, page).await;
     if !page(&tree) {
@@ -1328,7 +1324,7 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
     if (role.as_str(), subrole.as_str()) != (DIALOG_ROLE, "AXDialog") {
         return Err(format!("the quit dialog's role is {role} / {subrole}"));
     }
-    if title != "Quit Kimbo Next?" {
+    if title != "Quit Kimbo?" {
         return Err(format!("the quit title is {title:?}"));
     }
     let _ = other;

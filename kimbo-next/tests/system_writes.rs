@@ -1,9 +1,8 @@
-//! The crossover build's install (`--features crossover`): swapping the
-//! app bundle, the whole update flow ending in a restart, and reinstalling
-//! stable. Every bundle here is a temporary folder; the server is local;
-//! nothing is opened and no real app is touched.
-
-#![cfg(feature = "crossover")]
+//! The code that writes outside Kimbo's data folder: swapping the app
+//! bundle, the whole update flow ending in a restart, and reinstalling
+//! stable; the notify socket; Claude's hooks and statusLine. Every bundle
+//! here is a temporary folder; the server is local; nothing is opened and
+//! no real app is touched.
 
 #[path = "support/update_server.rs"]
 mod update_server;
@@ -15,14 +14,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
-use kimbo_next::crossover::bundle_swap::{
-    check_target, swap_and_clean, swap_with, SwapMode, TODAYS_APP,
-};
 use kimbo_next::data::DataPaths;
 use kimbo_next::engine::conformance::row_text;
 use kimbo_next::session::{scrollback_file, ShapeNode};
 use kimbo_next::settings::model::Settings;
 use kimbo_next::startup::Startup;
+use kimbo_next::updater::bundle_swap::{check_target, swap_and_clean, swap_with, SwapMode};
 use kimbo_next::updater::{UpdateError, UpdateUi};
 use update_server as us;
 
@@ -130,21 +127,9 @@ fn failed_swap_keeps_the_current_bundle() {
     }
 }
 
-/// The crossover build is Kimbo itself (`APP_NAME` "Kimbo"): its own
-/// bundle, usually `/Applications/Kimbo.app`, is what its updater
-/// replaces, so that path is never refused as "today's Kimbo" (the
-/// refusal is the preview's guard). Whether the folder exists on this Mac
-/// decides the rest; nothing is written.
-fn assert_not_refused_as_todays(path: &str) {
-    if let Err(UpdateError::Install(text)) = check_target(Path::new(path)) {
-        assert_ne!(text, "refusing to replace today's Kimbo", "{path}");
-    }
-}
-
 #[test]
 fn only_an_app_bundle_is_a_target() {
     assert_eq!(kimbo_next::APP_NAME, "Kimbo");
-    assert_not_refused_as_todays(TODAYS_APP);
     let root = us::temp_dir("target");
     assert!(check_target(&root).is_err(), "not a .app");
     assert!(check_target(Path::new("Kimbo.app")).is_err(), "relative");
@@ -228,7 +213,7 @@ fn watch_restart(cx: &mut TestAppContext) -> Rc<RefCell<Option<Option<PathBuf>>>
     cell
 }
 
-/// The whole crossover flow with the fixtures: check, download, verify,
+/// The whole update flow with the fixtures: check, download, verify,
 /// stage, swap, then every pane's processes are ended and the app
 /// restarts into the bundle's path, which now holds 1.3.0.
 #[gpui::test]
@@ -243,8 +228,8 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
         env.bundle = Some(for_env);
         env
     });
-    // Sessions are saved to the temp HOME's own folder.
-    let data = DataPaths::from_home(&home);
+    // Sessions are saved to the temp HOME's data folder.
+    let data = DataPaths::for_home(&home);
     cx.update(|cx| {
         cx.set_global(Startup::load(data.clone(), &Settings::defaults()));
     });
@@ -293,7 +278,7 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
     // that printed nothing saves no file). The panes the sweep ended never
     // replaced it.
     vcx.run_until_parked();
-    let bytes = std::fs::read(data.own().join("session.json")).expect("session.json written");
+    let bytes = std::fs::read(data.dir().join("session.json")).expect("session.json written");
     let session = kimbo_next::session::parse(&bytes).expect("session parses");
     assert_eq!(session.windows.len(), 2, "both windows saved: {session:#?}");
     let leaves: Vec<Option<String>> = session
@@ -508,17 +493,9 @@ async fn unwritable_folder_fails_before_the_download(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The crossover build replaces Kimbo.app in any letter case; a
-/// translocated copy is refused for what it is.
+/// A translocated copy is refused for what it is.
 #[test]
-fn kimbo_in_any_case_is_a_target_and_translocated_apps_are_refused() {
-    for path in [
-        TODAYS_APP,
-        "/applications/kimbo.APP",
-        "/APPLICATIONS/Kimbo.app/",
-    ] {
-        assert_not_refused_as_todays(path);
-    }
+fn translocated_apps_are_refused() {
     let root = us::temp_dir("transloc");
     let app = make_bundle(&root.join("AppTranslocation/ABC/d"), "1.2.0");
     match check_target(&app) {
@@ -619,11 +596,11 @@ mod notify_socket {
     use kimbo_claude_notify::{encode_event_line, HookPayload, NotifyKind as HookKind};
     use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
     use kimbo_next::claude::notify::{NotifyEvent, NotifyKind};
-    use kimbo_next::claude::probe::ProcessTable;
-    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
-    use kimbo_next::crossover::notify_socket::{
+    use kimbo_next::claude::notify_socket::{
         clear_stale_socket, socket_path, ClearError, NotifyListener, MAX_CONNECTIONS,
     };
+    use kimbo_next::claude::probe::ProcessTable;
+    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
     use kimbo_next::settings::{self, model::Tri};
     use kimbo_next::{open_main_window, TerminalLaunch};
 
@@ -994,7 +971,7 @@ mod notify_socket {
     /// can: the rate cap drops some of it.
     #[test]
     fn rate_cap_drops_a_flood() {
-        use kimbo_next::crossover::notify_socket::{EVENTS_PER_SEC, EVENT_BURST};
+        use kimbo_next::claude::notify_socket::{EVENTS_PER_SEC, EVENT_BURST};
         let home = Home::new();
         let path = socket_path(&home.0);
         let (tx, rx) = async_channel::bounded(10_000);
@@ -1149,9 +1126,9 @@ mod notify_socket {
                 cx,
                 Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
             );
-            settings::store::install(cx, Some(kimbo_next::data::DataPaths::from_home(&h)));
+            settings::store::install(cx, Some(kimbo_next::data::DataPaths::for_home(&h)));
             settings::update(cx, |s| s.prefs.notify_on_stop = Tri::On);
-            kimbo_next::crossover::notify_socket::start(cx);
+            kimbo_next::claude::notify_socket::start(cx);
         });
         let spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
         let handle = cx.update(open_main_window).await.expect("window opens");
@@ -1202,19 +1179,19 @@ mod notify_socket {
                     shell: "/bin/sh".into(),
                 },
             );
-            kimbo_next::crossover::notify_socket::start(cx);
+            kimbo_next::claude::notify_socket::start(cx);
             path.exists()
         });
         assert!(!bound_at_once, "start bound the socket on the UI thread");
         cx.run_until_parked();
         assert!(path.exists(), "the socket is bound once the work ran");
-        cx.update(kimbo_next::crossover::notify_socket::stop);
+        cx.update(kimbo_next::claude::notify_socket::stop);
         assert!(!path.exists());
 
         // Stopped before the bind finished: nothing stays.
         cx.update(|cx| {
-            kimbo_next::crossover::notify_socket::start(cx);
-            kimbo_next::crossover::notify_socket::stop(cx);
+            kimbo_next::claude::notify_socket::start(cx);
+            kimbo_next::claude::notify_socket::stop(cx);
         });
         cx.run_until_parked();
         assert!(!path.exists(), "a stop before the bind left the socket");
@@ -1269,13 +1246,13 @@ mod claude_install {
     use std::time::{Duration, Instant};
 
     use gpui::{TestAppContext, VisualTestContext};
-    use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
-    use kimbo_next::claude::probe::ProcessTable;
-    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
-    use kimbo_next::crossover::claude_install::{
+    use kimbo_next::claude::claude_install::{
         ClaudeInstaller, HookStatus, HooksOutcome, StatusLineAction, NOTIFY_SIDECAR,
         STATUSLINE_SIDECAR,
     };
+    use kimbo_next::claude::monitor::{ClaudeMonitor, HUD_POLL};
+    use kimbo_next::claude::probe::ProcessTable;
+    use kimbo_next::claude::{ClaudeEnv, ClaudeHome};
     use kimbo_next::data::DataPaths;
     use kimbo_next::settings::{self, model::Settings, model::Tri};
     use kimbo_next::toast::{ToastInfo, ToastKind};
@@ -1308,8 +1285,8 @@ mod claude_install {
             self.claude().join("settings.json")
         }
 
-        fn own(&self) -> PathBuf {
-            DataPaths::from_home(&self.0).own().to_path_buf()
+        fn data_dir(&self) -> PathBuf {
+            DataPaths::for_home(&self.0).dir().to_path_buf()
         }
 
         /// Stand-in helpers (never run) in `<tmp>/sidecars`.
@@ -1325,7 +1302,7 @@ mod claude_install {
         fn installer(&self) -> ClaudeInstaller {
             ClaudeInstaller::new(
                 ClaudeHome::new(&self.0),
-                &DataPaths::from_home(&self.0),
+                &DataPaths::for_home(&self.0),
                 self.sidecars(),
             )
         }
@@ -1379,7 +1356,7 @@ mod claude_install {
 }"#;
 
     #[test]
-    fn installer_writes_only_inside_the_temp_home_and_own() {
+    fn installer_writes_only_inside_the_temp_home() {
         let tmp = Tmp::new();
         let inst = tmp.installer();
         for p in [
@@ -1596,7 +1573,7 @@ mod claude_install {
         assert!(!inst.statusline_wrapper_path().exists());
         assert!(!inst.backup_path().exists());
 
-        // Asked: theirs is saved in the own folder, then replaced.
+        // Asked: theirs is saved in the data folder, then replaced.
         assert_eq!(
             inst.install_statusline(true).unwrap(),
             StatusLineAction::AskFirst("other.sh".into())
@@ -1606,7 +1583,7 @@ mod claude_install {
             backup["original_status_line"],
             serde_json::json!({"type":"command","command":"other.sh","padding":0})
         );
-        assert!(inst.backup_path().starts_with(tmp.own()));
+        assert!(inst.backup_path().starts_with(tmp.data_dir()));
         assert_eq!(
             json(&tmp.settings())
                 .pointer("/statusLine/command")
@@ -1641,7 +1618,7 @@ mod claude_install {
         std::fs::create_dir_all(&empty).unwrap();
         let inst = ClaudeInstaller::new(
             ClaudeHome::new(&tmp.0),
-            &DataPaths::from_home(&tmp.0),
+            &DataPaths::for_home(&tmp.0),
             &empty,
         );
         assert!(inst.install_hooks().is_err());
@@ -1659,7 +1636,7 @@ mod claude_install {
         let bundle = sidecars.display().to_string();
         let inst = ClaudeInstaller::new(
             ClaudeHome::new(&tmp.0),
-            &DataPaths::from_home(&tmp.0),
+            &DataPaths::for_home(&tmp.0),
             &sidecars,
         );
         // Not installed: nothing is created.
@@ -1680,7 +1657,7 @@ mod claude_install {
         );
         let status = std::fs::read_to_string(inst.statusline_wrapper_path()).unwrap();
         assert!(
-            status.contains(&format!("KIMBO_APP_DATA=\"{}\"", tmp.own().display())),
+            status.contains(&format!("KIMBO_APP_DATA=\"{}\"", tmp.data_dir().display())),
             "{status}"
         );
         assert!(
@@ -1702,7 +1679,7 @@ mod claude_install {
         std::fs::create_dir_all(&empty).unwrap();
         let inst = ClaudeInstaller::new(
             ClaudeHome::new(&tmp.0),
-            &DataPaths::from_home(&tmp.0),
+            &DataPaths::for_home(&tmp.0),
             &empty,
         );
         std::fs::create_dir_all(tmp.claude()).unwrap();
@@ -1722,7 +1699,7 @@ mod claude_install {
     /// Stop payload on stdin: the event reaches the notify listener.
     #[test]
     fn real_sidecar_reaches_the_socket() {
-        use kimbo_next::crossover::notify_socket::{socket_path, NotifyListener};
+        use kimbo_next::claude::notify_socket::{socket_path, NotifyListener};
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         let tmp = Tmp::new();
@@ -1747,7 +1724,7 @@ mod claude_install {
         let sidecars = target.join("debug");
         let inst = ClaudeInstaller::new(
             ClaudeHome::new(&tmp.0),
-            &DataPaths::from_home(&tmp.0),
+            &DataPaths::for_home(&tmp.0),
             &sidecars,
         );
         assert_eq!(inst.install_hooks().unwrap(), HooksOutcome::Installed);
@@ -1802,10 +1779,9 @@ mod claude_install {
             .output()
             .expect("bundle-app runs");
         assert!(out.status.success(), "{out:?}");
-        // The crossover bundle is today's app: Kimbo.app, its executable
-        // `kimbo`, its plist com.kimbo.terminal, no "Next" anywhere.
+        // The bundle is Kimbo.app, its executable `kimbo`, its plist
+        // com.kimbo.terminal, no "Next" anywhere.
         let contents = tmp.0.join("out/Kimbo.app/Contents");
-        assert!(!tmp.0.join("out/Kimbo Next.app").exists());
         let macos = contents.join("MacOS");
         assert!(macos.join("kimbo").is_file());
         assert!(contents.join("Resources/bin/kimbo").is_file());
@@ -1911,9 +1887,9 @@ mod claude_install {
                 cx,
                 Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
             );
-            settings::store::install(cx, Some(DataPaths::from_home(&h)));
+            settings::store::install(cx, Some(DataPaths::for_home(&h)));
             settings::update(cx, prefs);
-            kimbo_next::crossover::claude_install::start(cx, sidecars);
+            kimbo_next::claude::claude_install::start(cx, sidecars);
         });
         let handle = cx.update(open_main_window).await.expect("window opens");
         let mut vcx = VisualTestContext::from_window(handle.into(), cx);
@@ -2047,19 +2023,18 @@ mod claude_install {
         assert!(json(&app.tmp.settings()).pointer("/hooks/Stop").is_some());
     }
 
-    /// Today's app was told no (its ui-prefs.json) and Kimbo Next has no
-    /// prefs of its own: the first session installs nothing.
+    /// Kimbo 1 was told no (its ui-prefs.json): the first session
+    /// installs nothing.
     #[gpui::test]
-    async fn todays_off_prefs_stop_the_auto_install(cx: &mut TestAppContext) {
+    async fn off_prefs_stop_the_auto_install(cx: &mut TestAppContext) {
         let tmp = Tmp::new();
-        let legacy = DataPaths::from_home(&tmp.0).legacy().to_path_buf();
-        std::fs::create_dir_all(&legacy).unwrap();
+        let dir = tmp.data_dir();
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            legacy.join("ui-prefs.json"),
-            r#"{"notifyOnStop":false,"notifyOnPermission":false,"claudeRateLimitsEnabled":false}"#,
+            dir.join("ui-prefs.json"),
+            r#"{"version":1,"prefs":{"notifyOnStop":false,"notifyOnPermission":false,"claudeRateLimitsEnabled":false}}"#,
         )
         .unwrap();
-        assert!(!tmp.own().join("ui-prefs.json").exists());
         let mut app = app_in(cx, tmp, |_| {}).await;
         assert_eq!(app.prefs(), (Tri::Off, Tri::Off, Tri::Off));
         app.session("6523937f-34ba-4eec-b5f8-000000710007");
@@ -2352,7 +2327,7 @@ mod claude_install {
                 .and_then(|c| c.as_str()),
             Some(status.to_str().unwrap())
         );
-        let backup = json(&app.tmp.own().join("claude-statusline-backup.json"));
+        let backup = json(&app.tmp.data_dir().join("claude-statusline-backup.json"));
         assert_eq!(backup["original_status_line"]["command"], "~/bar.sh");
         let shown: Vec<_> = app
             .toasts()

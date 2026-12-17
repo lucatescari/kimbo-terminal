@@ -1,9 +1,8 @@
 //! The settings store: one [`SettingsStore`] global holding the settings in
 //! effect. A change ([`update`]) is normalised, applied live
 //! ([`super::apply::apply`]) and saved: the bytes are built on the UI
-//! thread and written on the background executor, newest wins, to Kimbo
-//! Next's own folder only (through [`OrderedWriter`], so
-//! [`DataPaths::write`]). Today's folder is only read, at [`install`].
+//! thread and written on the background executor, newest wins, to Kimbo's
+//! data folder (through [`OrderedWriter`], so [`DataPaths::write`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
@@ -16,13 +15,13 @@ use super::model::{
     self, config_bytes, config_file_bytes, normalize, normalize_prefs, prefs_bytes, Loaded,
     Settings,
 };
-use crate::data::{DataPaths, OrderedWriter, Source, CONFIG_FILE, UI_PREFS_FILE};
+use crate::data::{DataPaths, OrderedWriter, CONFIG_FILE, UI_PREFS_FILE};
 use crate::keys::keymap;
 use crate::look;
 use crate::toast::{self, Toast};
 
-/// Where a broken own `config.toml` is kept before the first save
-/// replaces it (own folder).
+/// Where a broken `config.toml` is kept before the first save replaces
+/// it (data folder).
 pub const CONFIG_BACKUP_FILE: &str = "config.toml.bak";
 
 /// How many of the byte strings issued per file are remembered
@@ -156,7 +155,6 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         Some(data) => model::load(data),
         None => Loaded {
             settings: Settings::defaults(),
-            config_source: None,
             config_error: None,
             prefs_error: None,
             config_raw: None,
@@ -169,7 +167,7 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
     apply::set_launch(&settings, cx);
     keymap::install(cx, &settings.config.keybindings.bindings);
     crate::app_icon::apply_at_launch(settings.prefs.app_icon, cx);
-    let config_broken = loaded.config_source == Some(Source::Own) && loaded.config_error.is_some();
+    let config_broken = loaded.config_raw.is_some() && loaded.config_error.is_some();
     let backup = config_broken.then(|| loaded.config_raw.clone()).flatten();
     let mut launch_toasts = Vec::new();
     let mut error_shown: [Option<Vec<u8>>; 2] = [None, None];
@@ -352,7 +350,7 @@ fn queue_with(
 /// the outcome; `Ok` too when the file was there. A failure shows no
 /// toast of the store's: the caller reports it.
 pub fn materialise_config(cx: &mut App) -> Task<Result<(), String>> {
-    let path = data(cx).and_then(|d| d.own_path(CONFIG_FILE));
+    let path = data(cx).and_then(|d| d.path(CONFIG_FILE));
     let Some(path) = path.filter(|_| cx.global::<SettingsStore>().config.is_some()) else {
         return Task::ready(Err("no settings folder".into()));
     };

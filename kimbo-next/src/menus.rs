@@ -11,20 +11,11 @@ use crate::{
 };
 
 /// Name of the app menu and of its About and Quit items, the window
-/// titles and every other place the app names itself: "Kimbo Next" for the
-/// preview, "Kimbo" for the crossover build, which replaces today's app.
-pub const APP_NAME: &str = if cfg!(feature = "crossover") {
-    "Kimbo"
-} else {
-    "Kimbo Next"
-};
+/// titles and every other place the app names itself.
+pub const APP_NAME: &str = "Kimbo";
 
 /// The HTTP user agent (update feed, theme gallery).
-pub const USER_AGENT: &str = if cfg!(feature = "crossover") {
-    "Kimbo"
-} else {
-    "Kimbo-Next"
-};
+pub const USER_AGENT: &str = "Kimbo";
 
 /// The app menu (About, Settings…, Services, Quit), File (New Window, New
 /// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
@@ -88,16 +79,15 @@ pub fn dock_menu() -> Vec<MenuItem> {
     vec![MenuItem::action("New Window", NewWindow)]
 }
 
-/// The crossover build is "Kimbo", replacing today's app: no text the user
-/// reads names "Kimbo Next" or a "Next" product (the owner's rule). Only
-/// "Show Next Tab" style navigation may say "Next".
-#[cfg(all(test, feature = "crossover"))]
-mod crossover_names {
+/// The app is "Kimbo": no text the user reads names a "Next" product (the
+/// owner's rule). Only "Show Next Tab" style navigation may say "Next".
+#[cfg(test)]
+mod names {
     use std::path::Path;
 
     use gpui::MenuItem;
 
-    use crate::updater::manifest::{ArtifactKind, Release};
+    use crate::updater::manifest::Release;
     use crate::updater::{UpdateError, UpdateUi};
 
     /// "Next" that is not "Next tab" / "Next match" (navigation).
@@ -149,9 +139,6 @@ mod crossover_names {
         texts.push(quit.title);
         texts.push(quit.body);
         texts.push(crate::settings_ui::pages::appearance::APP_ICON_DESC.into());
-        texts.push(crate::settings_ui::pages::about::PREVIEW_CHANNEL_NOTE.into());
-        texts.push(crate::settings_ui::pages::claude::PREVIEW_RATE_NOTE.into());
-        texts.push(crate::settings_ui::pages::claude::PREVIEW_HOOKS_NOTE.into());
         texts.push(crate::USER_AGENT.into());
 
         let release = Release {
@@ -162,7 +149,6 @@ mod crossover_names {
             sha256: None,
             signature: "x".into(),
             notes: None,
-            kind: ArtifactKind::AppTarGz,
         };
         let errors = [
             UpdateError::Offline("x".into()),
@@ -180,28 +166,23 @@ mod crossover_names {
             UpdateUi::Available(release),
             UpdateUi::Verifying,
             UpdateUi::Ready("/Applications/Kimbo.app".into()),
-            UpdateUi::Opened,
         ];
         states.extend(errors.iter().cloned().map(UpdateUi::Failed));
         for ui in &states {
-            texts.push(crate::settings_ui::pages::about::status_line(
-                ui,
-                "2.0.0-unstable.1",
-                false,
-            ));
+            texts.push(crate::settings_ui::pages::about::status_line(ui));
         }
 
         let offenders: Vec<&String> = texts.iter().filter(|t| names_next(t)).collect();
         assert!(offenders.is_empty(), "says Next: {offenders:?}");
         // The checker itself catches the name.
-        assert!(names_next("Quit Kimbo Next"));
+        assert!(names_next(&["Quit Kimbo", "Next"].join(" ")));
         assert!(!names_next("Show Next Tab"));
     }
 
-    /// The icons the crossover build ships are today's Kimbo icon: the
-    /// Dock pictures carry no NEXT band (the preview's band is a dark
-    /// navy strip across the bottom of the tile), and the bundle icon is
-    /// today's icns byte for byte.
+    /// The icons Kimbo ships are Kimbo 1's icon: the Dock pictures carry
+    /// no NEXT band (a dark navy strip across the bottom of the tile, as
+    /// the retired preview icon had), and the bundle icon is Kimbo 1's
+    /// icns byte for byte.
     #[test]
     fn icons_are_todays_without_the_next_band() {
         fn band_pixels(png: &[u8]) -> usize {
@@ -223,19 +204,30 @@ mod crossover_names {
         for png in [crate::app_icon::DOCK_LIGHT, crate::app_icon::DOCK_DARK] {
             assert_eq!(band_pixels(png), 0, "a NEXT band in a Dock picture");
         }
-        // The detector sees the preview's band.
-        let preview = include_bytes!("../assets/app-icon/dock-light.png");
-        assert!(band_pixels(preview) > 10_000);
+        // The detector sees a band: the light Dock picture with one drawn
+        // in.
+        let mut banded = image::load_from_memory(crate::app_icon::DOCK_LIGHT)
+            .unwrap()
+            .to_rgba8();
+        for y in 780..900 {
+            for x in 150..874 {
+                banded.put_pixel(x, y, image::Rgba([30, 30, 46, 255]));
+            }
+        }
+        let mut png = Vec::new();
+        banded
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(band_pixels(&png) > 10_000);
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(
-            std::fs::read(root.join("packaging/kimbo/Kimbo.icns")).unwrap(),
+            std::fs::read(root.join("packaging/Kimbo.icns")).unwrap(),
             std::fs::read(root.join("../src-tauri/icons/icon.icns")).unwrap(),
             "the bundle icon is today's"
         );
         for look in ["light", "dark"] {
-            let art =
-                std::fs::read(root.join(format!("packaging/kimbo/Kimbo.icon/Assets/{look}.png")))
-                    .unwrap();
+            let art = std::fs::read(root.join(format!("packaging/Kimbo.icon/Assets/{look}.png")))
+                .unwrap();
             let img = image::load_from_memory(&art).unwrap().to_rgba8();
             // Today's artwork has no band: the bottom row is the tile.
             let p = img.get_pixel(10, 1000);

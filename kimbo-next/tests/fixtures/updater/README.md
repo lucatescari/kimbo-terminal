@@ -10,10 +10,10 @@ sign a real Kimbo release.
   the same form as `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
 - `payload.bin`: 262144 bytes of fixed filler (the first 262144 bytes of
   `sha256("kimbo-updater-fixture-0")`, `sha256("kimbo-updater-fixture-1")`,
-  ... concatenated). Not a disk image. It was signed as
-  `Kimbo-Next_0.1.4_aarch64.dmg`, the name a Kimbo Next signature's trusted
-  comment must carry; it is stored as `payload.bin` because the repo ignores
-  `*.dmg`. sha256
+  ... concatenated). Not a real download. It was signed under the file
+  name `Kimbo-Next_0.1.4_aarch64.dmg` (the former preview's), which the
+  trusted comment still carries; the updater no longer checks that name.
+  sha256
   `514e6fe771e0d52bd4cf993547ae46ec24d9804655b410161dd55a38eb03133e`.
 - `payload.sig`: its signature, base64 of the minisign `.sig` text, from
   `tauri signer sign -f test.key -p kimbo-test Kimbo-Next_0.1.4_aarch64.dmg`

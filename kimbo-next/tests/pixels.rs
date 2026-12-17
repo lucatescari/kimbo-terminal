@@ -376,15 +376,15 @@ fn theme_switch_recolours_bar_pixels() {
     );
 }
 
-/// A window that starts from today's Kimbo data (a `legacy` folder with a
-/// config naming a custom theme and a session with three tabs) draws its
-/// bar in that theme's colour, opens the three tabs, and writes nothing:
-/// the `own` folder does not exist after opening.
+/// A window that starts from saved Kimbo data (a data folder with a
+/// config naming a custom theme, in Kimbo 1's format, and a session with
+/// three tabs) draws its bar in that theme's colour, opens the three tabs,
+/// and writes nothing: the folder holds the same files after opening.
 ///
 /// The bar is probed at x 300 in the middle of the 1c bar (y 22 of 44),
 /// away from the lights and the title. Its colour is the theme file's
 /// `titleBar.background`, which the 1c look reads as the `chrome` token.
-fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
+fn startup_from_saved_data_colours_bar_and_opens_tabs() {
     use kimbo_config::bridge::{BridgeSession, TabSession, WindowSession};
     use kimbo_config::JsonTheme;
     use kimbo_next::data::DataPaths;
@@ -392,13 +392,12 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
     use kimbo_next::settings::model;
     use kimbo_next::startup::{self, Startup};
 
-    let root = support::test_home("startup-legacy");
-    let legacy = root.join("legacy");
-    let own = root.join("own");
+    let root = support::test_home("startup-saved");
+    let dir = root.join("kimbo");
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(legacy.join("themes")).expect("legacy dir");
+    std::fs::create_dir_all(dir.join("themes")).expect("data dir");
     std::fs::write(
-        legacy.join("config.toml"),
+        dir.join("config.toml"),
         "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n",
     )
     .expect("config");
@@ -409,7 +408,7 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
         .colors
         .insert("titleBar.background".into(), "#aa2233".into());
     std::fs::write(
-        legacy.join("themes/fixture-red.json"),
+        dir.join("themes/fixture-red.json"),
         serde_json::to_vec(&fixture).expect("theme json"),
     )
     .expect("theme");
@@ -437,13 +436,22 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
         .collect(),
     };
     std::fs::write(
-        legacy.join("session.json"),
+        dir.join("session.json"),
         serde_json::to_vec(&session).expect("session json"),
     )
     .expect("session");
 
     let mut cx = headless();
-    let data = DataPaths::new(legacy.clone(), own.clone());
+    let listing = |d: &std::path::Path| {
+        let mut names: Vec<_> = std::fs::read_dir(d)
+            .expect("data dir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = listing(&dir);
+    let data = DataPaths::new(dir.clone());
     let startup = Startup::load(data.clone(), &model::load(&data).settings);
     cx.update(|cx| startup::install(cx, startup));
     let window = open(&mut cx);
@@ -468,9 +476,9 @@ fn startup_from_legacy_data_colours_bar_and_opens_tabs() {
             gpui::point(px(300.0), px(TITLE_BAR_HEIGHT / 2.0)),
         ),
         expected,
-        "bar uses today's theme",
+        "bar uses the saved theme",
     );
-    assert!(!own.exists(), "reading today's data wrote nothing");
+    assert_eq!(listing(&dir), before, "reading the data wrote nothing");
 }
 
 fn device_size(size: Size<gpui::Pixels>, scale: f32) -> (u32, u32) {
@@ -682,8 +690,8 @@ fn main() -> ExitCode {
             theme_switch_recolours_bar_pixels,
         ),
         (
-            "startup_from_legacy_data_colours_bar_and_opens_tabs",
-            startup_from_legacy_data_colours_bar_and_opens_tabs,
+            "startup_from_saved_data_colours_bar_and_opens_tabs",
+            startup_from_saved_data_colours_bar_and_opens_tabs,
         ),
     ];
 

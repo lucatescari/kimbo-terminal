@@ -1,5 +1,5 @@
-//! What a window starts from: today's settings, look and tabs, read
-//! through [`DataPaths`] (own folder first, then today's Kimbo, read only).
+//! What a window starts from: the saved settings, look and tabs, read
+//! through [`DataPaths`].
 //!
 //! `run()` installs a [`Startup`] global ([`install`], which also makes its
 //! [`Look`] the shared one); `KimboWindow::new` opens one tab per saved tab
@@ -20,8 +20,8 @@ pub const MAIN_WINDOW: &str = "main";
 
 pub struct Startup {
     pub data: DataPaths,
-    /// The look the settings give ([`look_for`]): the theme from own
-    /// `themes/`, then today's, then the built-ins.
+    /// The look the settings give ([`look_for`]): the theme from
+    /// `themes/`, then the built-ins.
     pub look: Look,
     /// One entry per tab: the folder it opens in (`None`: the default).
     /// Which tabs depends on `prefs.startup` ([`Startup::load`]).
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn session_writer_newest_wins() {
         let t = temp("writer");
-        let data = DataPaths::new(t.0.join("legacy"), t.0.join("own"));
+        let data = DataPaths::new(t.0.join("kimbo"));
         let w = SessionWriter::new(data.clone());
         let old = session(vec![("main", window(&["/old"], 0))]);
         let new = session(vec![("main", window(&["/new"], 0))]);
@@ -278,15 +278,14 @@ mod tests {
         w.write(a, &old); // older, finishes last: skipped
         assert!(!w.pending());
         assert_eq!(data.load_session(), Some(new));
-        assert!(!t.0.join("legacy").exists());
     }
 
     #[test]
     fn failed_write_asks_for_a_retry_until_one_lands() {
         let t = temp("retry");
-        // `own` sits under a regular file, so every write fails.
+        // The folder sits under a regular file, so every write fails.
         std::fs::write(t.0.join("blocker"), "x").unwrap();
-        let data = DataPaths::new(t.0.join("legacy"), t.0.join("blocker/own"));
+        let data = DataPaths::new(t.0.join("blocker/kimbo"));
         let w = SessionWriter::new(data.clone());
         let s = session(vec![("main", window(&["/a"], 0))]);
         assert!(!w.take_failed(), "nothing failed yet");

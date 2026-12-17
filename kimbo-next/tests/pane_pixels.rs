@@ -783,7 +783,7 @@ fn single_pane_outlined_with_the_setting() {
         cx.update(|cx| {
             kimbo_next::settings::store::install(
                 cx,
-                Some(kimbo_next::data::DataPaths::from_home(&home)),
+                Some(kimbo_next::data::DataPaths::for_home(&home)),
             );
             look::install(
                 cx,

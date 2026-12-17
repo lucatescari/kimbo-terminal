@@ -1,21 +1,19 @@
 //! The rate-limit snapshot Claude's status line leaves for the HUD.
 //!
-//! Kimbo Next's own folder first, else today's (read only). The snapshot
-//! is stamped with the account it was captured under; the HUD checks that
+//! Read from Kimbo's data folder. The snapshot is stamped with the account it was captured under; the HUD checks that
 //! stamp ([`super::hud::hud_segments`]).
 
 use kimbo_claude_statusline::RateLimits;
 
 use crate::data::DataPaths;
 
-/// The snapshot's file name, in both data folders.
+/// The snapshot's file name, in the data folder.
 pub const RATE_LIMITS_FILE: &str = "claude-rate-limits.json";
 /// Largest snapshot read: another program writes it.
 pub(crate) const RATE_LIMITS_CAP: u64 = 64 * 1024;
 
-/// The rate-limit snapshot from the own folder, else today's. `None` when
-/// neither is there, or the one found is corrupt, too big or not a regular
-/// file (a bad own file never falls back to today's). Blocking file I/O.
+/// The rate-limit snapshot from the data folder. `None` when it is not
+/// there, or is corrupt, too big or not a regular file. Blocking file I/O.
 pub fn read_rate_limits(data: &DataPaths) -> Option<RateLimits> {
     let body = data.read_capped(RATE_LIMITS_FILE, RATE_LIMITS_CAP).ok()??;
     serde_json::from_slice(&body).ok()
@@ -42,8 +40,8 @@ mod tests {
             Tmp(dir)
         }
 
-        fn put(&self, data: &DataPaths, own: bool, body: &[u8]) {
-            let dir = if own { data.own() } else { data.legacy() };
+        fn put(&self, data: &DataPaths, body: &[u8]) {
+            let dir = data.dir();
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join(RATE_LIMITS_FILE), body).unwrap();
         }
@@ -62,32 +60,21 @@ mod tests {
     }
 
     #[test]
-    fn own_cache_wins_over_todays() {
+    fn the_cache_is_read_unless_bad() {
         let tmp = Tmp::new();
-        let data = DataPaths::from_home(&tmp.0);
+        let data = DataPaths::for_home(&tmp.0);
         assert_eq!(read_rate_limits(&data), None);
-        // Only today's.
-        tmp.put(&data, false, snapshot(10).as_bytes());
-        let got = read_rate_limits(&data).expect("legacy read");
-        assert_eq!(got.five_hour.unwrap().used_percentage, 10);
+        tmp.put(&data, snapshot(70).as_bytes());
+        let got = read_rate_limits(&data).expect("read");
+        assert_eq!(got.five_hour.unwrap().used_percentage, 70);
         assert_eq!(got.account_email.as_deref(), Some("a@x"));
-        // Own wins.
-        tmp.put(&data, true, snapshot(70).as_bytes());
-        assert_eq!(
-            read_rate_limits(&data)
-                .unwrap()
-                .five_hour
-                .unwrap()
-                .used_percentage,
-            70
-        );
-        // A corrupt own file gives None, not today's.
-        tmp.put(&data, true, b"{ torn");
+        // A corrupt file gives None.
+        tmp.put(&data, b"{ torn");
         assert_eq!(read_rate_limits(&data), None);
-        // An oversized own file is not read.
+        // An oversized file is not read.
         let mut big = snapshot(70).into_bytes();
         big.extend(std::iter::repeat_n(b' ', RATE_LIMITS_CAP as usize));
-        tmp.put(&data, true, &big);
+        tmp.put(&data, &big);
         assert_eq!(read_rate_limits(&data), None);
     }
 }

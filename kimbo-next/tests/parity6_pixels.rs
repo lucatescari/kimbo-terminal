@@ -692,7 +692,7 @@ fn skin_switch_redraws_the_mascot_in_two_windows() {
     cx.update(|cx| {
         kimbo_next::settings::store::install(
             cx,
-            Some(kimbo_next::data::DataPaths::from_home(&home)),
+            Some(kimbo_next::data::DataPaths::for_home(&home)),
         );
         kimbo_next::mascot::view::take_app_start(cx);
         cx.set_reduce_motion(true);

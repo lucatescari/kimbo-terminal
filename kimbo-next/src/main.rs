@@ -1,5 +1,5 @@
 fn main() {
-    // `--cli ...`: the command line tool (`packaging/bin/kimbo-next`),
+    // `--cli ...`: the command line tool (`packaging/bin/kimbo`),
     // before anything else and before gpui: it hands folders to the app
     // with `/usr/bin/open` and never opens a window itself.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();

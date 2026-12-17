@@ -3,17 +3,17 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Kimbo Next</string>
+	<string>Kimbo</string>
 	<key>CFBundleDisplayName</key>
-	<string>Kimbo Next</string>
+	<string>Kimbo</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.kimbo.terminal.next</string>
+	<string>com.kimbo.terminal</string>
 	<key>CFBundleExecutable</key>
-	<string>kimbo-next</string>
+	<string>kimbo</string>
 	<key>CFBundleIconFile</key>
-	<string>KimboNext</string>
+	<string>Kimbo</string>
 	<key>CFBundleIconName</key>
-	<string>KimboNext</string>
+	<string>Kimbo</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -26,6 +26,8 @@
 	<string>13.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Luca Tescari</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
@@ -34,10 +36,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>Kimbo Next folder link</string>
+			<string>Kimbo folder link</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>kimbo-next</string>
+				<string>kimbo</string>
 			</array>
 		</dict>
 	</array>

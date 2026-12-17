@@ -354,7 +354,7 @@ async fn switching_themes_recolours_the_title_bar(cx: &mut TestAppContext) {
         let home = cx.global::<TempHome>().0.clone();
         kimbo_next::settings::store::install(
             cx,
-            Some(kimbo_next::data::DataPaths::from_home(&home)),
+            Some(kimbo_next::data::DataPaths::for_home(&home)),
         );
     });
     let (handle, mut vcx) = open(cx).await;
@@ -666,15 +666,12 @@ async fn window_shortcuts_reach_the_window_controls(cx: &mut TestAppContext) {
     assert_eq!(calls(&vcx_a, a.into()), vec![WindowControl::Close]);
 }
 
-/// The window reports "Kimbo Next" to the OS (Mission Control, Window menu).
+/// The window reports "Kimbo" to the OS (Mission Control, Window menu).
 #[gpui::test]
-fn window_title_is_kimbo_next(cx: &mut TestAppContext) {
+fn window_title_is_kimbo(cx: &mut TestAppContext) {
     install(cx);
     let options = cx.update(|cx| main_window_options(cx));
-    assert_eq!(
-        options.titlebar.unwrap().title.as_deref(),
-        Some("Kimbo Next")
-    );
+    assert_eq!(options.titlebar.unwrap().title.as_deref(), Some("Kimbo"));
 }
 
 /// Choosing each Window menu item does what its title says. gpui's menu

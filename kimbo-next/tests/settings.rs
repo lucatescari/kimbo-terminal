@@ -91,7 +91,7 @@ fn install_full(
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo_next::settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        kimbo_next::settings::store::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;
@@ -933,7 +933,7 @@ fn wait_saved(vcx: &mut VisualTestContext) {
 
 /// The own config.toml as written.
 fn own_config(home: &std::path::Path) -> kimbo_config::AppConfig {
-    let path = home.join("Library/Application Support/kimbo-next/config.toml");
+    let path = home.join("Library/Application Support/kimbo/config.toml");
     let text = std::fs::read_to_string(path).expect("own config.toml");
     toml::from_str(&text).expect("own config.toml parses")
 }
@@ -1276,11 +1276,17 @@ fn switch_off(vcx: &mut VisualTestContext, label: &str) -> bool {
     }
 }
 
-/// The own ui-prefs.json as written.
+/// The prefs in ui-prefs.json as written: the `prefs` object of the
+/// wrapped shape a fresh file has, or the whole object of a flat file.
 fn own_prefs(home: &std::path::Path) -> serde_json::Value {
-    let path = home.join("Library/Application Support/kimbo-next/ui-prefs.json");
-    let text = std::fs::read_to_string(path).expect("own ui-prefs.json");
-    serde_json::from_str(&text).expect("own ui-prefs.json parses")
+    let path = home.join("Library/Application Support/kimbo/ui-prefs.json");
+    let text = std::fs::read_to_string(path).expect("ui-prefs.json");
+    let mut v: serde_json::Value = serde_json::from_str(&text).expect("ui-prefs.json parses");
+    if v.get("version").is_some() && v.get("prefs").is_some() {
+        v["prefs"].take()
+    } else {
+        v
+    }
 }
 
 fn current_settings(vcx: &mut VisualTestContext) -> kimbo_next::settings::model::Settings {
@@ -1608,7 +1614,7 @@ fn open_appearance(
     open_settings(vcx, handle)
 }
 
-/// A legacy theme file `ocean.json` in today's themes folder.
+/// A Kimbo 1 format theme file `ocean.json` in the themes folder.
 fn write_ocean(home: &std::path::Path) {
     let dir = home.join("Library/Application Support/kimbo/themes");
     std::fs::create_dir_all(&dir).unwrap();
@@ -2453,9 +2459,8 @@ async fn reset_restores_every_shortcut(cx: &mut TestAppContext) {
     assert_eq!(caps(&mut vcx, &view, "new_tab"), "⌘ T");
     assert_eq!(caps(&mut vcx, &view, "clear"), "⌘ L");
     wait_saved(&mut vcx);
-    let text =
-        std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/config.toml"))
-            .unwrap();
+    let text = std::fs::read_to_string(home.join("Library/Application Support/kimbo/config.toml"))
+        .unwrap();
     assert!(own_config(&home).keybindings.bindings.is_empty(), "{text}");
     press(&mut vcx, "cmd-t");
     assert_eq!(tab_count(&mut vcx, a), 2, "⌘T opens a tab again");
@@ -2708,7 +2713,7 @@ async fn palette_scans_the_new_list_at_once(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(kimbo_next::palette::projects::ProjectSource {
             home: home.clone(),
-            paths: DataPaths::from_home(&decoy),
+            paths: DataPaths::for_home(&decoy),
         })
     });
     let (a, mut vcx) = open(cx).await;
@@ -2748,9 +2753,8 @@ async fn auto_detect_toggle_saves(cx: &mut TestAppContext) {
         "window B's page follows"
     );
     wait_saved(&mut vcx);
-    let text =
-        std::fs::read_to_string(home.join("Library/Application Support/kimbo-next/config.toml"))
-            .unwrap();
+    let text = std::fs::read_to_string(home.join("Library/Application Support/kimbo/config.toml"))
+        .unwrap();
     let table: toml::Table = toml::from_str(&text).unwrap();
     assert_eq!(
         table["workspace"]["auto_detect"].as_bool(),
@@ -2935,8 +2939,7 @@ async fn shell_integration_writes_scripts_and_copies_the_line(cx: &mut TestAppCo
     });
     let view = open_page(&mut vcx, a, SettingsPage::Kimbo);
     assert_eq!(value_shown(&mut vcx, &view, "shell-source"), None);
-    let own = home.join("Library/Application Support/kimbo-next");
-    let legacy = home.join("Library/Application Support/kimbo");
+    let own = home.join("Library/Application Support/kimbo");
     let script = own.join("shell/kimbo-init.zsh");
     assert!(!script.exists());
 
@@ -2978,7 +2981,6 @@ async fn shell_integration_writes_scripts_and_copies_the_line(cx: &mut TestAppCo
 
     wait_saved(&mut vcx);
     assert!(own_config(&home).kimbo.shell_integration);
-    assert!(!legacy.exists(), "today's folder untouched");
 }
 
 #[gpui::test]
@@ -2992,7 +2994,7 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
     );
     assert_eq!(
         value_shown(&mut vcx, &view, "about-name").as_deref(),
-        Some("Kimbo Next")
+        Some("Kimbo")
     );
     assert_eq!(
         value_shown(&mut vcx, &view, "about-version").as_deref(),
@@ -3031,47 +3033,24 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         "Click 'Check for updates' to check."
     );
     click_on(&mut vcx, "button:Check for updates");
-    let release_page = if cfg!(feature = "crossover") {
-        // The crossover build is today's app (plan 6 decision 14): the
-        // channel chips are live and save, Unstable shows today's note,
-        // the release page follows the channel, and Reinstall latest
-        // stable is offered.
-        assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
-        let saves = saves_run(&mut vcx);
-        click_on(&mut vcx, "chip:Unstable");
-        wait_saved(&mut vcx);
-        assert_eq!(
-            current_settings(&mut vcx).config.updates.channel,
-            "unstable"
-        );
-        assert!(saves_run(&mut vcx) > saves, "the channel saved");
-        assert_eq!(
-            description_of(&mut vcx, &view, "Update channel"),
-            "Unstable builds are preview releases and may be rough."
-        );
-        bounds(&mut vcx, "button:Reinstall latest stable");
-        "https://github.com/lucatescari/kimbo-terminal/releases/tag/unstable"
-    } else {
-        // The preview follows only the next channel: its chips stay
-        // disabled, with the note, whatever the config says, and it never
-        // replaces itself.
-        let saves = saves_run(&mut vcx);
-        click_on(&mut vcx, "chip:Unstable");
-        assert_eq!(current_settings(&mut vcx).config.updates.channel, "stable");
-        assert_eq!(saves_run(&mut vcx), saves, "no save");
-        let note = "Kimbo Next previews update from the next channel.";
-        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
-        vcx.update(|_, cx| {
-            kimbo_next::settings::update(cx, |s| s.config.updates.channel = "unstable".into())
-        });
-        draw(&mut vcx);
-        assert_eq!(description_of(&mut vcx, &view, "Update channel"), note);
-        assert!(
-            vcx.debug_bounds("button:Reinstall latest stable").is_none(),
-            "the preview offers no reinstall"
-        );
-        "https://github.com/lucatescari/kimbo-terminal/releases/tag/next"
-    };
+    // The channel chips are live and save, Unstable shows its note, the
+    // release page follows the channel, and Reinstall latest stable is
+    // offered.
+    assert_eq!(description_of(&mut vcx, &view, "Update channel"), "");
+    let saves = saves_run(&mut vcx);
+    click_on(&mut vcx, "chip:Unstable");
+    wait_saved(&mut vcx);
+    assert_eq!(
+        current_settings(&mut vcx).config.updates.channel,
+        "unstable"
+    );
+    assert!(saves_run(&mut vcx) > saves, "the channel saved");
+    assert_eq!(
+        description_of(&mut vcx, &view, "Update channel"),
+        "Unstable builds are preview releases and may be rough."
+    );
+    bounds(&mut vcx, "button:Reinstall latest stable");
+    let release_page = "https://github.com/lucatescari/kimbo-terminal/releases/tag/unstable";
 
     // Auto-update saves.
     click_on(&mut vcx, "switch:Auto-update");
@@ -3081,10 +3060,8 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
     assert_eq!(vcx.opened_url().as_deref(), Some(release_page));
 }
 
-/// Today's rows of the Claude Code page, in order (the preview's copy
-/// for the rows that write Claude's config).
+/// Today's rows of the Claude Code page, in order.
 fn claude_rows() -> Vec<(String, String)> {
-    let crossover = cfg!(feature = "crossover");
     [
         (
             "Show Claude HUD when claude is running",
@@ -3100,11 +3077,7 @@ fn claude_rows() -> Vec<(String, String)> {
         ),
         (
             "Show Claude rate limits",
-            if crossover {
-                "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config."
-            } else {
-                "Kimbo Next shows limits when Kimbo's rate-limit shim is installed. Turn it on in Kimbo's Settings."
-            },
+            "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.",
         ),
         (
             "Open branches and forks automatically",
@@ -3128,11 +3101,7 @@ fn claude_rows() -> Vec<(String, String)> {
         ),
         (
             "Hooks install state",
-            if crossover {
-                "Kimbo hooks into Claude Code's Stop and Notification events."
-            } else {
-                "Claude notifications arrive in Kimbo Next when it replaces Kimbo."
-            },
+            "Kimbo hooks into Claude Code's Stop and Notification events.",
         ),
         ("Account info", "Re-runs claude auth status."),
     ]
@@ -3308,81 +3277,6 @@ async fn hud_switches_apply_live_in_two_windows(cx: &mut TestAppContext) {
     wait_saved(&mut vcx_a);
     assert_eq!(own_prefs(&home)["claudeHudEnabled"], false);
     let _ = view;
-}
-
-/// The preview writes nothing of Claude's: the rate-limit and
-/// notification switches are disabled and clicking them changes nothing,
-/// the hooks row has no button, and nothing appears under `.claude`.
-#[cfg(not(feature = "crossover"))]
-#[gpui::test]
-async fn preview_disables_shared_writes(cx: &mut TestAppContext) {
-    use kimbo_next::settings::model::Tri;
-    let home = install(cx);
-    let (a, mut vcx) = open(cx).await;
-    let view = open_page(&mut vcx, a, SettingsPage::ClaudeCode);
-    let saves = saves_run(&mut vcx);
-    for label in [
-        "Show Claude rate limits",
-        "Notify on turn finished",
-        "Notify on permission needed",
-        "Play sound on macOS notification",
-    ] {
-        assert!(switch_off(&mut vcx, label), "{label}");
-        click_on(&mut vcx, &format!("switch:{label}"));
-        assert!(switch_off(&mut vcx, label), "{label} flipped");
-    }
-    let p = current_settings(&mut vcx).prefs;
-    assert_eq!(
-        (
-            p.claude_rate_limits_enabled,
-            p.notify_on_stop,
-            p.notify_on_permission,
-            p.notify_sound_enabled
-        ),
-        (Tri::Unset, Tri::Unset, Tri::Unset, false)
-    );
-    assert_eq!(saves_run(&mut vcx), saves, "a save ran");
-    assert_eq!(
-        value_shown(&mut vcx, &view, "Hooks install state").as_deref(),
-        Some("Not available in the preview")
-    );
-    bounds(&mut vcx, "claude-hooks-status");
-    for label in ["Install", "Reinstall", "Uninstall"] {
-        assert!(
-            vcx.debug_bounds(selector(format!("button:{label}")))
-                .is_none(),
-            "a {label} button in the preview"
-        );
-    }
-    // None of those switches is a tab stop: Tab through the page.
-    vcx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
-    draw(&mut vcx);
-    let mut stops = Vec::new();
-    for _ in 0..60 {
-        vcx.simulate_keystrokes("tab");
-        draw(&mut vcx);
-        if let Some(label) = focused_control(&mut vcx, &view) {
-            stops.push(label);
-        }
-        if vcx.update(|window, cx| view.read(cx).close_focused(window)) {
-            break;
-        }
-    }
-    assert_eq!(
-        stops,
-        [
-            "Show Claude HUD when claude is running",
-            "Show extended fields",
-            "Show subscription plan",
-            "Open branches and forks automatically",
-            "Open it in",
-            "Account info",
-        ]
-    );
-    assert!(
-        !home.join(".claude").exists(),
-        "something wrote under .claude"
-    );
 }
 
 #[gpui::test]
@@ -3581,7 +3475,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
             ),
             (
                 "Config file".to_string(),
-                "~/Library/Application Support/kimbo-next/config.toml".to_string()
+                "~/Library/Application Support/kimbo/config.toml".to_string()
             ),
             (
                 "Reset all settings".to_string(),
@@ -3591,7 +3485,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
                 "Command line tool".to_string(),
                 // The description, then the status line.
                 format!(
-                    "Open folders in Kimbo Next from any terminal with {} <folder>.Not installed",
+                    "Open folders in Kimbo from any terminal with {} <folder>.Not installed",
                     kimbo_next::cli::CLI_NAME
                 )
             ),
@@ -3613,7 +3507,7 @@ async fn advanced_controls_apply_live(cx: &mut TestAppContext) {
     );
     assert_eq!(
         value_shown(&mut vcx_a, &view, "Config file").as_deref(),
-        Some("~/Library/Application Support/kimbo-next/config.toml")
+        Some("~/Library/Application Support/kimbo/config.toml")
     );
 
     type_number(&mut vcx_a, "Scrollback lines", "2000");
@@ -3676,13 +3570,13 @@ async fn open_in_editor_materialises_the_own_file(cx: &mut TestAppContext) {
     let (a, mut vcx) = open(cx).await;
     vcx.update(|_, cx| kimbo_next::settings::update(cx, |s| s.config.font.size = 15.0));
     wait_saved(&mut vcx);
-    let own = home.join("Library/Application Support/kimbo-next/config.toml");
+    let own = home.join("Library/Application Support/kimbo/config.toml");
     std::fs::remove_file(&own).expect("setup: the save wrote it");
     let runs = saves_run(&mut vcx);
     open_advanced(&mut vcx, a);
     click_on(&mut vcx, "button:Open in editor");
     settle(&mut vcx);
-    assert!(own.exists(), "the own config.toml is written first");
+    assert!(own.exists(), "config.toml is written first");
     assert_eq!(
         saves_run(&mut vcx),
         runs + 1,
@@ -3708,7 +3602,7 @@ async fn open_in_editor_materialises_the_own_file(cx: &mut TestAppContext) {
 async fn open_in_editor_reports_a_failed_write(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let home = install(cx);
-    let own_dir = home.join("Library/Application Support/kimbo-next");
+    let own_dir = home.join("Library/Application Support/kimbo");
     std::fs::create_dir_all(&own_dir).unwrap();
     let _ = std::fs::remove_file(own_dir.join("config.toml"));
     std::fs::set_permissions(&own_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
@@ -3725,7 +3619,7 @@ async fn open_in_editor_reports_a_failed_write(cx: &mut TestAppContext) {
     let detail = toasts[0].detail.clone().unwrap_or_default();
     assert!(
         detail.starts_with(&format!("{}\n", own.display())),
-        "the detail starts with the own path: {detail:?}"
+        "the detail starts with the path: {detail:?}"
     );
     assert!(
         detail.len() > own.display().to_string().len() + 1,
@@ -3742,22 +3636,6 @@ async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
         std::fs::write(today.join("config.toml"), "[scrollback]\nlines = 5000\n").unwrap();
         std::fs::write(today.join("ui-prefs.json"), r#"{"confirmQuit": false}"#).unwrap();
     });
-    let today = home.join("Library/Application Support/kimbo");
-    let snapshot = |dir: &std::path::Path| {
-        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| {
-                let e = e.unwrap();
-                (
-                    e.file_name().to_string_lossy().into_owned(),
-                    std::fs::read(e.path()).unwrap(),
-                )
-            })
-            .collect();
-        files.sort();
-        files
-    };
-    let legacy_before = snapshot(&today);
     let (a, mut vcx) = open(cx).await;
     assert_eq!(current_settings(&mut vcx).config.scrollback.lines, 5000);
     vcx.update(|_, cx| {
@@ -3830,11 +3708,13 @@ async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
         vcx.update(|_, cx| view.read(cx).page()),
         SettingsPage::Advanced
     );
-    // Both own files hold the defaults, so today's are no longer read.
-    let own = home.join("Library/Application Support/kimbo-next");
+    // Both files hold the defaults.
     assert_eq!(own_config(&home).scrollback.lines, 10000);
-    assert!(own.join("ui-prefs.json").exists(), "ui-prefs.json written");
-    assert_eq!(snapshot(&today), legacy_before, "today's folder unchanged");
+    assert_eq!(
+        own_prefs(&home)["confirmQuit"],
+        true,
+        "ui-prefs.json written"
+    );
 
     vcx.simulate_keystrokes("escape");
     settle(&mut vcx);
@@ -3844,9 +3724,8 @@ async fn reset_asks_first_and_applies_defaults(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, a), tabs + 1, "⌘T is New Tab again");
 }
 
-/// The Privacy row is live: a click saves `[telemetry] enabled` to the own
+/// The Privacy row is live: a click saves `[telemetry] enabled` to
 /// config.toml and says the change applies after a restart (info, 2.5 s).
-/// Today's file, which showed the old value, is left alone.
 #[gpui::test]
 async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
     let home = install(cx);
@@ -3861,10 +3740,7 @@ async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
     click_on(&mut vcx, &format!("switch:{CRASH}"));
     wait_saved(&mut vcx);
     assert!(!switch_off(&mut vcx, CRASH), "now on");
-    assert!(
-        own_config(&home).telemetry.enabled,
-        "saved to the own config.toml"
-    );
+    assert!(own_config(&home).telemetry.enabled, "saved to config.toml");
     let toasts = all_toasts(&mut vcx, a);
     assert_eq!(toasts.len(), 1, "one toast: {toasts:?}");
     assert_eq!(toasts[0].kind, kimbo_next::toast::ToastKind::Info);
@@ -3874,12 +3750,6 @@ async fn privacy_toggle_saves_and_says_restart(cx: &mut TestAppContext) {
         .update(&mut vcx, |root, _, _| root.toast_durations())
         .expect("window open");
     assert_eq!(shown, [Some(Duration::from_millis(2500))]);
-    assert!(
-        !home
-            .join("Library/Application Support/kimbo/config.toml")
-            .exists(),
-        "today's folder untouched"
-    );
 
     // Turning off applies at once: a live client (as `telemetry::init`
     // made at launch) stops sending, and no restart toast.
@@ -3918,7 +3788,7 @@ async fn advanced_row_installs(cx: &mut TestAppContext) {
     use kimbo_next::cli::{CliPaths, CLI_NAME};
     let home = install(cx);
     let link_dir = home.join("bin");
-    let launcher = home.join("Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+    let launcher = home.join("Kimbo.app/Contents/Resources/bin/kimbo");
     std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
     std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
     cx.update(|cx| {
@@ -4122,7 +3992,7 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
 /// your Kimbo" section,
 /// Advanced's "Command line" section and About's "Update channel" and
 /// "Releases" rows. Today's "Tab style" row
-/// has no Kimbo Next setting yet, so it is not drawn.
+/// has no Kimbo 2 setting yet, so it is not drawn.
 #[gpui::test]
 async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
     install(cx);
@@ -4282,7 +4152,7 @@ async fn app_icon_light_is_set_at_launch(cx: &mut TestAppContext) {
     let seen = set.clone();
     cx.update(|cx| kimbo_next::app_icon::set_seam(cx, move |icon| seen.lock().unwrap().push(icon)));
     install_with(cx, |home| {
-        let own = home.join("Library/Application Support/kimbo-next");
+        let own = home.join("Library/Application Support/kimbo");
         std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("ui-prefs.json"), r#"{"appIcon": "light"}"#).unwrap();
     });

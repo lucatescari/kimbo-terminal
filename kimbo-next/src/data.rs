@@ -1,23 +1,13 @@
-//! Where Kimbo Next keeps its data.
+//! Where Kimbo keeps its data: one folder,
+//! `~/Library/Application Support/kimbo`.
 //!
-//! Kimbo Next reads the files today's Kimbo wrote (the `legacy` folder, the
-//! Tauri app's config dir) and writes only to its own folder (`own`).
-//!
-//! The rule: reads go through [`DataPaths::read`], which prefers `own` and
-//! falls back to `legacy`. Writes go only through [`DataPaths::write`], which
-//! always lands under `own`. There is no API that writes to `legacy`, and
-//! `scripts/check-data-rule.sh` fails the build on the calls that would
-//! (the shipping app's own config save and install helpers, the notify
-//! socket, the Claude settings hooks). Never touch `~/.kimbo`, `~/.claude`
-//! or `~/Library/WebKit/com.kimbo.terminal` from here.
-//!
-//! The crossover build ("Kimbo", `--features crossover`) replaces today's
-//! app, so it takes today's folder over: [`DataPaths::for_home`] gives it
-//! one shared folder that is both `own` and `legacy`
-//! ([`DataPaths::shared`]). There every write still lands inside that
-//! folder (a symlinked subfolder that leads out of it is refused), and the
-//! files keep today's formats so today's app can read them after a
-//! rollback.
+//! The rule: reads go through [`DataPaths::read`] and writes only through
+//! [`DataPaths::write`], which always lands inside the folder (a
+//! symlinked subfolder that leads out of it is refused).
+//! `scripts/check-data-rule.sh` fails the build on file writes anywhere
+//! else (the listed exemptions aside). Never touch `~/.kimbo` or
+//! `~/Library/WebKit/com.kimbo.terminal` from here. The files keep Kimbo
+//! 1's formats, so Kimbo 1 can still read them after a rollback.
 
 use std::fs;
 use std::io::{self, Write};
@@ -38,7 +28,7 @@ pub const SESSION_FILE: &str = "session.json";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
 
-/// The largest theme file Kimbo Next reads for an import or an install.
+/// The largest theme file Kimbo reads for an import or an install.
 pub const MAX_THEME_BYTES: u64 = 256 * 1024;
 
 /// Why a theme file was not imported.
@@ -111,13 +101,6 @@ fn read_capped(r: impl io::Read) -> Result<Vec<u8>, ImportError> {
     Ok(bytes)
 }
 
-/// Which folder a file was read from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Own,
-    Legacy,
-}
-
 #[cfg(test)]
 thread_local! {
     /// Test hook: the next [`DataPaths::write`] on this thread fails after
@@ -127,12 +110,7 @@ thread_local! {
 
 #[derive(Clone, Debug)]
 pub struct DataPaths {
-    legacy: PathBuf,
-    own: PathBuf,
-    /// One folder for both (the crossover build's takeover of today's
-    /// folder): the "resolves into legacy" refusals do not apply, and
-    /// writes must resolve inside `own` instead.
-    shared: bool,
+    dir: PathBuf,
 }
 
 fn valid_rel(rel: &str) -> bool {
@@ -191,18 +169,6 @@ fn read_regular_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// `root/rel` (`None`: not there).
-fn read_in(root: &Path, rel: &str) -> io::Result<Option<Vec<u8>>> {
-    if !valid_rel(rel) {
-        return Err(invalid(rel));
-    }
-    match fs::read(root.join(rel)) {
-        Ok(b) => Ok(Some(b)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 /// Canonical form of `p`, or of its nearest existing ancestor with the
 /// missing tail re-appended.
 fn canonical_or_ancestor(p: &Path) -> PathBuf {
@@ -223,57 +189,21 @@ fn canonical_or_ancestor(p: &Path) -> PathBuf {
 }
 
 impl DataPaths {
-    pub fn new(legacy: PathBuf, own: PathBuf) -> Self {
-        Self {
-            legacy,
-            own,
-            shared: false,
-        }
+    /// The data folder `dir` (a temp folder in tests).
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
     }
 
-    /// One folder that is both `own` and `legacy`: the crossover build's
-    /// takeover of today's folder.
-    pub fn shared(dir: PathBuf) -> Self {
-        Self {
-            legacy: dir.clone(),
-            own: dir,
-            shared: true,
-        }
-    }
-
-    /// The preview's two folders: today's (`kimbo`, read only) and its own
-    /// (`kimbo-next`).
-    pub fn from_home(home: &Path) -> Self {
-        let base = home.join("Library/Application Support");
-        Self::new(base.join("kimbo"), base.join("kimbo-next"))
-    }
-
-    /// This build's folders: [`DataPaths::from_home`] for the preview,
-    /// today's folder shared ([`DataPaths::shared`]) for the crossover
-    /// build, which replaces today's app.
+    /// Kimbo's data folder under `home`:
+    /// `~/Library/Application Support/kimbo`.
     pub fn for_home(home: &Path) -> Self {
-        if cfg!(feature = "crossover") {
-            Self::shared(home.join("Library/Application Support/kimbo"))
-        } else {
-            Self::from_home(home)
-        }
+        Self::new(home.join("Library/Application Support/kimbo"))
     }
 
-    /// Whether `own` and `legacy` are one folder ([`DataPaths::shared`]).
-    pub fn is_shared(&self) -> bool {
-        self.shared
-    }
-
-    /// Refuses `path` when it resolves where this build may not write:
-    /// into `legacy` (two folders), or outside `own` (shared).
+    /// Refuses `path` when it resolves outside the data folder.
     fn check_writable(&self, path: &Path, what: &str) -> Result<()> {
-        let real = canonical_or_ancestor(path);
-        if self.shared {
-            if !real.starts_with(canonical_or_ancestor(&self.own)) {
-                bail!("{what} resolves outside the data dir");
-            }
-        } else if real.starts_with(canonical_or_ancestor(&self.legacy)) {
-            bail!("{what} resolves into the legacy data dir");
+        if !canonical_or_ancestor(path).starts_with(canonical_or_ancestor(&self.dir)) {
+            bail!("{what} resolves outside the data dir");
         }
         Ok(())
     }
@@ -284,111 +214,78 @@ impl DataPaths {
     }
 
     /// [`DataPaths::for_home`] for a `HOME` value; `None` when it is unset
-    /// or empty (an empty HOME would point at folders relative to wherever
+    /// or empty (an empty HOME would point at a folder relative to wherever
     /// the app was started).
     pub fn from_home_var(home: Option<std::ffi::OsString>) -> Option<Self> {
         let home = home.filter(|h| !h.is_empty())?;
         Some(Self::for_home(Path::new(&home)))
     }
 
-    pub fn legacy(&self) -> &Path {
-        &self.legacy
+    /// The data folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
-    pub fn own(&self) -> &Path {
-        &self.own
-    }
-
-    /// The file from `own` if it exists, else from `legacy`, else `None`.
+    /// The file `rel` in the data folder (`None`: not there).
     pub fn read(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        Ok(self.read_with_source(rel)?.map(|(b, _)| b))
+        if !valid_rel(rel) {
+            return Err(invalid(rel));
+        }
+        match fs::read(self.dir.join(rel)) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
-    /// [`DataPaths::read`], also naming the folder the bytes came from.
-    pub fn read_with_source(&self, rel: &str) -> io::Result<Option<(Vec<u8>, Source)>> {
-        if let Some(b) = self.read_own(rel)? {
-            return Ok(Some((b, Source::Own)));
-        }
-        if self.shared {
-            return Ok(None);
-        }
-        Ok(self.read_legacy(rel)?.map(|b| (b, Source::Legacy)))
-    }
-
-    /// [`DataPaths::read`] for a file another program writes: the file
-    /// from `own` if it is there, else from `legacy`, only as a regular
-    /// file of at most `cap` bytes (a FIFO does not block). An own file
-    /// that is too big or not a regular file is an error, never a reason
-    /// to read `legacy`.
+    /// [`DataPaths::read`] for a file another program writes: only as a
+    /// regular file of at most `cap` bytes (a FIFO does not block). A file
+    /// that is too big or not a regular file is an error.
     pub fn read_capped(&self, rel: &str, cap: u64) -> io::Result<Option<Vec<u8>>> {
         if !valid_rel(rel) {
             return Err(invalid(rel));
         }
-        if let Some(b) = read_regular_capped(&self.own.join(rel), cap)? {
-            return Ok(Some(b));
-        }
-        if self.shared {
-            return Ok(None);
-        }
-        read_regular_capped(&self.legacy.join(rel), cap)
+        read_regular_capped(&self.dir.join(rel), cap)
     }
 
-    /// `own/rel` as a path. Only inside Kimbo Next's own folder: a name
-    /// with `..`, a leading `/` or an empty part gives `None`. Never
-    /// legacy. Callers that touch the file system through it also refuse
-    /// symlinked folders on the way ([`DataPaths::list_own`],
-    /// [`DataPaths::remove_own`]).
-    pub fn own_path(&self, rel: &str) -> Option<PathBuf> {
-        valid_rel(rel).then(|| self.own.join(rel))
+    /// `dir/rel` as a path. Only inside the data folder: a name with
+    /// `..`, a leading `/` or an empty part gives `None`. Callers that
+    /// touch the file system through it also refuse symlinked folders on
+    /// the way ([`DataPaths::list`], [`DataPaths::remove`]).
+    pub fn path(&self, rel: &str) -> Option<PathBuf> {
+        valid_rel(rel).then(|| self.dir.join(rel))
     }
 
-    /// The file from `own` only (`None`: not there). For settings that
-    /// layer the two folders key by key.
-    pub fn read_own(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        read_in(&self.own, rel)
-    }
-
-    /// The file from `legacy` only (`None`: not there). Read only.
-    pub fn read_legacy(&self, rel: &str) -> io::Result<Option<Vec<u8>>> {
-        read_in(&self.legacy, rel)
-    }
-
-    /// Where the look's theme files are: `own/themes` first, then
-    /// `legacy/themes` (read only).
+    /// Where the look's theme files are: `dir/themes`.
     pub fn theme_dirs(&self) -> ThemeDirs {
         ThemeDirs {
-            own: self.own.join(THEMES_DIR),
-            // Shared: one folder, listed once.
-            kimbo: (!self.shared).then(|| self.legacy.join(THEMES_DIR)),
+            own: self.dir.join(THEMES_DIR),
+            kimbo: None,
         }
     }
 
-    /// Creates the own folder when it is missing (the settings watcher
-    /// needs it to exist), with [`DataPaths::write`]'s check that it does
-    /// not resolve into `legacy`.
-    pub fn ensure_own_dir(&self) -> Result<()> {
-        self.check_writable(&self.own, "own data dir")?;
-        fs::create_dir_all(&self.own).context("could not create the data dir")?;
-        self.check_writable(&self.own, "own data dir")?;
+    /// Creates the data folder when it is missing (the settings watcher
+    /// needs it to exist).
+    pub fn ensure_dir(&self) -> Result<()> {
+        fs::create_dir_all(&self.dir).context("could not create the data dir")?;
         Ok(())
     }
 
-    /// Writes `bytes` to `own/rel` through a temp file and a rename.
+    /// Writes `bytes` to `dir/rel` through a temp file and a rename.
     pub fn write(&self, rel: &str, bytes: &[u8]) -> Result<()> {
         if !valid_rel(rel) {
             bail!("bad relative path {rel:?}");
         }
-        self.check_writable(&self.own, "own data dir")?;
-        let dest = self.own.join(rel);
+        let dest = self.dir.join(rel);
         let dir = dest.parent().context("no parent dir")?;
         let name = dest
             .file_name()
             .context("no file name")?
             .to_string_lossy()
             .into_owned();
-        // A subfolder of `own` may be a symlink into `legacy` (for example
-        // own/themes pointing at legacy/themes). Check where the parent
-        // really is before creating anything, and again once it exists.
+        // A subfolder may be a symlink that leads out of the data folder.
+        // Check where the parent really is before creating anything, and
+        // again once it exists.
         let what = format!("{rel:?}");
         self.check_writable(dir, &what)?;
         fs::create_dir_all(dir).context("could not create the data dir")?;
@@ -411,9 +308,9 @@ impl DataPaths {
         result
     }
 
-    /// Refuses when a folder on the way to `own/rel` (the last part
+    /// Refuses when a folder on the way to `dir/rel` (the last part
     /// included when `include_last`) is a symlink, or resolves outside
-    /// the own folder.
+    /// the data folder.
     fn refuse_symlinked(&self, rel: &str, include_last: bool) -> io::Result<()> {
         let parts: Vec<_> = Path::new(rel).components().collect();
         let upto = if include_last {
@@ -421,7 +318,7 @@ impl DataPaths {
         } else {
             parts.len().saturating_sub(1)
         };
-        let mut cur = self.own.clone();
+        let mut cur = self.dir.clone();
         for c in &parts[..upto] {
             cur.push(c);
             match fs::symlink_metadata(&cur) {
@@ -436,20 +333,20 @@ impl DataPaths {
                 Err(e) => return Err(e),
             }
         }
-        if !canonical_or_ancestor(&cur).starts_with(canonical_or_ancestor(&self.own)) {
+        if !canonical_or_ancestor(&cur).starts_with(canonical_or_ancestor(&self.dir)) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{rel:?} resolves outside the own data dir"),
+                format!("{rel:?} resolves outside the data dir"),
             ));
         }
         Ok(())
     }
 
-    /// The file names (not folders) directly inside `own/dir`; empty when
-    /// the folder is not there. Own folder only.
-    pub fn list_own(&self, dir: &str) -> io::Result<Vec<String>> {
-        let path = self.own_path(dir).ok_or_else(|| invalid(dir))?;
-        self.refuse_symlinked(dir, true)?;
+    /// The file names (not folders) directly inside `dir/sub`; empty when
+    /// the folder is not there.
+    pub fn list(&self, sub: &str) -> io::Result<Vec<String>> {
+        let path = self.path(sub).ok_or_else(|| invalid(sub))?;
+        self.refuse_symlinked(sub, true)?;
         let entries = match fs::read_dir(path) {
             Ok(e) => e,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -468,23 +365,16 @@ impl DataPaths {
         Ok(names)
     }
 
-    /// Deletes the file `own/rel` (already gone is fine). Own folder only;
-    /// today's folder is never touched. Refused (`PermissionDenied`): an
-    /// absolute `rel`, a `..` part, a symlinked folder on the way or a
-    /// symlink as the file itself, and anything that resolves into the
-    /// legacy folder.
-    pub fn remove_own(&self, rel: &str) -> io::Result<()> {
+    /// Deletes the file `dir/rel` (already gone is fine). Refused
+    /// (`PermissionDenied`): an absolute `rel`, a `..` part, a symlinked
+    /// folder on the way or a symlink as the file itself.
+    pub fn remove(&self, rel: &str) -> io::Result<()> {
         let denied =
             |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, format!("{rel:?}: {why}"));
         let path = self
-            .own_path(rel)
-            .ok_or_else(|| denied("not inside the own folder"))?;
+            .path(rel)
+            .ok_or_else(|| denied("not inside the data folder"))?;
         self.refuse_symlinked(rel, true)?;
-        if !self.shared
-            && canonical_or_ancestor(&path).starts_with(canonical_or_ancestor(&self.legacy))
-        {
-            return Err(denied("resolves into the legacy data dir"));
-        }
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -493,7 +383,7 @@ impl DataPaths {
     }
 
     /// Validates `src` as a theme and copies its bytes to
-    /// `own/themes/<slug>.json`. The slug is the file stem through
+    /// `themes/<slug>.json`. The slug is the file stem through
     /// [`theme_slug`]. Reads at most [`MAX_THEME_BYTES`]; the file must
     /// parse as a theme in either format and must not take a built-in's
     /// slug. Returns the slug.
@@ -517,7 +407,7 @@ impl DataPaths {
         Ok(slug)
     }
 
-    /// Writes `bytes` as the own theme `slug` after the checks of
+    /// Writes `bytes` as the theme `slug` after the checks of
     /// [`DataPaths::import_theme`]. `slug` must already be a slug (what
     /// [`theme_slug`] gives back unchanged), else [`ImportError::BadName`].
     pub fn install_theme_bytes(&self, slug: &str, bytes: &[u8]) -> Result<(), ImportError> {
@@ -553,23 +443,13 @@ impl DataPaths {
         self.write(CONFIG_FILE, toml::to_string_pretty(config)?.as_bytes())
     }
 
-    /// The saved session: own `session.json`, else today's (v1, read
-    /// only), sanitised ([`session::parse`]). Which folder it came from is
-    /// logged, so a restore from today's file is visible. Read on the UI
-    /// thread at launch, so only a regular file of at most
-    /// [`session::MAX_SESSION_JSON`] (what the parser takes), without
-    /// blocking on a FIFO.
+    /// The saved session from `session.json`, sanitised
+    /// ([`session::parse`]). Read on the UI thread at launch, so only a
+    /// regular file of at most [`session::MAX_SESSION_JSON`] (what the
+    /// parser takes), without blocking on a FIFO.
     pub fn load_session(&self) -> Option<SessionFile> {
         let cap = session::MAX_SESSION_JSON as u64;
-        let read = read_regular_capped(&self.own.join(SESSION_FILE), cap)
-            .map(|b| b.map(|b| (b, Source::Own)))
-            .and_then(|own| match own {
-                Some(found) => Ok(Some(found)),
-                None if self.shared => Ok(None),
-                None => read_regular_capped(&self.legacy.join(SESSION_FILE), cap)
-                    .map(|b| b.map(|b| (b, Source::Legacy))),
-            });
-        let (bytes, source) = match read {
+        let bytes = match read_regular_capped(&self.dir.join(SESSION_FILE), cap) {
             Ok(found) => found?,
             Err(error) => {
                 log::warn!("could not read {SESSION_FILE}: {error}");
@@ -577,21 +457,19 @@ impl DataPaths {
             }
         };
         let parsed = session::parse(&bytes);
-        match (&parsed, source) {
-            (Some(_), Source::Legacy) => log::info!("session restored from today's Kimbo"),
-            (None, _) => log::warn!("{source:?} {SESSION_FILE} is not a session, ignored"),
-            _ => {}
+        if parsed.is_none() {
+            log::warn!("{SESSION_FILE} is not a session, ignored");
         }
         parsed
     }
 
-    /// Writes the session to own `session.json` only.
+    /// Writes the session to `session.json`.
     pub fn save_session(&self, session: &SessionFile) -> Result<()> {
         self.write(SESSION_FILE, &session::to_bytes(session))
     }
 }
 
-/// Writes one file of the own folder off the UI thread, one write at a
+/// Writes one file of the data folder off the UI thread, one write at a
 /// time, newest wins: each write takes a number on the UI thread; a write
 /// that finds a newer one already on disk is skipped, so a slow older write
 /// never lands after a newer one, and two writes never share
@@ -697,13 +575,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
-    fn setup(tag: &str) -> (TempDir, DataPaths, PathBuf, PathBuf) {
+    /// A data folder `kimbo` (not created yet) inside a temp folder.
+    fn setup(tag: &str) -> (TempDir, DataPaths, PathBuf) {
         let t = temp(tag);
-        let legacy = t.0.join("legacy");
-        let own = t.0.join("own");
-        fs::create_dir_all(&legacy).unwrap();
-        let p = DataPaths::new(legacy.clone(), own.clone());
-        (t, p, legacy, own)
+        let dir = t.0.join("kimbo");
+        let p = DataPaths::new(dir.clone());
+        (t, p, dir)
     }
     fn theme_json(name: &str) -> String {
         let mut t = JsonTheme::builtin("kimbo-dark").unwrap();
@@ -716,9 +593,9 @@ mod tests {
     /// whole (it is no session either way).
     #[test]
     fn load_session_skips_fifos_and_oversized_files() {
-        let (_t, p, legacy, own) = setup("session-cap");
-        fs::create_dir_all(&own).unwrap();
-        let fifo = own.join(SESSION_FILE);
+        let (_t, p, dir) = setup("session-cap");
+        fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join(SESSION_FILE);
         let made = std::process::Command::new("/usr/bin/mkfifo")
             .arg(&fifo)
             .status()
@@ -748,17 +625,17 @@ mod tests {
         // Over the cap, valid JSON padded with spaces: not read, no session.
         let mut big = br#"{"version":2,"windows":[]}"#.to_vec();
         big.resize(session::MAX_SESSION_JSON + 1, b' ');
-        fs::write(legacy.join(SESSION_FILE), &big).unwrap();
+        fs::write(dir.join(SESSION_FILE), &big).unwrap();
         assert!(p.load_session().is_none());
         assert_eq!(
-            read_regular_capped(&legacy.join(SESSION_FILE), session::MAX_SESSION_JSON as u64)
+            read_regular_capped(&dir.join(SESSION_FILE), session::MAX_SESSION_JSON as u64)
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidData
         );
-        // A session within the cap still loads, from today's folder too.
+        // A session within the cap still loads.
         fs::write(
-            legacy.join(SESSION_FILE),
+            dir.join(SESSION_FILE),
             r#"{"version":2,"windows":[],"savedAt":0}"#,
         )
         .unwrap();
@@ -766,209 +643,166 @@ mod tests {
     }
 
     #[test]
-    fn own_path_list_and_remove_stay_in_own() {
-        let (_t, p, legacy, own) = setup("ownapi");
-        fs::write(legacy.join("keep.txt"), "L").unwrap();
-        for bad in ["", "../x", "/etc/x", "a/../b"] {
-            assert!(p.own_path(bad).is_none(), "{bad:?}");
-            assert!(p.remove_own(bad).is_err(), "{bad:?}");
-            assert!(p.list_own(bad).is_err(), "{bad:?}");
+    fn path_list_and_remove_stay_in_the_folder() {
+        let (t, p, dir) = setup("api");
+        fs::write(t.0.join("keep.txt"), "K").unwrap();
+        for bad in ["", "../x", "/etc/x", "a/../b", "../keep.txt"] {
+            assert!(p.path(bad).is_none(), "{bad:?}");
+            assert!(p.remove(bad).is_err(), "{bad:?}");
+            assert!(p.list(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(p.list_own("d").unwrap(), Vec::<String>::new());
+        assert_eq!(p.list("d").unwrap(), Vec::<String>::new());
         p.write("d/b.txt", b"1").unwrap();
         p.write("d/a.txt", b"2").unwrap();
-        assert_eq!(p.list_own("d").unwrap(), vec!["a.txt", "b.txt"]);
-        p.remove_own("d/a.txt").unwrap();
-        p.remove_own("d/a.txt").unwrap();
-        assert_eq!(p.list_own("d").unwrap(), vec!["b.txt"]);
-        assert!(own.join("d/b.txt").exists());
-        assert_eq!(fs::read(legacy.join("keep.txt")).unwrap(), b"L");
+        assert_eq!(p.list("d").unwrap(), vec!["a.txt", "b.txt"]);
+        p.remove("d/a.txt").unwrap();
+        p.remove("d/a.txt").unwrap();
+        assert_eq!(p.list("d").unwrap(), vec!["b.txt"]);
+        assert!(dir.join("d/b.txt").exists());
+        assert_eq!(p.path("a.txt"), Some(dir.join("a.txt")));
+        assert_eq!(fs::read(t.0.join("keep.txt")).unwrap(), b"K");
     }
 
     #[test]
     fn list_and_remove_refuse_a_symlinked_folder() {
-        let (t, p, _l, own) = setup("ownlink");
+        let (t, p, dir) = setup("link");
         let outside = t.0.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("x.ksb"), "keep").unwrap();
-        fs::create_dir_all(&own).unwrap();
-        std::os::unix::fs::symlink(&outside, own.join("sessions")).unwrap();
-        assert!(p.list_own("sessions").is_err());
-        assert!(p.remove_own("sessions/x.ksb").is_err());
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("sessions")).unwrap();
+        assert!(p.list("sessions").is_err());
+        assert!(p.remove("sessions/x.ksb").is_err());
         assert_eq!(fs::read(outside.join("x.ksb")).unwrap(), b"keep");
     }
 
     #[test]
-    fn read_with_source_names_the_folder() {
-        let (_t, p, legacy, own) = setup("source");
-        assert!(p.read_with_source("a.txt").unwrap().is_none());
-        fs::write(legacy.join("a.txt"), b"L").unwrap();
-        assert_eq!(
-            p.read_with_source("a.txt").unwrap(),
-            Some((b"L".to_vec(), Source::Legacy))
-        );
-        fs::create_dir_all(&own).unwrap();
-        fs::write(own.join("a.txt"), b"O").unwrap();
-        assert_eq!(
-            p.read_with_source("a.txt").unwrap(),
-            Some((b"O".to_vec(), Source::Own))
-        );
-        let e = p.read_with_source("../x").unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
-        assert_eq!(p.own_path("a.txt"), Some(own.join("a.txt")));
-        assert_eq!(p.own_path("../x"), None);
-    }
-
-    #[test]
     fn write_rejects_parent_and_absolute_paths() {
-        let (_t, p, legacy, own) = setup("reject");
+        let (t, p, dir) = setup("reject");
         for rel in ["", "../x", "/etc/x", "themes/../../x", "a/../../b"] {
             assert!(p.write(rel, b"x").is_err(), "{rel:?}");
         }
-        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
-        assert!(!own.exists());
+        assert!(!dir.exists());
+        assert!(!t.0.join("x").exists());
     }
 
     #[test]
-    fn write_goes_under_own_atomically() {
-        let (_t, p, _l, own) = setup("atomic");
+    fn write_goes_into_the_folder_atomically() {
+        let (_t, p, dir) = setup("atomic");
         p.write("themes/a.json", b"{}").unwrap();
-        assert_eq!(fs::read(own.join("themes/a.json")).unwrap(), b"{}");
-        for e in fs::read_dir(own.join("themes")).unwrap() {
+        assert_eq!(fs::read(dir.join("themes/a.json")).unwrap(), b"{}");
+        for e in fs::read_dir(dir.join("themes")).unwrap() {
             assert!(!e.unwrap().file_name().to_string_lossy().ends_with(".tmp"));
         }
     }
 
     #[test]
-    fn read_prefers_own_then_legacy() {
-        let (_t, p, legacy, own) = setup("read");
-        fs::write(legacy.join("config.toml"), "L").unwrap();
-        assert_eq!(p.read("config.toml").unwrap(), Some(b"L".to_vec()));
-        fs::create_dir_all(&own).unwrap();
-        fs::write(own.join("config.toml"), "O").unwrap();
-        assert_eq!(p.read("config.toml").unwrap(), Some(b"O".to_vec()));
-        assert_eq!(p.read("nope.json").unwrap(), None);
+    fn read_gives_the_file_or_none() {
+        let (_t, p, dir) = setup("read");
+        assert_eq!(p.read("config.toml").unwrap(), None);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), "C").unwrap();
+        assert_eq!(p.read("config.toml").unwrap(), Some(b"C".to_vec()));
         assert_eq!(
             p.read("../x").unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput
         );
+        assert_eq!(
+            p.read_capped("config.toml", 1).unwrap(),
+            Some(b"C".to_vec())
+        );
+        assert_eq!(
+            p.read_capped("config.toml", 0).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(p.read_capped("nope", 9).unwrap(), None);
     }
 
     #[test]
-    fn corrupt_legacy_files_give_defaults_and_stay_untouched() {
-        let (_t, p, legacy, own) = setup("corrupt");
-        fs::write(legacy.join("config.toml"), "not toml [[[").unwrap();
-        fs::write(legacy.join("session.json"), "{").unwrap();
+    fn corrupt_files_give_defaults_and_stay_untouched() {
+        let (_t, p, dir) = setup("corrupt");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), "not toml [[[").unwrap();
+        fs::write(dir.join("session.json"), "{").unwrap();
         assert_eq!(p.load_config().theme.name, AppConfig::default().theme.name);
         assert!(p.load_session().is_none());
-        assert_eq!(
-            fs::read(legacy.join("config.toml")).unwrap(),
-            b"not toml [[["
-        );
-        assert_eq!(fs::read(legacy.join("session.json")).unwrap(), b"{");
-        assert!(!own.exists());
+        assert_eq!(fs::read(dir.join("config.toml")).unwrap(), b"not toml [[[");
+        assert_eq!(fs::read(dir.join("session.json")).unwrap(), b"{");
     }
 
     #[test]
-    fn save_config_writes_only_own() {
-        let (_t, p, legacy, own) = setup("saveconfig");
-        let orig = "[theme]\nname = \"legacy-theme\"\n";
-        fs::write(legacy.join("config.toml"), orig).unwrap();
+    fn save_config_round_trips() {
+        let (_t, p, dir) = setup("saveconfig");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), "[theme]\nname = \"nord\"\n").unwrap();
         let mut cfg = p.load_config();
-        assert_eq!(cfg.theme.name, "legacy-theme");
+        assert_eq!(cfg.theme.name, "nord");
         cfg.theme.name = "kimbo-light".into();
         p.save_config(&cfg).unwrap();
         let parsed: AppConfig =
-            toml::from_str(&fs::read_to_string(own.join("config.toml")).unwrap()).unwrap();
+            toml::from_str(&fs::read_to_string(dir.join("config.toml")).unwrap()).unwrap();
         assert_eq!(parsed.theme.name, "kimbo-light");
-        assert_eq!(
-            fs::read_to_string(legacy.join("config.toml")).unwrap(),
-            orig
-        );
         assert_eq!(p.load_config().theme.name, "kimbo-light");
     }
 
+    /// Kimbo's one folder, its themes listed once.
     #[test]
-    #[cfg(not(feature = "crossover"))]
-    fn from_home_var_is_the_two_application_support_folders() {
+    fn from_home_var_is_the_kimbo_folder() {
         let p =
-            DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives folders");
-        assert_eq!(
-            p.own(),
-            Path::new("/Users/someone/Library/Application Support/kimbo-next")
-        );
-        assert_eq!(
-            p.legacy(),
-            Path::new("/Users/someone/Library/Application Support/kimbo")
-        );
+            DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives a folder");
+        let kimbo = Path::new("/Users/someone/Library/Application Support/kimbo");
+        assert_eq!(p.dir(), kimbo);
         let dirs = p.theme_dirs();
-        assert_eq!(dirs.own, p.own().join("themes"));
-        assert_eq!(dirs.kimbo, Some(p.legacy().join("themes")));
-    }
-
-    /// The crossover build takes today's folder over: one folder, both
-    /// own and legacy, its themes listed once.
-    #[test]
-    #[cfg(feature = "crossover")]
-    fn from_home_var_is_todays_folder_in_the_crossover_build() {
-        let p =
-            DataPaths::from_home_var(Some("/Users/someone".into())).expect("a HOME gives folders");
-        let todays = Path::new("/Users/someone/Library/Application Support/kimbo");
-        assert!(p.is_shared());
-        assert_eq!((p.own(), p.legacy()), (todays, todays));
-        let dirs = p.theme_dirs();
-        assert_eq!(dirs.own, todays.join("themes"));
+        assert_eq!(dirs.own, kimbo.join("themes"));
         assert_eq!(dirs.kimbo, None);
     }
 
-    /// Shared mode (the crossover build): writes, settings, sessions and
-    /// themes land in the one folder; a subfolder symlinked out of it is
-    /// refused; removing works there.
+    /// Writes, themes and removes land in the folder; a subfolder
+    /// symlinked out of it is refused.
     #[test]
-    fn shared_folder_writes_in_place_and_refuses_escapes() {
-        let t = temp("shared");
-        let dir = t.0.join("kimbo");
+    fn writes_land_in_place_and_escapes_are_refused() {
+        let (t, p, dir) = setup("escape");
         let outside = t.0.join("elsewhere");
-        fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(&outside).unwrap();
-        let p = DataPaths::shared(dir.clone());
-        p.ensure_own_dir().expect("the shared folder is usable");
+        p.ensure_dir().expect("the folder is usable");
+        assert!(dir.is_dir());
         p.write("config.toml", b"[theme]\nname = \"nord\"\n")
-            .expect("writes in the shared folder");
+            .expect("writes in the folder");
         assert_eq!(
             fs::read(dir.join("config.toml")).unwrap(),
             b"[theme]\nname = \"nord\"\n"
         );
-        assert_eq!(
-            p.read_with_source("config.toml").unwrap().map(|(_, s)| s),
-            Some(Source::Own)
-        );
         p.install_theme_bytes("mine", theme_json("Mine").as_bytes())
             .expect("a theme installs");
         assert!(dir.join("themes/mine.json").is_file());
-        p.remove_own("themes/mine.json").expect("removes in place");
+        p.remove("themes/mine.json").expect("removes in place");
         assert!(!dir.join("themes/mine.json").exists());
         std::os::unix::fs::symlink(&outside, dir.join("out")).unwrap();
         assert!(
             p.write("out/x.json", b"{}").is_err(),
             "a link out is refused"
         );
+        assert!(p.write("out/deeper/x.json", b"{}").is_err());
         assert!(!outside.join("x.json").exists());
+        assert!(!outside.join("deeper").exists());
         assert!(p.write("../x.json", b"{}").is_err());
+        // Ordinary writes beside the link still work.
+        p.write("ok.txt", b"x").unwrap();
+        assert_eq!(fs::read(dir.join("ok.txt")).unwrap(), b"x");
     }
 
-    /// Without a HOME there are no folders to read, so the look is the
-    /// built-in one; an empty HOME would otherwise point at folders
+    /// Without a HOME there is no folder to read, so the look is the
+    /// built-in one; an empty HOME would otherwise point at a folder
     /// relative to wherever the app was started.
     #[test]
-    fn no_home_means_no_folders() {
+    fn no_home_means_no_folder() {
         assert!(DataPaths::from_home_var(None).is_none());
         assert!(DataPaths::from_home_var(Some("".into())).is_none());
     }
 
     #[test]
-    fn save_session_round_trips_under_own() {
-        let (_t, p, legacy, own) = setup("session");
+    fn save_session_round_trips() {
+        let (_t, p, dir) = setup("session");
         let s = SessionFile {
             version: 2,
             windows: Vec::new(),
@@ -976,65 +810,20 @@ mod tests {
             focused: None,
         };
         p.save_session(&s).unwrap();
-        assert!(own.join("session.json").exists());
+        assert!(dir.join("session.json").exists());
         assert_eq!(p.load_session(), Some(s));
-        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn write_refuses_when_own_resolves_into_legacy() {
-        let (t, _p, legacy, _o) = setup("symlink");
-        let link = t.0.join("link");
-        std::os::unix::fs::symlink(&legacy, &link).unwrap();
-        let p = DataPaths::new(legacy.clone(), link);
-        assert!(p.write("config.toml", b"x").is_err());
-        assert!(!legacy.join("config.toml").exists());
-    }
-
-    #[test]
-    fn ensure_own_dir_creates_own_only() {
-        let (t, p, legacy, own) = setup("ensure");
-        assert!(!own.exists());
-        p.ensure_own_dir().unwrap();
-        assert!(own.is_dir());
-        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
-        let inside = DataPaths::new(legacy.clone(), legacy.join("next"));
-        assert!(inside.ensure_own_dir().is_err());
-        assert!(!legacy.join("next").exists());
-        drop(t);
-    }
-
-    #[test]
-    fn write_refuses_a_subfolder_symlinked_into_legacy() {
-        let (_t, p, legacy, own) = setup("subsymlink");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        fs::write(legacy.join("themes/a.json"), "legacy").unwrap();
-        fs::create_dir_all(&own).unwrap();
-        std::os::unix::fs::symlink(legacy.join("themes"), own.join("themes")).unwrap();
-        assert!(p.write("themes/a.json", b"own").is_err());
-        assert!(p.write("themes/new.json", b"own").is_err());
-        assert!(p.write("themes/deeper/b.json", b"own").is_err());
-        assert_eq!(fs::read(legacy.join("themes/a.json")).unwrap(), b"legacy");
-        let left: Vec<_> = fs::read_dir(legacy.join("themes"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(left, vec![std::ffi::OsString::from("a.json")]);
-        // Ordinary writes beside the link still work.
-        p.write("config.toml", b"x").unwrap();
-        assert_eq!(fs::read(own.join("config.toml")).unwrap(), b"x");
     }
 
     #[test]
     fn import_theme_makes_a_slug_the_theme_loader_lists() {
-        let (t, p, _l, own) = setup("dotdot");
-        let dir = t.0.join("in");
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("my...theme..x.json");
+        let (t, p, dir) = setup("dotdot");
+        let src_dir = t.0.join("in");
+        fs::create_dir_all(&src_dir).unwrap();
+        let src = src_dir.join("my...theme..x.json");
         fs::write(&src, theme_json("Dots")).unwrap();
         let stem = p.import_theme(&src).unwrap();
         assert_eq!(stem, "my-theme-x");
-        assert!(own.join("themes/my-theme-x.json").exists());
+        assert!(dir.join("themes/my-theme-x.json").exists());
         let dirs = p.theme_dirs();
         assert!(kimbo_config::look::list(&dirs)
             .iter()
@@ -1042,65 +831,33 @@ mod tests {
         assert_eq!(kimbo_config::look::load(&stem, &dirs).name, "Dots");
     }
 
-    #[test]
-    fn import_theme_copies_into_own_themes() {
-        let (t, p, _l, own) = setup("import");
-        let dir = t.0.join("in");
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("My Theme.json");
-        let body = theme_json("Mine");
-        fs::write(&src, &body).unwrap();
-        let stem = p.import_theme(&src).unwrap();
-        assert_eq!(stem, "my-theme");
-        assert_eq!(
-            fs::read(own.join("themes/my-theme.json")).unwrap(),
-            body.as_bytes()
-        );
-        let bad = dir.join("bad.json");
-        fs::write(&bad, "{nope").unwrap();
-        assert!(p.import_theme(&bad).is_err());
-        assert!(!own.join("themes/bad.json").exists());
-    }
-
     const NEW_THEME: &str =
         r##"{"name":"Mine","base":"dark","tokens":{"bg":"#101010","fg":"#EEEEEE"}}"##;
 
-    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let mut out = Vec::new();
-        if let Ok(rd) = fs::read_dir(dir) {
-            for e in rd {
-                let p = e.unwrap().path();
-                if p.is_dir() {
-                    out.extend(snapshot(&p));
-                } else {
-                    out.push((p.clone(), fs::read(&p).unwrap_or_default()));
-                }
-            }
-        }
-        out.sort();
-        out
-    }
-
     #[test]
     fn import_accepts_new_and_legacy_formats() {
-        let (t, p, legacy, own) = setup("both-formats");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        fs::write(legacy.join("themes/old.json"), theme_json("Old")).unwrap();
-        let before = snapshot(&legacy);
-        let dir = t.0.join("in");
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("My Theme!.json");
+        let (t, p, dir) = setup("both-formats");
+        let src_dir = t.0.join("in");
+        fs::create_dir_all(&src_dir).unwrap();
+        let src = src_dir.join("My Theme!.json");
         fs::write(&src, NEW_THEME).unwrap();
         assert_eq!(p.import_theme(&src).unwrap(), "my-theme");
         assert_eq!(
-            fs::read(own.join("themes/my-theme.json")).unwrap(),
+            fs::read(dir.join("themes/my-theme.json")).unwrap(),
             NEW_THEME.as_bytes()
         );
-        let old = dir.join("Classic.json");
-        fs::write(&old, theme_json("Classic")).unwrap();
+        let old = src_dir.join("Classic.json");
+        let body = theme_json("Classic");
+        fs::write(&old, &body).unwrap();
         assert_eq!(p.import_theme(&old).unwrap(), "classic");
-        assert!(own.join("themes/classic.json").exists());
-        assert_eq!(snapshot(&legacy), before);
+        assert_eq!(
+            fs::read(dir.join("themes/classic.json")).unwrap(),
+            body.as_bytes()
+        );
+        let bad = src_dir.join("bad.json");
+        fs::write(&bad, "{nope").unwrap();
+        assert!(p.import_theme(&bad).is_err());
+        assert!(!dir.join("themes/bad.json").exists());
     }
 
     /// Counts the bytes taken from an endless source.
@@ -1115,46 +872,46 @@ mod tests {
 
     #[test]
     fn import_refuses_bad_files() {
-        let (t, p, legacy, own) = setup("bad-files");
-        let dir = t.0.join("in");
-        fs::create_dir_all(&dir).unwrap();
+        let (t, p, dir) = setup("bad-files");
+        let src_dir = t.0.join("in");
+        fs::create_dir_all(&src_dir).unwrap();
         // The cap: an endless reader is read one byte past it, no more.
         let count = std::rc::Rc::new(std::cell::Cell::new(0));
         let endless = Counting(io::repeat(b' '), count.clone());
         assert!(matches!(read_capped(endless), Err(ImportError::TooLarge)));
         assert_eq!(count.get(), MAX_THEME_BYTES + 1);
-        let big = dir.join("big.json");
+        let big = src_dir.join("big.json");
         fs::write(&big, vec![b' '; 300 * 1024]).unwrap();
         assert!(matches!(p.import_theme(&big), Err(ImportError::TooLarge)));
-        let broken = dir.join("broken.json");
+        let broken = src_dir.join("broken.json");
         fs::write(&broken, "{").unwrap();
         assert!(matches!(
             p.import_theme(&broken),
             Err(ImportError::Parse(_))
         ));
-        let neither = dir.join("neither.json");
+        let neither = src_dir.join("neither.json");
         fs::write(&neither, r#"{"name":"x"}"#).unwrap();
         assert!(matches!(
             p.import_theme(&neither),
             Err(ImportError::Parse(_))
         ));
-        let dark = dir.join("kimbo-dark.json");
+        let dark = src_dir.join("kimbo-dark.json");
         fs::write(&dark, NEW_THEME).unwrap();
         match p.import_theme(&dark) {
             Err(ImportError::Builtin(slug)) => assert_eq!(slug, "kimbo-dark"),
             other => panic!("{other:?}"),
         }
-        let classic = dir.join("Kimbo Classic Light.json");
+        let classic = src_dir.join("Kimbo Classic Light.json");
         fs::write(&classic, NEW_THEME).unwrap();
         assert!(matches!(
             p.import_theme(&classic),
             Err(ImportError::Builtin(_))
         ));
-        let bang = dir.join("!!!.json");
+        let bang = src_dir.join("!!!.json");
         fs::write(&bang, NEW_THEME).unwrap();
         assert!(matches!(p.import_theme(&bang), Err(ImportError::BadName)));
         // A FIFO would block a read: refused before it is opened.
-        let fifo = dir.join("fifo.json");
+        let fifo = src_dir.join("fifo.json");
         let made = std::process::Command::new("/usr/bin/mkfifo")
             .arg(&fifo)
             .status()
@@ -1171,8 +928,7 @@ mod tests {
                 "{bad:?}"
             );
         }
-        assert!(!own.exists());
-        assert_eq!(fs::read_dir(&legacy).unwrap().count(), 0);
+        assert!(!dir.exists());
         assert_eq!(
             ImportError::Builtin("kimbo-dark".into()).to_string(),
             "A built-in theme is already called kimbo-dark."
@@ -1192,32 +948,27 @@ mod tests {
     }
 
     #[test]
-    fn remove_own_refuses_escapes() {
-        let (t, p, legacy, own) = setup("escapes");
-        fs::create_dir_all(legacy.join("themes")).unwrap();
-        fs::write(legacy.join("themes/x.json"), "L").unwrap();
-        fs::create_dir_all(own.join("themes")).unwrap();
-        std::os::unix::fs::symlink(legacy.join("themes/x.json"), own.join("themes/x.json"))
-            .unwrap();
+    fn remove_refuses_escapes() {
+        let (t, p, dir) = setup("escapes");
+        let other = t.0.join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("x.json"), "O").unwrap();
+        fs::create_dir_all(dir.join("themes")).unwrap();
+        std::os::unix::fs::symlink(other.join("x.json"), dir.join("themes/x.json")).unwrap();
         let outside = t.0.join("hosts");
         fs::write(&outside, "H").unwrap();
         for rel in [
             "../x",
-            "themes/../../legacy/themes/x.json",
+            "themes/../../other/x.json",
             outside.to_str().unwrap(),
         ] {
-            let e = p.remove_own(rel).unwrap_err();
+            let e = p.remove(rel).unwrap_err();
             assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{rel:?}");
         }
-        let e = p.remove_own("themes/x.json").unwrap_err();
+        let e = p.remove("themes/x.json").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
-        assert!(fs::symlink_metadata(own.join("themes/x.json")).is_ok());
-        assert_eq!(fs::read(legacy.join("themes/x.json")).unwrap(), b"L");
+        assert!(fs::symlink_metadata(dir.join("themes/x.json")).is_ok());
+        assert_eq!(fs::read(other.join("x.json")).unwrap(), b"O");
         assert_eq!(fs::read(&outside).unwrap(), b"H");
-        // An own folder that resolves into today's folder: nothing removed.
-        let inside = DataPaths::new(legacy.clone(), legacy.clone());
-        let e = inside.remove_own("themes/x.json").unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(fs::read(legacy.join("themes/x.json")).unwrap(), b"L");
     }
 }

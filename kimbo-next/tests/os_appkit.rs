@@ -7,7 +7,7 @@
 //! same question AppKit does, in-process.
 //!
 //! `app_delegate_open_urls_reaches_kimbo`: a folder from Finder, the Dock
-//! or a `kimbo-next://` link reaches the app as AppKit's
+//! or a `kimbo://` link reaches the app as AppKit's
 //! `-[NSApplicationDelegate application:openURLs:]`. The test sends that
 //! message to the real app delegate in-process, as LaunchServices would,
 //! and checks a window opened with a tab whose shell runs in the folder.
@@ -240,11 +240,8 @@ fn plist(key: &str) -> Result<String, String> {
 
 async fn info_plist_declares_scheme_and_folders(_cx: &mut AsyncApp) -> TestResult {
     let checks = [
-        ("CFBundleURLTypes.0.CFBundleURLSchemes.0", "kimbo-next"),
-        (
-            "CFBundleURLTypes.0.CFBundleURLName",
-            "Kimbo Next folder link",
-        ),
+        ("CFBundleURLTypes.0.CFBundleURLSchemes.0", "kimbo"),
+        ("CFBundleURLTypes.0.CFBundleURLName", "Kimbo folder link"),
         (
             "CFBundleDocumentTypes.0.LSItemContentTypes.0",
             "public.folder",

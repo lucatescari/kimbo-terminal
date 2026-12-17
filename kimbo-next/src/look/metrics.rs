@@ -157,7 +157,7 @@ pub const BADGE_HEIGHT: f32 = 56.0;
 pub const BADGE_MARGIN_X: f32 = 16.0;
 /// Today's gap between the picture and the bar next to it: 14 px above
 /// the 22 px status bar (`bottom: 36px`) and 14 px under the 36 + 38 px
-/// title and tab bars (`top: 88px`). Kimbo Next's bars are taller, so the
+/// title and tab bars (`top: 88px`). Kimbo 2's bars are taller, so the
 /// gap is kept rather than the window offsets.
 pub const BADGE_GAP: f32 = 14.0;
 /// From the window's bottom edge: the gap above the status bar's line.

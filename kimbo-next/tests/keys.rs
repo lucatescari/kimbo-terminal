@@ -1,4 +1,4 @@
-//! The keymap: today's default shortcuts, overrides read from today's
+//! The keymap: today's default shortcuts, overrides read from the
 //! config, live rebinding and the menu bar following it, on the gpui test
 //! platform.
 //!
@@ -7,7 +7,7 @@
 //! the tab and pane counts, the theme, the shortcut each menu item shows
 //! (what gpui writes onto the `NSMenuItem`), and the bytes a pane's
 //! program read. Config files are written under a temporary home and read
-//! with `DataPaths::from_home`, never from the real home.
+//! with `DataPaths::for_home`, never from the real home.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ fn install(cx: &mut TestAppContext) -> PathBuf {
 
 /// Installs the overrides `home`'s config files hold, as `run` does.
 fn install_from(cx: &mut TestAppContext, home: &Path) {
-    cx.update(|cx| keymap::install(cx, &keymap::load_overrides(&DataPaths::from_home(home))));
+    cx.update(|cx| keymap::install(cx, &keymap::load_overrides(&DataPaths::for_home(home))));
 }
 
 /// Writes `text` to `rel` under `home`, creating its folders.
@@ -77,8 +77,7 @@ fn write_file(home: &Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-const LEGACY_CONFIG: &str = "Library/Application Support/kimbo/config.toml";
-const OWN_CONFIG: &str = "Library/Application Support/kimbo-next/config.toml";
+const CONFIG: &str = "Library/Application Support/kimbo/config.toml";
 
 fn set_launch(cx: &mut gpui::App, script: &str) {
     let home = cx.global::<TempHome>().0.clone();
@@ -287,14 +286,14 @@ async fn cmd_shift_t_no_longer_cycles_theme(cx: &mut TestAppContext) {
     });
 }
 
-/// An override in today's config.toml moves New Tab: the new chord opens
+/// An override in config.toml moves New Tab: the new chord opens
 /// a tab, the old one does nothing, and File > New Tab shows the new one.
 #[gpui::test]
-async fn overrides_from_todays_config_apply(cx: &mut TestAppContext) {
+async fn overrides_from_the_config_apply(cx: &mut TestAppContext) {
     let home = install(cx);
     write_file(
         &home,
-        LEGACY_CONFIG,
+        CONFIG,
         "[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
     );
     install_from(cx, &home);
@@ -307,27 +306,6 @@ async fn overrides_from_todays_config_apply(cx: &mut TestAppContext) {
     assert_eq!(overrides(cx), map(&[("new_tab", "cmd-alt-t")]));
 }
 
-/// Kimbo Next's own config.toml is read whole in place of today's.
-#[gpui::test]
-async fn own_config_file_wins_over_todays(cx: &mut TestAppContext) {
-    let home = install(cx);
-    write_file(
-        &home,
-        LEGACY_CONFIG,
-        "[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
-    );
-    write_file(
-        &home,
-        OWN_CONFIG,
-        "[keybindings.bindings]\nquit = \"cmd-alt-q\"\n",
-    );
-    install_from(cx, &home);
-    assert_eq!(overrides(cx), map(&[("quit", "cmd-alt-q")]));
-    let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
-    vcx.simulate_keystrokes("cmd-t");
-    assert_eq!(tab_count(&mut vcx, handle), 2, "⌘T opens a tab");
-}
-
 /// Unknown ids, chords without ⌘, reserved keys, garbage and chords
 /// another action holds are all dropped, as the Keybindings page refuses
 /// them. A broken config.toml leaves the defaults.
@@ -336,7 +314,7 @@ async fn bad_overrides_are_ignored_a_key_stays_with_its_owner(cx: &mut TestAppCo
     let home = install(cx);
     write_file(
         &home,
-        LEGACY_CONFIG,
+        CONFIG,
         "[keybindings.bindings]\n\
          new_tab = \"cmd-x\"\n\
          close_tab = \"cmd-x\"\n\
@@ -366,7 +344,7 @@ async fn bad_overrides_are_ignored_a_key_stays_with_its_owner(cx: &mut TestAppCo
     // still splits, ⌘T still opens a tab, both menu items keep their keys.
     write_file(
         &home,
-        LEGACY_CONFIG,
+        CONFIG,
         "[keybindings.bindings]\nnew_tab = \"cmd-d\"\n",
     );
     install_from(cx, &home);
@@ -378,7 +356,7 @@ async fn bad_overrides_are_ignored_a_key_stays_with_its_owner(cx: &mut TestAppCo
     assert_menu(cx, "File", "New Tab", Some("cmd-t"));
 
     // A config.toml that is not TOML: defaults.
-    write_file(&home, LEGACY_CONFIG, "not toml [[");
+    write_file(&home, CONFIG, "not toml [[");
     install_from(cx, &home);
     assert_eq!(overrides(cx), BTreeMap::new());
     vcx.simulate_keystrokes("cmd-t");
@@ -401,8 +379,7 @@ async fn stale_close_tab_on_cmd_w_does_not_close_the_tab(cx: &mut TestAppContext
          quit = \"cmd-q\"\n\
          split_horizontal = \"cmd+shift+d\"\n\
          split_vertical = \"cmd-d\"\n";
-    write_file(&home, LEGACY_CONFIG, block);
-    write_file(&home, OWN_CONFIG, block);
+    write_file(&home, CONFIG, block);
     install_from(cx, &home);
     let (handle, mut vcx) = open(cx, IDLE_SCRIPT).await;
     vcx.simulate_keystrokes("cmd-t");
@@ -721,11 +698,11 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
         shown_menus(cx),
         vec![
             (
-                "Kimbo Next".to_string(),
+                "Kimbo".to_string(),
                 vec![
-                    item("About Kimbo Next", None),
+                    item("About Kimbo", None),
                     item("Settings…", Some("cmd-,")),
-                    item("Quit Kimbo Next", Some("cmd-q")),
+                    item("Quit Kimbo", Some("cmd-q")),
                 ]
             ),
             (
@@ -772,15 +749,15 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
         menu_shape(cx),
         vec![
             (
-                "Kimbo Next".to_string(),
+                "Kimbo".to_string(),
                 s(&[
-                    "About Kimbo Next",
+                    "About Kimbo",
                     "-",
                     "Settings…",
                     "-",
                     "[Services]",
                     "-",
-                    "Quit Kimbo Next",
+                    "Quit Kimbo",
                 ])
             ),
             (
@@ -898,7 +875,7 @@ fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
 async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
     let home = install(cx);
     cx.update(|cx| {
-        let mut startup = Startup::load(DataPaths::from_home(&home), &Settings::defaults());
+        let mut startup = Startup::load(DataPaths::for_home(&home), &Settings::defaults());
         startup.tabs = vec![Some(home.clone()); 3];
         startup.active = 0;
         startup.home = Some(home.clone());
@@ -933,8 +910,8 @@ async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(key, "win-2");
     assert_eq!(tab_count(&mut vcx, first), 3, "the first window keeps 3");
-    let path = DataPaths::from_home(&home)
-        .own_path("session.json")
+    let path = DataPaths::for_home(&home)
+        .path("session.json")
         .expect("own session path");
     let session = kimbo_next::session::parse(&std::fs::read(&path).expect("session.json"))
         .expect("session parses");

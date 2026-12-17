@@ -1,12 +1,11 @@
-# Makes Kimbo Next's dark app icon from the light one. Run through
+# Makes Kimbo's dark app icon from the light one. Run through
 # make-app-icon.sh, which extracts the light artwork from
-# packaging/KimboNext.icns and renders the Dock pictures with Icon
+# packaging/Kimbo.icns and renders the Dock pictures with Icon
 # Composer's ictool. The output is committed: bundling and building never
 # run this.
 #
-# The dark icon keeps the window, the face and the NEXT band (when the
-# artwork has one: today's Kimbo icon, used by the crossover build, has
-# none) pixel for pixel
+# The dark icon keeps the window, the face and the bottom band (when the
+# artwork has one; Kimbo's icon has none) pixel for pixel
 # and swaps the light tile (#ededea) for a charcoal one with a subtle top to
 # bottom gradient (#2a2a2d to #1c1c1e). Two touches keep it readable on the
 # dark tile: a soft light ring just outside the window's black outline, and
@@ -51,9 +50,8 @@ def make_dark(light_path, out_path):
     if (w, h) != (1024, 1024):
         sys.exit(f"make_app_icon: want a 1024 x 1024 picture, got {w} x {h}")
     px = im.load()
-    # Kimbo Next's artwork has the NEXT band at the bottom; today's Kimbo
-    # artwork (the crossover build's) has none, so the tile runs to the
-    # bottom edge.
+    # An artwork may have a band at the bottom; Kimbo's has none, so the
+    # tile runs to the bottom edge.
     band_top = next((y for y in range(h) if near(px[10, y], BAND, 6)), h)
     # The tile: flood fill from the corners above the band through tile
     # pixels and the neutral grey antialiasing at the outline's edge. It

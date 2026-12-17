@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use kimbo_config::look::{GEIST_MONO, JETBRAINS_MONO};
+use kimbo_config::look::GEIST_MONO;
 use kimbo_config::AppConfig;
 use serde_json::{json, Map, Value};
 
-use crate::data::{DataPaths, Source, CONFIG_FILE, UI_PREFS_FILE};
+use crate::data::{DataPaths, CONFIG_FILE, UI_PREFS_FILE};
 
 /// (min, max, step).
 pub const FONT_SIZE: (f64, f64, f64) = (8.0, 40.0, 0.5);
@@ -63,16 +63,16 @@ pub struct UiPrefs {
     pub bell_sound: bool,
     pub theme_picker_mode: ThemePickerMode,
     pub last_workspace: Option<PathBuf>,
-    /// The mascot's skin id (`kimboSkin`, Kimbo Next only). Kept as
+    /// The mascot's skin id (`kimboSkin`, new in Kimbo 2). Kept as
     /// written: an id this build does not know draws the default skin
     /// (`mascot::skin::skin`) but is not overwritten.
     pub kimbo_skin: String,
-    /// The Dock icon (`appIcon`, Kimbo Next only): Automatic leaves it to
+    /// The Dock icon (`appIcon`, new in Kimbo 2): Automatic leaves it to
     /// macOS (the bundle's icon follows the Mac's appearance); Light and
     /// Dark set the running app's icon (`crate::app_icon`).
     pub app_icon: AppIcon,
     /// Outline the focused pane even when it is its tab's only pane
-    /// (`paneBorderAlways`, Kimbo Next only). Off: the outline shows only
+    /// (`paneBorderAlways`, new in Kimbo 2). Off: the outline shows only
     /// in a split, as in today's app.
     pub pane_border_always: bool,
     /// Each tab only as wide as its number, name, dot and close button
@@ -156,9 +156,9 @@ pub const PREF_KEYS: &[&str] = &[
     "appIcon",
 ];
 
-/// Today's app writes `ui-prefs.json` as `{"version":1,"prefs":{...}}`
-/// (its JSON bridge in kimbo_config); Kimbo Next's own file is the
-/// prefs object itself. The prefs object of either.
+/// Kimbo writes `ui-prefs.json` as `{"version":1,"prefs":{...}}` (Kimbo
+/// 1's shape, its JSON bridge in kimbo_config); a flat file is the prefs
+/// object itself. The prefs object of either.
 fn prefs_object(o: &Map<String, Value>) -> &Map<String, Value> {
     match (o.get("version"), o.get("prefs")) {
         (Some(Value::Number(_)), Some(Value::Object(inner))) => inner,
@@ -283,9 +283,8 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
 /// The bytes to write for `ui-prefs.json`: the prefs laid over `base`
 /// (the file as it was read or last written), so keys this build does not
 /// know stay, and today's wrapped shape (`{"version":1,"prefs":{...}}`)
-/// stays wrapped. Without a usable base: the crossover build writes
-/// today's wrapped shape (it owns today's file), the preview the prefs
-/// object itself.
+/// stays wrapped. Without a usable base: the wrapped shape, which Kimbo 1
+/// also reads.
 pub fn prefs_bytes(prefs: &UiPrefs, base: Option<&[u8]>) -> Vec<u8> {
     let known = match serde_json::from_slice::<Value>(&prefs_to_json(prefs)) {
         Ok(Value::Object(m)) => m,
@@ -315,8 +314,7 @@ pub fn prefs_bytes(prefs: &UiPrefs, base: Option<&[u8]>) -> Vec<u8> {
             Value::Object(outer)
         }
         Some(flat) => Value::Object(merge(flat)),
-        None if cfg!(feature = "crossover") => json!({ "version": 1, "prefs": known }),
-        None => Value::Object(known),
+        None => json!({ "version": 1, "prefs": known }),
     };
     serde_json::to_vec_pretty(&out).unwrap_or_else(|_| prefs_to_json(prefs))
 }
@@ -424,27 +422,8 @@ pub fn normalize(config: &mut AppConfig) {
     config.workspace.scan_dirs = seen;
 }
 
-/// The 1c rule: a config that did not come from kimbo-next's own folder
-/// counts today's old font defaults as never chosen, field by field.
-pub fn adopt_font(config: &mut AppConfig, from_own: bool) {
-    if from_own {
-        return;
-    }
-    let f = &mut config.font;
-    if f.family == JETBRAINS_MONO {
-        f.family = GEIST_MONO.into();
-    }
-    if f.size == 14.0 {
-        f.size = DEFAULT_SIZE;
-    }
-    if f.line_height == 1.2 {
-        f.line_height = DEFAULT_LINE_HEIGHT;
-    }
-}
-
 pub struct Loaded {
     pub settings: Settings,
-    pub config_source: Option<Source>,
     pub config_error: Option<String>,
     pub prefs_error: Option<String>,
     pub config_raw: Option<Vec<u8>>,
@@ -494,15 +473,13 @@ pub fn parse_config(bytes: &[u8]) -> Result<AppConfig, String> {
 pub fn load(data: &DataPaths) -> Loaded {
     let mut out = Loaded {
         settings: Settings::defaults(),
-        config_source: None,
         config_error: None,
         prefs_error: None,
         config_raw: None,
         prefs_raw: None,
     };
-    match data.read_with_source(CONFIG_FILE) {
-        Ok(Some((bytes, source))) => {
-            out.config_source = Some(source);
+    match data.read(CONFIG_FILE) {
+        Ok(Some(bytes)) => {
             match parse_config(&bytes) {
                 Ok(config) => out.settings.config = config,
                 Err(e) => out.config_error = Some(e),
@@ -522,10 +499,6 @@ pub fn load(data: &DataPaths) -> Loaded {
         Ok(None) => {}
         Err(e) => out.prefs_error = Some(e.to_string()),
     }
-    adopt_font(
-        &mut out.settings.config,
-        out.config_source == Some(Source::Own),
-    );
     normalize(&mut out.settings.config);
     out
 }
@@ -577,16 +550,14 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    fn setup(tag: &str) -> (TempDir, DataPaths, PathBuf, PathBuf) {
+    fn setup(tag: &str) -> (TempDir, DataPaths, PathBuf) {
         let dir =
             std::env::temp_dir().join(format!("kimbo-next-model-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let legacy = dir.join("legacy");
-        let own = dir.join("own");
-        fs::create_dir_all(&legacy).unwrap();
+        let own = dir.join("kimbo");
         fs::create_dir_all(&own).unwrap();
-        let p = DataPaths::new(legacy.clone(), own.clone());
-        (TempDir(dir), p, legacy, own)
+        let p = DataPaths::new(own.clone());
+        (TempDir(dir), p, own)
     }
 
     #[test]
@@ -663,14 +634,14 @@ mod tests {
 
     #[test]
     fn todays_files_load_as_settings() {
-        let (_t, p, legacy, _own) = setup("todays");
+        let (_t, p, own) = setup("todays");
         fs::write(
-            legacy.join("config.toml"),
+            own.join("config.toml"),
             "[font]\nfamily=\"Fira Code\"\nsize=13.0\n[toast]\nposition=\"top\"\n[keybindings.bindings]\nnew_tab=\"cmd-alt-t\"\n",
         )
         .unwrap();
         fs::write(
-            legacy.join("ui-prefs.json"),
+            own.join("ui-prefs.json"),
             r##"{"density":"roomy","backgroundOpacity":80,"bellSound":true,"notifyOnStop":"dismissed","tabStyle":"pill","accent":"#fff"}"##,
         )
         .unwrap();
@@ -691,7 +662,6 @@ mod tests {
         assert_eq!(l.settings.prefs.background_opacity, 80);
         assert!(l.settings.prefs.bell_sound);
         assert_eq!(l.settings.prefs.notify_on_stop, Tri::Dismissed);
-        assert_eq!(l.config_source, Some(Source::Legacy));
         assert!(l.config_error.is_none() && l.prefs_error.is_none());
     }
 
@@ -700,32 +670,27 @@ mod tests {
         (f.family.clone(), f.size, f.line_height)
     }
 
+    /// The file's font is what the user chose, Kimbo 1's old defaults
+    /// included; without a file the font is the default one.
     #[test]
-    fn todays_default_font_becomes_geist() {
+    fn the_files_font_is_kept() {
         let old = "[font]\nfamily=\"JetBrains Mono\"\nsize=14.0\nline_height=1.2\n";
-        let (_t, p, legacy, _o) = setup("font-legacy");
-        fs::write(legacy.join("config.toml"), old).unwrap();
-        assert_eq!(font_of(&load(&p)), ("Geist Mono".into(), 12.5, 1.6));
-        fs::write(
-            legacy.join("config.toml"),
-            "[font]\nfamily=\"JetBrains Mono\"\nsize=16\n",
-        )
-        .unwrap();
-        assert_eq!(font_of(&load(&p)), ("Geist Mono".into(), 16.0, 1.6));
-
-        let (_t, p, _l, own) = setup("font-own");
+        let (_t, p, own) = setup("font-file");
         fs::write(own.join("config.toml"), old).unwrap();
-        assert_eq!(font_of(&load(&p)), ("JetBrains Mono".into(), 14.0, 1.2));
+        assert_eq!(
+            font_of(&load(&p)),
+            (kimbo_config::look::JETBRAINS_MONO.into(), 14.0, 1.2)
+        );
 
-        let (_t, p, _l, _o) = setup("font-none");
+        let (_t, p, _o) = setup("font-none");
         let l = load(&p);
-        assert_eq!(font_of(&l), ("Geist Mono".into(), 12.5, 1.6));
-        assert_eq!(l.config_source, None);
+        assert_eq!(font_of(&l), (GEIST_MONO.into(), 12.5, 1.6));
+        assert!(l.config_raw.is_none());
     }
 
     #[test]
     fn bad_values_are_normalised() {
-        let (_t, p, _l, own) = setup("bad");
+        let (_t, p, own) = setup("bad");
         fs::write(
             own.join("config.toml"),
             r#"[font]
@@ -786,7 +751,7 @@ mod tests {
 
     #[test]
     fn broken_files_give_defaults_and_say_why() {
-        let (_t, p, _l, own) = setup("broken");
+        let (_t, p, own) = setup("broken");
         fs::write(own.join("config.toml"), "not toml [[").unwrap();
         fs::write(own.join("ui-prefs.json"), "[1,2").unwrap();
         let l = load(&p);
@@ -907,12 +872,8 @@ mod tests {
         assert!(out.get("prefs").is_none());
 
         let fresh: Value = serde_json::from_slice(&prefs_bytes(&p, None)).unwrap();
-        if cfg!(feature = "crossover") {
-            assert_eq!(fresh["version"], 1);
-            assert_eq!(fresh["prefs"]["density"], "roomy");
-        } else {
-            assert_eq!(fresh["density"], "roomy");
-        }
+        assert_eq!(fresh["version"], 1);
+        assert_eq!(fresh["prefs"]["density"], "roomy");
         let broken: Value = serde_json::from_slice(&prefs_bytes(&p, Some(b"not json"))).unwrap();
         assert_eq!(prefs_from_json(&serde_json::to_vec(&broken).unwrap()).0, p);
     }

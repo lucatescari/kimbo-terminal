@@ -19,7 +19,7 @@ publish = false
 description = "Kimbo on GPUI (Rust rewrite, pre-release)"
 
 [package.metadata.bundle]
-identifier = "com.kimbo.terminal.next"
+identifier = "com.kimbo.terminal"
 
 [lib]
 name = "kimbo_next"
@@ -43,11 +43,9 @@ kimbo-terminal = { path = "../crates/kimbo-terminal" }
 # Project detection for the palette's Projects mode, shared with the
 # shipping app (src/palette/projects.rs).
 kimbo-workspace = { path = "../crates/kimbo-workspace" }
-# Claude Code's status line cache and hook events, shared with the shipping
-# app (src/claude, src/crossover). Their dependencies are already in the lock.
-# The hook crate names today's notify socket: crossover build only.
+# Claude Code's status line cache, shared with the shipping app
+# (src/claude). Its dependencies are already in the lock.
 kimbo-claude-statusline = { path = "../crates/kimbo-claude-statusline" }
-kimbo-claude-notify = { path = "../crates/kimbo-claude-notify", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -101,12 +99,6 @@ alacritty_terminal = { version = "=0.26.0", default-features = false, optional =
 
 [features]
 engine-alacritty = ["dep:alacritty_terminal"]
-# The crossover build (Decisions for the owner, 1): code that replaces the
-# running app bundle, writes Claude's settings and hook scripts or binds
-# today's notify socket lives in src/crossover/ and is compiled only with
-# this feature. The preview release never enables it
-# (scripts/check-data-rule.sh fails if it does).
-crossover = ["dep:kimbo-claude-notify"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
@@ -148,6 +140,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
+# The hook helper's event lines, sent to the notify socket in
+# tests/system_writes.rs (src/claude/notify_socket.rs reads them).
+kimbo-claude-notify = { path = "../crates/kimbo-claude-notify" }
 # The test transport for src/telemetry.rs.
 sentry = { version = "0.49", default-features = false, features = ["test"] }
 gpui_platform = { version = "=0.3.0", features = ["test-support"] }

@@ -1,18 +1,18 @@
 //! `KIMBO_NEXT_SELF_TEST=1 kimbo-next --self-test <out.json> [--self-test-theme <file.json>]
-//! [--self-test-catalog <dir>] [--self-test-claude <kimbo-next:// URL>]`: the
-//! app as `run()` starts it (today's settings, theme and tabs from `$HOME`),
-//! driven through the user's paths, then a JSON report and a quit.
+//! [--self-test-catalog <dir>] [--self-test-claude <kimbo:// URL>]`: the
+//! app as `run()` starts it (the saved settings, theme and tabs from
+//! `$HOME`), driven through the user's paths, then a JSON report and a
+//! quit.
 //!
 //! `tests/data_isolation.rs` runs it against a temporary `HOME` and checks
-//! that today's files are byte for byte unchanged while Kimbo Next's own
-//! folder got the writes. The window is shown but never focused, so keys
-//! typed elsewhere cannot reach its shells.
+//! that only the data folder got writes. The window is shown but never
+//! focused, so keys typed elsewhere cannot reach its shells.
 //!
 //! Steps, all within [`TIMEOUT`] (exit code 3 when it runs out):
 //! 1. For each tab: bring it to the front, wait for its first frame, ask
 //!    the shell for its folder as the tab title (OSC 2), wait for the label.
 //! 2. Switch to the next installed theme through `settings::update` (the
-//!    settings store saves own `config.toml`).
+//!    settings store saves `config.toml`).
 //! 3. Open a tab and close it again (each saves `session.json`).
 //! 4. With `--self-test-theme`, import that theme file
 //!    (`ThemeLibrary::import`).
@@ -23,16 +23,16 @@
 //!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs). Split
 //!    the second tab, close it and reopen it (what ⌘⇧T runs). Then
 //!    bring the first tab to the front. All save the session; the
-//!    self-test waits for those writes before it reports, and reads the
-//!    own `config.toml` back for the theme step 2 saved.
+//!    self-test waits for those writes before it reports, and reads
+//!    `config.toml` back for the theme step 2 saved.
 //! 8. Open Settings with `OpenSettings` (what ⌘, runs).
 //! 9. `settings::update` the font size to 15 and the toast position to top.
 //! 10. Rebind `new_tab` to ⌘⌥T through `keymap::rebind` and save it as the
 //!     Keybinds page does.
 //! 11. Show the Kimbo page and turn on shell integration: the page writes
-//!     the scripts to the own `shell/`.
+//!     the scripts to `shell/`.
 //! 12. Add `$HOME/work` as a scan directory.
-//! 13. Once every save landed, write an own `config.toml` change from
+//! 13. Once every save landed, write a `config.toml` change from
 //!     outside the store (theme `kimbo-light`) and wait until the hot
 //!     reload applied it. Then flush the settings.
 //! 14. With `--self-test-catalog <dir>` (`index.json`, a community index,
@@ -95,7 +95,7 @@ pub struct SelfTestArgs {
     pub theme: Option<PathBuf>,
     /// A folder with `index.json` and the theme files it lists.
     pub catalog: Option<PathBuf>,
-    /// The `kimbo-next://` link the Claude script opens; runs that script
+    /// The `kimbo://` link the Claude script opens; runs that script
     /// instead of the steps above.
     pub claude: Option<String>,
 }
@@ -197,7 +197,7 @@ struct Report {
     tabs_final: usize,
     /// The third tab was still open after its shell exited.
     exited_tab_stayed: bool,
-    /// The theme in the own `config.toml` once step 2's save landed.
+    /// The theme in `config.toml` once step 2's save landed.
     saved_theme_after_switch: String,
     settings_font_size: f64,
     settings_toast_position: String,
@@ -209,7 +209,7 @@ struct Report {
     uninstalled: Option<String>,
     /// Closed tabs brought back by Reopen Closed Tab.
     reopened_tabs: usize,
-    /// Files in the own `sessions/` after the quit's scrollback save.
+    /// Files in `sessions/` after the quit's scrollback save.
     scrollback_files: usize,
     version: String,
 }
@@ -255,8 +255,7 @@ pub fn run(args: SelfTestArgs) -> i32 {
     crate::application().run(move |cx| {
         crate::init(cx);
         crate::install_startup(cx);
-        // As `run()`: the settings hot reload watches (and only reads)
-        // today's folder too.
+        // As `run()`: the settings hot reload watches the data folder.
         crate::settings::watch::start(cx);
         if !cx.has_global::<Startup>() {
             eprintln!("kimbo-next: self-test: no HOME");
@@ -275,7 +274,8 @@ pub fn run(args: SelfTestArgs) -> i32 {
             }
         }
         if args.claude.is_some() {
-            // As `run()` starts it (the crossover writers excepted).
+            // As `run()` starts it, without the Claude installer and the
+            // notification socket, which write outside the data folder.
             crate::start_claude(cx);
         }
         cx.spawn(
@@ -550,8 +550,8 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     let saved_theme_after_switch = cx.update(|cx| {
         let data = &cx.global::<Startup>().data;
         let bytes = data
-            .read_own(crate::data::CONFIG_FILE)?
-            .ok_or_else(|| anyhow::anyhow!("no own config.toml after the theme switch"))?;
+            .read(crate::data::CONFIG_FILE)?
+            .ok_or_else(|| anyhow::anyhow!("no config.toml after the theme switch"))?;
         let config = settings::model::parse_config(&bytes).map_err(anyhow::Error::msg)?;
         anyhow::Ok(config.theme.name)
     })?;
@@ -658,7 +658,7 @@ async fn drive_settings(
         let written = cx.update(|cx| {
             cx.global::<Startup>()
                 .data
-                .read_own(&script)
+                .read(&script)
                 .is_ok_and(|b| b.is_some())
         });
         if written {
@@ -669,7 +669,7 @@ async fn drive_settings(
     let shell_dir = cx.update(|cx| {
         cx.global::<Startup>()
             .data
-            .own()
+            .dir()
             .join(settings::shell::DIR)
             .display()
             .to_string()
@@ -791,7 +791,7 @@ async fn close_and_reopen_split(
 }
 
 /// Step 15: saves the session and every pane's scrollback as Quit does and
-/// returns how many files the own `sessions/` then holds.
+/// returns how many files `sessions/` then holds.
 async fn save_scrollback(cx: &mut AsyncApp) -> anyhow::Result<usize> {
     cx.update(|cx| {
         crate::window::save_all_sessions(cx);
@@ -800,7 +800,7 @@ async fn save_scrollback(cx: &mut AsyncApp) -> anyhow::Result<usize> {
     while cx.update(|cx| SessionSaver::pending(cx)) {
         cx.background_executor().timer(POLL).await;
     }
-    let files = cx.update(|cx| cx.global::<Startup>().data.list_own(SESSIONS_DIR))?;
+    let files = cx.update(|cx| cx.global::<Startup>().data.list(SESSIONS_DIR))?;
     Ok(files.len())
 }
 

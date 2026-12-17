@@ -1,25 +1,23 @@
-//! The command line tool (decision D): `kimbo-next [--new-window]
-//! [<folder>...]` opens each folder (or the current one) in a Kimbo Next
-//! tab.
+//! The command line tool (decision D): `kimbo [--new-window]
+//! [<folder>...]` opens each folder (or the current one) in a Kimbo tab.
 //!
-//! The bundle carries a launcher script, `Contents/Resources/bin/kimbo-next`
-//! (`packaging/bin/kimbo-next`), that runs the app binary with `--cli`.
+//! The bundle carries a launcher script, `Contents/Resources/bin/kimbo`
+//! (`packaging/bin/kimbo`), that runs the app binary with `--cli`.
 //! `main` sees `--cli` before gpui starts and runs [`run_cli`], which never
 //! opens a window itself. Ruling P6C-6: each folder is handed over the way
 //! Finder does it, `/usr/bin/open -a <this bundle> <folder>`, so it arrives
 //! as a `file://` URL through `application:openURLs:` and opens at once,
 //! like a folder dropped on the Dock (a local user action: no question, no
 //! rate limit). `--new-window` instead sends Task 25's link
-//! (`kimbo-next://open?path=...&window=new`, percent-encoded), which asks
+//! (`kimbo://open?path=...&window=new`, percent-encoded), which asks
 //! first like every link. No argument is ever shell text: `open` gets
 //! separate argv entries.
 //!
-//! It never talks to or launches today's Kimbo: the bundle id is this
-//! bundle's own, and the preview build refuses today's id.
+//! It only hands things to a bundle with Kimbo's id.
 //!
-//! [`install_cli`] puts a symlink `<link_dir>/kimbo-next` to the launcher,
-//! only when the user clicks Install in Settings > Advanced. A file there
-//! that is not our link is never replaced (today's `kimbo` CLI included).
+//! [`install_cli`] puts a symlink `<link_dir>/kimbo` to the launcher, only
+//! when the user clicks Install in Settings > Advanced. A file there that
+//! is not our link is never replaced (Kimbo 1's `kimbo` CLI included).
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -27,25 +25,14 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// The command's name: `kimbo-next`, or `kimbo` in the crossover build.
-pub const CLI_NAME: &str = if cfg!(feature = "crossover") {
-    "kimbo"
-} else {
-    "kimbo-next"
-};
+/// The command's name.
+pub const CLI_NAME: &str = "kimbo";
 
 /// Where the link goes in production.
 pub const LINK_DIR: &str = "/usr/local/bin";
 
-/// This build's bundle id when the running bundle has none (`cargo run`).
-pub const BUNDLE_ID: &str = if cfg!(feature = "crossover") {
-    "com.kimbo.terminal"
-} else {
-    "com.kimbo.terminal.next"
-};
-
-/// Today's app's bundle id, which the preview build never opens.
-const TODAYS_BUNDLE_ID: &str = "com.kimbo.terminal";
+/// Kimbo's bundle id, also when the running bundle has none (`cargo run`).
+pub const BUNDLE_ID: &str = "com.kimbo.terminal";
 
 /// The launcher's folder, relative to the bundle's `Contents`; the
 /// launcher is named [`CLI_NAME`] (`scripts/bundle-app.sh`).
@@ -65,7 +52,7 @@ fn usage() -> String {
     )
 }
 
-/// `Kimbo Next <version> (<build>)`, from the bundle (`dev` without one).
+/// `Kimbo <version> (<build>)`, from the bundle (`dev` without one).
 pub fn version_line() -> String {
     let info = crate::version::current();
     format!(
@@ -82,7 +69,7 @@ pub enum CliOpen {
     /// A canonical folder, opened as a document the way Finder does it: it
     /// arrives as a `file://` URL and opens without a question.
     Folder(PathBuf),
-    /// A `kimbo-next://` link (`--new-window`): asks first in the app.
+    /// A `kimbo://` link (`--new-window`): asks first in the app.
     Link(String),
 }
 
@@ -228,14 +215,12 @@ pub fn open_url(dir: &Path, new_window: bool) -> String {
     url
 }
 
-/// The bundle id to hand URLs to: the running bundle's, else this build's.
-/// The preview build refuses today's app's id.
+/// The bundle id to hand URLs to: the running bundle's, else
+/// [`BUNDLE_ID`]. Any other id is refused.
 pub fn target_bundle_id(found: Option<&str>) -> Result<String, String> {
     let id = found.unwrap_or(BUNDLE_ID);
-    if id == BUNDLE_ID || (cfg!(feature = "crossover") && id == TODAYS_BUNDLE_ID) {
+    if id == BUNDLE_ID {
         Ok(id.to_string())
-    } else if id == TODAYS_BUNDLE_ID {
-        Err(format!("refusing to open today's Kimbo ({id})"))
     } else {
         Err(format!("unexpected bundle id {id}"))
     }
@@ -255,7 +240,7 @@ pub fn running_bundle_id() -> Option<String> {
     None
 }
 
-/// The running bundle's folder (`.../Kimbo Next.app`), when this binary
+/// The running bundle's folder (`.../Kimbo.app`), when this binary
 /// runs from a bundle with an id.
 pub fn running_bundle_path() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -713,13 +698,13 @@ mod tests {
 
     #[test]
     fn open_argv_is_separate_entries() {
-        let app = AppRef::Bundle(PathBuf::from("/Apps/It's Kimbo Next.app"));
+        let app = AppRef::Bundle(PathBuf::from("/Apps/It's Kimbo.app"));
         let dir = PathBuf::from("/w/a b; $(touch pwned) -v");
         assert_eq!(
             open_argv(&app, &CliOpen::Folder(dir.clone())),
             [
                 OsString::from("-a"),
-                OsString::from("/Apps/It's Kimbo Next.app"),
+                OsString::from("/Apps/It's Kimbo.app"),
                 dir.clone().into_os_string(),
             ]
         );
@@ -808,18 +793,14 @@ mod tests {
     }
 
     #[test]
-    fn never_targets_todays_app() {
+    fn targets_only_kimbo() {
+        assert_eq!(BUNDLE_ID, "com.kimbo.terminal");
         assert_eq!(target_bundle_id(None).as_deref(), Ok(BUNDLE_ID));
-        #[cfg(not(feature = "crossover"))]
-        {
-            assert_eq!(BUNDLE_ID, "com.kimbo.terminal.next");
-            assert_eq!(
-                target_bundle_id(Some("com.kimbo.terminal.next")).as_deref(),
-                Ok("com.kimbo.terminal.next")
-            );
-            assert!(target_bundle_id(Some("com.kimbo.terminal")).is_err());
-            assert!(target_bundle_id(Some("com.example.other")).is_err());
-        }
+        assert_eq!(
+            target_bundle_id(Some("com.kimbo.terminal")).as_deref(),
+            Ok("com.kimbo.terminal")
+        );
+        assert!(target_bundle_id(Some("com.example.other")).is_err());
     }
 
     #[test]
@@ -827,7 +808,7 @@ mod tests {
         let t = Temp::new("install");
         let bin = t.0.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let launcher = t.0.join("Kimbo Next.app/Contents/Resources/bin/kimbo-next");
+        let launcher = t.0.join("Kimbo.app/Contents/Resources/bin/kimbo");
         std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
 
@@ -846,7 +827,7 @@ mod tests {
         );
         assert_eq!(cli_status(&bin, &launcher), CliStatus::Missing);
 
-        // A regular file (today's CLI, say): Foreign, never replaced or
+        // A regular file (Kimbo 1's CLI, say): Foreign, never replaced or
         // removed.
         std::fs::write(&link, "someone else's").unwrap();
         assert_eq!(cli_status(&bin, &launcher), CliStatus::Foreign);
@@ -882,15 +863,15 @@ mod tests {
     #[test]
     fn admin_command_quotes_paths() {
         let script = admin_script(
-            Path::new("/usr/local/bin/kimbo-next"),
-            Path::new("/Apps/It's \"Kimbo\" \\ Next.app/Contents/Resources/bin/kimbo-next"),
+            Path::new("/usr/local/bin/kimbo"),
+            Path::new("/Apps/It's \"Kimbo\" \\ Next.app/Contents/Resources/bin/kimbo"),
         )
         .expect("a script");
         assert_eq!(
             script,
             "do shell script \"/bin/mkdir -p '/usr/local/bin' && /bin/ln -sh \
-             '/Apps/It'\\\\''s \\\"Kimbo\\\" \\\\ Next.app/Contents/Resources/bin/kimbo-next' \
-             '/usr/local/bin/kimbo-next'\" with administrator privileges"
+             '/Apps/It'\\\\''s \\\"Kimbo\\\" \\\\ Next.app/Contents/Resources/bin/kimbo' \
+             '/usr/local/bin/kimbo'\" with administrator privileges"
         );
         assert!(admin_script(Path::new("/usr/local/bin/k"), Path::new("/a\nb")).is_none());
     }
@@ -918,20 +899,20 @@ mod tests {
     fn install_refuses_a_transient_location() {
         assert_eq!(
             transient_location(Path::new(
-                "/Volumes/Kimbo Next/Kimbo Next.app/Contents/Resources/bin/kimbo-next"
+                "/Volumes/Kimbo/Kimbo.app/Contents/Resources/bin/kimbo"
             )),
-            Some(PathBuf::from("/Volumes/Kimbo Next/Kimbo Next.app"))
+            Some(PathBuf::from("/Volumes/Kimbo/Kimbo.app"))
         );
         assert_eq!(
             transient_location(Path::new(
-                "/Applications/Kimbo Next.app/Contents/Resources/bin/kimbo-next"
+                "/Applications/Kimbo.app/Contents/Resources/bin/kimbo"
             )),
             None
         );
         let t = Temp::new("transloc");
         let bin = t.0.join("bin");
-        let app = t.0.join("AppTranslocation/1234/d/Kimbo Next.app");
-        let launcher = app.join("Contents/Resources/bin/kimbo-next");
+        let app = t.0.join("AppTranslocation/1234/d/Kimbo.app");
+        let launcher = app.join("Contents/Resources/bin/kimbo");
         std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
         let error = install_cli(&bin, &launcher).expect_err("refused");
@@ -960,10 +941,10 @@ mod tests {
         let contents = root.join("Fake.app/Contents");
         std::fs::create_dir_all(contents.join("MacOS")).unwrap();
         std::fs::create_dir_all(contents.join(LAUNCHER_IN_CONTENTS)).unwrap();
-        let app = contents.join("MacOS/kimbo-next");
+        let app = contents.join("MacOS/kimbo");
         std::fs::write(&app, format!("#!/bin/sh\n{print}\n")).unwrap();
-        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo-next");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo");
         std::fs::copy(&source, &launcher).unwrap();
         use std::os::unix::fs::PermissionsExt;
         for f in [&app, &launcher] {
@@ -997,7 +978,7 @@ mod tests {
         let t = Temp::new("loop");
         std::os::unix::fs::symlink(t.0.join("b"), t.0.join("a")).unwrap();
         std::os::unix::fs::symlink(t.0.join("a"), t.0.join("b")).unwrap();
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo");
         // `sh -c '. launcher' <link>`: `$0` is the looping link, as when
         // the launcher runs through it.
         let mut cmd = std::process::Command::new("/bin/sh");
@@ -1020,16 +1001,16 @@ mod tests {
         let decoy = t.0.join("decoy");
         fake_bundle(&decoy, "echo decoy");
         std::fs::create_dir_all(decoy.join("bin")).unwrap();
-        // bin/kimbo-next -> ../Fake.app/...: a relative link, run as a
+        // bin/kimbo -> ../Fake.app/...: a relative link, run as a
         // relative path, so the launcher's folder starts with `bin/`.
         let bin = t.0.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::os::unix::fs::symlink(
-            "../Fake.app/Contents/Resources/bin/kimbo-next",
-            bin.join("kimbo-next"),
+            "../Fake.app/Contents/Resources/bin/kimbo",
+            bin.join("kimbo"),
         )
         .unwrap();
-        let mut cmd = std::process::Command::new("bin/kimbo-next");
+        let mut cmd = std::process::Command::new("bin/kimbo");
         cmd.arg("x").current_dir(&t.0).env("CDPATH", &decoy);
         let output = output_within(cmd).expect("ends");
         assert!(output.status.success(), "{output:?}");
@@ -1042,10 +1023,10 @@ mod tests {
         let contents = t.0.join("Fake.app/Contents");
         std::fs::create_dir_all(contents.join("MacOS")).unwrap();
         std::fs::create_dir_all(contents.join(LAUNCHER_IN_CONTENTS)).unwrap();
-        let app = contents.join("MacOS/kimbo-next");
+        let app = contents.join("MacOS/kimbo");
         std::fs::write(&app, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
-        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo-next");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo-next");
+        let launcher = contents.join(LAUNCHER_IN_CONTENTS).join("kimbo");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/bin/kimbo");
         std::fs::copy(&source, &launcher).unwrap();
         use std::os::unix::fs::PermissionsExt;
         for f in [&app, &launcher] {
@@ -1054,8 +1035,8 @@ mod tests {
         // Run through a link in another folder, as from /usr/local/bin.
         let bin = t.0.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(&launcher, bin.join("kimbo-next")).unwrap();
-        let output = std::process::Command::new(bin.join("kimbo-next"))
+        std::os::unix::fs::symlink(&launcher, bin.join("kimbo")).unwrap();
+        let output = std::process::Command::new(bin.join("kimbo"))
             .args(["a b", "--new-window", "$(touch pwned)"])
             .current_dir(&t.0)
             .output()

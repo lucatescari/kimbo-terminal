@@ -1,5 +1,5 @@
-//! Settings: the model read from today's files (and kimbo-next's own), the
-//! store that saves them to the own folder, and applying them live.
+//! Settings: the model read from Kimbo's data folder, the store that saves
+//! them there, and applying them live.
 
 pub mod apply;
 pub mod model;

@@ -1,4 +1,4 @@
-//! Replacing the running app with a verified update (crossover only):
+//! Replacing the running app with a verified update:
 //! extract the verified `.app.tar.gz` next to the running bundle, check the
 //! extracted app's code signature, swap it into place in one step, then
 //! end every pane's processes, save the sessions and restart.
@@ -19,9 +19,6 @@ use crate::updater::verify::Verified;
 use crate::updater::UpdateError;
 use crate::KimboWindow;
 
-/// Today's Kimbo, which the preview must never replace.
-pub const TODAYS_APP: &str = "/Applications/Kimbo.app";
-
 fn install_error(detail: impl Into<String>) -> UpdateError {
     UpdateError::Install(detail.into())
 }
@@ -37,20 +34,8 @@ pub struct Expect {
     pub bundle_id: String,
 }
 
-/// Today's Kimbo, whatever the case of the path (APFS is usually case
-/// insensitive, so `/applications/kimbo.APP` is the same folder).
-fn is_todays_app(bundle: &Path) -> bool {
-    let todays = TODAYS_APP.to_lowercase();
-    let lower = |p: &Path| p.to_string_lossy().trim_end_matches('/').to_lowercase();
-    lower(bundle) == todays
-        || bundle
-            .canonicalize()
-            .is_ok_and(|real| lower(&real) == todays)
-}
-
 /// Refuses a bundle the running app may not replace: anything but an
-/// absolute `.app` folder, an app macOS runs from a translocated copy, and
-/// today's Kimbo unless this build is Kimbo itself.
+/// absolute `.app` folder, and an app macOS runs from a translocated copy.
 pub fn check_target(bundle: &Path) -> Result<(), UpdateError> {
     if bundle
         .extension()
@@ -61,9 +46,6 @@ pub fn check_target(bundle: &Path) -> Result<(), UpdateError> {
             "{} is not an app bundle",
             bundle.display()
         )));
-    }
-    if is_todays_app(bundle) && crate::APP_NAME != "Kimbo" {
-        return Err(install_error("refusing to replace today's Kimbo"));
     }
     if bundle
         .components()

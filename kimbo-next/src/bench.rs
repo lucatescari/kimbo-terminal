@@ -7,7 +7,7 @@
 //! its result as JSON and quits. Every pane runs `/bin/sh` with an empty
 //! `ENV` and a `HOME` inside the data dir (`--data-dir`, a new temporary
 //! directory when not given), never the user's shell config, and the data
-//! dir may not be the live Kimbo's or kimbo-next's own. The engine is the
+//! dir may not be the live Kimbo's. The engine is the
 //! one `KIMBO_NEXT_ENGINE` picks.
 //!
 //! Scenarios:
@@ -356,8 +356,7 @@ fn fill_bytes() -> Vec<u8> {
     bytes
 }
 
-/// Data dirs a bench must never use: the live Kimbo's and kimbo-next's
-/// own.
+/// Data dirs a bench must never use: the live Kimbo's.
 fn forbidden_data_dir(dir: &Path) -> bool {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return false;
@@ -365,7 +364,6 @@ fn forbidden_data_dir(dir: &Path) -> bool {
     let support = home.join("Library/Application Support");
     [
         support.join("kimbo"),
-        support.join("kimbo-next"),
         home.join("Library/WebKit/com.kimbo.terminal"),
     ]
     .iter()
@@ -900,7 +898,7 @@ mod tests {
             &home.join("Library/Application Support/kimbo")
         ));
         assert!(forbidden_data_dir(
-            &home.join("Library/Application Support/kimbo-next/x")
+            &home.join("Library/Application Support/kimbo/x")
         ));
         assert!(!forbidden_data_dir(&std::env::temp_dir().join("b")));
     }

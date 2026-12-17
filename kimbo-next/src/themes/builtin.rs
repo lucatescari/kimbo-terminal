@@ -4,7 +4,7 @@
 use anyhow::{anyhow, Result};
 use kimbo_config::look::{parse, resolve, LookTheme, Origin, TokenKey, Tokens};
 
-/// Kimbo Next's built-ins, in the grid's order.
+/// Kimbo's built-ins, in the grid's order.
 pub const BUILTIN_SLUGS: [&str; 4] = [
     "kimbo-dark",
     "kimbo-light",

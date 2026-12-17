@@ -1,6 +1,5 @@
-//! Config hot reload (decision D): a file watcher on Kimbo Next's own
-//! folder and on today's folder (read only, watched only when it exists),
-//! both non-recursive. An edit of `config.toml` or `ui-prefs.json` there
+//! Config hot reload (decision D): a non-recursive file watcher on
+//! Kimbo's data folder. An edit of `config.toml` or `ui-prefs.json` there
 //! reaches every window as if made in Settings ([`super::store::replace_from_disk`],
 //! so [`super::apply::apply`]): every setting applies live, open panes'
 //! `[scrollback]` included, except `general.default_shell` for panes
@@ -37,9 +36,9 @@ use std::time::Duration;
 use gpui::{App, Task};
 use notify::{RecursiveMode, Watcher};
 
-use super::model::{self, adopt_font, normalize, prefs_from_json, Settings, UiPrefs};
+use super::model::{self, normalize, prefs_from_json, Settings, UiPrefs};
 use super::store::{self, SaveState};
-use crate::data::{DataPaths, Source, CONFIG_FILE, UI_PREFS_FILE};
+use crate::data::{DataPaths, CONFIG_FILE, UI_PREFS_FILE};
 
 /// Quiet time after the last file event before the files are read.
 pub const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -63,9 +62,8 @@ enum Poke {
     Dir,
 }
 
-/// Starts the hot reload for the installed store: creates the own folder
-/// when missing (through [`DataPaths::ensure_own_dir`]) and watches it, and
-/// today's folder when it exists. Without a store or without `$HOME` (no
+/// Starts the hot reload for the installed store: creates the data folder
+/// when missing (through [`DataPaths::ensure_dir`]) and watches it. Without a store or without `$HOME` (no
 /// [`DataPaths`]) nothing runs; a second call does nothing.
 pub fn start(cx: &mut App) {
     let Some(data) = store::data(cx).cloned() else {
@@ -74,19 +72,13 @@ pub fn start(cx: &mut App) {
     if store::is_watching(cx) {
         return;
     }
-    if let Err(error) = data.ensure_own_dir() {
+    if let Err(error) = data.ensure_dir() {
         log::warn!("settings hot reload: {error:#}");
     }
-    let mut dirs: Vec<PathBuf> = [data.own(), data.legacy()]
-        .into_iter()
-        .filter(|d| d.is_dir())
-        .filter_map(|d| std::fs::canonicalize(d).ok())
-        .collect();
-    // One folder for both (the crossover build): watched once.
-    dirs.dedup();
-    if dirs.is_empty() {
+    let Ok(dir) = std::fs::canonicalize(data.dir()) else {
         return;
-    }
+    };
+    let dirs: Vec<PathBuf> = vec![dir];
 
     let (poke, pokes) = mpsc::channel::<Poke>();
     let (ready_tx, ready) = async_channel::unbounded::<()>();
@@ -252,8 +244,8 @@ fn is_settings_file(path: &Path, dirs: &[PathBuf]) -> bool {
     std::fs::canonicalize(parent).is_ok_and(|p| dirs.contains(&p))
 }
 
-/// Reads `config.toml` and `ui-prefs.json` again (own, else today's, whole
-/// file; a deleted own file falls back to today's or the defaults) and
+/// Reads `config.toml` and `ui-prefs.json` again (whole file; a deleted
+/// file gives the defaults) and
 /// applies what changed. Bytes the store wrote itself are ignored. A file
 /// that does not parse keeps the settings in effect and shows its error
 /// toast, once until the file changes again.
@@ -294,7 +286,7 @@ fn reload_files(cx: &mut App) -> bool {
 
 /// The config read from disk; `None`: keep the one in effect.
 fn reload_config(cx: &mut App, data: &DataPaths) -> Option<kimbo_config::AppConfig> {
-    match data.read_with_source(CONFIG_FILE) {
+    match data.read(CONFIG_FILE) {
         Err(error) => {
             log::warn!("settings hot reload: could not read config.toml: {error}");
             None
@@ -304,27 +296,23 @@ fn reload_config(cx: &mut App, data: &DataPaths) -> Option<kimbo_config::AppConf
             store::keep_broken_config(cx, None);
             Some(Settings::defaults().config)
         }
-        Ok(Some((bytes, source))) => {
-            let own = source == Source::Own;
-            if own && store::wrote_bytes(cx, CONFIG_FILE, &bytes) {
+        Ok(Some(bytes)) => {
+            if store::wrote_bytes(cx, CONFIG_FILE, &bytes) {
                 store::read_ok(cx, CONFIG_FILE);
                 return None;
             }
             match model::parse_config(&bytes) {
                 Ok(mut config) => {
                     store::read_ok(cx, CONFIG_FILE);
-                    if own {
-                        store::set_base(cx, CONFIG_FILE, &bytes);
-                    }
+                    store::set_base(cx, CONFIG_FILE, &bytes);
                     store::keep_broken_config(cx, None);
-                    adopt_font(&mut config, own);
                     normalize(&mut config);
                     Some(config)
                 }
                 Err(error) => {
-                    // A broken own file is kept as config.toml.bak before
-                    // the next save replaces it; today's is never written.
-                    store::keep_broken_config(cx, own.then(|| bytes.clone()));
+                    // A broken file is kept as config.toml.bak before the
+                    // next save replaces it.
+                    store::keep_broken_config(cx, Some(bytes.clone()));
                     store::read_failed(cx, CONFIG_FILE, &bytes, &error);
                     None
                 }
@@ -335,7 +323,7 @@ fn reload_config(cx: &mut App, data: &DataPaths) -> Option<kimbo_config::AppConf
 
 /// The prefs read from disk; `None`: keep the ones in effect.
 fn reload_prefs(cx: &mut App, data: &DataPaths) -> Option<UiPrefs> {
-    match data.read_with_source(UI_PREFS_FILE) {
+    match data.read(UI_PREFS_FILE) {
         Err(error) => {
             log::warn!("settings hot reload: could not read ui-prefs.json: {error}");
             None
@@ -344,8 +332,8 @@ fn reload_prefs(cx: &mut App, data: &DataPaths) -> Option<UiPrefs> {
             store::read_ok(cx, UI_PREFS_FILE);
             Some(UiPrefs::default())
         }
-        Ok(Some((bytes, source))) => {
-            if source == Source::Own && store::wrote_bytes(cx, UI_PREFS_FILE, &bytes) {
+        Ok(Some(bytes)) => {
+            if store::wrote_bytes(cx, UI_PREFS_FILE, &bytes) {
                 store::read_ok(cx, UI_PREFS_FILE);
                 return None;
             }

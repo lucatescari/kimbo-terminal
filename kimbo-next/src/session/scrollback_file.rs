@@ -161,7 +161,7 @@ pub fn read_within(data: &DataPaths, name: &str, max_raw: usize) -> Option<Vec<u
     if name.contains('/') || name.contains("..") {
         return None;
     }
-    let path = data.own_path(&rel(name))?;
+    let path = data.path(&rel(name))?;
     // Open first and judge the handle: a symlink to a device or a FIFO
     // reports no useful length and would read without end.
     let file = fs::OpenOptions::new()
@@ -227,7 +227,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kimbo-next-ksb-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let p = DataPaths::from_home(&dir);
+        let p = DataPaths::for_home(&dir);
         (TempDir(dir), p)
     }
 
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn oversized_file_is_skipped_unread() {
         let (_t, p) = setup("oversized");
-        let path = p.own_path("sessions/big.ksb").unwrap();
+        let path = p.path("sessions/big.ksb").unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let f = fs::File::create(&path).unwrap();
         f.set_len(64 * 1024 * 1024).unwrap();
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn devices_and_fifos_are_refused_quickly() {
         let (_t, p) = setup("special");
-        let dir = p.own_path("sessions").unwrap();
+        let dir = p.path("sessions").unwrap();
         fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink("/dev/zero", dir.join("zero.ksb")).unwrap();
         let fifo = dir.join("pipe.ksb");
@@ -348,7 +348,7 @@ mod tests {
         crate::data::FAIL_BEFORE_RENAME.with(|c| c.set(true));
         assert!(write(&p, "w-1-0.ksb", b"new contents").is_err());
         assert_eq!(read(&p, "w-1-0.ksb").unwrap(), old);
-        let left = p.list_own(SESSIONS_DIR).unwrap();
+        let left = p.list(SESSIONS_DIR).unwrap();
         assert_eq!(left, vec!["w-1-0.ksb"], "no temp file left behind");
         write(&p, "w-1-0.ksb", b"new contents").unwrap();
         assert_eq!(read(&p, "w-1-0.ksb").unwrap(), b"new contents");

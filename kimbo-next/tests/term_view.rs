@@ -1148,7 +1148,7 @@ fn wait_for_text(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, needl
 }
 
 /// Runs interactive zsh with `kimbo-init.zsh` (written by the settings'
-/// own script writer into a temp own folder) and runs `false` in it after loading;
+/// own script writer into a temp data folder) and runs `false` in it after loading;
 /// returns the command events the view raised for its tab.
 async fn command_events_of_zsh(
     cx: &mut TestAppContext,
@@ -1162,7 +1162,7 @@ async fn command_events_of_zsh(
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&home);
-    let data = kimbo_next::data::DataPaths::from_home(&home);
+    let data = kimbo_next::data::DataPaths::for_home(&home);
     let dir = kimbo_next::settings::shell::write_scripts(&data).expect("scripts written");
     let init = dir.join("kimbo-init.zsh");
     let mut launch = TerminalLaunch::isolated_sh(home.clone());

@@ -4,10 +4,9 @@
 //! thread; the UI thread only applies what it reports.
 //!
 //! Installing happens only with a [`Verified`] file, which only
-//! [`super::verify`] makes (sha256, minisign signature, Apple code
-//! signature). The preview opens the verified DMG with the system opener,
-//! marked quarantined; nothing replaces the running app. The crossover
-//! build swaps the running bundle (`crate::crossover::bundle_swap`).
+//! [`super::verify`] makes (sha256 when the manifest has one, minisign
+//! signature; the Apple code signature is checked on the extracted app).
+//! The install swaps the running bundle ([`super::bundle_swap`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,12 +15,11 @@ use std::time::Duration;
 
 use gpui::{App, Global, Task};
 
+use super::bundle_swap;
 use super::download::{download_with, fetch_manifest_with, Net, Progress};
-use super::manifest::{self, ArtifactKind, Release};
+use super::manifest::{self, Release};
 use super::verify::{Unverified, Verified};
 use super::{Channel, UpdateError};
-#[cfg(feature = "crossover")]
-use crate::crossover::bundle_swap;
 use crate::toast::Toast;
 
 /// The launch check waits this long after the first window opens.
@@ -39,10 +37,8 @@ pub enum UpdateUi {
     Available(Release),
     Downloading(Progress),
     Verifying,
-    /// Verified, being installed (opened or swapped in).
+    /// Verified, being swapped in.
     Ready(PathBuf),
-    /// The preview's installer is open.
-    Opened,
     Failed(UpdateError),
 }
 
@@ -61,12 +57,12 @@ impl UpdateUi {
 
 /// Checks a downloaded file; production: [`super::verify::verify`].
 pub type VerifyFn = fn(Unverified, &Release) -> Result<Verified, UpdateError>;
-/// Acts on a path (opens it, checks its code signature).
+/// Acts on a path (checks its code signature).
 pub type PathFn = fn(&Path) -> Result<(), String>;
 
 /// Where the updater reads from and writes to. [`UpdaterEnv::production`]
 /// is the app's; tests build their own (a local server, a temp folder, the
-/// test key, an opener that opens nothing). Without one installed the
+/// test key). Without one installed the
 /// updater does nothing, so tests that install none never touch the
 /// network.
 #[derive(Clone)]
@@ -76,15 +72,13 @@ pub struct UpdaterEnv {
     pub cache_dir: PathBuf,
     pub net: Net,
     pub verify: VerifyFn,
-    /// Opens the preview's verified DMG.
-    pub open: PathFn,
     pub launch_delay: Duration,
     /// Test seams; [`Seams::default`] (none) in the app.
     pub seams: Seams,
-    /// The running app's bundle, the only one an install may replace
-    /// (crossover). `None` outside a `.app`.
+    /// The running app's bundle, the only one an install may replace.
+    /// `None` outside a `.app`.
     pub bundle: Option<PathBuf>,
-    /// The code signature check on an extracted `.app` (crossover).
+    /// The code signature check on an extracted `.app`.
     pub apple_check: PathFn,
 }
 
@@ -94,14 +88,13 @@ pub struct UpdaterEnv {
 /// cannot point the updater away from the pinned GitHub URLs.
 #[derive(Clone, Debug, Default)]
 pub struct Seams {
-    /// Manifests come from here (`next.json`, `latest.json`,
-    /// `unstable/latest.json`) instead of GitHub.
+    /// Manifests come from here (`latest.json`, `unstable/latest.json`)
+    /// instead of GitHub.
     manifest_base: Option<String>,
     /// An artifact URL starting with `.0` is fetched from `.1` instead,
     /// after the manifest's checks passed.
     asset_rewrite: Option<(String, String)>,
-    /// The bundle id a crossover install must have, instead of the
-    /// channel's.
+    /// The bundle id an install must have, instead of the channel's.
     bundle_id: Option<String>,
 }
 
@@ -118,7 +111,7 @@ impl Seams {
         }
     }
 
-    /// The bundle id a crossover install must have.
+    /// The bundle id an install must have.
     #[doc(hidden)]
     pub fn bundle_id(mut self, id: &str) -> Seams {
         self.bundle_id = Some(id.to_string());
@@ -128,15 +121,13 @@ impl Seams {
 
 impl UpdaterEnv {
     /// The app's: GitHub, the release key and the Developer ID check, the
-    /// caches folder under `$HOME`, the system opener. `None` without
-    /// `$HOME`.
+    /// caches folder under `$HOME`. `None` without `$HOME`.
     pub fn production() -> Option<UpdaterEnv> {
         Some(UpdaterEnv {
             current_version: crate::version::current().version,
             cache_dir: super::cache_dir()?,
             net: Net::github(),
             verify: super::verify::verify,
-            open: open_with_system,
             launch_delay: LAUNCH_DELAY,
             seams: Seams::default(),
             bundle: running_bundle(),
@@ -150,7 +141,6 @@ impl UpdaterEnv {
             Some(base) => format!(
                 "{base}{}",
                 match channel {
-                    Channel::Next => "next.json",
                     Channel::Stable => "latest.json",
                     Channel::Unstable => "unstable/latest.json",
                 }
@@ -164,19 +154,6 @@ impl UpdaterEnv {
             .bundle_id
             .clone()
             .unwrap_or_else(|| channel.bundle_id().to_string())
-    }
-}
-
-/// `/usr/bin/open <path>`: the system opener (Finder mounts a DMG).
-fn open_with_system(path: &Path) -> Result<(), String> {
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(path)
-        .status()
-        .map_err(|e| format!("couldn't run open: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("open exited with {status}"))
     }
 }
 
@@ -205,7 +182,6 @@ pub struct UpdaterState {
     /// The last good check per channel (kept for the process lifetime).
     checked: Vec<(Channel, UpdateUi)>,
     cancel: Option<Arc<AtomicBool>>,
-    opened: Option<PathBuf>,
     /// The launch check is scheduled (once per app run).
     launch_scheduled: bool,
     /// The next check that finds an update shows the launch toast.
@@ -234,12 +210,6 @@ pub fn status(cx: &App) -> UpdateUi {
     cx.try_global::<UpdaterState>()
         .map(|s| s.status.clone())
         .unwrap_or_default()
-}
-
-/// The DMG the preview opened last ("Show in Finder").
-pub fn opened_path(cx: &App) -> Option<PathBuf> {
-    cx.try_global::<UpdaterState>()
-        .and_then(|s| s.opened.clone())
 }
 
 /// The version the app reports to the updater.
@@ -283,14 +253,14 @@ pub fn window_opened(cx: &mut App) {
     cx.global_mut::<UpdaterState>()._launch = Some(task);
 }
 
-/// Checks the channel this build follows ([`super::channel`]). A result is
+/// Checks the channel the app follows ([`super::channel`]). A result is
 /// kept for the process lifetime; `force` checks again.
 pub fn check(cx: &mut App, force: bool) {
     let channel = super::channel(cx);
     check_channel(cx, channel, force, false);
 }
 
-/// Reinstall latest stable (crossover): any stable version other than the
+/// Reinstall latest stable: any stable version other than the
 /// running one, older included, then installs it.
 pub fn reinstall_stable(cx: &mut App) {
     cx.default_global::<UpdaterState>().install_when_available = true;
@@ -410,12 +380,7 @@ fn fetch_release(
     allow_downgrade: bool,
 ) -> Result<Option<Release>, UpdateError> {
     let bytes = fetch_manifest_with(&env.manifest_url(channel), &env.net)?;
-    let mut release = match channel {
-        Channel::Next => manifest::parse_next_json(&bytes)?,
-        Channel::Stable | Channel::Unstable => {
-            manifest::parse_tauri_latest(&bytes, TAURI_PLATFORM)?
-        }
-    };
+    let mut release = manifest::parse_tauri_latest(&bytes, TAURI_PLATFORM)?;
     if let Some((from, to)) = &env.seams.asset_rewrite {
         if let Some(rest) = release.url.strip_prefix(from.as_str()) {
             release.url = format!("{to}{rest}");
@@ -434,9 +399,7 @@ enum Step {
     Progress(Progress),
     Verifying,
     Ready(PathBuf),
-    Opened(PathBuf),
-    /// The new bundle is in place at this path (crossover).
-    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
+    /// The new bundle is in place at this path.
     Swapped(PathBuf),
     Failed(UpdateError),
 }
@@ -500,16 +463,9 @@ fn apply(cx: &mut App, step: Step, release: &Release) {
         }
         Step::Verifying => set_status(cx, UpdateUi::Verifying),
         Step::Ready(path) => set_status(cx, UpdateUi::Ready(path)),
-        Step::Opened(path) => {
-            let state = cx.global_mut::<UpdaterState>();
-            state.cancel = None;
-            state.opened = Some(path);
-            set_status(cx, UpdateUi::Opened);
-        }
-        Step::Swapped(_bundle) => {
+        Step::Swapped(bundle) => {
             cx.global_mut::<UpdaterState>().cancel = None;
-            #[cfg(feature = "crossover")]
-            crate::crossover::bundle_swap::restart_into(cx, _bundle);
+            bundle_swap::restart_into(cx, bundle);
         }
         Step::Failed(UpdateError::Cancelled) => {
             cx.global_mut::<UpdaterState>().cancel = None;
@@ -526,15 +482,13 @@ fn apply(cx: &mut App, step: Step, release: &Release) {
 /// Where the offered release came from.
 #[derive(Clone, Copy, Debug)]
 struct Target {
-    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
     channel: Channel,
-    #[cfg_attr(not(feature = "crossover"), allow(dead_code))]
     allow_downgrade: bool,
 }
 
 /// Download, verify (a failure deletes the file), then install. Runs on
-/// the install thread. An app tarball's target is checked before the
-/// download, so a bundle that cannot be replaced fails at once.
+/// the install thread. The target is checked before the download, so a
+/// bundle that cannot be replaced fails at once.
 fn install_steps(
     env: &UpdaterEnv,
     release: &Release,
@@ -542,9 +496,7 @@ fn install_steps(
     cancel: &AtomicBool,
     send: &dyn Fn(Step),
 ) -> Result<Step, UpdateError> {
-    if release.kind == ArtifactKind::AppTarGz {
-        preflight_app(env)?;
-    }
+    preflight_app(env)?;
     let unverified = download_with(
         release,
         &env.cache_dir,
@@ -559,28 +511,19 @@ fn install_steps(
     send(Step::Verifying);
     let verified = (env.verify)(unverified, release)?;
     send(Step::Ready(verified.path().to_path_buf()));
-    match release.kind {
-        ArtifactKind::Dmg => {
-            install_dmg(&verified, env.open)?;
-            Ok(Step::Opened(verified.path().to_path_buf()))
-        }
-        ArtifactKind::AppTarGz => install_app(env, release, target, verified),
-    }
+    install_app(env, release, target, verified)
 }
 
-#[cfg(feature = "crossover")]
 fn running_bundle_of(env: &UpdaterEnv) -> Result<PathBuf, UpdateError> {
     env.bundle
         .clone()
         .ok_or_else(|| UpdateError::Install("Kimbo is not running from an app bundle".into()))
 }
 
-#[cfg(feature = "crossover")]
 fn preflight_app(env: &UpdaterEnv) -> Result<(), UpdateError> {
     bundle_swap::preflight(&running_bundle_of(env)?)
 }
 
-#[cfg(feature = "crossover")]
 fn install_app(
     env: &UpdaterEnv,
     release: &Release,
@@ -598,74 +541,6 @@ fn install_app(
     });
     let _ = std::fs::remove_file(verified.path());
     result.map(Step::Swapped)
-}
-
-/// The preview never replaces itself.
-#[cfg(not(feature = "crossover"))]
-fn preflight_app(_env: &UpdaterEnv) -> Result<(), UpdateError> {
-    Err(UpdateError::Install(
-        "this build installs only Kimbo Next previews".into(),
-    ))
-}
-
-/// The preview never replaces itself.
-#[cfg(not(feature = "crossover"))]
-fn install_app(
-    _env: &UpdaterEnv,
-    _release: &Release,
-    _target: Target,
-    verified: Verified,
-) -> Result<Step, UpdateError> {
-    let _ = std::fs::remove_file(verified.path());
-    Err(UpdateError::Install(
-        "this build installs only Kimbo Next previews".into(),
-    ))
-}
-
-/// Marks the verified DMG quarantined, as a browser download is (so
-/// Gatekeeper checks the app copied out of it), and opens it.
-pub fn install_dmg(dmg: &Verified, open: PathFn) -> Result<(), UpdateError> {
-    set_quarantine(dmg.path()).map_err(|e| UpdateError::Disk(e.to_string()))?;
-    open(dmg.path()).map_err(UpdateError::Install)
-}
-
-fn set_quarantine(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    extern "C" {
-        fn setxattr(
-            path: *const std::ffi::c_char,
-            name: *const std::ffi::c_char,
-            value: *const std::ffi::c_void,
-            size: usize,
-            position: u32,
-            options: std::ffi::c_int,
-        ) -> std::ffi::c_int;
-    }
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let value = format!("0081;{secs:x};{};", crate::APP_NAME);
-    let p = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    let name = c"com.apple.quarantine";
-    // SAFETY: both strings are NUL-terminated and outlive the call; `value`
-    // points at `value.len()` readable bytes.
-    let rc = unsafe {
-        setxattr(
-            p.as_ptr(),
-            name.as_ptr(),
-            value.as_ptr().cast(),
-            value.len(),
-            0,
-            0,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
 }
 
 /// Stops the running download; its part file is deleted and the release
@@ -686,8 +561,8 @@ mod tests {
     #[test]
     fn bundle_is_found_only_inside_an_app() {
         assert_eq!(
-            bundle_of(Path::new("/x/Kimbo Next.app/Contents/MacOS/kimbo-next")),
-            Some(PathBuf::from("/x/Kimbo Next.app"))
+            bundle_of(Path::new("/x/Kimbo.app/Contents/MacOS/kimbo")),
+            Some(PathBuf::from("/x/Kimbo.app"))
         );
         assert_eq!(bundle_of(Path::new("/x/target/debug/kimbo-next")), None);
         assert_eq!(

@@ -42,7 +42,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo_next::settings::store::install(cx, Some(DataPaths::from_home(&home)));
+        kimbo_next::settings::store::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()]);
         cx.set_global(launch);
@@ -261,7 +261,7 @@ fn env(base: String, home: &std::path::Path, current: u32) -> WhatsNewEnv {
             path_prefix: Some("/whats-new/".into()),
             ..Net::default()
         },
-        data: DataPaths::from_home(home),
+        data: DataPaths::for_home(home),
         launch_delay: Duration::ZERO,
         channel: Some(Channel::Unstable),
         first_run: false,
@@ -269,14 +269,14 @@ fn env(base: String, home: &std::path::Path, current: u32) -> WhatsNewEnv {
 }
 
 fn seen_file(home: &std::path::Path) -> Option<String> {
-    DataPaths::from_home(home)
-        .read_own(SEEN_FILE)
+    DataPaths::for_home(home)
+        .read(SEEN_FILE)
         .unwrap()
         .map(|b| String::from_utf8(b).unwrap())
 }
 
 fn write_seen(home: &std::path::Path, v: u32) {
-    kimbo_next::whats_new::pick::write_seen(&DataPaths::from_home(home), &format!("{U}{v}"))
+    kimbo_next::whats_new::pick::write_seen(&DataPaths::for_home(home), &format!("{U}{v}"))
         .unwrap();
 }
 

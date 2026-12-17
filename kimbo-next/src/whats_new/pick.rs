@@ -1,5 +1,5 @@
 //! Which entries to show, and the record of the last version whose notes
-//! the user saw (`whats-new.json` in the own data dir).
+//! the user saw (`whats-new.json` in the data dir).
 
 use std::cmp::Ordering;
 
@@ -7,7 +7,7 @@ use crate::data::DataPaths;
 use crate::updater::manifest::{is_newer, same_version};
 use crate::whats_new::notes::Entry;
 
-/// The record's file, in the own data dir.
+/// The record's file, in the data dir.
 pub const SEEN_FILE: &str = "whats-new.json";
 
 /// What the record says.
@@ -61,7 +61,7 @@ struct Record {
 /// The record in `data`; `first_run` says whether a missing one means a
 /// fresh install.
 pub fn read_seen(data: &DataPaths, first_run: bool) -> Seen {
-    match data.read_own(SEEN_FILE) {
+    match data.read(SEEN_FILE) {
         Ok(Some(bytes)) => serde_json::from_slice::<Record>(&bytes)
             .map(|r| Seen::At(r.seen))
             .unwrap_or(Seen::Missing),

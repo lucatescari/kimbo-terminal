@@ -1,9 +1,11 @@
 //! The updater core: which manifest to read, parsing and validating it,
-//! downloading the artifact into Kimbo Next's own caches folder and
-//! verifying it (sha256, minisign signature, Apple code signature) before
-//! anything is installed; the shared state the About page and the launch
-//! toast show, and installing ([`state`]).
+//! downloading the artifact into Kimbo's caches folder and verifying it
+//! (sha256 when the manifest has one, minisign signature, Apple code
+//! signature) before anything is installed; the shared state the About
+//! page and the launch toast show, and installing ([`state`], with
+//! [`bundle_swap`] replacing the running app).
 
+pub mod bundle_swap;
 pub mod download;
 pub mod manifest;
 pub mod state;
@@ -21,13 +23,10 @@ use std::path::{Path, PathBuf};
 /// compares the two.
 pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFGMjJBQTJEMzQ5QzJCNjAKUldSZ0s1dzBMYW9pSDJVUFpxM1U2NU9SMkNqc3BON3F5ZzYrQ1k2Vk5jblpmT2tKdWtGSDF3d3oK";
 
-pub const NEXT_MANIFEST: &str =
-    "https://github.com/lucatescari/kimbo-terminal/releases/download/next/next.json";
 pub const STABLE_MANIFEST: &str =
     "https://github.com/lucatescari/kimbo-terminal/releases/latest/download/latest.json";
 pub const UNSTABLE_MANIFEST: &str =
     "https://github.com/lucatescari/kimbo-terminal/releases/download/unstable/latest.json";
-pub const NEXT_PAGE: &str = "https://github.com/lucatescari/kimbo-terminal/releases/tag/next";
 pub const STABLE_PAGE: &str = "https://github.com/lucatescari/kimbo-terminal/releases/latest";
 pub const UNSTABLE_PAGE: &str =
     "https://github.com/lucatescari/kimbo-terminal/releases/tag/unstable";
@@ -45,17 +44,15 @@ pub const ALLOWED_HOSTS: [&str; 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
-    /// The Kimbo Next preview (`next.json`).
-    Next,
-    /// Today's stable `latest.json`.
+    /// The stable `latest.json`.
     Stable,
-    /// Today's unstable `latest.json`.
+    /// The unstable `latest.json`.
     Unstable,
 }
 
 impl Channel {
-    /// `config.updates.channel` as the crossover build reads it. Unknown
-    /// values fall back to stable, as today.
+    /// `config.updates.channel`. Unknown values fall back to stable, as
+    /// Kimbo 1 did.
     pub fn from_config(value: &str) -> Channel {
         if value == "unstable" {
             Channel::Unstable
@@ -66,7 +63,6 @@ impl Channel {
 
     pub fn manifest_url(self) -> &'static str {
         match self {
-            Channel::Next => NEXT_MANIFEST,
             Channel::Stable => STABLE_MANIFEST,
             Channel::Unstable => UNSTABLE_MANIFEST,
         }
@@ -75,30 +71,21 @@ impl Channel {
     /// The `CFBundleIdentifier` an app installed from this channel must
     /// have.
     pub fn bundle_id(self) -> &'static str {
-        match self {
-            Channel::Next => "com.kimbo.terminal.next",
-            Channel::Stable | Channel::Unstable => "com.kimbo.terminal",
-        }
+        "com.kimbo.terminal"
     }
 
     pub fn page_url(self) -> &'static str {
         match self {
-            Channel::Next => NEXT_PAGE,
             Channel::Stable => STABLE_PAGE,
             Channel::Unstable => UNSTABLE_PAGE,
         }
     }
 }
 
-/// The channel this build updates from. The preview build always follows
-/// `next.json`; the crossover build maps `config.updates.channel` through
+/// The channel the app updates from: `config.updates.channel` through
 /// [`Channel::from_config`].
-pub fn channel(_cx: &gpui::App) -> Channel {
-    if cfg!(feature = "crossover") {
-        Channel::from_config(&crate::settings::current(_cx).config.updates.channel)
-    } else {
-        Channel::Next
-    }
+pub fn channel(cx: &gpui::App) -> Channel {
+    Channel::from_config(&crate::settings::current(cx).config.updates.channel)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,11 +106,11 @@ pub enum UpdateError {
 }
 
 impl UpdateError {
-    /// The sentence the user reads (try-kimbo-next's table).
+    /// The sentence the user reads.
     pub fn user_text(&self) -> String {
         match self {
             UpdateError::Offline(_) | UpdateError::Manifest(_) => {
-                "Couldn't check for the preview (offline?)".to_string()
+                "Couldn't check (offline?)".to_string()
             }
             UpdateError::Network(_) => {
                 "The download stopped. Check your connection and try again.".to_string()
@@ -155,16 +142,10 @@ impl std::fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
-/// `<home>/Library/Caches/com.kimbo.terminal.next/updates`, or under
-/// `com.kimbo.terminal` for the crossover build, so the preview and Kimbo
-/// installed side by side never clear each other's downloads (a download
-/// removes the older files in its folder).
+/// `<home>/Library/Caches/com.kimbo.terminal/updates` (a download removes
+/// the older files in its folder).
 pub fn cache_dir_in(home: &Path) -> PathBuf {
-    if cfg!(feature = "crossover") {
-        home.join("Library/Caches/com.kimbo.terminal/updates")
-    } else {
-        home.join("Library/Caches/com.kimbo.terminal.next/updates")
-    }
+    home.join("Library/Caches/com.kimbo.terminal/updates")
 }
 
 /// [`cache_dir_in`] for `$HOME`; `None` when it is unset or empty.

@@ -1,18 +1,17 @@
 //! The settings store on the gpui test platform: a change applies live in
 //! every window (two windows for the shared globals, always checking the
-//! one not touched) and is saved, off the UI thread, to Kimbo Next's own
-//! folder only. Today's folder is read and never changed: every test
-//! snapshots it (bytes and mtime of every file) and compares at the end.
+//! one not touched) and is saved, off the UI thread, to Kimbo's data
+//! folder.
 //!
 //! Panes run a real `/bin/sh` with a temporary `HOME`; keys go in through
 //! gpui's `simulate_keystrokes` (no System Events). Assertions read what
 //! the user sees: the bytes on disk, the rows a terminal drew, the look and
 //! options each view holds, the tab counts, the menu shortcuts and toasts.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use gpui::{
     Entity, Keystroke, OperatingSystem, OwnedMenuItem, TestAppContext, VisualTestContext,
@@ -44,7 +43,7 @@ impl Drop for TempHome {
     }
 }
 
-/// A fresh temporary `HOME` (canonical) holding today's folder.
+/// A fresh temporary `HOME` (canonical) holding the data folder.
 fn new_home() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let home = std::env::temp_dir().join(format!(
@@ -55,41 +54,12 @@ fn new_home() -> PathBuf {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).expect("temp HOME");
     let home = home.canonicalize().expect("temp HOME resolves");
-    std::fs::create_dir_all(legacy(&home)).expect("today's folder");
+    std::fs::create_dir_all(data_dir(&home)).expect("the data folder");
     home
 }
 
-fn legacy(home: &Path) -> PathBuf {
+fn data_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/kimbo")
-}
-
-fn own(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/kimbo-next")
-}
-
-fn write_legacy(home: &Path, rel: &str, text: &str) {
-    std::fs::write(legacy(home).join(rel), text).expect("today's file");
-}
-
-/// Every file under `dir`: its bytes and mtime.
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
-    fn walk(path: &Path, out: &mut BTreeMap<PathBuf, (Vec<u8>, SystemTime)>) {
-        let Ok(meta) = std::fs::symlink_metadata(path) else {
-            return;
-        };
-        if meta.is_dir() {
-            out.insert(path.to_path_buf(), (Vec::new(), SystemTime::UNIX_EPOCH));
-            for e in std::fs::read_dir(path).expect("read dir").flatten() {
-                walk(&e.path(), out);
-            }
-        } else {
-            let bytes = std::fs::read(path).expect("read file");
-            out.insert(path.to_path_buf(), (bytes, meta.modified().expect("mtime")));
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(dir, &mut out);
-    out
 }
 
 /// `kimbo_next::init`, the settings store over `home`, and panes running
@@ -101,7 +71,7 @@ fn install(cx: &mut TestAppContext, home: &Path) {
     cx.update(|cx| {
         kimbo_next::init(cx);
         cx.set_global(TempHome(home.to_path_buf()));
-        store::install(cx, Some(DataPaths::from_home(home)));
+        store::install(cx, Some(DataPaths::for_home(home)));
         let mut launch = TerminalLaunch::isolated_sh(home.join("shell-home"));
         launch.pane.cols = 80;
         launch.pane.rows = 24;
@@ -150,13 +120,20 @@ fn update(cx: &mut TestAppContext, f: impl FnOnce(&mut Settings)) {
 }
 
 fn own_config(home: &Path) -> AppConfig {
-    let text = std::fs::read_to_string(own(home).join("config.toml")).expect("own config.toml");
-    toml::from_str(&text).expect("own config.toml parses")
+    let text = std::fs::read_to_string(data_dir(home).join("config.toml")).expect("config.toml");
+    toml::from_str(&text).expect("config.toml parses")
 }
 
+/// The prefs in ui-prefs.json: the `prefs` object of the wrapped shape a
+/// fresh file has, or the whole object of a flat file.
 fn own_prefs(home: &Path) -> serde_json::Value {
-    let bytes = std::fs::read(own(home).join("ui-prefs.json")).expect("own ui-prefs.json");
-    serde_json::from_slice(&bytes).expect("own ui-prefs.json parses")
+    let bytes = std::fs::read(data_dir(home).join("ui-prefs.json")).expect("ui-prefs.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&bytes).expect("ui-prefs.json parses");
+    if v.get("version").is_some() && v.get("prefs").is_some() {
+        v["prefs"].take()
+    } else {
+        v
+    }
 }
 
 fn views(
@@ -262,28 +239,30 @@ fn mac(chord: &'static str) -> String {
 // Tests
 // ---------------------------------------------------------------------------
 
+/// The first change rewrites only the file it touches and keeps every
+/// other value already in it.
 #[gpui::test]
-async fn first_change_writes_only_the_own_folder(cx: &mut TestAppContext) {
+async fn first_change_keeps_the_files_values(cx: &mut TestAppContext) {
     let home = new_home();
-    write_legacy(
+    write_data(
         &home,
         "config.toml",
         "[theme]\nname = \"ocean-less\"\n\n[font]\nfamily = \"Fira Code\"\nsize = 13.0\n\n[toast]\nposition = \"top\"\n",
     );
-    write_legacy(&home, "ui-prefs.json", "{\"density\":\"roomy\"}");
-    let before = snapshot(&legacy(&home));
+    write_data(&home, "ui-prefs.json", "{\"density\":\"roomy\"}");
     install(cx, &home);
 
     update(cx, |s| s.config.cursor.style = "bar".into());
     wait_saved(cx);
     let config = own_config(&home);
     assert_eq!(config.cursor.style, "bar");
-    assert_eq!(config.font.family, "Fira Code", "today's font came along");
+    assert_eq!(config.font.family, "Fira Code", "the file's font stayed");
     assert_eq!(config.font.size, 13.0);
     assert_eq!(config.toast.position, "top");
     assert_eq!(config.theme.name, "ocean-less");
-    assert!(
-        !own(&home).join("ui-prefs.json").exists(),
+    assert_eq!(
+        std::fs::read_to_string(data_dir(&home).join("ui-prefs.json")).unwrap(),
+        "{\"density\":\"roomy\"}",
         "prefs did not change, so they were not written"
     );
 
@@ -292,7 +271,6 @@ async fn first_change_writes_only_the_own_folder(cx: &mut TestAppContext) {
     let prefs = own_prefs(&home);
     assert_eq!(prefs["density"], "roomy");
     assert_eq!(prefs["bellSound"], true);
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
 #[gpui::test]
@@ -497,8 +475,7 @@ async fn burst_of_changes_lands_the_last_one(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn reset_writes_defaults_and_applies_them(cx: &mut TestAppContext) {
     let home = new_home();
-    write_legacy(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
-    let before = snapshot(&legacy(&home));
+    write_data(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
     install(cx, &home);
     let (h, mut vcx) = open(cx).await;
     update(cx, |s| {
@@ -530,18 +507,17 @@ async fn reset_writes_defaults_and_applies_them(cx: &mut TestAppContext) {
     assert_eq!(config.font.size, 12.5);
     assert!(config.keybindings.bindings.is_empty());
     assert_eq!(own_prefs(&home)["density"], "comfortable");
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
 #[gpui::test]
-async fn unwritable_own_folder_toasts_once_and_keeps_live_value(cx: &mut TestAppContext) {
+async fn unwritable_data_folder_toasts_once_and_keeps_live_value(cx: &mut TestAppContext) {
     let home = new_home();
-    write_legacy(&home, "config.toml", "[font]\nsize = 13.0\n");
-    let before = snapshot(&legacy(&home));
+    write_data(&home, "config.toml", "[font]\nsize = 13.0\n");
     install(cx, &home);
     let (h, mut vcx) = open(cx).await;
-    // The own folder is a file: every write fails.
-    std::fs::write(own(&home), "blocker").unwrap();
+    // The data folder is a file: every write fails.
+    std::fs::remove_dir_all(data_dir(&home)).unwrap();
+    std::fs::write(data_dir(&home), "blocker").unwrap();
 
     update(cx, |s| s.config.theme.name = "kimbo-light".into());
     wait_saved(cx);
@@ -564,9 +540,8 @@ async fn unwritable_own_folder_toasts_once_and_keeps_live_value(cx: &mut TestApp
     assert_eq!(toasts[0].kind, ToastKind::Error);
     assert_eq!(toasts[0].message, "Couldn't save settings");
     assert!(toasts[0].detail.as_deref().is_some_and(|d| !d.is_empty()));
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 
-    std::fs::remove_file(own(&home)).unwrap();
+    std::fs::remove_file(data_dir(&home)).unwrap();
     update(cx, |s| s.config.scrollback.lines = 3000);
     wait_saved(cx);
     let config = own_config(&home);
@@ -576,7 +551,6 @@ async fn unwritable_own_folder_toasts_once_and_keeps_live_value(cx: &mut TestApp
     assert_eq!(config.font.size, 13.0);
     let toasts = h.update(&mut vcx, |root, _, _| root.toasts()).unwrap();
     assert_eq!(toasts.len(), 1, "no new toast: {toasts:?}");
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
 #[test]
@@ -607,12 +581,12 @@ fn launch_open_mode_picks_the_first_tabs() {
         .into_iter()
         .collect(),
     };
-    write_legacy(
+    write_data(
         &home,
         "session.json",
         &serde_json::to_string(&session).unwrap(),
     );
-    let data = DataPaths::from_home(&home);
+    let data = DataPaths::for_home(&home);
     let base = model::load(&data).settings;
     let with = |startup: OpenOnLaunch, last: Option<PathBuf>| {
         let mut s = base.clone();
@@ -643,7 +617,7 @@ async fn opening_a_project_records_the_last_workspace(cx: &mut TestAppContext) {
     std::fs::create_dir_all(home.join("code-a/alpha/.git")).unwrap();
     std::fs::create_dir_all(home.join("code-a/beta")).unwrap();
     std::fs::write(home.join("code-a/beta/Cargo.toml"), "[package]\n").unwrap();
-    write_legacy(
+    write_data(
         &home,
         "config.toml",
         "[workspace]\nscan_dirs = [\"~/code-a\"]\nauto_detect = false\n",
@@ -652,7 +626,7 @@ async fn opening_a_project_records_the_last_workspace(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(ProjectSource {
             home: home.clone(),
-            paths: DataPaths::from_home(&home),
+            paths: DataPaths::for_home(&home),
         })
     });
     let (h, mut vcx) = open(cx).await;
@@ -715,11 +689,12 @@ async fn flush_rewrites_a_file_whose_save_failed(cx: &mut TestAppContext) {
     let home = new_home();
     install(cx, &home);
     let (_h, mut vcx) = open(cx).await;
-    std::fs::write(own(&home), "blocker").unwrap();
+    std::fs::remove_dir_all(data_dir(&home)).unwrap();
+    std::fs::write(data_dir(&home), "blocker").unwrap();
     update(cx, |s| s.config.scrollback.lines = 5000);
     wait_saved(cx);
     draw(&mut vcx);
-    std::fs::remove_file(own(&home)).unwrap();
+    std::fs::remove_file(data_dir(&home)).unwrap();
 
     cx.read(store::flush_blocking);
     assert_eq!(own_config(&home).scrollback.lines, 5000);
@@ -754,9 +729,9 @@ fn start_watch(cx: &mut TestAppContext) {
     cx.update(settings::watch::start);
 }
 
-fn write_own(home: &Path, rel: &str, text: &str) {
-    std::fs::create_dir_all(own(home)).unwrap();
-    std::fs::write(own(home).join(rel), text).expect("own file");
+fn write_data(home: &Path, rel: &str, text: &str) {
+    std::fs::create_dir_all(data_dir(home)).unwrap();
+    std::fs::write(data_dir(home).join(rel), text).expect("data file");
 }
 
 fn toasts_of(cx: &mut TestAppContext, h: WindowHandle<KimboWindow>) -> Vec<ToastInfo> {
@@ -769,15 +744,14 @@ fn theme(cx: &mut TestAppContext) -> String {
 }
 
 #[gpui::test]
-async fn editing_own_config_applies_in_every_window(cx: &mut TestAppContext) {
+async fn editing_the_config_applies_in_every_window(cx: &mut TestAppContext) {
     let home = new_home();
-    let before = snapshot(&legacy(&home));
     install(cx, &home);
     let (a, _avcx) = open(cx).await;
     let (b, mut bvcx) = open(cx).await;
     start_watch(cx);
 
-    write_own(
+    write_data(
         &home,
         "config.toml",
         "[theme]\nname = \"kimbo-light\"\n\n[font]\nsize = 16.0\n\n[toast]\nposition = \"top\"\n\n[keybindings.bindings]\nnew_tab = \"cmd-alt-t\"\n",
@@ -798,52 +772,22 @@ async fn editing_own_config_applies_in_every_window(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut bvcx, b), 2, "cmd-alt-t opens a tab in B");
     assert!(toasts_of(cx, a).is_empty(), "no toast in A");
     assert!(toasts_of(cx, b).is_empty(), "no toast in B");
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
+/// Deleting config.toml by hand brings back the defaults it overrode.
 #[gpui::test]
-async fn editing_todays_config_applies_while_no_own_file_exists(cx: &mut TestAppContext) {
+async fn deleting_the_config_falls_back_to_defaults(cx: &mut TestAppContext) {
     let home = new_home();
-    write_legacy(&home, "config.toml", "[cursor]\nstyle = \"block\"\n");
-    install(cx, &home);
-    let (a, mut avcx) = open(cx).await;
-    let (b, mut bvcx) = open(cx).await;
-    start_watch(cx);
-
-    let text = "[cursor]\nstyle = \"bar\"\n";
-    write_legacy(&home, "config.toml", text);
-    let all: Vec<_> = views(&mut avcx, a)
-        .into_iter()
-        .chain(views(&mut bvcx, b))
-        .collect();
-    wait_for(cx, RELOAD_WITHIN, "a bar cursor in every view", |cx| {
-        all.iter()
-            .all(|v| cx.read(|cx| v.read(cx).options().cursor_shape) == CursorShape::Bar)
-    });
-    assert!(!own(&home).join("config.toml").exists(), "nothing saved");
-    assert_eq!(
-        std::fs::read(legacy(&home).join("config.toml")).unwrap(),
-        text.as_bytes(),
-        "today's file holds only what the test wrote"
-    );
-}
-
-#[gpui::test]
-async fn deleting_own_config_falls_back_to_todays(cx: &mut TestAppContext) {
-    let home = new_home();
-    write_legacy(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
-    write_own(&home, "config.toml", "[theme]\nname = \"kimbo-dark\"\n");
-    let before = snapshot(&legacy(&home));
+    write_data(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
     install(cx, &home);
     let (_a, _avcx) = open(cx).await;
-    assert_eq!(theme(cx), "kimbo-dark", "setup: the own file wins");
+    assert_eq!(theme(cx), "kimbo-light", "setup: the file's theme");
     start_watch(cx);
 
-    std::fs::remove_file(own(&home).join("config.toml")).unwrap();
-    wait_for(cx, RELOAD_WITHIN, "today's light theme", |cx| {
-        theme(cx) == "kimbo-light"
+    std::fs::remove_file(data_dir(&home).join("config.toml")).unwrap();
+    wait_for(cx, RELOAD_WITHIN, "the default dark theme", |cx| {
+        theme(cx) == "kimbo-dark"
     });
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
 /// An editor that saves by renaming a new file over config.toml: that edit
@@ -852,19 +796,19 @@ async fn deleting_own_config_falls_back_to_todays(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn edit_saved_by_rename_then_written_in_place_applies(cx: &mut TestAppContext) {
     let home = new_home();
-    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    write_data(&home, "config.toml", "[scrollback]\nlines = 5000\n");
     install(cx, &home);
     let (_a, _avcx) = open(cx).await;
     start_watch(cx);
 
-    let tmp = own(&home).join("config.toml.swp");
+    let tmp = data_dir(&home).join("config.toml.swp");
     std::fs::write(&tmp, "[scrollback]\nlines = 6000\n").unwrap();
-    std::fs::rename(&tmp, own(&home).join("config.toml")).unwrap();
+    std::fs::rename(&tmp, data_dir(&home).join("config.toml")).unwrap();
     wait_for(cx, RELOAD_WITHIN, "the renamed-in edit", |cx| {
         cx.read(|cx| settings::current(cx).config.scrollback.lines) == 6000
     });
 
-    write_own(&home, "config.toml", "[scrollback]\nlines = 7000\n");
+    write_data(&home, "config.toml", "[scrollback]\nlines = 7000\n");
     wait_for(
         cx,
         RELOAD_WITHIN,
@@ -880,7 +824,7 @@ async fn editing_ui_prefs_applies(cx: &mut TestAppContext) {
     let (_a, _avcx) = open(cx).await;
     start_watch(cx);
 
-    write_own(&home, "ui-prefs.json", "{\"backgroundOpacity\":30}");
+    write_data(&home, "ui-prefs.json", "{\"backgroundOpacity\":30}");
     wait_for(cx, RELOAD_WITHIN, "opacity 0.3", |cx| {
         (cx.read(|cx| look::current(cx).opacity) - 0.3).abs() < 1e-6
     });
@@ -946,15 +890,14 @@ async fn own_writes_never_revert_newer_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn broken_config_keeps_last_good_and_is_backed_up(cx: &mut TestAppContext) {
     let home = new_home();
-    write_own(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
-    let before = snapshot(&legacy(&home));
+    write_data(&home, "config.toml", "[theme]\nname = \"kimbo-light\"\n");
     install(cx, &home);
     let (a, _avcx) = open(cx).await;
     start_watch(cx);
     assert_eq!(theme(cx), "kimbo-light", "setup");
 
     let broken = "[theme\nname=";
-    write_own(&home, "config.toml", broken);
+    write_data(&home, "config.toml", broken);
     wait_for(cx, RELOAD_WITHIN, "the error toast", |cx| {
         !toasts_of(cx, a).is_empty()
     });
@@ -972,7 +915,7 @@ async fn broken_config_keeps_last_good_and_is_backed_up(cx: &mut TestAppContext)
     assert_eq!(theme(cx), "kimbo-light", "the last good settings stay");
 
     // The same broken bytes again: no second toast.
-    write_own(&home, "config.toml", broken);
+    write_data(&home, "config.toml", broken);
     let quiet = Instant::now() + Duration::from_secs(1);
     while Instant::now() < quiet {
         cx.run_until_parked();
@@ -981,7 +924,7 @@ async fn broken_config_keeps_last_good_and_is_backed_up(cx: &mut TestAppContext)
     assert_eq!(toasts_of(cx, a).len(), 1, "one toast per broken content");
 
     // Fixed: applied, no new toast.
-    write_own(
+    write_data(
         &home,
         "config.toml",
         "[theme]\nname = \"kimbo-light\"\n\n[font]\nsize = 15.0\n",
@@ -994,27 +937,26 @@ async fn broken_config_keeps_last_good_and_is_backed_up(cx: &mut TestAppContext)
     // Broken again, then a change from the app: the broken text is kept
     // before the save replaces it.
     let broken_again = "[font\nsize = 15";
-    write_own(&home, "config.toml", broken_again);
+    write_data(&home, "config.toml", broken_again);
     wait_for(cx, RELOAD_WITHIN, "a toast for the new broken text", |cx| {
         toasts_of(cx, a).len() == 2
     });
     update(cx, |s| s.config.cursor.style = "bar".into());
     wait_saved(cx);
     assert_eq!(
-        std::fs::read(own(&home).join("config.toml.bak")).unwrap(),
+        std::fs::read(data_dir(&home).join("config.toml.bak")).unwrap(),
         broken_again.as_bytes()
     );
     let config = own_config(&home);
     assert_eq!(config.cursor.style, "bar");
     assert_eq!(config.font.size, 15.0, "the last good settings were saved");
-    assert_eq!(snapshot(&legacy(&home)), before, "today's folder changed");
 }
 
 #[gpui::test]
 async fn broken_config_at_launch_toasts_and_is_backed_up(cx: &mut TestAppContext) {
     let home = new_home();
     let broken = "[theme\nname=";
-    write_own(&home, "config.toml", broken);
+    write_data(&home, "config.toml", broken);
     install(cx, &home);
     let (a, _avcx) = open(cx).await;
     let (b, _bvcx) = open(cx).await;
@@ -1037,7 +979,7 @@ async fn broken_config_at_launch_toasts_and_is_backed_up(cx: &mut TestAppContext
     update(cx, |s| s.config.cursor.style = "bar".into());
     wait_saved(cx);
     assert_eq!(
-        std::fs::read(own(&home).join("config.toml.bak")).unwrap(),
+        std::fs::read(data_dir(&home).join("config.toml.bak")).unwrap(),
         broken.as_bytes()
     );
     assert_eq!(own_config(&home).cursor.style, "bar");
@@ -1061,7 +1003,7 @@ async fn broken_config_at_launch_toasts_and_is_backed_up(cx: &mut TestAppContext
 #[gpui::test]
 async fn failed_save_is_not_reverted_by_a_reload(cx: &mut TestAppContext) {
     let home = new_home();
-    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    write_data(&home, "config.toml", "[scrollback]\nlines = 5000\n");
     install(cx, &home);
     let (_h, _vcx) = open(cx).await;
     assert_eq!(
@@ -1069,14 +1011,14 @@ async fn failed_save_is_not_reverted_by_a_reload(cx: &mut TestAppContext) {
         5000
     );
     // A folder where the save's temp file goes: only config.toml fails.
-    let blocker = own(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
+    let blocker = data_dir(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
     std::fs::create_dir_all(&blocker).unwrap();
     update(cx, |s| s.config.scrollback.lines = 7000);
     wait_saved(cx);
     assert_eq!(own_config(&home).scrollback.lines, 5000, "the save failed");
     start_watch(cx);
 
-    write_own(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
+    write_data(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
     wait_for(cx, RELOAD_WITHIN, "ui-prefs.json reloaded", |cx| {
         cx.read(|cx| settings::current(cx).prefs.density == Density::Roomy)
     });
@@ -1099,10 +1041,10 @@ async fn failed_save_is_not_reverted_by_a_reload(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn failed_save_retries_with_backoff_then_honours_edits(cx: &mut TestAppContext) {
     let home = new_home();
-    write_own(&home, "config.toml", "[scrollback]\nlines = 5000\n");
+    write_data(&home, "config.toml", "[scrollback]\nlines = 5000\n");
     install(cx, &home);
     let (_h, _vcx) = open(cx).await;
-    let blocker = own(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
+    let blocker = data_dir(&home).join(format!(".config.toml.{}.tmp", std::process::id()));
     std::fs::create_dir_all(&blocker).unwrap();
     update(cx, |s| s.config.scrollback.lines = 7000);
     wait_saved(cx);
@@ -1112,7 +1054,7 @@ async fn failed_save_retries_with_backoff_then_honours_edits(cx: &mut TestAppCon
 
     // An event wakes the hot reload; with the save failed it must not keep
     // polling the file every 150 ms.
-    write_own(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
+    write_data(&home, "ui-prefs.json", r#"{"density":"roomy"}"#);
     wait_for(cx, RELOAD_WITHIN, "ui-prefs.json reloaded", |cx| {
         cx.read(|cx| settings::current(cx).prefs.density == Density::Roomy)
     });
@@ -1156,7 +1098,7 @@ async fn failed_save_retries_with_backoff_then_honours_edits(cx: &mut TestAppCon
     );
 
     // The file is clean again: an outside edit applies.
-    write_own(&home, "config.toml", "[scrollback]\nlines = 9000\n");
+    write_data(&home, "config.toml", "[scrollback]\nlines = 9000\n");
     wait_for(cx, RELOAD_WITHIN, "the outside edit", |cx| {
         cx.read(|cx| settings::current(cx).config.scrollback.lines) == 9000
     });

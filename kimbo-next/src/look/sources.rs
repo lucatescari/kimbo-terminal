@@ -1,5 +1,5 @@
-//! Where the look is read from: kimbo-next's own folder, then today's
-//! Kimbo folder (read only, never written), then the built-ins. The folders
+//! Where the look is read from: Kimbo's data folder (read only here),
+//! then the built-ins. The folders
 //! come from [`crate::data::DataPaths`], the one place that names them; the
 //! settings come from the settings model ([`look_for`]).
 
@@ -55,27 +55,25 @@ mod tests {
     }
 
     #[test]
-    fn load_look_reads_both_roots_read_only() {
+    fn load_look_reads_the_folder_read_only() {
         let root = temp_root("read-only");
         let files = kimbo_with(&root, "ocean");
         let before = snapshot(&files);
-        let own = root.join("kimbo-next");
 
-        let look = load_look(&DataPaths::new(root.join("kimbo"), own.clone()));
+        let look = load_look(&DataPaths::new(root.join("kimbo")));
 
         assert_eq!(look.theme.slug, "ocean");
         assert_eq!(
             look.theme.origin,
-            Origin::KimboLegacy(root.join("kimbo").join("themes").join("ocean.json"))
+            Origin::Own(root.join("kimbo").join("themes").join("ocean.json"))
         );
         assert!(look.themes.iter().any(|e| e.slug == "ocean"));
-        assert!(!own.exists(), "the own folder was created");
-        assert_eq!(snapshot(&files), before, "today's files were changed");
+        assert_eq!(snapshot(&files), before, "the files were changed");
         let names: Vec<_> = fs::read_dir(root.join("kimbo").join("themes"))
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, ["ocean.json"], "a file was added to today's themes");
+        assert_eq!(names, ["ocean.json"], "a file was added to themes/");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -83,36 +81,9 @@ mod tests {
     fn configured_missing_theme_is_kimbo_dark() {
         let root = temp_root("missing");
         kimbo_with(&root, "gone");
-        let look = load_look(&DataPaths::new(root.join("kimbo"), root.join("kimbo-next")));
+        let look = load_look(&DataPaths::new(root.join("kimbo")));
         assert_eq!(look.theme.slug, "kimbo-dark");
         assert_eq!(look.theme.origin, Origin::Builtin);
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// F11: the look reads through `DataPaths`, own folder first: own
-    /// `config.toml` wins per key, and a theme in own `themes/` wins over
-    /// today's file of the same name. Today's files stay unchanged.
-    #[test]
-    fn load_look_reads_own_folder_first() {
-        let root = temp_root("own-first");
-        let files = kimbo_with(&root, "nord");
-        let before = snapshot(&files);
-        let own = root.join("kimbo-next");
-        fs::create_dir_all(own.join("themes")).unwrap();
-        fs::write(own.join("config.toml"), "[theme]\nname = \"ocean\"\n").unwrap();
-        let own_ocean = own.join("themes").join("ocean.json");
-        fs::write(
-            &own_ocean,
-            r##"{"name":"Own Ocean","type":"dark","colors":{"terminal.background":"#102030","terminal.foreground":"#E0E0E0"}}"##,
-        )
-        .unwrap();
-
-        let look = load_look(&DataPaths::new(root.join("kimbo"), own.clone()));
-
-        assert_eq!(look.theme.slug, "ocean", "own config.toml wins");
-        assert_eq!(look.theme.name, "Own Ocean", "own themes/ wins");
-        assert_eq!(look.theme.origin, Origin::Own(own_ocean));
-        assert_eq!(snapshot(&files), before, "today's files were changed");
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -9,8 +9,6 @@ pub mod claude;
 pub mod cli;
 pub mod confirm;
 mod controls;
-#[cfg(feature = "crossover")]
-pub mod crossover;
 pub mod data;
 pub mod engine;
 pub mod file_drop;
@@ -297,14 +295,13 @@ pub(crate) fn quit_saving_with(killers: Vec<kimbo_terminal::PtyKiller>, cx: &mut
     cx.quit();
 }
 
-/// The app is about to end (Quit, or the crossover restart into a new
+/// The app is about to end (Quit, or the restart into an updated
 /// bundle): saves every window's session and every pane's scrollback,
 /// and flushes the settings.
 pub(crate) fn save_for_exit(cx: &mut App) {
     // The notify socket goes first, so the next Kimbo (a restart into an
     // update) can bind it.
-    #[cfg(feature = "crossover")]
-    crossover::notify_socket::stop(cx);
+    claude::notify_socket::stop(cx);
     // Every window that owns a session saves it, whichever is in front: a
     // fresh window (⌘N) may hold the focus while the main window has
     // changes from the last autosave interval. The window Quit was
@@ -352,7 +349,7 @@ pub fn install_startup(cx: &mut App) {
 /// Claude's files read from `$HOME`, its commands on `$PATH` (with
 /// `$SHELL`), the HUD monitor (strips and tab dots for every window,
 /// polled off the UI thread) and the branch watcher (branches and forks
-/// open beside their pane). The crossover writers (notify socket,
+/// open beside their pane). The writers of Claude's side (notify socket,
 /// installer) are started by `run()` only. Call after
 /// [`install_startup`].
 pub(crate) fn start_claude(cx: &mut App) {
@@ -372,8 +369,8 @@ pub(crate) fn start_claude(cx: &mut App) {
 }
 
 /// Starts the app and opens the main window. Blocks until the app quits.
-/// The look and tabs come from kimbo-next's folder and today's Kimbo folder
-/// (read only), through [`data::DataPaths`].
+/// The look and tabs come from Kimbo's data folder, through
+/// [`data::DataPaths`].
 pub fn run() {
     let build = version::current();
     log::info!(
@@ -383,7 +380,7 @@ pub fn run() {
         build.build_id.as_deref().unwrap_or("no build id")
     );
     let app = application();
-    // Folders from Finder and the Dock, `kimbo-next://` links
+    // Folders from Finder and the Dock, `kimbo://` links
     // ([`os`]); they can arrive before the first window.
     let opens = os::register(&app);
     app.run(move |cx| {
@@ -392,13 +389,11 @@ pub fn run() {
         cx.set_global(links::open::PathResolver::from_env());
         install_startup(cx);
         start_claude(cx);
-        // Claude's hook events on today's socket (crossover build only).
-        #[cfg(feature = "crossover")]
-        crossover::notify_socket::start(cx);
+        // Claude's hook events on the notify socket.
+        claude::notify_socket::start(cx);
         // Claude's hooks and statusLine: the wrappers rewritten, and the
-        // first Claude session installs them (crossover build only).
-        #[cfg(feature = "crossover")]
-        crossover::claude_install::start_from_bundle(cx);
+        // first Claude session installs them.
+        claude::claude_install::start_from_bundle(cx);
         // The bell's beep reaches the speaker in the app only.
         bell::enable_sound(cx);
         claude::notify::enable_sound(cx);
