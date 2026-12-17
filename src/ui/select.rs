@@ -365,7 +365,9 @@ impl Select {
                     let label = label.clone();
                     move || format!("listbox:{label}")
                 })
-                .probe_bordered(format!("listbox:{label}"), LINE)
+                // No border of its own (the panel inside has it), so the
+                // probe measures the box as it is.
+                .probe(format!("listbox:{label}"))
                 .role(Role::ListBox)
                 .aria_label(self.aria_label.clone())
                 .occlude(),

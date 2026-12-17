@@ -207,6 +207,37 @@ fn bounds(window: WindowHandle<KimboWindow>, name: &str) -> Bounds<Pixels> {
     probe::bounds(window.window_id(), name).unwrap_or_else(|| panic!("{name} was not drawn"))
 }
 
+/// The probe name of the shown page's row titled `title`: rows are probed
+/// by index, and an index moves when rows move between pages.
+fn row_titled(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<KimboWindow>,
+    title: &str,
+) -> String {
+    let _ = frame(cx, window);
+    let view = settings_view(cx, window);
+    let ix = cx
+        .update(|cx| {
+            view.read(cx)
+                .rows_shown()
+                .iter()
+                .position(|(t, _)| t.as_ref() == title)
+        })
+        .unwrap_or_else(|| panic!("no row titled {title}"));
+    row_selector(ix)
+}
+
+/// Shows `page` in the Settings that is already open (⌘,'s action
+/// toggles, so a second `open_settings` would close it).
+fn show_page(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, page: SettingsPage) {
+    let view = settings_view(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.set_page(page, window, cx))
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
 fn input(cx: &mut HeadlessAppContext, window: WindowHandle<KimboWindow>, event: PlatformInput) {
     cx.update_window(window.into(), |_, window, cx| {
         window.dispatch_event(event, cx);
@@ -717,8 +748,12 @@ fn theme_card_corners_show_what_is_behind() {
             if name == "theme-card-kimbo-dark" {
                 save_shot(&image, &format!("theme-grid-{slug}"));
             }
-            let behind = content_surface(&image, scale);
             let card = bounds(window, name);
+            // What is behind the cards: the content's right padding beside
+            // the card. A fixed point of the content can lie on another
+            // card once the page has scrolled.
+            let content = bounds(window, "settings-content");
+            let behind = px_at(&image, scale, right(content) - 8.0, centre_y(card));
             let (l, t, r, b) = (left(card), top(card), right(card), bottom(card));
             // `px_at` reads a quarter pixel right of and below the point.
             let corners = [
@@ -1115,7 +1150,7 @@ fn long_description_wraps_beside_its_control() {
         |theme, cx, window, _| {
             let slug = &theme.slug;
             let scale = scale_factor(cx, window);
-            let row_name = row_selector(6);
+            let row_name = row_titled(cx, window, CRASH);
             let image = reveal(cx, window, &row_name);
             let surface = content_surface(&image, scale);
             let row = bounds(window, &row_name);
@@ -1134,10 +1169,12 @@ fn long_description_wraps_beside_its_control() {
                 "{slug}: the switch ends the row"
             );
             let gap = kimbo::look::metrics::SETTINGS_ROW_GAP;
+            // The knob's own lift (`RAISED_SHADOW`, blur 2) reaches past
+            // the switch's edge, as over and under it: 3 px stay clear.
             assert_blank(
                 &image,
                 scale,
-                (left(control) - gap + 1.0, left(control) - 1.0),
+                (left(control) - gap + 1.0, left(control) - 3.0),
                 (top(row) + 1.0, bottom(row) - 2.0),
                 surface,
                 &format!("{slug}: the gap before the switch"),
@@ -1170,8 +1207,11 @@ fn no_row_overflows_the_narrowest_settings() {
         let slug = theme.slug.clone();
         let mut cx = app_in(&theme, &format!("narrow-{slug}"));
         let window = board(&mut cx, MIN_WINDOW);
+        open_settings(&mut cx, window, SettingsPage::ALL[0]);
         for page in SettingsPage::ALL {
-            open_settings(&mut cx, window, page);
+            show_page(&mut cx, window, page);
+            // The rows shown are recorded as the page is drawn.
+            let _ = frame(&mut cx, window);
             let view = settings_view(&mut cx, window);
             let count = cx.update(|cx| view.read(cx).rows_shown().len());
             let scale = scale_factor(&mut cx, window);
@@ -1466,10 +1506,19 @@ fn select_menu_opening_frames() {
             let _ = after(cx, window, 40);
             let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
             let panel = bounds(window, &format!("listbox-panel:{POSITION_LABEL}"));
+            // It grows from `ENTER_SCALE` of its box, both ways alike:
+            // 40 ms in, it is on its way (a 74 px tall menu has under
+            // 3 px to grow, so the scale is checked, not a pixel margin).
+            let sw = f32::from(panel.size.width) / f32::from(full.size.width);
+            let sh = f32::from(panel.size.height) / f32::from(full.size.height);
+            let from = kimbo::ui::tokens::ENTER_SCALE;
             assert!(
-                f32::from(panel.size.height) < f32::from(full.size.height) - 1.0
-                    && f32::from(panel.size.width) < f32::from(full.size.width) - 1.0,
+                sw >= from - 0.005 && sw < 0.995 && sh >= from - 0.005 && sh < 0.995,
                 "{slug}: 40 ms in, the panel {panel:?} is still growing inside {full:?}"
+            );
+            assert!(
+                (sw - sh).abs() < 0.01,
+                "{slug}: the panel {panel:?} grows evenly inside {full:?}"
             );
             let _ = after(cx, window, 400);
             let full = bounds(window, &format!("listbox:{POSITION_LABEL}"));
@@ -1485,7 +1534,9 @@ fn select_menu_opening_frames() {
 }
 
 /// The skin picker's single Classic card is selected: ringed in accent
-/// just outside its edge, in both themes.
+/// just inside its edge (the kit's card draws its ring over the card,
+/// [`CARD_SELECTED_RING`](kimbo::look::metrics::CARD_SELECTED_RING) wide),
+/// in both themes.
 fn skin_card_ring_is_accent() {
     for_themes(
         "skin-card",
@@ -1498,9 +1549,11 @@ fn skin_card_ring_is_accent() {
             let scale = scale_factor(cx, window);
             let surface = content_surface(&image, scale);
             let card = bounds(window, "skin-card:classic");
+            // The middle of the ring: a device pixel it covers whole.
+            let x = left(card) + kimbo::look::metrics::CARD_SELECTED_RING / 2.0;
             assert_within(
-                px_at(&image, scale, left(card) - 1.0, centre_y(card)),
-                composite(t.accent, surface),
+                pixel(&image, scale, at(x, centre_y(card))),
+                composite(t.accent, composite(t.surface, surface)),
                 2,
                 &format!("{slug}: the selected card's ring is accent"),
             );

@@ -1164,8 +1164,13 @@ impl RenderOnce for RowText {
             }
         }
         if let Some(c) = self.code {
+            // A span wider than the whole column (a long path in a narrow
+            // Settings) may shrink to it and wrap inside, instead of
+            // running past the row. One that fits on a line of its own
+            // still moves to the next line whole.
             words.push(
                 div()
+                    .min_w_0()
                     .font_family(GEIST_MONO)
                     .text_size(px(CODE_SIZE))
                     .child(c)
