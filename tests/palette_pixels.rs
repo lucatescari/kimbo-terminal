@@ -16,9 +16,10 @@ use std::process::ExitCode;
 use gpui::{px, HeadlessAppContext, Keystroke, Pixels, Point, Size, WindowHandle};
 use image::RgbaImage;
 use kimbo::look::metrics::{
-    BOARD_HEIGHT, BOARD_WIDTH, LIST_ROW_HEIGHT, LIST_ROW_PAD_X, PALETTE_CHIP_ROW_HEIGHT,
-    PALETTE_GROUP_PAD_BOTTOM, PALETTE_GROUP_PAD_TOP_FIRST, PALETTE_INPUT_HEIGHT, PALETTE_LIST_PAD,
-    PALETTE_TOP,
+    palette_frame, BOARD_HEIGHT, BOARD_WIDTH, LINE, LIST_ROW_HEIGHT, LIST_ROW_PAD_X,
+    PALETTE_CHIP_ROW_HEIGHT, PALETTE_FOOTER_HEIGHT, PALETTE_GROUP_PAD_BOTTOM,
+    PALETTE_GROUP_PAD_TOP_FIRST, PALETTE_INPUT_HEIGHT, PALETTE_LIST_PAD, PALETTE_TOP,
+    RADIUS_DIALOG,
 };
 use kimbo::look::{self, Look};
 use kimbo::{KimboWindow, TerminalLaunch};
@@ -300,8 +301,50 @@ fn panel_sits_where_the_board_has_it() {
     });
 }
 
+/// How much of a gpui box shadow covers `p` (0 to 1), as gpui's Metal
+/// shadow shader computes it: Raph Levien's blurred rounded rect, blur
+/// `s = sigma * sqrt 2` with sigma the shadow's blur radius, for the rect
+/// at `origin` of `size` with every corner `radius`.
+fn shadow_cover(
+    p: (f32, f32),
+    origin: (f32, f32),
+    size: (f32, f32),
+    radius: f32,
+    sigma: f32,
+) -> f64 {
+    fn erf7(x: f64) -> f64 {
+        let x = x.clamp(-10.0, 10.0) * (2.0 / std::f64::consts::PI.sqrt());
+        let xx = x * x;
+        let x = x + (0.24295 + (0.03395 + 0.0104 * xx) * xx) * (x * xx);
+        x / (1.0 + x * x).sqrt()
+    }
+    let (w, h, r) = (f64::from(size.0), f64::from(size.1), f64::from(radius));
+    let s = (f64::from(sigma) * 2f64.sqrt()).max(1e-6);
+    let min_edge = w.min(h);
+    let r0 = (r * r + 1.15 * 1.15 * s * s).sqrt().min(min_edge / 2.0);
+    let r1 = (r * r + 4.0 * s * s).sqrt().min(min_edge / 2.0);
+    let (hx, hy) = (w / s / 2.0, h / s / 2.0);
+    let delta = 1.25 * s * ((-hx * hx).exp() - (-hy * hy).exp());
+    let (aw, ah) = (w + delta.min(0.0), h - delta.max(0.0));
+    let scale = 0.5 * erf7((aw.max(ah) - 0.5 * r) / s / 2.0);
+    let exponent = 2.0 * r1 / r0;
+    let centre = (f64::from(origin.0) + w / 2.0, f64::from(origin.1) + h / 2.0);
+    let p0 = (
+        (f64::from(p.0) - centre.0).abs() - (aw / 2.0 - r1),
+        (f64::from(p.1) - centre.1).abs() - (ah / 2.0 - r1),
+    );
+    let p1 = (p0.0.max(0.0), p0.1.max(0.0));
+    let d_pos = if p1.0 > 0.0 && p1.1 > 0.0 {
+        (p1.0.powf(exponent) + p1.1.powf(exponent)).powf(1.0 / exponent)
+    } else {
+        p1.0 + p1.1
+    };
+    let d = d_pos + p0.0.max(p0.1).min(0.0) - r1;
+    scale * (erf7((min_edge + d) / s) - erf7(d / s))
+}
+
 /// The panel's corners are round: the pixel just inside the square corner
-/// is the ground, not `surface`.
+/// is the ground under the floating layer's shadows, not `surface`.
 fn panel_corners_are_round() {
     for_themes("corners", BOARD, |theme, cx, window, before| {
         let slug = &theme.slug;
@@ -315,9 +358,31 @@ fn panel_corners_are_round() {
             !close(got, surface, 1),
             "{slug}: (322, 114) is surface: the corner is square"
         );
-        // The floating layer's 0 24 64 shadow darkens the ground here (5
-        // levels in Kimbo Light), so the bound is the shadow's, not 3.
-        assert_within(got, ground, 8, &format!("{slug}: the corner pixel"));
+        // The kit's FLOATING_SHADOWS (black, `0 1px 2px` and `0 8px 24px`
+        // at 0.3 since 8da8a94e) darken the ground here: the expected pixel
+        // is the ground under both, each as gpui covers this device
+        // pixel's centre. The 4 % ring reaches 1 px out; this pixel is
+        // about 7 px outside the rounded corner, so it has none.
+        let (left, width, list) = palette_frame(BOARD_WIDTH, BOARD_HEIGHT);
+        let height = PALETTE_INPUT_HEIGHT
+            + PALETTE_CHIP_ROW_HEIGHT
+            + LINE
+            + list
+            + PALETTE_FOOTER_HEIGHT
+            + 2.0 * EDGE;
+        let centre = |v: f32| ((v * scale).floor() + 0.5) / scale;
+        let p = (centre(322.0), centre(114.0));
+        let keep: f64 = kimbo::ui::tokens::FLOATING_SHADOWS
+            .iter()
+            .map(|l| {
+                let origin = (left, PALETTE_TOP + l.offset_y);
+                let cover = shadow_cover(p, origin, (width, height), RADIUS_DIALOG, l.blur);
+                1.0 - f64::from(l.alpha) * cover
+            })
+            .product();
+        let shadowed = ground.map(|c| (f64::from(c) * keep).round() as u8);
+        let shadowed = [shadowed[0], shadowed[1], shadowed[2], 255];
+        assert_within(got, shadowed, 2, &format!("{slug}: the corner pixel"));
         assert!(
             (0..3).all(|i| got[i] <= ground[i] + 1),
             "{slug}: the shadow only darkens: got {got:?} over {ground:?}"

@@ -650,8 +650,10 @@ fn title_and_tab_rows_match_tokens() {
         let scale = scale_factor(&mut cx, window);
         let t = &theme.tokens;
         let chrome = composite(t.chrome, CLEAR);
-        let line = composite(t.line, chrome);
-        let hover = composite(t.hover, chrome);
+        // The hairlines take `border` and the active tab `tab` (both fall
+        // back to `line` and `hover`), since bffe71ff.
+        let line = composite(t.border, chrome);
+        let tab = composite(t.tab, chrome);
         let row_centre = TAB_ROW_TOP + TAB_ROW_HEIGHT / 2.0;
         let pill_top = TAB_ROW_TOP + (TAB_ROW_HEIGHT - TAB_HEIGHT) / 2.0;
         let first_tab_left = TAB_ROW_PAD_X;
@@ -667,14 +669,14 @@ fn title_and_tab_rows_match_tokens() {
             (
                 "active tab fill, 4 px inside its left edge",
                 at(first_tab_left + 4.0, row_centre),
-                hover,
+                tab,
             ),
             // The ring along the pill's straight top edge, right of its
             // rounded end and above the text.
             (
                 "active tab ring, 1 px inside its top edge",
                 at(first_tab_left + TAB_HEIGHT / 2.0 + 4.0, pill_top + 0.25),
-                composite(t.line, hover),
+                composite(t.border, tab),
             ),
             (
                 "close light centre at rest",
@@ -781,7 +783,8 @@ impl gpui::Render for FloatingProbe {
 
 /// `ui::floating_layer` on the real renderer: the edge is `line-strong`
 /// over the layer's fill, a ring in `fg` at 4 % lies just outside it, and
-/// the shadow falls below the layer (24 px down), not above it.
+/// the shadow falls below the layer (the kit's `FLOATING_SHADOWS`, offset
+/// down), not above it.
 fn floating_layer_draws_edge_ring_and_shadow() {
     for slug in ["kimbo-dark", "kimbo-light"] {
         let theme = builtin(slug).expect("built in");
@@ -826,9 +829,12 @@ fn floating_layer_draws_edge_ring_and_shadow() {
             towards_fg,
             "{slug}: no ring outside the edge: ring {ring:?}, beyond {beyond:?}"
         );
-        // The shadow: darker than the ground 10 px below the layer, and
-        // darker there than 10 px above it.
-        let below = pixel(&image, scale, at(cx_, y + h + 10.0));
+        // The shadow: darker than the ground below the layer, inside the
+        // soft layer's lowered footprint (half its offset down, since
+        // 8da8a94e made it `0 8px 24px` black at 0.3), and darker there
+        // than 10 px above the layer.
+        let soft = kimbo::ui::tokens::FLOATING_SHADOWS[1];
+        let below = pixel(&image, scale, at(cx_, y + h + soft.offset_y / 2.0));
         let above = pixel(&image, scale, at(cx_, y - 10.0));
         let darkness = |p: [u8; 4]| i32::from(bg[0]) - i32::from(p[0]);
         assert!(
@@ -1369,7 +1375,7 @@ fn pane_status_and_badge_match_tokens() {
             (
                 "status bar line (640, 771)",
                 at(640.0, status_line),
-                composite(t.line, chrome),
+                composite(t.border, chrome),
             ),
             (
                 "row above the status bar line (640, 770)",
@@ -1740,7 +1746,8 @@ fn pane_divider_takes_accent_on_hover_and_drag() {
         let scale = scale_factor(&mut cx, window);
         let t = &theme.tokens;
         let bg = composite(t.bg, CLEAR);
-        let line = composite(t.line, bg);
+        // Dividers take `border` (`line` unless the theme sets it).
+        let line = composite(t.border, bg);
         let accent = composite(t.accent, bg);
         // The first half takes 640 px; the 1 px line follows.
         let probe = at(640.5, 400.0);
