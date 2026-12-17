@@ -583,7 +583,7 @@ const OPENING_CONTENT_FROM: f32 = 0.4;
 
 /// A tab's content opacity at `presence` on its way to `target` (1 open,
 /// 0 closing).
-fn content_opacity(presence: f32, target: f32) -> f32 {
+pub fn content_opacity(presence: f32, target: f32) -> f32 {
     let from = if target < 0.5 {
         CLOSING_CONTENT_GONE
     } else {
