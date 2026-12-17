@@ -1,18 +1,24 @@
 [workspace]
 resolver = "2"
 members = [
-    "src-tauri",
-    "crates/kimbo-terminal",
+    ".",
+    "crates/kimbo-vt",
     "crates/kimbo-config",
+    "crates/kimbo-terminal",
     "crates/kimbo-workspace",
     "crates/kimbo-claude-statusline",
     "crates/kimbo-claude-notify",
+    "tools/vt-record",
+    "tools/sign-update",
 ]
-# The GPUI rewrite is its own workspace with its own lockfile.
-exclude = ["kimbo-next"]
+# Their own workspaces, each with its own lockfile: the cargo-fuzz targets
+# (nightly, see docs/fuzzing.md) and vt-reference (Zig and libghostty-vt
+# from a git dependency). Keeping vt-reference out means building Kimbo
+# never needs Zig or fetches libghostty-vt.
+exclude = ["fuzz", "tools/vt-reference"]
 
 [workspace.package]
-version = "1.2.9"
+version = "2.0.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/lucatescari/kimbo-terminal"
@@ -27,6 +33,358 @@ dirs = "7"
 notify = "9"
 fuzzy-matcher = "0.3"
 log = "0.4"
-env_logger = "0.11"
-regex = "1"
 ureq = "3"
+
+[package]
+name = "kimbo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "A native macOS terminal with a mascot, built on GPUI"
+
+[package.metadata.bundle]
+identifier = "com.kimbo.terminal"
+
+[lib]
+name = "kimbo"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kimbo"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+# gpui 0.3.0 ships no platform backend of its own; this crate supplies the
+# macOS (Metal) platform via `gpui_platform::application()`. Without
+# `font-kit` the macOS platform falls back to a no-op text system and draws
+# no text at all.
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+kimbo-config = { path = "crates/kimbo-config" }
+kimbo-vt = { path = "crates/kimbo-vt" }
+# PTY spawning and coalesced reads, shared with the shipping app.
+kimbo-terminal = { path = "crates/kimbo-terminal" }
+# Project detection for the palette's Projects mode, shared with the
+# shipping app (src/palette/projects.rs).
+kimbo-workspace = { path = "crates/kimbo-workspace" }
+# Claude Code's status line cache, shared with the shipping app
+# (src/claude). Its dependencies are already in the lock.
+kimbo-claude-statusline = { path = "crates/kimbo-claude-statusline" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.1"
+# Wakes the UI thread from a pane's reader thread (already in gpui's tree).
+async-channel = "2"
+# The engine lock (src/pane): handed to a waiting UI thread on unlock
+# (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
+parking_lot = "0.12"
+log = "0.4"
+# libproc and sysctl for the Claude probe's process walk (src/claude/probe.rs).
+# Already in the lock through gpui's tree.
+libc = "0.2"
+# Config hot reload (src/settings/watch.rs). The same version kimbo-config
+# already brings into this lockfile. kqueue, not FSEvents: FSEvents drops
+# events unflagged while the system writes many files (watch.rs). This also
+# makes kimbo-config's (unused here) RecommendedWatcher kqueue in this build.
+notify = { version = "9", features = ["macos_kqueue"] }
+# Find and link detection.
+regex = "1"
+url = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
+# Scrollback files (src/session/scrollback_file.rs): checksum and LZ4 block.
+crc32fast = "1"
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+# Grapheme steps in the palette's query field (src/palette/field.rs).
+# Already in the lock through gpui's tree.
+unicode-segmentation = "1"
+raw-window-handle = "0.6"
+# Inline image decoding (src/images). Already in the lock through gpui's
+# tree; same four formats as the link preview, nothing else.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The updater (src/updater). ureq and base64 are already in the lock
+# (kimbo-config's update check, ureq's own tree); sha2 moves here from the
+# dev dependencies; minisign-verify is the one new package (no deps).
+ureq = "3"
+base64 = "0.22"
+sha2 = "0.11"
+minisign-verify = "0.3"
+# Opt-in crash reports (src/telemetry.rs): the shipping app's SDK and
+# major. ureq (already here) is the transport, rustls the TLS, so no
+# reqwest, tokio or native-tls. Panic reports only, no `minidump` feature:
+# a native crash dump holds the main thread's stack (the environment) and
+# the module list (home paths), which `scrub` cannot clean (ruling P6C-3).
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls"] }
+# The safety-net engine (src/engine/alacritty.rs), off by default: it exists
+# so the rewrite is not blocked if kimbo-vt misses its targets, and so spike
+# 1b can measure both engines. Build with `--features engine-alacritty` and
+# run with KIMBO_ENGINE=alacritty.
+alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
+
+[features]
+engine-alacritty = ["dep:alacritty_terminal"]
+
+# Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
+# objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8"
+# `exception`: the blur probe (src/platform/scrim_probe.rs) catches an
+# Objective-C exception from a private key path instead of aborting.
+objc2 = { version = "0.6", features = ["exception"] }
+# The app's own version, from its bundle (src/version.rs). Already in the
+# lock (gpui's tree).
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSValue",
+    "NSArray",
+    "NSData",
+] }
+# The key down monitor that ends a composition for ⌘ keys
+# (src/platform/command_keys.rs). Already in gpui's tree.
+block2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "NSAppearance",
+    "NSApplication",
+    "NSBezierPath",
+    "NSColor",
+    "NSEvent",
+    "NSImage",
+    "NSResponder",
+    "NSSound",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+# The hook helper's event lines, sent to the notify socket in
+# tests/system_writes.rs (src/claude/notify_socket.rs reads them).
+kimbo-claude-notify = { path = "crates/kimbo-claude-notify" }
+# The test transport for src/telemetry.rs.
+sentry = { version = "0.49", default-features = false, features = ["test"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+# Pixel tests (tests/pixels.rs): a real text system for the headless Metal
+# context, the RgbaImage type it returns, and AppKit access to the real
+# NSWindow for the fullscreen round trip. objc2 0.6 / objc2-app-kit 0.3.2
+# are the versions gpui_platform_macos already uses, so no second tree.
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
+image = { version = "0.25", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSAppearance",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSRange",
+    "NSString",
+    "objc2-core-foundation",
+] }
+
+# Runs on the main thread: the fullscreen test needs a real gpui
+# `Application` (MacPlatform panics off the main thread), which libtest's
+# worker threads cannot host. pixels.rs has its own small runner.
+[[test]]
+name = "pixels"
+path = "tests/pixels.rs"
+harness = false
+
+# Terminal drawing pixel tests: same runner pattern as pixels.
+[[test]]
+name = "term_pixels"
+path = "tests/term_pixels.rs"
+harness = false
+
+# Plan 6 pixels (inline images): same runner pattern as term_pixels.
+[[test]]
+name = "parity6_pixels"
+path = "tests/parity6_pixels.rs"
+harness = false
+
+# Bundled fonts and the terminal font: same runner pattern as term_pixels.
+[[test]]
+name = "look_pixels"
+path = "tests/look_pixels.rs"
+harness = false
+
+# Pane heads, dividers and unfocused panes in real Metal frames: same
+# runner as look_pixels.
+[[test]]
+name = "pane_pixels"
+path = "tests/pane_pixels.rs"
+harness = false
+
+# The selection overlay in real Metal frames: same runner as term_pixels.
+[[test]]
+name = "text_pixels"
+path = "tests/text_pixels.rs"
+harness = false
+
+# The command palette in real Metal frames: same runner as look_pixels.
+[[test]]
+name = "palette_pixels"
+path = "tests/palette_pixels.rs"
+harness = false
+
+[[test]]
+name = "settings_pixels"
+path = "tests/settings_pixels.rs"
+harness = false
+
+# The tab row's layout and motion in real Metal frames: same runner as
+# look_pixels.
+[[test]]
+name = "tab_pixels"
+path = "tests/tab_pixels.rs"
+harness = false
+
+# Live theme switches across two windows in real Metal frames: same
+# runner as settings_pixels.
+[[test]]
+name = "theme_pixels"
+path = "tests/theme_pixels.rs"
+harness = false
+
+# A restored pane's scrollback in real Metal frames: same runner as
+# theme_pixels.
+[[test]]
+name = "session_pixels"
+path = "tests/session_pixels.rs"
+harness = false
+
+# Same reason as pixels: the vibrancy tests inspect a real NSWindow's view
+# hierarchy inside a real gpui `Application` on the main thread.
+[[test]]
+name = "vibrancy"
+path = "tests/vibrancy.rs"
+harness = false
+
+# IME and dead keys: a real window's NSView is driven through its
+# NSTextInputClient methods and `-[NSApplication sendEvent:]`, in-process,
+# so it needs a real gpui `Application` on the main thread.
+[[test]]
+name = "term_ime"
+path = "tests/term_ime.rs"
+harness = false
+
+# Each test ends the process (the app quits), so the runner starts this
+# binary once per test. A real gpui `Application` needs the main thread.
+[[test]]
+name = "lifecycle"
+path = "tests/lifecycle.rs"
+harness = false
+
+# VoiceOver labels: walks a real window's accessibility tree in-process.
+[[test]]
+name = "accessibility"
+path = "tests/accessibility.rs"
+harness = false
+
+# The blur probe (KIMBO_BLUR_PROBE): a real window's view tree, hit
+# tests and in-process key events, so a real gpui `Application` on the
+# main thread, as in vibrancy.
+[[test]]
+name = "blur_probe"
+path = "tests/blur_probe.rs"
+harness = false
+
+# OS integration (first click on a background window, Task 20): asks a
+# real window's views what AppKit asks, in-process, so a real gpui
+# `Application` on the main thread, as vibrancy.
+[[test]]
+name = "os_appkit"
+path = "tests/os_appkit.rs"
+harness = false
+
+# The engines run optimized in debug and test builds. The pane tests time
+# how long the UI waits for the engine during a flood; an unoptimized
+# engine is about ten times slower and makes those bounds measure the build
+# mode instead of the pane (CI's runners are slower still).
+[profile.dev.package.kimbo-vt]
+opt-level = 3
+
+[profile.dev.package.alacritty_terminal]
+opt-level = 3
+
+# Compares a 1280 x 800 window with measures taken from the design boards
+# (kimbo-dark and kimbo-light). Real Metal frames, own runner, as
+# look_pixels. `-- --regen` rewrites the measures from the board PNGs.
+[[test]]
+name = "look_boards"
+path = "tests/look_boards.rs"
+harness = false
+
+# Pane keys (⌘D, ⌘⇧D, ⌘W, ⌘⇧W, ⌘ arrows) as NSEvents handed to
+# `-[NSApplication sendEvent:]` in-process, past the menu key equivalents
+# and the keymap: a real gpui `Application` on the main thread, as term_ime.
+[[test]]
+name = "pane_appkit"
+path = "tests/pane_appkit.rs"
+harness = false
+
+# Shortcuts, menus and the palette's query field through AppKit: NSEvents
+# handed to `-[NSApplication sendEvent:]` in-process, the real NSMenu and
+# Dock menu, NSTextInputClient calls. A real gpui `Application` on the
+# main thread, as pane_appkit.
+[[test]]
+name = "keys_appkit"
+path = "tests/keys_appkit.rs"
+harness = false
+
+# The Window menu's window list: the real `NSApp.windowsMenu`, keys handed
+# to `-[NSApplication sendEvent:]` in-process. A real gpui `Application` on
+# the main thread, as keys_appkit.
+[[test]]
+name = "window_menu"
+path = "tests/window_menu.rs"
+harness = false
+
+# Selection, copy and find through AppKit: ⌘A, ⌘C, ⌘F and Escape as
+# NSEvents handed to `-[NSApplication sendEvent:]` in-process, the real
+# Edit menu's validation. A real gpui `Application` on the main thread, as
+# keys_appkit.
+[[test]]
+name = "text_appkit"
+path = "tests/text_appkit.rs"
+harness = false
+
+# Settings through AppKit: ⌘, and Escape, the shortcut capture against the
+# real menu bar's key equivalents, typing into Settings. NSEvents handed to
+# `-[NSApplication sendEvent:]` in-process, as keys_appkit.
+[[test]]
+name = "settings_appkit"
+path = "tests/settings_appkit.rs"
+harness = false
+
+# Claude's HUD strip, tab dot and bell flash in real Metal frames: same
+# runner as theme_pixels.
+[[test]]
+name = "claude_pixels"
+path = "tests/claude_pixels.rs"
+harness = false
+
+# The What's new bubble and dialog in real Metal frames: same runner as
+# theme_pixels.
+[[test]]
+name = "whats_new_pixels"
+path = "tests/whats_new_pixels.rs"
+harness = false

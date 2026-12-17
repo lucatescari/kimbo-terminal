@@ -1,69 +1,77 @@
 # Instructions for coding agents
 
-Read by Claude Code (via `CLAUDE.md`), Codex, Cursor and other agents. Human
-contributors: the same rules apply to you, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Read by Claude Code (via `CLAUDE.md`), Codex, Cursor and other agents. People
+contributing follow the same rules, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Kimbo is a macOS terminal: Tauri 2 (Rust, `src-tauri/`, `crates/`) with a
-vanilla TypeScript frontend (`src-ui/`) rendering through xterm.js and its
-WebGL addon.
-
-## Testing: prove the behaviour, not the call
-
-A green CI run proves only what the tests look at. PR #38 had a passing test
-and still scrambled the text of every pane but one, because its test replaced
-the renderer with a fake and checked that a function was called. Rules:
-
-1. **Test what the user would see.** If the change affects what the terminal
-   shows, assert on rendered output (pixels, DOM, buffer contents), not on
-   "was X called". A spy alone is not proof that a fix works.
-2. **Browser tests use the real renderer.** `*.browser.test.ts` runs in real
-   headless Chromium, which **has working WebGL2** (`WEBGL_lose_context`
-   included). Do not stub `@xterm/addon-webgl` or `@xterm/xterm` there unless
-   the test truly does not depend on rendering. CI enforces this:
-   `npm run check:tests` fails on a stub without a
-   `// mock-ok(<module>): <reason>` comment directly above it. "Headless
-   Chromium has no GL" is false and rejected.
-   Pattern for render tests: `src-ui/webgl-shared-atlas.browser.test.ts`.
-3. **Shared state needs two instances.** Anything module-global (xterm's
-   glyph atlas cache, registries, singletons) must be tested with at least two
-   panes/terminals, checking the one you did NOT touch.
-4. **Show the test fails without the fix.** Before committing a bug fix, run
-   the new test against the unfixed code and confirm it fails for the right
-   reason. Say so in the PR description.
-5. **Never weaken a test to make it pass.** No skipping, loosening
-   assertions, or adding mocks to get green. If a test is wrong, explain why
-   in the PR.
+Kimbo is a native macOS terminal in Rust. The UI is drawn with
+[gpui](https://www.gpui.rs) on Metal; the terminal engine is
+`crates/kimbo-vt`. One Cargo workspace at the repo root.
 
 ## Commands
 
 ```sh
-npm run test:all      # guardrail check + jsdom + browser + Rust tests
-npm run test:browser  # needs: npx playwright install chromium
-npm run check:tests   # renderer-stub guardrail only
-npm run build:frontend  # tsc + vite build
-cargo fmt --all --check && cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test --lib
+cargo test --test <target>       # one file in tests/
+./scripts/check-data-rule.sh     # where files may be written, see below
+./scripts/test-all.sh            # every target in turn, with a summary
 ```
 
-Run `npm run test:all` before you say you are done.
+Per change, run fmt, clippy, the lib tests and the test targets you touched.
+Run `./scripts/test-all.sh` once before merging a larger change.
+
+## Testing: prove the behaviour, not the call
+
+A green run proves only what the tests look at.
+
+1. **Test what the user would see.** If a change affects what is drawn,
+   assert on pixels or rendered bounds. The `*_pixels.rs` targets render
+   real frames with headless Metal; use `tests/whats_new_pixels.rs` or
+   `tests/theme_pixels.rs` as the pattern. A spy alone is not proof.
+2. **Shared state needs two instances.** Anything module-global (glyph and
+   font caches, registries, settings) is tested with two windows or panes,
+   checking the one you did not touch.
+3. **Show the test fails without the fix.** Run a new bug-fix test against
+   the unfixed code and confirm it fails for the right reason. Say so in
+   the PR.
+4. **Never weaken a test to make it pass.** No skipping, looser assertions
+   or new mocks to get green. If a test is wrong, explain why in the PR.
+
+## Test targets that open windows
+
+`*_appkit.rs`, `term_ime.rs`, `vibrancy.rs` and `blur_probe.rs` open real
+windows, take the keyboard and can catch the user's own typing. Do not run
+them while someone is working at the machine unless they agreed. Never run
+two of them at once. The behaviour and pixel targets are headless and safe.
 
 ## Known traps
 
-- **Sync Tauri commands run on the macOS UI thread.** Anything that shells out
-  or does I/O must be `#[tauri::command(async)]`, or the app beachballs.
-- **Menu accelerators in `src-tauri/src/main.rs` are load-bearing.** Removing
-  them makes ⌘W/⌘Q fall through to macOS defaults.
-- **`src-tauri/capabilities/default.json` `"windows"`** scopes every
-  permission. A new window label not listed there is silently denied events.
-- **Fixed-position overlays must be appended to `document.body`.**
-  `#app-frame` has `transform: translateZ(0)`, so it becomes the containing
-  block, and `.pane` clips overflow. jsdom cannot see this; use a browser test.
-- **xterm's WebGL glyph atlas is shared** by every terminal with the same font.
-  Clearing it through one terminal leaves the others with stale glyph
-  coordinates; use `clearGlyphAtlasForAllTerminals()` in `src-ui/theme.ts`.
+- **Write files only through `DataPaths` (`src/data.rs`).**
+  `scripts/check-data-rule.sh` fails on any other file write, network call,
+  socket bind or shell-out outside the places it exempts.
+- **Never block the UI thread.** Shelling out, network and disk reads go on
+  the background executor (`cx.background_executor().spawn`).
+- **Key events only reach elements on the focus path.** A key listener on
+  a view that never has focus (an overlay, a bubble) never fires; listen on
+  the window root (`capture_key_down`) instead.
+- **Paint order is child order.** A later child draws over an earlier one.
+  When two elements overlap on purpose (a callout tail over a card's edge),
+  order them so the right one draws last.
+- **`rise()` and similar helpers set `relative()` and `top()`.** Do not apply
+  them to an absolutely placed element; wrap the content instead.
+- **A test instance needs its own home.** Run a second Kimbo with both
+  `HOME` and `CFFIXED_USER_HOME` pointing at a temporary folder, or it reads
+  and overwrites the real settings and tabs.
+- **Menu items take their shortcuts from the live keymap** (`src/menus.rs`,
+  `src/keys/`). A key that no menu item claims can fall through to a
+  macOS default, so ⌘W or ⌘Q would act on their own.
 
 ## Writing
 
-- User-facing text (UI copy, changelog, PR descriptions): plain sentences, no
-  em dashes.
+- User-facing text (UI copy, changelog, PR descriptions): plain sentences,
+  no em dashes.
 - Add a `CHANGELOG.md` entry under `## Unreleased` for user-facing changes.
 - One fix or feature per PR.
+- New UI is built from the kit in `src/ui/` and the tokens in `src/look/`.
+  Keep views split into small functions or components, one job each.

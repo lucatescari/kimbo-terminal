@@ -1,4 +1,4 @@
-//! Finding themes: kimbo-next's own folder, then today's folder (read only),
+//! Finding themes: kimbo's own folder, then today's folder (read only),
 //! then the built-ins.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use super::format::{parse, Format};
 use super::tokens::{Base, Tokens};
 use super::{base_tokens, resolve};
 
-/// The theme folders themselves, for example `.../kimbo-next/themes`.
+/// The theme folders themselves, for example `.../themes`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeDirs {
     pub own: PathBuf,

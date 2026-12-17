@@ -762,7 +762,7 @@ fn command_arguments_are_not_interpreted_by_the_shell() {
 }
 
 // -----------------------------------------------------------------------
-// PtyOptions and try_wait: what kimbo-next's Pane needs on top of `new`.
+// PtyOptions and try_wait: what kimbo's Pane needs on top of `new`.
 // -----------------------------------------------------------------------
 
 /// A temp HOME so no test reads the user's shell config.
