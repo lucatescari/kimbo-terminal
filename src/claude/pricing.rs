@@ -59,7 +59,7 @@ pub fn estimate_cost(model: Option<&str>, input: u64, output: u64) -> Option<f64
     Some(input as f64 / 1_000_000.0 * p.input + output as f64 / 1_000_000.0 * p.output)
 }
 
-/// "0", "999", "1.5K", "45K", "1.2M", "2M": today's HUD rounding (one
+/// "0", "999", "1.5K", "45K", "1.2M", "2M": the HUD rounding (one
 /// decimal below 10K, whole K from there, one decimal in M, no ".0").
 pub fn format_tokens(n: u64) -> String {
     if n < 1_000 {
@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn formats_match_today() {
-        // src-ui/claude-hud.test.ts, verbatim.
+        // Kimbo 1's HUD cases, verbatim.
         assert_eq!(format_tokens(0), "0");
         assert_eq!(format_tokens(999), "999");
         assert_eq!(format_tokens(1_500), "1.5K");
@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(format_cost(123.456), "~$123.46");
         // The brief's extra cases.
         assert_eq!(format_duration(65 * 60_000), "1h 5m");
-        // Today's rounding: whole K from 10K, one decimal below.
+        // Whole K from 10K, one decimal below.
         assert_eq!(format_tokens(1_000), "1K");
         assert_eq!(format_tokens(9_940), "9.9K");
         assert_eq!(format_tokens(12_500), "13K");

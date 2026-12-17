@@ -24,7 +24,7 @@ use crate::toast::Toast;
 
 /// The launch check waits this long after the first window opens.
 pub const LAUNCH_DELAY: Duration = Duration::from_secs(5);
-/// The Tauri manifest's platform key for this build.
+/// The manifest's platform key for this build (Tauri updater format).
 pub const TAURI_PLATFORM: &str = "darwin-aarch64";
 
 /// What the About page shows.

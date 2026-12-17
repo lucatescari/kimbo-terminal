@@ -1,4 +1,4 @@
-//! Session format v2, which still reads today's v1 (`BridgeSession`).
+//! Session format v2, which still reads Kimbo 1's v1 (`BridgeSession`).
 //!
 //! Everything read from disk is untrusted: [`parse`] bounds sizes, depths
 //! and counts, and drops what is not safe (relative or oversized folders,
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::panes::SplitDirection;
 
 pub const SESSION_VERSION: u32 = 2;
-/// Today's cap.
+/// The largest session file read, as Kimbo 1 caps it.
 pub const MAX_SESSION_JSON: usize = 1024 * 1024;
 pub const MAX_DEPTH: usize = 16;
 pub const MAX_LEAVES_PER_TAB: usize = 32;
@@ -188,7 +188,7 @@ impl ShapeNode {
     }
 }
 
-/// Today's `isSafeCwd`: absolute or `~/`, at most 4096 bytes, no NUL.
+/// A saved folder is safe when absolute or `~/`, at most 4096 bytes, no NUL.
 fn safe_cwd(cwd: String) -> Option<String> {
     let ok = !cwd.is_empty()
         && cwd.len() <= MAX_CWD_BYTES
@@ -322,7 +322,7 @@ fn from_v1(v1: BridgeSession) -> SessionFile {
                 .collect(),
         })
         .collect();
-    // The main window first, as today's restore picks it.
+    // The main window first, as Kimbo 1's restore picks it.
     windows.sort_by_key(|w| w.key != "main");
     SessionFile {
         version: SESSION_VERSION,
@@ -332,7 +332,7 @@ fn from_v1(v1: BridgeSession) -> SessionFile {
     }
 }
 
-/// A session from file bytes: v2, or today's v1. `None` when the bytes are
+/// A session from file bytes: v2, or Kimbo 1's v1. `None` when the bytes are
 /// over [`MAX_SESSION_JSON`], not JSON, or from a newer version.
 pub fn parse(bytes: &[u8]) -> Option<SessionFile> {
     if bytes.len() > MAX_SESSION_JSON {

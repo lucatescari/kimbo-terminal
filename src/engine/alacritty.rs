@@ -1,7 +1,6 @@
 //! [`AlacrittyEngine`]: alacritty_terminal 0.26 behind the
-//! [`TerminalEngine`] trait. The safety net: it exists so the rewrite is
-//! not blocked if kimbo-vt misses its targets, and so spike 1b can measure
-//! both engines. Built only with the `engine-alacritty` feature.
+//! [`TerminalEngine`] trait: a fallback engine, and a second one to measure
+//! kimbo-vt against. Built only with the `engine-alacritty` feature.
 //!
 //! What it does not have, and says so in [`EngineCaps`]: stable row ids,
 //! prompt marks (OSC 133), OSC 7 and history compression. Keys, pastes and
@@ -199,8 +198,8 @@ fn term_config(scrollback_lines: usize, cursor_default: ansi::CursorStyle) -> Co
     Config {
         scrolling_history: scrollback_lines,
         default_cursor_style: cursor_default,
-        // Clipboard reads reach the engine, which answers them empty
-        // (ruling P6), instead of alacritty ignoring them and the
+        // Clipboard reads reach the engine, which answers them empty,
+        // instead of alacritty ignoring them and the
         // program waiting for a reply.
         osc52: Osc52::CopyPaste,
         // Keys use Kimbo's legacy table: no kitty keyboard protocol.
@@ -305,7 +304,7 @@ impl AlacrittyEngine {
                     self.pty_out.extend_from_slice(reply.as_bytes());
                 }
                 // No clipboard read permission yet: an empty reply, as
-                // kimbo-vt answers (ruling P6).
+                // kimbo-vt answers.
                 Event::ClipboardLoad(_, format) => {
                     self.pty_out.extend_from_slice(format("").as_bytes());
                 }

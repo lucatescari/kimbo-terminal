@@ -441,7 +441,7 @@ impl Theme {
 }
 
 // ---------------------------------------------------------------------------
-// JSON-based theme types (VS Code-style, used by the Tauri frontend)
+// JSON-based theme types (VS Code-style)
 // ---------------------------------------------------------------------------
 
 /// A VS Code-style JSON theme with a flat `colors` map.
@@ -458,7 +458,6 @@ pub struct JsonTheme {
 }
 
 /// Resolved version of `JsonTheme` with every color mapped to a named field.
-/// Serialized as JSON and sent to the Tauri frontend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonResolvedTheme {
     pub name: String,
@@ -616,7 +615,7 @@ impl JsonTheme {
 }
 
 // ---------------------------------------------------------------------------
-// Unified theme types (shared across the Tauri IPC boundary).
+// Unified theme types.
 // ---------------------------------------------------------------------------
 
 /// Source of a theme listed in the unified themes view.
@@ -876,11 +875,10 @@ mod json_tests {
         assert_eq!(s.foreground, "#d4d4d4");
         // Accent is panel.activeBorder: the theme's *declared signature
         // colour*, the key authors reach for to say "this is my colour".
-        // It is not chrome — none of the four consumers paints chrome with
-        // it. It shows up as the mock shell prompt's path segment on the
-        // card (theme-card.ts), as the stand-in for ansiGreen/ansiYellow on
-        // index-only themes that carry no richer swatches, in the gallery's
-        // colour-word search (theme-filter.ts), and on the studio's cards.
+        // It is not chrome: nothing paints chrome with it. It shows up as
+        // the mock shell prompt's path segment on a theme card, as the
+        // stand-in for ansiGreen/ansiYellow on index-only themes that carry
+        // no richer swatches, and in the gallery's colour-word search.
         // (kimbo-dark sets it equal to its ANSI blue.)
         assert_eq!(s.accent, "#569cd6");
         assert_eq!(s.cursor, "#e0e0e0");

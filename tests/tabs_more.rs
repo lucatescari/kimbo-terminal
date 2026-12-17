@@ -266,7 +266,7 @@ async fn activating_click_focuses_the_clicked_pane(cx: &mut TestAppContext) {
     assert!(!reported(&mut vcx, &first), "pane 1 never got a report");
 }
 
-/// T20 review: after an activating click, a right click (here 300 ms
+/// After an activating click, a right click (here 300 ms
 /// later) is the program's: the activating flag does not outlive the
 /// press it was for.
 #[gpui::test]
@@ -339,7 +339,7 @@ async fn left_click_after_a_right_click_activation_is_reported(cx: &mut TestAppC
     }
 }
 
-/// T20 review: a window opened in the background whose first activation
+/// A window opened in the background whose first activation
 /// is a click gets the guard too (AppKit flags that press as well).
 #[gpui::test]
 async fn activating_click_on_a_new_window_is_not_reported(cx: &mut TestAppContext) {
@@ -514,7 +514,7 @@ fn pwd_of_new_tab(
     }
 }
 
-/// T20 review: an OSC 7 folder deleted since it was reported, or one on
+/// An OSC 7 folder deleted since it was reported, or one on
 /// another host (a shell over ssh), is not where a new tab starts: it
 /// falls through to the shell's live folder.
 #[gpui::test]
@@ -845,7 +845,7 @@ async fn no_arrows_when_tabs_fit(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("tab-1").is_some());
 }
 
-/// Task 19 review: a frame drawn mid-drag with a different set of tabs
+/// A frame drawn mid-drag with a different set of tabs
 /// keeps the drag. `a` is held past `b`, ⌘T opens `d` (which comes to the
 /// front, so `a` loses its close button, and the four tabs share the room
 /// the three had), the pointer moves on past `c`'s centre, and the release
@@ -883,7 +883,7 @@ async fn drag_survives_a_new_tab(cx: &mut TestAppContext) {
 const TITLE_SCRIPT: &str = "stty -icanon echo echoctl; printf '\\033[?1003hready\\n'; \
      read x; printf '\\033]0;a longer title\\007'; exec cat >/dev/null";
 
-/// Task 19 review: `a` is held, its program sets a longer title (OSC 0)
+/// `a` is held, its program sets a longer title (OSC 0)
 /// mid-drag (the tab keeps its width: a title never resizes a tab), the
 /// pointer moves on past the last tab, and the release puts `a` last.
 #[gpui::test]
@@ -967,7 +967,7 @@ fn run_clock(vcx: &mut VisualTestContext, total: Duration) {
     draw(vcx);
 }
 
-/// Task 19 review: a drag held in the right 40 px of an overflowing strip
+/// A drag held in the right 40 px of an overflowing strip
 /// scrolls it, and the drop index counts that scroll: the first tab lands
 /// past every tab whose centre is left of the pointer plus the scroll.
 #[gpui::test]
@@ -1009,7 +1009,7 @@ async fn auto_scroll_during_a_drag_moves_the_drop(cx: &mut TestAppContext) {
     );
 }
 
-/// Task 19 review: a sideways wheel over the tab list scrolls it.
+/// A sideways wheel over the tab list scrolls it.
 #[gpui::test]
 async fn horizontal_wheel_scrolls_the_tab_list(cx: &mut TestAppContext) {
     let (handle, mut vcx) = twenty_tabs(cx, IDLE).await;
@@ -1240,7 +1240,7 @@ async fn wheel_cancels_the_arrow_animation(cx: &mut TestAppContext) {
     );
 }
 
-// ---- Task 18: rename a tab ----
+// ---- Rename a tab ----
 
 /// Like [`install`], with a `Startup` whose data folder is `own`, so the
 /// window saves `session.json` there.
@@ -1571,7 +1571,7 @@ async fn rename_keys_never_reach_the_terminal(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// The bell: flash, sound and badge (plan 6 Task 7).
+// The bell: flash, sound and badge.
 
 /// Every line the program reads is printed with printf, so `\\007` rings.
 const READ_LOOP: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; done";
@@ -1733,7 +1733,7 @@ async fn hidden_tab_bell_badges(cx: &mut TestAppContext) {
     );
 }
 
-/// Ruling P6C-11: the front tab's bell badge clears when the pane that
+/// The front tab's bell badge clears when the pane that
 /// rang takes focus, and when the window becomes key with that pane
 /// focused; another pane taking focus does not clear it.
 #[gpui::test]

@@ -1,4 +1,4 @@
-//! The live keymap: today's default chords, the user's overrides from
+//! The live keymap: the default chords, the user's overrides from
 //! `[keybindings.bindings]`, rebinding while the app runs, and the menu bar
 //! rebuilt from it so every menu item shows its live shortcut.
 //!
@@ -121,7 +121,7 @@ fn index(id: &str) -> Option<usize> {
     ACTIONS.iter().position(|a| a.id == id)
 }
 
-/// Why a rebind was refused. `Display` gives today's settings messages.
+/// Why a rebind was refused. `Display` gives the message Settings shows.
 #[derive(Debug, PartialEq)]
 pub enum RebindError {
     UnknownAction,
@@ -144,7 +144,7 @@ impl fmt::Display for RebindError {
 impl std::error::Error for RebindError {}
 
 /// The user's overrides from the config (`own` whole if it exists, else
-/// today's, through [`DataPaths::load_config`]).
+/// Kimbo 1's, through [`DataPaths::load_config`]).
 pub fn load_overrides(paths: &DataPaths) -> HashMap<String, String> {
     paths.load_config().keybindings.bindings
 }
@@ -367,7 +367,7 @@ pub fn rebind(cx: &mut App, id: &str, chord: &Chord) -> Result<(), RebindError> 
     Ok(())
 }
 
-/// Drops every override: today's defaults, live.
+/// Drops every override: the defaults, live.
 pub fn reset(cx: &mut App) {
     cx.set_global(Keymap::resolve(&BTreeMap::new()));
     apply(cx);

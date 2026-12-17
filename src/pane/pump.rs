@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(tags, want);
     }
 
-    /// A small batch keeps today's rule: the queue's older events stay,
+    /// A small batch keeps the plain rule: the queue's older events stay,
     /// a newer clipboard write replaces an older one of the same kind only.
     #[test]
     fn small_batch_replaces_clipboard_of_the_same_kind_only() {
@@ -460,7 +460,7 @@ mod tests {
         );
     }
 
-    /// T21 follow-up: clears are never dropped by the count cap. Every
+    /// Clears are never dropped by the count cap. Every
     /// clear (queued earlier or in the batch, kept or past the cap) ends
     /// up in one `ImagesCleared` after all other events, so it follows
     /// the images it names.
@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(queue[MAX_QUEUED_EVENTS - 1], EngineEvent::Title("t".into()));
     }
 
-    /// T15 follow-up: a flood of OSC 133 command marks cannot push out a
+    /// A flood of OSC 133 command marks cannot push out a
     /// bell, a notification or a title, queued before it or in the same
     /// batch: past the cap, command events go first.
     #[test]

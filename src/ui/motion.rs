@@ -1,7 +1,7 @@
 //! The kit's motion: values that ease from one state to the next across
 //! frames, and the one rule for when they may move.
 //!
-//! Ruling P6C-2: motion runs only where it is seen. With reduced motion
+//! Motion runs only where it is seen. With reduced motion
 //! (macOS's setting through gpui, or Kimbo's own), in a window that is not
 //! in front or not shown, and on a component's first frame, every change
 //! is instant and no frame is asked for. Time comes from gpui's executor
@@ -27,7 +27,7 @@ pub fn reduced(cx: &App) -> bool {
     cx.reduce_motion() || crate::tab_drag::reduce_motion(cx)
 }
 
-/// Motion may run in `window` now (ruling P6C-2).
+/// Motion may run in `window` now.
 pub fn live(window: &Window, cx: &App) -> bool {
     !reduced(cx) && window.is_window_active() && window.is_visible()
 }

@@ -2,7 +2,7 @@
 //!
 //! macOS hands a pty master about 1 KB per `read()` once the consumer is
 //! slower than the writer (the tty output queue is that small), so a 100 MB
-//! `cat` became 100k events to the webview plus 100k acks back. A reader that
+//! `cat` became 100k separate reads, each one an event for the UI. A reader that
 //! has just seen a bulk-sized chunk waits a moment for the next one and
 //! returns them together, up to the buffer size. Small interactive output
 //! (a keystroke echo, a prompt) is returned at once.

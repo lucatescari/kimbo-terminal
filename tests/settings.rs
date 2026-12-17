@@ -48,7 +48,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
 }
 
 /// As [`install`], with `prep` run on the `HOME` before the store loads
-/// (to write today's files).
+/// (to write Kimbo 1's files).
 fn install_with(
     cx: &mut TestAppContext,
     prep: impl FnOnce(&std::path::Path),
@@ -694,11 +694,11 @@ async fn tab_moves_focus_through_controls(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// T8 review: the page switch, the palette over Settings, the scrim
+// The page switch, the palette over Settings, the scrim
 // ---------------------------------------------------------------------------
 
 /// A palette row's page action switches an open dialog (no toggle), and
-/// ⌘K over Settings replaces it with the palette (ruling S8-2): the
+/// ⌘K over Settings replaces it with the palette: the
 /// palette's field has the keys, and typed letters reach it, not the
 /// terminal.
 #[gpui::test]
@@ -1076,7 +1076,7 @@ async fn tab_cycles_the_two_buttons(cx: &mut TestAppContext) {
     );
 }
 
-/// Ruling S8-1: the welcome opens over Settings without closing it, keys
+/// The welcome opens over Settings without closing it, keys
 /// typed into it never reach the terminal, and Escape closes only the
 /// welcome, leaving Settings with the keys.
 #[gpui::test]
@@ -1418,8 +1418,8 @@ async fn opacity_slider_applies_while_dragging_and_saves_on_release(cx: &mut Tes
 }
 
 /// No General row is "Coming soon" any more. "Confirm before quitting" is
-/// live since plan 6 Task 14: it shows today's value, has no tag, and a
-/// click turns it on and saves. The bell rows (Task 7) show their values
+/// live: it shows the saved value, has no tag, and a click turns it on
+/// and saves. The bell rows show their values
 /// without the tag.
 #[gpui::test]
 async fn general_rows_are_live_and_show_values(cx: &mut TestAppContext) {
@@ -1439,7 +1439,7 @@ async fn general_rows_are_live_and_show_values(cx: &mut TestAppContext) {
             .is_none(),
         "the confirm row is live, no Coming soon tag"
     );
-    // The bell rows (plan 6 Task 7: the bell exists now) show their
+    // The bell rows show their
     // values (on and off by default) without the tag.
     assert!(!switch_off(&mut vcx, "Flash on bell"));
     assert!(switch_off(&mut vcx, "Play sound on bell"));
@@ -1503,7 +1503,7 @@ fn drag_opacity_to_40(vcx: &mut VisualTestContext) {
     assert!((opacity - 0.4).abs() < 1e-6, "previewed: {opacity}");
 }
 
-/// T10 follow-up: closing Settings, or switching its page, in the middle
+/// Closing Settings, or switching its page, in the middle
 /// of an opacity drag puts the saved opacity back in every window, and
 /// saves nothing.
 #[gpui::test]
@@ -1549,7 +1549,7 @@ async fn leaving_mid_drag_restores_the_saved_opacity(cx: &mut TestAppContext) {
     assert_eq!(saves_run(&mut vcx_a), saves, "nothing saved");
 }
 
-/// T11 follow-up: closing the whole window (the red light, Window >
+/// Closing the whole window (the red light, Window >
 /// Close) in the middle of an opacity drag puts the saved opacity back in
 /// the other windows, and saves nothing.
 #[gpui::test]
@@ -2033,7 +2033,7 @@ async fn bad_number_input_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(current_settings(&mut vcx_a).config.font.size, 40.0);
 }
 
-/// T12 follow-up: a switch is a tab stop the page knows. Tab after the
+/// A switch is a tab stop the page knows. Tab after the
 /// last number field lands on the ligatures switch, and Space flips it.
 #[gpui::test]
 async fn tab_reaches_a_switch_and_space_toggles_it(cx: &mut TestAppContext) {
@@ -2747,7 +2747,7 @@ async fn auto_detect_toggle_saves(cx: &mut TestAppContext) {
     );
 }
 
-/// Ruling S14-1: a focused control that vanishes (its row removed from
+/// A focused control that vanishes (its row removed from
 /// outside the page) leaves the focus on nothing. That is not the focus
 /// leaving the dialog: Settings stays open and keeps the keys.
 #[gpui::test]
@@ -3006,7 +3006,7 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
         Some("https://github.com/lucatescari/kimbo-terminal")
     );
 
-    // Task 28: the updates rows are live (no "Coming soon" tag). With no
+    // The updates rows are live (no "Coming soon" tag). With no
     // updater environment (tests) Check for updates reaches nothing.
     assert!(
         vcx.debug_bounds("coming-soon:Updates").is_none(),
@@ -3044,7 +3044,7 @@ async fn about_shows_version_and_opens_links(cx: &mut TestAppContext) {
     assert_eq!(vcx.opened_url().as_deref(), Some(release_page));
 }
 
-/// Today's rows of the Claude Code page, in order.
+/// The rows of the Claude Code page, in order.
 fn claude_rows() -> Vec<(String, String)> {
     [
         (
@@ -3316,7 +3316,7 @@ async fn refresh_shows_states(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut vcx).as_deref(), Some("Refresh"));
 }
 
-// Prompt jumps follow the Kimbo page's shell integration (plan 4's hooks).
+// Prompt jumps follow the Kimbo page's shell integration.
 
 /// Five prompt marks (OSC 133;A) each followed by 40 lines.
 fn prompt_blocks_command() -> Vec<String> {
@@ -3346,7 +3346,7 @@ fn all_toasts(
         .expect("window open")
 }
 
-/// With shell integration off, ⌘⇧↑ moves nothing and shows today's hint;
+/// With shell integration off, ⌘⇧↑ moves nothing and shows the hint;
 /// a click on it opens Settings at the Kimbo page.
 #[gpui::test]
 async fn prompt_jump_without_integration_shows_the_hint(cx: &mut TestAppContext) {
@@ -3405,7 +3405,7 @@ async fn prompt_jump_follows_the_integration_setting(cx: &mut TestAppContext) {
     assert_eq!(all_toasts(&mut vcx_b, b).len(), 1, "the hint in B");
 }
 
-// Advanced page (Task 16).
+// Advanced page.
 
 fn open_advanced(
     vcx: &mut VisualTestContext,
@@ -3960,14 +3960,14 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
 }
 
-// ---- Order: every page follows today's Settings ---------------------------
+// ---- Order: every page follows Kimbo 1's Settings -------------------------
 
-/// Every page, section and row follows today's `src-ui/settings.ts`, the
-/// page list too. The differences kept on purpose are only settings that
-/// today's app does not have: Appearance's "App icon" row and "Choose
+/// Every page, section and row follows Kimbo 1's Settings, the page list
+/// too. The differences kept on purpose are only settings that Kimbo 1
+/// does not have: Appearance's "App icon" row and "Choose
 /// your Kimbo" section,
 /// Advanced's "Command line" section and About's "Update channel" and
-/// "Releases" rows. Today's "Tab style" row
+/// "Releases" rows. Kimbo 1's "Tab style" row
 /// has no Kimbo 2 setting yet, so it is not drawn.
 #[gpui::test]
 async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
@@ -4003,7 +4003,7 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
     }
 }
 
-/// Today's sections and setting rows per page (Workspaces' directories,
+/// The sections and setting rows per page (Workspaces' directories,
 /// Keybinds' actions and About's links are lists, not setting rows).
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {

@@ -548,7 +548,7 @@ async fn title_bar_split_button_splits_right(cx: &mut TestAppContext) {
 const EXIT_SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do \
                            [ \"$l\" = bye ] && { kill -KILL $PPID; exit 0; }; printf \"$l\"; done";
 
-/// What today's app writes into a pane whose shell exited.
+/// What Kimbo writes into a pane whose shell exited.
 const EXITED: &str = "[Process exited]";
 
 fn exit_launch(cx: &mut gpui::App) {
@@ -784,8 +784,8 @@ async fn cmd_shift_w_closes_tab_with_all_its_panes(cx: &mut TestAppContext) {
     assert!(alive(other_pid), "the other tab's shell runs");
 }
 
-/// Ruling P1-6: a shell that exits leaves its pane open with
-/// "[Process exited]" (today's app); focus stays where it was, and the pane
+/// A shell that exits leaves its pane open with
+/// "[Process exited]"; focus stays where it was, and the pane
 /// closes only when the user closes it. A tab whose every shell exited
 /// stays too, until closed.
 #[gpui::test]
@@ -907,7 +907,7 @@ async fn hidden_tab_panes_all_drop_rows_and_hibernate(cx: &mut TestAppContext) {
     wait_shown(&mut vcx, &bv, "b-more in B", |r| has_wrapped(r, "b-more"));
 }
 
-/// Review of Task 2: a split runs the shell the launch names at that time,
+/// A split runs the shell the launch names at that time,
 /// and its head says so (not the first tab's shell name).
 #[gpui::test]
 async fn split_pane_head_names_its_own_shell(cx: &mut TestAppContext) {
@@ -935,7 +935,7 @@ async fn split_pane_head_names_its_own_shell(cx: &mut TestAppContext) {
     assert_eq!(shells, ("sh".to_string(), "bash".to_string()));
 }
 
-/// Review of Task 2: each pane head has its own lookup key
+/// Each pane head has its own lookup key
 /// (`pane-head-<id>`), on top of its own pane.
 #[gpui::test]
 async fn each_pane_head_has_its_own_selector(cx: &mut TestAppContext) {
@@ -960,7 +960,7 @@ async fn each_pane_head_has_its_own_selector(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Task 4: focus
+// Focus
 // ---------------------------------------------------------------------------
 
 /// `id` is the tab's focused pane and its view holds the window's focus.
@@ -987,9 +987,8 @@ fn click_pane(vcx: &mut VisualTestContext, id: PaneId) {
     vcx.run_until_parked();
 }
 
-/// Owner ruling: ⌘↑ and ⌘← go to the previous pane, ⌘↓ and ⌘→ to the
-/// next, in tree order, wrapping, whatever the split axis (today's
-/// `focusDirection`, `src-ui/panes.ts`, mapped in `src-ui/keys.ts`).
+/// ⌘↑ and ⌘← go to the previous pane, ⌘↓ and ⌘→ to the next, in tree
+/// order, wrapping, whatever the split axis.
 #[gpui::test]
 async fn focus_keys_cycle_in_tree_order_exactly_as_today(cx: &mut TestAppContext) {
     install(cx);
@@ -1179,8 +1178,7 @@ async fn cycle_after_nested_close_visits_survivors(cx: &mut TestAppContext) {
     }
 }
 
-/// Ruling P1-5: each tab remembers its focused pane (today's app sends
-/// keys to the first pane after a tab switch).
+/// Each tab remembers its focused pane across a tab switch.
 #[gpui::test]
 async fn tab_switch_keeps_each_tabs_focused_pane(cx: &mut TestAppContext) {
     install(cx);
@@ -1281,7 +1279,7 @@ async fn title_bar_and_status_follow_the_focused_pane(cx: &mut TestAppContext) {
     );
 }
 
-/// Today's `setTabTitle` labels the tab with the latest title from any of
+/// The tab is labelled with the latest title from any of
 /// its panes.
 #[gpui::test]
 async fn title_from_any_pane_labels_the_tab(cx: &mut TestAppContext) {
@@ -1305,7 +1303,7 @@ async fn title_from_any_pane_labels_the_tab(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Task 4 follow-up: a press on the focused pane
+// A press on the focused pane
 // ---------------------------------------------------------------------------
 
 /// The pane turns on mouse reporting (X10 + SGR), then records its input.
@@ -1365,7 +1363,7 @@ async fn press_on_focused_pane_reaches_terminal_without_notifying(cx: &mut TestA
 }
 
 // ---------------------------------------------------------------------------
-// Task 5: divider drags
+// Divider drags
 // ---------------------------------------------------------------------------
 
 /// The tab's splits in tree order (pre-order).
@@ -1569,7 +1567,7 @@ async fn drag_past_edge_clamps_and_ends(cx: &mut TestAppContext) {
     assert_eq!(a2, a1, "the drag ended at the release");
 }
 
-/// Only the primary button drags (today: `e.button !== 0` returns). A
+/// Only the primary button drags. A
 /// press on the divider focuses no pane.
 #[gpui::test]
 async fn secondary_button_does_not_drag(cx: &mut TestAppContext) {
@@ -1776,7 +1774,7 @@ async fn pane_at_bottom_stays_at_bottom_after_drag(cx: &mut TestAppContext) {
 }
 
 /// The divider's grab area shows the resize cursor along its split
-/// (today: `col-resize` / `row-resize`), and keeps it during the drag.
+/// (column or row resize), and keeps it during the drag.
 /// (gpui exposes the cursor of a live drag; the hover cursor is the same
 /// element's style.)
 #[gpui::test]

@@ -1,6 +1,6 @@
-//! The HUD strip: a pane's Claude session under its head (spike 1c
-//! section 10). [`HUD_HEIGHT`] high, padding 0 14, gap 6, Geist Mono 11,
-//! on the pane ground with a 1 px `line` at the bottom. Each span takes its
+//! The HUD strip: a pane's Claude session under its head.
+//! [`HUD_HEIGHT`] high, padding 0 14, gap 6, Geist Mono 11, on the pane
+//! ground with a 1 px `line` at the bottom. Each span takes its
 //! colour from its [`HudRole`]; the email and the session id copy on click
 //! (the email, or `claude --resume <id>`) and say so in a toast.
 //!

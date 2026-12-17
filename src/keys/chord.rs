@@ -1,5 +1,5 @@
-//! A keyboard shortcut: modifiers plus one key, in the spelling of
-//! today's keybindings (`cmd-shift-d`, `cmd-]`, `cmd-up`).
+//! A keyboard shortcut: modifiers plus one key, in the config's
+//! keybinding spelling (`cmd-shift-d`, `cmd-]`, `cmd-up`).
 
 use gpui::Keystroke;
 
@@ -67,7 +67,7 @@ impl Chord {
         out
     }
 
-    /// Only chords with ⌘ can be bound, as today.
+    /// Only chords with ⌘ can be bound.
     pub fn is_bindable(&self) -> bool {
         self.cmd && !self.key.is_empty() && !MODIFIER_WORDS.contains(&self.key.as_str())
     }

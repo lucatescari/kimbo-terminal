@@ -326,7 +326,7 @@ pub(crate) fn own_focus(id: &ElementId, window: &mut Window, cx: &mut App) -> Fo
         .clone()
 }
 
-/// `handle` has the keys and the keyboard brought them there (today's
+/// `handle` has the keys and the keyboard brought them there (like CSS's
 /// `:focus-visible`): the focus ring shows.
 pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
@@ -749,7 +749,7 @@ pub fn dimmed(el: impl IntoElement, disabled: bool) -> gpui::AnyElement {
 
 type SelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// A segmented control (today's `segCtl`), one segment selected
+/// A segmented control, one segment selected
 /// (`Role::RadioGroup`): a `raised` pill track with a 1 px `line`, the
 /// segments in it, and an `accent` pill under the selected one that slides
 /// to the next selection on a spring while the labels cross-fade. Click a
@@ -1314,7 +1314,7 @@ impl RenderOnce for NavFace {
     }
 }
 
-/// `control` dimmed to [`DISABLED_OPACITY`] with today's `Coming soon` tag
+/// `control` dimmed to [`DISABLED_OPACITY`] with a `Coming soon` tag
 /// beside it. The wrapper takes every press before the control sees it
 /// (pass the control disabled too, so it is no tab stop either). Debug
 /// selector `coming-soon`.
@@ -1380,7 +1380,7 @@ impl RenderOnce for ComingSoonTag {
 pub(crate) mod test_support {
     use gpui::{point, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
-    /// The look and today's whole keymap (the widget bindings included).
+    /// The look and the whole keymap (the widget bindings included).
     pub fn init(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::look::init(cx);

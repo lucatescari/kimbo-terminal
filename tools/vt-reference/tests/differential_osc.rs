@@ -1,4 +1,4 @@
-//! Differential cases for OSC, DCS and APC (Task 11), through kimbo-vt and
+//! Differential cases for OSC, DCS and APC, through kimbo-vt and
 //! Ghostty.
 //!
 //! The dump carries the title, the working directory, each cell's

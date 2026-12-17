@@ -25,17 +25,17 @@
 //!
 //! Events: the view is the only consumer of its pane's events (see
 //! `term_view`); the tab handles what it re-emits, knowing which pane sent
-//! it. The latest title from any of its panes labels the tab, as today's
-//! `setTabTitle` does (else the basename of the focused pane's cwd, else
+//! it. The latest title from any of its panes labels the tab (else the
+//! basename of the focused pane's cwd, else
 //! the shell's name; a title's activity glyph is stripped by
 //! [`classify_title`]), an OSC 7 folder is kept for its pane, a bell in a
 //! pane flashes and may beep ([`crate::bell`]) and, unless the user was
 //! looking at that pane, gives its tab [`Badge::Bell`] (a dot in the tab
 //! row, see [`Tabs::dot`]) until it is selected, an OSC 52 clipboard
-//! write goes to the system clipboard (reads are answered empty by the engine, ruling P6), a
+//! write goes to the system clipboard (reads are answered empty by the engine), a
 //! notification is logged. A shell that exited leaves its pane open with
-//! "[Process exited]" under its output (the view writes it, as today's
-//! app does, ruling P1-6); the pane closes only when the user closes it.
+//! "[Process exited]" under its output (the view writes it); the pane
+//! closes only when the user closes it.
 //!
 //! Each pane's working folder is read from its shell when the pane opens
 //! and whenever its tab comes to the front, and the window's cwd poll reads
@@ -81,7 +81,7 @@ pub enum Badge {
     Perm,
 }
 
-/// What a tab's dot slot shows (spike 1c), from its Claude activity and its
+/// What a tab's dot slot shows, from its Claude activity and its
 /// badge ([`tab_dot`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabDot {
@@ -117,7 +117,7 @@ pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
 /// ...and has had no output for this long.
 pub const HIBERNATE_IDLE_FOR: Duration = Duration::from_secs(2);
 /// How often the working folder of the tab in front is read from its
-/// shell (spec 9: every 2 s, parity with today's app).
+/// shell.
 pub const CWD_POLL: Duration = Duration::from_secs(2);
 
 /// What the pane head and the status bar show about a pane.
@@ -167,8 +167,8 @@ impl Hidden {
 struct Tab {
     id: TabId,
     panes: PaneGroup,
-    /// The latest title any of its panes' programs set (OSC 0, 2), as
-    /// today's `setTabTitle`; `None` until then or once cleared.
+    /// The latest title any of its panes' programs set (OSC 0, 2); `None`
+    /// until then or once cleared.
     title: Option<String>,
     /// The folder the tab was opened in (`None`: the launch's default).
     opened_in: Option<PathBuf>,
@@ -183,7 +183,7 @@ struct Tab {
     /// selected ([`Tabs::set_badge`]).
     badge: Option<Badge>,
     /// The panes whose bell gave the tab [`Badge::Bell`] since it was
-    /// last selected (ruling P6C-11, [`Tabs::clear_watched_bell`]).
+    /// last selected ([`Tabs::clear_watched_bell`]).
     bell_panes: Vec<PaneId>,
     /// `Some` while the tab is behind another.
     hidden: Option<Hidden>,
@@ -583,8 +583,8 @@ impl Tabs {
         self.new_tab_with_command(cwd, None, look, window, cx)
     }
 
-    /// [`Tabs::new_tab_at`], its shell running `command` first (today's
-    /// `createTab` with a command: a Claude fork's `claude agents`).
+    /// [`Tabs::new_tab_at`], its shell running `command` first (a Claude
+    /// fork's `claude agents`, say).
     pub fn new_tab_with_command(
         &mut self,
         cwd: Option<PathBuf>,
@@ -871,7 +871,7 @@ impl Tabs {
         cx: &mut Context<KimboWindow>,
     ) -> PaneSlot {
         let pid = pane.pid();
-        // The launch folder at once, as today's app shows it; the poll
+        // The launch folder at once; the poll
         // follows later changes.
         let start_cwd = pane.start_cwd();
         let link_cwd = start_cwd.clone();
@@ -941,7 +941,7 @@ impl Tabs {
 
     /// Splits pane `pane` (in whichever tab holds it) in `direction`: a
     /// new pane in `cwd` running `command` first takes the second half,
-    /// as today's `splitLeaf`. The focus stays where it was, and so do the
+    /// The focus stays where it was, and so do the
     /// tab in front and the keys. On error (no such pane, or the shell
     /// could not start) nothing changes.
     pub fn split_leaf_with_command(
@@ -1028,7 +1028,7 @@ impl Tabs {
     /// paths ([`crate::file_drop::join_paths_for_paste`]) are pasted into
     /// it (bracketed when its program asked; a refused paste rings the
     /// bell), and it takes focus. An unknown pane, or no path, does
-    /// nothing (today's `drag-drop.ts`).
+    /// nothing.
     pub fn drop_paths(
         &mut self,
         pane: PaneId,
@@ -1078,8 +1078,8 @@ impl Tabs {
     }
 
     /// Focuses the next (`forward`) or previous pane of the tab in front
-    /// in tree order, wrapping, as today's `focusDirection` does for every
-    /// ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑ and ⌘← back. One pane: nothing.
+    /// in tree order, wrapping, for every ⌘ arrow: ⌘↓ and ⌘→ forward, ⌘↑
+    /// and ⌘← back. One pane: nothing.
     pub fn focus_cycle(
         &mut self,
         forward: bool,
@@ -1439,7 +1439,7 @@ impl Tabs {
                     self.arm(id, cx);
                 }
             }
-            // Ruling P1-6, as today's app: the pane stays, showing
+            // The pane stays, showing
             // "[Process exited]" (its view wrote it), until the user
             // closes it.
             TerminalEvent::Exited(code) => {
@@ -1449,7 +1449,7 @@ impl Tabs {
                 self.on_bell(id, ix, pane, window_active, cx)
             }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
-            // For the find bar (Task 8); the tab has nothing to do.
+            // For the find bar; the tab has nothing to do.
             TerminalEvent::FindUpdated => {}
             // The window shows the hint (`KimboWindow::prompt_hint`).
             TerminalEvent::PromptJumpUnavailable => {}
@@ -1528,7 +1528,7 @@ impl Tabs {
         }
     }
 
-    /// Ruling P6C-11: the tab in front loses its [`Badge::Bell`] once the
+    /// The tab in front loses its [`Badge::Bell`] once the
     /// user watches a pane that rang, that is when it is the focused pane
     /// and `window_active` (the window is key). Selecting the tab is not
     /// needed: it is in front already. Gives whether the badge cleared.

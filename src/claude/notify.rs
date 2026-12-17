@@ -2,12 +2,11 @@
 //! what they paint: a badge on the tab or the pane, a toast, and, when the
 //! window is not in front, a system notification and the alert sound.
 //!
-//! Events arrive as one JSON line each ([`parse_event_line`], today's
-//! `notify_socket::parse_event_line`). Every field is untrusted: the
-//! session id must look like one, the message is cleaned and cut, and an
-//! event only ever paints for a pane that runs that session now
+//! Events arrive as one JSON line each ([`parse_event_line`]). Every field is
+//! untrusted: the session id must look like one, the message is cleaned and
+//! cut, and an event only ever paints for a pane that runs that session now
 //! ([`ClaudeMonitor::pane_for_session`]); anything else is dropped.
-//! [`NotifyRouter::route`] is today's `handleNotifyEvent` order.
+//! [`NotifyRouter::route`] decides what paints, in order.
 //!
 //! The events come from the notification socket
 //! (`claude::notify_socket`).
@@ -31,7 +30,7 @@ use crate::KimboWindow;
 pub const COALESCE_MS: u64 = 500;
 /// The router keeps at most this many sessions' last notification.
 pub const MAX_ENTRIES: usize = 500;
-/// How long the toast stays (today's `CLAUDE_NOTIFY_TOAST_MS`).
+/// How long the toast stays.
 pub const TOAST_DURATION: Duration = Duration::from_secs(15);
 /// A click on the system notification focuses the pane for this long.
 pub const FOCUS_TTL: Duration = Duration::from_secs(30);
@@ -143,7 +142,7 @@ impl NotifyPrefs {
     }
 }
 
-/// Today's `handleNotifyEvent` filter: which events paint.
+/// The filter: which events paint.
 #[derive(Default)]
 pub struct NotifyRouter {
     /// Each session's last permission notification (`ts`).
@@ -433,7 +432,7 @@ mod tests {
             parse_event_line(r#"{"session_id":"x","kind":"notification","ts":1,"message":"hi"}"#)
                 .unwrap();
         assert_eq!(got, ev("x", NotifyKind::Notification, 1, Some("hi")));
-        // Today's: a missing ts is 0, a missing message none.
+        // A missing ts is 0, a missing message none.
         let got = parse_event_line(r#"{"session_id":"x","kind":"stop"}"#).unwrap();
         assert_eq!(got, ev("x", NotifyKind::Stop, 0, None));
         // The sidecar's own line, newline and all.

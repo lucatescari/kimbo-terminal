@@ -59,9 +59,8 @@ use crate::engine::{
     OptionAsAlt,
 };
 
-/// Option types characters until the settings plan reads the choice from
-/// the config, as Kimbo (xterm.js, `macOptionIsMeta` off) does today: on a
-/// Swiss German layout Option+G is `@`.
+/// By default Option types characters, as xterm.js does with
+/// `macOptionIsMeta` off: on a Swiss German layout Option+G is `@`.
 /// Pick `Both` with [`TerminalView::set_option_as_alt`] for Option as Meta.
 /// gpui 0.3.0 reports no left or right Option, so [`key_input_from`] treats
 /// `Left` and `Right` as `Both` until it does.
@@ -539,9 +538,9 @@ impl TerminalView {
     }
 }
 
-/// The text ⌘V pastes from the clipboard `item`: what today's app reads,
-/// the `text/plain` of WebKit's paste event (xterm.js
-/// `handlePasteEvent`). That is the clipboard's plain text flavour, and
+/// The text ⌘V pastes from the clipboard `item`: the `text/plain` a
+/// WebKit paste event carries (xterm.js `handlePasteEvent`), which
+/// Kimbo 1 pasted. That is the clipboard's plain text flavour, and
 /// the empty text when it has none: an image only, rich text only, or an
 /// empty clipboard. While Finder's copied files are on it WebKit hides
 /// `text/plain` (so a page never learns a path), so files paste the empty
@@ -621,9 +620,9 @@ mod tests {
         [START, inner, END].concat()
     }
 
-    /// The owner's report: an image on the clipboard, ⌘V into Claude
-    /// Code. Today's app (xterm.js) pastes the empty `text/plain` and
-    /// still writes the bracketed paste markers, which Claude Code reads
+    /// An image on the clipboard, ⌘V into Claude Code. xterm.js pastes
+    /// the empty `text/plain` and still writes the bracketed paste
+    /// markers, which Claude Code reads
     /// as "attach the clipboard's image".
     #[test]
     fn image_only_clipboard_sends_the_empty_bracketed_pair() {
@@ -675,7 +674,7 @@ mod tests {
     }
 
     /// Finder's copied files: WebKit hides `text/plain` while files are
-    /// on the clipboard (so a page never learns a path), so today's app
+    /// on the clipboard (so a page never learns a path), so xterm.js
     /// pastes the empty text: neither the names nor the paths.
     #[test]
     fn finder_files_paste_the_empty_text() {

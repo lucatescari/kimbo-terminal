@@ -1,11 +1,12 @@
-//! The manifest: the Tauri `latest.json` the release script writes, and
+//! The manifest: the `latest.json` the release script writes (the Tauri
+//! updater format, which Kimbo 1 also reads), and
 //! the checks every value must pass before the updater acts on it.
 
 use super::UpdateError;
 use base64::Engine;
 use serde_json::Value;
 
-/// Every Tauri updater artifact URL starts with this.
+/// Every updater artifact URL starts with this.
 pub const RELEASES_PREFIX: &str = "https://github.com/lucatescari/kimbo-terminal/releases/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +56,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, UpdateError> {
         .ok_or_else(|| bad(format!("{key} is missing")))
 }
 
-/// Parse the Tauri `latest.json` for `platform` (`darwin-aarch64`):
+/// Parse the `latest.json` for `platform` (`darwin-aarch64`):
 /// `platforms[platform].{url, signature}`, `version` with a leading `v`
 /// stripped, `notes`. The URL must be a `.tar.gz` under [`RELEASES_PREFIX`].
 pub fn parse_tauri_latest(bytes: &[u8], platform: &str) -> Result<Release, UpdateError> {
@@ -189,7 +190,7 @@ pub fn same_version(a: &str, b: &str) -> bool {
     }
 }
 
-/// The reinstall comparator (today's `remote.version != current`): any
+/// The reinstall comparator (`remote != current`): any
 /// other version is offered, older ones included.
 pub fn is_newer_allow_downgrade(remote: &str, current: &str) -> bool {
     match (parse_version(remote), parse_version(current)) {

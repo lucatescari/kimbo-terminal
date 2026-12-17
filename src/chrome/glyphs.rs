@@ -1,7 +1,6 @@
 //! Traffic light glyphs (close ×, minimize −, zoom arrows) as gpui paths.
-//! Shapes copy the Tauri app's SVGs (`src-ui/title-bar.ts`), which use a
-//! 12 x 12 viewBox, the same size as a light, so one SVG unit is one logical
-//! pixel.
+//! The shapes come from SVGs with a 12 x 12 viewBox, the same size as a
+//! light, so one SVG unit is one logical pixel.
 
 use gpui::{
     point, px, rgba, Bounds, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point,

@@ -508,7 +508,7 @@ pub enum KeyAction {
 /// `Left` and `Right` make only that side's Option key Alt, which needs the
 /// app to set [`Mods::ALT_RIGHT`] for the right key.
 ///
-/// Kimbo today (xterm.js with its default `macOptionIsMeta: false`) behaves
+/// Kimbo 1 (xterm.js with its default `macOptionIsMeta: false`) behaved
 /// as `False`; a setting for this maps one to one onto this option.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OptionAsAlt {

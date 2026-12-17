@@ -1,4 +1,4 @@
-//! The blur probe (spike 1c, ruling 5): can a native view blur gpui's own
+//! The blur probe, an experiment: can a native view blur gpui's own
 //! content behind a dialog? gpui 0.3.0 has no backdrop blur, so this tries
 //! an AppKit `NSVisualEffectView` that blends within the window, ordered
 //! above gpui's Metal view, with a clear hole where the dialog would be.

@@ -1,5 +1,4 @@
-//! The living mascot of one window, ported from today's `kimbo.ts`,
-//! `kimbo-dom.ts` and `kimbo.css`: its mood machine and milestones, the
+//! The living mascot of one window: its mood machine and milestones, the
 //! picture with the mood's CSS motion ([`super::motion`], drawn by
 //! [`super::sprite`]), the bubble and overlay glyphs, the drag to a corner
 //! and the right click menu. [`emit`] sends an event to the active
@@ -45,13 +44,13 @@ pub const DRAG_THRESHOLD: f32 = 4.0;
 /// The menu's items.
 pub const HIDE_ITEM: &str = "Hide for this session";
 pub const SETTINGS_ITEM: &str = "Kimbo settings\u{2026}";
-/// The picture's filter and shadow change over this long (`transition:
-/// filter 0.2s`, CSS's default `ease`).
+/// The picture's filter and shadow change over this long (with CSS's
+/// default `ease`).
 pub const FILTER_TRANSITION: Duration = Duration::from_millis(200);
 
-/// Today's UI font for the bubble and the menu (`system-ui`).
+/// The UI font for the bubble and the menu (the system font).
 const SYSTEM_FONT: &str = ".SystemUIFont";
-/// `.kimbo-bubble`: 11 px, padding 4 8, radius 10, 6 px above the
+/// The bubble: 11 px, padding 4 8, radius 10, 6 px above the
 /// picture, a 4 px tail.
 const BUBBLE_TEXT: f32 = 11.0;
 const BUBBLE_PAD_X: f32 = 8.0;
@@ -59,7 +58,7 @@ const BUBBLE_PAD_Y: f32 = 4.0;
 const BUBBLE_RADIUS: f32 = 10.0;
 const BUBBLE_GAP: f32 = 6.0;
 const BUBBLE_TAIL: f32 = 4.0;
-/// The menu is at least as wide as today's `.kimbo-menu`.
+/// The menu is at least this wide.
 const MENU_MIN_WIDTH: f32 = 160.0;
 /// CSS's `line-height: normal` for the system font, near enough.
 const LINE_NORMAL: f32 = 1.2;
@@ -104,8 +103,8 @@ pub fn emit(cx: &mut App, event: KimboEvent) {
     }
 }
 
-/// Whether a window opening now greets ([`KimboEvent::AppStart`]). Today
-/// every window runs its own Kimbo and greets once when it opens.
+/// Whether a window opening now greets ([`KimboEvent::AppStart`]). Every
+/// window greets once when it opens.
 pub(crate) fn window_greets(cx: &mut App) -> bool {
     let bus = cx.default_global::<MascotBus>();
     bus.app_start_asks += 1;
@@ -161,7 +160,7 @@ fn local_hour() -> u8 {
     }
 }
 
-/// A primary press on the badge, until its release (today's `dragging`).
+/// A primary press on the badge, until its release.
 #[derive(Clone, Copy)]
 struct Press {
     /// Where the pointer went down, in the window.
@@ -237,7 +236,7 @@ pub struct Mascot {
     start: Instant,
     rng: u64,
     bubble: Option<Bubble>,
-    /// Today appends an overlay per reaction; each goes after 1.6 s.
+    /// One overlay per reaction; each goes after 1.6 s.
     overlays: Vec<Overlay>,
     serial: u64,
     /// Hidden in this window until relaunch (the menu).
@@ -450,7 +449,7 @@ impl Mascot {
     }
 
     /// Shows a reaction's bubble (replacing any bubble) or overlay (added
-    /// to any showing), as today's `showBubble` and `showOverlay`.
+    /// to any showing).
     fn show(&mut self, r: Reaction, now: u64) {
         if let Some(text) = r.bubble {
             self.serial += 1;
@@ -473,7 +472,7 @@ impl Mascot {
     }
 
     /// Fires due mood timers; a mood they set rolls its bubble or overlay
-    /// as today's subscriber does (falling asleep shows its zzz).
+    /// (falling asleep shows its zzz).
     fn tick_mood(&mut self, now: Now) -> bool {
         match self.machine.tick(now) {
             Some(mood) => {
@@ -588,7 +587,7 @@ impl Mascot {
         cx.notify();
     }
 
-    /// Today's `mousemove` while dragging: the picture follows the
+    /// A move while dragging: the picture follows the
     /// pointer, centred on it.
     fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.press.is_none() {
@@ -606,7 +605,7 @@ impl Mascot {
         }
     }
 
-    /// Today's `mouseup`: a move of more than 4 px snaps to the corner
+    /// The release: a move of more than 4 px snaps to the corner
     /// nearest the pointer, saves it and swallows the click; otherwise it
     /// is a click.
     fn released(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
@@ -657,7 +656,7 @@ impl Mascot {
     }
 }
 
-/// Today's `nearestCorner`: the window quarter the pointer is in.
+/// The corner to snap to: the window quarter the pointer is in.
 pub fn nearest_corner(at: Point<Pixels>, viewport: gpui::Size<Pixels>) -> Corner {
     let top = at.y < viewport.height / 2.0;
     let left = at.x < viewport.width / 2.0;
@@ -693,8 +692,8 @@ fn mood_index(mood: Mood) -> usize {
     }
 }
 
-/// `c` through the mood's CSS filter (it covers the bubble and glyphs
-/// too, as they are the picture element's children today).
+/// `c` through the mood's filter (it covers the bubble and glyphs too,
+/// as if they were the picture's children).
 fn filtered(c: Rgba, f: Filter) -> Hsla {
     let s = f.saturate;
     let r = (0.213 + 0.787 * s) * c.r + (0.715 - 0.715 * s) * c.g + (0.072 - 0.072 * s) * c.b;
@@ -902,7 +901,7 @@ impl Render for Mascot {
         let now = self.now(cx).ms;
         // gpui's setting (its animations honour it too) or Kimbo's own.
         let reduce = cx.reduce_motion() || crate::tab_drag::reduce_motion(cx);
-        // Ruling P6C-2: the motion runs only while the window is active
+        // The motion runs only while the window is active
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();
         let dragging = self.press.is_some();
@@ -1058,7 +1057,7 @@ fn hover_stops_here(e: &MouseMoveEvent, _: &mut Window, cx: &mut App) {
 }
 
 /// While a press on the badge is held: every move and the release, from
-/// anywhere in the window (today listens on `window`).
+/// anywhere in the window.
 fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
     canvas(
         |_, _, _| {},

@@ -20,8 +20,8 @@ pub const DONT_ASK_AGAIN: &str = "Don't ask again";
 pub const CANCEL: &str = "Cancel";
 
 /// How long the busy check of all panes together may take. A pane whose
-/// check has not answered by then counts as idle (today's
-/// `catch(() => false)`): better to skip a question than to hang a close.
+/// check has not answered by then counts as idle: better to skip a
+/// question than to hang a close.
 pub const BUSY_BUDGET: Duration = Duration::from_millis(300);
 
 /// A pane with a program running in the foreground.
@@ -100,9 +100,8 @@ pub struct ConfirmCopy {
     pub confirm: &'static str,
 }
 
-/// Today's wording (`close-confirm.ts`, `quit-confirm.ts`'s
-/// `describeBusy`) for `kind`. The window and quit bodies name the tabs
-/// of `busy`.
+/// The wording for `kind`. The window and quit bodies name the tabs of
+/// `busy`.
 pub fn copy_for(kind: ConfirmKind, busy: &[BusyPane]) -> ConfirmCopy {
     let copy = |title: &str, body: String, confirm| ConfirmCopy {
         title: title.to_string(),

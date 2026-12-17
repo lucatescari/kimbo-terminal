@@ -19,8 +19,8 @@
 //! 5. Live folder: `cd ..` in the first tab and wait for its new title.
 //! 6. Bring the first tab to the front and press ⌘T (the `NewTab`
 //!    action): the new tab reports its folder, then closes.
-//! 7. End the third tab's shell (`exit`): its tab stays open (ruling
-//!    P1-6, as today's app). Close it (`close_tab`, what ⌘⇧W runs). Split
+//! 7. End the third tab's shell (`exit`): its tab stays open. Close it
+//!    (`close_tab`, what ⌘⇧W runs). Split
 //!    the second tab, close it and reopen it (what ⌘⇧T runs). Then
 //!    bring the first tab to the front. All save the session; the
 //!    self-test waits for those writes before it reports, and reads
@@ -44,8 +44,8 @@
 //!     `sessions/` files, write the report, then quit through the `Quit`
 //!     handler's path (which saves once more).
 //!
-//! With `--self-test-claude <url>` the Claude script runs instead (plan 6
-//! Task 30), with Claude's environment and monitor started as `run()`
+//! With `--self-test-claude <url>` the Claude script runs instead, with
+//! Claude's environment and monitor started as `run()`
 //! starts them:
 //! C1. Wait for the first tab's first frame and type `claude` in it (the
 //!     test puts a fake `claude` first on `PATH`).
@@ -471,7 +471,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
                 .terminal()
                 .map_or(0.0, |view| view.read(cx).font().size);
             // The theme's `chrome` token is its title bar colour
-            // (`titleBar.background` in today's format).
+            // (`titleBar.background` in a theme file).
             let look = crate::look::current(cx);
             (
                 look.theme.name.clone(),

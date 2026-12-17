@@ -1,4 +1,4 @@
-//! The pane look on the real Metal renderer (plan 1, Task 6): the divider
+//! The pane look on the real Metal renderer: the divider
 //! is one `line` hairline over the shared ground, the focused pane's head
 //! has the dot, and the panes that are not focused draw their text, cells
 //! and cursor at `UNFOCUSED_PANE_OPACITY` over a ground that is not dimmed.
@@ -258,7 +258,7 @@ fn head_text(left: f32) -> Bounds<Pixels> {
 
 /// The divider is one logical pixel of `line` over the ground; the pixel
 /// on the unfocused pane's side is its ground, the one on the focused
-/// pane's side its outline (`accent`, UI bugs, 3).
+/// pane's side its outline (`accent`).
 fn divider_is_one_line_px() {
     for theme in themes() {
         let slug = theme.slug.clone();
@@ -598,7 +598,7 @@ fn closed_pane_survivor_is_not_dimmed() {
     }
 }
 
-/// UI bugs, 2: with two panes, the divider is drawn below every
+/// With two panes, the divider is drawn below every
 /// dialog. Where the line would run through Settings (its content's top
 /// padding) and through the palette (its input's top padding), the
 /// pixels are the dialog's own colour, as a little to the right; with
@@ -681,7 +681,7 @@ fn tinted(c: Color, alpha: f32) -> Color {
     }
 }
 
-/// UI bugs, 3: with two panes the focused one is outlined in
+/// With two panes the focused one is outlined in
 /// its theme's `panel.activeBorder` (the `accent`): one pixel of the
 /// accent at 60 % at its edge and, inside it, one of the accent at 14 %;
 /// the other pane has none.

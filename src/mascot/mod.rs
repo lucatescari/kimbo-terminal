@@ -46,7 +46,7 @@ pub struct Reaction {
     pub overlay: Option<OverlayKind>,
 }
 
-/// Today's mood subscriber, run on every mood change that no milestone
+/// The mood subscriber, run on every mood change that no milestone
 /// bubble claimed (a timer's too, such as falling asleep): a random bubble
 /// (60 %) or else the mood's overlay. Overlay and bubble both sit above
 /// Kimbo's head, so never both.
@@ -62,7 +62,7 @@ pub fn on_mood(mood: Mood, rng: &mut impl FnMut() -> f64) -> Reaction {
     r
 }
 
-/// Today's `onEvent`: milestones first, then the default mood, then either a
+/// An event: milestones first, then the default mood, then either a
 /// random bubble (60 %) or the overlay when the mood changed and no milestone
 /// bubble claimed the spot.
 pub fn react(

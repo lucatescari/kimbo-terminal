@@ -1,4 +1,4 @@
-//! Pixel tests of plan 6 on the real Metal renderer: inline images, the
+//! Pixel tests on the real Metal renderer: inline images, the
 //! scrollbar and the mascot's motion.
 //!
 //! Every pane runs `/bin/sh` with an empty `ENV` and a temporary `HOME`;
@@ -328,7 +328,7 @@ fn rgba(p: [u8; 4]) -> gpui::Rgba {
     }
 }
 
-/// Task 21. In a window split in two, `scroll_lines` in the focused pane
+/// In a window split in two, `scroll_lines` in the focused pane
 /// shows its thumb: once faded in, the thumb's centre is `fg` at 24 % over
 /// the pane's ground, and the pixel 1 px right of the thumb (in the 2 px
 /// inset) is the ground. The other pane's scrollbar strip stays ground.
@@ -533,7 +533,7 @@ fn reduced_motion_freezes_the_mascot() {
 }
 
 // ---------------------------------------------------------------------------
-// The mascot's picture (today's kimbo_*.png)
+// The mascot's picture (the bundled kimbo_*.png)
 // ---------------------------------------------------------------------------
 
 /// The window point of PNG pixel `(px, py)` of the picture at rest in the
@@ -575,7 +575,7 @@ fn eye_region(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>) 
     out
 }
 
-/// Two windows each draw today's picture (its yellow title bar light, a
+/// Two windows each draw the bundled picture (its yellow title bar light, a
 /// colour only the PNG has, inside the badge's box), and Happy in one
 /// shows another picture (the eyes differ) while the other stays Normal.
 fn mascot_picture_in_two_windows() {
@@ -634,7 +634,7 @@ fn mascot_picture_in_two_windows() {
         "Happy shows another picture than Idle: {differ} pixels differ"
     );
 
-    // For the owner: the corner of each window, if asked for.
+    // To look at: the corner of each window, if asked for.
     if let Some(dir) = std::env::var_os("KIMBO_MASCOT_SHOTS") {
         let dir = std::path::PathBuf::from(dir);
         for (file, w, image) in [
@@ -658,7 +658,7 @@ fn mascot_picture_in_two_windows() {
 }
 
 /// A second skin made of the bundled pictures: its normal picture is
-/// today's happy one, so Idle in it draws other eyes.
+/// the bundled happy one, so Idle in it draws other eyes.
 static MIRROR: kimbo::mascot::Skin = kimbo::mascot::Skin {
     id: "test-mirror",
     name: "Mirror",

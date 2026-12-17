@@ -1,5 +1,5 @@
 //! `TerminalElement`: the gpui element that paints a [`TerminalView`]'s
-//! grid. The grid sits inside the element's padding (spec 9: 2 px top,
+//! grid. The grid sits inside the element's padding (2 px top,
 //! 14 px left and right; [`grid_bounds`]), and the default background
 //! fills the padding too. Prepaint asks the view for a [`Frame`] (rows
 //! shaped through the row cache); paint draws the default background, the background runs,
@@ -110,7 +110,7 @@ impl Element for TerminalElement {
             // The default background fills the padding as well.
             window.paint_quad(fill(bounds, frame.background));
             paint_frame(grid_bounds(bounds), frame, window, cx);
-            // The scrollbar, in the right padding (Task 21).
+            // The scrollbar, in the right padding.
             if let Some(bar) = &frame.scrollbar {
                 window.paint_quad(fill(bar.thumb, bar.color).corner_radii(px(SCROLLBAR_RADIUS)));
             }
@@ -122,7 +122,7 @@ impl Element for TerminalElement {
         // grid; an arrow while the program tracks the
         // mouse and Shift is up (a press is then the program's); a
         // crosshair while Option is held where a press would start a
-        // block selection (today's xterm `column-select`).
+        // block selection (xterm.js's `column-select`).
         if let Some(hitbox) = &frame.hitbox {
             let modifiers = window.modifiers();
             let program_owns = frame.program_mouse && !modifiers.shift;
@@ -265,8 +265,8 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         }
     }
 
-    // Find matches under the text (spike 1c: `match`, then the current
-    // match in `match-current`), radius `MATCH_RADIUS`.
+    // Find matches under the text (`match`, then the current match in
+    // `match-current`), radius `MATCH_RADIUS`.
     let radius = px(MATCH_RADIUS);
     for bounds in &frame.overlay.matches {
         window.paint_quad(fill(*bounds, frame.overlay.match_color).corner_radii(radius));

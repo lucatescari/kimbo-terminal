@@ -2,7 +2,7 @@
 //! drag or Select All covers, held on row ids so it follows the text as
 //! output scrolls it, and ends once its rows are gone.
 //!
-//! The rules are xterm.js 5's, today's app's defaults: a drag selects by
+//! The rules are xterm.js 5's defaults: a drag selects by
 //! cell halves (a press and release on one boundary selects nothing), a
 //! word is found as in xterm's `_getWordAt` with its default
 //! [`WORD_SEPARATORS`], a line is the logical line (every row of a
@@ -12,7 +12,7 @@
 use super::{anchor, locate, logical_line, text_in, GridPoint, TextPoint, MAX_WRAP_ROWS};
 use crate::engine::{CellText, CellWidth, RenderRow, TerminalEngine};
 
-/// xterm.js's default `wordSeparator`, which today's app keeps.
+/// xterm.js's default `wordSeparator`.
 pub const WORD_SEPARATORS: &str = " ()[]{}',\"`";
 
 /// Which half of a cell the pointer is on.
@@ -581,8 +581,8 @@ mod tests {
             })
         );
         assert_eq!(s.text(&k).as_deref(), Some("👍🏽"));
-        // alacritty puts the modifier in a wide cell of its own (ruling
-        // T2-a), so the first wide cell is the thumb alone.
+        // alacritty puts the modifier in a wide cell of its own, so the
+        // first wide cell is the thumb alone.
         #[cfg(feature = "engine-alacritty")]
         {
             let mut a = crate::engine::AlacrittyEngine::new(20, 3, 10);
@@ -703,7 +703,7 @@ mod tests {
         }
     }
 
-    /// ⌘A (owner ruling, UI bugs 5): at a marked prompt the
+    /// ⌘A: at a marked prompt the
     /// first press selects the command line only, the second the whole
     /// buffer; without marks, or once the command runs, the whole buffer.
     #[test]
@@ -827,7 +827,7 @@ mod tests {
         }
     }
 
-    /// Task 3 review: a press past the last column starts on the last
+    /// A press past the last column starts on the last
     /// column, as `extend` clamps the head.
     #[test]
     fn new_clamps_the_column() {
@@ -841,7 +841,7 @@ mod tests {
         }
     }
 
-    /// Task 3 review: once the anchor's row is evicted while the head's
+    /// Once the anchor's row is evicted while the head's
     /// row survives, the selection covers nothing (never a part of it).
     #[test]
     fn evicted_anchor_ends_the_selection() {

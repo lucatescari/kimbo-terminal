@@ -1,6 +1,6 @@
 //! Signs Kimbo's update tarball the way the updaters expect, and makes
-//! throwaway keys for dry runs. Replaces `tauri signer`: the key and
-//! signature files are minisign's, each base64-encoded as one line.
+//! throwaway keys for dry runs. The files match Kimbo 1's `tauri signer`:
+//! minisign's key and signature, each base64-encoded as one line.
 //!
 //! sign-update sign <key> <file> <version>   (password in KIMBO_UPDATER_KEY_PASSWORD)
 //! sign-update generate <key-out> <password>  (writes <key-out> and <key-out>.pub)

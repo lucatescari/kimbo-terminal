@@ -1,4 +1,4 @@
-//! The type scale of spec 10.2 as style builders: `text::body(div())`.
+//! The design's type scale as style builders: `text::body(div())`.
 //! Each sets family, size, line height and weight; colour is the caller's.
 
 use gpui::{div, px, Div, FontWeight, IntoElement, ParentElement, Pixels, Styled, TextRun, Window};
@@ -62,8 +62,8 @@ pub fn mono<E: Styled>(el: E) -> E {
     style(el, GEIST_MONO, 12.5, Some(20.0), FontWeight::NORMAL)
 }
 
-/// Geist Mono 11, 400: key caps, status bar, pane head, counts. The spec
-/// gives no line height; the parent's applies.
+/// Geist Mono 11, 400: key caps, status bar, pane head, counts. The
+/// design gives no line height; the parent's applies.
 pub fn mono_meta<E: Styled>(el: E) -> E {
     style(el, GEIST_MONO, 11.0, None, FontWeight::NORMAL)
 }

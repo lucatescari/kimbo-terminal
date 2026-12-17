@@ -18,8 +18,7 @@
 use super::GridPoint;
 use crate::engine::{CellText, CellWidth, RenderRow, TerminalEngine};
 
-/// How many rows above and below a row a logical line is joined over
-/// (today's `MAX_WRAP_ROWS`).
+/// How many rows above and below a row a logical line is joined over.
 pub const MAX_WRAP_ROWS: usize = 16;
 
 /// A soft-wrapped run of rows as one line of text.

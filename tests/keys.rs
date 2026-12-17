@@ -1,4 +1,4 @@
-//! The keymap: today's default shortcuts, overrides read from the
+//! The keymap: the default shortcuts, overrides read from the
 //! config, live rebinding and the menu bar following it, on the gpui test
 //! platform.
 //!
@@ -220,8 +220,8 @@ fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// ⌘[ and ⌘] switch tabs (wrapping) as today, ⌃Tab no longer does, ⌘D
-/// splits, and the resolved chords display as today's settings show them.
+/// ⌘[ and ⌘] switch tabs (wrapping), ⌃Tab does not, ⌘D splits, and the
+/// resolved chords display as Settings shows them.
 #[gpui::test]
 async fn default_chords_dispatch_todays_actions(cx: &mut TestAppContext) {
     install(cx);
@@ -421,7 +421,7 @@ async fn rebind_applies_live_in_every_window(cx: &mut TestAppContext) {
 }
 
 /// Rebinding refuses a chord another action or a fixed key holds, a chord
-/// without ⌘ and an unknown action, with today's messages; none of the
+/// without ⌘ and an unknown action, each with its message; none of the
 /// refusals changes anything.
 #[gpui::test]
 async fn rebind_refuses_conflicts_and_chords_without_cmd(cx: &mut TestAppContext) {
@@ -565,7 +565,7 @@ fn wait_seen(
     }
 }
 
-/// ⌘L clears the focused pane as xterm.js `clear()` does today: the
+/// ⌘L clears the focused pane like xterm.js `clear()`: the
 /// prompt row moves to the top, the other rows and the scrollback go, the
 /// view follows the bottom again, and the program gets no byte. Its next
 /// output lands after the prompt.
@@ -657,7 +657,7 @@ async fn clear_leaves_other_panes_and_windows_alone(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Today's menu bar, New Window, About, the Settings button
+// The menu bar, New Window, About, the Settings button
 // ---------------------------------------------------------------------------
 
 /// Every entry of every menu, separators and system menus included:
@@ -687,7 +687,7 @@ fn menu_shape(cx: &mut TestAppContext) -> Vec<(String, Vec<String>)> {
     })
 }
 
-/// The menu bar is today's (src-tauri/src/main.rs): the app menu with
+/// The menu bar: the app menu with
 /// About, Settings…, Services and Quit; File, Edit, View and Window. Each
 /// item shows the shortcut gpui writes onto its `NSMenuItem`, so every key
 /// stays a menu accelerator and none falls through to a macOS default.
@@ -828,7 +828,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         !available(cx, &kimbo::ReopenClosedTab),
         "Reopen Closed Tab with no closed tab"
     );
-    // Copy has a handler (plan 4), but only while text is selected.
+    // Copy has a handler, but only while text is selected.
     assert!(!available(cx, &kimbo::Copy), "Copy without a selection");
     for (name, action) in [
         ("About", &kimbo::About as &dyn gpui::Action),
@@ -844,7 +844,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         ("Minimize", &kimbo::MinimizeWindow),
         ("Show Next Tab", &kimbo::NextTab),
         ("Select All", &kimbo::SelectAll),
-        // The find bar (plan 4, Task 8).
+        // The find bar.
         ("Find", &kimbo::Find),
     ] {
         assert!(available(cx, action), "{name} is enabled");
@@ -865,8 +865,7 @@ fn kimbo_windows(cx: &mut TestAppContext) -> Vec<WindowHandle<KimboWindow>> {
 }
 
 /// ⌘N opens a fresh window: one tab, whatever the saved session holds,
-/// keyed `win-2` with a session entry of its own (plan 5 Task 14 retired
-/// plan 2's session-less fresh window). The first window keeps its
+/// keyed `win-2` with a session entry of its own. The first window keeps its
 /// restored tabs, in its own entry.
 #[gpui::test]
 async fn cmd_n_opens_a_fresh_window(cx: &mut TestAppContext) {
@@ -946,7 +945,7 @@ async fn menu_actions_reach_only_the_focused_window(cx: &mut TestAppContext) {
 }
 
 /// The title bar's Settings button dispatches OpenSettings, which opens
-/// the window's Settings dialog (plan 3).
+/// the window's Settings dialog.
 #[gpui::test]
 async fn title_bar_settings_button_dispatches_open_settings(cx: &mut TestAppContext) {
     install(cx);
@@ -1021,7 +1020,7 @@ fn unhover(vcx: &mut VisualTestContext) {
     draw(vcx);
 }
 
-/// Each chrome control shows its tooltip with today's text and the live
+/// Each chrome control shows its tooltip with its text and the live
 /// shortcut, and the tab close button does too.
 #[gpui::test]
 async fn tooltips_show_the_live_shortcut(cx: &mut TestAppContext) {

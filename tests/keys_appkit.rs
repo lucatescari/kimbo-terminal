@@ -578,10 +578,10 @@ async fn cmd_n_opens_one_fresh_window(cx: &mut AsyncApp) -> TestResult {
 /// Keys whose handler a later block adds (⌘⇧T), the prompt jumps in a pane
 /// with no prompts (⌘⇧↑, ⌘⇧↓) and the selection keys (⌘C with nothing
 /// selected, then ⌘A) open nothing, keep the keys in the pane and send
-/// nothing to the program. ⌘F opens the find bar since plan 4 (its route is
+/// nothing to the program. ⌘F opens the find bar (its route is
 /// `text_appkit`'s `cmd_f_and_escape_through_appkit`). ⌘C comes before ⌘A
 /// so it never runs with a selection: no test writes the real pasteboard.
-/// ⌘, opens Settings (Task 8): Settings takes the keys, nothing else
+/// ⌘, opens Settings: Settings takes the keys, nothing else
 /// changes and nothing reaches the program; Escape closes it and gives the
 /// keys back to the pane, again sending nothing.
 async fn hook_keys_reach_nothing_through_appkit(cx: &mut AsyncApp) -> TestResult {
@@ -695,7 +695,7 @@ async fn rebind_updates_the_real_menu_and_key(cx: &mut AsyncApp) -> TestResult {
 }
 
 /// The real menus, validated by AppKit: File > New Window and Kimbo >
-/// Settings… (its handler came with Task 8) are enabled, File > Reopen
+/// Settings… are enabled, File > Reopen
 /// Closed Tab (no handler yet) is disabled but keeps its key.
 async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult {
     let _win = Win::open(cx, "menu_items_enable_with_their_handlers").await?;
@@ -871,7 +871,7 @@ async fn ime_composition_fills_the_query(cx: &mut AsyncApp) -> TestResult {
 /// then, with the palette closed, once to the terminal.
 ///
 /// This proves only the key route. No test writes the real general
-/// pasteboard (it is the owner's clipboard), so the handlers' dispatch
+/// pasteboard (it is the user's clipboard), so the handlers' dispatch
 /// counters are read instead of what was pasted. What a paste puts in the
 /// query (line breaks and tabs flattened) is covered by `field.rs`'s
 /// `paste_flattens_newlines`, on the test platform's fake clipboard, and

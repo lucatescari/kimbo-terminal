@@ -1,6 +1,6 @@
 //! The community theme catalog: the kimbo-themes `index.json` and its
 //! theme files, behind [`ThemeCatalog`] so tests never touch the network.
-//! [`HttpCatalog`] is the only code that calls `ureq`: HTTPS only, today's
+//! [`HttpCatalog`] is the only code that calls `ureq`: HTTPS only, the
 //! three GitHub hosts only (every redirect hop checked), a 10 s timeout and
 //! capped bodies. Fetches run on the background executor; the results are
 //! applied on the UI thread through the [`Catalog`] global.
@@ -25,7 +25,7 @@ pub const INDEX_URL: &str =
 pub const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 /// The most of `index.json` that is read.
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
-/// Today's allowlist for the index, the theme files and their redirects.
+/// The allowlist for the index, the theme files and their redirects.
 pub const ALLOWED_HOSTS: [&str; 3] = [
     "raw.githubusercontent.com",
     "objects.githubusercontent.com",
@@ -384,7 +384,7 @@ impl std::error::Error for InstallError {}
 
 /// Downloads `slug` on the background executor, then on the UI thread
 /// validates and writes it with [`ThemeLibrary::install_bytes`] (the
-/// import's checks and caps) and makes it the theme (today, Install also
+/// import's checks and caps) and makes it the theme (Install also
 /// activates). One install per slug at a time ([`installing`]); a slug
 /// that is installed already (before or by the time the download ends)
 /// is never overwritten. Observers hear when an install starts and ends.

@@ -1,5 +1,4 @@
-//! Which prompt a jump goes to (today's `prompt-jump.ts`
-//! `pickTargetMarkerLine`).
+//! Which prompt a jump goes to.
 
 /// The row to bring to the top of the viewport. `rows` are the prompt
 /// starts, oldest first; `top` is the viewport's top row, in the same

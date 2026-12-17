@@ -170,7 +170,7 @@ fn sync_hold_ends_on_esu_and_on_timeout_through_row_reads() {
     assert!(!e.synchronized());
 }
 
-/// OSC 52 read: an empty reply (ruling P6, as kimbo-vt answers), so the
+/// OSC 52 read: an empty reply (as kimbo-vt answers), so the
 /// program does not wait. OSC 52 write: a clipboard event.
 #[test]
 fn osc_52_read_gets_an_empty_reply_and_write_an_event() {

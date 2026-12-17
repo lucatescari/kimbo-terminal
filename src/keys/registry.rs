@@ -1,4 +1,4 @@
-//! Every action the user can rebind, with today's labels and default chords.
+//! Every action the user can rebind, with its label and default chord.
 
 use gpui::Action;
 

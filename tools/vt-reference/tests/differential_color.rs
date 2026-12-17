@@ -1,4 +1,4 @@
-//! Differential cases for SGR, the palette and the colour OSCs (Task 8),
+//! Differential cases for SGR, the palette and the colour OSCs,
 //! through kimbo-vt and Ghostty.
 //!
 //! Cells keep palette indices in both engines, so the dump compares what the

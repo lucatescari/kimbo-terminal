@@ -1,6 +1,6 @@
 //! Claude Code's own session state folded into the four-value activity a
 //! tab dot shows. Pure: no gpui, no clock of its own (`now_ms` is passed
-//! in). Today's `claude-activity.ts`, rule for rule.
+//! in).
 
 use std::collections::HashSet;
 use std::time::Duration;

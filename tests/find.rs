@@ -218,7 +218,7 @@ fn needles_shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
 
 // ---------------------------------------------------------------------------
 
-/// Ruling P4-7: a search starts at the oldest match; Next and Prev wrap; a
+/// A search starts at the oldest match; Next and Prev wrap; a
 /// new query starts at the previous current match or after it.
 #[gpui::test]
 async fn restart_picks_oldest_then_steps_wrap(cx: &mut TestAppContext) {
@@ -239,7 +239,7 @@ async fn restart_picks_oldest_then_steps_wrap(cx: &mut TestAppContext) {
     assert_eq!((s.current, s.total), (Some(0), 1));
     assert_eq!(s.text(), "1/1");
 
-    // Ruling P4-9: the current match is selected, so Copy copies it.
+    // The current match is selected, so Copy copies it.
     assert_eq!(
         vcx.update(|_, cx| view.read(cx).selection_text())
             .as_deref(),
@@ -399,7 +399,7 @@ async fn clear_find_removes_highlights(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// The find bar (Task 8): ⌘F, the field, the count, the toggles, Escape and
+// The find bar: ⌘F, the field, the count, the toggles, Escape and
 // the bar following the focused pane. Assertions read the bar's count and
 // field, the target pane's find status and overlay rows, what the shell
 // received and the bar's laid out bounds.
@@ -657,7 +657,7 @@ async fn cmd_f_toggles_and_reopen_reruns(cx: &mut TestAppContext) {
     );
 }
 
-/// Ruling A3: while open, the bar follows the focused pane.
+/// While open, the bar follows the focused pane.
 #[gpui::test]
 async fn find_bar_follows_the_focused_pane(cx: &mut TestAppContext) {
     install_with(cx, SCRIPT, "ready\\n", ROWS, true);
@@ -788,7 +788,7 @@ async fn click_on_the_find_bar_keeps_its_pane_and_the_keys(cx: &mut TestAppConte
 }
 
 /// A regular expression that does not compile shows the bar's invalid
-/// state (today's `No matches`, with the status flagged), highlights
+/// state (`No matches`, with the status flagged), highlights
 /// nothing, and steps and edits go on without a crash; a pattern that
 /// compiles again counts again.
 #[gpui::test]
@@ -900,7 +900,7 @@ async fn two_windows_have_their_own_bars(cx: &mut TestAppContext) {
     assert!(match_rows(&mut vcx_b, &view_b).is_empty());
 }
 
-/// Ruling F-1: the badge sits where the bar's next and close buttons are,
+/// The badge sits where the bar's next and close buttons are,
 /// so it hides while the bar is open in that window and comes back.
 #[gpui::test]
 async fn mascot_hides_while_the_find_bar_is_open(cx: &mut TestAppContext) {

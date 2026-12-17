@@ -1,6 +1,6 @@
 //! Kimbo: the mascot badge (shown or not, its corner), its skin
 //! (Choose your Kimbo, new in Kimbo 2) and the shell integration
-//! switch. Turning the integration on writes today's three
+//! switch. Turning the integration on writes the three
 //! scripts to the data folder off the UI thread, then shows the line
 //! to add to the shell's rc file with a Copy button.
 
@@ -34,7 +34,7 @@ const SKIN_PICTURE: (f32, f32) = (96.0, 83.0);
 const COPY: &str = "Copy";
 const COPIED: &str = "Copied";
 const COPY_FAILED: &str = "Copy failed";
-/// How long the Copy button reads `Copied` (today's 1.5 s).
+/// How long the Copy button reads `Copied`.
 pub const COPIED_FOR: Duration = Duration::from_millis(1500);
 const PARAGRAPH: &str = "Lets Kimbo react to command success (happy) and failure (sad), show live status, and pick up cwd changes.";
 const BUTTON_HEIGHT: f32 = 32.0;
@@ -86,7 +86,7 @@ fn options(pairs: &[(&'static str, &'static str)]) -> Vec<(SharedString, SharedS
         .collect()
 }
 
-/// The shell new panes start, as today's page reads it.
+/// The shell new panes start.
 fn shell_path(settings: &Settings) -> String {
     let stored = settings.config.general.default_shell.trim();
     if stored.is_empty() {
@@ -291,7 +291,7 @@ impl Kimbo {
     }
 }
 
-/// The paragraph with `happy` in `green` and `sad` in `red` (today's).
+/// The paragraph with `happy` in `green` and `sad` in `red`.
 fn paragraph(cx: &App) -> gpui::AnyElement {
     let look = look::current(cx);
     // The words inside "(happy)" and "(sad)".

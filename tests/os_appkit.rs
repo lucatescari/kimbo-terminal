@@ -1,7 +1,7 @@
-//! OS integration on a real `NSWindow` (plan 6, phase F).
+//! OS integration on a real `NSWindow`.
 //!
 //! `view_accepts_first_mouse`: a click on a background Kimbo window must
-//! reach Kimbo, not only bring the window forward (Task 20). AppKit asks
+//! reach Kimbo, not only bring the window forward. AppKit asks
 //! the view under the pointer `-acceptsFirstMouse:`; gpui's view answers
 //! it. The test hit-tests the real window and asks the view it finds the
 //! same question AppKit does, in-process.

@@ -1,6 +1,6 @@
 //! About: the app's name, version and tagline, the update controls (the
 //! shared [`crate::updater::state`], so every window shows the same check
-//! and download) and today's links.
+//! and download) and the project links.
 
 use gpui::prelude::*;
 use gpui::{div, px, App, Context, FocusHandle, SharedString, Window};
@@ -55,7 +55,7 @@ const LINKS: [(&str, ButtonKind, &str); 6] = [
     ),
 ];
 
-/// Today's `formatBuildLabel`: the version, with the build id after it
+/// The build label: the version, with the build id after it
 /// in brackets unless it is missing, empty or `unknown`.
 pub fn build_label(version: &str, build_id: Option<&str>) -> String {
     match build_id.map(str::trim) {

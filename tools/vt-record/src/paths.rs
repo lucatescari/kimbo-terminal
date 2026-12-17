@@ -5,7 +5,7 @@
 //! exception: `recordings/local/` in this repository, which is
 //! git-ignored. Scrubbed copies follow the same rule; a recording reaches
 //! `crates/kimbo-vt/tests/recordings/` only when a person moves it there
-//! after the owner approved it.
+//! after a maintainer approved it.
 
 use std::path::{Component, Path, PathBuf};
 

@@ -810,7 +810,7 @@ impl Render for QueryField {
     }
 }
 
-/// Pasted text as one line, as WebKit pastes into today's text fields
+/// Pasted text as one line, as WebKit pastes into a text input
 /// (`TextFieldInputType::handleBeforeTextInsertedEvent`): trailing line
 /// breaks are dropped, then each CRLF, CR and LF becomes one space. A tab
 /// becomes a space too, since the field draws no tab stops.
@@ -838,8 +838,8 @@ mod tests {
         }
     }
 
-    /// A focused field in a window with today's whole keymap (so plan 1's
-    /// ⌘ arrow pane focus bindings are there to lose against the field's).
+    /// A focused field in a window with the whole keymap (so the ⌘ arrow
+    /// pane focus bindings are there to lose against the field's).
     fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::look::init(cx);
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(text(&host, vcx), "");
     }
 
-    /// As WebKit pastes into today's text fields: trailing line breaks
+    /// As WebKit pastes into a text input: trailing line breaks
     /// dropped, then CRLF, CR and LF each one space. A tab is a space too
     /// (the field draws no tab stops).
     #[gpui::test]
@@ -940,8 +940,8 @@ mod tests {
         assert_eq!(caret(&host, vcx), "foo bar baz qux end".len());
     }
 
-    /// ⌘C copies the field's selected text (today's fields are inputs,
-    /// whose Edit > Copy copies their selection). Without a selection
+    /// ⌘C copies the field's selected text, as Edit > Copy does in a
+    /// text input. Without a selection
     /// Copy has no handler here: the menu item is disabled and the
     /// clipboard keeps what it held.
     #[gpui::test]

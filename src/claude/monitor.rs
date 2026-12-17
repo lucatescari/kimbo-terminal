@@ -675,7 +675,7 @@ async fn poll_loop(cx: &mut AsyncApp) {
         });
         if activity_ran {
             since_activity = Duration::ZERO;
-            // A failed probe waits the idle interval, as today.
+            // A failed probe waits the idle interval.
             activity_every = match any_claude {
                 Some(true) => ACTIVE_POLL,
                 _ => IDLE_POLL,

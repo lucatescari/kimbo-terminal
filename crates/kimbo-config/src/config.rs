@@ -84,7 +84,7 @@ pub struct UpdatesConfig {
 #[serde(default)]
 pub struct ToastConfig {
     /// Where toasts appear in the window: "bottom" (default) or "top".
-    /// Unknown values are normalized to "bottom" by the frontend.
+    /// Unknown values count as "bottom".
     pub position: String,
 }
 

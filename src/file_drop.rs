@@ -1,4 +1,4 @@
-//! Files dropped on a pane (today's `drag-drop.ts`): each path is POSIX
+//! Files dropped on a pane: each path is POSIX
 //! single-quoted, the paths are joined with one space, and the text is
 //! pasted into the pane under the pointer through the engine's paste
 //! encoding (bracketed when the program asked).

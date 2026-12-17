@@ -1,6 +1,6 @@
 //! Kimbo's look: the shared [`Look`] (theme tokens, window opacity, the
 //! terminal font, the mascot settings), the bundled fonts, metrics, the
-//! type scale, icons and the few shared components of spike 1c.
+//! type scale, icons and a few shared components.
 //!
 //! There is one `Look` per app, a gpui global. Every window observes it, so
 //! a theme or opacity change reaches all windows at once; no window keeps a

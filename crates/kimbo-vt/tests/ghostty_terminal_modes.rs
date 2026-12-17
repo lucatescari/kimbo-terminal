@@ -973,7 +973,7 @@ fn switching_to_the_active_screen_is_a_no_op() {
     assert_eq!(plain(&t), "   xy");
 }
 
-// Task 7 spec: output on the alternate screen never reaches scrollback, and
+// Output on the alternate screen never reaches scrollback, and
 // leaving restores the primary grid exactly.
 #[test]
 fn alt_screen_has_no_scrollback() {
@@ -1011,7 +1011,7 @@ fn alt_screen_has_no_scrollback() {
     assert_eq!(t.dump(), before, "the primary screen is exactly as it was");
 }
 
-// Task 7 carried item: the saved cursor belongs to the screen.
+// The saved cursor belongs to the screen.
 #[test]
 fn primary_and_alternate_keep_separate_saved_cursors() {
     let mut t = term(10, 5);

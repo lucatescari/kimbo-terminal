@@ -1,4 +1,4 @@
-//! The select and its listbox (today's `dropdown.ts`).
+//! The select and its listbox.
 //!
 //! Closed: a 210 x 34 box with the chosen label and a chevron
 //! (`Role::ComboBox`). Click, Space, Enter or Down opens the listbox: a

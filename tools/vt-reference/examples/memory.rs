@@ -1,4 +1,4 @@
-//! Memory per engine for the perf checkpoint (docs/kimbo-vt-perf.md):
+//! Memory per engine:
 //!
 //!     cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory
 //!

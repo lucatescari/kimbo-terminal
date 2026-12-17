@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spike 1b pass bar: footprint and throughput of the release kimbo.
+# Footprint and throughput bench of the release kimbo, with pass bars.
 #
 #   scripts/bench-1b.sh [--force] [--engine kimbo-vt|alacritty|both]
 #                       [--runs N] [--scenarios "idle1 idle10 full10 cat238 throughput"]

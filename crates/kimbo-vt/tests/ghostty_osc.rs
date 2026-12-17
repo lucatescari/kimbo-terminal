@@ -1359,7 +1359,7 @@ fn resize_no_reflow_preserves_semantic_prompt() {
     assert_eq!(prompt_row(&t, 2), PromptKind::None);
 }
 
-/// Task 10's `reflow_keeps_prompt_rows_attached` driven by bytes: the
+/// `reflow_keeps_prompt_rows_attached` driven by bytes: the
 /// shell marks the prompt with OSC 133, the prompt row wraps, and
 /// reflowing keeps the start mark on the row the prompt starts on with
 /// its continuation rows marked as continuations.

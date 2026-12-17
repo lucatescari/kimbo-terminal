@@ -20,7 +20,7 @@
 //! [`MAX_OPENS_PER_EVENT`] tabs. Every refused URL is logged at warn and
 //! has no other effect. The path checks run in a background task.
 //!
-//! Ruling P6C-5: a link is untrusted, because a new shell in a folder an
+//! A link is untrusted, because a new shell in a folder an
 //! attacker chose can run that folder's code (a git prompt running a
 //! downloaded repo's `core.fsmonitor`). Links get a rate limit across
 //! events ([`MAX_LINK_OPENS`] in [`LINK_WINDOW`]) and each asks first in an
@@ -70,7 +70,7 @@ pub struct OpenRequest {
     pub from_link: bool,
 }
 
-/// The most link opens in [`LINK_WINDOW`] (ruling P6C-5).
+/// The most link opens in [`LINK_WINDOW`].
 pub const MAX_LINK_OPENS: usize = 16;
 
 /// The sliding window of the link rate limit.
@@ -82,7 +82,7 @@ const MAX_ASKS_WAITING: usize = 16;
 /// The longest folder path the question shows, in characters.
 const ASK_PATH_CHARS: usize = 120;
 
-/// The consent question's copy (ruling P6C-5).
+/// The consent question's copy.
 pub const ASK_TITLE: &str = "Open a new tab here?";
 pub const ASK_OPEN: &str = "Open";
 pub const ASK_CANCEL: &str = "Cancel";

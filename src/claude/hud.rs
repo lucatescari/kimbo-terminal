@@ -1,5 +1,5 @@
 //! The HUD strip's model: which spans a pane's Claude strip shows, in
-//! today's order, with the account gate on the rate limits.
+//! what order, with the account gate on the rate limits.
 //!
 //! Pure: no gpui, no clock (`now_ms` is passed in), no I/O.
 
@@ -78,7 +78,7 @@ fn sep() -> HudSegment {
 }
 
 /// The strip for one pane, or `None` when it is hidden (the HUD is off, or
-/// no Claude session runs there). Today's `renderClaudeHud` order: badge,
+/// no Claude session runs there). The order: badge,
 /// email, session, model, then the rate limits when there is a snapshot for
 /// this account (else tokens and cost), duration, the extended fields, and
 /// the upgrade pill when Claude is too old for limits.
@@ -359,7 +359,7 @@ mod tests {
             .any(|s| s.text.contains("47%") || s.text.contains("96%")));
         assert!(has_role(&segs, HudRole::Tokens));
         assert_eq!(find(&segs, "b@x").role, HudRole::Email);
-        // An unstamped snapshot cannot be checked: shown, as today.
+        // An unstamped snapshot cannot be checked: shown.
         let unstamped = limits(None);
         let segs = hud_segments(Some(&status()), Some(&b), Some(&unstamped), prefs(), NOW).unwrap();
         assert!(segs.iter().any(|s| s.role == HudRole::LimitDanger));
@@ -441,7 +441,7 @@ mod tests {
         assert!(!has_role(&segs, HudRole::Model));
         assert!(segs.iter().any(|x| x.text == "cost unknown"));
         assert_eq!(find(&segs, "12m").role, HudRole::Duration);
-        // Today's order: badge, email, session, model, tokens, cost,
+        // The order: badge, email, session, model, tokens, cost,
         // duration, separated by dots.
         let segs = hud_segments(Some(&status()), Some(&a), None, prefs(), NOW).unwrap();
         assert_eq!(

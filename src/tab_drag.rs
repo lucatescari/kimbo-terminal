@@ -154,7 +154,7 @@ pub struct TabStrip {
     /// user scrolls it.
     follow: bool,
     /// The left and right arrows' opacity: each fades out at its end of
-    /// the scroll (today's `updateScrollArrows`).
+    /// the scroll.
     arrows: [Tween; 2],
     /// Whether each arrow shows (its fade's target), as last drawn.
     arrow_shown: [bool; 2],
@@ -277,8 +277,8 @@ impl TabStrip {
 
     /// The arrows' opacity in this frame (left, right) and whether a fade
     /// is still running, for a strip laid out as `layout` with tabs
-    /// `extent` wide, scrolled as [`Self::place`] left it. Today's rule
-    /// (`updateScrollArrows`): while the tabs overflow, the left arrow
+    /// `extent` wide, scrolled as [`Self::place`] left it. While the tabs
+    /// overflow, the left arrow
     /// shows once the strip is scrolled from its start and the right one
     /// until it is within a pixel of its end. Each fades in or out in
     /// [`TAB_FADE`], at once without `animate`. Their room is kept while

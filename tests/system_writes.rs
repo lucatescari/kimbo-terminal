@@ -138,7 +138,7 @@ fn only_an_app_bundle_is_a_target() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Today's `latest.json` for `version`'s tarball (the test fixture).
+/// A `latest.json` for `version`'s tarball (the test fixture).
 fn latest_json(version: &str) -> Vec<u8> {
     serde_json::json!({
         "version": format!("v{version}"),
@@ -379,7 +379,7 @@ async fn install_refuses_without_a_bundle(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------------------------
-// T28 review fixes
+// Install failures and edge cases
 // ---------------------------------------------------------------------------
 
 /// The install failed with an `Install` error; its text.
@@ -2165,7 +2165,7 @@ mod claude_install {
         assert!(v.pointer("/hooks/Notification").is_none(), "{v}");
         assert!(!notify.exists());
 
-        // A notification switch keeps the hooks in step (today's sync).
+        // A notification switch keeps the hooks in step.
         click(&mut app.vcx, "switch:Notify on turn finished");
         hooks_row(&mut app.vcx, &view, "Installed | Uninstall");
         assert_eq!(app.prefs().1, Tri::On);

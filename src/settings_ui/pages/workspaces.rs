@@ -29,15 +29,14 @@ const MOVE_BUTTON: f32 = 28.0;
 const ROW_BUTTON_HEIGHT: f32 = 30.0;
 /// The primary `Add directory` button.
 const ADD_HEIGHT: f32 = 32.0;
-/// Between the text and the actions (my call).
+/// Between the text and the actions.
 const ROW_GAP: f32 = 12.0;
-/// Between the action buttons (my call).
+/// Between the action buttons.
 const ACTION_GAP: f32 = 4.0;
-/// Above `Add directory` (today's 12).
+/// Above `Add directory`.
 const ADD_MARGIN_TOP: f32 = 12.0;
 
-/// A row's title: the last path component, `~` when there is none
-/// (today's).
+/// A row's title: the last path component, `~` when there is none.
 pub fn dir_title(dir: &str) -> String {
     dir.split('/')
         .rfind(|c| !c.is_empty())

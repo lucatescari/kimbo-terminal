@@ -281,7 +281,7 @@ async fn quit_saves_the_main_window_with_a_fresh_window_in_front(cx: &mut TestAp
 
     fresh_vcx.update(|window, cx| window.dispatch_action(Box::new(Quit), cx));
     assert_eq!(quits(&vcx), 1, "the app asked to quit");
-    // Each window keeps its own entry (Task 14): main's two tabs, the
+    // Each window keeps its own entry: main's two tabs, the
     // fresh window's one.
     let saved = std::fs::read_to_string(own.join("session.json")).expect("session.json written");
     let session = kimbo::session::parse(saved.as_bytes()).expect("valid session");

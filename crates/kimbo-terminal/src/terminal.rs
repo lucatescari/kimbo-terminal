@@ -54,8 +54,8 @@ fn get_cwd_of_pid(_pid: u32) -> Option<PathBuf> {
 }
 
 /// A raw PTY session that spawns a shell and provides read/write access
-/// to the master file descriptor. Terminal emulation is handled externally
-/// (e.g., by xterm.js in the frontend).
+/// to the master file descriptor. Terminal emulation is handled elsewhere
+/// (kimbo-vt).
 pub struct PtySession {
     master_fd: OwnedFd,
     child_pid: u32,
@@ -544,10 +544,9 @@ impl PtySession {
     /// Send SIGHUP to the entire shell session synchronously, then escalate
     /// to SIGKILL on a detached 150 ms timer. Idempotent — `Drop` will call
     /// this as a safety net but it's a no-op if the explicit close path
-    /// already ran. This is the primary pane-shutdown mechanism; the frontend
-    /// invokes it through `close_pty` and `quit_app` rather than relying on
-    /// `Drop`, which would otherwise be hostage to xterm/WebGL teardown not
-    /// throwing first.
+    /// already ran. This is the primary pane-shutdown mechanism; the app
+    /// calls it when a pane closes and on quit rather than relying on
+    /// `Drop`.
     ///
     /// Does NOT close the master fd — that happens via the OwnedFd destructor
     /// when the session is dropped. Closing the master fd here used to seem

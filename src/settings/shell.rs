@@ -1,4 +1,4 @@
-//! Kimbo's shell integration scripts: today's three files, embedded, and
+//! Kimbo's shell integration scripts (zsh, bash, fish), embedded, and
 //! written to the data folder's `shell/` when the user turns the
 //! integration on.
 
@@ -38,7 +38,7 @@ pub fn write_scripts(data: &DataPaths) -> anyhow::Result<PathBuf> {
     Ok(data.dir().join(DIR))
 }
 
-/// The script for the shell at `shell_path`, as today: a path ending in
+/// The script for the shell at `shell_path`: a path ending in
 /// `fish` or `bash` picks that one, anything else zsh.
 pub fn script_for(shell_path: &str) -> &'static str {
     if shell_path.ends_with("fish") {

@@ -1,4 +1,4 @@
-//! Differential cases for resize and reflow (Task 10): both engines are fed
+//! Differential cases for resize and reflow: both engines are fed
 //! the same bytes, resized mid-stream, and compared after every resize.
 //!
 //! Most cases end by printing a marker so the cursor position and a pending
@@ -379,11 +379,11 @@ fn random_streams_and_resizes() {
         "\x1b[4h",
         "\x1b[4l",
         "\x1bc",
-        // Hyperlinks (Task 11): implicit and explicit ids, and the end.
+        // Hyperlinks: implicit and explicit ids, and the end.
         "\x1b]8;;http://a\x07",
         "\x1b]8;id=x;http://b\x1b\\",
         "\x1b]8;;\x07",
-        // Prompt marks (Task 11), so prompt redraw on resize is covered.
+        // Prompt marks, so prompt redraw on resize is covered.
         "\x1b]133;A\x07",
         "\x1b]133;A;redraw=last\x07",
         "\x1b]133;A;k=s\x07",

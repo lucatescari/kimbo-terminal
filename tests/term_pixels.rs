@@ -292,7 +292,7 @@ fn cursor_block_covers_its_cell() {
         background,
         "inactive window: the hollow cursor's centre",
     );
-    // The outline is `fg-3` (spec 9), not the cursor colour.
+    // The outline is `fg-3`, not the cursor colour.
     let edge = gpui::point(at.origin.x + px(0.5), at.center().y);
     assert_pixel(
         support::pixel(&image, scale, edge),
@@ -589,7 +589,7 @@ fn underline_strikethrough_and_faint_pixels() {
         font(14.0),
     );
     // Faint shows only with the transparent black background off (on, it
-    // drops faint as today's Kimbo does).
+    // drops faint, as Kimbo 1 did).
     update_settings(&mut cx, window, |s| s.prefs.transparent_black_bg = false);
     let image = wait_and_capture(&mut cx, window, "the lines", |rows, _| {
         rows[2].starts_with("    .")

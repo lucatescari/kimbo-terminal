@@ -1,7 +1,7 @@
-//! The status bar at the bottom of the window (spec 9): 28 px of `chrome`
+//! The status bar at the bottom of the window: 28 px of `chrome`
 //! under a 1 px `line`, Geist Mono 11 in `fg-3`. Left, the shell's name;
-//! right, `pid <pid> · <cwd>` of the focused pane, real values only (parity
-//! A8). The cwd is cut from the left so the right text never takes more
+//! right, `pid <pid> · <cwd>` of the focused pane, real values only.
+//! The cwd is cut from the left so the right text never takes more
 //! than half the bar.
 
 use std::path::{Path, PathBuf};

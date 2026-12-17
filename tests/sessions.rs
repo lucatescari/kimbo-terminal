@@ -176,7 +176,7 @@ async fn quit_writes_splits_and_scrollback(cx: &mut TestAppContext) {
     let names = leaf_names(&tab.tree);
     let left_file = decoded(&root, names[0].as_deref().expect("left scrollback"));
     let right_file = decoded(&root, names[1].as_deref().expect("right scrollback"));
-    // Task 10 writes palette colours as `38;5;n`: red is `\x1b[0;38;5;1m`.
+    // The scrollback file writes palette colours as `38;5;n`: red is `\x1b[0;38;5;1m`.
     assert!(
         left_file.contains("\x1b[0;38;5;1mleft-marker"),
         "the left file has the red marker: {left_file:?}"
@@ -231,7 +231,7 @@ async fn idle_panes_are_not_rewritten(cx: &mut TestAppContext) {
     assert_eq!(leaf_names(&saved(&root).windows[0].tabs[0].tree), names);
 }
 
-/// Ruling T10-a: on the alternate screen the engine shows no main-screen
+/// On the alternate screen the engine shows no main-screen
 /// history, so a pane in vim or less keeps its last main-screen file. Main
 /// content, a save, the alternate screen with output of its own, a save,
 /// then Quit: the session still names a file holding the main content.
@@ -268,9 +268,9 @@ async fn alt_screen_keeps_the_last_main_screen_scrollback(cx: &mut TestAppContex
     assert!(kept.contains("main-marker"), "Quit kept it: {kept:?}");
 }
 
-/// T12 review: closing one of two session windows. The close returns at
+/// Closing one of two session windows. The close returns at
 /// once (no scrollback is serialised for it), its entry leaves the
-/// session (today's Kimbo keeps only windows open at quit), its engine
+/// session (only windows open at quit are kept), its engine
 /// and PTY are let go, and Quit later neither names nor serialises it.
 /// The window left open keeps its entry.
 #[gpui::test]
@@ -327,7 +327,7 @@ async fn closing_one_of_two_windows_drops_it_without_waiting(cx: &mut TestAppCon
     }
 }
 
-// Restore at launch (Task 13).
+// Restore at launch.
 
 fn write_session(root: &Path, json: serde_json::Value) {
     let dir = root.join("own");
@@ -843,7 +843,7 @@ async fn restore_stops_replaying_past_the_launch_budget(cx: &mut TestAppContext)
     );
 }
 
-// A session per window (Task 14).
+// A session per window.
 
 /// ⌘N in `from`'s window: the window it opened.
 fn cmd_n(cx: &mut TestAppContext, from: &mut VisualTestContext) -> WindowHandle<KimboWindow> {
@@ -1028,7 +1028,7 @@ async fn new_window_after_restore_gets_a_free_key(cx: &mut TestAppContext) {
     assert!(holds(&saved_cwds(&session.windows[3]), "w4"));
 }
 
-// T13 follow-ups.
+// The launch's scrollback read budget.
 
 /// Once the launch budget is spent, later leaves read no scrollback file:
 /// only the first file (12 bytes, budget 20) is read and decoded; five

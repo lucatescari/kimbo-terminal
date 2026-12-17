@@ -1,4 +1,4 @@
-//! Reading theme files: the new `tokens` format and today's `colors` format.
+//! Reading theme files: the new `tokens` format and Kimbo 1's `colors` format.
 
 use std::collections::BTreeMap;
 
@@ -64,7 +64,7 @@ pub const LEGACY_KEY_MAP: &[(&str, TokenKey)] = &[
     ("panel.border", TokenKey::Border),
 ];
 
-/// Legacy keys that exist in today's files but map to no token.
+/// Legacy keys that exist in Kimbo 1's files but map to no token.
 /// Kimbo 2's inactive tabs have no fill, so the old one has no place.
 pub const LEGACY_UNUSED_KEYS: &[&str] = &["tab.inactiveBackground"];
 

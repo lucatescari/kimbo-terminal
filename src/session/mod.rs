@@ -1,5 +1,5 @@
 //! The saved session: windows, tabs, split trees and scrollback references.
-//! [`model`] holds the format (v2) and reads today's v1.
+//! [`model`] holds the format (v2) and reads Kimbo 1's v1.
 
 pub mod ansi;
 pub mod book;

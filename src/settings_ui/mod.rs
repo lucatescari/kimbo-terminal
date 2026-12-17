@@ -1,6 +1,5 @@
 //! The Settings dialog (⌘,): a per-window view over the window's content,
-//! with the nav on the left and the page on the right (today's modal and
-//! the board).
+//! with the nav on the left and the page on the right.
 //!
 //! Like the palette it never changes anything on the window itself: it
 //! asks its window to close it through [`SettingsEvent`]. Its pages read
@@ -17,7 +16,7 @@
 //!
 //! Mouse: the scrim covers the window. A press and release on it within
 //! 4 px closes the dialog; moving further with the button down moves the
-//! window instead (today's backdrop drags the window). Nothing beneath
+//! window instead. Nothing beneath
 //! sees a press, a move or the wheel.
 
 pub mod capture;
@@ -271,7 +270,7 @@ impl SettingsView {
         // that stops being key keeps it, as the palette does.
         // A focused control that vanished (its row removed by another
         // window or a hot reload) leaves the focus on nothing: the focus
-        // did not move, so the dialog takes the keys back (ruling S14-1).
+        // did not move, so the dialog takes the keys back.
         let focus_out = cx.on_focus_out(&focus, window, |this, event, window, cx| {
             if !window.is_window_active() {
                 return;

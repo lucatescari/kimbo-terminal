@@ -1,4 +1,4 @@
-//! The Kimbo badge's place: today's 56 x 56 picture box in the corner the
+//! The Kimbo badge's place: a 56 x 56 picture box in the corner the
 //! settings name, over the pane ([`crate::mascot::view`] draws the picture
 //! for the mood).
 
@@ -15,7 +15,7 @@ pub const LABEL: &str = "Kimbo";
 /// The badge's distance from the window's edges in `corner`: (left, top,
 /// right, bottom), each `None` when that edge does not place it. The
 /// bottom corners sit 14 px above the status bar, the top ones 14 px under
-/// the tab row, 16 px from the side (today's gaps).
+/// the tab row, 16 px from the side.
 fn insets(corner: Corner) -> [Option<f32>; 4] {
     let top = Some(PANE_TOP + BADGE_MARGIN_TOP);
     let bottom = Some(BADGE_MARGIN_BOTTOM);

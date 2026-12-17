@@ -291,7 +291,7 @@ fn print_lines(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, tag: &s
     }
 }
 
-/// Ruling P10. With the scrollback full (100 lines, history no longer
+/// With the scrollback full (100 lines, history no longer
 /// grows), a scrolled back viewport stays on the same rows as output
 /// arrives, on an engine with stable row ids; once its top row is evicted
 /// it shows the oldest row. Without row ids the offset stays (the rows
@@ -738,7 +738,7 @@ fn split_right(
     second
 }
 
-/// Task 21. A scroll shows the thumb in that pane only, inside the right
+/// A scroll shows the thumb in that pane only, inside the right
 /// padding (right of the grid, 2 px from the pane's edge, 6 px wide);
 /// 950 ms later (800 ms idle, 150 ms fade) it is no longer drawn. Output
 /// at the bottom never shows it; output while scrolled back does.
@@ -822,7 +822,7 @@ fn screen_text(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<
         .collect()
 }
 
-/// Task 21. With a program tracking the mouse (mode 1002, button
+/// With a program tracking the mouse (mode 1002, button
 /// motion), dragging the thumb to the top scrolls to the oldest row and a
 /// click on the empty track below the thumb pages down; none of it
 /// reaches the program, whose terminal echoes every byte it gets (ESC as
@@ -966,7 +966,7 @@ fn reported(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> bool {
     screen_text(vcx, view).iter().any(|r| r.contains("^[[M"))
 }
 
-/// T21 review. Both programs track every motion (mode 1003) and echo what
+/// Both programs track every motion (mode 1003) and echo what
 /// they get. A thumb drag that leaves the strip into the grid, its own or
 /// the other pane's, at a live row, and is released there sends no report
 /// to either program, and selects or hovers nothing. Plain motion over a
@@ -1055,7 +1055,7 @@ async fn thumb_drag_into_the_grid_reports_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// T20 review minor. A thumb drag whose release was lost (the button
+/// A thumb drag whose release was lost (the button
 /// came up outside the window) ends at the next motion with no button
 /// held: that motion is the program's again, and the view does not scroll.
 #[gpui::test]
@@ -1102,7 +1102,7 @@ async fn thumb_drag_ends_when_no_button_is_held(cx: &mut TestAppContext) {
     }
 }
 
-/// T21 review minor. The alternate screen has no scrollbar, even right
+/// The alternate screen has no scrollbar, even right
 /// after a scroll request.
 #[gpui::test]
 async fn no_scrollbar_on_the_alternate_screen(cx: &mut TestAppContext) {

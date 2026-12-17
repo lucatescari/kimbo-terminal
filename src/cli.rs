@@ -4,11 +4,11 @@
 //! The bundle carries a launcher script, `Contents/Resources/bin/kimbo`
 //! (`packaging/bin/kimbo`), that runs the app binary with `--cli`.
 //! `main` sees `--cli` before gpui starts and runs [`run_cli`], which never
-//! opens a window itself. Ruling P6C-6: each folder is handed over the way
+//! opens a window itself. Each folder is handed over the way
 //! Finder does it, `/usr/bin/open -a <this bundle> <folder>`, so it arrives
 //! as a `file://` URL through `application:openURLs:` and opens at once,
 //! like a folder dropped on the Dock (a local user action: no question, no
-//! rate limit). `--new-window` instead sends Task 25's link
+//! rate limit). `--new-window` instead sends a link
 //! (`kimbo://open?path=...&window=new`, percent-encoded), which asks
 //! first like every link. No argument is ever shell text: `open` gets
 //! separate argv entries.
@@ -198,7 +198,7 @@ fn folder_at(cwd: &Path, folder: &OsStr) -> Option<PathBuf> {
     canonical.is_dir().then_some(canonical)
 }
 
-/// A folder as Task 25's link: every byte but unreserved ASCII
+/// A folder as a `kimbo://open` link: every byte but unreserved ASCII
 /// percent-encoded.
 pub fn open_url(dir: &Path, new_window: bool) -> String {
     let mut url = format!("{}://open?path=", crate::os::URL_SCHEME);
@@ -670,7 +670,7 @@ mod tests {
         std::fs::create_dir_all(w.join("c%d")).unwrap();
         let (code, _, err, opened) = run(&["a b", "../w/c%d", "/tmp/x\ny"], &w);
         assert_eq!(code, 1, "one was not a folder");
-        // Ruling P6C-6: folders, not links, so the app opens them without
+        // Folders, not links, so the app opens them without
         // a question, like Finder.
         assert_eq!(
             opened,
@@ -765,7 +765,7 @@ mod tests {
         );
         assert!(links[0].ends_with("%2Fa%20b&window=new"), "{}", links[0]);
         assert!(links[1].ends_with("%2Fc%25d&window=new"), "{}", links[1]);
-        // Every link is one Task 25 accepts, for the same folder.
+        // Every link is one the link handler accepts, for the same folder.
         for (url, dir) in links.iter().zip([w.clone(), w.join("c%d")]) {
             let request = crate::os::parse_open_url(url).expect("valid link");
             assert_eq!(request.dir, dir);

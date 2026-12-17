@@ -1,4 +1,4 @@
-//! Finding themes: kimbo's own folder, then today's folder (read only),
+//! Finding themes: kimbo's own folder, then Kimbo 1's folder (read only),
 //! then the built-ins.
 
 use std::path::{Path, PathBuf};

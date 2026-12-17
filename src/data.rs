@@ -68,7 +68,7 @@ impl From<io::Error> for ImportError {
     }
 }
 
-/// Today's slug rule for a theme file stem: lower case; ASCII letters,
+/// The slug rule for a theme file stem (Kimbo 1's): lower case; ASCII letters,
 /// digits, `-` and `_` kept; anything else (dots, spaces, `/`) becomes
 /// `-`; runs of `-` collapse to one; `-` trimmed from both ends. `None`
 /// when nothing is left. The result never holds a path separator or `..`.

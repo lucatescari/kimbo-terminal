@@ -10,7 +10,7 @@
 #   diffs   = the exact difference lines the harness reports for the case,
 #             one string each, as GridDump::diff writes them
 #   reason  = why kimbo-vt differs
-#   status  = "pending" or "approved" (only the owner sets "approved")
+#   status  = "pending" or "approved" (only a maintainer sets "approved")
 #   kind    = optional. "grid" (the default) compares the two grids; "reply"
 #             compares the bytes written back to the program, and `diffs`
 #             holds one `reply: kimbo=".." ghostty=".."` line (escaped as
@@ -26,8 +26,8 @@
 # for line; any other difference, or a recorded one that went away, fails
 # it. A case that no longer differs at all fails as stale. Approved entries
 # pass silently. Pending entries pass but print "PENDING DIFFERENCE: <name>"
-# and are listed by the test pending_differences_are_listed, so the owner
-# reviews them in batches (the stage-1 checkpoint, Task 17, counts them).
+# and are listed by the test pending_differences_are_listed, so a
+# maintainer reviews them in batches.
 #
 # Example:
 #
@@ -75,7 +75,7 @@ kind = "reply"
 # A differential_steps case (tools/vt-reference/tests/differential_ports.rs,
 # `zero_scrollback_reflow`): Ghostty's "linefeed on single row screen prunes
 # cursor page" stream. One entry per compared step that differs; the other
-# compared steps must agree. Approved by the owner on 2026-12-14.
+# compared steps must agree. Approved on 2026-12-14.
 [[difference]]
 name = "zero-scrollback reflow, after widening"
 input = "zero-scrollback reflow"

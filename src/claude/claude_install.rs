@@ -1,5 +1,6 @@
-//! Claude's hooks and statusLine for Kimbo, ported
-//! from Kimbo 1's `claude_notifications.rs` and `claude_rate_limits.rs`:
+//! Claude's hooks and statusLine for Kimbo, compatible with what
+//! Kimbo 1 installed (its `claude_notifications.rs` and
+//! `claude_rate_limits.rs`):
 //! - the `Stop` and `Notification` hooks in `~/.claude/settings.json`
 //!   run `~/.claude/kimbo-notify.sh`, which execs the bundled
 //!   `kimbo-claude-notify`;
@@ -12,29 +13,28 @@
 //!   unless the user decided already ([`start`]).
 //!
 //! Every path comes from a [`ClaudeHome`] (a temp folder in tests) and
-//! [`DataPaths`]. Writing Claude's settings is guarded more than today:
+//! [`DataPaths`]. Writing Claude's settings is guarded more than Kimbo 1 did:
 //! - a file that does not parse, or whose root is not an object, is never
-//!   written: the install fails and says so (today treated it as empty
+//!   written: the install fails and says so (Kimbo 1 treated it as empty
 //!   and wrote over it);
 //! - writes go to a temp file in the same folder, are synced, then renamed
 //!   over the file, keeping its mode; an unchanged file is not written;
 //!   the rename replaces the inode, so a hard link to the old file, its
-//!   extended attributes and another user's ownership are not kept
-//!   (parked in the Task 10 review);
+//!   extended attributes and another user's ownership are not kept;
 //! - the file is read again just before the rename, and an edit Claude
 //!   made meanwhile is merged again rather than lost; any statusLine
 //!   that is not Kimbo's is backed up before it is replaced. A write that
 //!   lands between that last read and the rename (a window of
 //!   microseconds) is still replaced: there is no lock Claude honours,
-//!   so this is as close as a rename gets (parked in the final review);
+//!   so this is as close as a rename gets;
 //! - the auto-install turns a setting on only while it is still
 //!   undecided, so a toggle the user made during the install wins;
 //! - installer jobs (the auto-install, Settings' switches and buttons,
 //!   the launch rewrite) run one at a time ([`ClaudeInstaller::exclusive`])
 //!   and read the prefs when they run, so quick toggles end with the
 //!   hooks matching the last one;
-//! - a symlinked `settings.json` is followed, as today's app does (it
-//!   wrote through the link): the link stays and its target is replaced,
+//! - a symlinked `settings.json` is followed (Kimbo 1 also wrote
+//!   through the link): the link stays and its target is replaced,
 //!   in the target's folder;
 //! - removing the statusLine touches it only while it is Kimbo's, so a
 //!   statusLine the user set since is never dropped;
@@ -72,7 +72,7 @@ const STATUSLINE_BACKUP_FILE: &str = "claude-statusline-backup.json";
 /// The bundled helpers, in `Contents/MacOS`.
 pub const NOTIFY_SIDECAR: &str = "kimbo-claude-notify";
 pub const STATUSLINE_SIDECAR: &str = "kimbo-claude-statusline";
-/// The wrappers' mode, as today.
+/// The wrappers' mode.
 const WRAPPER_MODE: u32 = 0o755;
 /// A new `settings.json`'s mode.
 const NEW_SETTINGS_MODE: u32 = 0o644;
@@ -83,7 +83,7 @@ const SETTINGS_CAP: u64 = 4 * 1024 * 1024;
 const SETTINGS_RETRIES: usize = 2;
 
 // ---------------------------------------------------------------------
-// Pure functions, today's, over the settings text.
+// Pure functions over the settings text.
 
 /// The settings as a JSON object: absent or blank is `{}`; text that does
 /// not parse, or whose root is not an object, is an error (never treated
@@ -113,7 +113,7 @@ fn entry_points_to(entry: &Value, wrapper_path: &str) -> bool {
 }
 
 /// Adds a hook entry running `wrapper_path` to `hooks.Stop` and
-/// `hooks.Notification` (today's). Idempotent: an entry already pointing
+/// `hooks.Notification`. Idempotent: an entry already pointing
 /// at the path is not added again. Other entries, other events and other
 /// keys stay as they are, in order.
 pub fn install_hooks_into_settings(
@@ -147,7 +147,7 @@ pub fn install_hooks_into_settings(
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
-/// Removes only the entries running `wrapper_path` (today's); an event
+/// Removes only the entries running `wrapper_path`; an event
 /// left empty goes, and so does a `hooks` left empty.
 pub fn uninstall_hooks_from_settings(
     current: Option<&str>,
@@ -182,7 +182,7 @@ pub enum HookStatus {
     Unknown,
 }
 
-/// Today's classification: the hook in both events, one, or none.
+/// The classification: the hook in both events, one, or none.
 pub fn compute_status(current: Option<&str>, wrapper_path: &str) -> HookStatus {
     let raw = match current {
         Some(s) if !s.trim().is_empty() => s,
@@ -209,7 +209,7 @@ pub fn compute_status(current: Option<&str>, wrapper_path: &str) -> HookStatus {
 }
 
 /// `s` inside a double-quoted `sh` word: `"`, `$`, `` ` `` and `\`
-/// escaped (a plain path comes out unchanged, as today's).
+/// escaped (a plain path comes out unchanged).
 fn sh_double_quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -221,7 +221,7 @@ fn sh_double_quoted(s: &str) -> String {
     out
 }
 
-/// The hook wrapper (today's text, without the dash in its comment).
+/// The hook wrapper (Kimbo 1's text, without the dash in its comment).
 pub fn render_notify_wrapper(sidecar: &str) -> String {
     format!(
         "#!/bin/sh\n# Kimbo Claude notify wrapper, auto-generated, do not edit.\n# Rewritten by kimbo on every launch with the current sidecar path.\nexec \"{}\" \"$@\"\n",
@@ -229,7 +229,7 @@ pub fn render_notify_wrapper(sidecar: &str) -> String {
     )
 }
 
-/// The statusLine wrapper (today's text, without the dash in its
+/// The statusLine wrapper (Kimbo 1's text, without the dash in its
 /// comment): the helper runs with `KIMBO_APP_DATA` = `app_data`.
 pub fn render_statusline_wrapper(sidecar: &str, app_data: &str) -> String {
     format!(
@@ -239,7 +239,7 @@ pub fn render_statusline_wrapper(sidecar: &str, app_data: &str) -> String {
     )
 }
 
-/// What installing the statusLine does (today's planner).
+/// What installing the statusLine does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusLineAction {
     /// No statusLine yet: Kimbo's goes in.
@@ -251,9 +251,9 @@ pub enum StatusLineAction {
     AskFirst(String),
 }
 
-/// Today's planner, except that a statusLine without a string command is
-/// the user's too (`AskFirst` with its JSON). Text that does not parse
-/// plans `InstallSilently`, as today; [`ClaudeInstaller::install_statusline`] refuses such a file
+/// The plan. A statusLine without a string command is the user's too
+/// (`AskFirst` with its JSON). Text that does not parse plans
+/// `InstallSilently`; [`ClaudeInstaller::install_statusline`] refuses such a file
 /// before it gets here.
 pub fn decide_statusline_action(
     settings_json: Option<&str>,
@@ -271,7 +271,7 @@ pub fn decide_statusline_action(
             Some(c) if c == our_wrapper => StatusLineAction::AlreadyOurs,
             Some(c) => StatusLineAction::AskFirst(c.to_string()),
             // Any other statusLine is the user's too: never replaced
-            // without a backup (stricter than today, which replaced it).
+            // without a backup (Kimbo 1 replaced it).
             None => StatusLineAction::AskFirst(line.to_string()),
         },
     }
@@ -286,14 +286,14 @@ fn status_line_of(settings_json: Option<&str>) -> Option<Value> {
         .cloned()
 }
 
-/// The user's statusLine Kimbo replaced (today's file format).
+/// The user's statusLine Kimbo replaced (Kimbo 1's file format).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StatusLineBackup {
     pub saved_at_ms: u64,
     pub original_status_line: Value,
 }
 
-/// Sets `statusLine` to run `wrapper_path` (today's); every other key
+/// Sets `statusLine` to run `wrapper_path`; every other key
 /// stays.
 pub fn install_statusline_into_settings(
     current: Option<&str>,
@@ -307,7 +307,7 @@ pub fn install_statusline_into_settings(
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
-/// Removes `statusLine`, or puts the backup's back (today's).
+/// Removes `statusLine`, or puts the backup's back.
 pub fn uninstall_statusline_from_settings(
     current: Option<&str>,
     backup: Option<&StatusLineBackup>,
@@ -368,7 +368,7 @@ fn read_capped(path: &Path) -> io::Result<Option<String>> {
 }
 
 /// Where a write to `path` lands: the file itself, or a symlink's final
-/// target (today's app wrote through the link). A dangling link is an
+/// target (Kimbo 1 wrote through the link too). A dangling link is an
 /// error.
 fn write_target(path: &Path) -> io::Result<PathBuf> {
     match std::fs::symlink_metadata(path) {
@@ -499,8 +499,7 @@ impl ClaudePrefs {
         }
     }
 
-    /// Today's `syncHookInstall` rule: the hooks belong in while either
-    /// notification is on.
+    /// The hooks belong in while either notification is on.
     pub fn wants_hooks(&self) -> bool {
         self.notify_on_stop == Tri::On || self.notify_on_permission == Tri::On
     }
@@ -576,8 +575,8 @@ impl ClaudeInstaller {
         (seq, job(self))
     }
 
-    /// Today's `syncHookInstall`, from the prefs as they are when it runs:
-    /// the hooks go in when either notification is on and they are not
+    /// Syncs the hooks with the prefs as they are when it runs: the
+    /// hooks go in when either notification is on and they are not
     /// installed, and come out when both are off and they are there. Run
     /// it inside [`Self::exclusive`].
     pub fn sync_hooks(&self) -> Result<(), (&'static str, anyhow::Error)> {
@@ -738,7 +737,7 @@ impl ClaudeInstaller {
         }
     }
 
-    /// Today's install: the wrapper, then both hooks.
+    /// Installs the wrapper, then both hooks.
     pub fn install_hooks(&self) -> anyhow::Result<HooksOutcome> {
         self.require_sidecar(NOTIFY_SIDECAR)?;
         self.check_settings()?;
@@ -760,7 +759,7 @@ impl ClaudeInstaller {
         })
     }
 
-    /// Today's uninstall: only Kimbo's hook entries go, then the wrapper.
+    /// Uninstalls: only Kimbo's hook entries go, then the wrapper.
     /// A settings file that does not parse is left alone and the wrapper
     /// kept (hooks may still point at it).
     pub fn uninstall_hooks(&self) -> anyhow::Result<()> {
@@ -777,11 +776,11 @@ impl ClaudeInstaller {
         remove_if_there(&wrapper)
     }
 
-    /// Today's statusLine install. Without `force`, the user's own
+    /// Installs the statusLine. Without `force`, the user's own
     /// statusLine is kept and `AskFirst(command)` returned (nothing is
     /// written). With `force` it is saved to the backup first, then
     /// replaced, and `AskFirst(command)` is returned for what was
-    /// replaced. `AlreadyOurs` writes nothing, as today.
+    /// replaced. `AlreadyOurs` writes nothing.
     pub fn install_statusline(&self, force: bool) -> anyhow::Result<StatusLineAction> {
         let current = self.check_settings()?;
         let wrapper = self.statusline_wrapper_path();
@@ -851,7 +850,7 @@ impl ClaudeInstaller {
             .and_then(|s| serde_json::from_str(&s).ok())
     }
 
-    /// Today's statusLine removal, guarded: while the statusLine is
+    /// Removes the statusLine, guarded: while the statusLine is
     /// Kimbo's, the backup's goes back (or none is left); a statusLine the
     /// user set since stays. Then the wrapper and the backup go.
     pub fn uninstall_statusline(&self) -> anyhow::Result<()> {
@@ -871,7 +870,7 @@ impl ClaudeInstaller {
         remove_if_there(&self.backup_path())
     }
 
-    /// At launch (today's `rewrite_wrapper`): each wrapper that exists is
+    /// At launch: each wrapper that exists is
     /// rewritten to point at this app's helpers. Nothing is created. A
     /// wrapper whose helper is missing from this bundle is left as it is
     /// (logged), so it never points at a file that is not there.
@@ -917,17 +916,16 @@ fn remove_if_there(path: &Path) -> anyhow::Result<()> {
 /// The app's installer and what this run tried already.
 struct AutoInstall {
     installer: Arc<ClaudeInstaller>,
-    /// The statusLine is tried once a run, as today.
+    /// The statusLine is tried once a run.
     rate_attempted: bool,
-    /// The hooks are tried again on the next session after a failure, as
-    /// today.
+    /// The hooks are tried again on the next session after a failure.
     notify_attempted: bool,
 }
 
 impl Global for AutoInstall {}
 
 /// The folder of the bundled helpers: `Contents/MacOS` of the running
-/// bundle, else the executable's folder (a dev build, as today).
+/// bundle, else the executable's folder (a dev build).
 pub fn sidecar_dir(cx: &App) -> Option<PathBuf> {
     cx.path_for_auxiliary_executable(NOTIFY_SIDECAR)
         .ok()
@@ -953,7 +951,7 @@ pub fn start_from_bundle(cx: &mut App) {
 }
 
 /// Rewrites the wrappers that exist (off the UI thread), then installs on
-/// the first Claude session the monitor sees, by today's rules:
+/// the first Claude session the monitor sees:
 /// - the statusLine while "rate-limit display" is undecided: installed
 ///   (or already Kimbo's) turns it on with a success toast; the user's
 ///   own statusLine is kept, the setting becomes dismissed and an info
@@ -1121,7 +1119,7 @@ fn apply_notify(cx: &mut App, result: anyhow::Result<HooksOutcome>) {
 mod tests {
     use super::*;
 
-    // Today's claude_notifications.rs install_tests.
+    // Hook install.
 
     #[test]
     fn install_into_empty_settings_creates_both_hook_arrays() {
@@ -1211,7 +1209,7 @@ mod tests {
         assert_eq!(restored_v, original_v);
     }
 
-    /// Today treated text that does not parse as `{}` and wrote over it;
+    /// Kimbo 1 treated text that does not parse as `{}` and wrote over it;
     /// here it is refused (the controller's rule: never write a file that
     /// fails to parse).
     #[test]
@@ -1233,7 +1231,7 @@ mod tests {
         assert!(out.find("\"b\"").unwrap() < out.find("\"a\"").unwrap());
     }
 
-    // Today's status_tests.
+    // Hook status.
 
     #[test]
     fn missing_settings_is_not_installed() {
@@ -1277,7 +1275,7 @@ mod tests {
         );
     }
 
-    // Today's wrapper tests.
+    // Wrappers.
 
     #[test]
     fn render_wrapper_script_is_executable_sh_with_exec() {
@@ -1308,7 +1306,7 @@ mod tests {
         );
     }
 
-    // Today's claude_rate_limits.rs planner_tests.
+    // The statusLine plan.
 
     #[test]
     fn no_settings_file_means_install_silently() {
@@ -1354,14 +1352,14 @@ mod tests {
 
     #[test]
     fn malformed_settings_plan_install_silently() {
-        // Today's planner; the installer refuses the file before writing.
+        // The plan says install; the installer refuses the file before writing.
         assert_eq!(
             decide_statusline_action(Some("not json"), "/x/wrapper.sh"),
             StatusLineAction::InstallSilently
         );
     }
 
-    // Today's claude_rate_limits.rs install_tests.
+    // StatusLine install.
 
     #[test]
     fn install_into_empty_settings_creates_status_line() {

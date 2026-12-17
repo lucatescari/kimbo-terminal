@@ -298,8 +298,7 @@ struct ScrollbarState {
     drawn: Option<ScrollbarPaint>,
 }
 
-/// What a view writes into its engine once its shell has exited (today's
-/// app writes the same).
+/// What a view writes into its engine once its shell has exited.
 pub const PROCESS_EXITED: &[u8] = b"\r\n[Process exited]\r\n";
 
 /// What a view tells its tab.
@@ -671,7 +670,7 @@ impl TerminalView {
         let before = self.offset;
         self.offset = usize::try_from(target).unwrap_or(0);
         if delta != 0 {
-            // Task 21: a scroll shows the scrollbar (next frame).
+            // A scroll shows the scrollbar (next frame).
             self.scrollbar.poked = true;
         }
         if self.offset != before {
@@ -721,7 +720,7 @@ impl TerminalView {
         self.scroll_accum = 0.0;
     }
 
-    /// Clear buffer (⌘L), as today's `term.clear()`: the engine keeps the
+    /// Clear buffer (⌘L), as xterm.js's `term.clear()`: the engine keeps the
     /// cursor's row on top and drops the rest of the screen and the
     /// history (see `TerminalEngine::clear_buffer`); the view follows
     /// the bottom again and shapes every row anew. The selection ends
@@ -752,7 +751,7 @@ impl TerminalView {
         if self.cursor.blinking {
             cx.notify();
         }
-        // Typing or pasting ends the selection (xterm, today's app).
+        // Typing or pasting ends the selection, as in xterm.
         self.clear_selection(cx);
         self.pane.write(bytes)
     }
@@ -1041,8 +1040,8 @@ impl TerminalView {
         if !self.exit_reported {
             if let PaneState::Exited(code) = self.pane.state() {
                 self.exit_reported = true;
-                // As today's app (`terminal.ts`): the pane stays, with this
-                // line under the shell's last output. All of that output
+                // The pane stays, with this line under the shell's last
+                // output. All of that output
                 // was fed before the state became `Exited`.
                 self.pane.engine().feed(PROCESS_EXITED);
                 cx.emit(TerminalEvent::Exited(code));
@@ -1071,7 +1070,7 @@ impl TerminalView {
                     EngineEvent::RenderHold(false) => self.hold_started = None,
                     EngineEvent::InlineImage(img) => self.inline_image(img, &mut released, cx),
                     EngineEvent::ImagesCleared(tokens) => {
-                        // Ruling P6-3: clearing the screen removes the
+                        // Clearing the screen removes the
                         // images on it, as iTerm2 does.
                         for token in tokens {
                             if let Some(Some(image)) = self.images.take(token) {
@@ -1080,8 +1079,7 @@ impl TerminalView {
                         }
                         cx.notify();
                     }
-                    // Only with shell integration: today registers the
-                    // handlers only then.
+                    // Command marks count only with shell integration on.
                     EngineEvent::Command(_) if !self.options.shell_integration => {}
                     event @ (EngineEvent::Title(_)
                     | EngineEvent::Command(_)
@@ -1481,7 +1479,7 @@ impl TerminalView {
     /// an engine hold is answered at once, within the frame; the full
     /// decode runs on the background executor. An image Kimbo cannot draw
     /// prints its fallback line where it was (or, with no hold to answer,
-    /// at the cursor, as today's renderer writes it).
+    /// at the cursor).
     fn inline_image(
         &mut self,
         img: crate::engine::InlineImage,
@@ -1576,7 +1574,7 @@ impl TerminalView {
             }
             Err(refusal) => {
                 // Measured, then refused (corrupt past its header): the
-                // fallback line goes at the cursor, as today's renderer.
+                // fallback line goes at the cursor.
                 if self.images.take(token).is_none() {
                     return;
                 }
@@ -1684,7 +1682,7 @@ impl TerminalView {
             .and_then(|f| f.current_match())
             .is_some_and(|m| self.selection_is_match(m))
         {
-            // Ruling P4-9 selects the current match; it shows in
+            // Find selects the current match; it shows in
             // `match-current`, not under the selection colour.
             self.overlay_rows.clear();
             return OverlayPaint {
@@ -1830,7 +1828,7 @@ impl TerminalView {
             return;
         }
         if rows != self.grid.1 {
-            // A change of the row count ends the selection (today's app);
+            // A change of the row count ends the selection;
             // a width change keeps it.
             self.drop_selection();
         }

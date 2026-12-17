@@ -1,5 +1,4 @@
-//! Claude branches and forks, opened beside the pane (today's
-//! `claude-lineage.ts` and `claude-lineage-split.ts`).
+//! Claude branches and forks, opened beside the pane.
 //!
 //! The two commands leave different traces:
 //! - `/branch` moves the pane's own session from A to B, and B's
@@ -40,8 +39,7 @@ use crate::toast::Toast;
 use crate::KimboWindow;
 
 /// Longest `claude agents --json`, or the login shell that looks `claude`
-/// up, may take before its process group is killed (today's
-/// `AGENTS_PROBE_BUDGET`).
+/// up, may take before its process group is killed.
 pub const AGENTS_BUDGET: Duration = Duration::from_secs(5);
 /// Shortest gap between two agents listings: fork detection may lag a few
 /// seconds, a listing on every poll may not.
@@ -68,7 +66,7 @@ pub enum LineageEvent {
     },
 }
 
-/// Today's `classifyTransition`. `prev`: the session last seen in the
+/// Classifies a session change in a pane. `prev`: the session last seen in the
 /// pane (`None`: no opinion yet, so never a transition);
 /// `new_background`: background sessions that appeared since, already
 /// filtered to the pane's folder, oldest first.
@@ -318,7 +316,7 @@ impl LineageDeps for EnvDeps {
     }
 }
 
-/// Today's lineage watcher state.
+/// The lineage watcher state.
 #[derive(Default)]
 pub struct LineageWatcher {
     last_seen: HashMap<PaneId, String>,
@@ -477,7 +475,7 @@ pub fn lineage_command(event: &LineageEvent) -> Option<Vec<String>> {
     }
 }
 
-/// The info toast after the other side opened (today's copy).
+/// The info toast after the other side opened.
 pub fn lineage_toast(event: &LineageEvent, target: SplitTarget) -> Option<String> {
     let place = match target {
         SplitTarget::Tab => "a new tab",
@@ -732,7 +730,7 @@ mod tests {
         })
     }
 
-    // Today's classifyTransition cases.
+    // Transitions.
 
     #[test]
     fn classify_first_sighting_says_nothing() {
@@ -790,7 +788,7 @@ mod tests {
         );
     }
 
-    // Today's watcher cases.
+    // The watcher.
 
     #[test]
     fn first_sighting_never_splits() {

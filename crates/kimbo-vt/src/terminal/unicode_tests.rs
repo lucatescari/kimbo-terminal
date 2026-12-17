@@ -2147,7 +2147,7 @@ fn wrap_continuation_follows_ghosttys_sites() {
     assert!(!wrapped(&t, 0) && !continues(&t, 1));
 }
 
-/// The Task 9 review's reproducer: a region scroll moves a row that does
+/// A review's reproducer: a region scroll moves a row that does
 /// not continue a wrap under the still-wrapped row 0, so ECH at its start
 /// leaves row 0's spacer head alone (Ghostty's `splitCellBoundary` reads
 /// the moved row's own flag).

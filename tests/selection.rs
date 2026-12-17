@@ -969,10 +969,10 @@ async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// UI bugs, 5 (owner ruling): at a prompt the shell marks
-/// (OSC 133), the first ⌘A selects only the command line being typed and
-/// a second ⌘A the whole buffer. An engine that does not track the marks
-/// (the alacritty adapter) selects the whole buffer at once.
+/// At a prompt the shell marks (OSC 133), the first ⌘A selects only the
+/// command line being typed and a second ⌘A the whole buffer. An engine
+/// that does not track the marks (the alacritty adapter) selects the whole
+/// buffer at once.
 #[gpui::test]
 async fn cmd_a_selects_the_command_line_then_everything(cx: &mut TestAppContext) {
     install(

@@ -1,4 +1,4 @@
-//! Today's mascot animations (`src-ui/kimbo.css`), keyframe by keyframe:
+//! The mascot's animations, defined as CSS-style keyframes:
 //! the body's per-mood loop, the overlay glyphs' float paths and the
 //! bubble's pop. Pure functions of time; [`super::view`] draws them.
 //!
@@ -54,7 +54,7 @@ impl Ease {
     }
 }
 
-/// A 2D transform as CSS composes today's keyframes: translate, then
+/// A 2D transform as CSS composes the keyframes: translate, then
 /// rotate, then scale, about the element's centre. Lengths in px, the
 /// angle in degrees (positive turns clockwise).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,7 +201,7 @@ const SHAKE: [(f32, Transform); 4] = [
     (1.0, T0),
 ];
 
-/// `mood`'s body animation (today's `.kimbo.mood-*` rules).
+/// `mood`'s body animation.
 pub fn body(mood: Mood) -> BodyMotion {
     let m = |name, ms, ease, keys| BodyMotion {
         name,
@@ -222,7 +222,7 @@ pub fn body(mood: Mood) -> BodyMotion {
     }
 }
 
-/// The overlay glyphs (today's `OverlayKind`).
+/// The overlay glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OverlayKind {
     Heart,
@@ -243,7 +243,7 @@ pub enum Across {
     Right(f32),
 }
 
-/// An overlay's place, look and float path (`.kimbo-overlay.<kind>`).
+/// An overlay's place, look and float path.
 #[derive(Clone, Copy, Debug)]
 pub struct OverlaySpec {
     pub glyph: &'static str,

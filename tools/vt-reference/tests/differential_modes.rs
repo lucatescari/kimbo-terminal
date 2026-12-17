@@ -1,5 +1,5 @@
 //! Differential cases for modes, the alternate screen, tab stops, character
-//! sets, cursor style, reverse wrap and the resets (Task 7), through
+//! sets, cursor style, reverse wrap and the resets, through
 //! kimbo-vt and Ghostty.
 //!
 //! The dump covers the cursor (position, visibility, shape, blink), the

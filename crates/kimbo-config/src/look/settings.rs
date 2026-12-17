@@ -1,5 +1,5 @@
-//! Layered settings: kimbo's own `config.toml` wins per key over today's
-//! Kimbo `config.toml`, and today's old default font counts as never chosen.
+//! Layered settings: kimbo's own `config.toml` wins per key over Kimbo 1's
+//! `config.toml`, and Kimbo 1's old default font counts as never chosen.
 
 pub const GEIST_MONO: &str = "Geist Mono";
 pub const GEIST: &str = "Geist";
@@ -63,7 +63,7 @@ pub struct LookSettings {
     pub mascot: MascotSettings,
 }
 
-/// The family the Tauri app defaulted to.
+/// The family Kimbo 1 defaulted to.
 pub const JETBRAINS_MONO: &str = "JetBrains Mono";
 const OLD_FAMILY: &str = JETBRAINS_MONO;
 const OLD_SIZE: f64 = 14.0;
@@ -150,8 +150,8 @@ pub fn read_layered(own: Option<&str>, kimbo: Option<&str>) -> LookSettings {
     }
 }
 
-/// Whether `value` for `[table] key`, read from today's file, is one of
-/// today's old defaults, which count as never chosen.
+/// Whether `value` for `[table] key`, read from Kimbo 1's file, is one of
+/// its old defaults, which count as never chosen.
 fn is_old_default(table: &str, key: &str, value: &toml::Value) -> bool {
     table == "font"
         && match key {
@@ -165,9 +165,9 @@ fn is_old_default(table: &str, key: &str, value: &toml::Value) -> bool {
 /// The text kimbo's own `config.toml` should hold after the user
 /// picks `theme`. Arguments are the two current texts; no I/O.
 ///
-/// Own keys stay. Today's keys own does not set come along, except today's
+/// Own keys stay. Kimbo 1's keys own does not set come along, except its
 /// old font defaults: copied into the own file they would count as chosen
-/// ([`read_layered`] checks old defaults only in today's file). Then
+/// ([`read_layered`] checks old defaults only in Kimbo 1's file). Then
 /// `[theme] name` is `theme`. Reading the result with [`read_layered`]
 /// gives the same settings as before, with the new theme.
 pub fn own_config_with_theme(own: Option<&str>, kimbo: Option<&str>, theme: &str) -> String {
@@ -238,12 +238,12 @@ mod tests {
         assert_eq!(after.font, before.font, "old defaults stay unchosen");
         assert_eq!(after.font, TerminalFont::default());
         assert_eq!(after.mascot, before.mascot);
-        // The own file holds no old default, and today's file alone gives
+        // The own file holds no old default, and Kimbo 1's file alone gives
         // the same look as both.
         assert!(!own.contains("JetBrains Mono"), "{own}");
         assert_eq!(read_layered(Some(&own), None), after);
 
-        // Chosen values from today's file come along; own keys win.
+        // Chosen values from Kimbo 1's file come along; own keys win.
         let kimbo = "[font]\nfamily = \"Fira Code\"\nsize = 16.0\n";
         let own = own_config_with_theme(Some("[font]\nsize = 20.0\n"), Some(kimbo), "nord");
         let s = read_layered(Some(&own), None);

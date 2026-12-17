@@ -8,7 +8,7 @@
 //! validates its items. Nothing is posted to the OS: no `CGEventPost`, no
 //! System Events.
 //!
-//! No test writes the general pasteboard (it is the owner's clipboard):
+//! No test writes the general pasteboard (it is the user's clipboard):
 //! the ⌘C test only reads its `changeCount`.
 //!
 //! Every pane prints what its setup prints, then runs `stty raw -echo;
