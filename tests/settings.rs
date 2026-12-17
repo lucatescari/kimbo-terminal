@@ -245,10 +245,6 @@ fn scrim_point(vcx: &mut VisualTestContext) -> gpui::Point<Pixels> {
     point(dialog.left() / 2.0, dialog.center().y)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[gpui::test]
 async fn cmd_comma_toggles_settings(cx: &mut TestAppContext) {
     install(cx);
@@ -693,10 +689,6 @@ async fn tab_moves_focus_through_controls(cx: &mut TestAppContext) {
     assert!(!focused(&mut vcx, &front));
 }
 
-// ---------------------------------------------------------------------------
-// The page switch, the palette over Settings, the scrim
-// ---------------------------------------------------------------------------
-
 /// A palette row's page action switches an open dialog (no toggle), and
 /// ⌘K over Settings replaces it with the palette: the
 /// palette's field has the keys, and typed letters reach it, not the
@@ -875,10 +867,6 @@ async fn wheel_over_settings_never_scrolls_the_terminal(cx: &mut TestAppContext)
     wheel(&mut vcx, scrim, 5.0);
     assert!(offset(&mut vcx) > 0, "closed, the wheel scrolls back");
 }
-
-// ---------------------------------------------------------------------------
-// The welcome popup
-// ---------------------------------------------------------------------------
 
 fn welcome(
     vcx: &mut VisualTestContext,
@@ -1155,10 +1143,6 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     assert!(!has(&rows, "zzz"), "the terminal got nothing: {rows:#?}");
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
-
-// ---------------------------------------------------------------------------
-// The General page
-// ---------------------------------------------------------------------------
 
 const GENERAL_ROWS: [&str; 7] = [
     "Open on launch",
@@ -1585,10 +1569,6 @@ async fn closing_the_window_mid_drag_restores_the_saved_opacity(cx: &mut TestApp
     assert_eq!(saves_run(&mut vcx_b), saves, "nothing saved");
 }
 
-// ---------------------------------------------------------------------------
-// The Appearance page
-// ---------------------------------------------------------------------------
-
 /// Settings open at Appearance in the board's window size.
 fn open_appearance(
     vcx: &mut VisualTestContext,
@@ -1849,10 +1829,6 @@ async fn notification_position_moves_visible_toasts(cx: &mut TestAppContext) {
     assert_eq!(own_config(&home).toast.position, "top");
 }
 
-// ---------------------------------------------------------------------------
-// The Font page
-// ---------------------------------------------------------------------------
-
 /// Settings open at Font in the board's window size.
 fn open_font(
     vcx: &mut VisualTestContext,
@@ -2063,10 +2039,6 @@ async fn tab_reaches_a_switch_and_space_toggles_it(cx: &mut TestAppContext) {
         "the page knows its switch has the keys"
     );
 }
-
-// ---------------------------------------------------------------------------
-// The Keybinds page and key capture
-// ---------------------------------------------------------------------------
 
 const PROMPT: &str = "Press keys…";
 
@@ -2452,8 +2424,6 @@ async fn reset_restores_every_shortcut(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, a), 2, "⌘T opens a tab again");
 }
 
-// ---- Workspaces page ---------------------------------------------------
-
 fn open_workspaces(
     vcx: &mut VisualTestContext,
     handle: WindowHandle<KimboWindow>,
@@ -2815,8 +2785,6 @@ async fn a_vanishing_focused_row_keeps_settings_open(cx: &mut TestAppContext) {
     assert!(settings(&mut vcx, a).is_none(), "⌘T closes Settings");
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-// ---- Kimbo, Claude Code and About pages ----------------------------------
 
 fn open_page(
     vcx: &mut VisualTestContext,
@@ -3823,10 +3791,6 @@ async fn advanced_row_installs(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&link).unwrap(), "today's kimbo");
 }
 
-// ---------------------------------------------------------------------------
-// Keys under a dialog: activation refocus, and the welcome without Settings
-// ---------------------------------------------------------------------------
-
 /// A window whose pane records every byte it gets (raw tty) in the
 /// returned file, once its `cat` runs.
 async fn recording_window(
@@ -3960,11 +3924,9 @@ async fn keys_never_reach_the_terminal_under_the_welcome(cx: &mut TestAppContext
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
 }
 
-// ---- Order: every page follows Kimbo 1's Settings -------------------------
-
 /// Every page, section and row follows Kimbo 1's Settings, the page list
 /// too. The differences kept on purpose are only settings that Kimbo 1
-/// does not have: Appearance's "App icon" row and "Choose
+/// does not have: Appearance's "App icon" row, the Kimbo page's "Choose
 /// your Kimbo" section,
 /// Advanced's "Command line" section and About's "Update channel" and
 /// "Releases" rows. Kimbo 1's "Tab style" row
@@ -4089,8 +4051,6 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
     }
 }
 
-// ---- App icon ----------------------------------------------------------------
-
 /// Settings > Appearance > App icon: Dark saves `appIcon` in the own
 /// ui-prefs.json and hands Dark to the platform icon seam (AppKit's
 /// `applicationIconImage` in the app); Automatic hands the icon back.
@@ -4134,8 +4094,6 @@ async fn app_icon_light_is_set_at_launch(cx: &mut TestAppContext) {
     });
     assert_eq!(*set.lock().unwrap(), [AppIcon::Light]);
 }
-
-// ---- Choose your Kimbo ------------------------------------------------------
 
 /// A second skin made of the bundled pictures, each expression showing
 /// another one, so a switch shows in what the mascot draws.
@@ -4207,7 +4165,7 @@ async fn choosing_a_skin_switches_the_mascot_in_both_windows(cx: &mut TestAppCon
 }
 
 /// On a page longer than the dialog (Keybinds), the description keeps its
-/// gap below: the first section label and row start at least 24 px under
+/// gap below: the first section label and row start at least 36 px under
 /// it. The scrolling column used to squeeze that gap to zero.
 #[gpui::test]
 async fn a_long_page_keeps_the_gap_under_its_description(cx: &mut TestAppContext) {

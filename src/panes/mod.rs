@@ -78,12 +78,10 @@ impl PaneGroup {
         }
     }
 
-    /// The focused pane.
     pub fn active(&self) -> PaneId {
         self.active
     }
 
-    /// The focused pane's view.
     pub fn active_view(&self) -> &Entity<TerminalView> {
         &self.panes[&self.active].view
     }
@@ -92,7 +90,6 @@ impl PaneGroup {
         self.panes.get(&id).map(|slot| &slot.view)
     }
 
-    /// The panes in tree order.
     pub fn ids(&self) -> Vec<PaneId> {
         self.tree.leaves()
     }
@@ -109,7 +106,6 @@ impl PaneGroup {
         &self.tree
     }
 
-    /// Sets split `split`'s ratio ([`PaneTree::set_ratio`]).
     pub(crate) fn set_ratio(&mut self, split: SplitId, ratio: f32) -> bool {
         self.tree.set_ratio(split, ratio)
     }
@@ -218,7 +214,6 @@ impl PaneGroup {
         self.panes.get(&id)?.flash.as_ref().map(|(until, _)| *until)
     }
 
-    /// Pane `id`'s badge, if any.
     pub fn pane_badge(&self, id: PaneId) -> Option<Badge> {
         self.panes.get(&id)?.badge
     }

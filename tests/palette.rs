@@ -324,10 +324,6 @@ fn run_command(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>, l
     );
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[gpui::test]
 async fn cmd_k_opens_with_all_commands_grouped(cx: &mut TestAppContext) {
     install(cx);
@@ -504,7 +500,7 @@ async fn commands_without_a_handler_are_dimmed_and_stay_open(cx: &mut TestAppCon
     vcx.simulate_keystrokes("cmd-k");
     draw(&mut vcx);
     let p = open_palette(&mut vcx, handle);
-    // Every command has a handler since plans 3 and 4; Copy's applies only
+    // Every command has a handler; Copy's applies only
     // while text is selected, so with nothing selected it is the one
     // dimmed row.
     let copy = row_of(&mut vcx, &p, "Copy selection");
@@ -670,7 +666,7 @@ async fn hover_selects_only_after_a_real_mouse_move(cx: &mut TestAppContext) {
     assert_eq!(pane_ids(&mut vcx, handle).len(), 2);
 }
 
-/// Review Focus 1: a command key pressed with the palette open runs once,
+/// A command key pressed with the palette open runs once,
 /// on the window behind, and the palette closes because the focus left it.
 #[gpui::test]
 async fn command_key_with_palette_open_runs_once_and_closes(cx: &mut TestAppContext) {
@@ -893,10 +889,6 @@ async fn a_press_on_the_scrim_closes_and_reaches_nothing(cx: &mut TestAppContext
     expect_no_bytes(&mut vcx, &view, "a press on the scrim");
 }
 
-// ---------------------------------------------------------------------------
-// Projects and Tabs modes
-// ---------------------------------------------------------------------------
-
 /// Runs every line typed as a shell command (echo off), so `pwd` shows the
 /// pane's folder and `printf` sets a title.
 const EVAL_SCRIPT: &str = "stty -echo; printf \"$0\"; while IFS= read -r l; do eval \"$l\"; done";
@@ -1075,7 +1067,7 @@ async fn chips_and_tab_switch_modes(cx: &mut TestAppContext) {
     }
 }
 
-/// Review Focus 4: a scan that ends after the palette left Projects mode
+/// A scan that ends after the palette left Projects mode
 /// is kept but not shown; one that ends after the palette closed goes
 /// nowhere.
 #[gpui::test]
@@ -1248,10 +1240,6 @@ async fn tabs_mode_survives_a_tab_closing(cx: &mut TestAppContext) {
     assert_eq!(front_tab(&mut vcx, handle), 0);
 }
 
-// ---------------------------------------------------------------------------
-// Themes mode
-// ---------------------------------------------------------------------------
-
 /// [`install`] plus the settings store and the theme library over the
 /// temporary `HOME` (the built-in themes only).
 fn install_themes(cx: &mut TestAppContext) {
@@ -1376,7 +1364,7 @@ async fn enter_applies_the_theme_in_every_window(cx: &mut TestAppContext) {
     let dark_bg = terminal_bg(&mut vcx_b, b);
 
     let p = open_themes(&mut vcx_a, a);
-    // Moving the selection previews nothing (decision 5), in either window.
+    // Moving the selection previews nothing, in either window.
     vcx_a.simulate_keystrokes("down down");
     draw(&mut vcx_a);
     assert_eq!(

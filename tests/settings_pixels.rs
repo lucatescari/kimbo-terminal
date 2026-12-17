@@ -409,9 +409,8 @@ fn scrim_covers_the_window() {
             let slug = &theme.slug;
             let scale = scale_factor(cx, window);
             let after = frame(cx, window);
-            // (100, 700) is the board's point, but the dialog's 0 24 64
-            // shadow reaches it (80 px from the dialog) and darkens it by 2
-            // levels in Kimbo Light; (40, 700) is past the shadow.
+            // Both points are far from the dialog, past its shadow, so only
+            // the scrim darkens them.
             for (x, y) in [(40.0, 700.0), (1200.0, 60.0)] {
                 assert_within(
                     px_at(&after, scale, x, y),
@@ -866,7 +865,7 @@ fn coming_soon_tag_and_dimmed_control() {
 
 /// The Claude Code page on Metal: an on switch is accent; the rate-limit
 /// switch (off) is drawn plain; the sound switch is dimmed while both
-/// notifications are off; the hooks status is drawn in the row.
+/// notifications are off; the hooks status is drawn in the content.
 fn claude_page_rows_and_dimmed_controls() {
     for_themes(
         "claude",
@@ -1040,8 +1039,8 @@ fn welcome_where_the_board_has_it() {
         );
         let card_surface = |x: f32, y: f32| surface_of(t, px_at(&before, scale, x, y));
         // The logo: 44 px, after the 1 px edge and the 28 px pad. It is
-        // the app icon now (was an accent tile with `>_<`): its light
-        // frame at the left edge, its dark screen inside.
+        // the app icon: its light frame at the left edge, its dark screen
+        // inside.
         let logo = bounds(window, "welcome-logo");
         assert_eq!(
             (left(logo), top(logo), f32::from(logo.size.width)),
@@ -1282,8 +1281,7 @@ fn icon_drawn(
 }
 
 /// The About page's icon box shows the app icon's PNG, not text: its
-/// light frame near the top left corner and its dark screen inside (the
-/// old box was an accent tile with `>_<`).
+/// light frame near the top left corner and its dark screen inside.
 fn about_icon_is_the_app_icon() {
     for_themes(
         "about-icon",
@@ -1321,8 +1319,6 @@ fn about_icon_is_the_app_icon() {
         },
     );
 }
-
-// ---- The kit's motion in real frames ----------------------------------------
 
 /// Turns the kit's motion on (the suite runs reduced) for the window in
 /// front, which is active, so it may move.

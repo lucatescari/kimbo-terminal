@@ -372,12 +372,10 @@ impl Mascot {
         }
     }
 
-    /// The mood showing now.
     pub fn mood(&self) -> Mood {
         self.machine.current()
     }
 
-    /// Hidden in this window by the menu.
     pub fn hidden(&self) -> bool {
         self.hidden
     }
@@ -399,7 +397,6 @@ impl Mascot {
         self.shown_source
     }
 
-    /// How many frames the badge's motion has drawn so far.
     pub fn motion_frames(&self) -> u64 {
         self.motion_frames.get()
     }

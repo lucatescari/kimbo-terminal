@@ -186,7 +186,6 @@ impl TitleBar {
         true
     }
 
-    /// The active tab's name as the bar shows it.
     pub fn title(&self) -> &SharedString {
         &self.title
     }

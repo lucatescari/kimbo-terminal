@@ -119,7 +119,6 @@ impl<'a> RowRef<'a> {
         self.page.grapheme(id)
     }
 
-    /// The hyperlink on column `x`, if any.
     pub fn hyperlink(&self, x: u16) -> Option<&'a Hyperlink> {
         self.page.hyperlink(self.row, x)
     }

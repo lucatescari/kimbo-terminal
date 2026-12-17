@@ -37,7 +37,7 @@ const KEEP_HELD_CAPACITY: usize = 64 * 1024;
 
 /// kimbo-vt as a [`TerminalEngine`].
 ///
-/// It does the engine duties of the stage 1 report itself: cell pixel size,
+/// It does the engine duties itself: cell pixel size,
 /// default colours and colour scheme are set in [`KimboVtEngine::new`]; the
 /// cell size again on every [`TerminalEngine::resize`], the colours and
 /// scheme on every [`TerminalEngine::set_theme_colors`]; and every call that can
@@ -86,7 +86,7 @@ impl KimboVtEngine {
             held_pos: 0,
             hold_started: None,
         };
-        // Stage 1 duties before the first PTY read: cell size (size
+        // Before the first PTY read: cell size (size
         // reports), then colours and colour scheme (OSC 10 to 12, DSR 996).
         engine
             .term

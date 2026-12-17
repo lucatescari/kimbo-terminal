@@ -85,7 +85,6 @@ pub struct DumpCell {
 }
 
 impl DumpCell {
-    /// An empty, unstyled, narrow cell.
     pub fn blank() -> Self {
         DumpCell {
             text: String::new(),

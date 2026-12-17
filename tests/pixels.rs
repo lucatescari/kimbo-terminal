@@ -211,10 +211,6 @@ fn two_windows_keep_independent_focus_state() {
     check(&mut cx, b, false, "B");
 }
 
-// ---------------------------------------------------------------------------
-// Glyphs and theme recolour, in pixels.
-// ---------------------------------------------------------------------------
-
 /// Whether a light-local logical point is inside a glyph's ink.
 type Coverage = Box<dyn Fn((f32, f32)) -> bool>;
 
@@ -486,10 +482,6 @@ fn device_size(size: Size<gpui::Pixels>, scale: f32) -> (u32, u32) {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Fullscreen round trip on a real NSWindow.
-// ---------------------------------------------------------------------------
-
 /// Hard limit for the whole app test. A watchdog thread ends the process with
 /// a failure if it is exceeded, so a stuck transition cannot hang CI.
 const APP_TEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -657,10 +649,6 @@ async fn settle(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) -> Result<
             .await;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Runner.
-// ---------------------------------------------------------------------------
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();

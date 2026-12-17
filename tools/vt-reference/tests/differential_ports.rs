@@ -137,8 +137,8 @@ fn single_row_steps() -> (Vec<u8>, Vec<u8>) {
 /// `a`s); kimbo-vt keeps no history, so one `a` is left. The same
 /// page-granular pruning as the "alt ED 22" entry; both are accepted
 /// differences. The `differences.toml` entry of kind `steps` records the
-/// exact lines; every other compared step (the linefeeds and the `b` after the
-/// resize) must agree.
+/// exact lines for each compared step that differs (after widening, and at the
+/// end).
 #[test]
 fn zero_scrollback_reflow() {
     let (bytes, lfs) = single_row_steps();

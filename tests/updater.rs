@@ -389,10 +389,6 @@ fn planted_part_symlink_is_not_followed() {
     let _ = std::fs::remove_dir_all(&outside);
 }
 
-// ---------------------------------------------------------------------------
-// The shared state, the About page, the launch toast, installing
-// ---------------------------------------------------------------------------
-
 #[path = "support/update_server.rs"]
 mod update_server;
 

@@ -24,7 +24,6 @@ use crate::settings_ui::capture::{KeyCapture, PROMPT};
 use crate::settings_ui::SettingsView;
 
 const RESET: &str = "Reset to defaults";
-/// The board's ghost button height.
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The gpui group of action `id`'s row, which its cap brightens with.
 fn row_group(id: &str) -> SharedString {

@@ -119,7 +119,6 @@ pub enum WelcomeEvent {
     Dismiss { never_again: bool },
 }
 
-/// The welcome popup of one window.
 pub struct WelcomeView {
     focus: FocusHandle,
     never: FocusHandle,

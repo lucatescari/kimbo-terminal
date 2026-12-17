@@ -67,8 +67,7 @@ impl CommunityCache {
     }
 
     /// Returns a cached index if it's fresh (`< CACHE_TTL`). Does not hit the
-    /// network. Public so the command layer can decide whether to skip the
-    /// spawned fetch.
+    /// network.
     pub fn get_fresh(&self) -> Option<CommunityIndex> {
         let guard = self.inner.lock().ok()?;
         match &guard.value {

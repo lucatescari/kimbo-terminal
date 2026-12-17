@@ -446,8 +446,6 @@ fn osc_colour_interactions() {
 
 #[test]
 fn osc_4_query_reply_matches_ghostty() {
-    // The brief's check: the bytes kimbo-vt writes are the bytes Ghostty
-    // writes.
     let query = "\x1b]4;1;?\x07";
     let ghostty = ghostty_pty_output(20, 4, query.as_bytes());
     assert_eq!(

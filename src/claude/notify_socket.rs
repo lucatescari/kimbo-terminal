@@ -1,6 +1,6 @@
 //! The notify socket, `~/.kimbo/notify.sock` (Kimbo 1's path): Claude's hook sidecar
 //! (`kimbo-claude-notify`) writes one JSON line per event, and the event
-//! goes to [`crate::claude::notify::deliver`]. Crossover build only.
+//! goes to [`crate::claude::notify::deliver`].
 //!
 //! Every peer is untrusted, so:
 //! - the folder is ours and 0700 (made so, or tightened; a symlink or a

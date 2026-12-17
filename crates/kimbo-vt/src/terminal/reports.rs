@@ -455,8 +455,8 @@ impl Core {
         self.events.push(Event::RenderHold(enabled));
     }
 
-    /// Whether a hold is in progress, then clear it with its end reported:
-    /// what a resize and a full reset do.
+    /// End a synchronized output hold if one is in progress, reporting its
+    /// end. A resize does this.
     pub(crate) fn end_synchronized_with_event(&mut self) {
         if self.modes.get(Mode::SynchronizedOutput) {
             self.modes.set(Mode::SynchronizedOutput, false);

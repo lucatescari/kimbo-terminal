@@ -15,7 +15,6 @@ pub fn read_account_email_from(claude_json_path: &Path) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Resolve the default Claude config path (`$HOME/.claude.json`).
 pub fn default_claude_json_path() -> Option<std::path::PathBuf> {
     dirs::home_dir().map(|h| h.join(".claude.json"))
 }

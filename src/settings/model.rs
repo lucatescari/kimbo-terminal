@@ -76,8 +76,8 @@ pub struct UiPrefs {
     /// in a split, as in Kimbo 1.
     pub pane_border_always: bool,
     /// Each tab only as wide as its number, name, dot and close button
-    /// need, never wider than the shared width (`tabsFitTitles`, Kimbo
-    /// Next only). Off: every tab is as wide as the others.
+    /// need, never wider than the shared width (`tabsFitTitles`, new in
+    /// Kimbo 2). Off: every tab is as wide as the others.
     pub tabs_fit_titles: bool,
 }
 
@@ -130,9 +130,11 @@ fn tri_from(v: &Value) -> Option<Tri> {
     }
 }
 
-/// Every key [`prefs_to_json`] can write. A key not listed here is the
-/// user's or another Kimbo's (Kimbo 1's `tabStyle`, say) and is kept as it is
-/// when the file is written ([`prefs_bytes`]).
+/// Keys [`prefs_to_json`] writes, dropped from the old file before the
+/// merge in [`prefs_bytes`]. A key not listed here is the user's or another
+/// Kimbo's (Kimbo 1's `tabStyle`, say) and is kept as it is. `paneBorderAlways`
+/// and `tabsFitTitles` are written too but not listed: the merge overwrites
+/// them anyway.
 pub const PREF_KEYS: &[&str] = &[
     "density",
     "confirmQuit",

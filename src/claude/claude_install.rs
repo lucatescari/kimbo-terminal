@@ -72,18 +72,13 @@ const STATUSLINE_BACKUP_FILE: &str = "claude-statusline-backup.json";
 /// The bundled helpers, in `Contents/MacOS`.
 pub const NOTIFY_SIDECAR: &str = "kimbo-claude-notify";
 pub const STATUSLINE_SIDECAR: &str = "kimbo-claude-statusline";
-/// The wrappers' mode.
 const WRAPPER_MODE: u32 = 0o755;
-/// A new `settings.json`'s mode.
 const NEW_SETTINGS_MODE: u32 = 0o644;
 /// The largest `settings.json` (or backup) read; a larger one is refused.
 const SETTINGS_CAP: u64 = 4 * 1024 * 1024;
 /// How many times a settings edit is made again when the file changed
 /// under it.
 const SETTINGS_RETRIES: usize = 2;
-
-// ---------------------------------------------------------------------
-// Pure functions over the settings text.
 
 /// The settings as a JSON object: absent or blank is `{}`; text that does
 /// not parse, or whose root is not an object, is an error (never treated
@@ -324,9 +319,6 @@ pub fn uninstall_statusline_from_settings(
     }
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
-
-// ---------------------------------------------------------------------
-// Files.
 
 /// `O_NONBLOCK` and `O_NOFOLLOW` from `<fcntl.h>`.
 #[cfg(target_vendor = "apple")]
@@ -909,9 +901,6 @@ fn remove_if_there(path: &Path) -> anyhow::Result<()> {
         Err(e) => Err(anyhow::Error::from(e).context(format!("removing {}", path.display()))),
     }
 }
-
-// ---------------------------------------------------------------------
-// Auto-install on the first Claude session of a run.
 
 /// The app's installer and what this run tried already.
 struct AutoInstall {

@@ -469,7 +469,7 @@ async fn escape_closes_listbox_then_settings(cx: &mut AsyncApp) -> TestResult {
         .await
 }
 
-/// Review Focus 3: while a capture runs on Close pane, ⌘T, ⌘W and ⌘Q act
+/// While a capture runs on Close pane, ⌘T, ⌘W and ⌘Q act
 /// through neither the keymap nor the menu bar's key equivalents: no tab
 /// opens, no pane closes, the window stays, no quit is asked for and no
 /// program reads a byte. Every ⌘ chord ends a capture, so each

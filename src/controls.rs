@@ -11,7 +11,6 @@
 
 use gpui::{AnyWindowHandle, App, Global, Window};
 
-/// One request to the window manager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowControl {
     /// Begin a native window drag from the current mouse-down event.

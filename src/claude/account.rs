@@ -26,7 +26,6 @@ pub(crate) const AUTH_STATUS_CAP: usize = 64 * 1024;
 /// holds every project's history, so it can run to megabytes.
 const CLAUDE_JSON_CAP: u64 = 32 * 1024 * 1024;
 
-/// Who is logged in to Claude Code.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccountInfo {
     pub logged_in: bool,

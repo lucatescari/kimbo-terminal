@@ -437,7 +437,6 @@ async fn double_click_on_empty_tab_row_calls_titlebar_double_click_once(cx: &mut
 
 /// The Split pane and Settings buttons and the tab are controls: a press
 /// on them never moves the window.
-/// The two title bar buttons do nothing yet (phase 2).
 #[gpui::test]
 async fn presses_on_chrome_controls_do_not_move_the_window(cx: &mut TestAppContext) {
     install(cx);
@@ -571,7 +570,7 @@ async fn glyph_box_matches_light_bounds_while_focused(cx: &mut TestAppContext) {
 
 /// The drag region follows the window width. After shrinking to 600 x 400 a
 /// press near the new right edge starts a move, a press on any light does
-/// not, and a press past the old 900 px width hits nothing. After growing to
+/// not, and a press past the new 600 px width hits nothing. After growing to
 /// 1200 x 800 a press near the new right edge starts a move too.
 #[gpui::test]
 async fn drag_region_follows_resize(cx: &mut TestAppContext) {
@@ -636,8 +635,8 @@ async fn drag_region_follows_resize(cx: &mut TestAppContext) {
 
 /// ⌘M, ⌃⌘F and ⌘W, typed through gpui's keyboard input (keymap and key
 /// dispatch, no System Events), reach the window manager for the window
-/// they were typed in, and only that one. (⌘W is Close Tab; on a window's
-/// only tab it closes the window.)
+/// they were typed in, and only that one. (In a window with one tab and one
+/// pane, ⌘W closes the window.)
 #[gpui::test]
 async fn window_shortcuts_reach_the_window_controls(cx: &mut TestAppContext) {
     install(cx);

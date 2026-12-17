@@ -3,10 +3,6 @@ use serial_test::serial;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
-// -----------------------------------------------------------------------
-// Shared helpers for the process-lifecycle tests below.
-// -----------------------------------------------------------------------
-
 /// Best-effort "is this PID still alive?" at THIS instant. `kill(pid, 0)`
 /// returns 0 for running AND zombie processes; we also try to reap any
 /// zombie we might own so the follow-up call sees a true disappearance.
@@ -184,9 +180,8 @@ fn test_pty_resize() {
     session.resize(120, 40); // Should not panic
 }
 
-/// The child's environment is set up between `fork()` and `exec()`, which is
-/// the one place in the codebase where only async-signal-safe work is legal.
-/// Whatever mechanism is used there, these two properties must hold: Kimbo's
+/// The child's environment is built in the parent and passed to `execve`.
+/// Whatever mechanism is used, these two properties must hold: Kimbo's
 /// own identity reaches the shell, and nothing the parent had is lost.
 #[test]
 #[serial(pty)]
@@ -335,10 +330,8 @@ fn cwd_tracks_cd_across_shells() {
     assert!(tested > 0, "no candidate shells found to test");
 }
 
-// ========================================================================
-// Process-lifecycle tests — the actual regression guards for "npm run dev
-// stays running after Cmd+W closes the pane".
-// ========================================================================
+// Process-lifecycle tests: the regression guards for "npm run dev stays
+// running after Cmd+W closes the pane".
 
 /// When PtySession drops, an idle shell must die. This is the trivial
 /// baseline: no foreground job running, only the shell exists, SIGHUP to
@@ -633,20 +626,16 @@ fn is_busy_distinguishes_idle_shell_from_running_foreground_job() {
     );
 }
 
-// -----------------------------------------------------------------------
-// Explicit kill_tree() tests — verify the kill works on the real production
-// usage pattern: kill_tree first, then drop the session (which closes the
-// master fd via OwnedFd's destructor). This mirrors PtyManager::close,
-// which calls session.kill_tree() before sessions.remove() drops the
-// session.
+// Explicit kill_tree() tests: the production usage pattern is kill_tree
+// first, then drop the session (which closes the master fd via OwnedFd's
+// destructor).
 //
 // kill_tree alone (without dropping the session) deliberately does NOT
-// close the master fd — see the doc comment on PtySession::kill_tree.
-// In production a reader thread in PtyManager continuously drains the
-// master, so the shell never blocks on PTY-write and SIGHUP delivers
-// promptly. The test mimics that draining indirectly by closing the fd
-// (via drop), which delivers EIO to the slave.
-// -----------------------------------------------------------------------
+// close the master fd, see the doc comment on PtySession::kill_tree.
+// In production a pane's reader thread continuously drains the master, so
+// the shell never blocks on PTY-write and SIGHUP delivers promptly. The
+// test mimics that draining indirectly by closing the fd (via drop), which
+// delivers EIO to the slave.
 
 #[test]
 #[serial(pty)]
@@ -669,7 +658,7 @@ fn kill_tree_terminates_shell_and_backgrounded_descendant() {
     assert!(is_alive(sleep_pid), "sleep alive before kill_tree");
 
     session.kill_tree();
-    drop(session); // closes master fd — mirrors PtyManager::close's sessions.remove
+    drop(session); // closes master fd
 
     // SIGHUP fires sync, SIGKILL escalates after 150 ms. 1s slack for CI.
     assert!(
@@ -761,9 +750,7 @@ fn command_arguments_are_not_interpreted_by_the_shell() {
     );
 }
 
-// -----------------------------------------------------------------------
 // PtyOptions and try_wait: what kimbo's Pane needs on top of `new`.
-// -----------------------------------------------------------------------
 
 /// A temp HOME so no test reads the user's shell config.
 fn temp_home(tag: &str) -> std::path::PathBuf {

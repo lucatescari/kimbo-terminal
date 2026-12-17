@@ -80,9 +80,7 @@ pub const CHIPS_CONTEXT: &str = "Chips";
 actions!(
     widgets,
     [
-        /// Focus the next tab stop.
         FocusNext,
-        /// Focus the previous tab stop.
         FocusPrev,
         /// Flip a switch (space, enter).
         Toggle,
@@ -149,8 +147,6 @@ pub(crate) fn context(own: &str) -> KeyContext {
 
 type BoolHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-
-// ---- Switch ----------------------------------------------------------------
 
 /// A 36 x 20 switch. Click, Space or Enter flips it; a disabled one does
 /// nothing and is no tab stop. Debug selector `switch:<aria label>`.
@@ -362,8 +358,6 @@ pub(crate) fn track_pointer<E: StatefulInteractiveElement>(
         set(&out, cx, &|m| m.pressed = false)
     })
 }
-
-// ---- Button ----------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -581,8 +575,6 @@ fn button_fill(
     }
 }
 
-// ---- App icon -------------------------------------------------------------
-
 /// The app's own icon (the bundled [`crate::look::APP_ICON`] PNG) at
 /// `size`, corners rounded by `radius`: wherever Kimbo the app is meant.
 /// Where the character is meant, the mascot's pictures are used instead.
@@ -598,8 +590,6 @@ pub fn app_icon(size: f32, radius: f32) -> Div {
                 .rounded(px(radius)),
         )
 }
-
-// ---- Icon button ------------------------------------------------------------
 
 /// A square icon button: a 16 px icon in `fg-2`, its `hover` and `active`
 /// fills fading in, the focus ring for keyboard focus. Click, Space or
@@ -744,8 +734,6 @@ pub fn dimmed(el: impl IntoElement, disabled: bool) -> gpui::AnyElement {
         el.into_any_element()
     }
 }
-
-// ---- Segmented control -----------------------------------------------------
 
 type SelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
@@ -1029,8 +1017,6 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
     }
 }
 
-// ---- Checkbox ----------------------------------------------------------------
-
 /// A checkbox's box, 16 square: `on` of the way ticked (its `accent` fill
 /// and the check fade in, its edge turns `accent`) and `ring` of the way
 /// into its focus ring. The owner keeps the motion and the handlers.
@@ -1057,8 +1043,6 @@ pub fn checkbox_box(look: &crate::look::Look, on: f32, ring: f32) -> Div {
 /// A checkbox's size and corner radius.
 pub const CHECKBOX_SIZE: f32 = 16.0;
 pub const CHECKBOX_RADIUS: f32 = 4.0;
-
-// ---- Layout pieces ---------------------------------------------------------
 
 /// A settings row's vertical padding: 10 / 14 / 18.
 pub fn density_row_pad(d: Density) -> f32 {

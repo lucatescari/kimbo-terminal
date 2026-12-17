@@ -75,7 +75,6 @@ impl Milestones {
         m(bubble, Mood::Wave)
     }
 
-    /// Consults the counters for the incoming event.
     pub fn on_event(&mut self, e: KimboEvent, current: Mood, now: Now) -> Option<Milestone> {
         if let Some(up) = self.check_uptime(now) {
             return Some(up);

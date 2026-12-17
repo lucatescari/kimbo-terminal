@@ -641,7 +641,6 @@ impl TerminalView {
         &self.focus_handle
     }
 
-    /// The size of one cell in logical pixels.
     pub fn cell_size(&self) -> Size<Pixels> {
         self.metrics.cell_size()
     }
@@ -873,7 +872,6 @@ impl TerminalView {
         self.fit_to_window
     }
 
-    /// Frames drawn so far.
     pub fn frames_drawn(&self) -> u64 {
         self.frames
     }
@@ -985,7 +983,6 @@ impl TerminalView {
         self.cursor_drawn.1
     }
 
-    /// The [`TerminalOptions`] this view holds.
     pub fn options(&self) -> &TerminalOptions {
         &self.options
     }

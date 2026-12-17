@@ -22,8 +22,8 @@
 //!   `terminal::osc_color`). A cancelled OSC (`osc_end` with 0x18 or 0x1A)
 //!   is never dispatched.
 //! * DCS: XTGETTCAP and DECRQSS are answered (`terminal::dcs`); other DCS
-//!   strings are dropped. APC strings are dropped (kitty graphics come in a
-//!   later stage).
+//!   strings are dropped. APC strings are dropped, except kitty graphics
+//!   (`G`).
 
 use crate::input::{KittyFlags, KittySetMode};
 use crate::parser::{Params, Perform};

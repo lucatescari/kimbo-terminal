@@ -47,7 +47,6 @@ pub enum EngineKind {
 }
 
 impl EngineKind {
-    /// The environment variable that picks the engine at startup.
     pub const ENV: &'static str = "KIMBO_ENGINE";
 
     /// The engine `KIMBO_ENGINE` asks for.
@@ -131,12 +130,17 @@ pub enum EngineEvent {
     /// `file://host/path` URL, unchecked. Only engines with
     /// [`EngineCaps::cwd_osc7`] raise it.
     Cwd(String),
-    /// BEL.
     Bell,
     /// The program wrote a clipboard (OSC 52). Empty data clears it.
-    Clipboard { kind: ClipboardKind, data: Vec<u8> },
+    Clipboard {
+        kind: ClipboardKind,
+        data: Vec<u8>,
+    },
     /// A desktop notification (OSC 9, OSC 777).
-    Notification { title: String, body: String },
+    Notification {
+        title: String,
+        body: String,
+    },
     /// The palette or a dynamic colour changed.
     ColorsChanged,
     /// A synchronized output hold began or ended. Read
@@ -307,7 +311,6 @@ pub trait TerminalEngine: Send {
     /// nothing to another engine, and an engine without link support fills
     /// `None`. Compare them only with ids read from the same engine.
     fn read_row(&self, y: isize, out: &mut RenderRow) -> bool;
-    /// Rows of history above the screen.
     fn history_len(&self) -> usize;
     /// A name for row `y` (numbered as in [`Self::read_row`]) that keeps
     /// naming that row as output scrolls it into history, until it is
@@ -334,7 +337,6 @@ pub trait TerminalEngine: Send {
     fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
         None
     }
-    /// The alternate screen is shown.
     fn alt_screen(&self) -> bool;
     fn cursor(&self) -> EngineCursor;
     /// Bytes to write back to the program (query replies).
@@ -381,7 +383,6 @@ pub trait TerminalEngine: Send {
     /// Shrink a hidden, idle pane. Returns the bytes saved (0 for an
     /// engine without [`EngineCaps::compression`]).
     fn hibernate(&mut self) -> usize;
-    /// Bytes the grid and its history hold.
     fn memory_bytes(&self) -> usize;
     fn capabilities(&self) -> EngineCaps;
     /// Clear buffer (Kimbo's ⌘L), what xterm.js `Terminal.clear()` does:

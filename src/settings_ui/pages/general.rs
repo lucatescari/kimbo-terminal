@@ -19,7 +19,6 @@ const SHOW_WELCOME: &str = "Show welcome on startup";
 const PREVIEW_WELCOME: &str = "Preview welcome popup";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
-/// The board's secondary button height.
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {

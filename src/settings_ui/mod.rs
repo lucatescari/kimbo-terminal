@@ -130,7 +130,6 @@ impl SettingsPage {
         SettingsPage::About,
     ];
 
-    /// The nav item's label.
     pub fn label(self) -> &'static str {
         match self {
             SettingsPage::General => "General",
@@ -346,7 +345,6 @@ impl SettingsView {
         self.body.leave(cx);
     }
 
-    /// The page heading as last drawn.
     pub fn heading_shown(&self) -> SharedString {
         self.heading_shown.clone()
     }

@@ -361,7 +361,6 @@ impl Pane {
         *lock(&self.shared.waker) = Some(f);
     }
 
-    /// Bytes of program output fed to the engine so far.
     pub fn bytes_fed(&self) -> u64 {
         self.shared.bytes_fed.load(Ordering::Relaxed)
     }
@@ -429,7 +428,6 @@ impl Pane {
         BusyProbe(Arc::downgrade(&self.pty), self.shared.reader_done.clone())
     }
 
-    /// The shell's process id.
     pub fn pid(&self) -> u32 {
         self.pid
     }

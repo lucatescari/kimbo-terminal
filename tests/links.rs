@@ -160,7 +160,6 @@ fn wait_cwd(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, dir: &Path
     }
 }
 
-/// The centre of cell (`col`, `row`).
 fn at(
     vcx: &mut VisualTestContext,
     view: &Entity<TerminalView>,
@@ -227,8 +226,6 @@ fn action(cx: &mut TestAppContext) -> Option<LinkAction> {
 fn canonical(p: &Path) -> PathBuf {
     p.canonicalize().expect("exists")
 }
-
-// ---------------------------------------------------------------------------
 
 /// A URL underlines on hover; a plain click opens nothing, ⌘-click opens
 /// it (the trailing period is not part of it).
@@ -512,7 +509,7 @@ fn pane_views(
         .expect("window open")
 }
 
-/// Rule 3: a hover in one pane of a split leaves the other pane and a
+/// A hover in one pane of a split leaves the other pane and a
 /// second window without one.
 #[gpui::test]
 async fn hover_in_one_pane_leaves_the_other(cx: &mut TestAppContext) {
@@ -557,9 +554,6 @@ async fn lost_release_drops_the_pending_press(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(cx.opened_url(), None, "a stale press opened a link");
 }
-
-// ---------------------------------------------------------------------------
-// Image hover preview.
 
 /// A 4 x 4 red PNG.
 const RED_PNG: [u8; 73] = [

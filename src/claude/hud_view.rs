@@ -29,7 +29,6 @@ use crate::panes::PaneId;
 use crate::toast::Toast;
 use crate::KimboWindow;
 
-/// The strip's accessible name.
 pub const HUD_LABEL: &str = "Claude Code session";
 
 /// Test lookup key of pane `pane`'s strip.
@@ -42,7 +41,6 @@ pub fn hud_segment_selector(pane: PaneId, i: usize) -> String {
     format!("hud-{}-seg-{i}", pane.0)
 }
 
-/// The colour of a span.
 fn colour(role: HudRole) -> TokenKey {
     match role {
         HudRole::Badge | HudRole::Session => TokenKey::Fg2,

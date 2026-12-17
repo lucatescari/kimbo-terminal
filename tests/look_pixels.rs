@@ -179,8 +179,6 @@ fn text_font(family: &str, weight: FontWeight) -> Font {
     }
 }
 
-// ---------------------------------------------------------------------------
-
 fn fonts_are_registered() {
     let mut cx = headless();
     let families = cx.update(|cx| installed_families(cx));
@@ -358,10 +356,6 @@ fn nerd_glyph_in_jetbrains_nerd_family() {
     assert_branch_glyph_stays_in_cell("nerd-own-family", Some(font));
 }
 
-// ---------------------------------------------------------------------------
-// Terminal colours from tokens.
-// ---------------------------------------------------------------------------
-
 const ANSI_BLOCKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ansi-blocks.sh");
 
 /// A Kimbo 1 format theme file from the repo, ported through the resolver.
@@ -481,7 +475,7 @@ fn terminal_colours_follow_tokens_for_four_themes() {
     }
 }
 
-/// Rule 3 (the `Look` is shared state): two windows, the theme switched
+/// The `Look` is shared state: two windows, the theme switched
 /// once from window A's side, and window B, which nobody touched since it
 /// opened, shows the new terminal colours too.
 fn theme_switch_reaches_the_untouched_window() {
@@ -519,10 +513,6 @@ fn theme_switch_reaches_the_untouched_window() {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Title bar and tab row against tokens.
-// ---------------------------------------------------------------------------
 
 /// Kimbo Dark, Kimbo Light and the two repo legacy themes, ported.
 fn four_themes() -> [LookTheme; 4] {
@@ -599,7 +589,6 @@ fn tab_width_in(window_width: f32, n: usize) -> f32 {
     tab_width(strip_room(window_width), n)
 }
 
-/// Logical point `(x, y)`.
 fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
     gpui::point(px(x), px(y))
 }
@@ -1281,10 +1270,6 @@ fn hovered_inactive_tab_takes_the_hover_fill() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pane head, status bar and the badge against tokens.
-// ---------------------------------------------------------------------------
-
 /// The HOME this process runs with, what the status bar shortens to `~`.
 fn app_home() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME is set for the tests"))
@@ -1708,10 +1693,6 @@ fn head_and_status_text_colours_match_tokens() {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Pane divider states.
-// ---------------------------------------------------------------------------
 
 fn mouse(
     cx: &mut HeadlessAppContext,

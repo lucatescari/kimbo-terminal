@@ -32,7 +32,6 @@ use kimbo::panes::{Node, PaneId, SplitDirection};
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch};
 use support::ime;
 
-/// Hard limit for the whole run.
 const TIMEOUT: Duration = Duration::from_secs(180);
 /// Limit for one wait (a window opening, a program starting).
 const WAIT: Duration = Duration::from_secs(10);
@@ -297,7 +296,6 @@ impl Win {
             .map_err(closed)
     }
 
-    /// The shell pid of every pane of every tab.
     fn pids(&self, cx: &mut AsyncApp) -> Result<Vec<u32>, String> {
         self.window
             .update(cx, |root, _, _| {
@@ -630,7 +628,6 @@ async fn cmd_shift_w_through_appkit_closes_tab(cx: &mut AsyncApp) -> TestResult 
     Ok(())
 }
 
-/// Every Kimbo window open.
 fn kimbo_windows(cx: &mut AsyncApp) -> Vec<WindowHandle<KimboWindow>> {
     cx.update(|cx| {
         cx.windows()
@@ -664,8 +661,8 @@ async fn cmd_n_through_appkit_opens_one_window(cx: &mut AsyncApp) -> TestResult 
 }
 
 /// ⌘, (Settings…), ⌘⇧T (Reopen Closed Tab), ⌘C (Copy) and ⌘A (Select
-/// All) sit on their menu items even with no handler yet: no program reads
-/// a byte, and the window keeps its one tab and one pane.
+/// All) sit on their menu items: no program reads a byte, and the window
+/// keeps its one tab and one pane.
 async fn unhandled_menu_keys_through_appkit_send_nothing(cx: &mut AsyncApp) -> TestResult {
     let win = Win::open(cx, "unhandled_menu_keys_through_appkit_send_nothing").await?;
     for (code, chars, modifiers, name) in [

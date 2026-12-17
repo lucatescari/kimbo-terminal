@@ -123,7 +123,7 @@ fn named_key(key: &str) -> Option<KeyCode> {
     })
 }
 
-/// Kimbo's modifier set for gpui's. gpui has no left or right Option.
+/// gpui has no left or right Option.
 pub fn key_mods(m: &Modifiers) -> KeyMods {
     KeyMods {
         shift: m.shift,

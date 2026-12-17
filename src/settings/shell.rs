@@ -9,7 +9,6 @@ use crate::data::DataPaths;
 /// The folder under the data folder that holds the scripts.
 pub const DIR: &str = "shell";
 
-/// File name and bytes of the scripts (assets/shell).
 pub const SCRIPTS: [(&str, &str); 3] = [
     (
         "kimbo-init.zsh",

@@ -380,7 +380,6 @@ async fn make_key(cx: &mut AsyncApp, window: WindowHandle<KimboWindow>) -> TestR
     .await
 }
 
-/// Every Kimbo window open.
 fn kimbo_windows(cx: &mut AsyncApp) -> Vec<WindowHandle<KimboWindow>> {
     cx.update(|cx| {
         cx.windows()
@@ -575,7 +574,7 @@ async fn cmd_n_opens_one_fresh_window(cx: &mut AsyncApp) -> TestResult {
     win.probe.expect_all_empty(cx, "⌘N").await
 }
 
-/// Keys whose handler a later block adds (⌘⇧T), the prompt jumps in a pane
+/// ⌘⇧T with no closed tab, the prompt jumps in a pane
 /// with no prompts (⌘⇧↑, ⌘⇧↓) and the selection keys (⌘C with nothing
 /// selected, then ⌘A) open nothing, keep the keys in the pane and send
 /// nothing to the program. ⌘F opens the find bar (its route is
@@ -696,7 +695,7 @@ async fn rebind_updates_the_real_menu_and_key(cx: &mut AsyncApp) -> TestResult {
 
 /// The real menus, validated by AppKit: File > New Window and Kimbo >
 /// Settings… are enabled, File > Reopen
-/// Closed Tab (no handler yet) is disabled but keeps its key.
+/// Closed Tab is disabled (no closed tab to reopen) but keeps its key.
 async fn menu_items_enable_with_their_handlers(cx: &mut AsyncApp) -> TestResult {
     let _win = Win::open(cx, "menu_items_enable_with_their_handlers").await?;
     expect_eq(
@@ -756,7 +755,6 @@ async fn dock_menu_offers_new_window(cx: &mut AsyncApp) -> TestResult {
     expect_eq(titles, vec!["New Window".to_string()], "the Dock menu")
 }
 
-/// Every `NSWindow` of `NSApp.windows`, retained.
 fn app_windows() -> Vec<Retained<AnyObject>> {
     let app = ns_app();
     // SAFETY: AppKit getters; main thread.

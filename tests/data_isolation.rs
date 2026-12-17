@@ -2,7 +2,7 @@
 //!
 //! The real binary runs `--self-test` against a temporary `HOME` holding a
 //! full set of Kimbo's files (settings, themes, UI prefs, a session with
-//! three tabs), the WebKit store, Claude's settings and a live notify
+//! four tabs), the WebKit store, Claude's settings and a live notify
 //! socket this test holds. The self-test drives the app through the user's
 //! paths (theme switch, a tab opened and closed, a theme import) and quits.
 //! Then: every file outside the data folder is byte for byte unchanged

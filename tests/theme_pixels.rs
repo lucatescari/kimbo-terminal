@@ -41,7 +41,7 @@ const BOARD: Size<Pixels> = Size {
     width: px(BOARD_WIDTH),
     height: px(BOARD_HEIGHT),
 };
-/// The brief's exact values for Kimbo Classic Light.
+/// The exact values for Kimbo Classic Light.
 const CLASSIC_LIGHT_BG: [u8; 4] = [0xF5, 0xF2, 0xEB, 255];
 const CLASSIC_LIGHT_CHROME: [u8; 4] = [0xEC, 0xEB, 0xE4, 255];
 /// How long a pane gets to show its output.

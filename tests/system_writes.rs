@@ -100,7 +100,7 @@ fn swap_replaces_the_bundle() {
     }
 }
 
-/// Review Focus 5: the step that puts the new bundle in place fails (the
+/// The step that puts the new bundle in place fails (the
 /// staged bundle vanished midway): the current bundle is there, byte for
 /// byte, its executable still executable, and no `.old` is left.
 #[test]
@@ -378,10 +378,6 @@ async fn install_refuses_without_a_bundle(cx: &mut TestAppContext) {
     assert!(restarted.borrow().is_none(), "no restart");
 }
 
-// ---------------------------------------------------------------------------
-// Install failures and edge cases
-// ---------------------------------------------------------------------------
-
 /// The install failed with an `Install` error; its text.
 fn install_failure(vcx: &mut VisualTestContext) -> String {
     us::wait_until(vcx, "the refusal", |vcx| {
@@ -577,7 +573,6 @@ async fn a_refused_reinstall_does_not_install_later(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// ---------------------------------------------------------------------
 // The notify socket. Every socket lives under a short temp folder (a
 // Unix socket path is limited to 104 bytes), never the user's home.
 
@@ -883,7 +878,7 @@ mod notify_socket {
             .collect();
         const { assert!(MAX_CONNECTIONS < 40) };
         std::thread::sleep(Duration::from_millis(2300));
-        // 1000 valid lines within a second from 10 threads.
+        // 1000 valid lines within five seconds from 10 threads.
         let started = Instant::now();
         let flood: Vec<_> = (0..10)
             .map(|t| {
@@ -1230,7 +1225,6 @@ mod notify_socket {
     }
 }
 
-// ---------------------------------------------------------------------
 // Claude's hooks, statusLine and wrappers. Every Claude home is a temp
 // folder given to the installer through `ClaudeHome::new`; the processes
 // run here get a temp HOME and CFFIXED_USER_HOME. Nothing reads or
@@ -2190,8 +2184,8 @@ mod claude_install {
         assert_eq!(errors, ["Couldn't install Claude hooks"]);
     }
 
-    /// A click on `at` handed to the window (move, down, up, each in its
-    /// own update as AppKit delivers them): unlike `simulate_click`,
+    /// A click on `at` handed to the window (move and down in one update,
+    /// up in its own): unlike `simulate_click`,
     /// nothing runs in between, so a job the click starts is still
     /// running when the next tap lands. Then a frame, so the next tap
     /// sees the new state.

@@ -46,7 +46,6 @@ impl Tabstops {
         self.units[col / UNIT_BITS] &= !(1 << (col % UNIT_BITS));
     }
 
-    /// Whether `col` has a tab stop.
     #[inline]
     pub fn get(&self, col: usize) -> bool {
         self.units[col / UNIT_BITS] & (1 << (col % UNIT_BITS)) != 0

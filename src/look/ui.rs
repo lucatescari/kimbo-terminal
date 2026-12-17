@@ -110,7 +110,6 @@ impl RenderOnce for KeyCap {
     }
 }
 
-/// `icon` drawn `size` square in `color`.
 pub fn icon(icon: Icon, size: Pixels, color: Hsla) -> impl IntoElement {
     svg()
         .path(icon.path())

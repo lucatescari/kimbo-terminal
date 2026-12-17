@@ -205,14 +205,12 @@ pub fn install(cx: &mut App, env: UpdaterEnv) {
     cx.default_global::<UpdaterState>().env = Some(env);
 }
 
-/// What the About page shows now.
 pub fn status(cx: &App) -> UpdateUi {
     cx.try_global::<UpdaterState>()
         .map(|s| s.status.clone())
         .unwrap_or_default()
 }
 
-/// The version the app reports to the updater.
 pub fn current_version(cx: &App) -> String {
     cx.try_global::<UpdaterState>()
         .and_then(|s| s.env.as_ref())

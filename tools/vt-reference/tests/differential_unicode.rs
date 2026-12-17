@@ -160,7 +160,7 @@ fn edits_across_wide_characters_match() {
         differential_case(name, 6, 4, bytes.as_bytes());
     }
 
-    // The reproducer from a review: a region scroll moves a row
+    // A region scroll moves a row
     // that does not continue a wrap under the wrapped row 0, so ECH at
     // its start must leave row 0's spacer head alone.
     differential_case(

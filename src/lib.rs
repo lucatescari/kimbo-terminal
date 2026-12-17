@@ -110,7 +110,6 @@ actions!(
         /// Open a new window with no session (File > New Window, ⌘N).
         NewWindow,
         /// Reopen the last closed tab (File > Reopen Closed Tab, ⌘⇧T).
-        /// No handler yet: the closed-tabs block adds it.
         ReopenClosedTab,
         /// Show or hide the command palette (⌘K).
         ToggleCommandPalette,
@@ -128,11 +127,9 @@ actions!(
         Find,
         /// Clear the terminal buffer (⌘L).
         ClearBuffer,
-        /// Scroll to the previous shell prompt (⌘⇧↑). No handler yet: the
-        /// shell integration block adds it.
+        /// Scroll to the previous shell prompt (⌘⇧↑).
         JumpToPrevPrompt,
-        /// Scroll to the next shell prompt (⌘⇧↓). No handler yet: the shell
-        /// integration block adds it.
+        /// Scroll to the next shell prompt (⌘⇧↓).
         JumpToNextPrompt,
         /// Copy the focused terminal's selection (Edit > Copy, ⌘C).
         Copy,

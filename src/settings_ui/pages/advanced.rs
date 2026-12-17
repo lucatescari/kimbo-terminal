@@ -31,7 +31,6 @@ const CLI_ROW: &str = "Command line tool";
 /// The toast after the crash report switch turns on.
 const RESTART_NOTE: &str = "Takes effect after a restart.";
 const RESTART_NOTE_FOR: std::time::Duration = std::time::Duration::from_millis(2500);
-/// The board's secondary button height.
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The data folder under the home folder, as [`DataPaths::for_home`]
 /// makes it: what the Config file row shows after `~/`.

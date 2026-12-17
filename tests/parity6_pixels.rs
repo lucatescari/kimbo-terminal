@@ -8,7 +8,7 @@
 //! `MetalHeadlessRenderer` and read back (see `support`).
 //!
 //! `harness = false` as `tests/term_pixels.rs`. Pass a substring to run
-//! only matching tests: `cargo test --test parity6_pixels -- quadrant`.
+//! only matching tests: `cargo test --test parity6_pixels -- thumb`.
 
 mod support;
 
@@ -183,10 +183,6 @@ fn nearest_pixel(
     }
     best
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 /// A 2 x 2 red/green/blue/white PNG at cell (0, 0), 2 x 1 cells: it covers
 /// exactly those cells and each quadrant reads back as its colour.
@@ -542,10 +538,6 @@ fn reduced_motion_freezes_the_mascot() {
         "Kimbo's reduce motion: the badge moved"
     );
 }
-
-// ---------------------------------------------------------------------------
-// The mascot's picture (the bundled kimbo_*.png)
-// ---------------------------------------------------------------------------
 
 /// The window point of PNG pixel `(px, py)` of the picture at rest in the
 /// bottom right corner, moved by `pose` about the box's centre.

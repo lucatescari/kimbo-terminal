@@ -21,7 +21,6 @@ use kimbo::{open_main_window, KimboWindow, TerminalLaunch};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A fresh temporary folder, deleted when dropped.
 struct Temp(PathBuf);
 
 impl Temp {
@@ -94,7 +93,7 @@ fn parses_open_urls() {
             from_link: true
         })
     );
-    // The literal shape from the brief, with the space as %20.
+    // The literal shape, with the space as %20.
     let literal = format!(
         "{URL_SCHEME}://open?path={}%2Fa%20b",
         tmp.path().to_str().unwrap().replace('/', "%2F")
@@ -138,7 +137,7 @@ fn parses_open_urls() {
     );
 }
 
-/// Review Focus 4: every hostile URL is refused with its own error, and
+/// Every hostile URL is refused with its own error, and
 /// none of them touches anything.
 #[test]
 fn hostile_open_urls_open_nothing_bad() {
@@ -271,8 +270,6 @@ fn hostile_open_urls_open_nothing_bad() {
     assert_eq!(open_requests(&urls).len(), MAX_OPENS_PER_EVENT);
     assert_eq!(MAX_OPENS_PER_EVENT, 16);
 }
-
-// ---- gpui ----
 
 /// Panes run an interactive `/bin/sh` in a temporary `HOME`. Returns it.
 fn install(cx: &mut TestAppContext) -> PathBuf {
@@ -594,8 +591,6 @@ async fn reopen_with_no_window_opens_one(cx: &mut TestAppContext) {
     assert_eq!(kimbo_windows(cx).len(), 1);
 }
 
-// ---- Rate limit and consent for links ----
-
 /// A page that loops `location = "kimbo://..."` sends one URL per
 /// event: at most 16 link opens in 10 s, even when each is answered.
 /// Folders from Finder are user gestures and are not limited.
@@ -898,8 +893,6 @@ async fn path_checks_run_off_the_calling_task(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tab_count(cx, a), 2);
 }
-
-// ---- The command line tool ----
 
 /// Runs the tool in `cwd` and returns what macOS hands the app for each
 /// target: a folder as the `file://` URL `open -a` delivers through

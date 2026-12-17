@@ -83,7 +83,6 @@ async fn wait_for(
     }
 }
 
-/// Every Kimbo window open.
 fn kimbo_windows(cx: &mut AsyncApp) -> Vec<WindowHandle<KimboWindow>> {
     cx.update(|cx| {
         cx.windows()

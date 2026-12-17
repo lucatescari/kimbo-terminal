@@ -199,7 +199,7 @@ async fn pane_head_shows_dot_when_focused_and_cwd_when_known(cx: &mut TestAppCon
     assert!(bounds(&mut vcx, "pane-head-cwd").is_some());
 }
 
-/// `number` is the pane's process-wide id (plan decision 8): each new pane
+/// `number` is the pane's process-wide id: each new pane
 /// gets a higher one, it is the id of the tab's focused pane, and closing
 /// a tab does not renumber the others. Each info carries its own shell's
 /// pid. (Other tests in this process open panes at the same time, so the

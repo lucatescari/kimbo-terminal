@@ -1,7 +1,7 @@
 //! Replacing the running app with a verified update:
 //! extract the verified `.app.tar.gz` next to the running bundle, check the
 //! extracted app's code signature, swap it into place in one step, then
-//! end every pane's processes, save the sessions and restart.
+//! save the sessions, end every pane's processes and restart.
 //!
 //! The swap is atomic: `renamex_np(RENAME_SWAP)` exchanges the two folders,
 //! so the bundle's path always holds a whole app, old or new. Where the

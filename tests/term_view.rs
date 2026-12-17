@@ -100,7 +100,6 @@ async fn open(
     (handle, vcx, view)
 }
 
-/// Draws a frame.
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
@@ -337,7 +336,7 @@ async fn full_scrollback_keeps_a_scrolled_back_viewport_still(cx: &mut TestAppCo
     }
 }
 
-/// Review minor 5. A resize while scrolled back keeps the viewport on its
+/// A resize while scrolled back keeps the viewport on its
 /// rows (row ids), or its offset (no row ids).
 #[gpui::test]
 async fn resize_while_scrolled_back_keeps_the_rows(cx: &mut TestAppContext) {
@@ -368,7 +367,7 @@ async fn resize_while_scrolled_back_keeps_the_rows(cx: &mut TestAppContext) {
     }
 }
 
-/// Review minor 5. A program entering the alternate screen while the view
+/// A program entering the alternate screen while the view
 /// is scrolled back: the alternate screen has no history, so the view is
 /// at the bottom and shows the program's screen.
 #[gpui::test]
@@ -389,7 +388,7 @@ async fn alt_screen_while_scrolled_back_shows_the_program(cx: &mut TestAppContex
     assert_eq!(offset(&mut vcx, &view), 0);
 }
 
-/// Review minor 2. A program that resizes the grid itself (DECCOLM to 132
+/// A program that resizes the grid itself (DECCOLM to 132
 /// columns, allowed by mode 40) is fitted back to the window after the
 /// debounce. alacritty ignores DECCOLM, so there the grid never changes.
 ///
@@ -451,7 +450,7 @@ async fn grid_the_program_resized_is_fitted_back(cx: &mut TestAppContext) {
     assert_eq!(size(&mut vcx), fitted, "fitted back to the window");
 }
 
-/// Final review minor 2. A view hidden while scrolled back (its tab went
+/// A view hidden while scrolled back (its tab went
 /// behind another) finds its rows again when it is shown, with the
 /// scrollback full and output arriving meanwhile: a hidden view keeps no
 /// rows, only the id of its top row. Without row ids the offset stays.
@@ -498,7 +497,7 @@ async fn hidden_view_keeps_a_scrolled_back_viewport_on_its_rows(cx: &mut TestApp
     }
 }
 
-/// Final review minor 1. A shell that ended before its view set the
+/// A shell that ended before its view set the
 /// pane's waker (it exits at once) still reports its exit, so its tab
 /// closes.
 #[gpui::test]

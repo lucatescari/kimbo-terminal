@@ -207,7 +207,6 @@ pub struct KimboWindow {
     /// query and toggles survive.
     find_bar: Option<Entity<FindBar>>,
     find_open: bool,
-    /// The window's mascot (A9).
     mascot: Entity<Mascot>,
     /// This window asked whether it greets (once, at its first frame).
     asked_app_start: bool,
@@ -729,12 +728,10 @@ impl KimboWindow {
         &self.title_bar
     }
 
-    /// The terminal in front.
     pub fn terminal(&self) -> Option<&Entity<TerminalView>> {
         self.tabs.active_view()
     }
 
-    /// The tab row's scroll and drag state.
     pub fn tab_strip(&self) -> &TabStrip {
         &self.tab_strip
     }
@@ -748,7 +745,6 @@ impl KimboWindow {
         &self.tabs
     }
 
-    /// The window's mascot.
     pub fn mascot(&self) -> &Entity<Mascot> {
         &self.mascot
     }
@@ -1811,7 +1807,6 @@ impl KimboWindow {
         self.tab_strip.wheel();
     }
 
-    /// Brings tab `ix` to the front.
     pub fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs.activate(ix, window, cx);
         self.after_focus_change(window, cx);
@@ -2011,7 +2006,6 @@ impl KimboWindow {
             .collect()
     }
 
-    /// Where this window's toasts sit.
     pub fn toast_position(&self) -> ToastPosition {
         self.toasts.position
     }
@@ -2024,7 +2018,6 @@ impl KimboWindow {
         }
     }
 
-    /// The command palette, while it is open.
     pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
         self.palette.as_ref()
     }
@@ -2226,7 +2219,6 @@ impl KimboWindow {
         self.show_toast(toast, cx);
     }
 
-    /// The find bar is open.
     pub fn find_open(&self) -> bool {
         self.find_open
     }
@@ -2310,7 +2302,6 @@ impl KimboWindow {
         cx.notify();
     }
 
-    /// The confirm dialog, while one is up.
     pub fn confirm(&self) -> Option<&Entity<ConfirmDialog>> {
         self.confirm.as_ref()
     }
@@ -2833,7 +2824,7 @@ impl Render for KimboWindow {
             cx,
         );
         let status = status_bar_with(self.status_shown.as_ref(), look);
-        // The badge hides while Settings is open (Part 1 section 18). It
+        // The badge hides while Settings is open It
         // also sits over the find bar's next and close buttons, so it steps
         // aside while the bar is open in this window.
         let mascot_shown = !self.find_open
@@ -3115,7 +3106,6 @@ impl Render for KimboWindow {
     }
 }
 
-/// What's new that waits for the welcome to close.
 struct WhatsNewPending {
     entries: Vec<Entry>,
     images: ImageLoader,

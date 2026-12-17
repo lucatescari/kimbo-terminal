@@ -67,7 +67,6 @@ const PREVIEW_PAD_X: f32 = 14.0;
 const PREVIEW_TEXT: f32 = 11.0;
 const PREVIEW_LINE_HEIGHT: f32 = 18.0;
 const DOT: f32 = 7.0;
-/// My call: the board does not give the dots' spacing.
 const DOT_GAP: f32 = 6.0;
 const DOTS_MARGIN_BOTTOM: f32 = 10.0;
 const DOT_ALPHA: f32 = 0.25;

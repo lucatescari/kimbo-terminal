@@ -159,9 +159,7 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// Security fix: every `file:` URL is refused; only http, https,
-    /// mailto and tel open. This replaces an earlier expectation that let a
-    /// file under the home open: it is stricter, not a weaker test.
+    /// Every `file:` URL is refused; only http, https, mailto and tel open.
     #[gpui::test]
     fn file_urls_are_scoped_like_paths(cx: &mut TestAppContext) {
         let home = TempDir::new("fileurl-home");

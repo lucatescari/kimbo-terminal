@@ -7,7 +7,6 @@ use kimbo_claude_statusline::RateLimits;
 
 use crate::data::DataPaths;
 
-/// The snapshot's file name, in the data folder.
 pub const RATE_LIMITS_FILE: &str = "claude-rate-limits.json";
 /// Largest snapshot read: another program writes it.
 pub(crate) const RATE_LIMITS_CAP: u64 = 64 * 1024;

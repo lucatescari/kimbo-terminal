@@ -52,7 +52,6 @@ LAUNCHER_SRC="$PACKAGING/bin/kimbo"
 mkdir -p "$OUT_DIR"
 APP="$(cd "$OUT_DIR" && pwd)/$BUNDLE_NAME"
 
-# Always rebuild fresh.
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/$EXE"

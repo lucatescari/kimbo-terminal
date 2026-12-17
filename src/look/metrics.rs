@@ -7,8 +7,6 @@
 //! status bar's line is at `window_height - 29`, the bar the 28 rows below
 //! it. The written design says "y = 44, 88"; the boards say 44 and 89.
 
-// ---- 10.1 Shape: corner radii ---------------------------------------------
-
 pub const RADIUS_KBD: f32 = 6.0;
 pub const RADIUS_SM: f32 = 8.0;
 pub const RADIUS_ROW_TIGHT: f32 = 10.0;
@@ -19,15 +17,11 @@ pub const RADIUS_DIALOG: f32 = 24.0;
 /// `pill`: fully rounded (half the height of anything Kimbo draws).
 pub const RADIUS_PILL: f32 = 9999.0;
 
-// ---- 10.3 Lines and elevation ---------------------------------------------
-
 /// `line` and `line-strong` hairlines: 1 logical px.
 pub const LINE: f32 = 1.0;
 /// Floating layers: a ring in `fg` at this alpha, plus the kit's two
 /// layered shadows (`ui::tokens::FLOATING_SHADOWS`).
 pub const SHADOW_RING_ALPHA: f32 = 0.04;
-
-// ---- Window ----------------------------------------------------------------
 
 pub const WINDOW_WIDTH: f32 = 900.0;
 pub const WINDOW_HEIGHT: f32 = 600.0;
@@ -35,10 +29,7 @@ pub const WINDOW_HEIGHT: f32 = 600.0;
 pub const BOARD_WIDTH: f32 = 1280.0;
 pub const BOARD_HEIGHT: f32 = 800.0;
 
-// ---- 9 Title bar -----------------------------------------------------------
-
 pub const TITLE_BAR_HEIGHT: f32 = 44.0;
-/// The title bar's bottom line.
 pub const TITLE_BAR_LINE_Y: f32 = TITLE_BAR_HEIGHT;
 pub const TITLE_BAR_PAD_LEFT: f32 = 16.0;
 pub const TITLE_BAR_PAD_RIGHT: f32 = 12.0;
@@ -51,11 +42,8 @@ pub const TITLE_TEXT_GAP: f32 = 8.0;
 pub const TITLE_BUTTON: f32 = 32.0;
 pub const TITLE_BUTTON_GAP: f32 = 2.0;
 
-// ---- 9 Tab row -------------------------------------------------------------
-
 pub const TAB_ROW_TOP: f32 = TITLE_BAR_LINE_Y + LINE;
 pub const TAB_ROW_HEIGHT: f32 = 44.0;
-/// The tab row's bottom line.
 pub const TAB_ROW_LINE_Y: f32 = TAB_ROW_TOP + TAB_ROW_HEIGHT;
 pub const TAB_ROW_PAD_X: f32 = 8.0;
 pub const TAB_GAP: f32 = 4.0;
@@ -88,8 +76,6 @@ pub const BREATH_MIN_OPACITY: f32 = 0.4;
 pub const BREATH_MIN_SCALE: f32 = 0.78;
 pub const NEW_TAB_BUTTON: f32 = 30.0;
 
-// ---- 9 Pane ----------------------------------------------------------------
-
 pub const PANE_TOP: f32 = TAB_ROW_LINE_Y + LINE;
 pub const PANE_HEAD_HEIGHT: f32 = 30.0;
 pub const PANE_HEAD_PAD_X: f32 = 14.0;
@@ -119,8 +105,6 @@ pub const PANE_RING_TINT_ALPHA: f32 = 0.14;
 /// focus and into the one that took it.
 pub const PANE_RING_FADE_MS: u64 = 150;
 
-// ---- Claude HUD strip -----------------------------------------------------
-
 /// The strip under a pane head while Claude runs there.
 pub const HUD_HEIGHT: f32 = 24.0;
 pub const HUD_PAD_X: f32 = 14.0;
@@ -136,14 +120,10 @@ pub const HUD_PILL_TEXT: f32 = 10.0;
 pub const HUD_PILL_PAD_X: f32 = 6.0;
 pub const HUD_PILL_MARGIN: f32 = 6.0;
 
-// ---- 9 Status bar ----------------------------------------------------------
-
 pub const STATUS_BAR_HEIGHT: f32 = 28.0;
 /// The status bar's top line is this far above the window's bottom edge.
 pub const STATUS_LINE_FROM_BOTTOM: f32 = STATUS_BAR_HEIGHT + LINE;
 pub const STATUS_PAD_X: f32 = 14.0;
-
-// ---- 9 Mascot badge --------------------------------------------------------
 
 /// The picture box (56 x 56); the picture is contained in it.
 pub const BADGE_WIDTH: f32 = 56.0;
@@ -158,8 +138,6 @@ pub const BADGE_GAP: f32 = 14.0;
 pub const BADGE_MARGIN_BOTTOM: f32 = STATUS_LINE_FROM_BOTTOM + BADGE_GAP;
 /// From the pane's top (under the tab row), for the top corners.
 pub const BADGE_MARGIN_TOP: f32 = BADGE_GAP;
-
-// ---- 10.4 Components -------------------------------------------------------
 
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_STROKE: f32 = 1.5;

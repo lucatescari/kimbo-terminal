@@ -482,8 +482,8 @@ async fn reset_restores_defaults_and_menus(cx: &mut TestAppContext) {
     assert_menu(cx, "File", "Close Pane", Some("cmd-w"));
 }
 
-/// The keys whose handlers later blocks add (and ⌘C, ⌘A) reach no program
-/// and change no tab or pane.
+/// ⌘⇧T, the prompt jumps, ⌘F, ⌘, and the selection keys ⌘C, ⌘A reach no
+/// program and change no tab or pane.
 #[gpui::test]
 async fn hook_keys_send_nothing_and_change_nothing(cx: &mut TestAppContext) {
     let home = install(cx);
@@ -521,7 +521,6 @@ fn draw(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// The terminal in front of `handle`'s window.
 fn front_view(
     vcx: &mut VisualTestContext,
     handle: WindowHandle<KimboWindow>,
@@ -655,10 +654,6 @@ async fn clear_leaves_other_panes_and_windows_alone(cx: &mut TestAppContext) {
     assert_eq!(seen(&mut vcx_a, &p), p_before, "P is untouched");
     assert_eq!(seen(&mut vcx_b, &r), r_before, "window B is untouched");
 }
-
-// ---------------------------------------------------------------------------
-// The menu bar, New Window, About, the Settings button
-// ---------------------------------------------------------------------------
 
 /// Every entry of every menu, separators and system menus included:
 /// "-" for a separator, "[Services]" for the system Services menu, the
@@ -814,8 +809,8 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
 }
 
 /// gpui validates every menu item with `is_action_available`: an item
-/// whose action nothing handles yet shows disabled (its key still sits on
-/// it), the others are enabled.
+/// whose action is unavailable shows disabled (its key still sits on it),
+/// the others are enabled.
 #[gpui::test]
 async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     install(cx);

@@ -733,8 +733,8 @@ pub struct Difference {
     /// The exact difference lines the case produces (as `GridDump::diff`
     /// writes them). Any other line fails the case.
     pub diffs: Vec<String>,
-    /// What the entry compares: the grid (the default) or the bytes written
-    /// to the pty.
+    /// What the entry compares: the grid (the default), the bytes written to
+    /// the pty, a recorded session or a list of steps.
     #[serde(default)]
     pub kind: Kind,
     /// For kinds `recording` and `steps`: the step (0-based index) after

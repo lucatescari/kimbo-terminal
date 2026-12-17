@@ -92,7 +92,6 @@ fn front_view(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> Ent
         .expect("window open")
 }
 
-/// The engine's screen rows of `view`.
 fn screen(cx: &mut TestAppContext, view: &Entity<TerminalView>) -> Vec<String> {
     cx.update(|cx| {
         let engine = view.read(cx).pane().engine();
@@ -408,10 +407,6 @@ async fn busy_counts_real_foreground_jobs(cx: &mut TestAppContext) {
     );
     assert_eq!(busy_now(cx, a, "other"), vec![], "the other window is busy");
 }
-
-// ---------------------------------------------------------------------------
-// Every close and quit path asks first when something is busy
-// ---------------------------------------------------------------------------
 
 use kimbo::{ClosePane, CloseWindow, Quit, QuitRequests, WindowControl, WindowControls};
 
@@ -812,10 +807,6 @@ async fn red_light_on_busy_window_asks(cx: &mut TestAppContext) {
     assert_eq!(pane_count(cx, a), 1);
     assert!(alive(pa), "the other window's process ended");
 }
-
-// ---------------------------------------------------------------------------
-// More close paths, and the dialog owning the window
-// ---------------------------------------------------------------------------
 
 fn tab_count(cx: &mut TestAppContext, handle: WindowHandle<KimboWindow>) -> usize {
     handle

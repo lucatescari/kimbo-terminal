@@ -95,7 +95,6 @@ fn scan_recursive(
         return;
     }
 
-    // Otherwise, scan children.
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return,
@@ -107,7 +106,6 @@ fn scan_recursive(
             continue;
         }
 
-        // Skip hidden directories.
         if let Some(name) = path.file_name() {
             if name.to_string_lossy().starts_with('.') {
                 continue;
@@ -131,10 +129,6 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     }
     PathBuf::from(path)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

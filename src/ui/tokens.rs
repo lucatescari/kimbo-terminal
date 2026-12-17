@@ -8,8 +8,8 @@
 //! from the theme's tokens ([`crate::look::TokenKey`]) when it is drawn,
 //! so every theme, light and dark, works.
 //!
-//! The motion follows Kimbo's own timings (120 ms colour fades, 150 ms
-//! switch, 200 ms toast) and takes its
+//! The motion follows Kimbo's own timings (120 ms colour fades, 200 ms
+//! switch and toast) and takes its
 //! curves from Bitforge UI's foundations: a critically damped spring
 //! for things that travel (no overshoot), Material's standard curve for
 //! colour, and the soft ease out for overlays that enter.
@@ -20,8 +20,6 @@ pub use crate::look::metrics::{
     DISABLED_OPACITY, LINE, RADIUS_CARD, RADIUS_DIALOG, RADIUS_KBD, RADIUS_PILL, RADIUS_POPOVER,
     RADIUS_ROW, RADIUS_ROW_TIGHT, RADIUS_SM,
 };
-
-// ---- Spacing ---------------------------------------------------------------
 
 /// The spacing scale, on a 4 px grid. Two things that sit the same way
 /// apart anywhere in Kimbo use the same step.
@@ -46,8 +44,6 @@ pub mod space {
     /// A page's side padding.
     pub const PAGE_X: f32 = 40.0;
 }
-
-// ---- Motion ----------------------------------------------------------------
 
 /// Hover and press fills, text colour: 120 ms.
 pub const DURATION_FAST: Duration = Duration::from_millis(120);
@@ -182,8 +178,6 @@ pub const DIALOG_RISE: f32 = 8.0;
 /// (it opens from its anchor).
 pub const ENTER_SCALE: f32 = 0.96;
 
-// ---- Elevation -------------------------------------------------------------
-
 /// The kit's layers, lowest first. Floating layers take the board's edge
 /// and shadow ([`crate::look::ui::floating_layer`]); a raised part inside
 /// a control (a switch's knob, a segmented pill) takes a small lift.
@@ -243,15 +237,11 @@ impl ShadowLayer {
     }
 }
 
-// ---- Focus ring -------------------------------------------------------------
-
 /// The keyboard focus ring: `accent` at this alpha, this wide, outside the
 /// control's edge (Bitforge's 3 px halo at 35 %). Only for keyboard focus,
 /// like CSS's `:focus-visible`.
 pub const FOCUS_RING_WIDTH: f32 = 3.0;
 pub const FOCUS_RING_ALPHA: f32 = 0.35;
-
-// ---- Component motion sizes ----------------------------------------------
 
 /// A switch's knob stretches this much toward its travel while pressed.
 pub const SWITCH_KNOB_STRETCH: f32 = 4.0;

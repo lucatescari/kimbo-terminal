@@ -13,20 +13,6 @@
 //! storage are clamped the same way, so one rule holds at this boundary:
 //! clamp first, never rely on storage to clamp.
 //!
-//! What this layer implements so far: printing with autowrap, insert mode
-//! and character sets, C0 controls, all cursor movement and addressing
-//! (CUU to CUP, CHA, VPA, HPR, VPR, CNL, CPL, tab stops, reverse wrap, DECSC
-//! and DECRC) with scrolling regions and left and right margins (DECSTBM,
-//! DECSLRM), erasing (ED, EL, ECH, selective erase with protected cells),
-//! inserting and deleting (ICH, DCH, IL, DL, DECIC, DECDC), scrolling (IND,
-//! NEL, RI, SU, SD, DECBI, DECFI), DECALN, REP, SGR, every mode (SM, RM,
-//! DECSET, DECRST, XTSAVE, XTRESTORE), the alternate screen, DECSCUSR, RIS
-//! and DECSTR, the full SGR walk and the colour state (the 256-colour palette and
-//! the foreground, background and cursor colours, set, reset and queried
-//! through OSC 4, 10 to 12, 104 and 110 to 112), and Unicode text: widths,
-//! wide characters with their spacer cells, and grapheme clusters (mode
-//! 2027, on by default as with Ghostty's `grapheme-width-method = unicode`).
-//!
 //! Every edit that could split a two-column character clears the orphaned
 //! half as Ghostty does.
 //!
@@ -36,7 +22,9 @@
 //! data), `sgr` (the SGR walk), `palette` and `osc_color` (colours and their
 //! OSCs), `print` (printing, widths and clusters), this file (resize,
 //! damage, snapshots). Resize and reflow of the grid live in
-//! `storage::reflow`.
+//! `storage::reflow`. The rest: `osc`, `dcs` and `kitty` (those protocols),
+//! `reports` (query replies), `input` (input state), `terminfo` and
+//! `x11_colors` (lookup tables).
 
 mod charsets;
 mod cursor;
@@ -391,7 +379,6 @@ impl Terminal {
         self.core.palette.cursor.default = color;
     }
 
-    /// The terminal modes.
     pub fn modes(&self) -> &Modes {
         &self.core.modes
     }
@@ -495,9 +482,9 @@ impl Terminal {
         self.core.dump()
     }
 
-    /// Bytes allocated for the grid and its scrollback (cells, row
-    /// metadata, intern tables, spare page, row index) and the OSC being
-    /// received.
+    /// Bytes allocated for the grid and its scrollback of both screens, the
+    /// kitty graphics storage, the link table and the OSC, APC and
+    /// multipart image data being received.
     /// The event and reply buffers are not counted.
     pub fn memory_bytes(&self) -> usize {
         self.core.osc.memory_bytes()
@@ -566,8 +553,8 @@ pub(crate) struct Core {
     /// screen unless set.
     region: Region,
     /// Printing needs no per-character mode work: no pending single shift,
-    /// GL holds an unmapped set, insert mode is off and autowrap is on.
-    /// Kept up to date by [`Core::update_print_path`]; the print path reads
+    /// GL holds an unmapped set, the status display is the main one, insert
+    /// mode is off and autowrap is on. Kept up to date by [`Core::update_print_path`]; the print path reads
     /// only this.
     print_plain: bool,
     /// The last character printed (before any charset mapping), for REP.

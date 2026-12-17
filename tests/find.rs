@@ -100,7 +100,6 @@ async fn open(
     (handle, vcx, view)
 }
 
-/// Draws a frame.
 fn draw(vcx: &mut VisualTestContext) {
     vcx.update(|window, _| window.refresh());
     vcx.run_until_parked();
@@ -215,8 +214,6 @@ fn needles_shown(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
         rows.get(6).map(String::as_str) == Some("d")
     });
 }
-
-// ---------------------------------------------------------------------------
 
 /// A search starts at the oldest match; Next and Prev wrap; a
 /// new query starts at the previous current match or after it.
@@ -355,7 +352,7 @@ async fn clear_buffer_reruns_the_query(cx: &mut TestAppContext) {
     assert!(match_rows(&mut vcx, &view).is_empty());
 }
 
-/// Rule 3: a find in one pane of a split highlights only that pane, not
+/// A find in one pane of a split highlights only that pane, not
 /// the other pane nor a second window.
 #[gpui::test]
 async fn highlights_stay_in_the_target_pane(cx: &mut TestAppContext) {
@@ -398,7 +395,6 @@ async fn clear_find_removes_highlights(cx: &mut TestAppContext) {
     assert_eq!(status(&mut vcx, &view).total, 0);
 }
 
-// ---------------------------------------------------------------------------
 // The find bar: ⌘F, the field, the count, the toggles, Escape and
 // the bar following the focused pane. Assertions read the bar's count and
 // field, the target pane's find status and overlay rows, what the shell

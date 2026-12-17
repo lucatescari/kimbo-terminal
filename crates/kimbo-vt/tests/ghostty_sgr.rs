@@ -694,9 +694,6 @@ fn sgr_applies_to_later_cells_only() {
     assert_eq!(styles[3], Style::default());
 }
 
-// ---------------------------------------------------------------------
-// Palette and the colour OSCs.
-
 const ST: &str = "\x1b\\";
 
 fn osc(t: &mut Terminal, body: &str) {
@@ -946,8 +943,7 @@ fn colours_changed_event() {
     assert_eq!(t.drain_events().count(), 0);
 }
 
-// The brief's check: cells keep palette indices, and the palette is
-// resolved when read.
+// Cells keep palette indices, and the palette is resolved when read.
 #[test]
 fn palette_changes_do_not_rewrite_cells() {
     let mut t = term(10, 3);

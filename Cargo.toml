@@ -81,13 +81,11 @@ async-channel = "2"
 # (`unlock_fair`) so a flood cannot starve it. Already in gpui's tree.
 parking_lot = "0.12"
 log = "0.4"
-# libproc and sysctl for the Claude probe's process walk (src/claude/probe.rs).
+# libproc calls for the Claude probe's process walk (src/claude/probe.rs).
 # Already in the lock through gpui's tree.
 libc = "0.2"
-# Config hot reload (src/settings/watch.rs). The same version kimbo-config
-# already brings into this lockfile. kqueue, not FSEvents: FSEvents drops
-# events unflagged while the system writes many files (watch.rs). This also
-# makes kimbo-config's (unused here) RecommendedWatcher kqueue in this build.
+# Config hot reload (src/settings/watch.rs). kqueue, not FSEvents: FSEvents
+# drops events unflagged while the system writes many files (watch.rs).
 notify = { version = "9", features = ["macos_kqueue"] }
 # Find and link detection.
 regex = "1"
@@ -103,9 +101,7 @@ raw-window-handle = "0.6"
 # Inline image decoding (src/images). Already in the lock through gpui's
 # tree; same four formats as the link preview, nothing else.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-# The updater (src/updater). ureq and base64 are already in the lock
-# (kimbo-config's update check, ureq's own tree); sha2 moves here from the
-# dev dependencies; minisign-verify is the one new package (no deps).
+# The updater (src/updater): download, checksum and minisign signature check.
 ureq = "3"
 base64 = "0.22"
 sha2 = "0.11"

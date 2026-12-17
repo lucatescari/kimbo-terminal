@@ -241,10 +241,6 @@ fn engine_kind() -> EngineKind {
     EngineKind::from_env()
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 /// Two tabs: once the first is hidden its row cache is empty, and the tab
 /// in front (the other instance of the shared state) keeps drawing with a
 /// full cache. Switching back draws the first tab from scratch.

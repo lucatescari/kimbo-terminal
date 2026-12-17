@@ -2,9 +2,9 @@
 //! there and what it writes.
 //!
 //! Every read of Claude's folder goes through a [`ClaudeHome`], which tests
-//! point at a temp folder: no code here names the user's real home. Only
-//! [`crate::run`] builds one from `$HOME` ([`ClaudeHome::from_env`]), so a
-//! test that installs no [`ClaudeEnv`] reads nothing of Claude's.
+//! point at a temp folder: no code here names the user's real home. The app
+//! builds one from `$HOME` ([`ClaudeHome::from_env`]), so a test that
+//! installs no [`ClaudeEnv`] reads nothing of Claude's.
 //!
 //! Kimbo reads `~/.claude/sessions`, `~/.claude/projects`,
 //! `~/.claude/jobs` and `~/.claude.json`. Writing Claude's settings and
@@ -45,7 +45,6 @@ impl ClaudeHome {
     }
 
     /// The user's home from `$HOME`; `None` when it is unset or empty.
-    /// Only [`crate::run`] calls this.
     pub fn from_env() -> Option<Self> {
         std::env::var_os("HOME")
             .filter(|h| !h.is_empty())
@@ -110,7 +109,6 @@ impl Default for ClaudeEnv {
 
 impl Global for ClaudeEnv {}
 
-/// Makes `env` the app's Claude environment.
 pub fn install(cx: &mut App, env: ClaudeEnv) {
     cx.set_global(env);
 }

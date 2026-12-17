@@ -475,7 +475,6 @@ pub fn lineage_command(event: &LineageEvent) -> Option<Vec<String>> {
     }
 }
 
-/// The info toast after the other side opened.
 pub fn lineage_toast(event: &LineageEvent, target: SplitTarget) -> Option<String> {
     let place = match target {
         SplitTarget::Tab => "a new tab",

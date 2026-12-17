@@ -148,7 +148,6 @@ pub fn status_bar_with(strings: Option<&(String, String)>, look: &Look) -> AnyEl
         .into_any_element()
 }
 
-/// The status bar for `info` in a window `width` wide.
 pub fn status_bar(info: &PaneInfo, width: Pixels, look: &Look) -> AnyElement {
     let strings = status_strings(info, width, home().as_deref());
     status_bar_with(Some(&strings), look)
