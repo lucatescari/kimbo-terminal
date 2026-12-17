@@ -40,10 +40,14 @@ A green run proves only what the tests look at.
 
 ## Test targets that open windows
 
-`*_appkit.rs`, `term_ime.rs`, `vibrancy.rs` and `blur_probe.rs` open real
-windows, take the keyboard and can catch the user's own typing. Do not run
-them while someone is working at the machine unless they agreed. Never run
-two of them at once. The behaviour and pixel targets are headless and safe.
+These run a real gpui `Application` and open real windows:
+`*_appkit.rs`, `accessibility.rs`, `bench_cli.rs`, `blur_probe.rs`,
+`lifecycle.rs`, `pixels.rs`, `term_ime.rs`, `vibrancy.rs` and
+`window_menu.rs`. They can take the keyboard and catch the user's own
+typing, and they fail when someone else uses the screen. Do not run them
+while someone is working at the machine unless they agreed. Never run two
+of them at once. The other targets, `*_pixels.rs` included, are headless
+and safe.
 
 ## Known traps
 

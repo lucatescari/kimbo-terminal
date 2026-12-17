@@ -40,7 +40,7 @@ There are three kinds of integration targets in `tests/`:
 
 - **Behaviour tests** run on gpui's headless test platform. No window opens.
 - **Pixel tests** (`*_pixels.rs`) render real frames with Metal, headless, and check the pixels. No window opens either. Pass `KIMBO_SHOTS=<folder>` to many of them to save the frames as PNGs.
-- **AppKit tests** (`*_appkit.rs`, `term_ime.rs`, `vibrancy.rs`, `blur_probe.rs`) open real windows and need the window server. Do not type while they run: they would catch your keystrokes.
+- **Window tests** (`*_appkit.rs`, `accessibility.rs`, `bench_cli.rs`, `blur_probe.rs`, `lifecycle.rs`, `pixels.rs`, `term_ime.rs`, `vibrancy.rs`, `window_menu.rs`) open real windows and need the window server. Do not type while they run: they would catch your keystrokes.
 
 Rules for tests, for people and coding agents alike:
 
