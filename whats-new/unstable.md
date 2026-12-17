@@ -20,6 +20,14 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.0.0
+Kimbo: We made it to stable!
+
+Kimbo 2 is out of preview. This is the same app as the last unstable build, with a few finishing touches.
+
+- Renaming a tab edits the name right where it is, with no extra box.
+- The selected card in Settings has a thinner ring.
+
 ## 2.0.0-unstable.7 · 2026-12-17
 Kimbo: I got a new look!
 
