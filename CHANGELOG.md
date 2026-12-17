@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Kimbo 2: a new look for Kimbo.** The app icon and the Kimbo character are now neutral black and grey, matching the app's own black, instead of the old blue tint.
 - **Kimbo 2: themes color the tabs and borders again.** A theme's tab colors and border color now show in Kimbo 2, as they did in Kimbo 1. With Jack-o'-Lantern, for example, the active tab's name is orange and the lines between areas are warm brown. Themes that do not set these colors look as before.
 - **Kimbo 2: clearer key caps.** Shortcut keys read better: brighter text, a firmer edge and larger ⌘ ⇧ ⌥ symbols. On the Keybindings page each shortcut is one cap that brightens when you point at its row.
 - **Kimbo 2: no more "Run a command" box in the tab row.** The tabs get its room. ⌘K still opens the command palette.
