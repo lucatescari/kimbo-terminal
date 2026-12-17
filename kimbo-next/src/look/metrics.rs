@@ -112,10 +112,13 @@ pub const MIN_PANE: f32 = 80.0;
 pub const UNFOCUSED_PANE_OPACITY: f32 = 0.72;
 /// With more than one pane, the focused one is outlined (today's
 /// `.pane.active`): a `PANE_RING` line in the theme's accent
-/// (`panel.activeBorder`) at its edge, square, and inside it a second
+/// (`panel.activeBorder`) at `PANE_RING_ALPHA` at its edge, square, and inside it a second
 /// line of the accent at `PANE_RING_TINT_ALPHA` (today's
 /// `box-shadow: inset 0 0 0 1px var(--accent-tint)`, the accent at 14 %).
 pub const PANE_RING: f32 = LINE;
+/// The outer line is the accent at this alpha, a little quieter than the
+/// accent itself so a bright one does not shout.
+pub const PANE_RING_ALPHA: f32 = 0.6;
 pub const PANE_RING_TINT_ALPHA: f32 = 0.14;
 /// How long the outline takes to fade out of the pane that lost the
 /// focus and into the one that took it.
