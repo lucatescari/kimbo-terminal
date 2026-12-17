@@ -38,6 +38,7 @@ Kimbo 2.0 is Kimbo rebuilt from the ground up as a native Mac app in Rust. It dr
 - **Kimbo tells programs its real name and version** when asked which terminal it is (XTVERSION).
 - **Pasting.** An image alone on the clipboard pastes into Claude Code; text with Windows line endings presses Enter once per line; a copied line that ends in a line break no longer leaves spaces in the find bar, palette and Settings fields; and ⌘C copies from those fields.
 - **Settings** has round corners all around, keeps its spacing on long pages, and Workspaces no longer shows a "U" square before each folder.
+- **Long paths in a small Settings window wrap.** The config file path on the Advanced page ran past the edge and was cut off.
 - **The breathing tab dot** is smooth and stays centred.
 
 ## 1.2.9 - 2026-12-16
