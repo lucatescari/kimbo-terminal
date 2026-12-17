@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.0.0 - 2026-12-17
+
 Kimbo 2.0 is Kimbo rebuilt from the ground up as a native Mac app in Rust. It draws with Metal on its own terminal engine, starts faster, uses less memory and CPU, and looks and works like the Kimbo you know. It updates over Kimbo 1 in place: your settings, themes, tabs, scrollback and Claude Code setup come along.
 
 ### Added
