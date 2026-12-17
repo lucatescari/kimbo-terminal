@@ -2215,12 +2215,8 @@ async fn keybinds_lists_every_action_with_its_chord(cx: &mut TestAppContext) {
     assert_eq!(caps(&mut vcx, &view, "split_vertical"), "⌘ D");
     assert_eq!(caps(&mut vcx, &view, "clear"), "⌘ L");
     assert_eq!(caps(&mut vcx, &view, "jump_prev_prompt"), "⌘ ⇧ ↑");
-    bounds(&mut vcx, "keybind-split_vertical-key-0");
-    bounds(&mut vcx, "keybind-split_vertical-key-1");
-    assert!(
-        vcx.debug_bounds("keybind-split_vertical-key-2").is_none(),
-        "two caps for ⌘D"
-    );
+    // One combined cap per shortcut.
+    bounds(&mut vcx, "keybind-split_vertical-keys");
     bounds(&mut vcx, "button:Reset to defaults");
 }
 
@@ -4362,4 +4358,27 @@ async fn choosing_a_skin_switches_the_mascot_in_both_windows(cx: &mut TestAppCon
         assert!(drawn.is_some(), "{name} draws its mascot");
         assert_eq!(drawn, want, "{name}'s mascot switched to the new skin");
     }
+}
+
+/// On a page longer than the dialog (Keybinds), the description keeps its
+/// gap below: the first section label and row start at least 24 px under
+/// it. The scrolling column used to squeeze that gap to zero.
+#[gpui::test]
+async fn a_long_page_keeps_the_gap_under_its_description(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let _view = open_keybinds(&mut vcx, a);
+    let description = bounds(&mut vcx, "settings-description");
+    let first = bounds(&mut vcx, "keybind-new_window");
+    let content = bounds(&mut vcx, "settings-content");
+    assert!(
+        first.bottom() > content.bottom()
+            || bounds(&mut vcx, "keybind-clear").bottom() > content.bottom(),
+        "the page is longer than the dialog"
+    );
+    let gap = f32::from(first.top() - description.bottom());
+    assert!(
+        gap >= 24.0 + 12.0,
+        "the gap under the description and its section label is {gap} px"
+    );
 }

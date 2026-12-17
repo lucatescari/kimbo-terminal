@@ -26,8 +26,10 @@ use crate::settings_ui::SettingsView;
 const RESET: &str = "Reset to defaults";
 /// The board's ghost button height.
 const BUTTON_HEIGHT: f32 = 32.0;
-/// Between two key caps (the welcome's).
-const CAP_GAP: f32 = 3.0;
+/// The gpui group of action `id`'s row, which its cap brightens with.
+fn row_group(id: &str) -> SharedString {
+    SharedString::from(format!("keybind-row-{id}"))
+}
 const CATEGORIES: [Category; 5] = [
     Category::App,
     Category::Tabs,
@@ -115,16 +117,14 @@ impl Keybinds {
                 .into_any_element()
         } else {
             self.shown.borrow_mut().push((id, parts.clone()));
+            // One cap for the whole shortcut: a column of separate caps is
+            // noisy in a list this long. It brightens with the row.
             div()
-                .flex()
                 .flex_none()
-                .items_center()
-                .gap(px(CAP_GAP))
-                .children(parts.into_iter().enumerate().map(|(k, part)| {
-                    div()
-                        .debug_selector(move || format!("keybind-{id}-key-{k}"))
-                        .child(key_cap(part))
-                }))
+                .when(!parts.is_empty(), |el| {
+                    el.debug_selector(move || format!("keybind-{id}-keys"))
+                        .child(key_cap(parts.concat()).hover_group(row_group(id)))
+                })
                 .into_any_element()
         };
         let focus = self.row_focus[ix].clone();
@@ -139,6 +139,7 @@ impl Keybinds {
         let click = start.clone();
         let row = div()
             .id(SharedString::from(format!("keybind-{id}")))
+            .group(row_group(id))
             .debug_selector(move || format!("keybind-{id}"))
             .role(Role::Button)
             .aria_label(aria)
