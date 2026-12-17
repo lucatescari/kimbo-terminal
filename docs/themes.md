@@ -50,7 +50,7 @@ A theme is a JSON file with a name, a base, an author, a version and a set of co
 | `base` | `"dark"` or `"light"`. Tokens you leave out are worked out from this base. If it is missing, Kimbo picks it from how light `bg` is. |
 | `author` | Your GitHub username, without `@`. The card links to your profile. |
 | `version` | Free form; semver is a good choice. |
-| `tokens` | The colours, as `#RRGGBB` or `#RRGGBBAA`. Only `bg` and `fg` are required. |
+| `tokens` | The colours, as `#RRGGBB` or `#RRGGBBAA`. Every token is optional, but set at least `bg` and `fg`: the rest is worked out from them, and the community repository requires both. |
 
 You only need to set the colours you care about. Kimbo works out every token you leave out from `bg`, `fg` and the base, the same way it builds its own themes, so a theme with just `bg`, `fg`, `accent` and the six ANSI hues already looks complete. The card's accent swatch is `accent`, so set it to the colour your theme should be remembered by.
 
@@ -60,7 +60,7 @@ You only need to set the colours you care about. Kimbo works out every token you
 
 | Token | Colours | When left out |
 |---|---|---|
-| `bg` **(required)** | Terminal and window ground | Kimbo Dark or Light's ground |
+| `bg` **(set this)** | Terminal and window ground | Kimbo Dark or Light's ground |
 | `chrome` | Title, tab and status bars | `bg`, a step lighter (dark) or darker (light) |
 | `surface` | Dialogs, palette, find bar | `bg`, a step lighter (dark) or darker (light) |
 | `raised` | Fields, key caps, code | `bg`, a step lighter (dark) or darker (light) |
@@ -80,7 +80,7 @@ You only need to set the colours you care about. Kimbo works out every token you
 
 | Token | Colours | When left out |
 |---|---|---|
-| `fg` **(required)** | Text and icons | Kimbo Dark or Light's text |
+| `fg` **(set this)** | Text and icons | Kimbo Dark or Light's text |
 | `fg-2` | Secondary text | `fg` mixed toward `bg` |
 | `fg-3` | Labels, meta, placeholders | `fg` mixed toward `bg` |
 | `tab-fg` | Active tab name | `fg` |
