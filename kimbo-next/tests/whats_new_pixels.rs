@@ -169,6 +169,16 @@ fn bubble_points_at_the_badge_in_every_corner() {
             2,
             &format!("{what}: inside the tail"),
         );
+        // The tail's base is open to the card: the card's edge line does
+        // not run across it.
+        let base = f32::from(place.origin.y);
+        let edge = if place.above { base - 0.5 } else { base + 0.5 };
+        assert_within(
+            pixel(&after, scale, at(tx, edge)),
+            SURFACE,
+            2,
+            &format!("{what}: no edge line across the tail's base"),
+        );
         let near_tip = if place.above { ty - 1.5 } else { ty + 1.5 };
         let beside = at(tx + 5.0, near_tip);
         assert_within(

@@ -252,8 +252,11 @@ fn placed(card: impl IntoElement, look: &Look, place: Placement, viewport_h: f32
         )
     });
     let tail_room = if tail.is_some() { TAIL_H } else { 0.0 };
+    // The tail is drawn after the card in both cases, so it covers the
+    // card's edge where they overlap: below a top badge the column is
+    // reversed to put it on top.
     let stack = match pointing {
-        Pointing::Up => div().flex().flex_col().children(tail).child(card),
+        Pointing::Up => div().flex().flex_col_reverse().child(card).children(tail),
         Pointing::Down => div().flex().flex_col().child(card).children(tail),
     };
     let column = div()
