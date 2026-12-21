@@ -113,6 +113,16 @@ pub struct LineText {
     pub ends_line: bool,
 }
 
+impl LineText {
+    /// The cell of the character that starts at byte `byte` of `text`.
+    pub fn cell_at_byte(&self, byte: usize) -> Option<CellPos> {
+        self.text
+            .char_indices()
+            .position(|(at, _)| at == byte)
+            .map(|i| self.cells[i])
+    }
+}
+
 /// An OSC 8 hyperlink on a cell.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Hyperlink {
