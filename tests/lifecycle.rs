@@ -54,6 +54,13 @@ fn watch_quit(cx: &mut App) -> Subscription {
     })
 }
 
+/// Prints how far the child got, so a run that hits the watchdog shows
+/// the step it hung in.
+fn step(what: &str) {
+    println!("kimbo-lifecycle: step: {what}");
+    std::io::stdout().flush().ok();
+}
+
 async fn wait(cx: &mut AsyncApp, ms: u64) {
     cx.background_executor()
         .timer(Duration::from_millis(ms))
@@ -65,10 +72,12 @@ async fn open(cx: &mut AsyncApp) -> WindowHandle<KimboWindow> {
         .update(open_main_window)
         .await
         .expect("main window opens");
+    step("window opened");
     window
         .update(cx, |_, window, _| window.activate_window())
         .expect("window open");
     wait(cx, 500).await;
+    step("window settled");
     window
 }
 
@@ -81,6 +90,7 @@ fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
             window.dispatch_action(Box::new(CloseWindow), cx)
         })
         .expect("window open");
+    step("close dispatched");
 }
 
 /// Runs `sleep 30` in the window's pane, dispatches Quit as ⌘Q does and
@@ -145,6 +155,7 @@ fn child(name: &str) -> ! {
                 let _b = open(cx).await;
                 close(a, cx);
                 wait(cx, 2000).await;
+                step("waited after the close");
                 let open_windows = cx.update(|cx| cx.windows().len());
                 println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
                 std::io::stdout().flush().ok();
