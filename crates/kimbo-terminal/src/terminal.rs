@@ -1,10 +1,27 @@
-use anyhow::Result;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+/// Why a PTY session could not start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SpawnError {
+    #[error("cannot resolve shell {0:?}: PATH is unset")]
+    PathUnset(String),
+    #[error("cannot find shell {0:?} on PATH")]
+    ShellNotFound(String),
+    /// Names what held the NUL: the command, the shell path, its argv0 or
+    /// the working directory.
+    #[error("{0} contains an interior NUL byte")]
+    InteriorNul(&'static str),
+    #[error("forkpty failed: {0}")]
+    Fork(io::Error),
+    #[error("fcntl {0} failed: {1}")]
+    Fcntl(&'static str, io::Error),
+}
 
 #[cfg(target_os = "macos")]
 fn get_cwd_of_pid(pid: u32) -> Option<PathBuf> {
@@ -104,16 +121,15 @@ fn shell_quote(arg: &str) -> String {
 /// neither the search nor execvp itself is async-signal-safe. Doing it in the
 /// parent also turns "no such shell" into a real error on `PtySession::new`
 /// instead of a child that dies immediately and leaves an empty pane.
-fn resolve_program(program: &str) -> Result<PathBuf> {
+fn resolve_program(program: &str) -> Result<PathBuf, SpawnError> {
     if program.contains('/') {
         return Ok(PathBuf::from(program));
     }
-    let path = std::env::var_os("PATH")
-        .ok_or_else(|| anyhow::anyhow!("cannot resolve shell {:?}: PATH is unset", program))?;
+    let path = std::env::var_os("PATH").ok_or_else(|| SpawnError::PathUnset(program.to_owned()))?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(program))
         .find(|candidate| is_executable_file(candidate))
-        .ok_or_else(|| anyhow::anyhow!("cannot find shell {:?} on PATH", program))
+        .ok_or_else(|| SpawnError::ShellNotFound(program.to_owned()))
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -190,7 +206,7 @@ impl PtySession {
         shell: Option<String>,
         working_directory: Option<PathBuf>,
         command: Option<Vec<String>>,
-    ) -> Result<Self> {
+    ) -> Result<Self, SpawnError> {
         Self::with_options(PtyOptions {
             shell,
             working_directory,
@@ -201,7 +217,7 @@ impl PtySession {
 
     /// [`PtySession::new`] with extra environment variables and an initial
     /// size, both in place before the child runs.
-    pub fn with_options(options: PtyOptions) -> Result<Self> {
+    pub fn with_options(options: PtyOptions) -> Result<Self, SpawnError> {
         let PtyOptions {
             shell,
             working_directory,
@@ -238,7 +254,7 @@ impl PtySession {
             .transpose()
         {
             Ok(v) => v,
-            Err(_) => return Err(anyhow::anyhow!("command contains an interior NUL byte")),
+            Err(_) => return Err(SpawnError::InteriorNul("command")),
         };
 
         // execve performs no PATH search, so the program is resolved here
@@ -247,13 +263,13 @@ impl PtySession {
         // child an environment without calling setenv inside it.
         let shell_path = resolve_program(&shell_program)?;
         let c_shell = std::ffi::CString::new(shell_path.as_os_str().as_bytes())
-            .map_err(|_| anyhow::anyhow!("shell path contains an interior NUL byte"))?;
+            .map_err(|_| SpawnError::InteriorNul("shell path"))?;
 
         // Use the basename preceded by '-' as argv[0] for login shell convention,
         // and pass -l as an explicit argument as well.
         let basename = shell_program.rsplit('/').next().unwrap_or(&shell_program);
         let login_argv0 = std::ffi::CString::new(format!("-{}", basename))
-            .map_err(|_| anyhow::anyhow!("shell argv0 contains an interior NUL byte"))?;
+            .map_err(|_| SpawnError::InteriorNul("shell argv0"))?;
 
         // `c"..."` literals are 'static, so the flags cost no allocation.
         let argv: Vec<*const libc::c_char> = match c_command {
@@ -285,11 +301,7 @@ impl PtySession {
             .transpose()
         {
             Ok(v) => v,
-            Err(_) => {
-                return Err(anyhow::anyhow!(
-                    "working directory contains an interior NUL byte"
-                ))
-            }
+            Err(_) => return Err(SpawnError::InteriorNul("working directory")),
         };
 
         let mut master_fd: libc::c_int = -1;
@@ -328,7 +340,7 @@ impl PtySession {
         };
 
         if pid < 0 {
-            return Err(anyhow::anyhow!("forkpty failed: {spawn_error}"));
+            return Err(SpawnError::Fork(spawn_error));
         }
 
         if pid == 0 {
@@ -368,17 +380,14 @@ impl PtySession {
         // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
         let flags = unsafe { libc::fcntl(master_fd, libc::F_GETFL) };
         if flags < 0 {
-            return Err(anyhow::anyhow!(
-                "fcntl F_GETFL failed: {}",
-                io::Error::last_os_error()
-            ));
+            return Err(SpawnError::Fcntl("F_GETFL", io::Error::last_os_error()));
         }
         // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
         let ret = unsafe { libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
         if ret < 0 {
-            return Err(anyhow::anyhow!(
-                "fcntl F_SETFL O_NONBLOCK failed: {}",
-                io::Error::last_os_error()
+            return Err(SpawnError::Fcntl(
+                "F_SETFL O_NONBLOCK",
+                io::Error::last_os_error(),
             ));
         }
 
@@ -985,5 +994,32 @@ mod shell_quote_tests {
             !q.contains("; rm -rf ~; echo ") || q.contains(r"'\''"),
             "{q}"
         );
+    }
+}
+
+#[cfg(test)]
+mod spawn_error_tests {
+    use super::{PtySession, SpawnError};
+
+    #[test]
+    fn a_shell_missing_from_path_is_shell_not_found() {
+        let err = PtySession::new(Some("kimbo-no-such-shell".into()), None, None)
+            .err()
+            .expect("spawn should fail");
+        assert!(matches!(err, SpawnError::ShellNotFound(ref s) if s == "kimbo-no-such-shell"));
+        assert_eq!(
+            err.to_string(),
+            "cannot find shell \"kimbo-no-such-shell\" on PATH"
+        );
+    }
+
+    #[test]
+    fn a_nul_in_the_command_is_named() {
+        let command = Some(vec!["echo".to_owned(), "a\0b".to_owned()]);
+        let err = PtySession::new(Some("/bin/sh".into()), None, command)
+            .err()
+            .expect("spawn should fail");
+        assert!(matches!(err, SpawnError::InteriorNul("command")));
+        assert_eq!(err.to_string(), "command contains an interior NUL byte");
     }
 }

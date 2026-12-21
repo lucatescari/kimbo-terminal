@@ -1,5 +1,5 @@
 mod terminal;
-pub use terminal::{PtyKiller, PtyOptions, PtySession};
+pub use terminal::{PtyKiller, PtyOptions, PtySession, SpawnError};
 
 #[cfg(unix)]
 mod coalesce;

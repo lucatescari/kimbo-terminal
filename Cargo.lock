@@ -3019,11 +3019,11 @@ dependencies = [
 name = "kimbo-config"
 version = "2.0.1"
 dependencies = [
- "anyhow",
  "log",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -3031,13 +3031,13 @@ dependencies = [
 name = "kimbo-terminal"
 version = "2.0.1"
 dependencies = [
- "anyhow",
  "dirs 7.0.0",
  "libc",
  "log",
  "serde",
  "serde_json",
  "serial_test",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
