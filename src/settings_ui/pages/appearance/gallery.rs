@@ -43,7 +43,7 @@ const IMPORT_PROMPT: &str = "Import Kimbo theme";
 const IMPORTED: &str = "Theme imported";
 const IMPORT_FAILED: &str = "Couldn't import theme";
 /// The theme format doc.
-pub const CREATE_URL: &str =
+pub(super) const CREATE_URL: &str =
     "https://github.com/lucatescari/kimbo-terminal/blob/main/docs/themes.md";
 
 /// The line when every index theme is installed.

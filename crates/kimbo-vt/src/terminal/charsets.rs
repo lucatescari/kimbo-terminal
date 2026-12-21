@@ -128,18 +128,18 @@ impl Default for CharsetState {
 
 impl CharsetState {
     #[inline(always)]
-    pub fn get(&self, slot: Slot) -> Charset {
+    pub(crate) fn get(&self, slot: Slot) -> Charset {
         self.charsets[slot as usize]
     }
 
-    pub fn set(&mut self, slot: Slot, set: Charset) {
+    pub(crate) fn set(&mut self, slot: Slot, set: Charset) {
         self.charsets[slot as usize] = set;
     }
 
     /// Whether printing a character right now maps nothing: no single
     /// shift is pending and the set in GL is unmapped.
     #[inline(always)]
-    pub fn is_plain(&self) -> bool {
+    pub(crate) fn is_plain(&self) -> bool {
         self.single_shift.is_none() && self.get(self.gl).is_unmapped()
     }
 
@@ -147,7 +147,7 @@ impl CharsetState {
     /// whether or not the character takes a cell: xterm clears it for a
     /// combining character too.
     #[inline]
-    pub fn take_print_set(&mut self) -> Charset {
+    pub(crate) fn take_print_set(&mut self) -> Charset {
         let slot = self.single_shift.take().unwrap_or(self.gl);
         self.get(slot)
     }

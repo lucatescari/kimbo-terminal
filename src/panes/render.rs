@@ -94,7 +94,7 @@ pub(crate) struct PaneOverlays {
 /// moves of the focus (each move fades anew), `from` is the pane it left
 /// (it fades out there) and `animate` whether it fades at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FocusRing {
+pub(crate) struct FocusRing {
     pub serial: u64,
     pub from: Option<super::PaneId>,
     pub animate: bool,
@@ -103,7 +103,7 @@ pub struct FocusRing {
 /// The window's memory of the focused pane, from frame to frame, for
 /// [`FocusRing`].
 #[derive(Debug, Default)]
-pub struct FocusRingState {
+pub(crate) struct FocusRingState {
     /// The tab in front, its focused pane and whether it was outlined
     /// when last drawn.
     seen: Option<(TabId, super::PaneId, bool)>,
@@ -119,7 +119,7 @@ impl FocusRingState {
     /// appear fades it in; another tab coming to the front shows its
     /// outline at once. Anything else (a pane closed beside the focused
     /// one, a title change) restarts nothing.
-    pub fn observe(
+    pub(crate) fn observe(
         &mut self,
         tab: TabId,
         pane: super::PaneId,

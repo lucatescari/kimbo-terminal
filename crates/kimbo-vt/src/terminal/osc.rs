@@ -46,7 +46,7 @@ pub const MAX_IMAGE_PARTS: usize = 1 << 18;
 
 /// The most images whose rows the terminal follows for
 /// [`Event::ImagesCleared`]; older ones are forgotten (an app keeps fewer).
-pub const MAX_IMAGE_SPANS: usize = 256;
+pub(super) const MAX_IMAGE_SPANS: usize = 256;
 
 /// The rows an inline image covers: its anchor row and the rows below it
 /// the cursor moved over for it (1 until its height is known).

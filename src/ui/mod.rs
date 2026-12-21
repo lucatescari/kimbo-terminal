@@ -1373,14 +1373,14 @@ pub(crate) mod test_support {
     use gpui::{point, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
     /// The look and the whole keymap (the widget bindings included).
-    pub fn init(cx: &mut TestAppContext) {
+    pub(crate) fn init(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::look::init(cx);
             crate::keys::keymap::init(cx);
         });
     }
 
-    pub fn bounds(vcx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    pub(crate) fn bounds(vcx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
         vcx.run_until_parked();
         vcx.update(|window, _| window.refresh());
         vcx.run_until_parked();
@@ -1388,17 +1388,17 @@ pub(crate) mod test_support {
             .unwrap_or_else(|| panic!("{selector} was not drawn"))
     }
 
-    pub fn click_at(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    pub(crate) fn click_at(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
         vcx.simulate_click(at, Modifiers::none());
         vcx.run_until_parked();
     }
 
-    pub fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    pub(crate) fn click(vcx: &mut VisualTestContext, selector: &'static str) {
         let b = bounds(vcx, selector);
         click_at(vcx, b.center());
     }
 
-    pub fn far_away() -> gpui::Point<Pixels> {
+    pub(crate) fn far_away() -> gpui::Point<Pixels> {
         point(gpui::px(5.0), gpui::px(5.0))
     }
 }

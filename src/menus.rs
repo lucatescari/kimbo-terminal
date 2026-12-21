@@ -73,7 +73,7 @@ pub fn app_menus() -> Vec<Menu> {
     ]
 }
 
-pub fn dock_menu() -> Vec<MenuItem> {
+pub(crate) fn dock_menu() -> Vec<MenuItem> {
     vec![MenuItem::action("New Window", NewWindow)]
 }
 

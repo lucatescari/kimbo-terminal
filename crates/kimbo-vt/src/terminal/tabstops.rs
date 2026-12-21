@@ -19,7 +19,7 @@ pub(crate) struct Tabstops {
 
 impl Tabstops {
     /// Tab stops for `cols` columns, one every `interval` columns.
-    pub fn new(cols: usize, interval: usize) -> Self {
+    pub(super) fn new(cols: usize, interval: usize) -> Self {
         let mut tabstops = Tabstops {
             cols: 0,
             units: vec![0; PREALLOC_COLUMNS / UNIT_BITS],
@@ -30,31 +30,31 @@ impl Tabstops {
     }
 
     #[cfg(test)]
-    pub fn cols(&self) -> usize {
+    pub(super) fn cols(&self) -> usize {
         self.cols
     }
 
     /// Set the tab stop at `col` (0-based). `col` must be within
     /// [`Tabstops::capacity`].
-    pub fn set(&mut self, col: usize) {
+    pub(super) fn set(&mut self, col: usize) {
         self.units[col / UNIT_BITS] |= 1 << (col % UNIT_BITS);
     }
 
     /// Clear the tab stop at `col`. Clearing a column with no stop does
     /// nothing.
-    pub fn unset(&mut self, col: usize) {
+    pub(super) fn unset(&mut self, col: usize) {
         self.units[col / UNIT_BITS] &= !(1 << (col % UNIT_BITS));
     }
 
     #[inline]
-    pub fn get(&self, col: usize) -> bool {
+    pub(super) fn get(&self, col: usize) -> bool {
         self.units[col / UNIT_BITS] & (1 << (col % UNIT_BITS)) != 0
     }
 
     /// Make room for `cols` columns. New room starts with no stops and
     /// existing stops are kept; see [`Tabstops::reset`] to set the
     /// default ones.
-    pub fn resize(&mut self, cols: usize) {
+    pub(super) fn resize(&mut self, cols: usize) {
         let needed = cols.div_ceil(UNIT_BITS);
         if needed > self.units.len() {
             self.units.resize(needed, 0);
@@ -64,13 +64,13 @@ impl Tabstops {
 
     /// The most columns this can hold without growing.
     #[cfg(test)]
-    pub fn capacity(&self) -> usize {
+    pub(super) fn capacity(&self) -> usize {
         self.units.len() * UNIT_BITS
     }
 
     /// Clear every stop, then set one every `interval` columns. An
     /// interval of 0 sets none.
-    pub fn reset(&mut self, interval: usize) {
+    pub(super) fn reset(&mut self, interval: usize) {
         self.units.fill(0);
         if interval == 0 || self.cols <= 1 {
             return;

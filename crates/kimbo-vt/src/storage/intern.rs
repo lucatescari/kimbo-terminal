@@ -15,7 +15,7 @@ use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use super::compress::{Reader, Writer};
 
 /// A value that can live in an [`Intern`] table.
-pub trait InternValue: Eq + Hash {
+pub(crate) trait InternValue: Eq + Hash {
     /// Heap bytes owned by the value, for [`Intern::memory_bytes`].
     fn heap_bytes(&self) -> usize {
         0
@@ -68,7 +68,7 @@ struct Slot<T> {
 }
 
 /// A reference-counted table of values addressed by `u16` ids.
-pub struct Intern<T> {
+pub(crate) struct Intern<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u16>,
     index: HashMap<u64, u16, FixedHasher>,
@@ -94,9 +94,9 @@ impl<T> Default for Intern<T> {
 
 impl<T: InternValue> Intern<T> {
     /// Ids are `u16`, so a table holds at most this many live entries.
-    pub const MAX_ENTRIES: usize = u16::MAX as usize + 1;
+    pub(crate) const MAX_ENTRIES: usize = u16::MAX as usize + 1;
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -109,14 +109,14 @@ impl<T: InternValue> Intern<T> {
     /// The id holding `value`, if it is in the table, found by reference
     /// (no clone, no reference taken). Like [`Self::try_insert`], it only
     /// finds the value its hash is indexed under.
-    pub fn find(&self, value: &T) -> Option<u16> {
+    pub(crate) fn find(&self, value: &T) -> Option<u16> {
         let &id = self.index.get(&Self::hash_of(value))?;
         (self.slots[id as usize].value.as_ref() == Some(value)).then_some(id)
     }
 
     /// Takes one reference to `value`, adding it if needed. `None` if the
     /// value is new and the table already holds [`Self::MAX_ENTRIES`].
-    pub fn try_insert(&mut self, value: T) -> Option<u16> {
+    pub(crate) fn try_insert(&mut self, value: T) -> Option<u16> {
         let hash = Self::hash_of(&value);
         if let Some(&id) = self.index.get(&hash) {
             let slot = &mut self.slots[id as usize];
@@ -149,12 +149,12 @@ impl<T: InternValue> Intern<T> {
 
     /// Like [`Self::try_insert`]; panics when the table is full.
     #[cfg(test)]
-    pub fn insert(&mut self, value: T) -> u16 {
+    pub(crate) fn insert(&mut self, value: T) -> u16 {
         self.try_insert(value).expect("intern table is full")
     }
 
     /// The value for a live id. Panics on a freed id.
-    pub fn get(&self, id: u16) -> &T {
+    pub(crate) fn get(&self, id: u16) -> &T {
         self.slots[id as usize]
             .value
             .as_ref()
@@ -163,21 +163,21 @@ impl<T: InternValue> Intern<T> {
 
     /// Adds a reference to a live id.
     #[cfg(test)]
-    pub fn retain(&mut self, id: u16) {
+    pub(crate) fn retain(&mut self, id: u16) {
         let slot = &mut self.slots[id as usize];
         assert!(slot.value.is_some(), "retain of a freed intern id");
         slot.refs += 1;
     }
 
     /// Adds `n` references to a live id at once.
-    pub fn retain_n(&mut self, id: u16, n: u32) {
+    pub(crate) fn retain_n(&mut self, id: u16, n: u32) {
         let slot = &mut self.slots[id as usize];
         assert!(slot.value.is_some(), "retain of a freed intern id");
         slot.refs += n;
     }
 
     /// Drops one reference; the entry is freed when none are left.
-    pub fn release(&mut self, id: u16) {
+    pub(crate) fn release(&mut self, id: u16) {
         let slot = &mut self.slots[id as usize];
         assert!(slot.refs > 0, "release of a freed intern id");
         slot.refs -= 1;
@@ -197,7 +197,7 @@ impl<T: InternValue> Intern<T> {
     /// Takes another reference to `id` if it is live and holds `value`.
     /// No hashing: callers that remember the id of the value they inserted
     /// last use this to skip the lookup in [`Self::try_insert`].
-    pub fn retain_if_eq(&mut self, id: u16, value: &T) -> bool {
+    pub(crate) fn retain_if_eq(&mut self, id: u16, value: &T) -> bool {
         match self.slots.get_mut(id as usize) {
             Some(slot) if slot.value.as_ref() == Some(value) => {
                 slot.refs += 1;
@@ -208,7 +208,7 @@ impl<T: InternValue> Intern<T> {
     }
 
     /// References held on `id` (0 if it is not live).
-    pub fn ref_count(&self, id: u16) -> u32 {
+    pub(crate) fn ref_count(&self, id: u16) -> u32 {
         self.slots.get(id as usize).map_or(0, |s| s.refs)
     }
 
@@ -222,18 +222,18 @@ impl<T: InternValue> Intern<T> {
         self.slots.iter().filter_map(|slot| slot.value.as_ref())
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.live
     }
 
     #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.live == 0
     }
 
     /// Bytes allocated by the table: vector and map capacities plus the heap
     /// memory of live values.
-    pub fn memory_bytes(&self) -> usize {
+    pub(crate) fn memory_bytes(&self) -> usize {
         let slots = self.slots.capacity() * std::mem::size_of::<Slot<T>>();
         let free = self.free.capacity() * std::mem::size_of::<u16>();
         slots + free + map_bytes::<u64, u16>(self.index_buckets) + self.heap

@@ -25,7 +25,7 @@ use super::page::{Hyperlink, Page, ROWS_PER_PAGE};
 use super::row::{RowId, RowMeta, RowMut, RowRef};
 use super::row_index::RowIndex;
 
-pub struct PageList {
+pub(crate) struct PageList {
     pub(super) cols: u16,
     pub(super) rows: u16,
     pub(super) scrollback_lines: usize,
@@ -56,14 +56,19 @@ impl PageList {
     /// A blank screen of `cols` x `rows` (each at least 1) that keeps up to
     /// `scrollback_lines` rows of history.
     #[cfg(test)]
-    pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
+    pub(crate) fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Self {
         Self::with_first_id(cols, rows, scrollback_lines, RowId(0))
     }
 
     /// [`Self::new`], handing out row ids from `first` on. The two screens
     /// of a terminal count from different starts, so an id names one row
     /// of one screen.
-    pub fn with_first_id(cols: u16, rows: u16, scrollback_lines: usize, first: RowId) -> Self {
+    pub(crate) fn with_first_id(
+        cols: u16,
+        rows: u16,
+        scrollback_lines: usize,
+        first: RowId,
+    ) -> Self {
         let mut list = PageList {
             cols: cols.max(1),
             rows: rows.max(1),
@@ -89,7 +94,7 @@ impl PageList {
     /// Back to a blank screen of the same size: all content and scrollback
     /// gone. Row ids keep counting, so no id of a row that was dropped
     /// names a new row.
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = PageList::with_first_id(
             self.cols,
             self.rows,
@@ -99,25 +104,25 @@ impl PageList {
     }
 
     /// The id the next new row gets.
-    pub fn next_id(&self) -> RowId {
+    pub(crate) fn next_id(&self) -> RowId {
         RowId(self.next_id)
     }
 
-    pub fn cols(&self) -> u16 {
+    pub(crate) fn cols(&self) -> u16 {
         self.cols
     }
 
-    pub fn rows(&self) -> u16 {
+    pub(crate) fn rows(&self) -> u16 {
         self.rows
     }
 
     /// Rows kept: scrollback plus the active area.
-    pub fn total_rows(&self) -> usize {
+    pub(crate) fn total_rows(&self) -> usize {
         self.total
     }
 
     /// Rows of scrollback currently kept.
-    pub fn scrollback_rows(&self) -> usize {
+    pub(crate) fn scrollback_rows(&self) -> usize {
         self.total.saturating_sub(self.rows as usize)
     }
 
@@ -130,7 +135,7 @@ impl PageList {
 
     /// Row `y` over scrollback plus active, 0 being the oldest kept row.
     /// Panics if `y >= total_rows()`.
-    pub fn row(&self, y: usize) -> RowRef<'_> {
+    pub(crate) fn row(&self, y: usize) -> RowRef<'_> {
         let (page, row) = self.locate(y);
         self.pages[page].row(row)
     }
@@ -144,14 +149,14 @@ impl PageList {
 
     /// Row `y` over scrollback plus active, writable. Panics if
     /// `y >= total_rows()`.
-    pub fn row_mut(&mut self, y: usize) -> RowMut<'_> {
+    pub(crate) fn row_mut(&mut self, y: usize) -> RowMut<'_> {
         let (page, row) = self.locate(y);
         self.pages[page].row_mut(row)
     }
 
     /// Row `y` of the active area. Panics if `y >= rows()`.
     #[inline(always)]
-    pub fn active_row_mut(&mut self, y: u16) -> RowMut<'_> {
+    pub(crate) fn active_row_mut(&mut self, y: u16) -> RowMut<'_> {
         assert!(y < self.rows, "active row {y} out of range");
         let (page, row) = self.locate(self.scrollback_rows() + y as usize);
         self.pages[page].row_mut(row)
@@ -159,7 +164,7 @@ impl PageList {
 
     /// Moves the top `n` active rows into scrollback, adding `n` blank rows
     /// at the bottom and evicting the oldest rows beyond the limit.
-    pub fn scroll_up(&mut self, n: u16) {
+    pub(crate) fn scroll_up(&mut self, n: u16) {
         for _ in 0..n {
             self.push_row();
         }
@@ -173,7 +178,7 @@ impl PageList {
     /// coordinates. The cells keep everything they carry; the cells they
     /// overwrite are dropped and the ones they leave become empty. Ranges
     /// may overlap. Panics if either range is outside the active area.
-    pub fn move_cells(&mut self, src_y: u16, src_x: u16, dst_y: u16, dst_x: u16, n: u16) {
+    pub(crate) fn move_cells(&mut self, src_y: u16, src_x: u16, dst_y: u16, dst_x: u16, n: u16) {
         assert!(src_y < self.rows && dst_y < self.rows, "row out of range");
         let (sp, sr) = self.locate(self.scrollback_rows() + usize::from(src_y));
         let (dp, dr) = self.locate(self.scrollback_rows() + usize::from(dst_y));
@@ -200,7 +205,7 @@ impl PageList {
     /// (identity, soft wrap, wrap continuation, prompt mark). What `dst_y` held is dropped.
     /// `src_y` is left with empty cells and its old metadata; the caller
     /// overwrites or blanks it.
-    pub fn move_row(&mut self, src_y: u16, dst_y: u16) {
+    pub(crate) fn move_row(&mut self, src_y: u16, dst_y: u16) {
         if src_y == dst_y {
             return;
         }
@@ -227,7 +232,7 @@ impl PageList {
     /// Makes active row `y` a new blank row: cells filled with `style`
     /// (the background an erase keeps), a fresh identity and default
     /// metadata, as a row that scrolled in.
-    pub fn blank_row(&mut self, y: u16, style: &Style) {
+    pub(crate) fn blank_row(&mut self, y: u16, style: &Style) {
         let id = self.fresh_id();
         self.blank_row_as(y, style, id);
     }
@@ -244,7 +249,7 @@ impl PageList {
     /// the row index learns it as one insertion: the new row continues the
     /// run of history above it, and only the rows below `y` change places
     /// (see [`RowIndex::insert`]).
-    pub fn scroll_above(&mut self, y: u16, style: &Style) {
+    pub(crate) fn scroll_above(&mut self, y: u16, style: &Style) {
         assert!(y < self.rows, "active row {y} out of range");
         // Where the new row goes, counted before the bottom row is added
         // (the row below the cursor's), and the rows from there down.
@@ -301,7 +306,7 @@ impl PageList {
     /// when no cell has text and none has a background colour. Rows below
     /// the last non-blank one are not scrolled. Returns how many rows were
     /// scrolled.
-    pub fn scroll_clear(&mut self) -> u16 {
+    pub(crate) fn scroll_clear(&mut self) -> u16 {
         let trailing_blank = (0..self.rows)
             .rev()
             .take_while(|&y| self.active_row_is_blank(y))
@@ -322,7 +327,7 @@ impl PageList {
         })
     }
 
-    pub fn erase_history(&mut self) {
+    pub(crate) fn erase_history(&mut self) {
         for _ in 0..self.scrollback_rows() {
             self.evict_oldest();
         }
@@ -331,7 +336,7 @@ impl PageList {
     /// Removes active row `y`: every row below it moves up and the bottom
     /// row is blank. Rows move whole, with their metadata.
     #[cfg(test)]
-    pub fn erase_row(&mut self, y: u16) {
+    pub(crate) fn erase_row(&mut self, y: u16) {
         self.erase_row_bounded(y, self.rows);
     }
 
@@ -339,7 +344,7 @@ impl PageList {
     /// up; the blank row appears where the last of them was, and rows past
     /// that are not touched. A limit past the bottom is cut there.
     #[cfg(test)]
-    pub fn erase_row_bounded(&mut self, y: u16, limit: u16) {
+    pub(crate) fn erase_row_bounded(&mut self, y: u16, limit: u16) {
         assert!(y < self.rows, "active row {y} out of range");
         let last = y.saturating_add(limit).min(self.rows - 1);
         for from in y + 1..=last {
@@ -351,7 +356,7 @@ impl PageList {
     /// Removes active rows `0..=y`: the rows below move up and the rows
     /// that freed at the bottom are blank. Clamped to the active area.
     #[cfg(test)]
-    pub fn erase_active(&mut self, y: u16) {
+    pub(crate) fn erase_active(&mut self, y: u16) {
         let erased = y.saturating_add(1).min(self.rows);
         for from in erased..self.rows {
             self.move_row(from, from - erased);
@@ -363,12 +368,12 @@ impl PageList {
 
     /// How many pages are allocated (the spare page is not counted).
     #[cfg(test)]
-    pub fn page_count(&self) -> usize {
+    pub(crate) fn page_count(&self) -> usize {
         self.pages.len()
     }
 
     /// Changes the scrollback limit. Lowering it evicts immediately.
-    pub fn set_scrollback_lines(&mut self, lines: usize) {
+    pub(crate) fn set_scrollback_lines(&mut self, lines: usize) {
         self.scrollback_lines = lines;
         self.enforce_limit();
     }
@@ -379,7 +384,7 @@ impl PageList {
     /// place keeps its id. Reads the metadata of at most two rows,
     /// whatever edits came before, and decodes no compressed page (see
     /// `storage::row_index`).
-    pub fn find_row(&self, id: RowId) -> Option<usize> {
+    pub(crate) fn find_row(&self, id: RowId) -> Option<usize> {
         self.index.find(id, |y| {
             #[cfg(test)]
             self.find_row_probes.set(self.find_row_probes.get() + 1);
@@ -401,7 +406,7 @@ impl PageList {
     /// the active area), drops the decoded copies reads made of pages
     /// already compressed, and frees the spare page. See
     /// `storage::compress`.
-    pub fn compress_cold(&mut self) {
+    pub(crate) fn compress_cold(&mut self) {
         let active = self.front + self.scrollback_rows();
         let mut scratch = Vec::new();
         for page in self.pages.iter_mut().take(active / ROWS_PER_PAGE) {
@@ -422,7 +427,7 @@ impl PageList {
 
     /// Bytes allocated by the list: page vector capacities, intern tables,
     /// the spare page, the page deque itself and the row index.
-    pub fn memory_bytes(&self) -> usize {
+    pub(crate) fn memory_bytes(&self) -> usize {
         std::mem::size_of::<PageList>()
             + self.pages.capacity() * std::mem::size_of::<PageSlot>()
             + self.pages.iter().map(PageSlot::memory_bytes).sum::<usize>()
@@ -433,7 +438,7 @@ impl PageList {
 
     /// Live hyperlink entries summed over the pages (a link used on two
     /// pages counts twice).
-    pub fn hyperlink_count(&self) -> usize {
+    pub(crate) fn hyperlink_count(&self) -> usize {
         self.pages.iter().map(|p| p.interned().hyperlinks).sum()
     }
 
@@ -557,7 +562,7 @@ impl PageList {
 impl PageList {
     /// [`Page::assert_refs_consistent`] on every page (decoding compressed
     /// ones) and on the spare page.
-    pub fn assert_refs_consistent(&self) {
+    pub(crate) fn assert_refs_consistent(&self) {
         for page in &self.pages {
             page.assert_refs_consistent();
         }

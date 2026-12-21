@@ -1,5 +1,6 @@
 //! Kimbo on GPUI. Every GPUI call stays behind Kimbo's own modules so GPUI
 //! upgrades are batched in one place.
+#![warn(unreachable_pub)]
 
 pub mod app_icon;
 pub mod bell;

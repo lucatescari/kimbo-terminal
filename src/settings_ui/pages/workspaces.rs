@@ -37,7 +37,7 @@ const ACTION_GAP: f32 = 4.0;
 const ADD_MARGIN_TOP: f32 = 12.0;
 
 /// A row's title: the last path component, `~` when there is none.
-pub fn dir_title(dir: &str) -> String {
+pub(super) fn dir_title(dir: &str) -> String {
     dir.split('/')
         .rfind(|c| !c.is_empty())
         .unwrap_or("~")

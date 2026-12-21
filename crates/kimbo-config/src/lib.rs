@@ -1,3 +1,6 @@
+#![warn(unreachable_pub)]
+#![warn(missing_debug_implementations)]
+
 pub mod bridge;
 pub mod community;
 pub mod config;

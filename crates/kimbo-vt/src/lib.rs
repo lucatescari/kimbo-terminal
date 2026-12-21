@@ -1,5 +1,7 @@
 //! kimbo-vt: Kimbo's own pure-Rust, safe terminal engine.
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
+#![warn(missing_debug_implementations)]
 
 pub mod dump;
 pub mod event;

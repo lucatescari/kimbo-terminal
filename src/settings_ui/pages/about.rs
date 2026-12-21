@@ -57,7 +57,7 @@ const LINKS: [(&str, ButtonKind, &str); 6] = [
 
 /// The build label: the version, with the build id after it
 /// in brackets unless it is missing, empty or `unknown`.
-pub fn build_label(version: &str, build_id: Option<&str>) -> String {
+pub(crate) fn build_label(version: &str, build_id: Option<&str>) -> String {
     match build_id.map(str::trim) {
         Some(id) if !id.is_empty() && id != "unknown" => format!("{version} ({id})"),
         _ => version.to_string(),
@@ -70,7 +70,7 @@ fn percent(p: &Progress) -> Option<u64> {
 }
 
 /// The Updates row's status line (Kimbo 1's copy).
-pub fn status_line(ui: &UpdateUi) -> String {
+pub(crate) fn status_line(ui: &UpdateUi) -> String {
     match ui {
         UpdateUi::Idle => "Click 'Check for updates' to check.".into(),
         UpdateUi::Checking => "Checking\u{2026}".into(),

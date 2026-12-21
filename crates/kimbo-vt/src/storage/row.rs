@@ -44,7 +44,7 @@ impl PromptKind {
 
 /// Per-row metadata, 16 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowMeta {
+pub(crate) struct RowMeta {
     pub id: RowId,
     /// The row continues on the next row (autowrap, not a newline).
     pub soft_wrapped: bool,
@@ -72,73 +72,73 @@ impl RowMeta {
 
 /// A read-only view of one row and the page tables its cells refer to.
 #[derive(Clone, Copy)]
-pub struct RowRef<'a> {
+pub(crate) struct RowRef<'a> {
     pub(crate) page: &'a Page,
     pub(crate) row: usize,
 }
 
 impl<'a> RowRef<'a> {
-    pub fn id(&self) -> RowId {
+    pub(crate) fn id(&self) -> RowId {
         self.meta().id
     }
 
-    pub fn meta(&self) -> &'a RowMeta {
+    pub(crate) fn meta(&self) -> &'a RowMeta {
         self.page.meta(self.row)
     }
 
-    pub fn soft_wrapped(&self) -> bool {
+    pub(crate) fn soft_wrapped(&self) -> bool {
         self.meta().soft_wrapped
     }
 
-    pub fn wrap_continuation(&self) -> bool {
+    pub(crate) fn wrap_continuation(&self) -> bool {
         self.meta().wrap_continuation
     }
 
-    pub fn cells(&self) -> &'a [Cell] {
+    pub(crate) fn cells(&self) -> &'a [Cell] {
         self.page.cells(self.row)
     }
 
     /// The cell at column `x`. Panics if `x` is not below the page width.
-    pub fn cell(&self, x: u16) -> Cell {
+    pub(crate) fn cell(&self, x: u16) -> Cell {
         self.cells()[x as usize]
     }
 
     /// The style a cell's `style_id` names, in this row's page.
-    pub fn style(&self, id: StyleId) -> &'a Style {
+    pub(crate) fn style(&self, id: StyleId) -> &'a Style {
         self.page.style(id)
     }
 
     /// References held on a style in this row's page (0 for the default).
     #[cfg(test)]
-    pub fn style_ref_count(&self, id: StyleId) -> u32 {
+    pub(crate) fn style_ref_count(&self, id: StyleId) -> u32 {
         self.page.style_ref_count(id)
     }
 
     /// The full cluster (base character first) of a grapheme cell.
-    pub fn grapheme(&self, id: GraphemeId) -> &'a [char] {
+    pub(crate) fn grapheme(&self, id: GraphemeId) -> &'a [char] {
         self.page.grapheme(id)
     }
 
-    pub fn hyperlink(&self, x: u16) -> Option<&'a Hyperlink> {
+    pub(crate) fn hyperlink(&self, x: u16) -> Option<&'a Hyperlink> {
         self.page.hyperlink(self.row, x)
     }
 
     /// Live entries in the intern tables of this row's page.
     #[cfg(test)]
-    pub fn interned(&self) -> super::page::InternCounts {
+    pub(crate) fn interned(&self) -> super::page::InternCounts {
         self.page.interned()
     }
 }
 
 /// A mutable view of one row. Every write marks the row dirty and keeps the
 /// page's reference counts in step with its cells.
-pub struct RowMut<'a> {
+pub(crate) struct RowMut<'a> {
     pub(crate) page: &'a mut Page,
     pub(crate) row: usize,
 }
 
 impl RowMut<'_> {
-    pub fn as_ref(&self) -> RowRef<'_> {
+    pub(crate) fn as_ref(&self) -> RowRef<'_> {
         RowRef {
             page: self.page,
             row: self.row,
@@ -146,14 +146,14 @@ impl RowMut<'_> {
     }
 
     #[cfg(test)]
-    pub fn id(&self) -> RowId {
+    pub(crate) fn id(&self) -> RowId {
         self.page.meta(self.row).id
     }
 
     /// Writes one character, replacing the whole cell (its grapheme,
     /// hyperlink and protection are dropped).
     #[cfg(test)]
-    pub fn set_char(&mut self, x: u16, c: char, wide: Wide, style: &Style) {
+    pub(crate) fn set_char(&mut self, x: u16, c: char, wide: Wide, style: &Style) {
         self.page.set_char(self.row, x, c, wide, style);
     }
 
@@ -162,7 +162,7 @@ impl RowMut<'_> {
     /// Panics if the run does not fit in the row. Writes nothing and
     /// returns false if a cell in the range is part of a wide character,
     /// whose other half the caller must clean up cell by cell.
-    pub fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) -> bool {
+    pub(crate) fn write_ascii(&mut self, x: u16, text: &[u8], style: &Style) -> bool {
         self.page.write_ascii(self.row, x, text, style)
     }
 
@@ -186,7 +186,7 @@ impl RowMut<'_> {
 
     /// Changes only the width role of a cell (a spacer head or tail is an
     /// empty cell with that role); does not mark the row dirty.
-    pub fn set_wide(&mut self, x: u16, wide: Wide) {
+    pub(crate) fn set_wide(&mut self, x: u16, wide: Wide) {
         self.page.set_wide(self.row, x, wide);
     }
 
@@ -204,7 +204,7 @@ impl RowMut<'_> {
     /// codepoint is stored as a plain character, an empty slice as an empty
     /// cell.
     #[cfg(test)]
-    pub fn set_grapheme(&mut self, x: u16, cluster: &[char], wide: Wide, style: &Style) {
+    pub(crate) fn set_grapheme(&mut self, x: u16, cluster: &[char], wide: Wide, style: &Style) {
         self.page.set_grapheme(self.row, x, cluster, wide, style);
     }
 
@@ -222,22 +222,22 @@ impl RowMut<'_> {
 
     /// Sets or clears the hyperlink of one cell.
     #[cfg(test)]
-    pub fn set_hyperlink(&mut self, x: u16, link: Option<&Hyperlink>) {
+    pub(crate) fn set_hyperlink(&mut self, x: u16, link: Option<&Hyperlink>) {
         self.page.set_hyperlink(self.row, x, link);
     }
 
     /// Marks a cell protected from selective erase (DECSCA).
-    pub fn set_protected(&mut self, x: u16, on: bool) {
+    pub(crate) fn set_protected(&mut self, x: u16, on: bool) {
         self.page.set_protected(self.row, x, on);
     }
 
     /// Blanks the columns in `cols`, giving them `style` (erase keeps the
     /// current background).
-    pub fn erase(&mut self, cols: Range<u16>, style: &Style) {
+    pub(crate) fn erase(&mut self, cols: Range<u16>, style: &Style) {
         self.page.erase(self.row, cols, style);
     }
 
-    pub fn set_soft_wrapped(&mut self, on: bool) {
+    pub(crate) fn set_soft_wrapped(&mut self, on: bool) {
         let meta = self.page.meta_mut(self.row);
         meta.soft_wrapped = on;
         meta.dirty = true;
@@ -245,21 +245,21 @@ impl RowMut<'_> {
 
     /// Sets [`RowMeta::wrap_continuation`]. Does not mark the row dirty
     /// (Ghostty writes the flag directly).
-    pub fn set_wrap_continuation(&mut self, on: bool) {
+    pub(crate) fn set_wrap_continuation(&mut self, on: bool) {
         self.page.meta_mut(self.row).wrap_continuation = on;
     }
 
     /// Sets the row's prompt mark. Does not mark the row dirty: the mark
     /// changes nothing drawn (Ghostty writes it directly).
-    pub fn set_prompt(&mut self, prompt: PromptKind) {
+    pub(crate) fn set_prompt(&mut self, prompt: PromptKind) {
         self.page.meta_mut(self.row).prompt = prompt;
     }
 
-    pub fn mark_dirty(&mut self) {
+    pub(crate) fn mark_dirty(&mut self) {
         self.page.meta_mut(self.row).dirty = true;
     }
 
-    pub fn clear_dirty(&mut self) {
+    pub(crate) fn clear_dirty(&mut self) {
         self.page.meta_mut(self.row).dirty = false;
     }
 }

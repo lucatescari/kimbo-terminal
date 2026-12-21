@@ -27,14 +27,14 @@ use grid::{Grid, THEME};
 
 const DENSITY: &str = "Density";
 /// The Dock icon row (new in Kimbo 2).
-pub const APP_ICON: &str = "App icon";
+pub(crate) const APP_ICON: &str = "App icon";
 /// The App icon row's note.
-pub const APP_ICON_DESC: &str =
+pub(crate) const APP_ICON_DESC: &str =
     "Automatic follows your Mac's appearance. Light and Dark change the Dock icon while Kimbo is open.";
 /// The single pane border switch (new in Kimbo 2).
-pub const PANE_BORDER: &str = "Border around a single pane";
+pub(crate) const PANE_BORDER: &str = "Border around a single pane";
 /// The fitted tabs switch (new in Kimbo 2).
-pub const FIT_TABS: &str = "Fit tabs to their titles";
+pub(crate) const FIT_TABS: &str = "Fit tabs to their titles";
 /// The window opacity slider.
 const OPACITY: &str = "Background opacity";
 const TRANSPARENT_BLACK: &str = "Transparent black background";

@@ -401,3 +401,12 @@ fn memory_bytes_follows_the_scrollback() {
     let other = Terminal::new(80, 24, config);
     assert_eq!(other.memory_bytes(), idle);
 }
+
+#[test]
+fn a_terminal_debugs_as_its_size_not_its_grid() {
+    let t = kimbo_vt::Terminal::new(80, 24, kimbo_vt::Config::default());
+    assert_eq!(
+        format!("{t:?}"),
+        "Terminal { size: (80, 24), alt_screen: false, .. }"
+    );
+}

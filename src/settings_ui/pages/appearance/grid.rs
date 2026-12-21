@@ -48,7 +48,7 @@ const UNINSTALL_FAILED: &str = "Couldn't remove theme";
 const REMOVE_HINT: &str = "Press Delete to remove this theme.";
 const CONFIRM_HINT: &str = "Press Delete again to remove this theme.";
 /// How long the armed X waits for the second click.
-pub const UNINSTALL_ARM: Duration = Duration::from_secs(3);
+pub(super) const UNINSTALL_ARM: Duration = Duration::from_secs(3);
 
 // The board's toolbar.
 const TOOLBAR_GAP: f32 = 8.0;
@@ -136,7 +136,7 @@ pub(super) fn mode(cx: &App) -> ThemePickerMode {
 
 /// A GitHub login: ASCII letters, digits and `-`, 1 to 39 characters
 /// (keeps junk out of the URL). A leading `@` is not part of it.
-pub fn github_login(author: &str) -> Option<&str> {
+pub(super) fn github_login(author: &str) -> Option<&str> {
     let login = author.strip_prefix('@').unwrap_or(author);
     let ok = (1..=39).contains(&login.len())
         && login
@@ -147,7 +147,7 @@ pub fn github_login(author: &str) -> Option<&str> {
 
 /// What VoiceOver reads for a card: `<name>, <Dark|Light> theme, by
 /// <author>` (without the last part when there is no author).
-pub fn card_label(theme: &InstalledTheme) -> String {
+pub(super) fn card_label(theme: &InstalledTheme) -> String {
     let base = match theme.base {
         Base::Light => "Light",
         _ => "Dark",
@@ -164,7 +164,7 @@ pub fn card_label(theme: &InstalledTheme) -> String {
 
 /// What VoiceOver adds for a card that can be uninstalled (none for a
 /// built-in).
-pub fn card_hint(theme: &InstalledTheme, armed: bool) -> Option<&'static str> {
+pub(super) fn card_hint(theme: &InstalledTheme, armed: bool) -> Option<&'static str> {
     match (theme.removable, armed) {
         (false, _) => None,
         (true, false) => Some(REMOVE_HINT),

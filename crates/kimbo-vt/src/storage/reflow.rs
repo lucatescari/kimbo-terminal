@@ -56,7 +56,7 @@ use super::row::{PromptKind, RowId};
 /// scrollback plus active (as [`PageList::row`] numbers them) and column
 /// `x`. A pin follows the cell it is on through a resize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pin {
+pub(crate) struct Pin {
     pub y: usize,
     pub x: u16,
 }
@@ -64,7 +64,7 @@ pub struct Pin {
 /// Rows a column reflow turns into blank rows (see
 /// [`PageList::resize_with_blank`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Blank {
+pub(crate) struct Blank {
     /// Index into the pins of the pin on the first row.
     pub pin: usize,
     /// Every row from there to the bottom, not only the first.
@@ -88,7 +88,7 @@ impl PageList {
     ///
     /// Panics with more than 64 pins.
     #[cfg(test)]
-    pub fn resize(&mut self, cols: u16, rows: u16, reflow: bool, pins: &mut [Option<Pin>]) {
+    pub(crate) fn resize(&mut self, cols: u16, rows: u16, reflow: bool, pins: &mut [Option<Pin>]) {
         self.resize_with_blank(cols, rows, reflow, pins, None);
     }
 
@@ -100,7 +100,7 @@ impl PageList {
     /// keeps the row count it had. Blank rows with neither are dropped like
     /// any blank row. The cells are not cleared when the resize does not
     /// reflow; the caller clears them after.
-    pub fn resize_with_blank(
+    pub(crate) fn resize_with_blank(
         &mut self,
         cols: u16,
         rows: u16,

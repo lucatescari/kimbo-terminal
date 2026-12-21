@@ -99,20 +99,20 @@ pub(crate) struct SavedCursor {
 }
 
 impl Cursor {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Cursor::default()
     }
 
     /// Whether printed cells get a hyperlink or a semantic content besides
     /// the pen (the print path's rare case).
     #[inline(always)]
-    pub fn decorates(&self) -> bool {
+    pub(crate) fn decorates(&self) -> bool {
         self.hyperlink.is_some() || self.semantic_content != SemanticContent::Output
     }
 
     /// The style erased and scrolled-in cells get: the pen's background
     /// only, as Ghostty's `Screen.blankCell`.
-    pub fn blank_style(&self) -> Style {
+    pub(crate) fn blank_style(&self) -> Style {
         Style {
             bg: self.style.bg,
             ..Style::default()

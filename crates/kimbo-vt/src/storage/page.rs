@@ -37,7 +37,7 @@ pub const ROWS_PER_PAGE: usize = 64;
 /// The most codepoints a cell keeps after its base codepoint (Ghostty's
 /// `grapheme_max_len`); further ones are dropped. Terminal input is
 /// untrusted, and this bounds what one cell can hold.
-pub const GRAPHEME_MAX_LEN: usize = 64;
+pub(crate) const GRAPHEME_MAX_LEN: usize = 64;
 
 /// An OSC 8 hyperlink.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -75,7 +75,7 @@ impl InternValue for Box<[char]> {
 
 /// Live entries in a page's intern tables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct InternCounts {
+pub(crate) struct InternCounts {
     pub styles: usize,
     pub graphemes: usize,
     pub hyperlinks: usize,

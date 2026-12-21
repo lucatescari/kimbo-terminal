@@ -65,14 +65,14 @@ use crate::{
 const WINDOW_TITLE: &str = crate::APP_NAME;
 
 /// Most characters of a tab label a window title shows.
-pub const MAX_TITLE_LABEL_CHARS: usize = 60;
+pub(crate) const MAX_TITLE_LABEL_CHARS: usize = 60;
 
 /// The title the OS shows for a window whose tab in front is labelled
 /// `label`: `<label> · Kimbo`. The label comes from programs (a tab
 /// title) or folder names, so it is untrusted: control and bidi characters
 /// are dropped, it is cut to [`MAX_TITLE_LABEL_CHARS`] characters (an
 /// ellipsis marks the cut) and an empty label gives `Kimbo` alone.
-pub fn window_title(label: &str) -> String {
+pub(crate) fn window_title(label: &str) -> String {
     let clean: String = label
         .chars()
         .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
