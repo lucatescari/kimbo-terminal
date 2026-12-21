@@ -121,6 +121,7 @@ pub struct PaneInfo {
     pub cwd: Option<PathBuf>,
 }
 
+use kimbo_core::tab_list::{HasTabId, TabList};
 pub use kimbo_core::workspace::TabId;
 
 /// The hibernation state of a hidden tab.
@@ -166,6 +167,12 @@ struct Tab {
     /// Wall time of the last `hibernate()` call, which runs on the UI
     /// thread holding the engine lock (the bench harness reports it).
     hibernate_took: Option<Duration>,
+}
+
+impl HasTabId for Tab {
+    fn tab_id(&self) -> TabId {
+        self.id
+    }
 }
 
 /// A tab built by [`Tabs::build_tab`], not yet in the row, and its panes
@@ -220,9 +227,7 @@ pub trait TabsHost: Sized + 'static {
 /// The tabs of one window. Always at least one while the window is open,
 /// unless the first shell could not start.
 pub struct Tabs {
-    tabs: Vec<Tab>,
-    active: usize,
-    next_id: u64,
+    tabs: TabList<Tab>,
     /// The label of a tab whose program set no title and whose cwd is
     /// not known.
     shell_name: String,
@@ -239,9 +244,7 @@ impl Default for Tabs {
 impl Tabs {
     pub fn new() -> Self {
         Tabs {
-            tabs: Vec::new(),
-            active: 0,
-            next_id: 0,
+            tabs: TabList::default(),
             shell_name: String::from("shell"),
             hovered: None,
         }
@@ -256,7 +259,7 @@ impl Tabs {
     }
 
     pub fn active(&self) -> usize {
-        self.active
+        self.tabs.active()
     }
 
     /// The focused pane's view of tab `ix`. Panics when there is no such
@@ -267,9 +270,7 @@ impl Tabs {
 
     /// The focused pane's view of the tab in front.
     pub fn active_view(&self) -> Option<&Entity<TerminalView>> {
-        self.tabs
-            .get(self.active)
-            .map(|tab| tab.panes.active_view())
+        self.tabs.front().map(|tab| tab.panes.active_view())
     }
 
     /// The panes of tab `ix`. Panics when there is no such tab.
@@ -447,7 +448,7 @@ impl Tabs {
     /// shell and stores it. Hidden tabs are not read. Returns whether any
     /// changed.
     pub(crate) fn poll_cwd(&mut self, cx: &mut App) -> bool {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.tabs.front_mut() else {
             return false;
         };
         tab.panes.read_cwds(cx)
@@ -559,12 +560,11 @@ impl Tabs {
     ) -> anyhow::Result<()> {
         let (pane, font, shell) = spawn_pane_with(window, look, cx, cwd.clone(), None, command)?;
         self.shell_name = shell_name(shell.as_deref());
-        let id = TabId(self.next_id);
-        self.next_id += 1;
+        let id = self.tabs.new_id();
         let pane_id = PaneId::next();
         let shell = self.shell_name.clone();
         let slot = Self::make_slot(id, pane_id, pane, shell, &font, look, window, cx);
-        self.tabs.push(Tab {
+        let tab = Tab {
             id,
             panes: PaneGroup::new(pane_id, slot),
             title: None,
@@ -575,15 +575,8 @@ impl Tabs {
             bell_panes: Vec::new(),
             hidden: None,
             hibernate_took: None,
-        });
-        let ix = self.tabs.len() - 1;
-        if ix == 0 {
-            self.active = 0;
-            self.focus_active(window, cx);
-            cx.notify();
-        } else {
-            self.activate(ix, window, cx);
-        }
+        };
+        self.place(tab, self.tabs.len(), window, cx);
         Ok(())
     }
 
@@ -748,7 +741,7 @@ impl Tabs {
             leaves.len() == shape.leaves().len(),
             "one pane per leaf of the tree"
         );
-        let id = TabId(self.next_id);
+        let id = self.tabs.new_id();
         let mut spawned = Vec::new();
         let mut first_dir = None;
         let mut shell_label = None;
@@ -781,7 +774,6 @@ impl Tabs {
         if let Some(label) = shell_label {
             self.shell_name = label;
         }
-        self.next_id += 1;
         // The saved name labels the tab until a program sets a title,
         // unless it is just the focused folder's name (which the label
         // follows by itself as the shell moves).
@@ -816,20 +808,8 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<H>,
     ) {
-        let at = at.min(self.tabs.len());
-        let first = self.tabs.is_empty();
-        self.tabs.insert(at, tab);
+        let at = self.tabs.insert(at, tab);
         self.dim_unfocused(at, cx);
-        if first {
-            self.active = 0;
-            self.focus_active(window, cx);
-            cx.notify();
-            return;
-        }
-        // The tab in front moved one place right.
-        if at <= self.active {
-            self.active += 1;
-        }
         self.activate(at, window, cx);
     }
 
@@ -889,7 +869,7 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<H>,
     ) -> anyhow::Result<PaneId> {
-        let ix = self.active;
+        let ix = self.tabs.active();
         let tab = self
             .tabs
             .get(ix)
@@ -970,7 +950,7 @@ impl Tabs {
         // A tab in the back (a Claude branch whose job ended after the
         // user moved on): the new pane is hidden like the rest of it, and
         // shows when the tab comes back.
-        if ix != self.active {
+        if ix != self.tabs.active() {
             slot.view.update(cx, |view, cx| view.set_visible(false, cx));
         }
         let panes = &mut self.tabs[ix].panes;
@@ -989,14 +969,14 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<H>,
     ) {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.tabs.front_mut() else {
             return;
         };
         if !tab.panes.focus(pane) {
             return;
         }
         self.clear_watched_bell(window.is_window_active());
-        self.dim_unfocused(self.active, cx);
+        self.dim_unfocused(self.tabs.active(), cx);
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -1018,7 +998,7 @@ impl Tabs {
         }
         let Some(view) = self
             .tabs
-            .get(self.active)
+            .front()
             .and_then(|tab| tab.panes.view(pane))
             .cloned()
         else {
@@ -1040,7 +1020,7 @@ impl Tabs {
         ratio: f32,
         cx: &mut Context<H>,
     ) -> bool {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.tabs.front_mut() else {
             return false;
         };
         let same = tab.panes.tree().split_by_id(split).map(|s| s.ratio) == Some(ratio);
@@ -1063,10 +1043,7 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<H>,
     ) {
-        let next = self
-            .tabs
-            .get(self.active)
-            .and_then(|tab| tab.panes.cycle(forward));
+        let next = self.tabs.front().and_then(|tab| tab.panes.cycle(forward));
         if let Some(next) = next {
             self.focus_pane(next, window, cx);
         }
@@ -1105,7 +1082,7 @@ impl Tabs {
             return false;
         };
         self.dim_unfocused(tab, cx);
-        if was_focused && tab == self.active {
+        if was_focused && tab == self.tabs.active() {
             self.focus_active(window, cx);
         }
         forget_pane(pane, cx);
@@ -1124,11 +1101,11 @@ impl Tabs {
         window: &mut Window,
         cx: &mut Context<H>,
     ) -> Option<TakenTab> {
-        if ix >= self.tabs.len() || self.tabs.len() == 1 {
+        if !self.tabs.can_take(ix) {
             return None;
         }
         let (entry, _) = self.session_tab(ix, cx);
-        let tab = self.tabs.remove(ix);
+        let (tab, was_front) = self.tabs.take(ix)?;
         // Its panes are gone for the Claude watchers (a reopen makes new
         // ones).
         for pane in tab.panes.ids() {
@@ -1137,11 +1114,8 @@ impl Tabs {
         if self.hovered == Some(tab.id) {
             self.hovered = None;
         }
-        if ix < self.active {
-            self.active -= 1;
-        } else if ix == self.active {
-            self.active = ix.min(self.tabs.len() - 1);
-            self.show(self.active, cx);
+        if was_front {
+            self.show(self.tabs.active(), cx);
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -1188,12 +1162,8 @@ impl Tabs {
         if ix >= self.tabs.len() {
             return;
         }
-        if ix != self.active {
-            let old = self.active;
-            if old < self.tabs.len() {
-                self.hide(old, cx);
-            }
-            self.active = ix;
+        if let Some(old) = self.tabs.activate(ix) {
+            self.hide(old, cx);
         }
         self.show(ix, cx);
         self.focus_active(window, cx);
@@ -1202,16 +1172,15 @@ impl Tabs {
 
     /// The tab after the one in front, wrapping.
     pub fn activate_next<H: TabsHost>(&mut self, window: &mut Window, cx: &mut Context<H>) {
-        if !self.tabs.is_empty() {
-            self.activate((self.active + 1) % self.tabs.len(), window, cx);
+        if let Some(ix) = self.tabs.neighbour(true) {
+            self.activate(ix, window, cx);
         }
     }
 
     /// The tab before the one in front, wrapping.
     pub fn activate_prev<H: TabsHost>(&mut self, window: &mut Window, cx: &mut Context<H>) {
-        if !self.tabs.is_empty() {
-            let len = self.tabs.len();
-            self.activate((self.active + len - 1) % len, window, cx);
+        if let Some(ix) = self.tabs.neighbour(false) {
+            self.activate(ix, window, cx);
         }
     }
 
@@ -1233,15 +1202,7 @@ impl Tabs {
     /// front stays in front wherever it ends up, and every tab keeps its
     /// [`TabId`]. False when nothing moved.
     pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
-        let len = self.tabs.len();
-        if from >= len || to >= len || from == to {
-            return false;
-        }
-        let active = self.tabs[self.active].id;
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active = self.index_of(active).unwrap_or(0);
-        true
+        self.tabs.move_tab(from, to)
     }
 
     /// Tab `ix`'s identity. Panics when there is no such tab.
@@ -1251,7 +1212,7 @@ impl Tabs {
 
     /// Where tab `id` is now (`None` once it closed).
     pub fn index_of(&self, id: TabId) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.id == id)
+        self.tabs.index_of(id)
     }
 
     /// Brings tab `ix`'s view back. A tab that was hidden has its cwd read
@@ -1467,7 +1428,7 @@ impl Tabs {
             bell::beep(cx);
         }
         let tab = &self.tabs[ix];
-        let watched = window_active && ix == self.active && tab.panes.active() == pane;
+        let watched = window_active && ix == self.tabs.active() && tab.panes.active() == pane;
         if !watched {
             let tab = &mut self.tabs[ix];
             if !tab.bell_panes.contains(&pane) {
@@ -1484,7 +1445,7 @@ impl Tabs {
     /// and `window_active` (the window is key). Selecting the tab is not
     /// needed: it is in front already. Gives whether the badge cleared.
     pub(crate) fn clear_watched_bell(&mut self, window_active: bool) -> bool {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.tabs.front_mut() else {
             return false;
         };
         if !window_active

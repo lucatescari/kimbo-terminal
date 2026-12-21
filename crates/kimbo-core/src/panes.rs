@@ -85,7 +85,7 @@ impl Node {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PaneTree {
     root: Node,
 }
@@ -291,6 +291,83 @@ impl PaneTree {
     }
 }
 
+/// A tab's panes: their tree and the focused one, which is one of its
+/// leaves.
+#[derive(Clone, Debug)]
+pub struct PaneLayout {
+    tree: PaneTree,
+    active: PaneId,
+}
+
+impl PaneLayout {
+    /// `active` is focused, or the first leaf when it is not in the tree.
+    pub fn new(tree: PaneTree, active: PaneId) -> Self {
+        let active = if tree.contains(active) {
+            active
+        } else {
+            tree.leaves()[0]
+        };
+        PaneLayout { tree, active }
+    }
+
+    pub fn active(&self) -> PaneId {
+        self.active
+    }
+
+    pub fn tree(&self) -> &PaneTree {
+        &self.tree
+    }
+
+    pub fn set_ratio(&mut self, split: SplitId, ratio: f32) -> bool {
+        self.tree.set_ratio(split, ratio)
+    }
+
+    /// Focuses `id`. False (nothing changed) when it is not in the tree.
+    pub fn focus(&mut self, id: PaneId) -> bool {
+        let known = self.tree.contains(id);
+        if known {
+            self.active = id;
+        }
+        known
+    }
+
+    /// The pane after (or before) the focused one in tree order, wrapping;
+    /// `None` with one pane.
+    pub fn cycle(&self, forward: bool) -> Option<PaneId> {
+        self.tree.cycle(self.active, forward)
+    }
+
+    /// Puts `new` in the second half of `target`, split in `direction`,
+    /// and focuses it. False (nothing changed) when `target` is not in the
+    /// tree.
+    pub fn split(
+        &mut self,
+        target: PaneId,
+        direction: SplitDirection,
+        new: PaneId,
+        split: SplitId,
+    ) -> bool {
+        let done = self.tree.split(target, direction, new, split);
+        if done {
+            self.active = new;
+        }
+        done
+    }
+
+    /// Takes `id` out: its sibling takes its place, and when `id` was
+    /// focused the first leaf of that sibling takes the focus. False
+    /// (nothing changed) for the last pane or an unknown one.
+    pub fn remove(&mut self, id: PaneId) -> bool {
+        let Some(promoted) = self.tree.remove(id) else {
+            return false;
+        };
+        if self.active == id {
+            self.active = promoted;
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +526,37 @@ mod tests {
         assert_eq!(t.split_by_id(s(2)).unwrap().ratio, 0.3);
         assert_eq!(t.split_by_id(s(1)).unwrap().ratio, 0.5);
         assert!(!t.set_ratio(SplitId(u32::MAX), 0.3));
+    }
+
+    /// Pane 1 beside pane 2 over pane 3, `active` focused.
+    fn three_panes(active: u32) -> PaneLayout {
+        let mut layout = PaneLayout::new(PaneTree::new(PaneId(1)), PaneId(1));
+        assert!(layout.split(PaneId(1), SplitDirection::Right, PaneId(2), SplitId(1)));
+        assert_eq!(layout.active(), PaneId(2), "a new pane is focused");
+        assert!(layout.split(PaneId(2), SplitDirection::Down, PaneId(3), SplitId(2)));
+        assert!(layout.focus(PaneId(active)));
+        layout
+    }
+
+    #[test]
+    fn the_sibling_takes_the_focus_of_a_closed_pane() {
+        let mut layout = three_panes(1);
+        assert!(layout.remove(PaneId(1)));
+        assert_eq!(layout.active(), PaneId(2), "the first leaf beside it");
+        assert!(layout.remove(PaneId(3)));
+        assert_eq!(layout.active(), PaneId(2), "not the closed one: stays");
+        assert!(!layout.remove(PaneId(2)), "the last pane");
+        assert_eq!(layout.tree().leaves(), [PaneId(2)]);
+    }
+
+    #[test]
+    fn an_unknown_pane_changes_no_focus() {
+        let mut layout = three_panes(3);
+        assert!(!layout.focus(PaneId(9)));
+        assert!(!layout.remove(PaneId(9)));
+        assert!(!layout.split(PaneId(9), SplitDirection::Right, PaneId(4), SplitId(3)));
+        assert_eq!(layout.active(), PaneId(3));
+        let restored = PaneLayout::new(layout.tree().clone(), PaneId(9));
+        assert_eq!(restored.active(), PaneId(1), "the first leaf");
     }
 }
