@@ -73,6 +73,10 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
     clippy.extend(package_args(scope));
     clippy.extend(cmd::strings(&["--all-targets", "--", "-D", "warnings"]));
     steps.push(Step::new("clippy", clippy));
+    steps.push(Step::new(
+        "comments",
+        cmd::strings(&["cargo", "xtask", "comments"]),
+    ));
     if scope.includes_root() {
         steps.push(Step::new(
             "data-rule",
@@ -264,6 +268,7 @@ mod tests {
             [
                 "fmt",
                 "clippy",
+                "comments",
                 "data-rule",
                 "data-rule-test",
                 "tests: kimbo (headless)",
@@ -272,13 +277,13 @@ mod tests {
                 "cargo deny"
             ]
         );
-        let test = &steps[4].argv.join(" ");
+        let test = &steps[5].argv.join(" ");
         assert_eq!(
             test,
             "cargo test --no-fail-fast -p kimbo --lib --test tabs --test theme_pixels"
         );
         assert_eq!(
-            steps[5].argv.join(" "),
+            steps[6].argv.join(" "),
             "cargo test --no-fail-fast --workspace --exclude kimbo"
         );
     }
@@ -292,7 +297,7 @@ mod tests {
         let steps = steps(&Scope::All, &options, &targets(), true);
         assert_eq!(
             names(&steps),
-            ["fmt", "clippy", "data-rule", "data-rule-test"]
+            ["fmt", "clippy", "comments", "data-rule", "data-rule-test"]
         );
     }
 
@@ -305,6 +310,7 @@ mod tests {
             [
                 "fmt",
                 "clippy",
+                "comments",
                 "tests: crates and tools",
                 "fuzz targets compile"
             ]
@@ -313,12 +319,13 @@ mod tests {
             steps[1].argv.join(" "),
             "cargo clippy -p kimbo-vt --all-targets -- -D warnings"
         );
+        assert_eq!(steps[2].argv.join(" "), "cargo xtask comments");
         assert_eq!(
-            steps[2].argv.join(" "),
+            steps[3].argv.join(" "),
             "cargo test --no-fail-fast -p kimbo-vt"
         );
         assert_eq!(
-            steps[3].argv.join(" "),
+            steps[4].argv.join(" "),
             "cargo check --manifest-path fuzz/Cargo.toml --all-targets"
         );
     }

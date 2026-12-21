@@ -156,7 +156,8 @@ pub fn serialise_rows(
 ) -> Vec<u8> {
     let mut lines: VecDeque<Vec<u8>> = VecDeque::new();
     let mut total = 0usize;
-    let mut cur: Vec<RenderRow> = Vec::new(); // newest first
+    // newest first
+    let mut cur: Vec<RenderRow> = Vec::new();
     let mut full = false;
     let mut flush = |cur: &mut Vec<RenderRow>, full: &mut bool| {
         cur.reverse();

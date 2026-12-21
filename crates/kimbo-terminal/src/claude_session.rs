@@ -390,7 +390,8 @@ pub fn probe_claude_tab_states(pty_pids: &[(u32, u32)]) -> Option<Vec<PtyClaudeS
             };
             if let Some(session) = parse_pid_json(&body) {
                 sessions.push((pty_id, session));
-                break; // first claude descendant wins, as elsewhere in this file
+                // first claude descendant wins, as elsewhere in this file
+                break;
             }
         }
     }

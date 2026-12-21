@@ -505,7 +505,8 @@ async fn kitty_all_keys_mode_encodes_text_keys(cx: &mut AsyncApp) -> TestResult 
     let pane = Pane::open_with(cx, "kitty_all_keys_mode_encodes_text_keys", "\\033[>8u").await?;
     // The engine reads the mode before the key arrives.
     wait(cx, SETTLE_MS).await;
-    ime::press_layout_key(0, 0); // kVK_ANSI_A
+    // kVK_ANSI_A
+    ime::press_layout_key(0, 0);
     pane.probe
         .expect_exactly(cx, b"\x1b[97u", "A with kitty flag 8 set")
         .await?;
@@ -753,7 +754,8 @@ async fn option_as_meta_sends_esc_prefix(cx: &mut AsyncApp) -> TestResult {
     pane.view.update(cx, |view, _| {
         view.set_option_as_alt(kimbo::engine::OptionAsAlt::Both)
     });
-    ime::press_layout_key(5, ime::OPTION); // kVK_ANSI_G
+    // kVK_ANSI_G
+    ime::press_layout_key(5, ime::OPTION);
     pane.probe
         .expect_exactly(cx, &[0x1b, b'g'], "Option+G with Option as Meta")
         .await?;

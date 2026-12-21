@@ -26,8 +26,8 @@ only with nobody at the machine (see below).
 Claude Code runs the hooks in `.claude/settings.json` (`cargo xtask hook`):
 
 - after each edit of a Rust file: rustfmt, and the added lines are checked
-  for a suppression without a reason, `unsafe` without `// SAFETY:` and an
-  em dash in a string;
+  for a suppression without a reason, `unsafe` without `// SAFETY:`, a
+  comment the rules below ban and an em dash in a string;
 - before a turn ends: fmt, clippy, the data rule and the lib tests of the
   packages you edited, plus edited headless test targets; tests that lost
   assertions or gained `#[ignore]`, and a looser lint table, are flagged;
@@ -93,6 +93,27 @@ and safe.
 - **Menu items take their shortcuts from the live keymap** (`src/menus.rs`,
   `src/keys/`). A key that no menu item claims can fall through to a
   macOS default, so ⌘W or ⌘Q would act on their own.
+
+## Comments
+
+Default to none. Code says what it does; a comment says what it cannot:
+a non-obvious reason, a constraint, a workaround or an edge case. Check an
+existing comment against the code before you trust it, and fix or delete
+it when it is wrong.
+
+- `///` docs on public items are welcome: they are the crate's API docs.
+  Say what the item is for and what the caller must know, not how it is
+  built.
+- No TODO, FIXME, XXX or HACK: follow-ups go to the issue tracker.
+- No commented-out code, no divider lines, no `Step N:` labels and no
+  comment after code on the same line: put it on its own line above.
+- No references to plans, notes, tickets or decisions in code comments.
+  They go stale; the commit message and the PR carry that history.
+- `// SAFETY:` above every `unsafe` block says why it is sound (clippy
+  checks that it is there).
+
+`cargo xtask comments` checks the mechanical rules on every tracked Rust
+file; `verify` runs it, and the post-edit hook checks each edit.
 
 ## Writing
 

@@ -202,11 +202,13 @@ fn two_windows_keep_independent_focus_state() {
     ));
 
     activate(&mut cx, a);
-    activate(&mut cx, b); // deactivates A
+    // deactivates A
+    activate(&mut cx, b);
     check(&mut cx, a, false, "A");
     check(&mut cx, b, true, "B");
 
-    activate(&mut cx, a); // deactivates B
+    // deactivates B
+    activate(&mut cx, a);
     check(&mut cx, a, true, "A");
     check(&mut cx, b, false, "B");
 }

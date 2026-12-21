@@ -73,7 +73,8 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
             }
             let s: String = chars[start..end].iter().collect();
             if let Some(m) = location_suffix().find(&s) {
-                end -= m.as_str().len(); // ASCII, so bytes are chars
+                // ASCII, so bytes are chars
+                end -= m.as_str().len();
                 changed = true;
             }
         }
@@ -83,7 +84,8 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
         }
         let raw: String = chars[start..end].iter().collect();
         if raw.contains("://") {
-            continue; // a URL, owned by url detection and OSC 8
+            // a URL, owned by url detection and OSC 8
+            continue;
         }
         if !raw.contains('/') {
             if is_bare_filename(&raw) {

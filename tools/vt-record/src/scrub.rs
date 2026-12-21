@@ -297,7 +297,8 @@ fn overstruck(bytes: &[u8]) -> Option<(Vec<u8>, Vec<usize>, Vec<Vec<(usize, usiz
     let mut cells: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut visible = Vec::new();
     let mut cell_of = Vec::new();
-    let mut line: Vec<usize> = Vec::new(); // cell indices of the current line
+    // cell indices of the current line
+    let mut line: Vec<usize> = Vec::new();
     let mut cursor: usize = 0;
     let flush = |line: &mut Vec<usize>,
                  cells: &Vec<Vec<(usize, usize)>>,
@@ -1106,7 +1107,8 @@ fn cut_off(hay: &[u8], needle: &[u8]) -> Vec<(usize, usize)> {
             m -= 1;
         }
         if m >= needle.len() {
-            continue; // whole: found as such
+            // whole: found as such
+            continue;
         }
         let (Some(last), Some(next_lit)) = (lit[..m].chars().last(), lit[m..].chars().next())
         else {
@@ -1618,11 +1620,16 @@ struct Fill {
 /// Replacements for non-ASCII characters, by UTF-8 length and width in
 /// columns (checked against kimbo-vt's width table in the tests).
 const WIDE_FILL: [(usize, u8, char); 5] = [
-    (2, 1, '\u{f8}'),    // ø
-    (3, 1, '\u{1e8b}'),  // ẋ
-    (3, 2, '\u{ff58}'),  // fullwidth x
-    (4, 1, '\u{1d431}'), // mathematical bold x
-    (4, 2, '\u{20000}'), // a CJK Extension B ideograph
+    // ø
+    (2, 1, '\u{f8}'),
+    // ẋ
+    (3, 1, '\u{1e8b}'),
+    // fullwidth x
+    (3, 2, '\u{ff58}'),
+    // mathematical bold x
+    (4, 1, '\u{1d431}'),
+    // a CJK Extension B ideograph
+    (4, 2, '\u{20000}'),
 ];
 
 impl Fill {

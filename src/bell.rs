@@ -46,12 +46,17 @@ pub fn beep_wav() -> Vec<u8> {
     wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    // mono
+    wav.extend_from_slice(&1u16.to_le_bytes());
     wav.extend_from_slice(&RATE.to_le_bytes());
-    wav.extend_from_slice(&(RATE * 2).to_le_bytes()); // bytes per second
-    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
-    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    // bytes per second
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+    // block align
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    // bits per sample
+    wav.extend_from_slice(&16u16.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
     wav.extend_from_slice(&pcm);

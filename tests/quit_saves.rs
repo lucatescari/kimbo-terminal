@@ -204,7 +204,8 @@ async fn quit_with_a_failing_write_still_quits(cx: &mut TestAppContext) {
     let root = root("quit-fail");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("blocker"), "x").unwrap();
-    let own = root.join("blocker/own"); // under a regular file: writes fail
+    // under a regular file: writes fail
+    let own = root.join("blocker/own");
     install(cx, &root, &own);
     let (handle, mut vcx) = open(cx).await;
     vcx.update(|window, cx| window.dispatch_action(Box::new(NewTab), cx));

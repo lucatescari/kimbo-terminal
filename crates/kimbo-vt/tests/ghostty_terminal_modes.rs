@@ -1173,14 +1173,22 @@ fn keypad_mode_sequences() {
 #[test]
 fn soft_reset_modes() {
     let mut t = term(10, 10);
-    t.feed(b"\x1b[4h"); // insert
-    t.feed(b"\x1b[?6h"); // origin
-    t.feed(b"\x1b[?7l"); // wraparound
-    t.feed(b"\x1b[?45h"); // reverse wrap
-    t.feed(b"\x1b[?25l"); // cursor visible
-    t.feed(b"\x1b[?1h"); // cursor keys
-    t.feed(b"\x1b="); // keypad keys
-    t.feed(b"\x1b[?2004h"); // bracketed paste
+    // insert
+    t.feed(b"\x1b[4h");
+    // origin
+    t.feed(b"\x1b[?6h");
+    // wraparound
+    t.feed(b"\x1b[?7l");
+    // reverse wrap
+    t.feed(b"\x1b[?45h");
+    // cursor visible
+    t.feed(b"\x1b[?25l");
+    // cursor keys
+    t.feed(b"\x1b[?1h");
+    // keypad keys
+    t.feed(b"\x1b=");
+    // bracketed paste
+    t.feed(b"\x1b[?2004h");
     t.feed(b"\x1b[!p");
 
     assert!(!t.modes().get(Mode::Insert));
