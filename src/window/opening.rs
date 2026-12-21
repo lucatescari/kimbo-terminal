@@ -12,7 +12,7 @@ use gpui::{
 use super::{Opening, WINDOW_TITLE};
 use crate::session::restore::fit_bounds;
 use crate::session::{SavedBounds, WindowEntry};
-use crate::settings::{self};
+use crate::settings;
 use crate::startup::{Startup, MAIN_WINDOW};
 use crate::KimboWindow;
 

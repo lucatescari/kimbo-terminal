@@ -14,7 +14,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{point, px, Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{
+    point, px, Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, WindowHandle,
+};
 use kimbo::confirm::{busy_panes, copy_for, BusyPane, ConfirmEvent, ConfirmKind};
 use kimbo::engine::conformance::row_text;
 use kimbo::panes::{PaneId, SplitDirection};
@@ -953,6 +955,70 @@ async fn close_over_palette_stays_and_confirms(cx: &mut TestAppContext) {
     keys(cx, b, "tab enter");
     assert!(!dialog_up(cx, b));
     assert_eq!(pane_count(cx, b), 1, "confirming did not close the pane");
+}
+
+/// A click on a pane while the window was behind another app leaves its
+/// dialogs up but takes their keys. Coming back to the front, the dialog
+/// on top gets them back: the welcome over Settings, then Settings, then
+/// a question over a welcome that opened under it. The other window's
+/// keys stay in its pane.
+#[gpui::test]
+async fn the_dialog_on_top_takes_the_keys_back(cx: &mut TestAppContext) {
+    let ((a, va), (b, vb)) = two_windows(cx).await;
+    a.update(cx, |_, window, cx| {
+        let pane = va.read(cx).focus_handle().clone();
+        window.focus(&pane, cx);
+    })
+    .expect("window open");
+    let away_and_back = |cx: &mut TestAppContext| {
+        let mut vcx = visual(cx, b);
+        vcx.deactivate_window();
+        vcx.update(|window, cx| {
+            let pane = vb.read(cx).focus_handle().clone();
+            window.focus(&pane, cx);
+        });
+        draw(&mut vcx);
+        assert!(vcx.update(|window, cx| vb.read(cx).focus_handle().is_focused(window)));
+        activate(cx, b);
+        draw(&mut visual(cx, b));
+        b.update(cx, |root, window, cx| {
+            let within = |f: gpui::FocusHandle| f.contains_focused(window, cx);
+            [
+                ("confirm", root.confirm().map(|v| v.focus_handle(cx))),
+                ("welcome", root.welcome().map(|v| v.focus_handle(cx))),
+                ("settings", root.settings_view().map(|v| v.focus_handle(cx))),
+            ]
+            .into_iter()
+            .find_map(|(name, focus)| focus.is_some_and(within).then_some(name))
+        })
+        .expect("window open")
+    };
+
+    b.update(cx, |root, window, cx| {
+        root.open_settings(None, window, cx);
+        root.show_welcome(window, cx);
+    })
+    .expect("window open");
+    draw(&mut visual(cx, b));
+    assert_eq!(away_and_back(cx), Some("welcome"));
+
+    b.update(cx, |root, window, cx| root.close_welcome(window, cx))
+        .expect("window open");
+    assert_eq!(away_and_back(cx), Some("settings"));
+
+    b.update(cx, |root, window, cx| root.close_settings(window, cx))
+        .expect("window open");
+    ask(cx, b);
+    visual(cx, b).deactivate_window();
+    b.update(cx, |root, window, cx| root.show_welcome(window, cx))
+        .expect("window open");
+    assert_eq!(away_and_back(cx), Some("confirm"));
+    assert!(dialog_up(cx, b), "the question stays up");
+
+    let a_keeps = a.update(cx, |_, window, cx| {
+        va.read(cx).focus_handle().is_focused(window)
+    });
+    assert!(a_keeps.expect("window open"), "the other window's pane");
 }
 
 /// A quit asked in window A, then A goes by a path that skips the
