@@ -19,7 +19,8 @@ use gpui::{
     anchored, canvas, deferred, div, point, px, Animation, AnimationExt as _, AnyElement, App,
     BoxShadow, Context, Corners, CursorStyle, DispatchPhase, Div, ElementId, Entity, Font,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    Pixels, Point, RenderImage, Rgba, Role, SharedString, Task, TextRun, WeakEntity, Window,
+    Pixels, Point, RenderImage, Rgba, Role, SharedString, Stateful, Task, TextRun, WeakEntity,
+    Window,
 };
 use kimbo_config::look::Corner;
 
@@ -723,12 +724,12 @@ struct Scene {
 impl Scene {
     /// The badge's contents at body pose `pose`, in `el` (the 56 x 56 box).
     fn draw(&self, el: Div, pose: Transform) -> Div {
-        let centre = BOX / 2.0;
-        // A point of the box (from its top left) moved with the body.
-        let moved = |x: f32, y: f32| {
-            let (mx, my) = pose.apply((x - centre, y - centre));
-            (mx + centre, my + centre)
-        };
+        el.child(self.picture(pose))
+            .children(self.overlays.iter().map(|o| self.overlay(o, pose)))
+            .children(self.bubble.as_ref().map(|b| self.speech_bubble(b, pose)))
+    }
+
+    fn picture(&self, pose: Transform) -> Div {
         let frames = self.frames.clone();
         let (dress, from) = (self.dress, self.from);
         let picture = canvas(
@@ -749,125 +750,196 @@ impl Scene {
         .top(px(-ROOM))
         .w(px(BOX + 2.0 * ROOM))
         .h(px(BOX + 2.0 * ROOM));
-        let picture = div()
+        div()
             .debug_selector(|| "mascot-picture".into())
             .absolute()
             .left_0()
             .top_0()
             .size_full()
-            .child(picture);
+            .child(picture)
+    }
 
-        let filter = self.dress.filter;
+    /// An overlay, moved and scaled with the body at `pose`.
+    fn overlay(
+        &self,
+        &(kind, age, serial, width): &(OverlayKind, Duration, u64, f32),
+        pose: Transform,
+    ) -> Stateful<Div> {
         let scale_of = |t: Transform| (t.sx * t.sy).sqrt();
-        let overlays = self.overlays.iter().map(|&(kind, age, serial, width)| {
-            let spec = kind.spec();
-            let p = if self.still {
-                spec.resting()
+        let spec = kind.spec();
+        let p = if self.still {
+            spec.resting()
+        } else {
+            spec.pose(age)
+        };
+        let f = spec.font_size;
+        let h = f * LINE_NORMAL;
+        let left = match spec.across {
+            Across::FromCentre => BOX / 2.0,
+            Across::Right(r) => BOX - r - width,
+        };
+        let shift = if spec.centred { -width / 2.0 } else { 0.0 };
+        let (cx, cy) = moved(
+            pose,
+            left + width / 2.0 + shift + p.transform.tx,
+            spec.top + h / 2.0 + p.transform.ty,
+        );
+        let s = scale_of(p.transform) * scale_of(pose);
+        let colour = match kind {
+            OverlayKind::Zzz => self.accent,
+            OverlayKind::Question => self.yellow,
+            _ => self.fg,
+        };
+        div()
+            .id(("mascot-overlay", serial))
+            .debug_selector(|| "mascot-overlay".into())
+            .absolute()
+            .left(px(cx - width * s / 2.0))
+            .top(px(cy - h * s / 2.0))
+            .w(px(width * s))
+            .h(px(h * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .whitespace_nowrap()
+            .font_family(SYSTEM_FONT)
+            .text_size(px(f * s))
+            .line_height(px(h * s))
+            .font_weight(if spec.bold {
+                FontWeight::BOLD
             } else {
-                spec.pose(age)
-            };
-            let f = spec.font_size;
-            let h = f * LINE_NORMAL;
-            let left = match spec.across {
-                Across::FromCentre => centre,
-                Across::Right(r) => BOX - r - width,
-            };
-            let shift = if spec.centred { -width / 2.0 } else { 0.0 };
-            let (cx, cy) = moved(
-                left + width / 2.0 + shift + p.transform.tx,
-                spec.top + h / 2.0 + p.transform.ty,
-            );
-            let s = scale_of(p.transform) * scale_of(pose);
-            let colour = match kind {
-                OverlayKind::Zzz => self.accent,
-                OverlayKind::Question => self.yellow,
-                _ => self.fg,
-            };
-            div()
-                .id(("mascot-overlay", serial))
-                .debug_selector(|| "mascot-overlay".into())
-                .absolute()
-                .left(px(cx - width * s / 2.0))
-                .top(px(cy - h * s / 2.0))
-                .w(px(width * s))
-                .h(px(h * s))
-                .flex()
-                .items_center()
-                .justify_center()
-                .whitespace_nowrap()
-                .font_family(SYSTEM_FONT)
-                .text_size(px(f * s))
-                .line_height(px(h * s))
-                .font_weight(if spec.bold {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(filtered(colour, filter))
-                .opacity(p.opacity)
-                .on_mouse_move(hover_stops_here)
-                .child(spec.glyph)
-        });
+                FontWeight::NORMAL
+            })
+            .text_color(filtered(colour, self.dress.filter))
+            .opacity(p.opacity)
+            .on_mouse_move(hover_stops_here)
+            .child(spec.glyph)
+    }
 
-        let bubble = self.bubble.as_ref().map(|(text, age, serial)| {
-            let (dy, opacity) = if self.still {
-                (0.0, 1.0)
-            } else {
-                bubble_pose(*age)
-            };
-            // The tail's tip, 2 px above the picture's box, centred.
-            let (ax, ay) = moved(centre, -(BUBBLE_GAP - BUBBLE_TAIL));
-            let surface = filtered(self.surface, filter);
-            let tail = canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
-                    let mut path = PathBuilder::fill();
-                    path.move_to(b.origin);
-                    path.line_to(point(b.right(), b.top()));
-                    path.line_to(point(b.center().x, b.bottom()));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, surface);
-                    }
+    /// What it says, over its head.
+    fn speech_bubble(
+        &self,
+        (text, age, serial): &(String, Duration, u64),
+        pose: Transform,
+    ) -> Stateful<Div> {
+        let filter = self.dress.filter;
+        let (dy, opacity) = if self.still {
+            (0.0, 1.0)
+        } else {
+            bubble_pose(*age)
+        };
+        // The tail's tip, 2 px above the picture's box, centred.
+        let (ax, ay) = moved(pose, BOX / 2.0, -(BUBBLE_GAP - BUBBLE_TAIL));
+        let surface = filtered(self.surface, filter);
+        let tail = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let mut path = PathBuilder::fill();
+                path.move_to(b.origin);
+                path.line_to(point(b.right(), b.top()));
+                path.line_to(point(b.center().x, b.bottom()));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, surface);
+                }
+            },
+        )
+        .w(px(2.0 * BUBBLE_TAIL))
+        .h(px(BUBBLE_TAIL));
+        const ROOM_W: f32 = 600.0;
+        const ROOM_H: f32 = 200.0;
+        div()
+            .id(("mascot-bubble-room", *serial))
+            .absolute()
+            .left(px(ax - ROOM_W / 2.0))
+            .top(px(ay + dy - ROOM_H))
+            .w(px(ROOM_W))
+            .h(px(ROOM_H))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_center()
+            .opacity(opacity)
+            .child(
+                div()
+                    .id("mascot-bubble")
+                    .debug_selector(|| "mascot-bubble".into())
+                    .whitespace_nowrap()
+                    .px(px(BUBBLE_PAD_X))
+                    .py(px(BUBBLE_PAD_Y))
+                    .rounded(px(BUBBLE_RADIUS))
+                    .bg(surface)
+                    .shadow(drop_shadow(sprite::Shadow::REST.alpha))
+                    .font_family(SYSTEM_FONT)
+                    .text_size(px(BUBBLE_TEXT))
+                    .line_height(px(BUBBLE_TEXT * LINE_NORMAL))
+                    .text_color(filtered(self.fg, filter))
+                    .on_mouse_move(hover_stops_here)
+                    .child(SharedString::from(text.clone())),
+            )
+            .child(tail)
+    }
+}
+
+/// A point of the badge's box (from its top left) moved with the body.
+fn moved(pose: Transform, x: f32, y: f32) -> (f32, f32) {
+    let centre = BOX / 2.0;
+    let (mx, my) = pose.apply((x - centre, y - centre));
+    (mx + centre, my + centre)
+}
+
+/// The width of an overlay's glyph at its own size.
+fn glyph_width(spec: &motion::OverlaySpec, window: &Window) -> f32 {
+    let font = Font {
+        weight: if spec.bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        },
+        ..gpui::font(SYSTEM_FONT)
+    };
+    let run = TextRun {
+        len: spec.glyph.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(spec.glyph.into(), px(spec.font_size), &[run], None);
+    f32::from(line.width).max(1.0)
+}
+
+impl Mascot {
+    /// `scene` with its body in motion, or at rest when it is still. A slow
+    /// loop draws fewer frames unless the badge is `busy`.
+    fn moving_body(&self, scene: Scene, mood: Mood, busy: bool) -> AnyElement {
+        let body = div().absolute().left_0().top_0().size_full();
+        if scene.still {
+            scene.draw(body, Transform::IDENTITY).into_any_element()
+        } else {
+            let motion = motion::body(mood);
+            let slow = matches!(mood, Mood::Idle | Mood::Sleepy | Mood::Focused);
+            let mut animation = Animation::new(motion.length).repeat();
+            if slow && !busy {
+                animation = animation.with_max_fps(SLOW_LOOP_FPS);
+            }
+            let frames = self.motion_frames.clone();
+            let last_pose = self.last_pose.clone();
+            body.with_animation(
+                ElementId::from(("mascot-motion", mood_index(mood))),
+                animation,
+                move |el, t| {
+                    frames.set(frames.get() + 1);
+                    let pose = motion.pose(t);
+                    last_pose.set(pose);
+                    scene.draw(el, pose)
                 },
             )
-            .w(px(2.0 * BUBBLE_TAIL))
-            .h(px(BUBBLE_TAIL));
-            const ROOM_W: f32 = 600.0;
-            const ROOM_H: f32 = 200.0;
-            div()
-                .id(("mascot-bubble-room", *serial))
-                .absolute()
-                .left(px(ax - ROOM_W / 2.0))
-                .top(px(ay + dy - ROOM_H))
-                .w(px(ROOM_W))
-                .h(px(ROOM_H))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .items_center()
-                .opacity(opacity)
-                .child(
-                    div()
-                        .id("mascot-bubble")
-                        .debug_selector(|| "mascot-bubble".into())
-                        .whitespace_nowrap()
-                        .px(px(BUBBLE_PAD_X))
-                        .py(px(BUBBLE_PAD_Y))
-                        .rounded(px(BUBBLE_RADIUS))
-                        .bg(surface)
-                        .shadow(drop_shadow(sprite::Shadow::REST.alpha))
-                        .font_family(SYSTEM_FONT)
-                        .text_size(px(BUBBLE_TEXT))
-                        .line_height(px(BUBBLE_TEXT * LINE_NORMAL))
-                        .text_color(filtered(self.fg, filter))
-                        .on_mouse_move(hover_stops_here)
-                        .child(SharedString::from(text.clone())),
-                )
-                .child(tail)
-        });
-
-        el.child(picture).children(overlays).children(bubble)
+            .into_any_element()
+        }
     }
 }
 
@@ -895,27 +967,6 @@ impl Render for Mascot {
         let this = cx.entity();
 
         let age = |since: u64| Duration::from_millis(now.saturating_sub(since));
-        let text_system = window.text_system().clone();
-        let measure = |spec: &motion::OverlaySpec| {
-            let font = Font {
-                weight: if spec.bold {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                },
-                ..gpui::font(SYSTEM_FONT)
-            };
-            let run = TextRun {
-                len: spec.glyph.len(),
-                font,
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = text_system.shape_line(spec.glyph.into(), px(spec.font_size), &[run], None);
-            f32::from(line.width).max(1.0)
-        };
         let scene = Scene {
             dress,
             from,
@@ -927,7 +978,14 @@ impl Render for Mascot {
             overlays: self
                 .overlays
                 .iter()
-                .map(|o| (o.kind, age(o.since), o.serial, measure(&o.kind.spec())))
+                .map(|o| {
+                    (
+                        o.kind,
+                        age(o.since),
+                        o.serial,
+                        glyph_width(&o.kind.spec(), window),
+                    )
+                })
                 .collect(),
             surface: look.rgba(TokenKey::Surface),
             fg: look.rgba(TokenKey::Fg),
@@ -940,30 +998,7 @@ impl Render for Mascot {
             window.request_animation_frame();
         }
 
-        let body = div().absolute().left_0().top_0().size_full();
-        let body: AnyElement = if still {
-            scene.draw(body, Transform::IDENTITY).into_any_element()
-        } else {
-            let motion = motion::body(mood);
-            let slow = matches!(mood, Mood::Idle | Mood::Sleepy | Mood::Focused);
-            let mut animation = Animation::new(motion.length).repeat();
-            if slow && !busy {
-                animation = animation.with_max_fps(SLOW_LOOP_FPS);
-            }
-            let frames = self.motion_frames.clone();
-            let last_pose = self.last_pose.clone();
-            body.with_animation(
-                ElementId::from(("mascot-motion", mood_index(mood))),
-                animation,
-                move |el, t| {
-                    frames.set(frames.get() + 1);
-                    let pose = motion.pose(t);
-                    last_pose.set(pose);
-                    scene.draw(el, pose)
-                },
-            )
-            .into_any_element()
-        };
+        let body = self.moving_body(scene, mood, busy);
 
         let downs = this.clone();
         let ups = this.clone();

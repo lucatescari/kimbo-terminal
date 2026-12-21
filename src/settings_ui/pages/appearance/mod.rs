@@ -157,13 +157,10 @@ fn row(title: &'static str, description: &'static str, control: AnyElement) -> R
     }
 }
 
-impl PageBody for Appearance {
-    fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
-        let current = settings::current(cx).clone();
-        let query = self.grid.query(cx);
-        let mode = grid::mode(cx);
-        let grid = self.grid.body(cx);
-        let gallery = self.gallery.body(&query, mode, cx);
+impl Appearance {
+    /// Density, then what is new in Kimbo 2: the app icon, the pane border
+    /// and fitted tabs.
+    fn look_section(&self, current: &Settings) -> Section {
         let density = chips(
             "appearance-density",
             &[
@@ -188,8 +185,6 @@ impl PageBody for Appearance {
         .aria_label(APP_ICON)
         .on_select(|icon, _, cx| settings::update(cx, |s| s.prefs.app_icon = icon))
         .into_any_element();
-        // The order: Appearance (density), Notifications, then the
-        // theme grid, then the community gallery (with create and import).
         let pane_border = switch(
             "appearance-pane-border",
             current.prefs.pane_border_always,
@@ -208,6 +203,32 @@ impl PageBody for Appearance {
         .track_focus(&self.fit_tabs_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.tabs_fit_titles = on))
         .into_any_element();
+        Section {
+            label: Some("Appearance".into()),
+            body: None,
+            footer: None,
+            rows: vec![
+                row(
+                    DENSITY,
+                    "Affects padding and row heights in Settings.",
+                    density,
+                ),
+                row(APP_ICON, APP_ICON_DESC, app_icon),
+                row(
+                    PANE_BORDER,
+                    "Outlines the focused pane even when the tab has only one.",
+                    pane_border,
+                ),
+                row(
+                    FIT_TABS,
+                    "Makes each tab only as wide as its title needs, never wider than now.",
+                    fit_tabs,
+                ),
+            ],
+        }
+    }
+
+    fn window_section(&self, current: &Settings) -> Section {
         let transparent_black = switch(
             "appearance-transparent-black",
             current.prefs.transparent_black_bg,
@@ -217,6 +238,26 @@ impl PageBody for Appearance {
         .track_focus(&self.transparent_black_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.prefs.transparent_black_bg = on))
         .into_any_element();
+        Section {
+            label: Some("Window".into()),
+            body: None,
+            footer: None,
+            rows: vec![
+                row(
+                    OPACITY,
+                    "Lower values make the window translucent.",
+                    self.opacity.clone().into_any_element(),
+                ),
+                row(
+                    TRANSPARENT_BLACK,
+                    "CLI tools that print on black render against the window instead of solid dark blocks.",
+                    transparent_black,
+                ),
+            ],
+        }
+    }
+
+    fn cursor_section(&self, current: &Settings) -> Section {
         let cursor_style = chips(
             "appearance-cursor-style",
             &[
@@ -240,68 +281,39 @@ impl PageBody for Appearance {
         .track_focus(&self.cursor_blink_focus)
         .on_toggle(|on, _, cx| settings::update(cx, |s| s.config.cursor.blink = on))
         .into_any_element();
-        // App icon, the pane border and fitted tabs (new in Kimbo 2)
-        // sit after Density.
+        Section {
+            label: Some("Cursor".into()),
+            body: None,
+            footer: None,
+            rows: vec![
+                Row {
+                    title: CURSOR_STYLE.into(),
+                    description: None,
+                    code: None,
+                    control: cursor_style,
+                },
+                Row {
+                    title: CURSOR_BLINK.into(),
+                    description: None,
+                    code: None,
+                    control: cursor_blink,
+                },
+            ],
+        }
+    }
+}
+
+impl PageBody for Appearance {
+    fn sections(&mut self, cx: &mut Context<SettingsView>) -> Vec<Section> {
+        let current = settings::current(cx).clone();
+        let query = self.grid.query(cx);
+        let mode = grid::mode(cx);
+        let grid = self.grid.body(cx);
+        let gallery = self.gallery.body(&query, mode, cx);
         vec![
-            Section {
-                label: Some("Appearance".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        DENSITY,
-                        "Affects padding and row heights in Settings.",
-                        density,
-                    ),
-                    row(APP_ICON, APP_ICON_DESC, app_icon),
-                    row(
-                        PANE_BORDER,
-                        "Outlines the focused pane even when the tab has only one.",
-                        pane_border,
-                    ),
-                    row(
-                        FIT_TABS,
-                        "Makes each tab only as wide as its title needs, never wider than now.",
-                        fit_tabs,
-                    ),
-                ],
-            },
-            Section {
-                label: Some("Window".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    row(
-                        OPACITY,
-                        "Lower values make the window translucent.",
-                        self.opacity.clone().into_any_element(),
-                    ),
-                    row(
-                        TRANSPARENT_BLACK,
-                        "CLI tools that print on black render against the window instead of solid dark blocks.",
-                        transparent_black,
-                    ),
-                ],
-            },
-            Section {
-                label: Some("Cursor".into()),
-                body: None,
-                footer: None,
-                rows: vec![
-                    Row {
-                        title: CURSOR_STYLE.into(),
-                        description: None,
-                        code: None,
-                        control: cursor_style,
-                    },
-                    Row {
-                        title: CURSOR_BLINK.into(),
-                        description: None,
-                        code: None,
-                        control: cursor_blink,
-                    },
-                ],
-            },
+            self.look_section(&current),
+            self.window_section(&current),
+            self.cursor_section(&current),
             Section {
                 label: Some("Notifications".into()),
                 body: None,

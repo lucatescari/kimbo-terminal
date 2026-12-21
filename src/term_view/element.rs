@@ -362,40 +362,8 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
         window.paint_quad(fill(*bounds, *color));
     }
 
-    match &frame.cursor {
-        None => {}
-        Some(CursorPaint::Block {
-            bounds,
-            color,
-            glyph,
-            shape,
-        }) => {
-            window.paint_quad(fill(*bounds, *color));
-            if let Some((c, on_cursor)) = shape {
-                cell_glyphs::paint(*c, *bounds, *on_cursor, window);
-            }
-            if let Some(glyph) = glyph {
-                let bounds = *bounds;
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    glyph
-                        .paint(bounds.origin, ch, TextAlign::Left, None, window, cx)
-                        .log_err();
-                });
-            }
-        }
-        Some(CursorPaint::Hollow { bounds, color }) => {
-            window.paint_quad(quad(
-                *bounds,
-                px(0.),
-                gpui::transparent_black(),
-                px(HOLLOW_CURSOR_BORDER),
-                *color,
-                BorderStyle::Solid,
-            ));
-        }
-        Some(CursorPaint::Rect { bounds, color }) => {
-            window.paint_quad(fill(*bounds, *color));
-        }
+    if let Some(cursor) = &frame.cursor {
+        paint_cursor(cursor, ch, window, cx);
     }
 
     // Marked text covers the cursor and the cells under it.
@@ -409,5 +377,42 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
             log::warn!("could not paint marked text: {error:#}");
         }
         window.paint_quad(fill(marked.underline, marked.color));
+    }
+}
+
+fn paint_cursor(cursor: &CursorPaint, ch: Pixels, window: &mut Window, cx: &mut App) {
+    match cursor {
+        CursorPaint::Block {
+            bounds,
+            color,
+            glyph,
+            shape,
+        } => {
+            window.paint_quad(fill(*bounds, *color));
+            if let Some((c, on_cursor)) = shape {
+                cell_glyphs::paint(*c, *bounds, *on_cursor, window);
+            }
+            if let Some(glyph) = glyph {
+                let bounds = *bounds;
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    glyph
+                        .paint(bounds.origin, ch, TextAlign::Left, None, window, cx)
+                        .log_err();
+                });
+            }
+        }
+        CursorPaint::Hollow { bounds, color } => {
+            window.paint_quad(quad(
+                *bounds,
+                px(0.),
+                gpui::transparent_black(),
+                px(HOLLOW_CURSOR_BORDER),
+                *color,
+                BorderStyle::Solid,
+            ));
+        }
+        CursorPaint::Rect { bounds, color } => {
+            window.paint_quad(fill(*bounds, *color));
+        }
     }
 }

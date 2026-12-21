@@ -91,7 +91,6 @@ impl Workspaces {
             down,
         });
         let path = SharedString::from(dir.to_string());
-        let change_from = dir.to_string();
         let remove_at = dir.to_string();
         // Who takes the keys after Remove: this row's Remove (the next row
         // moves up into it), else the row above's, else Add directory.
@@ -102,22 +101,6 @@ impl Workspaces {
         } else {
             self.add_focus.clone()
         };
-        let change = button(
-            SharedString::from(format!("scan-dir-{n}-change-button")),
-            "Change…",
-            ButtonKind::Ghost,
-            ROW_BUTTON_HEIGHT,
-        )
-        .track_focus(&focus.change)
-        .on_click(move |_, cx| {
-            let from = change_from.clone();
-            pick_folder("Choose", cx, move |picked, s| {
-                let dirs = &mut s.config.workspace.scan_dirs;
-                if let Some(ix) = dirs.iter().position(|d| *d == from) {
-                    dirs[ix] = picked;
-                }
-            });
-        });
         let remove = button(
             SharedString::from(format!("scan-dir-{n}-remove-button")),
             "Remove",
@@ -192,7 +175,7 @@ impl Workspaces {
                     .child(
                         div()
                             .debug_selector(move || format!("scan-dir-{n}-change"))
-                            .child(change),
+                            .child(change_button(n, dir, &focus.change)),
                     )
                     .child(
                         div()
@@ -213,6 +196,27 @@ impl Workspaces {
             })
             .into_any_element()
     }
+}
+
+/// Picks another folder in place of `dir`, the one in row `n`.
+fn change_button(n: usize, dir: &str, focus: &FocusHandle) -> impl IntoElement {
+    let change_from = dir.to_string();
+    button(
+        SharedString::from(format!("scan-dir-{n}-change-button")),
+        "Change…",
+        ButtonKind::Ghost,
+        ROW_BUTTON_HEIGHT,
+    )
+    .track_focus(focus)
+    .on_click(move |_, cx| {
+        let from = change_from.clone();
+        pick_folder("Choose", cx, move |picked, s| {
+            let dirs = &mut s.config.workspace.scan_dirs;
+            if let Some(ix) = dirs.iter().position(|d| *d == from) {
+                dirs[ix] = picked;
+            }
+        });
+    })
 }
 
 /// Opens the folder picker with `prompt`; a picked folder goes into the

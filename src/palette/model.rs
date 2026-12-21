@@ -140,14 +140,19 @@ fn action(make: fn() -> Box<dyn Action>) -> CommandRun {
 
 /// The 16 commands, in their groups and order.
 pub fn commands() -> Vec<PaletteCommand> {
-    use CommandGroup::{Kimbo, PanesAndTabs, Terminal};
-    const SETTINGS: Option<&str> = Some("Settings");
+    let mut all = pane_and_tab_commands();
+    all.extend(kimbo_commands());
+    all.extend(terminal_commands());
+    all
+}
+
+fn pane_and_tab_commands() -> Vec<PaletteCommand> {
     vec![
         cmd(
             "new-tab",
             "New tab",
             Icon::Plus,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::NewTab)),
@@ -156,7 +161,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "split-right",
             "Split pane right",
             Icon::Split,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &["vertical"],
             None,
             action(|| Box::new(crate::SplitRight)),
@@ -165,7 +170,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "split-down",
             "Split pane down",
             Icon::SplitDown,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &["horizontal"],
             None,
             action(|| Box::new(crate::SplitDown)),
@@ -174,7 +179,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "close-pane",
             "Close pane",
             Icon::Close,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::ClosePane)),
@@ -183,7 +188,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "close-tab",
             "Close tab",
             Icon::Close,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::CloseTab)),
@@ -192,7 +197,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "next-tab",
             "Next tab",
             Icon::ChevronRight,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::NextTab)),
@@ -201,16 +206,22 @@ pub fn commands() -> Vec<PaletteCommand> {
             "prev-tab",
             "Previous tab",
             Icon::ChevronLeft,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::PrevTab)),
         ),
+    ]
+}
+
+fn kimbo_commands() -> Vec<PaletteCommand> {
+    const SETTINGS: Option<&str> = Some("Settings");
+    vec![
         cmd(
             "settings",
             "Open settings",
             Icon::Sliders,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             None,
             action(|| Box::new(crate::OpenSettings)),
@@ -219,7 +230,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "theme",
             "Change theme…",
             Icon::Theme,
-            Kimbo,
+            CommandGroup::Kimbo,
             &["appearance"],
             Some("Themes"),
             CommandRun::EnterMode(PaletteMode::Themes),
@@ -228,7 +239,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "font",
             "Change font…",
             Icon::Type,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             SETTINGS,
             action(|| Box::new(crate::OpenSettingsFont)),
@@ -237,7 +248,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "keybinds",
             "Edit keybinds…",
             Icon::Keyboard,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             SETTINGS,
             action(|| Box::new(crate::OpenSettingsKeybinds)),
@@ -246,7 +257,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "workspace",
             "Open project…",
             Icon::Folder,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[
                 "workspace",
                 "project",
@@ -262,16 +273,21 @@ pub fn commands() -> Vec<PaletteCommand> {
             "quit",
             format!("Quit {APP_NAME}"),
             Icon::Close,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             None,
             action(|| Box::new(crate::Quit)),
         ),
+    ]
+}
+
+fn terminal_commands() -> Vec<PaletteCommand> {
+    vec![
         cmd(
             "clear",
             "Clear terminal buffer",
             Icon::Terminal,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::ClearBuffer)),
@@ -280,7 +296,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "find",
             "Find in terminal",
             Icon::Search,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::Find)),
@@ -289,7 +305,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "copy",
             "Copy selection",
             Icon::Copy,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::Copy)),
