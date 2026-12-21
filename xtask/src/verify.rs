@@ -97,6 +97,11 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
             "data-rule-test",
             cmd::strings(&["./scripts/check-data-rule-test.sh"]),
         ));
+        let mut layers = cmd::strings(&["cargo", "xtask", "layers"]);
+        if let Some(base) = &options.base {
+            layers.extend(["--base".to_owned(), base.clone()]);
+        }
+        steps.push(Step::new("layers", layers));
     }
     if options.fast {
         return steps;
@@ -282,19 +287,20 @@ mod tests {
                 "comments",
                 "data-rule",
                 "data-rule-test",
+                "layers",
                 "tests: kimbo (headless)",
                 "tests: crates and tools",
                 "fuzz targets compile",
                 "cargo deny"
             ]
         );
-        let test = &steps[5].argv.join(" ");
+        let test = &steps[6].argv.join(" ");
         assert_eq!(
             test,
             "cargo test --no-fail-fast -p kimbo --lib --test tabs --test theme_pixels"
         );
         assert_eq!(
-            steps[6].argv.join(" "),
+            steps[7].argv.join(" "),
             "cargo test --no-fail-fast --workspace --exclude kimbo"
         );
     }
@@ -308,7 +314,14 @@ mod tests {
         let steps = steps(&Scope::All, &options, &targets(), true);
         assert_eq!(
             names(&steps),
-            ["fmt", "clippy", "comments", "data-rule", "data-rule-test"]
+            [
+                "fmt",
+                "clippy",
+                "comments",
+                "data-rule",
+                "data-rule-test",
+                "layers"
+            ]
         );
     }
 
