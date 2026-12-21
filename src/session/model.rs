@@ -250,7 +250,7 @@ fn sanitise_tree(tree: ShapeNode) -> ShapeNode {
 fn clean_name(s: String) -> String {
     cut(s
         .chars()
-        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
+        .filter(|c| kimbo_core::names::is_shown(*c))
         .collect())
 }
 
@@ -262,7 +262,7 @@ fn sanitise_tab(tab: TabEntry) -> TabEntry {
         // As a rename: trimmed, capped, nothing left is no name.
         user_name: tab
             .user_name
-            .and_then(|n| crate::chrome::tab_rename::clean_title(&n)),
+            .and_then(|n| kimbo_core::names::clean_title(&n)),
         title_override: tab.title_override.map(clean_name),
         focused_leaf: tab.focused_leaf.min(last),
         tree,
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(names[2], Some("padded name"));
         assert_eq!(
             names[3].map(|n| n.chars().count()),
-            Some(crate::chrome::tab_rename::TITLE_MAX_CHARS)
+            Some(kimbo_core::names::TITLE_MAX_CHARS)
         );
     }
 

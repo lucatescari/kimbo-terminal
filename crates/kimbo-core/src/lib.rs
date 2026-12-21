@@ -1,0 +1,8 @@
+//! Kimbo's app logic without a UI: what the app decides, in plain Rust that
+//! tests run without a window. The gpui app crate draws it and wires it to
+//! the platform.
+#![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
+#![warn(missing_debug_implementations)]
+
+pub mod names;

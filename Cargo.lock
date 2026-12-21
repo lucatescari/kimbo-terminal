@@ -2971,6 +2971,7 @@ dependencies = [
  "kimbo-claude-notify",
  "kimbo-claude-statusline",
  "kimbo-config",
+ "kimbo-core",
  "kimbo-terminal",
  "kimbo-vt",
  "kimbo-workspace",
@@ -3026,6 +3027,10 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
 ]
+
+[[package]]
+name = "kimbo-core"
+version = "2.0.1"
 
 [[package]]
 name = "kimbo-terminal"

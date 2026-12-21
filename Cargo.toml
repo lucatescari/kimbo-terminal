@@ -5,6 +5,7 @@ members = [
     "crates/kimbo-vt",
     "crates/kimbo-config",
     "crates/kimbo-terminal",
+    "crates/kimbo-core",
     "crates/kimbo-workspace",
     "crates/kimbo-claude-statusline",
     "crates/kimbo-claude-notify",
@@ -93,6 +94,8 @@ kimbo-config = { path = "crates/kimbo-config" }
 kimbo-vt = { path = "crates/kimbo-vt" }
 # PTY spawning and coalesced reads.
 kimbo-terminal = { path = "crates/kimbo-terminal" }
+# The app logic without a UI.
+kimbo-core = { path = "crates/kimbo-core" }
 # Project detection for the palette's Projects mode
 # (src/palette/projects.rs).
 kimbo-workspace = { path = "crates/kimbo-workspace" }

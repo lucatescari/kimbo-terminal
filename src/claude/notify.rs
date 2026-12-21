@@ -109,7 +109,7 @@ fn clean_message(message: &str) -> String {
         .chars()
         .filter(|c| {
             !c.is_control()
-                && !crate::confirm::is_bidi_control(*c)
+                && !kimbo_core::names::is_bidi_control(*c)
                 && !matches!(c, '\u{2028}' | '\u{2029}')
         })
         .collect();
