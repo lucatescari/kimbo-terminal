@@ -16,10 +16,10 @@ use std::rc::Rc;
 use super::{PageBody, Row, Section};
 use crate::cli::{CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
+use crate::notice::{self, Toast};
 use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
-use crate::toast::{self, Toast};
 use crate::ui::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 
 const SCROLLBACK_LABEL: &str = "Scrollback lines";
@@ -75,7 +75,7 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
             Err(error) => {
                 let toast = Toast::error("Couldn't open config in editor")
                     .detail(format!("{}\n{error}", path.display()));
-                toast::show_in(cx, Some(handle), toast);
+                notice::show_in(cx, Some(handle), toast);
             }
         })
     })
@@ -103,7 +103,7 @@ fn ask_reset(window: &mut Window, cx: &mut App) {
 /// The crash report switch turned on: says when it applies, in this window.
 fn restart_note(window: &mut Window, cx: &mut App) {
     let toast = Toast::info(RESTART_NOTE).duration(RESTART_NOTE_FOR);
-    toast::show_in(cx, Some(window.window_handle()), toast);
+    notice::show_in(cx, Some(window.window_handle()), toast);
 }
 
 /// The command line row: what is at the link's place, and whether an
@@ -152,7 +152,7 @@ fn cli_action(
                     "Couldn't uninstall the command line tool"
                 };
                 let toast = Toast::error(message).detail(error.to_string());
-                toast::show_in(cx, Some(handle), toast);
+                notice::show_in(cx, Some(handle), toast);
             }
         })
     })

@@ -20,7 +20,7 @@ use super::download::{download_with, fetch_manifest_with, Net, Progress};
 use super::manifest::{self, Release};
 use super::verify::{Unverified, Verified};
 use super::{Channel, UpdateError};
-use crate::toast::Toast;
+use crate::notice::Toast;
 
 /// The launch check waits this long after the first window opens.
 pub const LAUNCH_DELAY: Duration = Duration::from_secs(5);
@@ -352,7 +352,7 @@ fn after_check(cx: &mut App, found: &UpdateUi) {
             .detail("Click to install")
             .sticky()
             .on_click(crate::host::open_about);
-        crate::toast::show(cx, toast);
+        crate::notice::show(cx, toast);
     }
 }
 
@@ -457,7 +457,7 @@ fn apply(cx: &mut App, step: Step, release: &Release) {
         }
         Step::Failed(e) => {
             cx.global_mut::<UpdaterState>().cancel = None;
-            crate::toast::show(cx, Toast::error(e.user_text()));
+            crate::notice::show(cx, Toast::error(e.user_text()));
             set_status(cx, UpdateUi::Failed(e));
         }
     }

@@ -19,8 +19,8 @@ use kimbo_core::panes::PaneId;
 
 use super::monitor::ClaudeMonitor;
 use crate::host::{self, Badge, BadgedPane};
+use crate::notice::{self, Toast};
 use crate::settings::model::Tri;
-use crate::toast::{self, Toast};
 
 /// A stop this soon after a permission notification of the same session
 /// is dropped (the user denied, Claude ended the turn).
@@ -291,7 +291,7 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
     if let Some(message) = ev.message.clone() {
         toast = toast.detail(message);
     }
-    toast::show_in(cx, Some(window), toast);
+    notice::show_in(cx, Some(window), toast);
     if active {
         return;
     }

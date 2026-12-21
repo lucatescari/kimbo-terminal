@@ -708,7 +708,7 @@ async fn blinking_cursor_alternates_and_rests_while_typing(cx: &mut TestAppConte
 fn scrollbar(
     vcx: &mut VisualTestContext,
     view: &Entity<TerminalView>,
-) -> Option<kimbo::chrome::scrollbar::ScrollbarPaint> {
+) -> Option<kimbo::term_view::scrollbar::ScrollbarPaint> {
     vcx.update(|_, cx| view.read(cx).drawn_scrollbar())
 }
 
@@ -736,7 +736,7 @@ fn split_right(
 /// at the bottom never shows it; output while scrolled back does.
 #[gpui::test]
 async fn scrollbar_fades_after_idle(cx: &mut TestAppContext) {
-    use kimbo::chrome::scrollbar::{SCROLLBAR_INSET, SCROLLBAR_WIDTH, THUMB_ALPHA};
+    use kimbo::term_view::scrollbar::{SCROLLBAR_INSET, SCROLLBAR_WIDTH, THUMB_ALPHA};
     install(cx);
     let (handle, mut vcx, left) = open(cx).await;
     seq_screen(&mut vcx, &left);
@@ -857,7 +857,7 @@ async fn thumb_drag_scrolls(cx: &mut TestAppContext) {
     draw(&mut vcx);
     let hovered = scrollbar(&mut vcx, &view).expect("stays while hovered");
     assert!(
-        (hovered.color.a - kimbo::chrome::scrollbar::THUMB_HOVER_ALPHA).abs() < 1e-3,
+        (hovered.color.a - kimbo::term_view::scrollbar::THUMB_HOVER_ALPHA).abs() < 1e-3,
         "{:?}",
         hovered.color
     );

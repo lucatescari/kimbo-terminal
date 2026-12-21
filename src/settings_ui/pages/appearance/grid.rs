@@ -20,12 +20,12 @@ use kimbo_config::look::Base;
 use crate::look::metrics::{LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::ui::icon;
 use crate::look::{self, text, Icon, Look, TokenKey};
+use crate::notice::{self, Toast};
 use crate::settings::{self, model::ThemePickerMode};
 use crate::settings_ui::{RemoveTheme, SettingsView, THEME_CARD_CONTEXT};
 use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};
 use crate::themes::preview::PreviewColors;
-use crate::toast::{self, Toast};
 use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::ui::selectable_card;
 use crate::ui::{context, swallow_mouse, Select, SelectEvent, BUTTON_CONTEXT};
@@ -530,7 +530,7 @@ fn press_x(
         }
         if let Err(e) = result {
             let toast = Toast::error(UNINSTALL_FAILED).detail(e.to_string());
-            toast::show_in(cx, Some(window.window_handle()), toast);
+            notice::show_in(cx, Some(window.window_handle()), toast);
         }
         redraw(view, cx);
         return;
