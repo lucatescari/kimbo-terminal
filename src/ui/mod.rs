@@ -1376,7 +1376,7 @@ pub(crate) mod test_support {
     pub(crate) fn init(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::look::init(cx);
-            crate::keys::keymap::init(cx);
+            crate::init_keymap(cx);
         });
     }
 

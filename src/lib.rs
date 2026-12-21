@@ -115,7 +115,7 @@ pub fn init(cx: &mut App) {
     cx.on_system_notification_response(claude::notify::on_system_notification_response);
     // The keymap: the defaults with the user's overrides, then the
     // menu bar built from it.
-    keys::keymap::init(cx);
+    init_keymap(cx);
     cx.set_dock_menu(menus::dock_menu());
     // AppKit only on the main thread; gpui's test platform runs tests on
     // worker threads, where there is no composition to end.
@@ -123,6 +123,31 @@ pub fn init(cx: &mut App) {
     if objc2::MainThreadMarker::new().is_some() {
         platform::end_composition_on_command_keys();
     }
+}
+
+/// The live keymap with every view's keys, and the menu bar built from it.
+///
+/// The dialogs' contexts are shallower than their widgets', so an open
+/// listbox or a number field takes its own Escape first, and a focused
+/// button's Enter presses that button.
+pub(crate) fn init_keymap(cx: &mut App) {
+    keys::keymap::init(
+        cx,
+        keys::keymap::Parts {
+            views: &[
+                ui::field::key_bindings,
+                palette::key_bindings,
+                find_bar::key_bindings,
+                chrome::tab_rename::key_bindings,
+                ui::key_bindings,
+                settings_ui::key_bindings,
+                welcome::key_bindings,
+                whats_new::view::key_bindings,
+                confirm::key_bindings,
+            ],
+            menus: app_menus,
+        },
+    );
 }
 
 /// A quit is being asked (its busy check runs or its dialog shows): every

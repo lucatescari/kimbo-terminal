@@ -1,7 +1,6 @@
 # Imports that break the app's layers today (see xtask/src/layers.rs).
 # This list may only shrink: cargo xtask layers fails on an added entry.
 
-chrome -> keys
 chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
@@ -9,12 +8,10 @@ claude -> toast
 confirm -> panes
 find_bar -> term_view
 mascot -> chrome
-palette -> keys
 palette -> settings_ui
 palette -> tabs
 settings -> toast
 settings_ui -> cli
-settings_ui -> keys
 settings_ui -> mascot
 settings_ui -> term_view
 settings_ui -> toast
@@ -24,6 +21,5 @@ tab_drag -> tabs
 term_view -> chrome
 themes -> look
 updater -> toast
-welcome -> keys
 whats_new -> chrome
 whats_new -> mascot

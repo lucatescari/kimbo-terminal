@@ -28,7 +28,7 @@ use crate::look::{self, text, TokenKey};
 use crate::ui::{self as widgets, button, ButtonKind, Probe};
 
 /// The key context of the popup's bindings
-/// ([`crate::keys::keymap`]'s `fixed_bindings`).
+/// ([`key_bindings`]).
 pub const KEY_CONTEXT: &str = "Welcome";
 
 actions!(

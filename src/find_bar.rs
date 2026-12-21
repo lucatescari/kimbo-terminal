@@ -13,7 +13,7 @@
 //! ([`FindBarEvent::Close`]).
 //!
 //! Keys: the bar's key context is [`KEY_CONTEXT`], and its bindings sit in
-//! [`crate::keys::keymap`]'s `fixed_bindings`. The field is not inside the
+//! [`key_bindings`]. The field is not inside the
 //! terminal's element, so no key typed in it reaches the shell.
 //!
 //! Test lookup keys (`VisualTestContext::debug_bounds`): `find-bar`,
@@ -26,8 +26,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     actions, canvas, div, px, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Toggled,
-    WeakEntity, Window,
+    Focusable, KeyBinding, MouseButton, Pixels, Role, SharedString, Stateful, Subscription,
+    Toggled, WeakEntity, Window,
 };
 
 use crate::look::metrics::{
@@ -43,6 +43,19 @@ use kimbo_core::text::search::FindQuery;
 
 /// The key context the bar's bindings use.
 pub const KEY_CONTEXT: &str = "FindBar";
+
+/// The bar's keys, while its field has focus, and Escape in the terminal,
+/// which closes an open bar. The window handles [`CloseFind`] only while
+/// the bar is open; otherwise that binding has no handler and Escape
+/// reaches the program.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("enter", FindNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-enter", FindPrev, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(crate::term_view::KEY_CONTEXT)),
+    ]
+}
 
 /// The field's label and placeholder, and the bar's search role label.
 pub const FIND_LABEL: &str = "Find in pane";
