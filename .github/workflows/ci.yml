@@ -29,9 +29,7 @@ jobs:
   kimbo:
     name: kimbo (macos)
     runs-on: macos-26
-    # The pixel, vibrancy and lifecycle tests open real windows and go
-    # fullscreen; a stuck window server must not hold a runner for hours.
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       # The full history, so verify --changed finds the pull request's base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,19 +53,19 @@ jobs:
       # The command contributors run: fmt, clippy, the data rule and the
       # tests of the packages the pull request touches (everything when it
       # touches the workspace files or CI), plus cargo deny on a full run.
-      # The runner has a window server and nobody at it, so the targets that
-      # open windows run too, one at a time, when the app is in scope.
+      # Not the targets that open windows: on shared runners they fail at
+      # random (fullscreen and focus timing); they run on a Mac nobody is
+      # using, with scripts/test-all.sh, before a larger change merges.
       - name: cargo xtask verify
         # Scoped against the base commit the pull request was opened on:
         # main may already hold the pull request when the run starts.
         env:
-          KIMBO_GUI_OK: "1"
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            cargo xtask verify --changed --base "$BASE_SHA" --gui
+            cargo xtask verify --changed --base "$BASE_SHA"
           else
-            cargo xtask verify --gui
+            cargo xtask verify
           fi
       # A failed step's log stays on the runner otherwise: the summary line
       # names it, but only this makes it readable.
@@ -78,3 +76,41 @@ jobs:
           name: verify-logs
           path: target/xtask-logs/
           retention-days: 7
+
+  # The crates with no UI and no macOS API: the engine, the app logic, the
+  # config and the tools. Linux runners start at once, so most changes get
+  # a quick answer even while the macOS queue is long.
+  libraries:
+    name: libraries (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Keep in step with rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
+        with:
+          toolchain: 1.100.0
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+
+      - name: fmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          cargo clippy "${packages[@]}" --all-targets -- -D warnings
+
+      - name: tests
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          cargo test "${packages[@]}"
+
+    env:
+      PACKAGES: >-
+        -p kimbo-vt -p kimbo-core -p kimbo-config -p kimbo-workspace
+        -p kimbo-claude-statusline -p xtask

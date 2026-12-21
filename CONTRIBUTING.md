@@ -56,7 +56,7 @@ Rules for tests, for people and coding agents alike:
 cargo xtask verify --changed
 ```
 
-It runs fmt, clippy, the data rule and the tests of the packages your change touches. To run it on its own, install the git hooks once with `cargo xtask install-hooks`: pre-commit and pre-push then check fmt, clippy and the data rule. The tests stay with `verify --changed`, which you run before you push, because a push waiting on the test suites would outlast GitHub's connection timeout. CI runs `cargo xtask verify --changed --gui` on each pull request: the same checks for what the pull request touches, plus the targets that open windows when the app is in scope. A change to the workspace files or to CI checks everything; a change to Markdown or `notes/` alone starts no CI. Then:
+It runs fmt, clippy, the data rule and the tests of the packages your change touches. To run it on its own, install the git hooks once with `cargo xtask install-hooks`: pre-commit and pre-push then check fmt, clippy and the data rule. The tests stay with `verify --changed`, which you run before you push, because a push waiting on the test suites would outlast GitHub's connection timeout. CI runs `cargo xtask verify --changed` on a Mac for each pull request, the same checks for what the pull request touches, and a quick Linux job for the crates with no UI. The targets that open windows do not run in CI: on shared runners they fail at random. Run `KIMBO_GUI_OK=1 ./scripts/test-all.sh` on a Mac nobody is using before a larger change merges. A change to the workspace files or to CI checks everything; a change to Markdown or `notes/` alone starts no CI. Then:
 
 - one fix or feature per pull request
 - a test for new behaviour, and for a bug fix a test that failed before it
