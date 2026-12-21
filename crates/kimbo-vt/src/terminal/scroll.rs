@@ -30,7 +30,7 @@ pub(crate) struct Region {
 }
 
 impl Region {
-    pub fn full(cols: u16, rows: u16) -> Self {
+    pub(super) fn full(cols: u16, rows: u16) -> Self {
         Region {
             top: 0,
             bottom: rows - 1,

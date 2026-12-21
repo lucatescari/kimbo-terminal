@@ -38,13 +38,13 @@ use crate::look::metrics::{
 use crate::look::{text, ui, TokenKey};
 
 /// How long a failed read is remembered.
-pub const FAILURE_MEMO: Duration = Duration::from_secs(5);
+pub(super) const FAILURE_MEMO: Duration = Duration::from_secs(5);
 /// The most failed reads remembered.
-pub const MAX_FAILURES: usize = 64;
+pub(super) const MAX_FAILURES: usize = 64;
 /// How long a thumbnail outlives its link's hover.
-pub const HIDE_GRACE: Duration = Duration::from_millis(150);
+pub(super) const HIDE_GRACE: Duration = Duration::from_millis(150);
 /// How far the pointer must move for a dismissed thumbnail to come back.
-pub const MOVED_PX: f32 = 2.0;
+pub(super) const MOVED_PX: f32 = 2.0;
 
 /// The caption's hint after the file name.
 const HINT: &str = "⌘-click to open";

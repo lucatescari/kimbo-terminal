@@ -19,7 +19,7 @@ use super::{
 /// The cell size in pixels until the app passes the real one with
 /// [`TerminalEngine::resize`]: a 13 pt monospace cell at 1x, close enough
 /// that a size report before the first resize is not absurd.
-pub const DEFAULT_CELL_PX: (u16, u16) = (8, 16);
+pub(super) const DEFAULT_CELL_PX: (u16, u16) = (8, 16);
 
 /// The most output kept while an inline image waits for the app to
 /// measure it. Past it the engine stops waiting: every hold in the kept
@@ -60,7 +60,7 @@ pub struct KimboVtEngine {
 /// What XTVERSION (`CSI > q`) answers: the app and its version, as
 /// Ghostty answers `ghostty 1.4.0`, not the engine crate's own name.
 /// Read from the bundle once.
-pub fn xtversion_name() -> &'static str {
+pub(super) fn xtversion_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| format!("kimbo {}", crate::version::current().version))
 }

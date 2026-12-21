@@ -181,6 +181,16 @@ pub struct Terminal {
     pub(crate) core: Core,
 }
 
+impl std::fmt::Debug for Terminal {
+    /// The size and screen only: the grid is far too large to print.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Terminal")
+            .field("size", &self.size())
+            .field("alt_screen", &self.alt_screen_active())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Terminal {
     /// A blank terminal of `cols` x `rows`. A zero dimension is taken as 1.
     pub fn new(cols: u16, rows: u16, config: Config) -> Self {

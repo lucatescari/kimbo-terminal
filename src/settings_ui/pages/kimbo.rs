@@ -28,14 +28,14 @@ const SHOW: &str = "Show Kimbo";
 const CORNER: &str = "Corner";
 const SHELL: &str = "Enable shell integration";
 /// The skin picker's section (new in Kimbo 2).
-pub const SKIN_SECTION: &str = "Choose your Kimbo";
+pub(super) const SKIN_SECTION: &str = "Choose your Kimbo";
 /// A skin card's picture box (the mascot contained in it).
 const SKIN_PICTURE: (f32, f32) = (96.0, 83.0);
 const COPY: &str = "Copy";
 const COPIED: &str = "Copied";
 const COPY_FAILED: &str = "Copy failed";
 /// How long the Copy button reads `Copied`.
-pub const COPIED_FOR: Duration = Duration::from_millis(1500);
+pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
 const PARAGRAPH: &str = "Lets Kimbo react to command success (happy) and failure (sad), show live status, and pick up cwd changes.";
 const BUTTON_HEIGHT: f32 = 32.0;
 const CODE_PAD_Y: f32 = 12.0;

@@ -9,13 +9,13 @@
 )]
 
 /// 16 MiB, the size of the parse benchmarks.
-pub const PARSE_BYTES: usize = 16 << 20;
+pub(super) const PARSE_BYTES: usize = 16 << 20;
 /// The `cat` workload of the app-level pass bar: 238 MB.
-pub const CAT_BYTES: usize = 238_000_000;
+pub(super) const CAT_BYTES: usize = 238_000_000;
 /// PTY read size the app uses.
-pub const CHUNK: usize = 64 * 1024;
-pub const COLS: u16 = 80;
-pub const ROWS: u16 = 24;
+pub(super) const CHUNK: usize = 64 * 1024;
+pub(super) const COLS: u16 = 80;
+pub(super) const ROWS: u16 = 24;
 
 /// A small xorshift generator: deterministic across platforms and runs.
 struct Rng(u64);
@@ -35,7 +35,7 @@ impl Rng {
 
 /// Lines of printable ASCII, 0 to 120 columns long, ending in CRLF: plain
 /// program output, some lines wrapping.
-pub fn ascii(len: usize) -> Vec<u8> {
+pub(super) fn ascii(len: usize) -> Vec<u8> {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let mut out = Vec::with_capacity(len + 128);
     while out.len() < len {
@@ -51,7 +51,7 @@ pub fn ascii(len: usize) -> Vec<u8> {
 
 /// `ls --color -l` style output: every name and field wrapped in SGR, with
 /// 256-colour and truecolour runs mixed in.
-pub fn sgr_heavy(len: usize) -> Vec<u8> {
+pub(super) fn sgr_heavy(len: usize) -> Vec<u8> {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let colors: [&[u8]; 8] = [
         b"\x1b[01;34m",
@@ -84,7 +84,7 @@ pub fn sgr_heavy(len: usize) -> Vec<u8> {
 /// CJK, emoji and accented Latin text with ASCII spaces: no byte takes the
 /// parser's ASCII fast path except spaces and line ends. Cut on a character
 /// boundary.
-pub fn unicode(len: usize) -> Vec<u8> {
+pub(super) fn unicode(len: usize) -> Vec<u8> {
     let mut rng = Rng(0xD1B5_4A32_D192_ED03);
     let pools: [&[char]; 4] = [
         &['日', '本', '語', '中', '文', '字', '한', '국', '어', '漢'],
@@ -120,7 +120,7 @@ pub fn unicode(len: usize) -> Vec<u8> {
 /// the top), and every eighth line the last row is redrawn: save the
 /// cursor, go to the last row, a reverse-video status with a counter,
 /// erase the rest of the row, restore the cursor.
-pub fn status_line(len: usize, rows: u16) -> Vec<u8> {
+pub(super) fn status_line(len: usize, rows: u16) -> Vec<u8> {
     let mut rng = Rng(0x6A09_E667_F3BC_C908);
     let mut out = Vec::with_capacity(len + 128);
     let last = rows.max(2);
@@ -146,7 +146,7 @@ pub fn status_line(len: usize, rows: u16) -> Vec<u8> {
 
 /// One MiB of `cat`-like output: mostly plain lines, some coloured, a few
 /// non-ASCII. Fed repeatedly to make up [`CAT_BYTES`].
-pub fn cat_block() -> Vec<u8> {
+pub(super) fn cat_block() -> Vec<u8> {
     let block = 1 << 20;
     let mut out = ascii(block * 7 / 10);
     out.extend_from_slice(&sgr_heavy(block * 2 / 10));
@@ -155,7 +155,7 @@ pub fn cat_block() -> Vec<u8> {
 }
 
 /// Feed `CAT_BYTES` of [`cat_block`] in [`CHUNK`]-sized pieces.
-pub fn feed_cat(block: &[u8], mut feed: impl FnMut(&[u8])) {
+pub(super) fn feed_cat(block: &[u8], mut feed: impl FnMut(&[u8])) {
     let mut left = CAT_BYTES;
     while left > 0 {
         for chunk in block.chunks(CHUNK) {

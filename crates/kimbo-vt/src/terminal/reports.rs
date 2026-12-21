@@ -108,7 +108,7 @@ pub(crate) struct Reports {
 }
 
 impl Reports {
-    pub fn new(config: &super::Config) -> Self {
+    pub(crate) fn new(config: &super::Config) -> Self {
         Reports {
             answerback: config.answerback.clone(),
             xtversion: config.xtversion.clone(),
@@ -149,7 +149,7 @@ pub(crate) struct ModeReport {
 
 impl ModeReport {
     /// The DECRPM sequence: `CSI [?] Pd ; Ps $ y`.
-    pub fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         format!(
             "\x1b[{}{};{}$y",
             if self.ansi { "" } else { "?" },

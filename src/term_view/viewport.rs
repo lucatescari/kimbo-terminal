@@ -14,7 +14,7 @@ pub(crate) struct Viewport {
 }
 
 impl Viewport {
-    pub fn new(rows: u16, offset: usize) -> Self {
+    pub(crate) fn new(rows: u16, offset: usize) -> Self {
         Self { rows, offset }
     }
 
@@ -23,20 +23,20 @@ impl Viewport {
     }
 
     /// The engine row shown at screen row `screen`.
-    pub fn engine_row(self, screen: usize) -> isize {
+    pub(crate) fn engine_row(self, screen: usize) -> isize {
         isize::try_from(screen)
             .unwrap_or(isize::MAX)
             .saturating_sub(self.offset())
     }
 
     /// The screen row engine row `y` is shown on; `None` off screen.
-    pub fn screen_row(self, y: isize) -> Option<usize> {
+    pub(crate) fn screen_row(self, y: isize) -> Option<usize> {
         let screen = usize::try_from(y.checked_add(self.offset())?).ok()?;
         (screen < usize::from(self.rows)).then_some(screen)
     }
 
     /// The engine rows on screen, top first. Empty for a view of no rows.
-    pub fn engine_rows(self) -> RangeInclusive<isize> {
+    pub(crate) fn engine_rows(self) -> RangeInclusive<isize> {
         let top = -self.offset();
         top..=top + self.rows as isize - 1
     }

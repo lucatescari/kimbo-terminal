@@ -13,20 +13,20 @@ use serde::{Deserialize, Serialize};
 /// Index into a page's style table. `StyleId(0)` is the default style and is
 /// never stored in the table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct StyleId(pub u16);
+pub(crate) struct StyleId(pub u16);
 
 impl StyleId {
-    pub const DEFAULT: StyleId = StyleId(0);
+    pub(crate) const DEFAULT: StyleId = StyleId(0);
 }
 
 /// Index into a page's grapheme table, which holds the whole cluster (base
 /// character first) for cells with more than one codepoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct GraphemeId(pub u16);
+pub(crate) struct GraphemeId(pub u16);
 
 /// What a cell displays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellContent {
+pub(crate) enum CellContent {
     Empty,
     Char(char),
     Grapheme(GraphemeId),
@@ -40,7 +40,7 @@ pub enum CellContent {
     reason = "the names follow Ghostty's Cell.Wide"
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Wide {
+pub(crate) enum Wide {
     /// A one-column cell.
     #[default]
     Narrow,
@@ -87,7 +87,7 @@ const SEMANTIC_MASK: u16 = 0b11 << SEMANTIC_SHIFT;
 /// run of cells and check a run for references with plain integer
 /// operations, which the compiler vectorizes.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct Cell(u64);
+pub(crate) struct Cell(u64);
 
 const _: () = assert!(std::mem::size_of::<Cell>() == 8);
 
@@ -105,7 +105,7 @@ impl std::fmt::Debug for Cell {
 }
 
 impl Cell {
-    pub const EMPTY: Cell = Cell(0);
+    pub(crate) const EMPTY: Cell = Cell(0);
 
     const fn pack(content: u32, style: u16, flags: u16) -> Cell {
         Cell(content as u64 | (style as u64) << STYLE_SHIFT | (flags as u64) << FLAGS_SHIFT)
@@ -269,7 +269,7 @@ impl Cell {
         self.0 & MASK
     }
 
-    pub fn content(&self) -> CellContent {
+    pub(crate) fn content(&self) -> CellContent {
         match self.flags() & KIND_MASK {
             KIND_CHAR => match char::from_u32(self.content_word()) {
                 Some(c) => CellContent::Char(c),
@@ -280,11 +280,11 @@ impl Cell {
         }
     }
 
-    pub fn style_id(&self) -> StyleId {
+    pub(crate) fn style_id(&self) -> StyleId {
         StyleId(self.style_word())
     }
 
-    pub fn wide(&self) -> Wide {
+    pub(crate) fn wide(&self) -> Wide {
         match (self.flags() & WIDE_MASK) >> WIDE_SHIFT {
             0 => Wide::Narrow,
             1 => Wide::Wide,
@@ -293,11 +293,11 @@ impl Cell {
         }
     }
 
-    pub fn has_hyperlink(&self) -> bool {
+    pub(crate) fn has_hyperlink(&self) -> bool {
         self.flags() & HYPERLINK != 0
     }
 
-    pub fn protected(&self) -> bool {
+    pub(crate) fn protected(&self) -> bool {
         self.flags() & PROTECTED != 0
     }
 
@@ -309,7 +309,7 @@ impl Cell {
         self.set_flag(PROTECTED, on);
     }
 
-    pub fn semantic_content(&self) -> SemanticContent {
+    pub(crate) fn semantic_content(&self) -> SemanticContent {
         match (self.flags() & SEMANTIC_MASK) >> SEMANTIC_SHIFT {
             0 => SemanticContent::Output,
             1 => SemanticContent::Input,

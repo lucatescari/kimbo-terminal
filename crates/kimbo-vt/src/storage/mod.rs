@@ -1,13 +1,13 @@
 //! Grid and scrollback storage.
 
-pub mod cell;
+pub(crate) mod cell;
 pub(crate) mod compress;
-pub mod intern;
-pub mod page;
-pub mod page_list;
+pub(crate) mod intern;
+pub(crate) mod page;
+pub(crate) mod page_list;
 pub(crate) mod prompt_iter;
-pub mod reflow;
-pub mod row;
+pub(crate) mod reflow;
+pub(crate) mod row;
 mod row_index;
 
 #[cfg(test)]

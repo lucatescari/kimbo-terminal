@@ -28,17 +28,17 @@ use crate::settings_ui::SettingsView;
 
 use crate::claude::claude_install as shared;
 
-pub const HUD_ENABLED: &str = "Show Claude HUD when claude is running";
-pub const HUD_EXTENDED: &str = "Show extended fields";
-pub const HUD_PLAN: &str = "Show subscription plan";
-pub const RATE_LIMITS: &str = "Show Claude rate limits";
-pub const AUTO_SPLIT: &str = "Open branches and forks automatically";
-pub const SPLIT_TARGET: &str = "Open it in";
-pub const NOTIFY_STOP: &str = "Notify on turn finished";
-pub const NOTIFY_PERMISSION: &str = "Notify on permission needed";
-pub const NOTIFY_SOUND: &str = "Play sound on macOS notification";
-pub const HOOKS: &str = "Hooks install state";
-pub const ACCOUNT: &str = "Account info";
+pub(crate) const HUD_ENABLED: &str = "Show Claude HUD when claude is running";
+pub(crate) const HUD_EXTENDED: &str = "Show extended fields";
+pub(crate) const HUD_PLAN: &str = "Show subscription plan";
+pub(crate) const RATE_LIMITS: &str = "Show Claude rate limits";
+pub(crate) const AUTO_SPLIT: &str = "Open branches and forks automatically";
+pub(crate) const SPLIT_TARGET: &str = "Open it in";
+pub(crate) const NOTIFY_STOP: &str = "Notify on turn finished";
+pub(crate) const NOTIFY_PERMISSION: &str = "Notify on permission needed";
+pub(crate) const NOTIFY_SOUND: &str = "Play sound on macOS notification";
+pub(crate) const HOOKS: &str = "Hooks install state";
+pub(crate) const ACCOUNT: &str = "Account info";
 
 const RATE_LIMITS_DESC: &str = "Replaces tokens/cost with 5h and weekly limit percentages. Installs a tiny shim into your Claude Code config.";
 const HOOKS_DESC: &str = "Kimbo hooks into Claude Code's Stop and Notification events.";
@@ -48,7 +48,7 @@ const REFRESHING: &str = "Refreshing\u{2026}";
 const REFRESHED: &str = "Refreshed \u{2713}";
 const FAILED: &str = "Failed";
 /// How long Refresh reads `Refreshed ✓` or `Failed`.
-pub const REFRESH_RESULT_FOR: Duration = Duration::from_millis(1500);
+pub(crate) const REFRESH_RESULT_FOR: Duration = Duration::from_millis(1500);
 const BUTTON_HEIGHT: f32 = 32.0;
 const STATUS_GAP: f32 = 10.0;
 

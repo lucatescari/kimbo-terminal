@@ -87,6 +87,16 @@ pub struct PtySession {
     exit_code: std::sync::OnceLock<i32>,
 }
 
+impl std::fmt::Debug for PtySession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PtySession")
+            .field("child_pid", &self.child_pid)
+            .field("killed", &self.killed.load(Ordering::SeqCst))
+            .field("exit_code", &self.exit_code.get())
+            .finish_non_exhaustive()
+    }
+}
+
 /// How to start a [`PtySession`]: [`PtySession::new`]'s arguments plus the
 /// environment and the initial size.
 #[derive(Clone, Debug, Default)]
@@ -1004,8 +1014,7 @@ mod spawn_error_tests {
     #[test]
     fn a_shell_missing_from_path_is_shell_not_found() {
         let err = PtySession::new(Some("kimbo-no-such-shell".into()), None, None)
-            .err()
-            .expect("spawn should fail");
+            .expect_err("spawn should fail");
         assert!(matches!(err, SpawnError::ShellNotFound(ref s) if s == "kimbo-no-such-shell"));
         assert_eq!(
             err.to_string(),
@@ -1016,9 +1025,8 @@ mod spawn_error_tests {
     #[test]
     fn a_nul_in_the_command_is_named() {
         let command = Some(vec!["echo".to_owned(), "a\0b".to_owned()]);
-        let err = PtySession::new(Some("/bin/sh".into()), None, command)
-            .err()
-            .expect("spawn should fail");
+        let err =
+            PtySession::new(Some("/bin/sh".into()), None, command).expect_err("spawn should fail");
         assert!(matches!(err, SpawnError::InteriorNul("command")));
         assert_eq!(err.to_string(), "command contains an interior NUL byte");
     }

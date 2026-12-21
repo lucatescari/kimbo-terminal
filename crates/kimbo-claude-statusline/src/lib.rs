@@ -1,3 +1,6 @@
+#![warn(unreachable_pub)]
+#![warn(missing_debug_implementations)]
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
