@@ -106,7 +106,7 @@ fn reduced_motion_makes_the_switch_instant(cx: &mut TestAppContext) {
     // Kimbo's own setting does the same.
     vcx.update(|_, cx| {
         cx.set_reduce_motion(false);
-        cx.set_global(crate::tab_drag::ReduceMotion(true));
+        cx.set_global(crate::ui::motion::ReduceMotion(true));
     });
     host.update(vcx, |h, cx| {
         h.on = false;

@@ -23,10 +23,10 @@ use image::RgbaImage;
 use kimbo::data::DataPaths;
 use kimbo::engine::conformance::row_text;
 use kimbo::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH, TAB_ROW_TOP};
-use kimbo::look::widgets::probe;
 use kimbo::settings;
 use kimbo::settings_ui::{SettingsPage, SettingsView};
 use kimbo::themes::builtin::builtin;
+use kimbo::ui::probe;
 use kimbo::{KimboWindow, TerminalLaunch};
 use kimbo_config::look::{Color, LookTheme};
 

@@ -6,10 +6,10 @@ use gpui::prelude::*;
 use gpui::{div, px, App, Context, FocusHandle, SharedString, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::widgets::{button, chips, switch, ButtonKind, Probe};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::SettingsView;
+use crate::ui::{button, chips, switch, ButtonKind, Probe};
 use crate::updater::download::Progress;
 use crate::updater::state::{self as updater, UpdateUi};
 use crate::updater::UpdateError;

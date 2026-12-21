@@ -469,7 +469,7 @@ async fn mascot_hides_while_open(cx: &mut TestAppContext) {
 fn find_field(
     vcx: &mut VisualTestContext,
     handle: WindowHandle<KimboWindow>,
-) -> Option<Entity<kimbo::palette::field::QueryField>> {
+) -> Option<Entity<kimbo::ui::field::QueryField>> {
     handle
         .update(vcx, |root, _, cx| {
             root.find_open()
@@ -481,7 +481,7 @@ fn find_field(
 
 fn find_field_state(
     vcx: &mut VisualTestContext,
-    field: &Entity<kimbo::palette::field::QueryField>,
+    field: &Entity<kimbo::ui::field::QueryField>,
 ) -> (String, bool) {
     vcx.update(|window, cx| {
         let f = field.read(cx);
@@ -3247,7 +3247,7 @@ async fn refresh_shows_states(cx: &mut TestAppContext) {
             .expect("the Refresh button's focus");
         vcx.update(|window, cx| window.focus(&handle, cx));
         draw(vcx);
-        vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo::look::widgets::Press), cx));
+        vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo::ui::Press), cx));
     };
     press(&mut vcx);
     assert_eq!(shown(&mut vcx).as_deref(), Some("Refreshing\u{2026}"));

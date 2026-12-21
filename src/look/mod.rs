@@ -12,9 +12,6 @@ pub mod metrics;
 pub mod sources;
 pub mod text;
 pub mod ui;
-/// The UI kit's components, under their old path.
-pub use crate::ui as widgets;
-
 use crate::themes::builtin::{builtin, BUILTIN_SLUGS};
 use gpui::{App, Global, Hsla, Rgba};
 pub use kimbo_config::look::{Base, Color, TokenKey, Tokens};

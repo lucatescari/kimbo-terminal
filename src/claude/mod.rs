@@ -21,7 +21,6 @@ pub mod account;
 pub mod activity;
 pub mod claude_install;
 pub mod hud;
-pub mod hud_view;
 pub mod limits;
 pub mod lineage;
 pub mod monitor;

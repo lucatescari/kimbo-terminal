@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{point, px, App, ScrollHandle, Task};
+use gpui::{point, px, ScrollHandle, Task};
 
 use crate::chrome::tab_motion::{
     keep_in_view, strip_layout, Ease, StripLayout, TabMotion, Tween, TAB_FADE,
@@ -37,16 +37,6 @@ pub const AUTO_SCROLL_MAX_SPEED: f32 = 8.0;
 pub const ARROW_SCROLL_DURATION: Duration = Duration::from_millis(150);
 /// Size (px) of an overflow arrow button.
 pub const ARROW_BUTTON: f32 = 30.0;
-
-/// Whether to skip animations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ReduceMotion(pub bool);
-
-impl gpui::Global for ReduceMotion {}
-
-pub fn reduce_motion(cx: &App) -> bool {
-    cx.try_global::<ReduceMotion>().is_some_and(|r| r.0)
-}
 
 /// Where a dragged tab lands: its index once the others are counted, as
 /// the number of other tabs whose centre is left of `pointer_x` (the

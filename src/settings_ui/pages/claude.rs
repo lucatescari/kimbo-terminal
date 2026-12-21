@@ -20,11 +20,11 @@ use gpui::{
 
 use super::{PageBody, Row, Section};
 use crate::claude::monitor::ClaudeMonitor;
-use crate::look::widgets::{button, switch, ButtonKind, Probe, Select, SelectEvent};
 use crate::look::{self, text, TokenKey};
 use crate::settings::model::{Settings, SplitTarget, Tri};
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
+use crate::ui::{button, switch, ButtonKind, Probe, Select, SelectEvent};
 
 use crate::claude::claude_install as shared;
 

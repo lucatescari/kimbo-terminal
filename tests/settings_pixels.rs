@@ -3,7 +3,7 @@
 //! card land and in which colours, in Kimbo Dark and Kimbo Light, at the
 //! board's size (1280 x 800) and in the smallest window (600 x 400).
 //!
-//! Positions come from the app's layout probe (`look::widgets::probe`,
+//! Positions come from the app's layout probe (`ui::probe`,
 //! the headless context cannot read gpui's debug bounds) and from the
 //! metrics; every colour claim is a pixel read back from Metal. Colours
 //! are the tokens of the theme in effect, composited the way the renderer
@@ -28,11 +28,11 @@ use kimbo::look::metrics::{
     SLIDER_KNOB, SLIDER_KNOB_RING, SLIDER_WIDTH, SWITCH_INSET, SWITCH_KNOB, SWITCH_WIDTH,
     TOAST_BOTTOM, TOAST_HEIGHT, TOAST_ICON, TOAST_PAD_LEFT, TOAST_WIDTH,
 };
-use kimbo::look::widgets::probe;
 use kimbo::settings;
 use kimbo::settings::model::Density;
 use kimbo::settings_ui::{row_selector, SettingsPage, SettingsView};
 use kimbo::toast::Toast;
+use kimbo::ui::probe;
 use kimbo::{KimboWindow, TerminalLaunch};
 use kimbo_config::community::{CommunityThemeEntry, ManifestSwatches};
 use kimbo_config::look::{builtin, Color, LookTheme, Tokens};
@@ -797,7 +797,7 @@ impl gpui::Render for ComingSoonFixture {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{div, ParentElement, Styled};
-        use kimbo::look::widgets::{coming_soon_for, settings_row, switch};
+        use kimbo::ui::{coming_soon_for, settings_row, switch};
         let surface = kimbo::look::current(cx).color(kimbo_config::look::TokenKey::Surface);
         div()
             .size_full()
@@ -1325,7 +1325,7 @@ fn about_icon_is_the_app_icon() {
 fn motion_on(cx: &mut HeadlessAppContext) {
     cx.update(|cx| {
         cx.set_reduce_motion(false);
-        cx.set_global(kimbo::tab_drag::ReduceMotion(false));
+        cx.set_global(kimbo::ui::motion::ReduceMotion(false));
     });
 }
 

@@ -14,6 +14,7 @@ pub mod data;
 pub mod engine;
 pub mod file_drop;
 pub mod find_bar;
+pub mod hud_view;
 pub mod images;
 pub mod keys;
 pub mod links;

@@ -531,7 +531,7 @@ fn reduced_motion_freezes_the_mascot() {
     );
 
     // Kimbo's own reduce motion setting freezes it too.
-    cx.update(|cx| cx.set_global(kimbo::tab_drag::ReduceMotion(true)));
+    cx.update(|cx| cx.set_global(kimbo::ui::motion::ReduceMotion(true)));
     let still = happy_badge_frames(&mut cx, window);
     assert!(
         still.iter().all(|f| *f == still[0]),

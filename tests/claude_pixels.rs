@@ -26,9 +26,9 @@ use kimbo::claude::hud::{hud_segments, ClaudeStatus, HudPrefs};
 use kimbo::claude::monitor::{ClaudeMonitor, PaneClaude};
 use kimbo::data::DataPaths;
 use kimbo::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH};
-use kimbo::look::widgets::probe;
 use kimbo::panes::PaneId;
 use kimbo::themes::builtin::builtin;
+use kimbo::ui::probe;
 use kimbo::{KimboWindow, TerminalLaunch};
 use kimbo_claude_statusline::{LimitWindow, RateLimits};
 use kimbo_config::look::{Color, LookTheme};
@@ -87,7 +87,7 @@ fn app_with(tag: &str, reduce: bool) -> HeadlessAppContext {
         cx.set_global(launch);
         kimbo::mascot::view::take_app_start(cx);
         cx.set_reduce_motion(reduce);
-        cx.set_global(kimbo::tab_drag::ReduceMotion(reduce));
+        cx.set_global(kimbo::ui::motion::ReduceMotion(reduce));
     });
     cx
 }

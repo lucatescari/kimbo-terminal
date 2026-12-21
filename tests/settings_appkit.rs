@@ -30,8 +30,8 @@ use objc2_app_kit::NSWindow;
 use objc2_foundation::NSString;
 
 use kimbo::keys::keymap;
-use kimbo::look::widgets::probe;
 use kimbo::settings_ui::SettingsPage;
+use kimbo::ui::probe;
 use kimbo::{open_main_window, KimboWindow, QuitRequests, TerminalLaunch};
 use support::ime;
 

@@ -16,11 +16,11 @@ use std::rc::Rc;
 use super::{PageBody, Row, Section};
 use crate::cli::{CliPaths, CliStatus, CLI_NAME};
 use crate::data::{DataPaths, CONFIG_FILE};
-use crate::look::widgets::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 use crate::settings::model::SCROLLBACK;
 use crate::settings::{self};
 use crate::settings_ui::SettingsView;
 use crate::toast::{self, Toast};
+use crate::ui::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
 use crate::window::KimboWindow;
 
 const SCROLLBACK_LABEL: &str = "Scrollback lines";

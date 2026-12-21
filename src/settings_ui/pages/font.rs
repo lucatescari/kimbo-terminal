@@ -12,12 +12,12 @@ use kimbo_config::look::{GEIST_MONO, JETBRAINS_MONO};
 use super::{PageBody, Row, Section};
 use crate::look::fonts::installed_families;
 use crate::look::metrics::{LINE, RADIUS_CARD};
-use crate::look::widgets::{switch, NumberField, NumberFieldEvent, Select, SelectEvent};
 use crate::look::{self, TokenKey};
 use crate::settings::model::{FONT_SIZE, LINE_HEIGHT};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
 use crate::term_view::font::{cell_font, choose_family};
+use crate::ui::{switch, NumberField, NumberFieldEvent, Select, SelectEvent};
 
 const FAMILY: &str = "Terminal font";
 const SIZE: &str = "Size";

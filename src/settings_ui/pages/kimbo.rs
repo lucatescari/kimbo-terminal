@@ -18,11 +18,11 @@ use gpui::{
 use super::{appearance, PageBody, Row, Section};
 use crate::look::icons::Icon;
 use crate::look::metrics::RADIUS_CARD;
-use crate::look::widgets::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 use crate::look::{self, text, TokenKey};
 use crate::mascot::{skin, Picture};
 use crate::settings::{self, model::Settings, shell};
 use crate::settings_ui::SettingsView;
+use crate::ui::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};
 
 const SHOW: &str = "Show Kimbo";
 const CORNER: &str = "Corner";

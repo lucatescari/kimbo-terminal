@@ -36,7 +36,7 @@ use kimbo::chrome::tab_row::{
 use kimbo::look::metrics::{
     BOARD_HEIGHT, BOARD_WIDTH, LINE, TAB_HEIGHT, TAB_ROW_HEIGHT, TAB_ROW_PAD_X, TAB_ROW_TOP,
 };
-use kimbo::look::widgets::probe;
+use kimbo::ui::probe;
 use kimbo::{KimboWindow, TerminalLaunch};
 use kimbo_config::look::Tokens;
 
@@ -76,7 +76,7 @@ fn app(tag: &str, reduce: bool) -> HeadlessAppContext {
     cx.update(|cx| {
         cx.set_global(launch);
         cx.set_reduce_motion(reduce);
-        cx.set_global(kimbo::tab_drag::ReduceMotion(reduce));
+        cx.set_global(kimbo::ui::motion::ReduceMotion(reduce));
     });
     cx
 }

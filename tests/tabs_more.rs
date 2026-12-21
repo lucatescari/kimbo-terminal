@@ -801,7 +801,7 @@ async fn overflow_arrows_scroll_and_reveal(cx: &mut TestAppContext) {
         "the right arrow scrolled {scrolled}, not one tab ({step})"
     );
     // With reduce motion the left arrow scrolls back at once.
-    vcx.update(|_, cx| cx.set_global(kimbo::tab_drag::ReduceMotion(true)));
+    vcx.update(|_, cx| cx.set_global(kimbo::ui::motion::ReduceMotion(true)));
     let left = bounds(&mut vcx, "tab-scroll-left".into());
     vcx.simulate_click(left.center(), Modifiers::none());
     draw(&mut vcx);
@@ -810,7 +810,7 @@ async fn overflow_arrows_scroll_and_reveal(cx: &mut TestAppContext) {
         0.0,
         "reduce motion: not at once"
     );
-    vcx.update(|_, cx| cx.set_global(kimbo::tab_drag::ReduceMotion(false)));
+    vcx.update(|_, cx| cx.set_global(kimbo::ui::motion::ReduceMotion(false)));
     vcx.simulate_click(right.center(), Modifiers::none());
     vcx.executor().advance_clock(Duration::from_millis(200));
     draw(&mut vcx);

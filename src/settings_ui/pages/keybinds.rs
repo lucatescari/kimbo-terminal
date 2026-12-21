@@ -15,13 +15,13 @@ use crate::keys::keymap;
 use crate::keys::{Category, ACTIONS};
 use crate::look::metrics::{LINE, SETTINGS_ROW_GAP};
 use crate::look::ui::key_cap;
-use crate::look::widgets::{
-    button, context, density_row_pad, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
-};
 use crate::look::{self, text, TokenKey};
 use crate::settings;
 use crate::settings_ui::capture::{KeyCapture, PROMPT};
 use crate::settings_ui::SettingsView;
+use crate::ui::{
+    button, context, density_row_pad, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
+};
 
 const RESET: &str = "Reset to defaults";
 const BUTTON_HEIGHT: f32 = 32.0;

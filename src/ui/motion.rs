@@ -22,9 +22,21 @@ use gpui::{point, px, App, BoxShadow, ElementId, Entity, Hsla, Rgba, Window};
 
 use super::tokens::{Spec, FOCUS_RING_ALPHA, FOCUS_RING_WIDTH};
 
+/// Kimbo's own reduced motion switch, on top of macOS's: tests set it to
+/// skip animations.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReduceMotion(pub bool);
+
+impl gpui::Global for ReduceMotion {}
+
+/// Kimbo's own switch ([`ReduceMotion`]) is on, whatever macOS says.
+pub fn forced(cx: &App) -> bool {
+    cx.try_global::<ReduceMotion>().is_some_and(|r| r.0)
+}
+
 /// Reduced motion is on: macOS's setting (gpui's) or Kimbo's own.
 pub fn reduced(cx: &App) -> bool {
-    cx.reduce_motion() || crate::tab_drag::reduce_motion(cx)
+    cx.reduce_motion() || forced(cx)
 }
 
 /// Motion may run in `window` now.

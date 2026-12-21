@@ -36,8 +36,8 @@ use crate::look::metrics::{
     ICON_BUTTON_FIND_BAR, ICON_SIZE, LINE, RADIUS_PILL,
 };
 use crate::look::{self, text, ui, Icon, Look, TokenKey};
-use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::term_view::{FindStatus, FindStep};
+use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::{TerminalEvent, TerminalView};
 use kimbo_core::text::search::FindQuery;
 

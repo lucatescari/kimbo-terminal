@@ -42,7 +42,7 @@ use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, model::SplitTarget, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
 use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
-use crate::tab_drag::{ease_scroll, reduce_motion, Release, TabStrip};
+use crate::tab_drag::{ease_scroll, Release, TabStrip};
 use crate::tabs::{Badge, PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
@@ -1779,7 +1779,7 @@ impl KimboWindow {
         let Some(to) = self.tab_strip.arrow_target(right) else {
             return;
         };
-        if reduce_motion(cx) {
+        if crate::ui::motion::forced(cx) {
             self.tab_strip.set_anim(None);
             if self.tab_strip.set_scrolled(to) {
                 cx.notify();
@@ -2752,7 +2752,7 @@ impl Render for KimboWindow {
         } else {
             let ix = self.tabs.active();
             let panes = self.tabs.panes(ix);
-            let animate = !cx.reduce_motion() && !reduce_motion(cx);
+            let animate = !crate::ui::motion::reduced(cx);
             let outlined = panes.len() > 1 || ring_always;
             self.focus_ring
                 .observe(self.tabs.id(ix), panes.active(), outlined, animate)

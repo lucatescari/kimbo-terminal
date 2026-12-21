@@ -899,7 +899,7 @@ impl Render for Mascot {
         let mood = self.machine.current();
         let now = self.now(cx).ms;
         // gpui's setting (its animations honour it too) or Kimbo's own.
-        let reduce = cx.reduce_motion() || crate::tab_drag::reduce_motion(cx);
+        let reduce = crate::ui::motion::reduced(cx);
         // The motion runs only while the window is active
         // and shown; otherwise the badge rests and asks for no frames.
         let still = reduce || !window.is_window_active() || !window.is_visible();

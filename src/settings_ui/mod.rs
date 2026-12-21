@@ -36,9 +36,9 @@ use crate::look::metrics::{
     SETTINGS_ROW_STACK_BELOW, SETTINGS_WIDTH,
 };
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::widgets::{self, nav_item, section_label, settings_row_code, Probe};
 use crate::look::{self, text, Icon, TokenKey};
 use crate::settings::{self, store::SettingsStore};
+use crate::ui::{self as widgets, nav_item, section_label, settings_row_code, Probe};
 use pages::PageBody;
 
 /// The key context of the dialog's bindings
