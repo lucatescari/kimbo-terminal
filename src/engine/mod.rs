@@ -4,25 +4,19 @@
 //! it feeds PTY output in, reads rows and the cursor back for drawing, takes
 //! the replies and events the program caused, and encodes the user's keys,
 //! pastes and mouse into bytes for the PTY. [`KimboVtEngine`] is Kimbo's own
-//! engine (`crates/kimbo-vt`); the alacritty_terminal adapter
-//! (`AlacrittyEngine`, behind the `engine-alacritty` feature) is the safety
-//! net, and both must pass [`conformance`]. [`EngineKind`] picks one.
+//! engine (`crates/kimbo-vt`), and it must pass [`conformance`].
 //!
 //! The row types are kimbo-vt's ([`RenderRow`], [`RenderCell`]), re-exported
-//! here so every engine fills the same buffer. Everything else in this
+//! here. Everything else in this
 //! module is Kimbo's own and carries no engine specific meaning beyond what
 //! [`EngineCaps`] says an engine supports.
 
-#[cfg(feature = "engine-alacritty")]
-mod alacritty;
 #[doc(hidden)]
 pub mod conformance;
 pub mod keys;
 mod kimbo;
 pub mod mouse;
 
-#[cfg(feature = "engine-alacritty")]
-pub use alacritty::{AlacrittyEngine, MIN_LINK_PRUNE};
 pub use keys::{
     encode_key_legacy, encode_key_with, encode_paste_with, KeyCode, KeyInput, KeyMods,
     LegacyKeyModes, OptionAsAlt, CTRL_BRACKET_BYTES, SHIFT_ENTER_BYTES,
@@ -35,52 +29,10 @@ pub use kimbo_vt::{
 };
 pub use mouse::encode_mouse_with;
 
-/// Which engine a pane runs. kimbo-vt unless the app was built with the
-/// `engine-alacritty` feature and started with `KIMBO_ENGINE=alacritty`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum EngineKind {
-    #[default]
-    KimboVt,
-    /// The alacritty_terminal safety net. Only with the `engine-alacritty`
-    /// feature: without it [`EngineKind::from_env_value`] never returns it.
-    Alacritty,
-}
-
-impl EngineKind {
-    pub const ENV: &'static str = "KIMBO_ENGINE";
-
-    /// The engine `KIMBO_ENGINE` asks for.
-    pub fn from_env() -> Self {
-        Self::from_env_value(std::env::var(Self::ENV).ok().as_deref())
-    }
-
-    /// The engine a `KIMBO_ENGINE` value asks for: `alacritty` picks
-    /// the safety net when it is built in; anything else, or no value,
-    /// picks kimbo-vt (with a warning for a value it does not know or an
-    /// engine not built in).
-    pub fn from_env_value(value: Option<&str>) -> Self {
-        match value {
-            None | Some("" | "kimbo-vt") => EngineKind::KimboVt,
-            Some("alacritty") if cfg!(feature = "engine-alacritty") => EngineKind::Alacritty,
-            Some(other) => {
-                log::warn!(
-                    "{}={other}: not an engine this build has, using kimbo-vt",
-                    Self::ENV
-                );
-                EngineKind::KimboVt
-            }
-        }
-    }
-
-    /// A new engine of this kind: `cols` x `rows`, keeping
-    /// `scrollback_lines` of history, with the built-in dark theme.
-    pub fn create(self, cols: u16, rows: u16, scrollback_lines: usize) -> Box<dyn TerminalEngine> {
-        match self {
-            #[cfg(feature = "engine-alacritty")]
-            EngineKind::Alacritty => Box::new(AlacrittyEngine::new(cols, rows, scrollback_lines)),
-            _ => Box::new(KimboVtEngine::new(cols, rows, scrollback_lines)),
-        }
-    }
+/// A new engine: `cols` x `rows`, keeping `scrollback_lines` of history,
+/// with the built-in dark theme.
+pub fn new_engine(cols: u16, rows: u16, scrollback_lines: usize) -> Box<dyn TerminalEngine> {
+    Box::new(KimboVtEngine::new(cols, rows, scrollback_lines))
 }
 
 /// What changed since the last [`TerminalEngine::take_damage`].
@@ -317,7 +269,7 @@ pub trait TerminalEngine: Send {
     /// evicted. `None` for a row outside history and screen. How long an id
     /// keeps resolving is engine specific: with [`EngineCaps::row_ids`] it
     /// follows the row until the row is gone; without, it may stop at the
-    /// next change that can move rows (see the alacritty adapter).
+    /// next change that can move rows.
     fn row_id_at(&self, y: isize) -> Option<RowId>;
     /// Where row `id` is now, numbered as in [`Self::read_row`]. `None`
     /// once the row is gone, or for a row of the other screen.

@@ -2,8 +2,7 @@
 //! platform.
 //!
 //! Every tab runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME`, on the engine `KIMBO_ENGINE` picks (kimbo-vt by
-//! default). Most panes run a script that prints every line the test writes
+//! temporary `HOME`, on kimbo-vt. Most panes run a script that prints every line the test writes
 //! to it as a `printf` format, with echo off, so the test decides what the
 //! program prints and when. Keys go in through `simulate_keystrokes` (the
 //! keymap and gpui's dispatch, no System Events). The assertions read what
@@ -20,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
 use kimbo::engine::conformance::row_text;
-use kimbo::engine::EngineKind;
 use kimbo::tabs::{HIBERNATE_HIDDEN_FOR, HIBERNATE_IDLE_FOR};
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -237,10 +235,6 @@ fn advance(vcx: &mut VisualTestContext, by: Duration) {
     vcx.run_until_parked();
 }
 
-fn engine_kind() -> EngineKind {
-    EngineKind::from_env()
-}
-
 /// Two tabs: once the first is hidden its row cache is empty, and the tab
 /// in front (the other instance of the shared state) keeps drawing with a
 /// full cache. Switching back draws the first tab from scratch.
@@ -292,7 +286,7 @@ async fn hidden_tab_holds_no_row_cache(cx: &mut TestAppContext) {
 
 /// A tab with 10,000 lines of history is hibernated once it has been
 /// hidden for 5 s and quiet for 2 s, not before, and its engine then holds
-/// at least 65 % less memory (kimbo-vt; alacritty has no compression).
+/// at least 65 % less memory.
 #[gpui::test]
 async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
     install(cx);
@@ -325,23 +319,11 @@ async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
     assert_eq!(cache_len(&mut vcx, &first), 0);
 
     let after = memory(&mut vcx, &first);
-    match engine_kind() {
-        EngineKind::KimboVt => {
-            println!("kimbo-vt engine memory: {before} -> {after} bytes");
-            assert!(
-                after * 100 <= before * 35,
-                "memory dropped from {before} to {after} bytes, less than 65 %"
-            );
-        }
-        #[allow(
-            unreachable_patterns,
-            reason = "reachable only with the engine-alacritty feature"
-        )]
-        other => println!(
-            "note: memory assertion skipped on {other:?}: its hibernate() compresses nothing \
-             ({before} -> {after} bytes); the row cache was dropped and hibernate() ran"
-        ),
-    }
+    println!("kimbo-vt engine memory: {before} -> {after} bytes");
+    assert!(
+        after * 100 <= before * 35,
+        "memory dropped from {before} to {after} bytes, less than 65 %"
+    );
 
     // Back in front: the history is all there.
     vcx.simulate_keystrokes("cmd-1");

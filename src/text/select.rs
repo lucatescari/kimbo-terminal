@@ -448,19 +448,8 @@ mod tests {
     use super::*;
     use crate::engine::KimboVtEngine;
 
-    /// Every engine built in: kimbo-vt, plus alacritty with the feature.
     fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<dyn TerminalEngine>> {
-        #[allow(
-            unused_mut,
-            reason = "pushed to only with the engine-alacritty feature"
-        )]
-        let mut all: Vec<Box<dyn TerminalEngine>> =
-            vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))];
-        #[cfg(feature = "engine-alacritty")]
-        all.push(Box::new(crate::engine::AlacrittyEngine::new(
-            cols, rows, scrollback,
-        )));
-        all
+        vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))]
     }
 
     fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
@@ -584,24 +573,6 @@ mod tests {
             })
         );
         assert_eq!(s.text(&k).as_deref(), Some("👍🏽"));
-        // alacritty puts the modifier in a wide cell of its own, so the
-        // first wide cell is the thumb alone.
-        #[cfg(feature = "engine-alacritty")]
-        {
-            let mut a = crate::engine::AlacrittyEngine::new(20, 3, 10);
-            a.feed("👍🏽x".as_bytes());
-            let mut s = Selection::new(&a, gp(0, 0), Side::Left, SelectionMode::Cell).unwrap();
-            s.extend(&a, gp(0, 0), Side::Right);
-            assert_eq!(
-                s.span(&a),
-                Some(Span {
-                    start: gp(0, 0),
-                    end: gp(0, 1),
-                    block: false
-                })
-            );
-            assert_eq!(s.text(&a).as_deref(), Some("👍"));
-        }
     }
 
     #[test]
@@ -787,21 +758,6 @@ mod tests {
         assert_eq!(s.span(&e), None);
         assert_eq!(s.text(&e), None);
         assert!(!s.contains(&e, gp(0, 0)));
-    }
-
-    #[cfg(feature = "engine-alacritty")]
-    #[test]
-    fn alacritty_selection_ends_at_scroll() {
-        let mut e = crate::engine::AlacrittyEngine::new(20, 3, 5);
-        e.feed(b"marker\r\nx\r\ny");
-        e.take_damage();
-        let s = Selection::new(&e, gp(0, 0), Side::Left, SelectionMode::Line).unwrap();
-        assert_eq!(s.text(&e).as_deref(), Some("marker"));
-        e.feed(b"\r\n1\r\n2");
-        // Decision 24: alacritty has no row identity, so a selection ends
-        // at the first change that can move rows.
-        assert_eq!(s.span(&e), None);
-        assert_eq!(s.text(&e), None);
     }
 
     #[test]

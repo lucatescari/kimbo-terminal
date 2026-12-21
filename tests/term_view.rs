@@ -3,8 +3,7 @@
 //! and into the alternate screen.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME`, on the engine `KIMBO_ENGINE` picks (kimbo-vt by
-//! default). The pane's command prints `seq 1 200` and then prints every
+//! temporary `HOME`, on kimbo-vt. The pane's command prints `seq 1 200` and then prints every
 //! line the test writes to it as a `printf` format, with echo off, so the
 //! grid is deterministic. The assertions read the rows the view last drew
 //! (`TerminalView::visible_text`), which is the grid the user sees; the
@@ -176,8 +175,7 @@ async fn wheel_scrolls_into_history_and_back(cx: &mut TestAppContext) {
     assert_eq!(back[25], "151", "the last row 50 rows back");
 
     // One more row back shapes only the row that scrolled in, on an engine
-    // whose row ids stay with their rows (alacritty numbers every read
-    // afresh, so it reshapes what moved: a known cost).
+    // whose row ids stay with their rows.
     let misses =
         |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).row_cache().misses());
     let stable_ids = vcx.update(|_, cx| view.read(cx).pane().engine().capabilities().row_ids);
@@ -390,7 +388,7 @@ async fn alt_screen_while_scrolled_back_shows_the_program(cx: &mut TestAppContex
 
 /// A program that resizes the grid itself (DECCOLM to 132
 /// columns, allowed by mode 40) is fitted back to the window after the
-/// debounce. alacritty ignores DECCOLM, so there the grid never changes.
+/// debounce.
 ///
 /// As in the app, the pane's wake for the program's output draws one
 /// frame and then nothing draws: the fit-back must not wait for a later
@@ -503,7 +501,6 @@ async fn hidden_view_keeps_a_scrolled_back_viewport_on_its_rows(cx: &mut TestApp
 #[gpui::test]
 async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppContext) {
     use gpui::AppContext as _;
-    use kimbo::engine::EngineKind;
     use kimbo::pane::{Pane, PaneState};
     use kimbo::TerminalEvent;
 
@@ -515,11 +512,7 @@ async fn shell_that_exited_before_the_view_reports_its_exit(cx: &mut TestAppCont
     let mut launch = TerminalLaunch::isolated_sh(home.clone());
     launch.pane.command = Some(vec!["exit".into(), "7".into()]);
     cx.update(|cx| cx.set_global(TempHome(home)));
-    let pane = Pane::spawn(
-        launch.pane.create_engine(EngineKind::from_env()),
-        launch.pane.clone(),
-    )
-    .expect("spawn pane");
+    let pane = Pane::spawn(launch.pane.create_engine(), launch.pane.clone()).expect("spawn pane");
     let deadline = Instant::now() + OUTPUT_WAIT;
     while pane.state() == PaneState::Running {
         assert!(Instant::now() < deadline, "the shell never exited");

@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Footprint and throughput bench of the release kimbo, with pass bars.
 #
-#   scripts/bench-1b.sh [--force] [--engine kimbo-vt|alacritty|both]
-#                       [--runs N] [--scenarios "idle1 idle10 full10 cat238 throughput"]
+#   scripts/bench-1b.sh [--force] [--runs N] [--scenarios "idle1 idle10 full10 cat238 throughput"]
 #                       [--draw auto|real|forced] [--wait SECONDS] [--skip-build]
 #
-# Builds kimbo --release (and a second copy with the alacritty safety
-# net, --features engine-alacritty), generates the input files in a temp
+# Builds kimbo --release, generates the input files in a temp
 # dir with `kimbo --bench-gen` (kimbo-vt's feed_cat mix), runs each
 # scenario with `kimbo --bench` and samples `footprint -p <pid>`
 # (phys_footprint) every 250 ms for the peak and the settled final value.
@@ -47,7 +45,7 @@
 set -euo pipefail
 
 FORCE=0
-ENGINES="both"
+ENGINES="kimbo-vt"
 RUNS=3
 SCENARIOS="idle1 idle10 full10 cat238 throughput"
 BUILD=1
@@ -58,7 +56,6 @@ MAX_LOAD=4
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
-    --engine) ENGINES="$2"; shift ;;
     --runs) RUNS="$2"; shift ;;
     --scenarios) SCENARIOS="$2"; shift ;;
     --skip-build) BUILD=0 ;;
@@ -69,12 +66,6 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-case "$ENGINES" in
-  both) ENGINES="kimbo-vt alacritty" ;;
-  kimbo-vt|alacritty) ;;
-  *) echo "--engine wants kimbo-vt, alacritty or both" >&2; exit 2 ;;
-esac
-
 cd "$(dirname "$0")/.."
 
 screen_locked() {
@@ -116,11 +107,7 @@ fi
 
 for engine in $ENGINES; do
   if [ "$BUILD" -eq 1 ]; then
-    if [ "$engine" = alacritty ]; then
-      cargo build --release --bin kimbo --features engine-alacritty >&2
-    else
-      cargo build --release --bin kimbo >&2
-    fi
+    cargo build --release --bin kimbo >&2
   fi
   cp "${CARGO_TARGET_DIR:-target}/release/kimbo" "$WORK/kimbo-$engine"
 done
@@ -166,7 +153,7 @@ run_one() {
   mkdir -p "$data/home"
   local load
   load=$(load1)
-  SHELL=/bin/sh ENV= HOME="$data/home" CFFIXED_USER_HOME="$data/home" KIMBO_ENGINE="$engine" \
+  SHELL=/bin/sh ENV= HOME="$data/home" CFFIXED_USER_HOME="$data/home" \
     "$WORK/kimbo-$engine" --bench "$scenario" --bench-out "$out" \
     --data-dir "$data" ${file_args[@]+"${file_args[@]}"} \
     ${DRAW_ARGS[@]+"${DRAW_ARGS[@]}"} >"$log" 2>&1 &

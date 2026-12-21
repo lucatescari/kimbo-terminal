@@ -41,7 +41,7 @@ use std::os::unix::net::UnixStream;
 
 use kimbo_terminal::{PtyKiller, PtyOptions, PtySession};
 
-use crate::engine::{EngineEvent, EngineKind, TerminalEngine};
+use crate::engine::{EngineEvent, TerminalEngine};
 
 /// Bytes the reader asks the PTY for at a time. Also the most output fed
 /// to the engine in one hold of its lock.
@@ -112,9 +112,9 @@ impl Default for PaneOptions {
 }
 
 impl PaneOptions {
-    /// A new engine of `kind` with these options' size and scrollback.
-    pub fn create_engine(&self, kind: EngineKind) -> Box<dyn TerminalEngine> {
-        kind.create(self.cols, self.rows, self.scrollback_lines)
+    /// A new engine with these options' size and scrollback.
+    pub fn create_engine(&self) -> Box<dyn TerminalEngine> {
+        crate::engine::new_engine(self.cols, self.rows, self.scrollback_lines)
     }
 }
 
@@ -303,8 +303,7 @@ impl Pane {
     /// The engine, locked. Hold it briefly: the reader thread waits for it.
     ///
     /// Any engine call may make replies for the program (a resize sends
-    /// the mode 2048 report, a theme change the mode 2031 report, and
-    /// alacritty applies a timed out synchronized update on a read). The
+    /// the mode 2048 report, a theme change the mode 2031 report). The
     /// guard sends them to the PTY when it is dropped, still under the
     /// engine lock, so they go out at once and in order with the reader's.
     pub fn engine(&self) -> EngineGuard<'_> {
@@ -805,7 +804,7 @@ mod image_env_tests {
 
         let mut env = Vec::new();
         add_image_env(&mut env, false, |_| false);
-        assert!(env.is_empty(), "alacritty draws no kitty graphics");
+        assert!(env.is_empty(), "an engine without kitty graphics");
 
         // The user's own value wins, from the app's environment or the
         // pane's, one variable at a time.

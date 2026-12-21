@@ -1034,8 +1034,7 @@ mod tests {
     /// saved (not the main rows read so far, not the alternate grid).
     #[test]
     fn alt_screen_between_chunks_saves_nothing() {
-        use crate::engine::EngineKind;
-        let mut engine = EngineKind::from_env().create(80, 24, 10_000);
+        let mut engine = crate::engine::new_engine(80, 24, 10_000);
         for i in 0..(3 * super::super::ansi::CHUNK_ROWS) {
             engine.feed(format!("main-line {i}\r\n").as_bytes());
         }
@@ -1065,7 +1064,6 @@ mod tests {
     /// A real pane (a `/bin/sh` that is never written to) whose engine
     /// holds `text`.
     fn pane_with(dir: &std::path::Path, text: &str) -> crate::pane::Pane {
-        use crate::engine::EngineKind;
         let opts = crate::pane::PaneOptions {
             shell: Some("/bin/sh".into()),
             env: vec![
@@ -1074,8 +1072,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let pane = crate::pane::Pane::spawn(opts.create_engine(EngineKind::from_env()), opts)
-            .expect("the shell starts");
+        let pane = crate::pane::Pane::spawn(opts.create_engine(), opts).expect("the shell starts");
         // Let the shell's prompt land: its output is not part of a test.
         let mut last = u64::MAX;
         while pane.handle().output_seq() != last {

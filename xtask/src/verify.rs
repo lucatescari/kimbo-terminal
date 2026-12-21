@@ -99,43 +99,6 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
             test.extend(["--test".to_owned(), target.clone()]);
         }
         steps.push(Step::new("tests: kimbo (headless)", test));
-        steps.push(Step::new(
-            "clippy: engine-alacritty",
-            cmd::strings(&[
-                "cargo",
-                "clippy",
-                "-p",
-                ROOT_PACKAGE,
-                "--all-targets",
-                "--features",
-                "engine-alacritty",
-                "--",
-                "-D",
-                "warnings",
-            ]),
-        ));
-        for (name, test) in [
-            ("engine_alacritty", "engine_alacritty"),
-            ("pane on alacritty", "pane"),
-        ] {
-            let mut step = Step::new(
-                format!("tests: {name}"),
-                cmd::strings(&[
-                    "cargo",
-                    "test",
-                    "-p",
-                    ROOT_PACKAGE,
-                    "--features",
-                    "engine-alacritty",
-                    "--test",
-                    test,
-                ]),
-            );
-            if test == "pane" {
-                step.env.push(("KIMBO_ENGINE", "alacritty"));
-            }
-            steps.push(step);
-        }
     }
     let others: Vec<String> = match scope {
         Scope::All => vec![
@@ -304,9 +267,6 @@ mod tests {
                 "data-rule",
                 "data-rule-test",
                 "tests: kimbo (headless)",
-                "clippy: engine-alacritty",
-                "tests: engine_alacritty",
-                "tests: pane on alacritty",
                 "tests: crates and tools",
                 "fuzz targets compile",
                 "cargo deny"
@@ -318,10 +278,9 @@ mod tests {
             "cargo test --no-fail-fast -p kimbo --lib --test tabs --test theme_pixels"
         );
         assert_eq!(
-            steps[8].argv.join(" "),
+            steps[5].argv.join(" "),
             "cargo test --no-fail-fast --workspace --exclude kimbo"
         );
-        assert_eq!(steps[7].env, [("KIMBO_ENGINE", "alacritty")]);
     }
 
     #[test]

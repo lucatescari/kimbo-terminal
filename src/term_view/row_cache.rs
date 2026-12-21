@@ -716,10 +716,9 @@ impl RowCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::EngineKind;
 
     fn colors() -> EngineResolvedColors {
-        EngineKind::KimboVt.create(10, 2, 0).colors()
+        crate::engine::new_engine(10, 2, 0).colors()
     }
 
     fn style(fg: Color, bg: Color, flags: StyleFlags) -> Style {
@@ -903,7 +902,7 @@ mod tests {
     #[test]
     fn background_runs_merge_equal_neighbours() {
         let c = colors();
-        let mut engine = EngineKind::KimboVt.create(10, 2, 0);
+        let mut engine = crate::engine::new_engine(10, 2, 0);
         engine.feed(b"\x1b[41m  \x1b[42m \x1b[0m  \x1b[41m \x1b[0m");
         let mut row = RenderRow::default();
         assert!(engine.read_row(0, &mut row));

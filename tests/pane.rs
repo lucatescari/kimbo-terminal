@@ -3,10 +3,7 @@
 //! and panes do not share output.
 //!
 //! Every shell here is `/bin/sh` with an empty `ENV` and a temp `HOME`, so
-//! no test reads the user's shell config. The engine is the one
-//! `KIMBO_ENGINE` picks (kimbo-vt by default; run with
-//! `--features engine-alacritty` and `KIMBO_ENGINE=alacritty` for the
-//! safety net).
+//! no test reads the user's shell config.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kimbo::engine::conformance::row_text;
-use kimbo::engine::{EngineKind, TerminalEngine};
+use kimbo::engine::TerminalEngine;
 use kimbo::pane::{Pane, PaneOptions, PaneState, MAX_PENDING_INPUT};
 
 const COLS: u16 = 80;
@@ -55,7 +52,7 @@ fn options(tag: &str, command: Option<&[&str]>) -> PaneOptions {
 }
 
 fn engine() -> Box<dyn TerminalEngine> {
-    EngineKind::from_env().create(COLS, ROWS, SCROLLBACK)
+    kimbo::engine::new_engine(COLS, ROWS, SCROLLBACK)
 }
 
 fn spawn(tag: &str, command: Option<&[&str]>) -> Pane {
@@ -125,8 +122,8 @@ fn device_attributes_reply_reaches_the_program() {
             "stty -icanon -echo min 1; printf \"\\033[c\"; dd bs=1 count=4 2>/dev/null | od -c",
         ]),
     );
-    // od -c prints the first four reply bytes: ESC [ ? 6 for both engines
-    // (kimbo-vt and alacritty both answer CSI ? 6...c).
+    // od -c prints the first four reply bytes: ESC [ ? 6 (the answer is
+    // CSI ? 6...c).
     let rows = wait_screen(&pane, Duration::from_secs(5), |rows| {
         rows.iter().any(|r| squash(r).contains("033 [ ? 6"))
     });
@@ -196,8 +193,8 @@ fn full_scrollback_bytes() -> usize {
 #[test]
 fn flood_keeps_memory_bounded_and_ui_responsive() {
     let _flood = one_flood_at_a_time();
-    // A full 10,000-line tab at 80 columns is 6.48 MiB in kimbo-vt. An engine whose own full history is larger (alacritty) is
-    // held to its own size: the bound is about what the pane adds.
+    // A full 10,000-line tab at 80 columns is 6.48 MiB in kimbo-vt; the
+    // bound is about what the pane adds.
     let full = (6.48 * MIB).max(full_scrollback_bytes() as f64);
     let bound = full + 12.0 * MIB;
 
@@ -607,22 +604,11 @@ fn spawn_argv(tag: &str, argv: Vec<String>) -> Pane {
     Pane::spawn(engine(), opts).expect("spawn pane")
 }
 
-fn kimbo_vt_only(what: &str) -> bool {
-    let kimbo = EngineKind::from_env() == EngineKind::KimboVt;
-    if !kimbo {
-        println!("{what}: alacritty_terminal has no such report; kimbo-vt only");
-    }
-    kimbo
-}
-
 /// A program that set mode 2048 hears the new size when the pane resizes,
 /// although it prints nothing after the resize. The other pane, which did
 /// not resize, hears nothing.
 #[test]
 fn size_report_after_a_resize_reaches_a_reading_program() {
-    if !kimbo_vt_only("mode 2048") {
-        return;
-    }
     let pane = spawn_argv("report2048", reply_reader("\\033[?2048h", "t"));
     let other = spawn_argv("report2048b", reply_reader("\\033[?2048h", "t"));
     // Setting the mode sends the current size at once.
@@ -650,9 +636,6 @@ fn size_report_after_a_resize_reaches_a_reading_program() {
 /// changes from dark to light, although it prints nothing after that.
 #[test]
 fn colour_scheme_report_after_a_theme_change_reaches_a_reading_program() {
-    if !kimbo_vt_only("mode 2031") {
-        return;
-    }
     let pane = spawn_argv("report2031", reply_reader("\\033[?2031hready\\n", "n"));
     wait_screen(&pane, Duration::from_secs(5), |rows| {
         rows.iter().any(|r| r == "ready")
@@ -673,9 +656,8 @@ fn colour_scheme_report_after_a_theme_change_reaches_a_reading_program() {
 }
 
 /// A query sent inside a synchronized update is answered when the update
-/// times out, which alacritty finds on a read (`synchronized()`, as the
-/// view calls it each frame), not in a feed; the answer reaches a program
-/// that prints nothing more. kimbo-vt answers in the feed.
+/// times out; the answer reaches a program that prints nothing more.
+/// kimbo-vt answers in the feed.
 #[test]
 fn reply_made_when_a_synchronized_update_times_out_reaches_the_program() {
     let pane = spawn_argv("syncreply", reply_reader("\\033[?2026h\\033[c", "c"));
@@ -700,9 +682,6 @@ fn reply_made_when_a_synchronized_update_times_out_reaches_the_program() {
 /// it by itself, so the cursor position query behind it is answered.
 #[test]
 fn query_behind_an_unanswered_image_is_answered() {
-    if !kimbo_vt_only("inline image holds") {
-        return;
-    }
     let pane = spawn_argv(
         "imagehold",
         reply_reader(

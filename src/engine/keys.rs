@@ -3,8 +3,8 @@
 //!
 //! Every engine encodes keys the same way: [`crate::engine::KimboVtEngine`]
 //! calls [`encode_key_with`] with the options its terminal reports (kitty
-//! keyboard protocol included); engines without a key encoder of their own
-//! (alacritty_terminal) call [`encode_key_legacy`] with the modes they track.
+//! keyboard protocol included); an engine without a key encoder of its own
+//! would call [`encode_key_legacy`] with the modes it tracks.
 //! Both apply Kimbo's own bindings first ([`SHIFT_ENTER_BYTES`], and
 //! [`CTRL_BRACKET_BYTES`] outside the kitty keyboard protocol).
 
@@ -130,7 +130,7 @@ impl KeyInput {
 }
 
 /// The terminal modes the legacy key encoding depends on, for engines that
-/// track them but have no encoder (alacritty_terminal's `TermMode`).
+/// track them but have no encoder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LegacyKeyModes {
     /// DECCKM (mode 1): arrows send `ESC O A` instead of `ESC [ A`.

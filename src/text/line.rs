@@ -213,19 +213,8 @@ mod tests {
     use crate::engine::KimboVtEngine;
     use crate::text::{anchor, locate};
 
-    /// Every engine built in: kimbo-vt, plus alacritty with the feature.
     fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<dyn TerminalEngine>> {
-        #[allow(
-            unused_mut,
-            reason = "pushed to only with the engine-alacritty feature"
-        )]
-        let mut all: Vec<Box<dyn TerminalEngine>> =
-            vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))];
-        #[cfg(feature = "engine-alacritty")]
-        all.push(Box::new(crate::engine::AlacrittyEngine::new(
-            cols, rows, scrollback,
-        )));
-        all
+        vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))]
     }
 
     fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
@@ -252,16 +241,8 @@ mod tests {
             cols.dedup();
             cols
         }
-        // kimbo-vt clusters the emoji and its skin tone in one cell.
+        // The emoji and its skin tone share one cell.
         assert_eq!(cols_of(&mut KimboVtEngine::new(20, 3, 10)), [0, 1, 3, 4, 6]);
-        // alacritty has no grapheme clustering: the modifier U+1F3FD takes a
-        // wide cell of its own, so its grid holds `c` at column 8. Each char
-        // is still copied once.
-        #[cfg(feature = "engine-alacritty")]
-        assert_eq!(
-            cols_of(&mut crate::engine::AlacrittyEngine::new(20, 3, 10)),
-            [0, 1, 3, 4, 6, 8]
-        );
     }
 
     #[test]

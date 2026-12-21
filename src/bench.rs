@@ -7,8 +7,7 @@
 //! its result as JSON and quits. Every pane runs `/bin/sh` with an empty
 //! `ENV` and a `HOME` inside the data dir (`--data-dir`, a new temporary
 //! directory when not given), never the user's shell config, and the data
-//! dir may not be the live Kimbo's. The engine is the
-//! one `KIMBO_ENGINE` picks.
+//! dir may not be the live Kimbo's.
 //!
 //! Scenarios:
 //!
@@ -72,7 +71,6 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, WindowHandle};
 
-use crate::engine::EngineKind;
 use crate::term_view::TerminalLaunch;
 use crate::KimboWindow;
 
@@ -386,13 +384,6 @@ fn cat_command(file: &Path) -> anyhow::Result<String> {
 }
 
 fn run_bench(args: BenchArgs) -> anyhow::Result<()> {
-    let wanted = std::env::var(EngineKind::ENV).unwrap_or_default();
-    if wanted == "alacritty" && !cfg!(feature = "engine-alacritty") {
-        anyhow::bail!(
-            "{}=alacritty but this build has no alacritty engine (build with --features engine-alacritty)",
-            EngineKind::ENV
-        );
-    }
     let data_dir = match &args.data_dir {
         Some(dir) => dir.clone(),
         None => std::env::temp_dir().join(format!("kimbo-bench-{}", std::process::id())),
@@ -634,10 +625,7 @@ async fn drive(
     let tabs = args.scenario.tabs();
     let mut m = Measured {
         scenario: args.scenario.name(),
-        engine: match EngineKind::from_env() {
-            EngineKind::KimboVt => "kimbo-vt".into(),
-            EngineKind::Alacritty => "alacritty".into(),
-        },
+        engine: "kimbo-vt".into(),
         tabs,
         ..Measured::default()
     };

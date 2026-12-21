@@ -1,9 +1,8 @@
 //! Pixel tests of the terminal grid on the real Metal renderer.
 //!
 //! Every window here runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME` (never the user's shell config), on the engine
-//! `KIMBO_ENGINE` picks (kimbo-vt by default). The pane's command turns
-//! off echo, prints a fixed `printf` format and then prints every line the
+//! temporary `HOME` (never the user's shell config), on kimbo-vt. The
+//! pane's command turns off echo, prints a fixed `printf` format and then prints every line the
 //! test writes to it as another `printf` format, so the grid is
 //! deterministic and the test can send more output later. Nothing is
 //! stubbed: the frame is drawn by gpui's `MetalHeadlessRenderer` with
@@ -1026,9 +1025,7 @@ fn resize_during_alt_screen_redraws_and_resizes_pty() {
 /// The program in the hold test: for each line it reads, it begins a
 /// synchronized update and changes the text on row 0 (`old`, then `new`,
 /// then `two`) without ever ending it. It begins the update again every
-/// 100 ms for 0.6 s, which keeps alacritty's own 150 ms limit from ending
-/// it while the frame is checked; kimbo-vt holds until the renderer gives
-/// up.
+/// 100 ms for 0.6 s; kimbo-vt holds until the renderer gives up.
 const HOLD_SCRIPT: &str = r#"stty -echo; printf '\033[?25lold'
 for t in new two; do
   read l
@@ -1051,7 +1048,6 @@ fn hold_then_time_out(
     text: &str,
 ) -> RgbaImage {
     let view = view(cx, window);
-    let kimbo_vt = kimbo::engine::EngineKind::from_env() == kimbo::engine::EngineKind::KimboVt;
     let synchronized =
         |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().engine().synchronized());
     let fed = |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).pane().bytes_fed());
@@ -1065,10 +1061,8 @@ fn hold_then_time_out(
         std::thread::sleep(Duration::from_millis(5));
         cx.run_until_parked();
     }
-    if kimbo_vt {
-        // kimbo-vt keeps processing during a hold: drawing now would show it.
-        assert_eq!(screen(cx, window)[0], text, "the engine has the new text");
-    }
+    // The engine keeps processing during a hold: drawing now would show it.
+    assert_eq!(screen(cx, window)[0], text, "the engine has the new text");
     let held = capture(cx, window);
     assert!(
         held.as_raw() == before.as_raw(),
@@ -1077,20 +1071,14 @@ fn hold_then_time_out(
     // 0.9 s into the hold (test clock) the frame is still the old one.
     advance(cx, Duration::from_millis(900));
     let later = capture(cx, window);
-    assert!(
-        synchronized(cx),
-        "the hold was still on for both checks (a loaded machine can miss alacritty's window: rerun at load < 4)"
-    );
+    assert!(synchronized(cx), "the hold was still on for both checks");
     assert!(
         later.as_raw() == before.as_raw(),
         "the frame is unchanged 0.9 s into the hold for {text}"
     );
 
-    // alacritty's hold ends 150 ms after the program's last begin, at the
-    // next call; wait that out in real time too. The program's last output
-    // comes at about 0.6 s; polling draws the frames that output wakes
-    // while alacritty still holds, so from then on nothing but the view's
-    // timer can wake the view.
+    // The program's last output comes at about 0.6 s; wait past it in real
+    // time, so from then on nothing but the view's timer can wake the view.
     while started.elapsed() < Duration::from_millis(1100) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
@@ -1099,7 +1087,7 @@ fn hold_then_time_out(
     assert_eq!(
         cx.update(|cx| view.read(cx).visible_text())[0],
         old,
-        "no frame drew {text} before the timer (on alacritty a poll stalled past its 150 ms: rerun at load < 4)"
+        "no frame drew {text} before the timer"
     );
     let frames = cx.update(|cx| view.read(cx).frames_drawn());
     advance(cx, Duration::from_millis(200));
@@ -1257,12 +1245,10 @@ fn hidden_tab_comes_back_pixel_identical() {
     );
     let memory_hibernated = memory(&mut cx);
     println!("hibernated tab engine memory: {memory_before} -> {memory_hibernated} bytes");
-    if kimbo::engine::EngineKind::from_env() == kimbo::engine::EngineKind::KimboVt {
-        assert!(
-            memory_hibernated * 2 < memory_before,
-            "kimbo-vt compressed the history: {memory_before} -> {memory_hibernated} bytes"
-        );
-    }
+    assert!(
+        memory_hibernated * 2 < memory_before,
+        "kimbo-vt compressed the history: {memory_before} -> {memory_hibernated} bytes"
+    );
 
     select(&mut cx, 0);
     // The first frame back: below the tab row (whose fill and ring are

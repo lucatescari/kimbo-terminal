@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(keep_leaves(&tree, &mut left), None);
     }
     use crate::engine::conformance::row_text;
-    use crate::engine::{EngineEvent, EngineKind};
+    use crate::engine::EngineEvent;
 
     fn text(b: &[u8]) -> String {
         String::from_utf8_lossy(b).into_owned()
@@ -460,7 +460,7 @@ mod tests {
     fn hostile_replay_has_no_effect_beyond_text() {
         let hostile = b"before\r\n\x1b[6n\x1b[c\x1b]10;?\x07\x1b]52;c;cHduZWQ=\x07\x1b]2;owned\x07\x1b[?1049h\x1b[?1000h\x1b[?2004h\x07after";
         let bytes = replay_bytes(Some(hostile.to_vec()), RESTORED_SEPARATOR, None).unwrap();
-        let mut engine = EngineKind::from_env().create(80, 24, 1000);
+        let mut engine = crate::engine::new_engine(80, 24, 1000);
         engine.feed(&bytes);
         assert!(engine.take_pty_output().is_empty(), "no reply");
         let mut events: Vec<EngineEvent> = Vec::new();
