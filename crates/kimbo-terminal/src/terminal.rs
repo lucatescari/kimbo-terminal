@@ -203,6 +203,25 @@ fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
 /// Serialises `forkpty`; see [`PtySession::with_options`].
 static FORKPTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Makes reads of `master` return at once, for `try_read`.
+fn set_nonblocking(master: &OwnedFd) -> Result<(), SpawnError> {
+    let fd = master.as_raw_fd();
+    // SAFETY: `fd` is open: it is held by `master`, borrowed for the call.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 {
+        return Err(SpawnError::Fcntl("F_GETFL", io::Error::last_os_error()));
+    }
+    // SAFETY: `fd` is open: it is held by `master`, borrowed for the call.
+    let ret = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    if ret < 0 {
+        return Err(SpawnError::Fcntl(
+            "F_SETFL O_NONBLOCK",
+            io::Error::last_os_error(),
+        ));
+    }
+    Ok(())
+}
+
 impl PtySession {
     /// Spawn a new PTY session using `forkpty` + `execve`.
     ///
@@ -386,20 +405,7 @@ impl PtySession {
         // closes it, so the `OwnedFd` takes sole ownership.
         let master_owned = unsafe { OwnedFd::from_raw_fd(master_fd) };
 
-        // Set master fd to non-blocking for try_read.
-        // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
-        let flags = unsafe { libc::fcntl(master_fd, libc::F_GETFL) };
-        if flags < 0 {
-            return Err(SpawnError::Fcntl("F_GETFL", io::Error::last_os_error()));
-        }
-        // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
-        let ret = unsafe { libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-        if ret < 0 {
-            return Err(SpawnError::Fcntl(
-                "F_SETFL O_NONBLOCK",
-                io::Error::last_os_error(),
-            ));
-        }
+        set_nonblocking(&master_owned)?;
 
         log::info!(
             "PTY session spawned: pid={}, master_fd={}, shell={}",

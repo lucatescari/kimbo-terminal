@@ -913,8 +913,6 @@ fn pc_style_function_key(key: Key, mods: Mods, opts: &KeyOptions) -> Option<FnSe
     let any = !mods.is_empty();
     // Mode 1035 forces the numeric keypad.
     let keypad_app = !opts.ignore_keypad_with_numlock && opts.keypad_key_application;
-    let mok2 = opts.modify_other_keys_state_2;
-    let bkm = opts.backarrow_key_mode;
 
     // `CSI 1 ; m X`, else `CSI X` or `SS3 X` in cursor application mode.
     let cursor = |normal: &'static [u8], app: &'static [u8], modified: &'static [u8]| {
@@ -944,9 +942,6 @@ fn pc_style_function_key(key: Key, mods: Mods, opts: &KeyOptions) -> Option<FnSe
             Fixed(app)
         }
     };
-    // `CSI 27 ; m ; code ~`.
-    let other = |suffix: &'static [u8]| Modified(b"\x1b[27;", m, suffix);
-
     Some(match key {
         Key::ArrowUp | Key::NumpadUp => cursor(b"\x1b[A", b"\x1bOA", b"A"),
         Key::ArrowDown | Key::NumpadDown => cursor(b"\x1b[B", b"\x1bOB", b"B"),
@@ -1006,6 +1001,21 @@ fn pc_style_function_key(key: Key, mods: Mods, opts: &KeyOptions) -> Option<FnSe
         Key::NumpadSubtract => keypad(b"\x1bOm", b"m", b"-"),
         Key::NumpadAdd => keypad(b"\x1bOk", b"k", b"+"),
         Key::NumpadEnter => keypad(b"\x1bOM", b"M", b"\r"),
+        _ => return control_key(key, mods, opts),
+    })
+}
+
+/// Backspace, Tab, Enter and Escape, which send a control byte. `mods` are
+/// the binding modifiers.
+fn control_key(key: Key, mods: Mods, opts: &KeyOptions) -> Option<FnSeq> {
+    use FnSeq::*;
+    let any = !mods.is_empty();
+    let mok2 = opts.modify_other_keys_state_2;
+    let bkm = opts.backarrow_key_mode;
+    // `CSI 27 ; m ; code ~`.
+    let other = |suffix: &'static [u8]| Modified(b"\x1b[27;", xterm_modifier(mods), suffix);
+
+    Some(match key {
         Key::Backspace => {
             // Ctrl alone and no modifiers have DECBKM forms; every other
             // combination is DEL or BS with ESC for alt, or the

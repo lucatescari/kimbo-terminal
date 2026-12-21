@@ -78,6 +78,128 @@ fn pty_size((cols, rows): (u16, u16)) -> PtySize {
     }
 }
 
+/// Passes the program's output to the terminal and to the recording.
+fn pass_output(mut reader: Box<dyn Read + Send>, events: mpsc::Sender<Event>) {
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut stdout = std::io::stdout();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    stdout.write_all(&buf[..n]).ok();
+                    stdout.flush().ok();
+                    if events.send(Event::Output(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        events.send(Event::Eof).ok();
+    });
+}
+
+/// Passes the terminal's input to the program.
+fn pass_input(mut writer: Box<dyn Write + Send>) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        let mut stdin = std::io::stdin();
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if writer.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        // Dropping portable-pty's writer types a newline and EOF into the
+        // program; when our stdin ends, the program's input just stays open.
+        std::mem::forget(writer);
+    });
+}
+
+/// Gives the PTY the terminal's size, now `size`, whenever it changes.
+fn follow_size(
+    size: (u16, u16),
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    events: mpsc::Sender<Event>,
+) -> Result<(), String> {
+    let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGWINCH])
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let mut last = size;
+        for _ in signals.forever() {
+            let Some(now) = terminal_size() else { continue };
+            if now == last {
+                continue;
+            }
+            last = now;
+            if let Ok(m) = master.lock() {
+                m.resize(pty_size(now)).ok();
+            }
+            if events.send(Event::Resize(now.0, now.1)).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Records events until the output ends.
+fn write_events(
+    rec: &mut Writer<BufWriter<std::fs::File>>,
+    rx: &mpsc::Receiver<Event>,
+    child: &mut (dyn portable_pty::Child + Send + Sync),
+) -> std::io::Result<()> {
+    let mut exited_at = None;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Event::Output(mut bytes)) => {
+                // Merge what is already waiting into one frame.
+                let mut pending = None;
+                while let Ok(e) = rx.try_recv() {
+                    match e {
+                        Event::Output(more) if bytes.len() < 1 << 20 => bytes.extend(more),
+                        other => {
+                            pending = Some(other);
+                            break;
+                        }
+                    }
+                }
+                rec.output(&bytes)?;
+                match pending {
+                    Some(Event::Resize(c, r)) => rec.resize(c, r)?,
+                    Some(Event::Output(b)) => rec.output(&b)?,
+                    Some(Event::Eof) => break,
+                    None => {}
+                }
+                rec.flush()?;
+            }
+            Ok(Event::Resize(c, r)) => {
+                rec.resize(c, r)?;
+                rec.flush()?;
+            }
+            Ok(Event::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // A program that left a background process holding the PTY
+                // open: stop a short while after the command itself exited.
+                match exited_at {
+                    None => {
+                        if let Ok(Some(_)) = child.try_wait() {
+                            exited_at = Some(std::time::Instant::now());
+                        }
+                    }
+                    Some(t) if t.elapsed() > Duration::from_millis(500) => break,
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Record a session. Returns the command's exit code.
 pub fn record(opts: &Options) -> Result<i32, String> {
     if opts.command.is_empty() {
@@ -113,123 +235,22 @@ pub fn record(opts: &Options) -> Result<i32, String> {
         .map_err(|e| format!("cannot start {:?}: {e}", opts.command[0]))?;
     // Only the child holds the slave now, so its exit ends the output.
     drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let master: Arc<Mutex<Box<dyn MasterPty + Send>>> = Arc::new(Mutex::new(pair.master));
 
     let raw = RawMode::enter();
     let (tx, rx) = mpsc::channel();
 
-    // Output: to the terminal and to the recording.
-    let out_tx = tx.clone();
-    std::thread::spawn(move || {
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut stdout = std::io::stdout();
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    stdout.write_all(&buf[..n]).ok();
-                    stdout.flush().ok();
-                    if out_tx.send(Event::Output(buf[..n].to_vec())).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-        out_tx.send(Event::Eof).ok();
-    });
-
-    // Input: from the terminal to the program.
-    std::thread::spawn(move || {
-        let mut writer = writer;
-        let mut buf = [0u8; 4096];
-        let mut stdin = std::io::stdin();
-        loop {
-            match stdin.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if writer.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-        // Dropping portable-pty's writer types a newline and EOF into the
-        // program; when our stdin ends, the program's input just stays open.
-        std::mem::forget(writer);
-    });
-
-    // Resizes: follow the terminal's size when no size was given.
+    pass_output(reader, tx.clone());
+    pass_input(writer);
     if opts.size.is_none() {
-        let resize_tx = tx.clone();
-        let master = Arc::clone(&master);
-        let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGWINCH])
-            .map_err(|e| e.to_string())?;
-        std::thread::spawn(move || {
-            let mut last = size;
-            for _ in signals.forever() {
-                let Some(now) = terminal_size() else { continue };
-                if now == last {
-                    continue;
-                }
-                last = now;
-                if let Ok(m) = master.lock() {
-                    m.resize(pty_size(now)).ok();
-                }
-                if resize_tx.send(Event::Resize(now.0, now.1)).is_err() {
-                    break;
-                }
-            }
-        });
+        follow_size(size, Arc::clone(&master), tx.clone())?;
     }
     drop(tx);
 
     let write_err = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
-    let mut exited_at = None;
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Event::Output(mut bytes)) => {
-                // Merge what is already waiting into one frame.
-                let mut pending = None;
-                while let Ok(e) = rx.try_recv() {
-                    match e {
-                        Event::Output(more) if bytes.len() < 1 << 20 => bytes.extend(more),
-                        other => {
-                            pending = Some(other);
-                            break;
-                        }
-                    }
-                }
-                rec.output(&bytes).map_err(write_err)?;
-                match pending {
-                    Some(Event::Resize(c, r)) => rec.resize(c, r).map_err(write_err)?,
-                    Some(Event::Output(b)) => rec.output(&b).map_err(write_err)?,
-                    Some(Event::Eof) => break,
-                    None => {}
-                }
-                rec.flush().map_err(write_err)?;
-            }
-            Ok(Event::Resize(c, r)) => {
-                rec.resize(c, r).map_err(write_err)?;
-                rec.flush().map_err(write_err)?;
-            }
-            Ok(Event::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // A program that left a background process holding the PTY
-                // open: stop a short while after the command itself exited.
-                match exited_at {
-                    None => {
-                        if let Ok(Some(_)) = child.try_wait() {
-                            exited_at = Some(std::time::Instant::now());
-                        }
-                    }
-                    Some(t) if t.elapsed() > Duration::from_millis(500) => break,
-                    Some(_) => {}
-                }
-            }
-        }
-    }
+    write_events(&mut rec, &rx, child.as_mut()).map_err(write_err)?;
     let status = child.wait().map_err(|e| e.to_string())?;
     rec.finish().map_err(write_err)?;
     drop(raw);
