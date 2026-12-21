@@ -14,9 +14,9 @@ use crate::look::metrics::{
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
 };
 use crate::look::ui::{floating_layer, icon};
-use crate::look::widgets::Probe;
 use crate::look::{self, text, Icon, TokenKey};
 use crate::ui::tokens;
+use crate::ui::Probe;
 use crate::window::KimboWindow;
 
 /// Slide distance in, and out (towards the edge the stack sits at).

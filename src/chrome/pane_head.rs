@@ -13,9 +13,9 @@ use gpui::{div, px, AnyElement, Role};
 
 use super::status_bar::{home, tilde, SEPARATOR};
 use crate::look::metrics::{PANE_DOT, PANE_HEAD_GAP, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X};
-use crate::look::widgets::probe::Probe;
 use crate::look::{text, Look, TokenKey};
 use crate::tabs::{Badge, PaneInfo};
+use crate::ui::probe::Probe;
 
 /// The pane's name in the head: `pty<N>`.
 pub fn pane_name(info: &PaneInfo) -> String {

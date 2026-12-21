@@ -24,8 +24,8 @@ use gpui::{
 use crate::keys::keymap;
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::widgets::{self, button, ButtonKind, Probe};
 use crate::look::{self, text, TokenKey};
+use crate::ui::{self as widgets, button, ButtonKind, Probe};
 
 /// The key context of the popup's bindings
 /// ([`crate::keys::keymap`]'s `fixed_bindings`).

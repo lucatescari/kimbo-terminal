@@ -15,9 +15,6 @@ use kimbo_config::look::Base;
 
 use super::grid::{by_line_of, preview, GRID_COLUMNS, GRID_GAP, NO_MATCH, STATUS_PAD_Y};
 use crate::look::metrics::{LINE, RADIUS_PILL};
-use crate::look::widgets::{
-    button, context, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT,
-};
 use crate::look::{self, text, Look, TokenKey};
 use crate::settings::{self, model::ThemePickerMode};
 use crate::settings_ui::SettingsView;
@@ -27,6 +24,7 @@ use crate::themes::library::ThemeLibrary;
 use crate::themes::preview::PreviewColors;
 use crate::toast::{self, Toast};
 use crate::ui::selectable_card;
+use crate::ui::{button, context, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT};
 use crate::KimboWindow;
 
 pub(super) const GALLERY: &str = "Community gallery";

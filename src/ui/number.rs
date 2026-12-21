@@ -21,7 +21,7 @@ use crate::look::metrics::{
     LINE, NUMBER_FIELD_WIDTH, RADIUS_ROW_TIGHT, SELECT_HEIGHT, SELECT_PAD_LEFT, SELECT_PAD_RIGHT,
 };
 use crate::look::{current, TokenKey};
-use crate::palette::field::QueryField;
+use crate::ui::field::QueryField;
 
 pub const NUMBER_FIELD_CONTEXT: &str = "NumberField";
 

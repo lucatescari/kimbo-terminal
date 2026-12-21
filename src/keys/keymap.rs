@@ -14,9 +14,9 @@ use gpui::{Action, App, Global, KeyBinding};
 use crate::data::DataPaths;
 use crate::find_bar::{self, KEY_CONTEXT as FIND_BAR};
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
-use crate::palette::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
 use crate::palette::{self, KEY_CONTEXT as PALETTE};
 use crate::term_view::KEY_CONTEXT as TERMINAL;
+use crate::ui::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
@@ -219,7 +219,7 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
     // The tab rename field (enter, escape).
     bindings.extend(crate::chrome::tab_rename::key_bindings());
     // The settings widgets, while one has focus.
-    bindings.extend(crate::look::widgets::key_bindings());
+    bindings.extend(crate::ui::key_bindings());
     // The Settings dialog (escape, tab, shift-tab), shallower than the
     // widgets' contexts, so an open listbox or a number field takes its
     // own Escape first.

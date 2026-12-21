@@ -15,10 +15,10 @@ use super::{PageBody, Row, Section};
 use crate::look::icons::Icon;
 use crate::look::metrics::LINE;
 use crate::look::ui::tooltip;
-use crate::look::widgets::{button, density_row_pad, icon_button, switch, ButtonKind};
 use crate::look::{self, text, TokenKey};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
+use crate::ui::{button, density_row_pad, icon_button, switch, ButtonKind};
 
 const AUTO_DETECT: &str = "Auto-detect projects";
 const ADD: &str = "Add directory";

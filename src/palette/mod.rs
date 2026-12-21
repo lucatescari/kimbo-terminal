@@ -13,7 +13,7 @@
 //! focus to a terminal, the field loses it, and the palette asks to be
 //! dismissed.
 
-pub mod field;
+pub use crate::ui::field;
 pub mod model;
 pub mod projects;
 pub mod themes;

@@ -21,10 +21,10 @@ use gpui::{
 };
 
 use crate::look::metrics::LISTBOX_WINDOW_MARGIN;
-use crate::look::widgets::probe::Probe;
 use crate::look::Look;
-use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::tabs::TabId;
+use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
+use crate::ui::probe::Probe;
 use crate::ui::{entering, menu_item, menu_panel};
 use crate::KimboWindow;
 

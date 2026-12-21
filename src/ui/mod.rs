@@ -4,8 +4,7 @@
 //! listbox, the slider, the number field, menus, dialog and toast frames,
 //! cards, tags, bullets, the callout tail and the pieces a settings page
 //! is laid out with (rows, section labels, nav items, the coming-soon
-//! tag). `crate::look::widgets` is the
-//! same module under its older name.
+//! tag).
 //!
 //! Every component reads the current [`Look`](crate::look::Look) when
 //! drawn, so every theme works. Every interactive one is a tab stop,
@@ -24,6 +23,7 @@ pub mod bullet;
 pub mod callout;
 pub mod card;
 pub mod cursor;
+pub mod field;
 pub mod motion;
 pub mod number;
 pub mod overlay;

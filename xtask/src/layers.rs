@@ -23,7 +23,7 @@ pub fn layer(name: &str) -> Option<u8> {
         "settings" | "themes" | "session" | "claude" | "updater" | "os" | "bell" => 2,
         "look" | "ui" => 3,
         "term_view" | "chrome" | "palette" | "settings_ui" | "find_bar" | "toast" | "confirm"
-        | "whats_new" | "welcome" | "mascot" | "tab_drag" => VIEWS,
+        | "whats_new" | "welcome" | "mascot" | "tab_drag" | "hud_view" => VIEWS,
         "window" | "panes" | "tabs" | "menus" | "keys" | "startup" | "cli" | "lib" | "main"
         | "bench" | "self_test" | "settings_apply" => 5,
         _ => return None,
@@ -35,15 +35,13 @@ fn allowed(from: u8, to: u8) -> bool {
     to < from || (to == from && from != VIEWS)
 }
 
-/// The top-level modules `source` names through `crate::`, outside its
-/// unit test module. `use crate::{a, b::c}` names `a` and `b`.
+/// The top-level modules `source` names through `crate::`, outside
+/// comments and `#[cfg(test)]` modules. `use crate::{a, b::c}` names `a`
+/// and `b`.
 pub fn imports(source: &str) -> BTreeSet<String> {
-    let code = match source.find("#[cfg(test)]\nmod tests") {
-        Some(at) => &source[..at],
-        None => source,
-    };
+    let code = without_tests(&without_comments(source));
     let mut out = BTreeSet::new();
-    let mut rest = code;
+    let mut rest = code.as_str();
     while let Some(at) = rest.find("crate::") {
         rest = &rest[at + "crate::".len()..];
         if let Some(group) = rest.strip_prefix('{') {
@@ -54,6 +52,61 @@ pub fn imports(source: &str) -> BTreeSet<String> {
     }
     out.retain(|m| !m.is_empty() && m != "self");
     out
+}
+
+fn without_comments(source: &str) -> String {
+    source
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `source` without the `#[cfg(test)] mod name { ... }` blocks.
+fn without_tests(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = rest.find("#[cfg(test)]") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + "#[cfg(test)]".len()..];
+        let item = after.trim_start();
+        let is_block = item
+            .strip_prefix("pub(crate) ")
+            .unwrap_or(item)
+            .starts_with("mod ")
+            && item
+                .find('{')
+                .is_some_and(|b| item.find(';').is_none_or(|s| b < s));
+        if !is_block {
+            rest = after;
+            continue;
+        }
+        let open = after.find('{').expect("checked above");
+        let mut depth = 0usize;
+        let mut end = after.len();
+        for (i, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A source file compiled only for unit tests (`mod x_tests;` under
+/// `#[cfg(test)]`).
+fn is_test_file(rel: &str) -> bool {
+    rel.ends_with("_tests.rs") || rel.ends_with("/tests.rs")
 }
 
 fn ident(s: &str) -> &str {
@@ -93,7 +146,10 @@ pub fn violations(root: &Path) -> anyhow::Result<BTreeSet<Pair>> {
     let mut found = BTreeSet::new();
     let src = root.join("src");
     let files = git(root, &["ls-files", "src"]).unwrap_or_default();
-    for rel in files.lines().filter(|f| f.ends_with(".rs")) {
+    for rel in files
+        .lines()
+        .filter(|f| f.ends_with(".rs") && !is_test_file(f))
+    {
         let inside = Path::new(rel).strip_prefix("src").unwrap_or(Path::new(rel));
         let Some(top) = inside
             .components()
@@ -205,6 +261,14 @@ mod tests {
             imports(source),
             ["keys", "look", "toast", "ui"].map(String::from).into()
         );
+    }
+
+    #[test]
+    fn leaves_out_comments_and_every_test_module() {
+        let source = "/// See [`crate::mascot::sprite`].\n// crate::window\nuse crate::look::Look;\n#[cfg(test)]\npub(crate) mod test_support {\n    fn f() { if true { crate::keys::init(); } }\n}\nuse crate::ui::Button;\n#[cfg(test)]\nmod motion_tests;\n";
+        assert_eq!(imports(source), ["look", "ui"].map(String::from).into());
+        assert!(is_test_file("src/ui/motion_tests.rs"));
+        assert!(!is_test_file("src/ui/motion.rs"));
     }
 
     #[test]

@@ -18,10 +18,10 @@ use gpui::{AnyElement, App, Context, FocusHandle, Focusable, SharedString, Subsc
 
 use super::{PageBody, Row, Section};
 use crate::look;
-use crate::look::widgets::{chips, switch, Select, SelectEvent, Slider, SliderEvent};
 use crate::settings::model::{AppIcon, Density};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::SettingsView;
+use crate::ui::{chips, switch, Select, SelectEvent, Slider, SliderEvent};
 use gallery::Gallery;
 use grid::{Grid, THEME};
 

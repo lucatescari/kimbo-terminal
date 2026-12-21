@@ -30,9 +30,9 @@ use gpui::{
 use super::{ConfirmCopy, CANCEL, DONT_ASK_AGAIN};
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
 use crate::look::ui::floating_layer;
-use crate::look::widgets::{self, button, ButtonKind, Probe};
 use crate::look::{self, text, TokenKey};
 use crate::ui::motion::MotionState;
+use crate::ui::{self as widgets, button, ButtonKind, Probe};
 use crate::ui::{checkbox_box, dialog_card, scrim, tokens, ModalMotion};
 
 /// The key context of the dialog's bindings.

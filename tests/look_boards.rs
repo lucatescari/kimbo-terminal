@@ -778,7 +778,7 @@ fn scene(theme: &LookTheme) -> (RgbImage, TabLayout) {
     cx.update(|cx| {
         kimbo::mascot::view::take_app_start(cx);
         cx.set_reduce_motion(true);
-        cx.set_global(kimbo::tab_drag::ReduceMotion(true));
+        cx.set_global(kimbo::ui::motion::ReduceMotion(true));
     });
     let window = open(&mut cx);
     activate(&mut cx, window);

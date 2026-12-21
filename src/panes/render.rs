@@ -3,7 +3,7 @@
 //! child, a 1 px divider in `line`, and its second child; the first child
 //! takes `ratio` of the split's length, the second the rest, each at
 //! least [`MIN_PANE`]. Each leaf is the pane head, the Claude HUD strip
-//! while a session runs there ([`crate::claude::hud_view`]), and the
+//! while a session runs there ([`crate::hud_view`]), and the
 //! terminal.
 //!
 //! A divider drags with the primary button:
@@ -41,17 +41,17 @@ use gpui::{
 
 use super::{Node, Split, SplitDirection, SplitId};
 use crate::chrome::pane_head::pane_head;
-use crate::claude::hud_view::hud_strip;
 use crate::file_drop::drop_hint;
+use crate::hud_view::hud_strip;
 use crate::look::metrics::{
     DROP_HINT_PAD_X, DROP_HINT_PAD_Y, DROP_OUTLINE, DROP_TINT_ALPHA, FIND_BAR_BOTTOM,
     FIND_BAR_RIGHT, FIND_BAR_WIDTH, HUD_HEIGHT, MIN_PANE, PANE_DIVIDER, PANE_DIVIDER_HIT,
     PANE_HEAD_HEIGHT, PANE_RING, PANE_RING_ALPHA, PANE_RING_FADE_MS, PANE_RING_TINT_ALPHA,
     RADIUS_PILL,
 };
-use crate::look::widgets::probe::Probe;
 use crate::look::{text, ui, Look, TokenKey};
 use crate::tabs::{PaneInfo, TabId, Tabs};
+use crate::ui::probe::Probe;
 use crate::KimboWindow;
 
 /// What gpui carries while a divider is dragged. `start` and
@@ -280,7 +280,13 @@ impl Ctx<'_> {
             .hud_shown
             .borrow_mut()
             .insert(id, segments.iter().map(|s| s.text.clone()).collect());
-        Some(hud_strip(id, segments, self.look, dimmed))
+        Some(hud_strip(
+            id,
+            segments,
+            self.look,
+            dimmed,
+            Rc::new(hud_copied),
+        ))
     }
 
     fn node(&self, node: &Node) -> AnyElement {
@@ -680,6 +686,19 @@ impl Ctx<'_> {
         // Deferred: drawn after both halves, so the grab area is on top of
         // the pane it overlaps.
         line.child(deferred(grab)).into_any_element()
+    }
+}
+
+/// A HUD span copied its value: say so in the window's toast stack.
+fn hud_copied(done: &'static str, value: String, window: &mut Window, cx: &mut App) {
+    let toast = crate::toast::Toast::success(done).detail(value);
+    match window.root::<crate::KimboWindow>() {
+        Some(Some(root)) => {
+            root.update(cx, |root, cx| root.show_toast(toast, cx));
+        }
+        _ => {
+            crate::toast::show(cx, toast);
+        }
     }
 }
 

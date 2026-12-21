@@ -30,10 +30,10 @@ use crate::look::metrics::{
     TAB_ROW_PAD_X, TAB_WAITING_FILL_ALPHA, WAITING_BREATH_MS,
 };
 use crate::look::ui::{icon, tooltip};
-use crate::look::widgets::probe::Probe;
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::tab_drag::{TabStrip, ARROW_BUTTON};
 use crate::tabs::{TabDot, Tabs};
+use crate::ui::probe::Probe;
 use crate::{CloseTab, KimboWindow, NewTab};
 
 /// Test lookup key of a closed tab while it shrinks out.
@@ -582,7 +582,7 @@ pub fn tab_row(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let reduce = cx.reduce_motion() || crate::tab_drag::reduce_motion(cx);
+    let reduce = crate::ui::motion::reduced(cx);
     let motion = Motion {
         reduce,
         still: reduce || !window.is_window_active() || !window.is_visible(),

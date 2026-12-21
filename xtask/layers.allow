@@ -2,14 +2,10 @@
 # This list may only shrink: cargo xtask layers fails on an added entry.
 
 app_icon -> settings
-bell -> tabs
 chrome -> keys
-chrome -> mascot
-chrome -> palette
 chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
-claude -> look
 claude -> panes
 claude -> tabs
 claude -> toast
@@ -18,14 +14,10 @@ confirm -> panes
 data -> session
 data -> themes
 engine -> session
-find_bar -> keys
-find_bar -> palette
 find_bar -> term_view
 links -> look
-look -> mascot
 mascot -> chrome
 mascot -> settings_ui
-mascot -> tab_drag
 os -> confirm
 os -> window
 palette -> keys
@@ -37,7 +29,6 @@ settings -> toast
 settings_ui -> cli
 settings_ui -> keys
 settings_ui -> mascot
-settings_ui -> palette
 settings_ui -> term_view
 settings_ui -> toast
 settings_ui -> whats_new
@@ -49,9 +40,6 @@ term_view -> chrome
 term_view -> mascot
 themes -> look
 toast -> window
-ui -> keys
-ui -> palette
-ui -> tab_drag
 updater -> settings_ui
 updater -> toast
 welcome -> keys

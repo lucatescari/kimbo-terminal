@@ -11,23 +11,28 @@
 //! Test lookup keys (`debug_bounds`, and [`probe`] for the Metal tests):
 //! `hud-<pane>` on the strip, `hud-<pane>-seg-<i>` on span `i`.
 //!
-//! [`probe`]: crate::look::widgets::probe
+//! [`probe`]: crate::ui::probe
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, ClipboardItem, CursorStyle, ElementId, FontWeight, Role};
+use std::rc::Rc;
 
-use super::hud::{CopyTarget, HudRole, HudSegment};
+use gpui::{
+    div, px, AnyElement, App, ClipboardItem, CursorStyle, ElementId, FontWeight, Role, Window,
+};
+
+use crate::claude::hud::{CopyTarget, HudRole, HudSegment};
 use crate::look::metrics::{
     HUD_COPY_PAD_X, HUD_COPY_RADIUS, HUD_GAP, HUD_HEIGHT, HUD_PAD_X, HUD_PILL_HEIGHT,
     HUD_PILL_MARGIN, HUD_PILL_PAD_X, HUD_PILL_TEXT, HUD_STALE_OPACITY, LINE, RADIUS_PILL,
     UNFOCUSED_PANE_OPACITY,
 };
 use crate::look::ui::tooltip;
-use crate::look::widgets::probe::Probe;
 use crate::look::{text, Look, TokenKey};
-use crate::panes::PaneId;
-use crate::toast::Toast;
-use crate::KimboWindow;
+use crate::ui::probe::Probe;
+use kimbo_core::panes::PaneId;
+/// Called after a span copied its value: what to say (`Email copied`)
+/// and the value. The shell shows it as a toast.
+pub type OnCopied = Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>;
 
 pub const HUD_LABEL: &str = "Claude Code session";
 
@@ -91,7 +96,14 @@ fn copy_of(target: &CopyTarget) -> (&'static str, &'static str, String) {
     }
 }
 
-fn segment(pane: PaneId, i: usize, s: &HudSegment, look: &Look, dimmed: bool) -> AnyElement {
+fn segment(
+    pane: PaneId,
+    i: usize,
+    s: &HudSegment,
+    look: &Look,
+    dimmed: bool,
+    on_copied: &OnCopied,
+) -> AnyElement {
     let name = hud_segment_selector(pane, i);
     let alpha = if dimmed { UNFOCUSED_PANE_OPACITY } else { 1.0 };
     let tint = |key: TokenKey| {
@@ -132,6 +144,7 @@ fn segment(pane: PaneId, i: usize, s: &HudSegment, look: &Look, dimmed: bool) ->
         Some(target) => {
             let (label, _, _) = copy_of(target);
             let target = target.clone();
+            let on_copied = on_copied.clone();
             let hover = tint(TokenKey::Hover);
             el.role(Role::Button)
                 .aria_label(label)
@@ -142,15 +155,7 @@ fn segment(pane: PaneId, i: usize, s: &HudSegment, look: &Look, dimmed: bool) ->
                 .on_click(move |_, window, cx| {
                     let (_, done, value) = copy_of(&target);
                     cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                    let toast = Toast::success(done).detail(value);
-                    match window.root::<KimboWindow>() {
-                        Some(Some(root)) => {
-                            root.update(cx, |root, cx| root.show_toast(toast, cx));
-                        }
-                        _ => {
-                            crate::toast::show(cx, toast);
-                        }
-                    }
+                    on_copied(done, value, window, cx);
                     cx.stop_propagation();
                 })
         }
@@ -161,12 +166,18 @@ fn segment(pane: PaneId, i: usize, s: &HudSegment, look: &Look, dimmed: bool) ->
 
 /// Pane `pane`'s strip showing `segments`. `dimmed`: the pane is not its
 /// tab's focused one, so its colours are multiplied like its terminal's.
-pub fn hud_strip(pane: PaneId, segments: &[HudSegment], look: &Look, dimmed: bool) -> AnyElement {
+pub fn hud_strip(
+    pane: PaneId,
+    segments: &[HudSegment],
+    look: &Look,
+    dimmed: bool,
+    on_copied: OnCopied,
+) -> AnyElement {
     // Consecutive spans of one phrase share a box with no gap.
     let mut items: Vec<(Option<Phrase>, Vec<AnyElement>)> = Vec::new();
     for (i, s) in segments.iter().enumerate() {
         let p = phrase(s);
-        let el = segment(pane, i, s, look, dimmed);
+        let el = segment(pane, i, s, look, dimmed, &on_copied);
         match items.last_mut() {
             Some((Some(last), run)) if p == Some(*last) => run.push(el),
             _ => items.push((p, vec![el])),

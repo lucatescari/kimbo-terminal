@@ -7,10 +7,10 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 
 use super::{PageBody, Row, Section};
-use crate::look::widgets::{button, switch, ButtonKind, Select, SelectEvent};
 use crate::settings::model::{detect_shell, shell_path, OpenOnLaunch, ShellChoice};
 use crate::settings::{self, model::Settings};
 use crate::settings_ui::{SettingsEvent, SettingsView};
+use crate::ui::{button, switch, ButtonKind, Select, SelectEvent};
 
 const OPEN_ON_LAUNCH: &str = "Open on launch";
 const DEFAULT_SHELL: &str = "Default shell";
