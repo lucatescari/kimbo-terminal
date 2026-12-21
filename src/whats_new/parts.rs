@@ -5,9 +5,9 @@ use gpui::prelude::*;
 use gpui::{div, px, Div};
 
 use crate::look::{text, Look, TokenKey};
+use crate::release_notes::notes::{Entry, Span};
 use crate::ui::bullet::bullet;
 use crate::ui::tag::{tag, TagKind};
-use crate::whats_new::notes::{Entry, Span};
 use crate::whats_new::rich::rich;
 
 /// The line height of a point ([`text::desc`]).

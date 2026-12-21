@@ -1,11 +1,2 @@
 # Imports that break the app's layers today (see xtask/src/layers.rs).
 # This list may only shrink: cargo xtask layers fails on an added entry.
-
-chrome -> tab_drag
-chrome -> tabs
-palette -> tabs
-settings_ui -> cli
-settings_ui -> whats_new
-tab_drag -> chrome
-tab_drag -> tabs
-themes -> look

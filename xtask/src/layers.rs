@@ -20,12 +20,12 @@ pub fn layer(name: &str) -> Option<u8> {
         "actions" | "log_err" | "links" | "file_drop" => 0,
         "engine" | "host" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
         | "app_icon" | "controls" => 1,
-        "settings" | "themes" | "session" | "claude" | "updater" | "os" | "bell" | "keys"
-        | "notice" => 2,
-        "look" | "ui" => 3,
+        "settings" | "session" | "claude" | "updater" | "os" | "bell" | "keys" | "notice"
+        | "release_notes" | "cli" => 2,
+        "look" | "themes" | "ui" => 3,
         "term_view" | "chrome" | "palette" | "settings_ui" | "toast" | "confirm" | "whats_new"
-        | "welcome" | "mascot" | "tab_drag" | "hud_view" => VIEWS,
-        "window" | "panes" | "tabs" | "menus" | "startup" | "cli" | "lib" | "main" | "bench"
+        | "welcome" | "mascot" | "hud_view" => VIEWS,
+        "window" | "panes" | "tabs" | "menus" | "startup" | "lib" | "main" | "bench"
         | "self_test" | "settings_apply" => 5,
         _ => return None,
     })

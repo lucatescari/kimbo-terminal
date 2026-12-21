@@ -37,6 +37,7 @@ pub use opening::{main_window_options, open_launch_window, open_launch_windows, 
 use overlays::{OpenBubble, Overlays};
 pub(crate) use saving::save_all_sessions;
 
+use crate::chrome::tab_drag::TabStrip;
 use crate::chrome::TitleBar;
 use crate::look::{self, Base, Look};
 use crate::mascot::{KimboEvent, Mascot};
@@ -48,7 +49,6 @@ use crate::session::SavedBounds;
 use crate::session::SessionWriter;
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::SettingsPage;
-use crate::tab_drag::TabStrip;
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::find_bar::FindBar;
 use crate::term_view::{TerminalOptions, TerminalView};

@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::look::metrics::LINE;
 use crate::look::{Look, TokenKey};
-use crate::whats_new::notes::Span;
+use crate::release_notes::notes::Span;
 
 /// `spans` as one wrapping text: bold, code and links styled, links open
 /// in the browser.

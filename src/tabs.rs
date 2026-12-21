@@ -48,7 +48,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::bell;
-use crate::claude::activity::{Activity, PaneActivity};
 use crate::claude::monitor::ClaudeMonitor;
 use crate::claude::title::classify_title;
 use crate::engine::{ClipboardKind, EngineEvent};
@@ -66,35 +65,8 @@ use kimbo_config::look::TerminalFont;
 /// frame at 60 Hz).
 const FLASH_REARM: Duration = Duration::from_millis(16);
 
+pub use crate::chrome::tab_info::{tab_dot, PaneInfo, TabDot, TabInfo};
 pub use crate::host::Badge;
-
-/// What a tab's dot slot shows, from its Claude activity and its
-/// badge ([`tab_dot`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabDot {
-    None,
-    Idle,
-    Busy,
-    Bell,
-    Stop,
-    Perm,
-    Waiting,
-}
-
-/// The dot for a tab whose most urgent pane does `activity` and which
-/// carries `badge`: waiting, then the permission badge, the stop badge,
-/// busy, the bell badge, idle.
-pub fn tab_dot(activity: &PaneActivity, badge: Option<Badge>) -> TabDot {
-    match (activity.activity, badge) {
-        (Activity::Waiting, _) => TabDot::Waiting,
-        (_, Some(Badge::Perm)) => TabDot::Perm,
-        (_, Some(Badge::Stop)) => TabDot::Stop,
-        (Activity::Busy, _) => TabDot::Busy,
-        (_, Some(Badge::Bell)) => TabDot::Bell,
-        (Activity::Idle, None) => TabDot::Idle,
-        (Activity::None, None) => TabDot::None,
-    }
-}
 
 /// A dot tooltip's reason is cut to this many characters.
 pub const DOT_REASON_MAX: usize = 120;
@@ -106,20 +78,6 @@ pub const HIBERNATE_IDLE_FOR: Duration = Duration::from_secs(2);
 /// How often the working folder of the tab in front is read from its
 /// shell.
 pub const CWD_POLL: Duration = Duration::from_secs(2);
-
-/// What the pane head and the status bar show about a pane.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PaneInfo {
-    /// The pane's id ([`PaneId`]), process-wide from 1 (`pty<N>`). It
-    /// stays when other panes or tabs close.
-    pub number: u32,
-    /// The basename of the program the pane started (`zsh`).
-    pub shell: String,
-    /// The shell's OS process id.
-    pub pid: u32,
-    /// The shell's working folder, once the poll has read it.
-    pub cwd: Option<PathBuf>,
-}
 
 use kimbo_core::tab_list::{HasTabId, TabList};
 pub use kimbo_core::workspace::TabId;
@@ -410,6 +368,25 @@ impl Tabs {
         };
         let activity = ClaudeMonitor::global(cx).tab_activity_for(&tab.panes.ids());
         tab_dot(&activity, tab.badge)
+    }
+
+    /// Every tab as the tab row draws it, in order.
+    pub fn row(&self, cx: &App) -> Vec<TabInfo> {
+        (0..self.len())
+            .map(|ix| TabInfo {
+                id: self.id(ix),
+                label: self.label(ix),
+                dot: self.dot(ix, cx),
+                dot_tooltip: self.dot_tooltip(ix, cx),
+                active: ix == self.active(),
+                hovered: self.is_hovered(ix),
+            })
+            .collect()
+    }
+
+    /// The tabs' ids, in order.
+    pub fn ids(&self) -> Vec<TabId> {
+        self.tabs.iter().map(|tab| tab.id).collect()
     }
 
     /// The dot's tooltip: `<label> (<reason>)`, the reason cut at

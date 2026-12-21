@@ -10,9 +10,9 @@ use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Pixels};
 
 use super::hairline;
+use super::tab_info::PaneInfo;
 use crate::look::metrics::{STATUS_BAR_HEIGHT, STATUS_PAD_X};
 use crate::look::{text, Look, TokenKey};
-use crate::tabs::PaneInfo;
 
 /// The advance of one Geist Mono character at 11 px (0.6 em), what the cut
 /// counts with. `tests/look_pixels.rs` checks it against the shaped font.

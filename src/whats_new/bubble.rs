@@ -24,10 +24,10 @@ use gpui::{
 use crate::look::metrics::{LINE, RADIUS_POPOVER};
 use crate::look::ui::floating_layer;
 use crate::look::{self, text, Look, TokenKey};
+use crate::release_notes::notes::{Entry, Summary};
 use crate::ui::callout::{callout_tail, tail_overlap, Pointing, TAIL_H};
 use crate::ui::overlay::rise;
 use crate::ui::{button, ButtonKind, ModalMotion, Probe};
-use crate::whats_new::notes::{Entry, Summary};
 use crate::whats_new::parts::points;
 use crate::whats_new::placement::{placement, Placement};
 use crate::whats_new::rich::rich;

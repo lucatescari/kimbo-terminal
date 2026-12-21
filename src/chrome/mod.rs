@@ -7,6 +7,8 @@ pub mod geometry;
 pub mod glyphs;
 pub mod pane_head;
 pub mod status_bar;
+pub mod tab_drag;
+pub mod tab_info;
 pub mod tab_motion;
 pub mod tab_rename;
 pub mod tab_row;

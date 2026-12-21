@@ -58,7 +58,7 @@ impl Render for KimboWindow {
         let look = look::current(cx);
         let root = cx.entity();
         let row = tab_row(
-            &self.tabs,
+            &self.tabs.row(cx),
             &mut self.tab_strip,
             self.tab_rename.as_ref(),
             look,
@@ -332,7 +332,7 @@ fn activation_catcher(root: Entity<KimboWindow>) -> impl IntoElement {
     .size_0()
 }
 
-/// Owns the pointer while a tab press is held ([`crate::tab_drag`]): the
+/// Owns the pointer while a tab press is held ([`crate::chrome::tab_drag`]): the
 /// motion, the presses and releases of every button and the wheel (unless
 /// over the strip, which it scrolls) are caught in the capture phase,
 /// before any terminal (or other element) sees them, wherever the pointer

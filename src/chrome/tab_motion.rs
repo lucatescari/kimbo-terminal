@@ -18,9 +18,9 @@
 
 use std::time::{Duration, Instant};
 
+use super::tab_drag::ARROW_BUTTON;
 use crate::look::metrics::{NEW_TAB_BUTTON, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_ROW_PAD_X};
-use crate::tab_drag::ARROW_BUTTON;
-use crate::tabs::TabId;
+use kimbo_core::workspace::TabId;
 
 /// How long a tab takes to grow in, shrink out, slide aside or settle.
 pub const TAB_SLIDE: Duration = Duration::from_millis(150);

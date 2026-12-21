@@ -12,9 +12,10 @@ use gpui::prelude::*;
 use gpui::{div, px, AnyElement, Role};
 
 use super::status_bar::{home, tilde, SEPARATOR};
+use super::tab_info::PaneInfo;
+use crate::host::Badge;
 use crate::look::metrics::{PANE_DOT, PANE_HEAD_GAP, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X};
 use crate::look::{text, Look, TokenKey};
-use crate::tabs::{Badge, PaneInfo};
 use crate::ui::probe::Probe;
 
 /// The pane's name in the head: `pty<N>`.
