@@ -7,7 +7,7 @@ use gpui::{point, size, Bounds, Hsla, Pixels, Point, ShapedLine};
 
 use super::viewport::Viewport;
 use crate::images::paint::ImagePaint;
-use crate::text::select::Span;
+use kimbo_core::text::select::Span;
 
 /// A character drawn as shapes: its cell, the character and its colour.
 pub type DrawnAt = (Bounds<Pixels>, char, Hsla);
@@ -117,8 +117,8 @@ pub(crate) fn selection_rects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::GridPoint;
     use gpui::px;
+    use kimbo_core::text::GridPoint;
 
     fn gp(y: isize, col: u16) -> GridPoint {
         GridPoint { y, col }

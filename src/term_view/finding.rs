@@ -24,12 +24,12 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use super::overlay::{selection_rects, OverlayPaint};
 use super::viewport::Viewport;
 use super::{TerminalEvent, TerminalView};
-use crate::text::search::{
+use kimbo_core::text::search::{
     count_text, find_all, first_at_or_after, step, FindError, FindQuery, FindResults, Match,
     MATCH_LIMIT,
 };
-use crate::text::select::{Selection, SelectionMode, Side, Span};
-use crate::text::{locate, text_in, GridPoint};
+use kimbo_core::text::select::{Selection, SelectionMode, Side, Span};
+use kimbo_core::text::{locate, text_in, GridPoint};
 
 /// How long after the latest output the search runs again.
 pub const FIND_REFRESH: Duration = Duration::from_millis(200);

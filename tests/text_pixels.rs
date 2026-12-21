@@ -30,11 +30,11 @@ use kimbo::look::metrics::{
 };
 use kimbo::look::{self, Look};
 use kimbo::term_view::FindStep;
-use kimbo::text::search::FindQuery;
-use kimbo::text::select::SelectionMode;
-use kimbo::text::GridPoint;
 use kimbo::{KimboWindow, TerminalLaunch, TerminalView};
 use kimbo_config::look::{builtin, Color, LookTheme};
+use kimbo_core::text::search::FindQuery;
+use kimbo_core::text::select::SelectionMode;
+use kimbo_core::text::GridPoint;
 
 use support::{activate, assert_within, capture, composite, headless, open, pixel, scale_factor};
 

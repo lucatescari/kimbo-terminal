@@ -22,6 +22,7 @@ pub use keys::{
     LegacyKeyModes, OptionAsAlt, CTRL_BRACKET_BYTES, SHIFT_ENTER_BYTES,
 };
 pub use kimbo::{KimboVtEngine, IMAGE_HOLD_TIMEOUT, MAX_IMAGE_HOLD};
+pub use kimbo_core::grid::Grid;
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};
 pub use kimbo_vt::{
     CellText, CellWidth, Color, InlineImage, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags,
@@ -244,54 +245,20 @@ pub struct MouseInput {
 /// asked); and call [`Self::set_theme_colors`] and [`Self::resize`] with
 /// the real cell size before the first PTY read. `Pane` does the draining
 /// for every lock of its engine.
-pub trait TerminalEngine: Send {
+pub trait TerminalEngine: kimbo_core::grid::Grid + Send {
     /// Process program output. Input may be split anywhere.
     fn feed(&mut self, bytes: &[u8]);
     /// Change the grid size and the cell size in pixels (size reports).
     /// Call it on a font change too.
     fn resize(&mut self, cols: u16, rows: u16, cell_px: (u16, u16));
-    /// `(cols, rows)`.
-    fn size(&self) -> (u16, u16);
     /// What changed since the last call.
     fn take_damage(&mut self) -> EngineDamage;
-    /// Read row `y` into `out`: `0` is the top of the screen, negative rows
-    /// are history (`-1` the newest). `false` leaves `out` as it was, for a
-    /// row outside history and screen.
-    ///
-    /// Cell colours are unresolved (`Color::Default`, palette index or
-    /// direct): resolve them with [`Self::colors`].
-    /// [`RenderCell::hyperlink`] ids are engine specific: they name one link
-    /// within this engine only (kimbo-vt keeps them per screen), mean
-    /// nothing to another engine, and an engine without link support fills
-    /// `None`. Compare them only with ids read from the same engine.
-    fn read_row(&self, y: isize, out: &mut RenderRow) -> bool;
-    fn history_len(&self) -> usize;
-    /// A name for row `y` (numbered as in [`Self::read_row`]) that keeps
-    /// naming that row as output scrolls it into history, until it is
-    /// evicted. `None` for a row outside history and screen. How long an id
-    /// keeps resolving is engine specific: with [`EngineCaps::row_ids`] it
-    /// follows the row until the row is gone; without, it may stop at the
-    /// next change that can move rows.
-    fn row_id_at(&self, y: isize) -> Option<RowId>;
-    /// Where row `id` is now, numbered as in [`Self::read_row`]. `None`
-    /// once the row is gone, or for a row of the other screen.
-    fn row_y(&self, id: RowId) -> Option<isize>;
     /// The URI of the OSC 8 link a [`RenderCell::hyperlink`] id names, or
     /// `None` for an id this engine does not know (any more).
     fn hyperlink_uri(&self, id: u32) -> Option<String>;
     /// The rows prompts start on (OSC 133), oldest first, numbered as in
     /// [`Self::read_row`]. Empty without [`EngineCaps::prompt_marks`].
     fn prompt_starts(&self) -> Vec<isize>;
-    /// The command line being typed at the shell's prompt (OSC 133:
-    /// from the end of the prompt, `133;B`, to the last cell typed), as
-    /// `(row, column)` pairs numbered as in [`Self::read_row`], both
-    /// inclusive. `None` when the cursor is not in the input of a marked
-    /// prompt, when nothing is typed, and for engines that do not track
-    /// the marks' cells.
-    fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
-        None
-    }
-    fn alt_screen(&self) -> bool;
     fn cursor(&self) -> EngineCursor;
     /// Bytes to write back to the program (query replies).
     fn take_pty_output(&mut self) -> Vec<u8>;

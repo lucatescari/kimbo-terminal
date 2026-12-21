@@ -194,8 +194,8 @@ fn runs(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) -> Vec<(isize,
                 l.runs
                     .iter()
                     .map(|(a, b)| {
-                        let a = kimbo::text::locate(&**engine, *a).expect("run row");
-                        let b = kimbo::text::locate(&**engine, *b).expect("run row");
+                        let a = kimbo_core::text::locate(&**engine, *a).expect("run row");
+                        let b = kimbo_core::text::locate(&**engine, *b).expect("run row");
                         assert_eq!(a.y, b.y, "one run per row");
                         (a.y, a.col, b.col)
                     })

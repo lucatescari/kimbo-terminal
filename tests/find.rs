@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
 use kimbo::term_view::{FindStatus, FindStep};
-use kimbo::text::search::FindQuery;
 use kimbo::{open_main_window, KimboWindow, TerminalEvent, TerminalLaunch, TerminalView};
+use kimbo_core::text::search::FindQuery;
 
 /// How long a pane gets to show its output.
 const OUTPUT_WAIT: Duration = Duration::from_secs(10);

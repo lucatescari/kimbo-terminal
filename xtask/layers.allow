@@ -52,7 +52,6 @@ tab_drag -> tabs
 telemetry -> settings
 term_view -> chrome
 term_view -> mascot
-text -> engine
 themes -> look
 toast -> window
 ui -> keys

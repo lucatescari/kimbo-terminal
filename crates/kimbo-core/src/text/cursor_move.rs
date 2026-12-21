@@ -8,34 +8,44 @@
 //! Left or Right for the column difference.
 
 use super::{logical_line, GridPoint, MAX_WRAP_ROWS};
-use crate::engine::{CellWidth, KeyCode, RenderRow, TerminalEngine};
+use crate::grid::Grid;
+use kimbo_vt::{CellWidth, RenderRow};
 
-fn repeat(code: KeyCode, n: usize, out: &mut Vec<KeyCode>) {
+/// An arrow key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrow {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+fn repeat(code: Arrow, n: usize, out: &mut Vec<Arrow>) {
     out.extend(std::iter::repeat_n(code, n));
 }
 
 /// The arrow keys that move the cursor to `target`, in the order to send
 /// them. Empty when the click cannot be reached or the cursor is there.
-pub fn cursor_moves(engine: &dyn TerminalEngine, target: GridPoint) -> Vec<KeyCode> {
-    let cursor = engine.cursor();
+pub fn cursor_moves(engine: &dyn Grid, target: GridPoint) -> Vec<Arrow> {
+    let (x, y) = engine.cursor_pos();
     let from = GridPoint {
-        y: cursor.y as isize,
-        col: cursor.x,
+        y: y as isize,
+        col: x,
     };
     let mut out = Vec::new();
     if engine.alt_screen() {
         let rows = (target.y - from.y).unsigned_abs();
         let code = if target.y < from.y {
-            KeyCode::ArrowUp
+            Arrow::Up
         } else {
-            KeyCode::ArrowDown
+            Arrow::Down
         };
         repeat(code, rows, &mut out);
         let cols = usize::from(target.col.abs_diff(from.col));
         let code = if target.col < from.col {
-            KeyCode::ArrowLeft
+            Arrow::Left
         } else {
-            KeyCode::ArrowRight
+            Arrow::Right
         };
         repeat(code, cols, &mut out);
         return out;
@@ -68,11 +78,7 @@ pub fn cursor_moves(engine: &dyn TerminalEngine, target: GridPoint) -> Vec<KeyCo
     }
     let index = |p: GridPoint| starts.partition_point(|c| *c < p);
     let (a, b) = (index(from), index(target));
-    let code = if b < a {
-        KeyCode::ArrowLeft
-    } else {
-        KeyCode::ArrowRight
-    };
+    let code = if b < a { Arrow::Left } else { Arrow::Right };
     repeat(code, a.abs_diff(b), &mut out);
     out
 }
@@ -80,11 +86,10 @@ pub fn cursor_moves(engine: &dyn TerminalEngine, target: GridPoint) -> Vec<KeyCo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::KimboVtEngine;
+    use crate::grid::test_term;
 
-    fn fed(cols: u16, rows: u16, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
-        let mut all: Vec<Box<dyn TerminalEngine>> =
-            vec![Box::new(KimboVtEngine::new(cols, rows, 10))];
+    fn fed(cols: u16, rows: u16, bytes: &str) -> Vec<Box<kimbo_vt::Terminal>> {
+        let mut all: Vec<Box<kimbo_vt::Terminal>> = vec![Box::new(test_term(cols, rows, 10))];
         for e in &mut all {
             e.feed(bytes.as_bytes());
         }
@@ -99,11 +104,11 @@ mod tests {
     fn same_line_moves_by_characters() {
         for e in fed(30, 5, "$ héllo wörld") {
             assert_eq!(e.cursor().x, 13);
-            assert_eq!(cursor_moves(&*e, gp(0, 2)), vec![KeyCode::ArrowLeft; 11]);
+            assert_eq!(cursor_moves(&*e, gp(0, 2)), vec![Arrow::Left; 11]);
         }
         for e in fed(30, 5, "$ héllo wörld\x1b[8D") {
             assert_eq!(e.cursor().x, 5);
-            assert_eq!(cursor_moves(&*e, gp(0, 9)), vec![KeyCode::ArrowRight; 4]);
+            assert_eq!(cursor_moves(&*e, gp(0, 9)), vec![Arrow::Right; 4]);
         }
     }
 
@@ -111,9 +116,9 @@ mod tests {
     fn wide_chars_count_once() {
         for e in fed(30, 5, "$ 日本x") {
             assert_eq!(e.cursor().x, 7);
-            assert_eq!(cursor_moves(&*e, gp(0, 2)), vec![KeyCode::ArrowLeft; 3]);
+            assert_eq!(cursor_moves(&*e, gp(0, 2)), vec![Arrow::Left; 3]);
             // The second half of a wide character is the character.
-            assert_eq!(cursor_moves(&*e, gp(0, 5)), vec![KeyCode::ArrowLeft; 2]);
+            assert_eq!(cursor_moves(&*e, gp(0, 5)), vec![Arrow::Left; 2]);
         }
     }
 
@@ -121,7 +126,7 @@ mod tests {
     fn wrapped_line_moves_across_rows() {
         for e in fed(10, 5, "$ abcdefghijklmno") {
             assert_eq!((e.cursor().y, e.cursor().x), (1, 7));
-            assert_eq!(cursor_moves(&*e, gp(0, 4)), vec![KeyCode::ArrowLeft; 13]);
+            assert_eq!(cursor_moves(&*e, gp(0, 4)), vec![Arrow::Left; 13]);
         }
     }
 
@@ -138,11 +143,11 @@ mod tests {
             assert_eq!(
                 cursor_moves(&*e, gp(0, 5)),
                 vec![
-                    KeyCode::ArrowUp,
-                    KeyCode::ArrowUp,
-                    KeyCode::ArrowRight,
-                    KeyCode::ArrowRight,
-                    KeyCode::ArrowRight
+                    Arrow::Up,
+                    Arrow::Up,
+                    Arrow::Right,
+                    Arrow::Right,
+                    Arrow::Right
                 ]
             );
         }

@@ -10,7 +10,8 @@
 //! boundaries on every row between them.
 
 use super::{anchor, locate, logical_line, text_in, GridPoint, TextPoint, MAX_WRAP_ROWS};
-use crate::engine::{CellText, CellWidth, RenderRow, TerminalEngine};
+use crate::grid::Grid;
+use kimbo_vt::{CellText, CellWidth, RenderRow};
 
 /// xterm.js's default `wordSeparator`.
 pub const WORD_SEPARATORS: &str = " ()[]{}',\"`";
@@ -75,7 +76,7 @@ impl Selection {
     /// it covers nothing yet; in `Word` and `Line` mode the unit at `at`.
     /// `None` for a row outside history and screen.
     pub fn new(
-        engine: &dyn TerminalEngine,
+        engine: &dyn Grid,
         at: GridPoint,
         side: Side,
         mode: SelectionMode,
@@ -97,7 +98,7 @@ impl Selection {
 
     /// Moves the head to `to`, clamped to history and screen. The head
     /// stays where it was when that row has no id.
-    pub fn extend(&mut self, engine: &dyn TerminalEngine, to: GridPoint, side: Side) {
+    pub fn extend(&mut self, engine: &dyn Grid, to: GridPoint, side: Side) {
         let (cols, rows) = engine.size();
         let oldest = -(engine.history_len() as isize);
         let to = GridPoint {
@@ -111,7 +112,7 @@ impl Selection {
 
     /// The cells selected now. `None` when the selection is empty or
     /// either end's row is gone (evicted, or on the other screen).
-    pub fn span(&self, engine: &dyn TerminalEngine) -> Option<Span> {
+    pub fn span(&self, engine: &dyn Grid) -> Option<Span> {
         let a = (locate(engine, self.anchor.at)?, self.anchor.side);
         let h = (locate(engine, self.head.at)?, self.head.side);
         match self.mode {
@@ -174,13 +175,13 @@ impl Selection {
 
     /// The selected text by the copy rules ([`text_in`]). `None` when
     /// [`Self::span`] is.
-    pub fn text(&self, engine: &dyn TerminalEngine) -> Option<String> {
+    pub fn text(&self, engine: &dyn Grid) -> Option<String> {
         let span = self.span(engine)?;
         Some(text_in(engine, span.start, span.end, span.block))
     }
 
     /// Whether cell `p` is selected now.
-    pub fn contains(&self, engine: &dyn TerminalEngine, p: GridPoint) -> bool {
+    pub fn contains(&self, engine: &dyn Grid, p: GridPoint) -> bool {
         self.span(engine).is_some_and(|s| s.contains(p))
     }
 }
@@ -213,7 +214,7 @@ fn prev_cell(p: GridPoint, cols: u16) -> Option<GridPoint> {
     }
 }
 
-fn read(engine: &dyn TerminalEngine, y: isize) -> Option<RenderRow> {
+fn read(engine: &dyn Grid, y: isize) -> Option<RenderRow> {
     let mut row = RenderRow::default();
     engine.read_row(y, &mut row).then_some(row)
 }
@@ -224,7 +225,7 @@ fn width(row: &RenderRow, col: usize) -> Option<CellWidth> {
 
 /// `p`, moved onto its wide character when it is that character's second
 /// half.
-fn widen_start(engine: &dyn TerminalEngine, p: GridPoint) -> GridPoint {
+fn widen_start(engine: &dyn Grid, p: GridPoint) -> GridPoint {
     let Some(row) = read(engine, p.y) else {
         return p;
     };
@@ -244,7 +245,7 @@ fn widen_start(engine: &dyn TerminalEngine, p: GridPoint) -> GridPoint {
 
 /// `p`, moved onto the second half of its wide character when it is the
 /// first.
-fn widen_end(engine: &dyn TerminalEngine, p: GridPoint) -> GridPoint {
+fn widen_end(engine: &dyn Grid, p: GridPoint) -> GridPoint {
     let Some(row) = read(engine, p.y) else {
         return p;
     };
@@ -294,7 +295,7 @@ fn class_of(text: &CellText) -> Class {
 /// is one unit over both its cells. A spacer with no wide character
 /// before it (the empty last cell of a row whose wide character moved to
 /// the next row) is left out, so a word goes on across it.
-fn units(engine: &dyn TerminalEngine, first_y: isize, last_y: isize) -> Vec<Unit> {
+fn units(engine: &dyn Grid, first_y: isize, last_y: isize) -> Vec<Unit> {
     let mut out = Vec::new();
     let mut row = RenderRow::default();
     for y in first_y..=last_y {
@@ -324,7 +325,7 @@ fn units(engine: &dyn TerminalEngine, first_y: isize, last_y: isize) -> Vec<Unit
 /// soft wraps (over at most [`MAX_WRAP_ROWS`] rows each way). Both ends
 /// included, a wide character's two cells whole. `None` for a row outside
 /// history and screen.
-pub fn word_at(engine: &dyn TerminalEngine, at: GridPoint) -> Option<(GridPoint, GridPoint)> {
+pub fn word_at(engine: &dyn Grid, at: GridPoint) -> Option<(GridPoint, GridPoint)> {
     let line = logical_line(engine, at.y, MAX_WRAP_ROWS)?;
     let units = units(engine, line.first_y, line.last_y);
     let i = units
@@ -365,7 +366,7 @@ pub fn word_at(engine: &dyn TerminalEngine, at: GridPoint) -> Option<(GridPoint,
 /// The logical line through `at`: every row of its soft-wrapped run (over
 /// at most [`MAX_WRAP_ROWS`] rows each way), first to last column. `None`
 /// for a row outside history and screen.
-pub fn line_at(engine: &dyn TerminalEngine, at: GridPoint) -> Option<(GridPoint, GridPoint)> {
+pub fn line_at(engine: &dyn Grid, at: GridPoint) -> Option<(GridPoint, GridPoint)> {
     let line = logical_line(engine, at.y, MAX_WRAP_ROWS)?;
     let last_col = engine.size().0.saturating_sub(1);
     Some((
@@ -382,7 +383,7 @@ pub fn line_at(engine: &dyn TerminalEngine, at: GridPoint) -> Option<(GridPoint,
 
 /// Everything: the oldest history row's first column to the bottom row's
 /// last, by lines. `None` only for an engine with no rows.
-pub fn select_all(engine: &dyn TerminalEngine) -> Option<Selection> {
+pub fn select_all(engine: &dyn Grid) -> Option<Selection> {
     let (cols, rows) = engine.size();
     let mut sel = Selection::new(
         engine,
@@ -407,9 +408,9 @@ pub fn select_all(engine: &dyn TerminalEngine) -> Option<Selection> {
 }
 
 /// The command line being typed at a marked prompt (see
-/// [`TerminalEngine::command_input`]), selected cell by cell; `None`
+/// [`Grid::command_input`]), selected cell by cell; `None`
 /// without one.
-pub fn select_input(engine: &dyn TerminalEngine) -> Option<Selection> {
+pub fn select_input(engine: &dyn Grid) -> Option<Selection> {
     let ((sy, sx), (ey, ex)) = engine.command_input()?;
     let mut sel = Selection::new(
         engine,
@@ -425,10 +426,7 @@ pub fn select_input(engine: &dyn TerminalEngine) -> Option<Selection> {
 /// at a marked prompt ([`select_input`]), unless exactly that is selected
 /// already (a second press); otherwise, and without a command line, the
 /// whole buffer ([`select_all`]).
-pub fn select_all_step(
-    engine: &dyn TerminalEngine,
-    current: Option<&Selection>,
-) -> Option<Selection> {
+pub fn select_all_step(engine: &dyn Grid, current: Option<&Selection>) -> Option<Selection> {
     let input = select_input(engine);
     let shown = match (&input, current) {
         (Some(input), Some(current)) => {
@@ -446,13 +444,13 @@ pub fn select_all_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::KimboVtEngine;
+    use crate::grid::test_term;
 
-    fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<dyn TerminalEngine>> {
-        vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))]
+    fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<kimbo_vt::Terminal>> {
+        vec![Box::new(test_term(cols, rows, scrollback))]
     }
 
-    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
+    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<kimbo_vt::Terminal>> {
         let mut all = engines(cols, rows, scrollback);
         for e in &mut all {
             e.feed(bytes.as_bytes());
@@ -464,7 +462,7 @@ mod tests {
         GridPoint { y, col }
     }
 
-    fn word(e: &dyn TerminalEngine, at: GridPoint) -> String {
+    fn word(e: &dyn Grid, at: GridPoint) -> String {
         let (s, t) = word_at(e, at).unwrap();
         text_in(e, s, t, false)
     }
@@ -560,7 +558,7 @@ mod tests {
             assert_eq!(s.text(e).as_deref(), Some("e\u{301}"));
         }
         // kimbo-vt keeps the emoji and its skin tone in one wide cell.
-        let mut k = KimboVtEngine::new(20, 3, 10);
+        let mut k = test_term(20, 3, 10);
         k.feed("👍🏽x".as_bytes());
         let mut s = Selection::new(&k, gp(0, 0), Side::Left, SelectionMode::Cell).unwrap();
         s.extend(&k, gp(0, 0), Side::Right);
@@ -683,9 +681,9 @@ mod tests {
     #[test]
     fn cmd_a_selects_the_command_line_then_everything() {
         let marked = "old output\r\n\x1b]133;A\x07~ $ \x1b]133;B\x07echo hi there\x1b[3D";
-        let mut e = KimboVtEngine::new(40, 4, 100);
+        let mut e = test_term(40, 4, 100);
         e.feed(marked.as_bytes());
-        let e: &dyn TerminalEngine = &e;
+        let e: &dyn Grid = &e;
         let first = select_all_step(e, None).expect("a selection");
         assert_eq!(first.text(e).as_deref(), Some("echo hi there"));
         assert_eq!(first.mode, SelectionMode::Cell);
@@ -712,10 +710,10 @@ mod tests {
         }
 
         // A command running (133;C, as Claude Code's input box is): all.
-        let mut e = KimboVtEngine::new(40, 4, 100);
+        let mut e = test_term(40, 4, 100);
         e.feed(marked.as_bytes());
         e.feed(b"\r\n\x1b]133;C\x07> type here");
-        let e: &dyn TerminalEngine = &e;
+        let e: &dyn Grid = &e;
         assert_eq!(select_all_step(e, None).unwrap().mode, SelectionMode::Line);
     }
 
@@ -743,7 +741,7 @@ mod tests {
 
     #[test]
     fn selection_moves_with_output_then_dies() {
-        let mut e = KimboVtEngine::new(20, 3, 5);
+        let mut e = test_term(20, 3, 5);
         e.feed(b"marker\r\nx\r\ny");
         let s = Selection::new(&e, gp(0, 0), Side::Left, SelectionMode::Line).unwrap();
         assert_eq!(s.text(&e).as_deref(), Some("marker"));
@@ -804,7 +802,7 @@ mod tests {
     /// row survives, the selection covers nothing (never a part of it).
     #[test]
     fn evicted_anchor_ends_the_selection() {
-        let mut e = KimboVtEngine::new(20, 3, 5);
+        let mut e = test_term(20, 3, 5);
         e.feed(b"first\r\nsecond\r\nthird");
         let mut s = Selection::new(&e, gp(0, 0), Side::Left, SelectionMode::Cell).unwrap();
         s.extend(&e, gp(2, 4), Side::Right);
