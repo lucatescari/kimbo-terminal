@@ -40,8 +40,7 @@ use super::probe::{
 use super::title::classify_title;
 use super::ClaudeEnv;
 use crate::data::DataPaths;
-use crate::panes::PaneId;
-use crate::KimboWindow;
+use kimbo_core::panes::PaneId;
 
 /// How often the HUD tick runs (and the loop wakes).
 pub const HUD_POLL: Duration = Duration::from_secs(2);
@@ -455,26 +454,10 @@ impl Plan {
         };
         let mut front = Vec::new();
         let mut all = Vec::new();
-        for window in cx.windows() {
-            let Some(window) = window.downcast::<KimboWindow>() else {
-                continue;
-            };
-            let Ok(root) = window.read(cx) else {
-                continue;
-            };
-            let tabs = root.tabs();
-            for ix in 0..tabs.len() {
-                let group = tabs.panes(ix);
-                for id in group.ids() {
-                    let Some(view) = group.view(id) else {
-                        continue;
-                    };
-                    let pid = view.read(cx).pane().pid();
-                    all.push((id, pid));
-                    if ix == tabs.active() {
-                        front.push((id, pid));
-                    }
-                }
+        for pane in crate::host::panes(cx) {
+            all.push((pane.id, pane.pid));
+            if pane.front {
+                front.push((pane.id, pane.pid));
             }
         }
         Plan {

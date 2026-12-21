@@ -17,7 +17,6 @@ use crate::updater::manifest;
 use crate::updater::state::PathFn;
 use crate::updater::verify::Verified;
 use crate::updater::UpdateError;
-use crate::KimboWindow;
 
 fn install_error(detail: impl Into<String>) -> UpdateError {
     UpdateError::Install(detail.into())
@@ -342,16 +341,7 @@ fn rename_swap(a: &Path, b: &Path) -> std::io::Result<()> {
 pub fn sweep(cx: &mut App) {
     crate::save_for_exit(cx);
     crate::session::book::SessionSaver::seal(cx);
-    for window in cx.windows() {
-        if let Some(window) = window.downcast::<KimboWindow>() {
-            window
-                .update(cx, |root, _, cx| {
-                    root.tabs()
-                        .for_each_view(cx, |view, _| view.pane().kill_tree());
-                })
-                .ok();
-        }
-    }
+    crate::host::kill_all_panes(cx);
 }
 
 /// The new bundle is in place: sweep, then restart into it.

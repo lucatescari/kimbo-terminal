@@ -32,12 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Application, Task, TaskExt as _, WindowHandle};
-
-use crate::confirm::{middle_truncate, printable, ConfirmButton, ConfirmSpec};
-
-use crate::window::{open_fresh_window, open_fresh_window_at, open_launch_windows};
-use crate::KimboWindow;
+use gpui::{App, Application, Global, Task};
 
 pub const URL_SCHEME: &str = "kimbo";
 
@@ -75,12 +70,6 @@ pub const MAX_LINK_OPENS: usize = 16;
 /// The sliding window of the link rate limit.
 pub const LINK_WINDOW: Duration = Duration::from_secs(10);
 
-/// The most link opens waiting for an answer; more are dropped.
-const MAX_ASKS_WAITING: usize = 16;
-
-/// The longest folder path the question shows, in characters.
-const ASK_PATH_CHARS: usize = 120;
-
 /// The consent question's copy.
 pub const ASK_TITLE: &str = "Open a new tab here?";
 pub const ASK_OPEN: &str = "Open";
@@ -89,13 +78,6 @@ pub const ASK_CANCEL: &str = "Cancel";
 /// How long after the question shows keys are ignored, so a Return typed
 /// into the terminal at that moment never answers it.
 pub const ASK_KEY_GUARD: Duration = Duration::from_millis(500);
-
-/// The body of the question for `dir`: the path middle-truncated, control
-/// and format (bidi) characters removed.
-pub fn ask_body(dir: &Path) -> String {
-    let path = middle_truncate(&printable(&dir.display().to_string()), ASK_PATH_CHARS);
-    format!("A link wants to open {} in {path}.", crate::APP_NAME)
-}
 
 /// At most [`MAX_LINK_OPENS`] in any [`LINK_WINDOW`]; one warn log per
 /// stretch of drops.
@@ -334,13 +316,21 @@ struct Launch {
 
 impl gpui::Global for Launch {}
 
-/// The app is starting: URLs wait for [`launch`] to open the first window.
+/// The app is starting: URLs wait for the first window ([`finish_launch`]).
 pub fn begin_launch(cx: &mut App) {
     cx.set_global(Launch {
         started: false,
         pending: Vec::new(),
         parsing: 0,
     });
+}
+
+/// The first window opened: the requests that waited for it, which from
+/// now on go straight to the [`Opener`].
+pub(crate) fn finish_launch(cx: &mut App) -> Vec<OpenRequest> {
+    let launch = cx.default_global::<Launch>();
+    launch.started = true;
+    std::mem::take(&mut launch.pending)
 }
 
 /// Whether URLs are waiting for the first window, parsed or still being
@@ -350,37 +340,12 @@ pub(crate) fn has_pending(cx: &App) -> bool {
         .is_some_and(|l| !l.started && (!l.pending.is_empty() || l.parsing > 0))
 }
 
-/// Opens the launch windows ([`open_launch_windows`]: every saved window,
-/// else one), then the requests that arrived before them, each a tab in
-/// front of the window in front. Resolves to the first window, `None`
-/// when none could open.
-pub fn launch(cx: &mut App) -> Task<Option<WindowHandle<KimboWindow>>> {
-    let opening = open_launch_windows(cx);
-    cx.spawn(async move |cx| {
-        let window = match opening.await {
-            Ok(windows) => windows.first().copied(),
-            Err(error) => {
-                log::error!("the main window did not open: {error:#}");
-                None
-            }
-        };
-        let pending = cx.update(|cx| {
-            let launch = cx.default_global::<Launch>();
-            launch.started = true;
-            std::mem::take(&mut launch.pending)
-        });
-        if !pending.is_empty() {
-            cx.update(|cx| dispatch(pending, cx)).await;
-        }
-        window
-    })
-}
-
 /// Opens what `urls` ask for: up to [`MAX_OPENS_PER_EVENT`] tabs, each in
 /// front of the active window (else the first), or in a new window when
 /// asked or when none is open, bringing the app to the front. Links are
-/// rate limited and each asks first ([`ask_next`]); folders from Finder
-/// open at once. Before the first window they wait for it ([`launch`]).
+/// rate limited and each asks first; folders from Finder open at once
+/// ([`Opener::open`]). Before the first window they wait for it
+/// ([`finish_launch`]).
 /// The path checks run in a background task, off the UI thread.
 pub fn handle_open_urls(urls: Vec<String>, cx: &mut App) {
     parse_then_route(vec![urls], cx).detach();
@@ -415,7 +380,7 @@ fn parse_then_route(batches: Vec<Vec<String>>, cx: &mut App) -> Task<()> {
 }
 
 /// Requests parsed: links through the rate limit, then to the first
-/// window's replay or straight on.
+/// window's replay or straight to the [`Opener`].
 fn route(requests: Vec<OpenRequest>, cx: &mut App) {
     let now = Instant::now();
     let requests: Vec<OpenRequest> = requests
@@ -431,50 +396,34 @@ fn route(requests: Vec<OpenRequest>, cx: &mut App) {
         launch.pending.extend(requests.into_iter().take(room));
         return;
     }
-    dispatch(requests, cx).detach();
+    open(requests, cx);
 }
 
-/// Folders from Finder open at once; links wait for their answer.
-fn dispatch(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
-    let (links, direct): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| r.from_link);
-    let opening = (!direct.is_empty()).then(|| open_all(direct, cx));
-    cx.spawn(async move |cx| {
-        if let Some(opening) = opening {
-            opening.await;
-        }
-        if !links.is_empty() {
-            cx.update(|cx| {
-                let asks = cx.default_global::<Asks>();
-                for link in links {
-                    if asks.queue.len() < MAX_ASKS_WAITING {
-                        asks.queue.push_back(link);
-                    } else {
-                        log::warn!("ignored a link: too many questions waiting");
-                    }
-                }
-                ask_next(cx);
-            });
-        }
-    })
+/// What the shell does with the requests. Registered with [`set_opener`].
+#[derive(Clone, Copy)]
+pub struct Opener {
+    /// Opens the requests: folders at once, links one question at a time.
+    pub open: fn(Vec<OpenRequest>, &mut App) -> Task<()>,
+    /// The Dock icon was clicked.
+    pub reopen: fn(&mut App),
 }
 
-/// Links waiting for the consent question, and where it is asked now.
-#[derive(Default)]
-struct Asks {
-    queue: VecDeque<OpenRequest>,
-    asking: Asking,
+impl Global for Opener {}
+
+/// Registers the [`Opener`]. Without one requests are logged and dropped.
+pub fn set_opener(cx: &mut App, opener: Opener) {
+    cx.set_global(opener);
 }
 
-#[derive(Default, Clone, Copy)]
-enum Asking {
-    #[default]
-    Idle,
-    /// A window is opening to ask in (none was open).
-    Opening,
-    In(WindowHandle<KimboWindow>),
+fn open(requests: Vec<OpenRequest>, cx: &mut App) {
+    match cx.try_global::<Opener>().copied() {
+        Some(opener) => (opener.open)(requests, cx).detach(),
+        None => log::warn!(
+            "ignored {} open requests: nothing opens them",
+            requests.len()
+        ),
+    }
 }
-
-impl gpui::Global for Asks {}
 
 /// Set once by the self-test (`self_test::run`): nothing may bring the app
 /// or a window to the front, so keys typed in another app never reach the
@@ -493,187 +442,10 @@ pub(crate) fn may_activate() -> bool {
     !NEVER_ACTIVATE.load(Ordering::SeqCst)
 }
 
-/// Asks about the next waiting link, unless a question is up: in the
-/// active window (else the first; with none, a fresh window opens with its
-/// default tab first). Open opens it, Cancel drops it; then the next.
-fn ask_next(cx: &mut App) {
-    let asking = cx.default_global::<Asks>().asking;
-    match asking {
-        Asking::Opening => return,
-        Asking::In(window) => {
-            let still = window
-                .update(cx, |root, _, _| root.confirm().is_some())
-                .unwrap_or(false);
-            if still {
-                return;
-            }
-        }
-        Asking::Idle => {}
-    }
-    let asks = cx.default_global::<Asks>();
-    asks.asking = Asking::Idle;
-    let Some(request) = asks.queue.pop_front() else {
-        return;
-    };
-    match target_window(cx) {
-        Some(window) => ask_in(window, request, cx),
-        None => {
-            cx.default_global::<Asks>().asking = Asking::Opening;
-            let opening = open_fresh_window(cx);
-            cx.spawn(async move |cx| {
-                let opened = opening.await;
-                cx.update(|cx| {
-                    cx.default_global::<Asks>().asking = Asking::Idle;
-                    match opened {
-                        Ok(window) => ask_in(window, request, cx),
-                        Err(error) => {
-                            log::error!("could not open a window: {error:#}");
-                            ask_next(cx);
-                        }
-                    }
-                });
-            })
-            .detach();
-        }
-    }
-}
-
-/// Shows the question for `request` in `window`. Under another dialog the
-/// link is dropped (as a drop there is), and the next is asked.
-fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App) {
-    if may_activate() {
-        cx.activate(true);
-    }
-    // Cancel is the default (Enter and Space mean Cancel), and keys wait
-    // out the guard: a page's link is never approved by a stray Return.
-    let spec = ConfirmSpec {
-        default_button: ConfirmButton::Cancel,
-        key_guard: ASK_KEY_GUARD,
-        ..ConfirmSpec::new(ASK_TITLE, ask_body(&request.dir), ASK_OPEN, ASK_CANCEL)
-    };
-    let dir = request.dir.clone();
-    let asked = window.update(cx, |root, win, cx| {
-        if may_activate() {
-            win.activate_window();
-        }
-        // The launch welcome alone gives way to the question.
-        root.close_lone_welcome(win, cx);
-        root.ask(
-            spec,
-            move |yes, root, win, cx| {
-                if yes {
-                    if request.new_window {
-                        let opening = open_fresh_window_at(request.dir, cx);
-                        cx.spawn(async move |_, cx| match opening.await {
-                            Ok(window) if may_activate() => {
-                                window
-                                    .update(cx, |_, window, _| window.activate_window())
-                                    .ok();
-                            }
-                            Ok(_) => {}
-                            Err(error) => log::error!("could not open a window: {error:#}"),
-                        })
-                        .detach();
-                    } else if !root.open_folder_tab(request.dir, win, cx) {
-                        log::warn!("a link's tab did not open");
-                    }
-                }
-                cx.defer(ask_next);
-            },
-            win,
-            cx,
-        )
-    });
-    match asked {
-        Ok(true) => {
-            cx.default_global::<Asks>().asking = Asking::In(window);
-            // The dialog going away without an answer (its window closed)
-            // moves on to the next link instead of stalling the queue. After
-            // an answer this finds the next question already up, or none.
-            let dialog = window
-                .update(cx, |root, _, _| root.confirm().cloned())
-                .ok()
-                .flatten();
-            if let Some(dialog) = dialog {
-                cx.observe_release(&dialog, |_, cx| cx.defer(ask_next))
-                    .detach();
-            }
-        }
-        Ok(false) => {
-            log::warn!("ignored a link under a dialog: {}", dir.display());
-            ask_next(cx);
-        }
-        Err(error) => {
-            log::warn!("the window closed: {error}");
-            ask_next(cx);
-        }
-    }
-}
-
-/// Opens `requests` one after the other, so a window the first opens takes
-/// the next.
-fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
-    if may_activate() {
-        cx.activate(true);
-    }
-    cx.spawn(async move |cx| {
-        for request in requests {
-            let target = if request.new_window {
-                None
-            } else {
-                cx.update(target_window)
-            };
-            match target {
-                Some(window) => {
-                    let opened = window.update(cx, |root, window, cx| {
-                        // The launch welcome alone gives way to the folder.
-                        root.close_lone_welcome(window, cx);
-                        let opened = root.open_folder_tab(request.dir.clone(), window, cx);
-                        if may_activate() {
-                            window.activate_window();
-                        }
-                        opened
-                    });
-                    match opened {
-                        Ok(true) => {}
-                        Ok(false) => log::warn!(
-                            "ignored a folder open under a dialog: {}",
-                            request.dir.display()
-                        ),
-                        Err(error) => log::warn!("the window closed: {error}"),
-                    }
-                }
-                None => {
-                    let opening = cx.update(|cx| open_fresh_window_at(request.dir, cx));
-                    match opening.await {
-                        Ok(window) if may_activate() => {
-                            window
-                                .update(cx, |_, window, _| window.activate_window())
-                                .ok();
-                        }
-                        Ok(_) => {}
-                        Err(error) => log::error!("could not open a window: {error:#}"),
-                    }
-                }
-            }
-        }
-    })
-}
-
-/// The active Kimbo window, else the first one. Only open windows: the
-/// active one may be the window that just closed.
-fn target_window(cx: &mut App) -> Option<WindowHandle<KimboWindow>> {
-    let open = cx.windows();
-    cx.active_window()
-        .filter(|w| open.contains(w))
-        .and_then(|w| w.downcast::<KimboWindow>())
-        .or_else(|| open.into_iter().find_map(|w| w.downcast::<KimboWindow>()))
-}
-
 /// The Dock icon was clicked: with no window open, a fresh one.
 pub fn reopen(cx: &mut App) {
-    if target_window(cx).is_none() {
-        open_fresh_window(cx).detach_and_log_err(cx);
+    if let Some(opener) = cx.try_global::<Opener>().copied() {
+        (opener.reopen)(cx);
     }
 }
 
@@ -738,18 +510,5 @@ mod tests {
         assert!(rate.allow(t0 + LINK_WINDOW));
         assert!(!rate.allow(t0 + LINK_WINDOW));
         assert!(rate.allow(t0 + LINK_WINDOW + Duration::from_millis(1)));
-    }
-
-    #[test]
-    fn ask_body_strips_and_truncates() {
-        assert_eq!(
-            ask_body(Path::new("/tmp/a\u{202E}b\u{1B}c")),
-            format!("A link wants to open {} in /tmp/abc.", crate::APP_NAME)
-        );
-        let long = format!("/tmp/{}/end", "x".repeat(300));
-        let body = ask_body(Path::new(&long));
-        assert!(body.ends_with("x/end."), "{body}");
-        assert!(body.contains('…'), "{body}");
-        assert!(body.chars().count() < 200, "{body}");
     }
 }

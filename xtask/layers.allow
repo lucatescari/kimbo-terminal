@@ -5,15 +5,11 @@ chrome -> keys
 chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
-claude -> panes
-claude -> tabs
 claude -> toast
 confirm -> menus
 confirm -> panes
 find_bar -> term_view
 mascot -> chrome
-os -> confirm
-os -> window
 palette -> keys
 palette -> settings_ui
 palette -> tabs
@@ -29,9 +25,7 @@ tab_drag -> tabs
 term_view -> chrome
 term_view -> mascot
 themes -> look
-updater -> settings_ui
 updater -> toast
 welcome -> keys
 whats_new -> chrome
 whats_new -> mascot
-whats_new -> window

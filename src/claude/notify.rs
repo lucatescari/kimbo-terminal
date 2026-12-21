@@ -14,16 +14,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    App, Global, SharedString, SystemNotification, SystemNotificationResponse, WindowHandle,
-};
+use gpui::{App, Global, SharedString, SystemNotification, SystemNotificationResponse};
+use kimbo_core::panes::PaneId;
 
 use super::monitor::ClaudeMonitor;
-use crate::panes::PaneId;
+use crate::host::{self, Badge, BadgedPane};
 use crate::settings::model::Tri;
-use crate::tabs::Badge;
-use crate::toast::Toast;
-use crate::KimboWindow;
+use crate::toast::{self, Toast};
 
 /// A stop this soon after a permission notification of the same session
 /// is dropped (the user denied, Claude ended the turn).
@@ -250,40 +247,6 @@ fn alert(cx: &mut App) {
     }
 }
 
-/// The window and tab holding `pane`.
-fn find_pane(cx: &App, pane: PaneId) -> Option<(WindowHandle<KimboWindow>, usize)> {
-    cx.windows().into_iter().find_map(|w| {
-        let handle = w.downcast::<KimboWindow>()?;
-        let tabs = handle.read(cx).ok()?.tabs();
-        (0..tabs.len())
-            .find(|&ix| tabs.panes(ix).ids().contains(&pane))
-            .map(|ix| (handle, ix))
-    })
-}
-
-/// Brings `pane` forward wherever it is now: its window, its tab, the
-/// pane focused. Nothing when it closed.
-fn focus_pane(cx: &mut App, pane: PaneId, activate: bool) {
-    let Some((handle, _)) = find_pane(cx, pane) else {
-        return;
-    };
-    handle
-        .update(cx, |root, window, cx| {
-            if activate {
-                window.activate_window();
-            }
-            let tabs = root.tabs();
-            let Some(ix) = (0..tabs.len()).find(|&ix| tabs.panes(ix).ids().contains(&pane)) else {
-                return;
-            };
-            if tabs.active() != ix {
-                root.activate_tab(ix, window, cx);
-            }
-            root.focus_pane(pane, window, cx);
-        })
-        .ok();
-}
-
 /// Paints `ev` ([`NotifyRouter::route`] decides whether): for the pane
 /// running its session, a badge on its tab when the tab is hidden, or on
 /// the pane when the tab is in front and another pane has the focus; a
@@ -300,52 +263,35 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
     let Some(pane) = ClaudeMonitor::global(cx).pane_for_session(&ev.session_id) else {
         return;
     };
-    let Some((handle, ix)) = find_pane(cx, pane) else {
+    let Some(window) = host::pane_window(cx, pane) else {
         return;
     };
     let prefs = NotifyPrefs::from_settings(cx);
     let Some(kind) = cx.default_global::<NotifyRouter>().route(&ev, prefs) else {
         return;
     };
-    let active = cx.active_window() == Some(handle.into());
+    let active = cx.active_window() == Some(window);
     let badge = match kind {
         NotifyKind::Stop => Badge::Stop,
         NotifyKind::Notification => Badge::Perm,
     };
-    let message = ev.message.clone();
-    let shown = handle.update(cx, |root, _, cx| {
-        let tabs = root.tabs();
-        let label = tabs.label(ix);
-        let cwd = tabs
-            .pane_info_for(ix, pane)
-            .and_then(|info| info.cwd)
-            .and_then(|cwd| cwd.file_name().map(|n| n.to_string_lossy().into_owned()));
-        let front = tabs.active() == ix;
-        let focused = tabs.panes(ix).active() == pane;
-        if !front {
-            root.set_tab_badge(ix, badge, cx);
-        } else if !focused {
-            root.set_pane_badge(ix, pane, Some(badge), cx);
-        }
-        let mut toast = match kind {
-            NotifyKind::Stop => Toast::finished(format!("Claude finished in {label}")),
-            NotifyKind::Notification => {
-                Toast::needs_permission(format!("Claude needs permission in {label}"))
-            }
-        }
-        .duration(TOAST_DURATION)
-        // The window is being updated while its toast is clicked:
-        // focus once that is over.
-        .on_click(move |_, cx| cx.defer(move |cx| focus_pane(cx, pane, false)));
-        if let Some(message) = message {
-            toast = toast.detail(message);
-        }
-        root.show_toast(toast, cx);
-        (label, cwd)
-    });
-    let Ok((label, cwd)) = shown else {
+    let Some(BadgedPane { label, folder: cwd }) = host::badge_pane(cx, window, pane, badge) else {
         return;
     };
+    let mut toast = match kind {
+        NotifyKind::Stop => Toast::finished(format!("Claude finished in {label}")),
+        NotifyKind::Notification => {
+            Toast::needs_permission(format!("Claude needs permission in {label}"))
+        }
+    }
+    .duration(TOAST_DURATION)
+    // The window is being updated while its toast is clicked: focus once
+    // that is over.
+    .on_click(move |_, cx| cx.defer(move |cx| host::focus_pane(cx, pane, false)));
+    if let Some(message) = ev.message.clone() {
+        toast = toast.detail(message);
+    }
+    toast::show_in(cx, Some(window), toast);
     if active {
         return;
     }
@@ -401,7 +347,7 @@ pub fn on_system_notification_response(response: SystemNotificationResponse, cx:
         return;
     }
     // The pane may have moved to another window since: found anew.
-    focus_pane(cx, pane, true);
+    host::focus_pane(cx, pane, true);
 }
 
 #[cfg(test)]

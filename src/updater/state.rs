@@ -351,22 +351,7 @@ fn after_check(cx: &mut App, found: &UpdateUi) {
         let toast = Toast::info(format!("Update available: v{}", release.version))
             .detail("Click to install")
             .sticky()
-            .on_click(|window, cx| {
-                let Some(Some(root)) = window.root::<crate::KimboWindow>() else {
-                    return;
-                };
-                // The click runs inside the window's own listener: open
-                // Settings once that update ends.
-                window.defer(cx, move |window, cx| {
-                    root.update(cx, |root, cx| {
-                        root.open_settings(
-                            Some(crate::settings_ui::SettingsPage::About),
-                            window,
-                            cx,
-                        )
-                    });
-                });
-            });
+            .on_click(crate::host::open_about);
         crate::toast::show(cx, toast);
     }
 }

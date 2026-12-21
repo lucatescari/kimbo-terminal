@@ -18,7 +18,7 @@ const VIEWS: u8 = 4;
 pub fn layer(name: &str) -> Option<u8> {
     Some(match name {
         "actions" | "log_err" | "links" | "file_drop" => 0,
-        "engine" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
+        "engine" | "host" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
         | "app_icon" | "controls" => 1,
         "settings" | "themes" | "session" | "claude" | "updater" | "os" | "bell" => 2,
         "look" | "ui" => 3,
