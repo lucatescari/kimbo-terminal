@@ -5,7 +5,6 @@ chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
 claude -> toast
-confirm -> panes
 find_bar -> term_view
 mascot -> chrome
 palette -> settings_ui

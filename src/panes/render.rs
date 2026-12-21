@@ -702,7 +702,7 @@ mod tests {
 
     #[test]
     fn the_outline_fades_only_when_the_focus_moves() {
-        let (a, b) = (TabId::test(1), TabId::test(2));
+        let (a, b) = (TabId(1), TabId(2));
         let (p, q) = (PaneId(1), PaneId(2));
         let mut s = FocusRingState::default();
         let first = s.observe(a, p, false, true);

@@ -12,3 +12,4 @@ pub mod session;
 pub mod settings;
 pub mod text;
 pub mod themes;
+pub mod workspace;
