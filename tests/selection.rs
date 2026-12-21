@@ -476,7 +476,7 @@ async fn shift_drag_selects_in_mouse_programs(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&home).expect("temp dir");
     let sink = home.join("in");
     let script = format!(
-        "printf '\\033[?1000hready'; stty raw -echo; cat > '{}'",
+        "stty raw -echo; printf '\\033[?1000hready'; cat > '{}'",
         sink.display()
     );
     install_with(cx, &script, "", 80, None, false);
@@ -875,11 +875,14 @@ async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
     let home = temp_home();
     std::fs::create_dir_all(&home).expect("temp dir");
     let sink = home.join("in");
+    // Echo goes off before the prompt shows: an echoed arrow would move
+    // the cursor the next click counts from.
+    //
     // History first, then "$ hello" on row 0 with the cursor after it.
     // Each later stage waits for a flag file and shows a marker on a row
     // the cursor does not use.
     let script = format!(
-        "seq 1 40; printf '\\033[H\\033[2K$ hello'; stty raw -echo; cat > '{sink}' <&0 & \
+        "seq 1 40; stty raw -echo; printf '\\033[H\\033[2K$ hello'; cat > '{sink}' <&0 & \
          while [ ! -e '{h}/go1' ]; do sleep 0.05; done; printf '\\0337\\033[10;1HA1\\0338\\033[?1h'; \
          while [ ! -e '{h}/go2' ]; do sleep 0.05; done; printf '\\0337\\033[11;1HA2\\0338\\033[?1l\\033[?1000h'; wait",
         sink = sink.display(),

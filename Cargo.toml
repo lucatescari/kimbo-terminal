@@ -345,6 +345,11 @@ harness = false
 [profile.dev.package.kimbo-vt]
 opt-level = 3
 
+# gpui draws every frame of the pixel tests and copies each one out of the
+# GPU: unoptimised, that is most of the test suite's time.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Compares a 1280 x 800 window with measures taken from the design boards
 # (kimbo-dark and kimbo-light). Real Metal frames, own runner, as
 # look_pixels. `-- --regen` rewrites the measures from the board PNGs.
