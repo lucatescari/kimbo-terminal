@@ -3,17 +3,9 @@
 
 chrome -> tab_drag
 chrome -> tabs
-chrome -> term_view
-find_bar -> term_view
-mascot -> chrome
-palette -> settings_ui
 palette -> tabs
 settings_ui -> cli
-settings_ui -> mascot
-settings_ui -> term_view
 settings_ui -> whats_new
 tab_drag -> chrome
 tab_drag -> tabs
 themes -> look
-whats_new -> chrome
-whats_new -> mascot

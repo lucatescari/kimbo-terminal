@@ -70,11 +70,12 @@
 
 pub mod cell_glyphs;
 pub mod element;
+pub mod find_bar;
 mod finding;
-pub mod font;
 pub mod ime;
 pub mod input;
 pub mod link_hover;
+pub mod menu;
 pub mod overlay;
 mod preview;
 pub mod row_cache;
@@ -108,9 +109,9 @@ use crate::pane::{Pane, PaneOptions, PaneState};
 use crate::term_view::scrollbar::{self as bar, Fade, ScrollbarPaint};
 use kimbo_core::text::prompts::pick_prompt;
 
+pub use crate::look::cell_font::{CellMetrics, FALLBACK_FAMILY};
 pub use element::TerminalElement;
 pub use finding::{FindStatus, FindStep, FIND_REFRESH};
-pub use font::{CellMetrics, FALLBACK_FAMILY};
 pub use link_hover::HoveredLink;
 pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
@@ -1985,7 +1986,7 @@ impl TerminalView {
                     let flags = cell.style.flags;
                     let run = TextRun {
                         len: text.len(),
-                        font: font::cell_font(
+                        font: crate::look::cell_font::cell_font(
                             &self.metrics.family,
                             flags.contains(crate::engine::StyleFlags::BOLD),
                             flags.contains(crate::engine::StyleFlags::ITALIC),

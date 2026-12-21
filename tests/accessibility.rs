@@ -1207,7 +1207,7 @@ async fn mascot_menu_is_labelled(
         .update(cx, |_, window, _| window.viewport_size())
         .map_err(|e| format!("window closed: {e}"))?;
     let corner = cx.update(|cx| kimbo::look::current(cx).mascot.corner);
-    let origin = kimbo::chrome::mascot::badge_origin(corner, size);
+    let origin = kimbo::look::badge::badge_origin(corner, size);
     let at = gpui::point(
         origin.x + gpui::px(kimbo::look::metrics::BADGE_WIDTH / 2.0),
         origin.y + gpui::px(kimbo::look::metrics::BADGE_HEIGHT / 2.0),

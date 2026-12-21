@@ -6,9 +6,12 @@
 //! a theme or opacity change reaches all windows at once; no window keeps a
 //! theme of its own.
 
+pub mod badge;
+pub mod cell_font;
 pub mod fonts;
 pub mod icons;
 pub mod metrics;
+pub mod skin;
 pub mod sources;
 pub mod text;
 pub mod ui;

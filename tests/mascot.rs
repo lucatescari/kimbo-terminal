@@ -16,8 +16,8 @@ use gpui::{
     point, px, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
     WindowHandle,
 };
-use kimbo::chrome::mascot::badge_origin;
 use kimbo::data::DataPaths;
+use kimbo::look::badge::badge_origin;
 use kimbo::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH};
 use kimbo::mascot::{Mood, OverlayKind, Picture};
 use kimbo::settings_ui::SettingsPage;

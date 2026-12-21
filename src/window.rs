@@ -38,7 +38,6 @@ use overlays::{OpenBubble, Overlays};
 pub(crate) use saving::save_all_sessions;
 
 use crate::chrome::TitleBar;
-use crate::find_bar::FindBar;
 use crate::look::{self, Base, Look};
 use crate::mascot::{KimboEvent, Mascot};
 use crate::panes::render::{DraggedDivider, FocusRingState};
@@ -51,6 +50,7 @@ use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::SettingsPage;
 use crate::tab_drag::TabStrip;
 use crate::tabs::{PaneInfo, Tabs};
+use crate::term_view::find_bar::FindBar;
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{Toast, ToastId, ToastQueue, ToastState};
 use crate::whats_new::notes::Entry;
@@ -184,8 +184,8 @@ pub struct KimboWindow {
     /// ([`crate::chrome::tab_rename`]).
     pub(crate) tab_rename: Option<crate::chrome::tab_rename::TabRename>,
     pub(crate) tab_menu: Option<crate::chrome::tab_rename::TabMenu>,
-    /// The terminal's open context menu (`chrome::terminal_menu`).
-    pub(crate) terminal_menu: Option<crate::chrome::terminal_menu::TerminalMenu>,
+    /// The terminal's open context menu (`term_view::menu`).
+    pub(crate) terminal_menu: Option<crate::term_view::menu::TerminalMenu>,
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,

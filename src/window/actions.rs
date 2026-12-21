@@ -6,10 +6,10 @@ use gpui::{Div, Stateful};
 
 use super::opening::open_fresh_window_from;
 use crate::controls::{perform, WindowControl};
-use crate::find_bar::CloseFind;
 use crate::palette::model::PaletteMode;
 use crate::panes::SplitDirection;
 use crate::settings_ui::SettingsPage;
+use crate::term_view::find_bar::CloseFind;
 use crate::KimboWindow;
 use crate::{
     ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown, FocusPaneLeft,

@@ -8,12 +8,12 @@ use kimbo_core::overlays::{Answer, Opening, Overlay, Up};
 
 use super::WhatsNewPending;
 use crate::confirm::{ConfirmCopy, ConfirmDialog, ConfirmEvent, ConfirmSpec};
-use crate::find_bar::{FindBar, FindBarEvent};
 use crate::mascot::KimboEvent;
 use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::settings;
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
+use crate::term_view::find_bar::{FindBar, FindBarEvent};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::whats_new::bubble::{BubbleEvent, WhatsNewBubble};
 use crate::whats_new::notes::Entry;

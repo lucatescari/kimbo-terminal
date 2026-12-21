@@ -636,8 +636,7 @@ fn measure_board(board: &Board, img: &RgbImage) -> Value {
 fn picture_lights(cap: &RgbImage) -> Vec<String> {
     use kimbo::mascot::sprite::{contained_rect, PNG_SIZE};
     let window = gpui::size(px(W as f32), px(H as f32));
-    let origin =
-        kimbo::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let origin = kimbo::look::badge::badge_origin(kimbo_config::look::Corner::BottomRight, window);
     let (_, top, w, h) = contained_rect();
     type Light = (&'static str, f32, fn([u8; 3]) -> bool);
     let lights: [Light; 3] = [

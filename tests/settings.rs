@@ -2808,7 +2808,7 @@ fn badge_origin(vcx: &mut VisualTestContext) -> Option<gpui::Point<Pixels>> {
 
 #[gpui::test]
 async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
-    use kimbo::chrome::mascot;
+    use kimbo::look::badge;
     use kimbo_config::look::Corner;
     let home = install(cx);
     let (a, mut vcx_a) = open(cx).await;
@@ -2843,7 +2843,7 @@ async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
     let size_b = vcx_b.update(|window, _| window.viewport_size());
     assert_eq!(
         badge_origin(&mut vcx_b),
-        Some(mascot::badge_origin(Corner::BottomRight, size_b))
+        Some(badge::badge_origin(Corner::BottomRight, size_b))
     );
 
     // Corner: Top left (the fourth option), live in the other window.
@@ -2857,7 +2857,7 @@ async fn kimbo_widget_controls_apply_live(cx: &mut TestAppContext) {
     );
     assert_eq!(
         badge_origin(&mut vcx_b),
-        Some(mascot::badge_origin(Corner::TopLeft, size_b)),
+        Some(badge::badge_origin(Corner::TopLeft, size_b)),
         "window B's badge moved to the top left"
     );
 

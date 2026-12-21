@@ -78,7 +78,7 @@ impl Render for KimboWindow {
             },
         );
         let menu_view = self.live_terminal_menu(window, cx);
-        let terminal_menu = crate::chrome::terminal_menu::overlay(
+        let terminal_menu = crate::term_view::menu::overlay(
             self.terminal_menu.as_ref(),
             menu_view,
             look,

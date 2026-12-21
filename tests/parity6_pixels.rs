@@ -446,8 +446,7 @@ fn thumb_pixels() {
 /// (the bounce rises 12 px), in device pixels of `image`.
 fn badge_patch(image: &image::RgbaImage, scale: f32, window: gpui::Size<Pixels>) -> Vec<[u8; 4]> {
     use kimbo::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH};
-    let origin =
-        kimbo::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let origin = kimbo::look::badge::badge_origin(kimbo_config::look::Corner::BottomRight, window);
     let room = kimbo::mascot::sprite::ROOM;
     let (x0, y0) = (
         ((f32::from(origin.x) - room) * scale) as u32,
@@ -547,8 +546,7 @@ fn picture_point(
     pose: kimbo::mascot::motion::Transform,
 ) -> gpui::Point<Pixels> {
     use kimbo::mascot::sprite::{contained_rect, BOX, PNG_SIZE};
-    let origin =
-        kimbo::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, window);
+    let origin = kimbo::look::badge::badge_origin(kimbo_config::look::Corner::BottomRight, window);
     let (_, top, w, h) = contained_rect();
     let x = px_x / PNG_SIZE.0 as f32 * w;
     let y = top + px_y / PNG_SIZE.1 as f32 * h;
@@ -646,8 +644,7 @@ fn mascot_picture_in_two_windows() {
         ] {
             let scale = scale_factor(&mut cx, w);
             let size = size_of(&mut cx, w);
-            let o =
-                kimbo::chrome::mascot::badge_origin(kimbo_config::look::Corner::BottomRight, size);
+            let o = kimbo::look::badge::badge_origin(kimbo_config::look::Corner::BottomRight, size);
             let (x0, y0) = (
                 ((f32::from(o.x) - 160.0).max(0.0) * scale) as u32,
                 ((f32::from(o.y) - 90.0).max(0.0) * scale) as u32,

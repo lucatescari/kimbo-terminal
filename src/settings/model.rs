@@ -72,7 +72,7 @@ mod tests {
         // it); the mascot draws the default skin for it.
         let (p, _) = prefs_from_json(br#"{"kimboSkin": "space"}"#);
         assert_eq!(p.kimbo_skin, "space");
-        assert_eq!(crate::mascot::skin::skin(&p.kimbo_skin).id, "classic");
+        assert_eq!(crate::look::skin::skin(&p.kimbo_skin).id, "classic");
         let (back, _) = prefs_from_json(&prefs_to_json(&p));
         assert_eq!(back.kimbo_skin, "space");
     }

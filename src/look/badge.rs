@@ -9,9 +9,6 @@ use crate::look::metrics::{
     BADGE_HEIGHT, BADGE_MARGIN_BOTTOM, BADGE_MARGIN_TOP, BADGE_MARGIN_X, BADGE_WIDTH, PANE_TOP,
 };
 
-/// What VoiceOver reads for the badge.
-pub const LABEL: &str = "Kimbo";
-
 /// The badge's distance from the window's edges in `corner`: (left, top,
 /// right, bottom), each `None` when that edge does not place it. The
 /// bottom corners sit 14 px above the status bar, the top ones 14 px under

@@ -569,7 +569,7 @@ fn find_bar_look() {
             let field = bar.read(cx).field().clone();
             field.update(cx, |field, cx| field.set_text("ne+dle", cx));
         });
-        dispatch(&mut cx, window, kimbo::find_bar::ToggleRegex);
+        dispatch(&mut cx, window, kimbo::term_view::find_bar::ToggleRegex);
         let _ = capture(&mut cx, window);
         let image = capture(&mut cx, window);
         assert_eq!(
