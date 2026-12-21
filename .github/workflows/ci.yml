@@ -33,7 +33,7 @@ jobs:
     # fullscreen; a stuck window server must not hold a runner for hours.
     timeout-minutes: 45
     steps:
-      # The full history, so verify --changed finds the merge base with main.
+      # The full history, so verify --changed finds the pull request's base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -58,11 +58,14 @@ jobs:
       # The runner has a window server and nobody at it, so the targets that
       # open windows run too, one at a time, when the app is in scope.
       - name: cargo xtask verify
+        # Scoped against the base commit the pull request was opened on:
+        # main may already hold the pull request when the run starts.
         env:
           KIMBO_GUI_OK: "1"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            cargo xtask verify --changed --gui
+            cargo xtask verify --changed --base "$BASE_SHA" --gui
           else
             cargo xtask verify --gui
           fi
