@@ -274,7 +274,7 @@ fn write_sgr(out: &mut Vec<u8>, s: &Style) {
     ];
     for (flag, code) in flags {
         if s.flags.contains(flag) {
-            let _ = write!(p, ";{code}");
+            write!(p, ";{code}").ok();
         }
     }
     let n = match s.underline {
@@ -286,16 +286,16 @@ fn write_sgr(out: &mut Vec<u8>, s: &Style) {
         Underline::Dashed => 5,
     };
     if n != 0 {
-        let _ = write!(p, ";4:{n}");
+        write!(p, ";4:{n}").ok();
     }
     for (color, base) in [(s.fg, 38), (s.bg, 48), (s.underline_color, 58)] {
         match color {
             Color::Default => {}
             Color::Palette(i) => {
-                let _ = write!(p, ";{base};5;{i}");
+                write!(p, ";{base};5;{i}").ok();
             }
             Color::Rgb(r, g, b) => {
-                let _ = write!(p, ";{base};2;{r};{g};{b}");
+                write!(p, ";{base};2;{r};{g};{b}").ok();
             }
         }
     }

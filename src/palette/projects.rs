@@ -124,17 +124,17 @@ mod tests {
             // A folder left at mode 000 cannot be removed: open it first.
             if let Ok(entries) = fs::read_dir(&self.0) {
                 for e in entries.flatten() {
-                    let _ = fs::set_permissions(e.path(), fs::Permissions::from_mode(0o755));
+                    fs::set_permissions(e.path(), fs::Permissions::from_mode(0o755)).ok();
                 }
             }
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
 
     /// home/Projects/{alpha/.git, beta/Cargo.toml}, home/src/gamma/.git.
     fn home(tag: &str) -> TempHome {
         let dir = std::env::temp_dir().join(format!("kimbo-projects-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(dir.join("Projects/alpha/.git")).unwrap();
         fs::create_dir_all(dir.join("Projects/beta")).unwrap();
         fs::write(dir.join("Projects/beta/Cargo.toml"), "[package]\n").unwrap();

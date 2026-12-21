@@ -8,6 +8,7 @@
 //! current match's text redrawn over it, and registers the view as the window's text input handler
 //! while it has focus (see `ime`).
 
+use crate::log_err::ResultExt;
 use gpui::{
     fill, point, px, quad, relative, App, BorderStyle, Bounds, ContentMask, CursorStyle,
     DispatchPhase, Element, ElementId, Entity, GlobalElementId, HitboxBehavior, InspectorElementId,
@@ -302,14 +303,16 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
                 // A wide glyph stays inside its two cells.
                 let clip = Bounds::new(at, gpui::size(cw * f32::from(segment.cols), ch));
                 window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                    let _ = segment
+                    segment
                         .line
-                        .paint(at, ch, TextAlign::Left, None, window, cx);
+                        .paint(at, ch, TextAlign::Left, None, window, cx)
+                        .log_err();
                 });
             } else {
-                let _ = segment
+                segment
                     .line
-                    .paint(at, ch, TextAlign::Left, None, window, cx);
+                    .paint(at, ch, TextAlign::Left, None, window, cx)
+                    .log_err();
             }
         }
     }
@@ -326,7 +329,8 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
             continue;
         };
         window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
-            let _ = line.paint(*at, ch, TextAlign::Left, None, window, cx);
+            line.paint(*at, ch, TextAlign::Left, None, window, cx)
+                .log_err();
         });
     }
 
@@ -373,7 +377,9 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
             if let Some(glyph) = glyph {
                 let bounds = *bounds;
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let _ = glyph.paint(bounds.origin, ch, TextAlign::Left, None, window, cx);
+                    glyph
+                        .paint(bounds.origin, ch, TextAlign::Left, None, window, cx)
+                        .log_err();
                 });
             }
         }

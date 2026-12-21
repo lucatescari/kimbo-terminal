@@ -42,7 +42,7 @@ impl Temp {
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -724,7 +724,7 @@ async fn a_closed_asking_window_moves_to_the_next_link(cx: &mut TestAppContext) 
     cx.update(|cx| handle_open_urls(vec![open_url(&one), open_url(&two)], cx));
     let (_, body) = consent(cx, a).expect("the first, in a");
     assert!(body.ends_with("one."), "{body}");
-    let _ = a.update(cx, |_, window, _| window.remove_window());
+    a.update(cx, |_, window, _| window.remove_window()).ok();
     cx.run_until_parked();
     assert_eq!(kimbo_windows(cx), [b]);
     let (_, body) = consent(cx, b).expect("the second, in b");

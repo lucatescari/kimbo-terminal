@@ -632,7 +632,7 @@ mod tests {
             std::process::id(),
             N.fetch_add(1, Ordering::SeqCst)
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         const SWAPS: usize = 600;
         let fifos: Vec<PathBuf> = (0..SWAPS).map(|i| dir.join(format!("f{i}"))).collect();
@@ -666,13 +666,13 @@ mod tests {
                     let _ = read_capped(&target, 1024);
                     let _ = read_stats(&target);
                 }
-                let _ = done_tx.send(());
+                done_tx.send(()).ok();
             });
         }
         swapper.join().unwrap();
         stop.store(true, Ordering::SeqCst);
         let finished = done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         assert!(finished, "a read blocked on a FIFO opened after the check");
     }
 
@@ -688,7 +688,7 @@ mod tests {
                 std::process::id(),
                 N.fetch_add(1, Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude");
             copy_tree(&fixtures, &dir.join(".claude"));
             Home(dir)
@@ -707,7 +707,7 @@ mod tests {
 
     impl Drop for Home {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -817,7 +817,8 @@ mod tests {
         let claude = home.claude();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(status_for_root(&claude, &table(), 100).is_none());
+            tx.send(status_for_root(&claude, &table(), 100).is_none())
+                .ok();
         });
         let none = rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -967,7 +968,7 @@ mod tests {
         fn kill(&mut self) {
             // SAFETY: plain kill(2) of the group this test spawned.
             unsafe { libc::kill(-(self.pid() as libc::pid_t), libc::SIGKILL) };
-            let _ = self.0.wait();
+            self.0.wait().ok();
         }
     }
 

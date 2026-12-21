@@ -74,7 +74,7 @@ pub fn test_home(tag: &str) -> std::path::PathBuf {
 }
 
 pub fn remove_test_homes() {
-    let _ = std::fs::remove_dir_all(test_home_root());
+    std::fs::remove_dir_all(test_home_root()).ok();
 }
 
 /// `std::process::exit` that first deletes the temporary `HOME`s.

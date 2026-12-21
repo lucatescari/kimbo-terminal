@@ -33,7 +33,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -85,7 +85,7 @@ fn install(cx: &mut TestAppContext, sound: bool) -> Fixture {
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)
     ));
-    let _ = std::fs::remove_dir_all(&home);
+    std::fs::remove_dir_all(&home).ok();
     std::fs::create_dir_all(home.join("bin")).unwrap();
     let rows: Arc<Mutex<Vec<(u32, u32, String)>>> = Arc::default();
     let source = rows.clone();

@@ -135,24 +135,26 @@ fn handle(
     };
     match routes.get(&path) {
         None => {
-            let _ = stream.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+            stream
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .ok();
         }
         Some(Route::Body(body)) => {
-            let _ = stream.write_all(head(body.len()).as_bytes());
-            let _ = stream.write_all(body);
+            stream.write_all(head(body.len()).as_bytes()).ok();
+            stream.write_all(body).ok();
         }
         Some(Route::Gated(body, gate)) => {
-            let _ = stream.write_all(head(body.len()).as_bytes());
+            stream.write_all(head(body.len()).as_bytes()).ok();
             let half = body.len() / 2;
-            let _ = stream.write_all(&body[..half]);
-            let _ = stream.flush();
+            stream.write_all(&body[..half]).ok();
+            stream.flush().ok();
             let deadline = Instant::now() + WAIT;
             while !gate.load(Ordering::SeqCst) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            let _ = stream.write_all(&body[half..]);
+            stream.write_all(&body[half..]).ok();
         }
     }
 }
@@ -172,7 +174,7 @@ pub fn temp_dir(tag: &str) -> PathBuf {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()
 }
@@ -208,7 +210,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 

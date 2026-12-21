@@ -163,9 +163,11 @@ pub fn overlay(
     let mut list = menu_panel(look, "terminal-menu", "Terminal menu")
         .debug_selector(|| "terminal-menu".into())
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            let _ = outside.update(cx, |this, cx| {
-                this.close_terminal_menu(cx);
-            });
+            outside
+                .update(cx, |this, cx| {
+                    this.close_terminal_menu(cx);
+                })
+                .ok();
         });
     let focus = view.read(cx).focus_handle().clone();
     for (ix, entry) in entries().into_iter().enumerate() {
@@ -182,9 +184,10 @@ pub fn overlay(
             .shortcut(keys)
             .disabled(!enabled)
             .on_click(move |window, cx| {
-                let _ = root.update(cx, |this, cx| {
+                root.update(cx, |this, cx| {
                     this.close_terminal_menu(cx);
-                });
+                })
+                .ok();
                 // The terminal it opened on takes the action, as its key
                 // would send it there.
                 window.focus(&focus, cx);

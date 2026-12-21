@@ -31,7 +31,9 @@ fn main() -> ExitCode {
         Ok(s) => s,
         Err(_) => return ExitCode::SUCCESS,
     };
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
+    stream
+        .set_write_timeout(Some(Duration::from_millis(50)))
+        .ok();
 
     let ts_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -39,8 +41,8 @@ fn main() -> ExitCode {
         .unwrap_or(0);
 
     let line = encode_event_line(&payload, ts_ms);
-    let _ = stream.write_all(line.as_bytes());
-    let _ = stream.flush();
+    stream.write_all(line.as_bytes()).ok();
+    stream.flush().ok();
 
     ExitCode::SUCCESS
 }

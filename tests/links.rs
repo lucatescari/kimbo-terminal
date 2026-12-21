@@ -38,7 +38,7 @@ impl gpui::Global for TempDirs {}
 impl Drop for TempDirs {
     fn drop(&mut self) {
         for dir in &self.0 {
-            let _ = std::fs::remove_dir_all(dir);
+            std::fs::remove_dir_all(dir).ok();
         }
     }
 }

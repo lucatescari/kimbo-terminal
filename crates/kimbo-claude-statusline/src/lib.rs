@@ -62,11 +62,11 @@ pub fn write_cache(path: &Path, cache: &RateLimits) -> std::io::Result<()> {
         .unwrap_or(0);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), nanos));
     if let Err(e) = std::fs::write(&tmp, &bytes) {
-        let _ = std::fs::remove_file(&tmp);
+        std::fs::remove_file(&tmp).ok();
         return Err(e);
     }
     if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
+        std::fs::remove_file(&tmp).ok();
         return Err(e);
     }
     Ok(())

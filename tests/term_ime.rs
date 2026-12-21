@@ -108,7 +108,7 @@ struct Probe {
 impl Probe {
     fn new(name: &str) -> Self {
         let dir = support::test_home("ime-probes").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("probe directory");
         Probe {
             dir,
@@ -159,10 +159,11 @@ impl Probe {
     /// Fails unless the program has read exactly `want`: waits until that
     /// many bytes arrived, then [`SETTLE_MS`] more so a second copy shows.
     async fn expect_exactly(&self, cx: &mut AsyncApp, want: &[u8], after: &str) -> TestResult {
-        let _ = wait_for(cx, "the program's input", |_| {
+        wait_for(cx, "the program's input", |_| {
             self.received().len() >= want.len()
         })
-        .await;
+        .await
+        .ok();
         wait(cx, SETTLE_MS).await;
         let got = self.received();
         if got == want {
@@ -250,9 +251,9 @@ impl Pane {
     }
 
     fn close(&self, cx: &mut AsyncApp) {
-        let _ = self
-            .window
-            .update(cx, |_, window, _| window.remove_window());
+        self.window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 
     fn marked(&self, cx: &mut AsyncApp) -> Option<String> {
@@ -829,7 +830,9 @@ fn main() -> ExitCode {
                 // Let a failed test's window go before the next opens.
                 let windows = cx.update(|cx| cx.windows());
                 for window in windows {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
                 }
                 wait(cx, 200).await;
             }

@@ -98,7 +98,9 @@ async fn open(cx: &mut AsyncApp) -> Result<WindowHandle<KimboWindow>, String> {
 }
 
 fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
-    let _ = window.update(cx, |_, window, _| window.remove_window());
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
 }
 
 /// The 400 x 240 hole in the centre of the window's content.

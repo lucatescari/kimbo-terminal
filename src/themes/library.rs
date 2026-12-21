@@ -230,12 +230,12 @@ mod tests {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
     fn temp(tag: &str) -> TempDir {
         let dir = std::env::temp_dir().join(format!("kimbo-library-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }

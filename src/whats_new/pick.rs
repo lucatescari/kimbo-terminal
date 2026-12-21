@@ -139,7 +139,7 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
         let data = DataPaths::for_home(&home);
         assert_eq!(read_seen(&data, true), Seen::FreshInstall);
         assert_eq!(read_seen(&data, false), Seen::Missing);
@@ -147,6 +147,6 @@ mod tests {
         assert_eq!(read_seen(&data, true), Seen::At("2.0.0".into()));
         data.write(SEEN_FILE, b"{not json").unwrap();
         assert_eq!(read_seen(&data, true), Seen::Missing);
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 }

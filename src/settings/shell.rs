@@ -63,7 +63,7 @@ mod tests {
 
     fn temp_home(tag: &str) -> PathBuf {
         let home = std::env::temp_dir().join(format!("kimbo-shell-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
         std::fs::create_dir_all(&home).unwrap();
         home
     }
@@ -85,7 +85,7 @@ mod tests {
         }
         // Idempotent.
         assert_eq!(write_scripts(&data).unwrap(), dir);
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     /// On, off, on quickly runs two writes at once (each off the UI
@@ -119,7 +119,7 @@ mod tests {
             errors.len(),
             errors.first()
         );
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
@@ -170,6 +170,6 @@ mod tests {
             "{line}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 }

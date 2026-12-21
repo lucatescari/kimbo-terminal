@@ -39,7 +39,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -446,7 +446,7 @@ async fn keys_never_reach_the_terminal_while_open(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[gpui::test]
@@ -2354,7 +2354,7 @@ async fn capture_swallows_command_keys(cx: &mut TestAppContext) {
     }
     let got = std::fs::read(&file).unwrap();
     assert!(got.is_empty(), "the terminal received {got:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[gpui::test]
@@ -2783,7 +2783,7 @@ async fn a_vanishing_focused_row_keeps_settings_open(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-t");
     settle(&mut vcx);
     assert!(settings(&mut vcx, a).is_none(), "⌘T closes Settings");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 fn open_page(
@@ -3550,7 +3550,7 @@ async fn open_in_editor_reports_a_failed_write(cx: &mut TestAppContext) {
     let home = install(cx);
     let own_dir = home.join("Library/Application Support/kimbo");
     std::fs::create_dir_all(&own_dir).unwrap();
-    let _ = std::fs::remove_file(own_dir.join("config.toml"));
+    std::fs::remove_file(own_dir.join("config.toml")).ok();
     std::fs::set_permissions(&own_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let (a, mut vcx) = open(cx).await;
     open_advanced(&mut vcx, a);

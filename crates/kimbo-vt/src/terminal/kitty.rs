@@ -764,7 +764,7 @@ fn read_file(medium: Medium, t: &Transmission, path: &[u8]) -> Result<Vec<u8>, L
         Ok(data)
     })();
     if delete {
-        let _ = std::fs::remove_file(real);
+        std::fs::remove_file(real).ok();
     }
     result
 }

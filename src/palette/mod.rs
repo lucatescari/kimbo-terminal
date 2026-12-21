@@ -257,13 +257,14 @@ impl CommandPalette {
         self._scan = Some(cx.spawn(async move |this, cx| {
             let found = scan.await;
             // The palette is gone (closed): the result is dropped.
-            let _ = this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| {
                 this.loading = false;
                 this.projects = Some(found);
                 if this.mode == PaletteMode::Projects {
                     this.refilter(cx);
                 }
-            });
+            })
+            .ok();
         }));
     }
 

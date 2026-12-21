@@ -390,7 +390,7 @@ fn startup_from_saved_data_colours_bar_and_opens_tabs() {
 
     let root = support::test_home("startup-saved");
     let dir = root.join("kimbo");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
     std::fs::create_dir_all(dir.join("themes")).expect("data dir");
     std::fs::write(
         dir.join("config.toml"),

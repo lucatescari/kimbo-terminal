@@ -553,7 +553,7 @@ impl Mascot {
         let wait = Duration::from_millis(next.saturating_sub(self.now(cx).ms));
         self.timer = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |this, cx| this.tick(cx));
+            this.update(cx, |this, cx| this.tick(cx)).ok();
         }));
     }
 
@@ -1103,23 +1103,25 @@ fn menu(
         .debug_selector(|| "mascot-menu".into())
         .min_w(px(MENU_MIN_WIDTH))
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            let _ = outside.update(cx, |m, cx| m.close_menu(cx));
+            outside.update(cx, |m, cx| m.close_menu(cx)).ok();
         })
         .child(
             menu_item(HIDE_ITEM, HIDE_ITEM)
                 .selector(format!("mascot-menu-item:{HIDE_ITEM}"))
                 .on_click(move |_, cx| {
-                    let _ = hide.update(cx, |m, cx| m.hide_for_session(cx));
+                    hide.update(cx, |m, cx| m.hide_for_session(cx)).ok();
                 }),
         )
         .child(
             menu_item(SETTINGS_ITEM, SETTINGS_ITEM)
                 .selector(format!("mascot-menu-item:{SETTINGS_ITEM}"))
                 .on_click(move |window, cx| {
-                    let _ = open.update(cx, |m, cx| m.close_menu(cx));
-                    let _ = window_root.update(cx, |w, cx| {
-                        w.open_settings(Some(SettingsPage::Kimbo), window, cx)
-                    });
+                    open.update(cx, |m, cx| m.close_menu(cx)).ok();
+                    window_root
+                        .update(cx, |w, cx| {
+                            w.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                        })
+                        .ok();
                 }),
         );
     deferred(

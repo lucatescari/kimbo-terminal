@@ -38,7 +38,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -511,7 +511,7 @@ async fn shift_drag_selects_in_mouse_programs(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(300));
     draw(&mut vcx);
     assert_eq!(size(), before, "the Shift drag sent nothing");
-    let _ = std::fs::remove_dir_all(&home);
+    std::fs::remove_dir_all(&home).ok();
 }
 
 fn engine_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, y: isize) -> String {
@@ -959,7 +959,7 @@ async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
     assert_eq!(&got[..before], &want[..]);
     assert_eq!(&got[before..before + 3], b"\x1b[M", "a mouse report");
     assert_eq!(got.len(), before + 12, "one press and one release: {got:?}");
-    let _ = std::fs::remove_dir_all(&home);
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// At a prompt the shell marks (OSC 133), the first ⌘A selects only the

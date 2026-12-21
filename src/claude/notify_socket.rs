@@ -280,7 +280,7 @@ impl NotifyListener {
             let ours = std::fs::symlink_metadata(&path)
                 .is_ok_and(|m| m.file_type().is_socket() && (m.dev(), m.ino()) == id);
             if ours {
-                let _ = std::fs::remove_file(&path);
+                std::fs::remove_file(&path).ok();
             }
             e
         };
@@ -333,10 +333,10 @@ impl Drop for NotifyListener {
             // Wake the blocking accept, which then sees the flag, and
             // remove our file.
             let woke = UnixStream::connect(&self.path).is_ok();
-            let _ = std::fs::remove_file(&self.path);
+            std::fs::remove_file(&self.path).ok();
             if woke {
                 if let Some(thread) = thread {
-                    let _ = thread.join();
+                    thread.join().ok();
                 }
             }
         }
@@ -430,7 +430,7 @@ fn read_event(mut stream: UnixStream) -> Option<NotifyEvent> {
         }
         // macOS refuses the option (EINVAL) once the peer has closed; a
         // read then returns at once, so the error is ignored.
-        let _ = stream.set_read_timeout(Some(left));
+        stream.set_read_timeout(Some(left)).ok();
         let n = match stream.read(&mut chunk) {
             Ok(0) => break None,
             Ok(n) => n,
@@ -558,7 +558,7 @@ mod tests {
     impl Home {
         fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("kxu-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             Home(dir)
         }
@@ -566,7 +566,7 @@ mod tests {
 
     impl Drop for Home {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -577,7 +577,7 @@ mod tests {
     fn send(path: &Path, bytes: &[u8]) {
         use std::io::Write as _;
         if let Ok(mut s) = UnixStream::connect(path) {
-            let _ = s.write_all(bytes);
+            s.write_all(bytes).ok();
         }
     }
 

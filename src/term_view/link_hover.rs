@@ -421,7 +421,7 @@ impl TerminalView {
         self.links.pending = Some(cx.spawn(
             async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let resolved = resolving.await;
-                let _ = this.update(cx, |view, cx| {
+                this.update(cx, |view, cx| {
                     let now = cx.background_executor().now();
                     for (key, real) in &resolved {
                         view.links.cache.put(key.clone(), real.clone(), now);
@@ -443,7 +443,8 @@ impl TerminalView {
                         cx.notify();
                     }
                     view.preview_follow(cx);
-                });
+                })
+                .ok();
             },
         ));
     }

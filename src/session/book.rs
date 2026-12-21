@@ -646,7 +646,7 @@ impl SaverCore {
             .spawn(move || {
                 let write = |n: &str, b: &[u8]| scrollback_file::write(&data, n, b);
                 run_files(jobs, generation, limits, &write, deadline, &mut |id, o| {
-                    let _ = tx.send((id, o));
+                    tx.send((id, o)).ok();
                 });
             });
         let mut results = Vec::with_capacity(count);
@@ -862,12 +862,12 @@ mod tests {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
     fn setup(tag: &str) -> (TempDir, DataPaths) {
         let dir = std::env::temp_dir().join(format!("kimbo-book-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let data = DataPaths::for_home(&dir);
         (TempDir(dir), data)

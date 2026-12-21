@@ -220,12 +220,12 @@ mod tests {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
     fn setup(tag: &str) -> (TempDir, DataPaths) {
         let dir = std::env::temp_dir().join(format!("kimbo-ksb-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         let p = DataPaths::for_home(&dir);
         (TempDir(dir), p)

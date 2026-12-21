@@ -49,7 +49,7 @@ const KEEPS_RUNNING: [&str; 2] = [
 fn watch_quit(cx: &mut App) -> Subscription {
     cx.on_app_quit(|_| {
         println!("{QUIT_MARKER}");
-        let _ = std::io::stdout().flush();
+        std::io::stdout().flush().ok();
         async {}
     })
 }
@@ -107,11 +107,11 @@ async fn busy_quit(window: WindowHandle<KimboWindow>, confirmed: bool, cx: &mut 
         .expect("window open");
     let Some(dialog) = dialog else {
         println!("no confirm dialog for a busy Quit");
-        let _ = std::io::stdout().flush();
+        std::io::stdout().flush().ok();
         support::exit(6);
     };
     println!("{ASKED_MARKER}");
-    let _ = std::io::stdout().flush();
+    std::io::stdout().flush().ok();
     cx.update(|cx| dialog.update(cx, |d, cx| d.answer(confirmed, cx)));
 }
 
@@ -121,7 +121,7 @@ fn child(name: &str) -> ! {
     std::thread::spawn(|| {
         std::thread::sleep(CHILD_TIMEOUT);
         println!("{STILL_RUNNING_MARKER} after {CHILD_TIMEOUT:?}");
-        let _ = std::io::stdout().flush();
+        std::io::stdout().flush().ok();
         support::exit(3);
     });
     // The app's own builder, so the quit mode under test is the app's.
@@ -147,7 +147,7 @@ fn child(name: &str) -> ! {
                 wait(cx, 2000).await;
                 let open_windows = cx.update(|cx| cx.windows().len());
                 println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
-                let _ = std::io::stdout().flush();
+                std::io::stdout().flush().ok();
                 support::exit(if open_windows == 1 { 0 } else { 4 });
             }
             "busy_quit_asks_then_quits_on_confirm" => {
@@ -160,7 +160,7 @@ fn child(name: &str) -> ! {
                 wait(cx, 2000).await;
                 let open_windows = cx.update(|cx| cx.windows().len());
                 println!("{STILL_RUNNING_MARKER} with {open_windows} window(s)");
-                let _ = std::io::stdout().flush();
+                std::io::stdout().flush().ok();
                 support::exit(if open_windows == 1 { 0 } else { 4 });
             }
             other => {

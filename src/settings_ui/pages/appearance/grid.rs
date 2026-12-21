@@ -504,7 +504,7 @@ fn pick(slug: &str, cx: &mut App) {
 }
 
 fn redraw(view: &WeakEntity<SettingsView>, cx: &mut App) {
-    let _ = view.update(cx, |_, cx| cx.notify());
+    view.update(cx, |_, cx| cx.notify()).ok();
 }
 
 /// A click on the X of `slug`: arms it, or uninstalls when armed.

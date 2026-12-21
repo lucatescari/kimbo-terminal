@@ -43,6 +43,7 @@
 //!
 //! Nothing here runs anything from Claude's folder.
 
+use crate::log_err::ResultExt;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -428,12 +429,12 @@ fn write_atomic_checked(
         }
         std::fs::rename(&tmp, path)?;
         if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
+            d.sync_all().log_err();
         }
         Ok(true)
     })();
     if !matches!(written, Ok(true)) {
-        let _ = std::fs::remove_file(&tmp);
+        std::fs::remove_file(&tmp).ok();
     }
     written
 }
@@ -1454,7 +1455,7 @@ mod tests {
                 std::process::id(),
                 N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(dir.join(".claude")).unwrap();
             std::fs::create_dir_all(dir.join("sidecars")).unwrap();
             for name in [NOTIFY_SIDECAR, STATUSLINE_SIDECAR] {
@@ -1478,7 +1479,7 @@ mod tests {
 
     impl Drop for Home {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
             set_before_rename(None);
         }
     }

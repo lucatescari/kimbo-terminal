@@ -566,7 +566,9 @@ fn ask_in(window: WindowHandle<KimboWindow>, request: OpenRequest, cx: &mut App)
                         let opening = open_fresh_window_at(request.dir, cx);
                         cx.spawn(async move |_, cx| match opening.await {
                             Ok(window) if may_activate() => {
-                                let _ = window.update(cx, |_, window, _| window.activate_window());
+                                window
+                                    .update(cx, |_, window, _| window.activate_window())
+                                    .ok();
                             }
                             Ok(_) => {}
                             Err(error) => log::error!("could not open a window: {error:#}"),
@@ -645,7 +647,9 @@ fn open_all(requests: Vec<OpenRequest>, cx: &mut App) -> Task<()> {
                     let opening = cx.update(|cx| open_fresh_window_at(request.dir, cx));
                     match opening.await {
                         Ok(window) if may_activate() => {
-                            let _ = window.update(cx, |_, window, _| window.activate_window());
+                            window
+                                .update(cx, |_, window, _| window.activate_window())
+                                .ok();
                         }
                         Ok(_) => {}
                         Err(error) => log::error!("could not open a window: {error:#}"),

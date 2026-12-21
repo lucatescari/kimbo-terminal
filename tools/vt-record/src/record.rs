@@ -46,7 +46,7 @@ impl RawMode {
         };
         let mut raw = saved.clone();
         raw.make_raw();
-        let _ = rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &raw);
+        rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &raw).ok();
         Self { saved: Some(saved) }
     }
 }
@@ -54,11 +54,12 @@ impl RawMode {
 impl Drop for RawMode {
     fn drop(&mut self) {
         if let Some(saved) = &self.saved {
-            let _ = rustix::termios::tcsetattr(
+            rustix::termios::tcsetattr(
                 std::io::stdin(),
                 rustix::termios::OptionalActions::Now,
                 saved,
-            );
+            )
+            .ok();
         }
     }
 }
@@ -128,15 +129,15 @@ pub fn record(opts: &Options) -> Result<i32, String> {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let _ = stdout.write_all(&buf[..n]);
-                    let _ = stdout.flush();
+                    stdout.write_all(&buf[..n]).ok();
+                    stdout.flush().ok();
                     if out_tx.send(Event::Output(buf[..n].to_vec())).is_err() {
                         break;
                     }
                 }
             }
         }
-        let _ = out_tx.send(Event::Eof);
+        out_tx.send(Event::Eof).ok();
     });
 
     // Input: from the terminal to the program.
@@ -174,7 +175,7 @@ pub fn record(opts: &Options) -> Result<i32, String> {
                 }
                 last = now;
                 if let Ok(m) = master.lock() {
-                    let _ = m.resize(pty_size(now));
+                    m.resize(pty_size(now)).ok();
                 }
                 if resize_tx.send(Event::Resize(now.0, now.1)).is_err() {
                     break;

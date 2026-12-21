@@ -92,9 +92,9 @@ pub fn start(cx: &mut App) {
                 .iter()
                 .any(|p| is_settings_file(p, &filter_dirs))
             {
-                let _ = event_poke.send(Poke::File);
+                event_poke.send(Poke::File).ok();
             } else if event.paths.iter().any(|p| filter_dirs.contains(p)) {
-                let _ = event_poke.send(Poke::Dir);
+                event_poke.send(Poke::Dir).ok();
             }
         }
         Err(error) => log::warn!("settings hot reload: {error}"),
@@ -135,7 +135,7 @@ pub fn start(cx: &mut App) {
                 // A failed save is not looked at again here: its retry
                 // (with a backoff, in the store) writes and so brings an
                 // event of its own.
-                let _ = poke.send(Poke::File);
+                poke.send(Poke::File).ok();
             }
         }
     });
@@ -369,6 +369,6 @@ mod tests {
         assert!(!is_settings_file(&dir.join("sub/config.toml"), &dirs));
         // The same folder through a non-canonical path (/var vs /private/var).
         assert!(is_settings_file(&tmp.join("sub/../config.toml"), &dirs));
-        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::remove_dir_all(&tmp).ok();
     }
 }
