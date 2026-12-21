@@ -4,8 +4,10 @@
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Task, WeakEntity};
 
+use kimbo_core::panes::PaneId;
+use kimbo_core::session_record::{ClosingWindow, FinalSave};
+
 use super::{Autosave, AUTOSAVE_EVERY};
-use crate::panes::PaneId;
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
 use crate::session::WindowEntry;
 use crate::startup::Startup;
@@ -35,8 +37,6 @@ impl KimboWindow {
         );
         self.autosave = Some(Autosave {
             writer: SessionSaver::writer(cx).expect("installed above"),
-            last: None,
-            closed: false,
             _timer: timer,
         });
         for (id, name, raw_len) in adopted {
@@ -74,29 +74,25 @@ impl KimboWindow {
     /// nothing changed, the window keeps no session, or its final session
     /// is written.
     pub(super) fn record(&mut self, window: BookWindow, force: bool, cx: &mut App) -> bool {
-        let Some(autosave) = self.autosave.as_mut() else {
+        let Some(autosave) = self.autosave.as_ref() else {
             return false;
         };
-        if autosave.closed {
+        // The writer is shared: a closing window must not take the failure
+        // another window has to make up for.
+        if self.workspace.record.finished() {
             return false;
         }
         if autosave.writer.take_failed() {
-            autosave.last = None;
+            self.workspace.record.write_failed();
         }
         let ids: Vec<Vec<PaneId>> = window
             .panes
             .iter()
             .map(|tab| tab.iter().map(|(id, _)| *id).collect())
             .collect();
-        if !force
-            && autosave
-                .last
-                .as_ref()
-                .is_some_and(|(entry, last_ids)| *entry == window.entry && *last_ids == ids)
-        {
+        if !self.workspace.record.changed(&window.entry, ids, force) {
             return false;
         }
-        autosave.last = Some((window.entry.clone(), ids));
         SessionBook::set_window(cx, window);
         true
     }
@@ -140,25 +136,32 @@ impl KimboWindow {
         window: Option<BookWindow>,
         cx: &mut Context<Self>,
     ) {
-        let Some(autosave) = self.autosave.as_ref() else {
-            return;
-        };
-        if autosave.closed {
+        if self.autosave.is_none() {
             return;
         }
         let key = self.key.clone();
-        if SessionBook::has_other_live(cx, &key) {
-            SessionBook::remove_window(cx, &key);
-            if let Some(write) = SessionSaver::save_shape(cx) {
-                write.detach();
-            }
-        } else if let Some(window) = window {
+        let save = self.workspace.record.close(ClosingWindow {
+            has_tabs: window.is_some(),
+            other_session_window: SessionBook::has_other_live(cx, &key),
+            last_window: cx.windows().len() <= 1,
+        });
+        if let (FinalSave::SaveAndWait | FinalSave::SaveInBackground, Some(window)) = (save, window)
+        {
             self.record(window, true, cx);
-            let last_window = cx.windows().len() <= 1;
-            if last_window {
+        }
+        match save {
+            FinalSave::Nothing => {}
+            FinalSave::Leave => {
+                SessionBook::remove_window(cx, &key);
+                if let Some(write) = SessionSaver::save_shape(cx) {
+                    write.detach();
+                }
+            }
+            FinalSave::SaveAndWait => {
                 SessionSaver::save_scrollback(cx, SaveReason::Quit);
                 SessionBook::freeze(cx, &key);
-            } else {
+            }
+            FinalSave::SaveInBackground => {
                 let save = SessionSaver::save_scrollback(cx, SaveReason::WindowClosed);
                 cx.spawn(async move |_, cx: &mut AsyncApp| {
                     if let Some(save) = save {
@@ -169,9 +172,7 @@ impl KimboWindow {
                 .detach();
             }
         }
-        if let Some(autosave) = self.autosave.as_mut() {
-            autosave.closed = true;
-        }
+        self.workspace.record.finish();
     }
 
     /// [`KimboWindow::autosave`], not waited for.

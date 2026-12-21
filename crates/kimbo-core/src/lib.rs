@@ -10,6 +10,7 @@ pub mod grid;
 pub mod names;
 pub mod panes;
 pub mod session;
+pub mod session_record;
 pub mod settings;
 pub mod text;
 pub mod themes;
