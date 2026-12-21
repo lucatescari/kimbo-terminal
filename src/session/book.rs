@@ -23,12 +23,12 @@ use gpui::{App, AsyncApp, Task};
 
 use super::ansi::{serialise_with, MAX_PANE_BYTES};
 use super::scrollback_file::{self, SESSIONS_DIR};
+use super::SessionWriter;
 use super::{SessionFile, WindowEntry, SESSION_VERSION};
 use crate::data::DataPaths;
 use crate::engine::TerminalEngine;
 use crate::pane::PaneHandle;
-use crate::panes::PaneId;
-use crate::startup::SessionWriter;
+use kimbo_core::panes::PaneId;
 
 /// How often changed panes' scrollback is saved.
 pub const SCROLLBACK_EVERY: Duration = Duration::from_secs(60);

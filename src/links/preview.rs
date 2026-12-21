@@ -14,9 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{point, px, Bounds, Image, ImageFormat, Pixels, Point, RenderImage, Size};
-
-use crate::look::metrics::{PREVIEW_GAP, PREVIEW_MARGIN, PREVIEW_MAX_EDGE};
+use gpui::{Image, ImageFormat, RenderImage};
 
 /// The largest file a preview reads.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -136,33 +134,6 @@ pub fn decode(
         return Err(PreviewError::Decode);
     }
     Ok(decoded)
-}
-
-/// The thumbnail's size for an image of `w` x `h` pixels: its longest edge
-/// at most [`PREVIEW_MAX_EDGE`], never enlarged.
-pub fn thumb_size(w: f32, h: f32) -> Size<Pixels> {
-    let longest = w.max(h).max(1.0);
-    let scale = (PREVIEW_MAX_EDGE / longest).min(1.0);
-    gpui::size(px((w * scale).round()), px((h * scale).round()))
-}
-
-/// Where a preview of `size` goes for the link at `link` in a window of
-/// `window`: centred over the link, [`PREVIEW_GAP`] above it, or below it
-/// when there is no room above, kept [`PREVIEW_MARGIN`] inside the window.
-pub fn place(link: Bounds<Pixels>, size: Size<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
-    let (w, h) = (f32::from(size.width), f32::from(size.height));
-    let (ww, wh) = (f32::from(window.width), f32::from(window.height));
-    let centre = f32::from(link.origin.x) + f32::from(link.size.width) / 2.0;
-    let left = (centre - w / 2.0).min(ww - w - PREVIEW_MARGIN);
-    let top_of_link = f32::from(link.origin.y);
-    let bottom_of_link = top_of_link + f32::from(link.size.height);
-    let above = top_of_link - PREVIEW_GAP - h;
-    let top = if above >= PREVIEW_MARGIN {
-        above
-    } else {
-        (bottom_of_link + PREVIEW_GAP).min(wh - h - PREVIEW_MARGIN)
-    };
-    point(px(left.max(PREVIEW_MARGIN)), px(top.max(PREVIEW_MARGIN)))
 }
 
 /// The image's width, height and frame count from its header.
@@ -310,11 +281,6 @@ fn webp_size(b: &[u8]) -> Option<(u32, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
-
-    fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
-    }
 
     /// A FIFO named like an image (no writer) is refused at once, not
     /// waited on.
@@ -347,28 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn place_above_else_below_inside_the_window() {
-        let image = size(px(200.0), px(150.0));
-        let window = size(px(800.0), px(600.0));
-        assert_eq!(
-            place(bounds(100.0, 300.0, 80.0, 20.0), image, window),
-            point(px(40.0), px(138.0))
-        );
-        assert_eq!(
-            place(bounds(100.0, 40.0, 80.0, 20.0), image, window).y,
-            px(72.0)
-        );
-        assert_eq!(
-            place(bounds(760.0, 300.0, 80.0, 20.0), image, window).x,
-            px(800.0 - 200.0 - 8.0)
-        );
-        assert_eq!(
-            place(bounds(0.0, 300.0, 80.0, 20.0), image, window).x,
-            px(8.0)
-        );
-    }
-
-    #[test]
     fn sniff_takes_bitmaps_only() {
         assert_eq!(sniff(b"\x89PNG\r\n\x1a\nrest"), Some(ImageFormat::Png));
         assert_eq!(sniff(&[0xff, 0xd8, 0xff, 0xe0, 0]), Some(ImageFormat::Jpeg));
@@ -388,13 +332,6 @@ mod tests {
         assert!(!is_previewable(Path::new("c.svg")));
         assert!(!is_previewable(Path::new("d")));
         assert!(!is_previewable(Path::new("/x/.png")));
-    }
-
-    #[test]
-    fn thumbnails_shrink_to_the_longest_edge_only() {
-        assert_eq!(thumb_size(720.0, 360.0), size(px(360.0), px(180.0)));
-        assert_eq!(thumb_size(100.0, 900.0), size(px(40.0), px(360.0)));
-        assert_eq!(thumb_size(4.0, 4.0), size(px(4.0), px(4.0)));
     }
 
     fn png_header(w: u32, h: u32) -> Vec<u8> {

@@ -29,8 +29,6 @@ use regex::Regex;
 use sentry::protocol::Event;
 use sentry::ClientOptions;
 
-use crate::data::DataPaths;
-
 /// Sentry ingest DSN, the same as Kimbo 1's. A
 /// client DSN is a write-only ingest key, safe to embed.
 pub const SENTRY_DSN: &str = "https://91e26e0fae89dda62952208d70b71c94@o4511292110536704.ingest.de.sentry.io/4511529624076368";
@@ -40,19 +38,6 @@ pub const ENVIRONMENT: &str = "production";
 
 /// What replaces a redacted value.
 const REDACTED: &str = "[redacted]";
-
-/// Whether the user opted in, from the settings as they are at launch
-/// (config.toml). Off when there is no `HOME`.
-pub fn enabled_at_launch(data: Option<&DataPaths>) -> bool {
-    data.map(|d| {
-        crate::settings::model::load(d)
-            .settings
-            .config
-            .telemetry
-            .enabled
-    })
-    .unwrap_or(false)
-}
 
 /// The client options: never default PII, `kimbo@<version>`, the
 /// environment, [`scrub`] before every send. The DSN only when `enabled`;

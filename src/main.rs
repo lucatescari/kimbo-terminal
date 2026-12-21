@@ -26,8 +26,14 @@ fn main() {
             // it on applies after a restart, off applies at once). Off: no client, nothing sent. On:
             // scrubbed panic reports only, no native crash reporter. The
             // guard lives as long as the app.
-            let data = kimbo::data::DataPaths::from_env();
-            let enabled = kimbo::telemetry::enabled_at_launch(data.as_ref());
+            // As config.toml says at launch; off when there is no `HOME`.
+            let enabled = kimbo::data::DataPaths::from_env().is_some_and(|d| {
+                kimbo::settings::model::load(&d)
+                    .settings
+                    .config
+                    .telemetry
+                    .enabled
+            });
             let _telemetry = kimbo::telemetry::init(enabled);
             kimbo::run()
         }

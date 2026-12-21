@@ -21,7 +21,7 @@ use kimbo_config::AppConfig;
 #[cfg(test)]
 use kimbo_config::JsonTheme;
 
-use crate::session::{self, SessionFile};
+use kimbo_core::session::{self, SessionFile};
 
 pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
@@ -413,7 +413,7 @@ impl DataPaths {
         if theme_slug(slug).as_deref() != Some(slug) {
             return Err(ImportError::BadName);
         }
-        if crate::themes::builtin::is_builtin(slug) {
+        if kimbo_core::themes::is_builtin(slug) {
             return Err(ImportError::Builtin(slug.to_string()));
         }
         if bytes.len() as u64 > MAX_THEME_BYTES {

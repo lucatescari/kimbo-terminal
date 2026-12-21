@@ -12,6 +12,7 @@
 //! [`EngineCaps`] says an engine supports.
 
 #[doc(hidden)]
+pub mod ansi;
 pub mod conformance;
 pub mod keys;
 mod kimbo;
