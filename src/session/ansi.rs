@@ -79,7 +79,10 @@ pub fn serialise_with(
 }
 
 struct ChunkedRows<'a, 'b> {
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the engine borrow callback, used in this one struct"
+    )]
     with_engine: RefCell<&'a mut dyn FnMut(&mut dyn FnMut(&dyn TerminalEngine))>,
     uris: &'b RefCell<HashMap<u32, Option<String>>>,
     lo: isize,

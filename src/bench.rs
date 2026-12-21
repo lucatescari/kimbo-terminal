@@ -76,7 +76,10 @@ use crate::engine::EngineKind;
 use crate::term_view::TerminalLaunch;
 use crate::KimboWindow;
 
-#[allow(clippy::all)]
+#[allow(
+    clippy::all,
+    reason = "kimbo-vt's bench inputs, linted with that crate"
+)]
 #[path = "../crates/kimbo-vt/benches/inputs.rs"]
 mod inputs;
 

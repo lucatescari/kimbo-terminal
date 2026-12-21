@@ -1083,10 +1083,10 @@ mod notify_socket {
             .as_millis() as u64
     }
 
-    // Why: SPAWNS is held while the window opens (its shell spawns, an
-    // await): other tests only wait on another thread, nothing here
-    // awaits a task that needs the lock.
-    #[allow(clippy::await_holding_lock)]
+    #[expect(
+        clippy::await_holding_lock,
+        reason = "SPAWNS is held while the window opens; nothing awaited here needs the lock"
+    )]
     /// The app over a short temp home with the notify socket started and
     /// the monitor on a fixture table; Claude runs in the first pane.
     async fn app_with_socket(

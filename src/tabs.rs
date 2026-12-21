@@ -637,7 +637,10 @@ impl Tabs {
     /// ([`crate::session::restore::MAX_RESTORED_PANES`] in all): the tree
     /// keeps only its first `panes_left` leaves ([`keep_leaves`]), which
     /// are taken off it; with none left it is an error and nothing spawns.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a restored tab is built from its session entry, budgets, look and window context"
+    )]
     pub fn restore_tab(
         &mut self,
         entry: &crate::session::TabEntry,
@@ -757,7 +760,10 @@ impl Tabs {
     /// A tab built from `shape`, one pane per leaf (`leaves`: its folder
     /// and what its engine is fed first, in leaf order). Not yet in the
     /// row ([`Self::place`]). On error the panes started so far end.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a tab is built from its saved shape, leaves, names and window context"
+    )]
     fn build_tab(
         &mut self,
         shape: &crate::session::ShapeNode,
@@ -855,7 +861,10 @@ impl Tabs {
 
     /// The view and head data for a pane just spawned as `pane_id` in tab
     /// `tab`, running `shell` (its basename), subscribed to its events.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a pane slot is built from its ids, pane, shell, font, look and window context"
+    )]
     fn make_slot(
         tab: TabId,
         pane_id: PaneId,
@@ -963,7 +972,10 @@ impl Tabs {
     /// Puts a new pane (its own shell in `cwd`, running `command` first,
     /// at the grid its half will hold) in the second half of pane
     /// `target` of tab `ix`, split in `direction`; the group focuses it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a split takes its target, direction, launch and window context"
+    )]
     fn split_pane(
         &mut self,
         ix: usize,

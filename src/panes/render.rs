@@ -199,7 +199,10 @@ impl Render for DividerDragView {
 /// of them may be drawn in a deferred layer above it.
 // The window's state, passed field by field so the borrow of `tabs` stays
 // apart from the rest.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pane area is drawn from the tabs, look, focus, drag and overlay state"
+)]
 pub(crate) fn pane_area(
     tabs: &Tabs,
     look: &Look,

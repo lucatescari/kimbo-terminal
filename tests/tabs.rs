@@ -333,7 +333,10 @@ async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
                 "memory dropped from {before} to {after} bytes, less than 65 %"
             );
         }
-        #[allow(unreachable_patterns)]
+        #[allow(
+            unreachable_patterns,
+            reason = "reachable only with the engine-alacritty feature"
+        )]
         other => println!(
             "note: memory assertion skipped on {other:?}: its hibernate() compresses nothing \
              ({before} -> {after} bytes); the row cache was dropped and hibernate() ran"

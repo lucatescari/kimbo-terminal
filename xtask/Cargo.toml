@@ -8,3 +8,6 @@ description = "Kimbo's project tasks: verify, the git hooks and the Claude Code 
 
 [dependencies]
 anyhow.workspace = true
+
+[lints]
+workspace = true

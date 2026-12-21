@@ -23,7 +23,6 @@ static NEXT_SPLIT: AtomicU32 = AtomicU32::new(1);
 pub struct PaneId(pub u32);
 
 impl PaneId {
-    #[allow(clippy::should_implement_trait)]
     pub fn next() -> PaneId {
         PaneId(NEXT_PANE.fetch_add(1, Ordering::Relaxed))
     }
@@ -34,7 +33,6 @@ impl PaneId {
 pub struct SplitId(pub u32);
 
 impl SplitId {
-    #[allow(clippy::should_implement_trait)]
     pub fn next() -> SplitId {
         SplitId(NEXT_SPLIT.fetch_add(1, Ordering::Relaxed))
     }

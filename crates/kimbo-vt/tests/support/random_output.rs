@@ -2,7 +2,10 @@
 //! terminals realistic, deterministic streams (`compress.rs`, `render.rs`):
 //! styled words, OSC 8 links with and without an `id=`, wide characters,
 //! grapheme clusters, prompts, and the screen operations around them.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by many test binaries, each uses part of it"
+)]
 
 /// A small xorshift generator: the same output on every run.
 pub struct Rng(pub u64);

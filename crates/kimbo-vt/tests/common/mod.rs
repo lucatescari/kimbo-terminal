@@ -12,7 +12,10 @@
 //! `shell_redraws_prompt = .true` (libghostty-vt's C API and Kimbo's
 //! default turn it off), so these turn it on.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by many test binaries, each uses part of it"
+)]
 
 use kimbo_vt::osc::Redraw;
 use kimbo_vt::Color;
@@ -34,7 +37,6 @@ pub fn term(cols: u16, rows: u16) -> Terminal {
 
 /// A terminal that keeps no scrollback (Ghostty's `max_scrollback_bytes = 0`).
 // The struct update keeps this working when `Config` gains fields.
-#[allow(clippy::needless_update)]
 pub fn term_no_scrollback(cols: u16, rows: u16) -> Terminal {
     Terminal::new(
         cols,

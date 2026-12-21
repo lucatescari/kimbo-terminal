@@ -73,7 +73,13 @@ enum State {
     /// Wanted; the view has not started its decode yet.
     Wanted(Arc<KittyImage>),
     /// Held only so the decode runs: dropping a `Task` cancels it.
-    Decoding(#[allow(dead_code)] Task<()>),
+    Decoding(
+        #[expect(
+            dead_code,
+            reason = "held only so the decode runs: dropping a Task cancels it"
+        )]
+        Task<()>,
+    ),
     Ready(Arc<RenderImage>),
     /// The decode refused it: not tried again for this generation.
     Failed,

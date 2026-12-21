@@ -24,7 +24,6 @@ use kimbo_vt::{Config, DumpCell, GraphemeWidthMethod, Mode, Terminal};
 
 /// A terminal keeping `lines` of scrollback.
 // The struct update keeps this working when `Config` gains fields.
-#[allow(clippy::needless_update)]
 fn term_with_scrollback(cols: u16, rows: u16, lines: usize) -> Terminal {
     Terminal::new(
         cols,

@@ -2,6 +2,8 @@
 //! CI all run. See `cargo xtask help`.
 
 mod cmd;
+#[cfg(test)]
+mod lints;
 mod packages;
 mod targets;
 mod verify;

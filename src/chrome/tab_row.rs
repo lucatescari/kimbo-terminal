@@ -333,7 +333,10 @@ fn close_slot(button: Option<AnyElement>, fading: Option<(f32, &Look)>) -> Div {
 }
 
 // The row's per-frame state, passed through as is.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one tab is drawn from its slot, drag, rename and motion state and the window"
+)]
 fn tab(
     tabs: &Tabs,
     ix: usize,

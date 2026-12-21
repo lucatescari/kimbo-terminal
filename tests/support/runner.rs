@@ -15,7 +15,10 @@
 //! `cargo test NAME` passes `NAME` to every test target, so failing here
 //! would break every filtered `cargo test` run that targets another file.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by many test binaries, each uses part of it"
+)]
 
 /// libtest flags whose value is the next argument (unless written
 /// `--flag=value`).

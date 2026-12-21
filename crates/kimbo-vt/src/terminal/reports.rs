@@ -131,7 +131,10 @@ pub(crate) enum ReportState {
     Set = 1,
     Reset = 2,
     /// Mirrors Ghostty's `Report.State`; no mode reports it.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "mirrors Ghostty's Report.State; no mode reports it"
+    )]
     PermanentlySet = 3,
     PermanentlyReset = 4,
 }

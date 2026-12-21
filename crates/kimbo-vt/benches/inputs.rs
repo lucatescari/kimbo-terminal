@@ -3,7 +3,10 @@
 //! `tools/vt-reference/benches/engines.rs` (through `#[path]`) and the
 //! memory example in `tools/vt-reference`, so every engine sees the same
 //! bytes.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by the benches and the app's bench, each uses part of it"
+)]
 
 /// 16 MiB, the size of the parse benchmarks.
 pub const PARSE_BYTES: usize = 16 << 20;
