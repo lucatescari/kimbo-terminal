@@ -1,6 +1,10 @@
 //! `cargo xtask install-hooks`: a pre-commit and a pre-push git hook, each
 //! one line that calls back into xtask, so the checks they run change with
-//! the code and never need installing again.
+//! the code and never need installing again. Both run only the fast
+//! checks: git opens the connection to the remote before pre-push starts, and
+//! GitHub closes an SSH connection that stays quiet for long, so a pre-push
+//! that ran the test suites would make the push fail. pre-push still matters:
+//! a rebase or a merge makes commits without running pre-commit.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +12,7 @@ const MARK: &str = "# Installed by cargo xtask install-hooks.";
 
 pub const HOOKS: &[(&str, &str)] = &[
     ("pre-commit", "cargo xtask verify --changed --fast"),
-    ("pre-push", "cargo xtask verify --changed"),
+    ("pre-push", "cargo xtask verify --changed --fast"),
 ];
 
 pub fn script(command: &str) -> String {
@@ -84,6 +88,10 @@ mod tests {
         let pre_commit = std::fs::read_to_string(dir.join("pre-commit")).expect("pre-commit");
         assert_eq!(
             pre_commit,
+            "#!/bin/sh\n# Installed by cargo xtask install-hooks.\nexec cargo xtask verify --changed --fast\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("pre-push")).expect("pre-push"),
             "#!/bin/sh\n# Installed by cargo xtask install-hooks.\nexec cargo xtask verify --changed --fast\n"
         );
         #[cfg(unix)]

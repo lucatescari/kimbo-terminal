@@ -39,8 +39,10 @@ Claude Code runs the hooks in `.claude/settings.json` (`cargo xtask hook`):
 
 A block explains itself. Fix the cause; never route around a hook.
 `KIMBO_HOOKS=off` turns them off for a person who needs to.
-`cargo xtask install-hooks` adds git hooks for people: pre-commit runs
-`verify --changed --fast`, pre-push `verify --changed`.
+`cargo xtask install-hooks` adds git hooks for people: pre-commit and
+pre-push run `verify --changed --fast`. Run `verify --changed` yourself
+before you push; a pre-push that ran the tests would outlast GitHub's
+SSH timeout.
 
 ## Testing: prove the behaviour, not the call
 
