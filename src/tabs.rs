@@ -879,6 +879,10 @@ impl Tabs {
                 this.open_terminal_menu(view, *at, cx);
                 return;
             }
+            if *event == TerminalEvent::Typed {
+                this.on_typed(cx);
+                return;
+            }
             let window_active = window.is_window_active();
             this.tabs_mut()
                 .on_terminal_event(tab, pane_id, event, window_active, cx);
@@ -1452,6 +1456,8 @@ impl Tabs {
             TerminalEvent::PromptJumpUnavailable => {}
             // The window opens the menu (`KimboWindow::open_terminal_menu`).
             TerminalEvent::ContextMenu(_) => {}
+            // The window tells its mascot (`KimboWindow::on_typed`).
+            TerminalEvent::Typed => {}
         }
     }
 

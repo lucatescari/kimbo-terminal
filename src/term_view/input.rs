@@ -268,9 +268,7 @@ impl TerminalView {
         let mut out = Vec::new();
         let wrote = self.pane.engine().encode_key(&input, &mut out);
         if wrote {
-            // A key the program gets (typed text included): the mascot
-            // wakes and counts it.
-            crate::mascot::emit(cx, crate::mascot::KimboEvent::Typed);
+            cx.emit(super::TerminalEvent::Typed);
         }
         if wrote && types_plain_text(&input, &out) {
             // Left to propagate: gpui hands it to the input context, which

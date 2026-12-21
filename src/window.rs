@@ -524,7 +524,6 @@ impl KimboWindow {
                     this.open_settings(Some(SettingsPage::Kimbo), window, cx)
                 }
             });
-        crate::mascot::view::register(cx, window.window_handle().window_id(), &mascot);
         // The first window schedules the updater's launch check.
         crate::updater::state::window_opened(cx);
         let mut tabs = Tabs::new();
@@ -1990,6 +1989,12 @@ impl KimboWindow {
     /// no terminal.
     pub fn status_text(&self) -> Option<&(String, String)> {
         self.status_shown.as_ref()
+    }
+
+    /// A key reached a terminal in this window: its mascot counts it.
+    pub(crate) fn on_typed(&mut self, cx: &mut Context<Self>) {
+        self.mascot
+            .update(cx, |m, cx| m.event(crate::mascot::KimboEvent::Typed, cx));
     }
 
     /// Shows `toast` in this window. A fifth live toast drops the oldest.

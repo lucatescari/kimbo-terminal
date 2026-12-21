@@ -20,7 +20,6 @@ use gpui::{
     BoxShadow, Context, Corners, CursorStyle, DispatchPhase, Div, ElementId, Entity, Font,
     FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Point, RenderImage, Rgba, Role, SharedString, Task, TextRun, WeakEntity, Window,
-    WindowId,
 };
 use kimbo_config::look::Corner;
 
@@ -65,41 +64,16 @@ const LINE_NORMAL: f32 = 1.2;
 /// window.
 const SLOW_LOOP_FPS: f32 = 15.0;
 
-/// The mascots of the open windows.
+/// Whether new windows greet, and how often they asked (test seams).
 #[derive(Default)]
 struct MascotBus {
     /// Windows opened from now on do not greet (test seam).
     greetings_off: bool,
     /// How often a window asked whether it greets (test seam).
     app_start_asks: usize,
-    mascots: Vec<(WindowId, WeakEntity<Mascot>)>,
 }
 
 impl gpui::Global for MascotBus {}
-
-/// Registers `mascot` as window `id`'s.
-pub(crate) fn register(cx: &mut App, id: WindowId, mascot: &Entity<Mascot>) {
-    let bus = cx.default_global::<MascotBus>();
-    bus.mascots.retain(|(_, m)| m.upgrade().is_some());
-    bus.mascots.push((id, mascot.downgrade()));
-}
-
-/// Sends `event` to the active window's mascot only; nothing without an
-/// active Kimbo window.
-pub fn emit(cx: &mut App, event: KimboEvent) {
-    let Some(id) = cx.active_window().map(|w| w.window_id()) else {
-        return;
-    };
-    let mascot = cx.try_global::<MascotBus>().and_then(|bus| {
-        bus.mascots
-            .iter()
-            .find(|(w, _)| *w == id)
-            .and_then(|(_, m)| m.upgrade())
-    });
-    if let Some(mascot) = mascot {
-        mascot.update(cx, |m, cx| m.event(event, cx));
-    }
-}
 
 /// Whether a window opening now greets ([`KimboEvent::AppStart`]). Every
 /// window greets once when it opens.
