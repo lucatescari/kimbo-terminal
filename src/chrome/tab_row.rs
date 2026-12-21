@@ -14,13 +14,14 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    div, point, px, size, svg, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div,
-    Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Role, Stateful, Transformation, Window,
+    div, point, px, size, svg, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context,
+    Div, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Role, Stateful,
+    Transformation, Window,
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
 use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
-use super::tab_rename::{self, TabRename};
+use super::tab_rename::{self, RenameHandlers, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::with_chord;
 use crate::look::metrics::{
@@ -34,7 +35,35 @@ use crate::look::{text, Icon, Look, TokenKey};
 use crate::tab_drag::{TabStrip, ARROW_BUTTON};
 use crate::tabs::{TabDot, Tabs};
 use crate::ui::probe::Probe;
-use crate::{CloseTab, KimboWindow, NewTab};
+use crate::{CloseTab, NewTab};
+
+/// What the tab row's controls do on its view `V`.
+pub struct TabRowHandlers<V> {
+    /// The pointer entered (`true`) or left tab `ix`.
+    pub hover: fn(&mut V, usize, bool, &mut Context<V>),
+    /// A press on tab `ix` at window x: its release selects the tab.
+    pub press: fn(&mut V, usize, f32),
+    /// A double click on tab `ix`: start renaming it.
+    pub rename: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    /// A right click on tab `ix` at a window position: open its menu.
+    pub menu: fn(&mut V, usize, Point<Pixels>, &mut Context<V>),
+    /// A click on tab `ix`'s close button.
+    pub close: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    /// A click on an overflow arrow (`true`: the right one).
+    pub scroll: fn(&mut V, bool, &mut Context<V>),
+    /// The tab list scrolled.
+    pub wheel: fn(&mut V, &mut Context<V>),
+    /// The rename field's handlers.
+    pub edit: RenameHandlers<V>,
+}
+
+impl<V> Clone for TabRowHandlers<V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<V> Copy for TabRowHandlers<V> {}
 
 /// Test lookup key of a closed tab while it shrinks out.
 pub const TAB_CLOSING: &str = "tab-closing";
@@ -337,14 +366,15 @@ fn close_slot(button: Option<AnyElement>, fading: Option<(f32, &Look)>) -> Div {
     clippy::too_many_arguments,
     reason = "one tab is drawn from its slot, drag, rename and motion state and the window"
 )]
-fn tab(
+fn tab<V: 'static>(
     tabs: &Tabs,
     ix: usize,
     slot: &Slot,
     dragging: bool,
     look: &Look,
     editor: Option<Stateful<Div>>,
-    root: &Entity<KimboWindow>,
+    root: &Entity<V>,
+    on: TabRowHandlers<V>,
     window: &Window,
     motion: Motion,
     cx: &App,
@@ -389,15 +419,9 @@ fn tab(
         .opacity(slot.close)
         .hover(move |style| style.bg(close_hover))
         .child(icon(Icon::Close, px(TAB_CLOSE_ICON), fg3))
-        // The click that brought the window to the front closes
-        // nothing: the button may only have shown under it then.
         .on_click(move |_, window, cx| {
             on_close
-                .update(cx, |this, cx| {
-                    if !this.activating_press() {
-                        this.request_close_tab_at(ix, window, cx);
-                    }
-                })
+                .update(cx, |this, cx| (on.close)(this, ix, window, cx))
                 .ok();
         })
         .into_any_element()
@@ -444,11 +468,7 @@ fn tab(
     })
     .on_hover(move |hovered: &bool, _, cx| {
         on_hover
-            .update(cx, |this, cx| {
-                if this.tabs_mut().set_hovered(ix, *hovered) {
-                    cx.notify();
-                }
-            })
+            .update(cx, |this, cx| (on.hover)(this, ix, *hovered, cx))
             .ok();
     })
     // A press on a tab does not move the window: its release selects
@@ -461,18 +481,18 @@ fn tab(
             // The second press of a double click renames the tab.
             if event.click_count == 2 {
                 on_press
-                    .update(cx, |this, cx| this.start_rename(ix, window, cx))
+                    .update(cx, |this, cx| (on.rename)(this, ix, window, cx))
                     .ok();
                 return;
             }
-            on_press.update(cx, |this, _| this.press_tab(ix, x)).ok();
+            on_press.update(cx, |this, _| (on.press)(this, ix, x)).ok();
         },
     )
     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
         cx.stop_propagation();
         let at = event.position;
         on_menu
-            .update(cx, |this, cx| this.open_tab_menu(ix, at, cx))
+            .update(cx, |this, cx| (on.menu)(this, ix, at, cx))
             .ok();
     })
 }
@@ -535,12 +555,13 @@ fn new_tab_button(look: &Look) -> Stateful<Div> {
 /// `opacity` (its fade). It is a control exactly while it `shown`s: also while
 /// it fades in, never while it fades out or at its end of the scroll,
 /// where it keeps its place with no hover, click or pointer.
-fn scroll_arrow(
+fn scroll_arrow<V: 'static>(
     look: &Look,
     right: bool,
     opacity: f32,
     shown: bool,
-    root: &Entity<KimboWindow>,
+    root: &Entity<V>,
+    scroll: fn(&mut V, bool, &mut Context<V>),
 ) -> Stateful<Div> {
     let hover = look.color(TokenKey::Hover);
     let (id, label, glyph) = if right {
@@ -564,7 +585,7 @@ fn scroll_arrow(
             el.hover(move |style| style.bg(hover))
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
-                    root.update(cx, |this, cx| this.scroll_tabs(right, cx)).ok();
+                    root.update(cx, |this, cx| scroll(this, right, cx)).ok();
                 })
         })
         .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
@@ -572,13 +593,19 @@ fn scroll_arrow(
 
 /// The tab row and its bottom line, for `root`'s `tabs`. The tabs scroll
 /// sideways in their strip, with arrows at its ends when they do not fit
-/// (`strip`).
-pub fn tab_row(
+/// (`strip`). Its controls act on `root` through `on`.
+// The row's per-frame state, passed through as is.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row is drawn from the tabs, their strip, rename state, the window and its handlers"
+)]
+pub fn tab_row<V: 'static>(
     tabs: &Tabs,
     strip: &mut TabStrip,
     rename: Option<&TabRename>,
     look: &Look,
-    root: &Entity<KimboWindow>,
+    root: &Entity<V>,
+    on: TabRowHandlers<V>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -675,11 +702,7 @@ pub fn tab_row(
             let root = root.downgrade();
             move |_, _, cx| {
                 // The arrows follow the scroll in the next frame.
-                root.update(cx, |this, cx| {
-                    this.tab_wheel();
-                    cx.notify();
-                })
-                .ok();
+                root.update(cx, |this, cx| (on.wheel)(this, cx)).ok();
             }
         })
         .children(
@@ -690,7 +713,7 @@ pub fn tab_row(
                     (Some(ix), _) => {
                         let editor = rename
                             .filter(|r| r.tab() == tabs.id(ix))
-                            .map(|r| tab_rename::editor(r, root, cx));
+                            .map(|r| tab_rename::editor(r, root, on.edit, cx));
                         tab(
                             tabs,
                             ix,
@@ -699,6 +722,7 @@ pub fn tab_row(
                             look,
                             editor,
                             root,
+                            on,
                             window,
                             motion,
                             cx,
@@ -724,11 +748,15 @@ pub fn tab_row(
         // While the tabs overflow both arrows keep their room, shown or
         // not, so an arrow fading in or out never moves a tab.
         .when(overflow, |el| {
-            el.child(scroll_arrow(look, false, fades[0], shown[0], root))
+            el.child(scroll_arrow(
+                look, false, fades[0], shown[0], root, on.scroll,
+            ))
         })
         .child(tab_list)
         .when(overflow, |el| {
-            el.child(scroll_arrow(look, true, fades[1], shown[1], root))
+            el.child(scroll_arrow(
+                look, true, fades[1], shown[1], root, on.scroll,
+            ))
         });
     div()
         .flex_none()

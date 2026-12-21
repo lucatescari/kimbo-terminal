@@ -19,8 +19,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    anchored, deferred, point, Action, AnyElement, App, Entity, MouseDownEvent, Pixels, Point,
-    WeakEntity, Window,
+    anchored, deferred, point, Action, AnyElement, App, Context, Entity, MouseDownEvent, Pixels,
+    Point, WeakEntity, Window,
 };
 
 use crate::keys::keymap;
@@ -28,7 +28,6 @@ use crate::keys::Chord;
 use crate::look::Look;
 use crate::term_view::TerminalView;
 use crate::ui::{entering, menu_item, menu_panel, menu_separator};
-use crate::KimboWindow;
 
 /// The open menu: the terminal it acts on and where it opened.
 pub struct TerminalMenu {
@@ -94,66 +93,14 @@ pub fn rows(view: &Entity<TerminalView>, window: &Window, cx: &App) -> Vec<MenuR
         .collect()
 }
 
-impl KimboWindow {
-    /// Opens the terminal menu of `view` at window position `at`
-    /// (replacing one already open). Not while a dialog is up.
-    pub(crate) fn open_terminal_menu(
-        &mut self,
-        view: &Entity<TerminalView>,
-        at: Point<Pixels>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.dialog_open() {
-            return;
-        }
-        self.close_tab_menu(cx);
-        self.mascot().update(cx, |m, cx| {
-            m.close_menu(cx);
-        });
-        self.terminal_menu = Some(TerminalMenu {
-            view: view.downgrade(),
-            at,
-        });
-        cx.notify();
-    }
-
-    /// Closes the terminal menu; whether one was open.
-    pub(crate) fn close_terminal_menu(&mut self, cx: &mut gpui::Context<Self>) -> bool {
-        let was = self.terminal_menu.take().is_some();
-        if was {
-            cx.notify();
-        }
-        was
-    }
-
-    /// The open terminal menu's rows, for tests and accessibility checks.
-    pub fn terminal_menu(&self, window: &Window, cx: &App) -> Option<Vec<MenuRow>> {
-        let view = self.terminal_menu.as_ref()?.view.upgrade()?;
-        Some(rows(&view, window, cx))
-    }
-
-    /// The open menu's terminal, while it still has the focus; else the
-    /// menu is dropped (its terminal closed, or another took the keys).
-    pub(crate) fn live_terminal_menu(
-        &mut self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<Entity<TerminalView>> {
-        let view = self.terminal_menu.as_ref()?.view.upgrade();
-        let live = view.filter(|v| v.read(cx).focus_handle().is_focused(window));
-        if live.is_none() {
-            self.terminal_menu = None;
-        }
-        live
-    }
-}
-
 /// The menu's popover, when one is open on a terminal that has the focus.
-pub fn overlay(
+/// `close` closes the menu on `root`.
+pub fn overlay<V: 'static>(
     menu: Option<&TerminalMenu>,
     view: Option<Entity<TerminalView>>,
     look: &Look,
-    root: &Entity<KimboWindow>,
+    root: &Entity<V>,
+    close: fn(&mut V, &mut Context<V>),
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -163,11 +110,7 @@ pub fn overlay(
     let mut list = menu_panel(look, "terminal-menu", "Terminal menu")
         .debug_selector(|| "terminal-menu".into())
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            outside
-                .update(cx, |this, cx| {
-                    this.close_terminal_menu(cx);
-                })
-                .ok();
+            outside.update(cx, close).ok();
         });
     let focus = view.read(cx).focus_handle().clone();
     for (ix, entry) in entries().into_iter().enumerate() {
@@ -184,10 +127,7 @@ pub fn overlay(
             .shortcut(keys)
             .disabled(!enabled)
             .on_click(move |window, cx| {
-                root.update(cx, |this, cx| {
-                    this.close_terminal_menu(cx);
-                })
-                .ok();
+                root.update(cx, close).ok();
                 // The terminal it opened on takes the action, as its key
                 // would send it there.
                 window.focus(&focus, cx);
