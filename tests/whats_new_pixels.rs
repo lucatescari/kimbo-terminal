@@ -44,7 +44,7 @@ fn app(tag: &str) -> HeadlessAppContext {
     probe::clear();
     let home = support::test_home(tag);
     std::fs::create_dir_all(&home).expect("temp HOME");
-    cx.update(|cx| settings::store::install(cx, Some(DataPaths::for_home(&home))));
+    cx.update(|cx| kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home))));
     cx.run_until_parked();
     let mut launch = TerminalLaunch::isolated_sh(home);
     launch.pane.command = Some(vec![

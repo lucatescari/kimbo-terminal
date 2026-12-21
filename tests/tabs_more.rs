@@ -1577,7 +1577,7 @@ const READ_LOOP: &str = "stty -echo; while IFS= read -r l; do printf \"$l\"; don
 fn bell_app(cx: &mut TestAppContext) {
     let home = install(cx, Some(READ_LOOP));
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
     });
 }
 

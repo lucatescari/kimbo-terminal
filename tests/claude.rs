@@ -265,7 +265,7 @@ async fn email_follows_claude_json_within_one_poll(cx: &mut TestAppContext) {
     // Rate limits stamped for a@x, in the data folder.
     let data = kimbo::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(data.clone()));
+        kimbo::settings_apply::install(cx, Some(data.clone()));
     });
     fx.put(
         "Library/Application Support/kimbo/claude-rate-limits.json",
@@ -332,7 +332,7 @@ async fn a_timed_out_fetch_hides_the_old_limits_and_retries(cx: &mut TestAppCont
     let fx = install(cx);
     let data = kimbo::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(data.clone()));
+        kimbo::settings_apply::install(cx, Some(data.clone()));
     });
     fx.put(
         "Library/Application Support/kimbo/claude-rate-limits.json",
@@ -394,7 +394,7 @@ async fn unknown_account_shows_limits_for_the_signalled_email(cx: &mut TestAppCo
     let fx = install(cx);
     let data = kimbo::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(data.clone()));
+        kimbo::settings_apply::install(cx, Some(data.clone()));
     });
     fx.put(
         "Library/Application Support/kimbo/claude-rate-limits.json",
@@ -544,7 +544,7 @@ async fn hud_disabled_runs_no_status_probe(cx: &mut TestAppContext) {
     // defaults.
     let data = kimbo::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(data));
+        kimbo::settings_apply::install(cx, Some(data));
         kimbo::settings::update(cx, |s| s.prefs.claude_hud_enabled = false);
     });
     let (handle, mut vcx) = open(cx).await;
@@ -767,7 +767,7 @@ async fn hud_off_removes_every_strip(cx: &mut TestAppContext) {
     let fx = install(cx);
     let data = kimbo::data::DataPaths::for_home(&fx.home);
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(data));
+        kimbo::settings_apply::install(cx, Some(data));
     });
     let (handle, mut vcx) = open(cx).await;
     handle
@@ -1013,7 +1013,7 @@ fn install_lineage(
             .env
             .push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
         cx.set_global(launch);
-        kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
         kimbo::settings::update(cx, prefs);
         kimbo::claude::lineage::start(cx);
     });

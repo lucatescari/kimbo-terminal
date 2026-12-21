@@ -428,7 +428,7 @@ impl KimboWindow {
         // loop over windows: that loop cannot reach the window whose own
         // handler changed the settings.
         let settings_changed = cx.observe_global::<SettingsStore>(|this, cx| {
-            let position = settings::apply::toast_position_of(settings::current(cx));
+            let position = crate::settings_apply::toast_position_of(settings::current(cx));
             this.set_toast_position(position, cx);
             cx.notify();
         });
@@ -612,7 +612,7 @@ impl KimboWindow {
             commands_running: Default::default(),
             toasts: {
                 let mut toasts = ToastState::new();
-                toasts.position = settings::apply::toast_position_of(settings::current(cx));
+                toasts.position = crate::settings_apply::toast_position_of(settings::current(cx));
                 toasts
             },
             look_font: look.font.clone(),

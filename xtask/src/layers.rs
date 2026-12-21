@@ -25,7 +25,7 @@ pub fn layer(name: &str) -> Option<u8> {
         "term_view" | "chrome" | "palette" | "settings_ui" | "find_bar" | "toast" | "confirm"
         | "whats_new" | "welcome" | "mascot" | "tab_drag" => VIEWS,
         "window" | "panes" | "tabs" | "menus" | "keys" | "startup" | "cli" | "lib" | "main"
-        | "bench" | "self_test" => 5,
+        | "bench" | "self_test" | "settings_apply" => 5,
         _ => return None,
     })
 }

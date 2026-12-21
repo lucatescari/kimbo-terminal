@@ -59,7 +59,7 @@ fn install_with(cx: &mut TestAppContext, command: Vec<String>) -> std::path::Pat
     cx.update(|cx| {
         kimbo::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo::settings::store::install(cx, Some(DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;
         launch.pane.rows = 24;

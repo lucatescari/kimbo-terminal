@@ -10,14 +10,11 @@ use std::time::Duration;
 
 use gpui::{App, Global, Task};
 
-use super::apply::{self, apply, look_for, terminal_options};
 use super::model::{
     self, config_bytes, config_file_bytes, normalize, normalize_prefs, prefs_bytes, Loaded,
     Settings,
 };
 use crate::data::{DataPaths, OrderedWriter, CONFIG_FILE, UI_PREFS_FILE};
-use crate::keys::keymap;
-use crate::look;
 use crate::toast::{self, Toast};
 
 /// Where a broken `config.toml` is kept before the first save replaces
@@ -146,10 +143,9 @@ impl SettingsStore {
     }
 }
 
-/// Loads the settings from `data` (defaults without), makes them the store
-/// and applies them: the [`look::Look`], the [`crate::term_view::TerminalOptions`],
-/// the shell and history new panes start with, the keymap and the app
-/// icon (Light or Dark; Automatic leaves it to macOS).
+/// Loads the settings from `data` (defaults without) and makes them the
+/// store. Applying them at launch is the shell's job
+/// (`settings_apply::install`).
 pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
     let loaded = match &data {
         Some(data) => model::load(data),
@@ -162,11 +158,6 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         },
     };
     let settings = loaded.settings.clone();
-    look::install(cx, look_for(&settings, data.as_ref()));
-    cx.set_global(terminal_options(&settings));
-    apply::set_launch(&settings, cx);
-    keymap::install(cx, &settings.config.keybindings.bindings);
-    crate::app_icon::apply_at_launch(settings.prefs.app_icon, cx);
     let config_broken = loaded.config_raw.is_some() && loaded.config_error.is_some();
     let backup = config_broken.then(|| loaded.config_raw.clone()).flatten();
     let mut launch_toasts = Vec::new();
@@ -197,6 +188,29 @@ pub fn install(cx: &mut App, data: Option<DataPaths>) -> Loaded {
         reloads: 0,
     });
     loaded
+}
+
+/// What reaches the rest of the app when the settings change: called with
+/// the settings before and after, once a change is the store's current.
+/// The shell registers it ([`set_applier`]); settings never names what it
+/// applies to.
+pub type Applier = fn(&Settings, &Settings, &mut App);
+
+struct ApplierGlobal(Applier);
+
+impl Global for ApplierGlobal {}
+
+/// Registers what applies a change live. Without one a change is stored
+/// and saved only.
+pub fn set_applier(cx: &mut App, applier: Applier) {
+    cx.set_global(ApplierGlobal(applier));
+}
+
+fn apply(old: &Settings, new: &Settings, cx: &mut App) {
+    if let Some(ApplierGlobal(applier)) = cx.try_global::<ApplierGlobal>() {
+        let applier = *applier;
+        applier(old, new, cx);
+    }
 }
 
 /// The settings in effect; the defaults when no store is installed.

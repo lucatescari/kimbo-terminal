@@ -787,7 +787,7 @@ fn single_pane_outlined_with_the_setting() {
         let home = support::test_home(&format!("ring-always-prefs-{slug}"));
         std::fs::create_dir_all(&home).expect("temp HOME");
         cx.update(|cx| {
-            kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
+            kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
             look::install(
                 cx,
                 Look {

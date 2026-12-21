@@ -429,7 +429,7 @@ fn install_live(cx: &mut TestAppContext) -> PathBuf {
     launch.fit_to_window = false;
     cx.update(|cx| {
         kimbo::init(cx);
-        kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
         cx.set_global(launch);
         cx.set_global(QuitRequests::default());
         cx.set_global(WindowControls::recording());

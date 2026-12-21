@@ -102,7 +102,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
         kimbo::init(cx);
         cx.set_global(TempHome(home.clone()));
         let data = DataPaths::for_home(&home);
-        kimbo::settings::store::install(cx, Some(data.clone()));
+        kimbo::settings_apply::install(cx, Some(data.clone()));
         ThemeLibrary::init(cx, data);
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.cols = 80;

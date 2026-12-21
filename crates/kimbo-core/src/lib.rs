@@ -9,4 +9,5 @@ pub mod grid;
 pub mod names;
 pub mod panes;
 pub mod session;
+pub mod settings;
 pub mod text;

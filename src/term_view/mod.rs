@@ -218,9 +218,27 @@ pub struct TerminalOptions {
     pub shell_integration: bool,
 }
 
+impl TerminalOptions {
+    /// The options `settings` give.
+    pub fn from_settings(settings: &crate::settings::model::Settings) -> Self {
+        TerminalOptions {
+            cursor_shape: match settings.config.cursor.style.as_str() {
+                "underline" => CursorShape::Underline,
+                "bar" => CursorShape::Bar,
+                _ => CursorShape::Block,
+            },
+            cursor_blink: settings.config.cursor.blink,
+            scrollback_lines: settings.config.scrollback.lines,
+            ligatures: settings.config.font.ligatures,
+            transparent_black: settings.prefs.transparent_black_bg,
+            shell_integration: settings.config.kimbo.shell_integration,
+        }
+    }
+}
+
 impl Default for TerminalOptions {
     fn default() -> Self {
-        crate::settings::apply::terminal_options(&crate::settings::model::Settings::defaults())
+        Self::from_settings(&crate::settings::model::Settings::defaults())
     }
 }
 

@@ -26,7 +26,7 @@ impl Skin {
 }
 
 /// The skin a missing or unknown id falls back to.
-pub const DEFAULT_SKIN: &str = "classic";
+pub use kimbo_core::settings::DEFAULT_SKIN;
 
 /// Every skin, in the picker's order.
 pub const SKINS: &[Skin] = &[Skin {

@@ -350,7 +350,7 @@ async fn switching_themes_recolours_the_title_bar(cx: &mut TestAppContext) {
     // (without one they always start from the defaults' kimbo-dark).
     cx.update(|cx| {
         let home = cx.global::<TempHome>().0.clone();
-        kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)));
     });
     let (handle, mut vcx) = open(cx).await;
     let names = BUILTIN_SLUGS;

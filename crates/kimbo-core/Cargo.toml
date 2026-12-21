@@ -15,5 +15,6 @@ workspace = true
 kimbo-vt = { path = "../kimbo-vt" }
 regex = "1"
 kimbo-config = { path = "../kimbo-config" }
+toml.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
