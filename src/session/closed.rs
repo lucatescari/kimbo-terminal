@@ -356,7 +356,6 @@ mod tests {
 
     /// A real pane (an idle `/bin/sh`) whose engine holds `text`.
     fn pane_with(dir: &std::path::Path, text: &str) -> crate::pane::Pane {
-        use crate::engine::EngineKind;
         let opts = crate::pane::PaneOptions {
             shell: Some("/bin/sh".into()),
             env: vec![
@@ -365,8 +364,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let pane = crate::pane::Pane::spawn(opts.create_engine(EngineKind::from_env()), opts)
-            .expect("the shell starts");
+        let pane = crate::pane::Pane::spawn(opts.create_engine(), opts).expect("the shell starts");
         pane.engine().feed(format!("{text}\r\n").as_bytes());
         pane
     }

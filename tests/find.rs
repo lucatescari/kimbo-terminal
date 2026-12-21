@@ -5,8 +5,7 @@
 //! was searched, and clearing the find removes them.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME`, on the engine `KIMBO_ENGINE` picks (kimbo-vt by
-//! default). The pane's command prints a fixed text, then prints every
+//! temporary `HOME`, on kimbo-vt. The pane's command prints a fixed text, then prints every
 //! line the test writes to it as a `printf` format, with echo off. The
 //! assertions read the find status, the text of a match (through the
 //! engine's buffer), the rows the overlay draws and what the viewport

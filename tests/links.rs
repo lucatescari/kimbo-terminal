@@ -5,7 +5,7 @@
 //! an ordinary click.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME`, on the engine `KIMBO_ENGINE` picks. The pane
+//! temporary `HOME`, on kimbo-vt. The pane
 //! prints a fixed text (a `printf` format), with its cwd set by an OSC 7
 //! sequence where a test needs one. Paths resolve against a temporary home
 //! installed as the `PathResolver`, never the user's.

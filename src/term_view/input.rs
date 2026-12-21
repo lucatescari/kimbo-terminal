@@ -2,8 +2,7 @@
 //!
 //! Keys: gpui's [`KeyDownEvent`] becomes Kimbo's [`KeyInput`]
 //! ([`key_input_from`]) and the pane's engine encodes it, so the bytes
-//! follow the program's modes, kitty keyboard flags included (kimbo-vt; the
-//! alacritty adapter uses the legacy table). Key bindings run first: gpui
+//! follow the program's modes, kitty keyboard flags included. Key bindings run first: gpui
 //! dispatches an action bound to the keystroke (⌘V paste, ⌘W, ⌘Q) before
 //! any key-down listener. A key with ⌘ held is never sent to the program
 //! (xterm would add the Super bit, and the kitty protocol would escape-code

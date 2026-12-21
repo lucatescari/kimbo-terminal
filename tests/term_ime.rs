@@ -19,8 +19,7 @@
 //! `harness = false`: a real gpui `Application` must run on the process's
 //! main thread. The tests run one after another inside one app; a
 //! watchdog ends the process with a failure after [`TIMEOUT`]. Pass a
-//! substring to run only matching tests. The engine is the one
-//! `KIMBO_ENGINE` picks.
+//! substring to run only matching tests.
 
 mod support;
 
@@ -501,18 +500,14 @@ async fn real_dead_key_then_return(cx: &mut AsyncApp) -> TestResult {
 
 /// With the kitty keyboard flag that reports every key as an escape code
 /// (8), a text key is the engine's escape code, not text from the input
-/// context (kimbo-vt). Alacritty has no kitty encoder: the text.
+/// context.
 async fn kitty_all_keys_mode_encodes_text_keys(cx: &mut AsyncApp) -> TestResult {
     let pane = Pane::open_with(cx, "kitty_all_keys_mode_encodes_text_keys", "\\033[>8u").await?;
     // The engine reads the mode before the key arrives.
     wait(cx, SETTLE_MS).await;
     ime::press_layout_key(0, 0); // kVK_ANSI_A
-    let want: &[u8] = match kimbo::engine::EngineKind::from_env() {
-        kimbo::engine::EngineKind::KimboVt => b"\x1b[97u",
-        _ => b"a",
-    };
     pane.probe
-        .expect_exactly(cx, want, "A with kitty flag 8 set")
+        .expect_exactly(cx, b"\x1b[97u", "A with kitty flag 8 set")
         .await?;
     pane.close(cx);
     Ok(())

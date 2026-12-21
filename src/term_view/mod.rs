@@ -15,7 +15,7 @@
 //! on the same rows. On an engine with stable row ids (kimbo-vt) the view
 //! finds the row it showed at the top again, so this holds also once the
 //! scrollback is full and across a resize; when that row is evicted the
-//! viewport goes to the oldest row. Without row ids (alacritty) the offset
+//! viewport goes to the oldest row. Without row ids the offset
 //! grows with history only: once the scrollback is full the offset stays
 //! and the rows under the viewport move up with the output, and a resize
 //! keeps the offset. At offset 0 the view follows the bottom.
@@ -221,8 +221,8 @@ impl Global for TerminalOptions {}
 /// One row as last copied from the engine, with the row cache key its
 /// shaped copy lives under: the row's id and a generation that changes only
 /// when the cells change. A re-read row whose cells did not change keeps
-/// its key, also when the engine gave it a new id (alacritty numbers every
-/// read afresh), so it is not shaped again.
+/// its key, also when the engine gave it a new id, so it is not shaped
+/// again.
 #[derive(Clone, Debug)]
 struct SnapRow {
     row: RenderRow,
@@ -1103,8 +1103,7 @@ impl TerminalView {
 
         let mut engine = self.pane.engine();
         // The engine's state, not the events, is the truth: a hold can end
-        // without an event (DECCOLM), and alacritty ends its own on a
-        // deadline it checks in this call.
+        // without an event (DECCOLM).
         if engine.synchronized() {
             let started = *self.hold_started.get_or_insert(now);
             let deadline = started + SYNC_HOLD_TIMEOUT;
@@ -2114,7 +2113,7 @@ pub(crate) fn spawn_pane_preloaded(
         options.command = command;
     }
     let shell = options.shell.clone();
-    let mut engine = options.create_engine(crate::engine::EngineKind::from_env());
+    let mut engine = options.create_engine();
     engine.set_theme_colors(&EngineColors::from_tokens(look.tokens(), look.base()));
     let pane = Pane::spawn(engine, options)?;
     Ok((pane, font, shell))

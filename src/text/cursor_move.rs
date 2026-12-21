@@ -82,18 +82,9 @@ mod tests {
     use super::*;
     use crate::engine::KimboVtEngine;
 
-    /// Every engine built in: kimbo-vt, plus alacritty with the feature.
     fn fed(cols: u16, rows: u16, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
-        #[allow(
-            unused_mut,
-            reason = "pushed to only with the engine-alacritty feature"
-        )]
         let mut all: Vec<Box<dyn TerminalEngine>> =
             vec![Box::new(KimboVtEngine::new(cols, rows, 10))];
-        #[cfg(feature = "engine-alacritty")]
-        all.push(Box::new(crate::engine::AlacrittyEngine::new(
-            cols, rows, 10,
-        )));
         for e in &mut all {
             e.feed(bytes.as_bytes());
         }

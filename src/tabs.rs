@@ -14,8 +14,7 @@
 //!   of the grid at once ([`TerminalView::set_visible`]).
 //! - Once it has been hidden for [`HIBERNATE_HIDDEN_FOR`] and has had no
 //!   output for [`HIBERNATE_IDLE_FOR`], it calls the engine's
-//!   `hibernate()` (kimbo-vt compresses its cold history; alacritty has
-//!   nothing to compress and returns 0).
+//!   `hibernate()`, which compresses its cold history.
 //! - Its shell keeps running: output is still fed while hidden, and each
 //!   output re-arms the idle timer, so a busy tab is hibernated 2 s after
 //!   it goes quiet (and again after each later burst).

@@ -138,16 +138,9 @@ minisign-verify = "0.3"
 # a native crash dump holds the main thread's stack (the environment) and
 # the module list (home paths), which `scrub` cannot clean.
 sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "ureq", "rustls"] }
-# The safety-net engine (src/engine/alacritty.rs), off by default: it exists
-# as a fallback and so the bench can measure both engines. Build with
-# `--features engine-alacritty` and run with KIMBO_ENGINE=alacritty.
-alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
 
 [lints]
 workspace = true
-
-[features]
-engine-alacritty = ["dep:alacritty_terminal"]
 
 # Behind-window vibrancy (src/platform/macos.rs). window-vibrancy 0.8 uses
 # objc2 0.6 / objc2-app-kit 0.3.2, the versions gpui_platform_macos uses.
@@ -342,9 +335,6 @@ harness = false
 # engine is about ten times slower and makes those bounds measure the build
 # mode instead of the pane (CI's runners are slower still).
 [profile.dev.package.kimbo-vt]
-opt-level = 3
-
-[profile.dev.package.alacritty_terminal]
 opt-level = 3
 
 # Compares a 1280 x 800 window with measures taken from the design boards

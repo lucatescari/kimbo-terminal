@@ -1,7 +1,6 @@
 //! The kimbo-vt engine against the shared engine conformance suite
 //! (`kimbo::engine::conformance`), plus the checks only kimbo-vt
-//! can pass (compression). The alacritty adapter runs the same suite in
-//! `tests/engine_alacritty.rs`.
+//! can pass (compression).
 
 use kimbo::engine::conformance::{self, MakeEngine};
 use kimbo::engine::{
@@ -211,8 +210,8 @@ fn assert_same_encoding(engine: &KimboVtEngine, modes: LegacyKeyModes) {
     assert!(checked > 1000, "table too small: {checked}");
 }
 
-/// The alacritty adapter's key path (`encode_key_legacy`) sends exactly
-/// what kimbo-vt sends in the legacy encoding, in normal and application
+/// The legacy key path (`encode_key_legacy`) sends exactly what kimbo-vt
+/// sends in the legacy encoding, in normal and application
 /// cursor key mode.
 #[test]
 fn legacy_key_encoding_matches_kimbo_vt() {

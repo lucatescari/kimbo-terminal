@@ -15,9 +15,7 @@
 //! columns, so two digit pairs never straddle a row and the rows joined
 //! are the byte stream.
 //!
-//! The engine is the one `KIMBO_ENGINE` picks (kimbo-vt by default; run
-//! with `--features engine-alacritty` and `KIMBO_ENGINE=alacritty` for
-//! the safety net). The key table test needs no window.
+//! The key table test needs no window.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -29,7 +27,7 @@ use gpui::{
     WindowHandle,
 };
 use kimbo::chrome::terminal_menu::MenuRow;
-use kimbo::engine::{EngineKind, MouseFormat, OptionAsAlt};
+use kimbo::engine::{MouseFormat, OptionAsAlt};
 use kimbo::term_view::input::key_input_from;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
@@ -246,14 +244,14 @@ fn encoded(source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
     encoded_after(b"", source, option)
 }
 
-/// [`encoded`] on the engine `KIMBO_ENGINE` picks, after it was fed
+/// [`encoded`], after it was fed
 /// `program` (a mode the program set).
 fn encoded_after(program: &[u8], source: &'static str, option: OptionAsAlt) -> Option<Vec<u8>> {
     // gpui's test platform fills `key_char` for plain keys as typing does.
     let mut event = key(source);
     event.keystroke = event.keystroke.with_simulated_ime();
     let input = key_input_from(&event, option)?;
-    let mut engine = EngineKind::from_env().create(80, 24, 100);
+    let mut engine = kimbo::engine::new_engine(80, 24, 100);
     engine.feed(program);
     let mut out = Vec::new();
     engine.encode_key(&input, &mut out);
@@ -354,22 +352,15 @@ fn key_table() {
     for side in [OptionAsAlt::Left, OptionAsAlt::Right] {
         assert_eq!(encoded("alt-b->∫", side).as_deref(), Some(&b"\x1bb"[..]));
     }
-    // With kitty flags set the engine's encoding stands: kimbo-vt's
-    // `CSI 91;5u`; alacritty has no kitty encoder and stays legacy.
-    let kitty_ctrl_bracket: &[u8] = match EngineKind::from_env() {
-        EngineKind::KimboVt => b"\x1b[91;5u",
-        EngineKind::Alacritty => b"\x1b",
-    };
+    // With kitty flags set the engine's encoding stands: `CSI 91;5u`.
+    let kitty_ctrl_bracket: &[u8] = b"\x1b[91;5u";
     assert_eq!(
         encoded_after(b"\x1b[>1u", "ctrl-[", both).as_deref(),
         Some(kitty_ctrl_bracket)
     );
     // Ctrl+V with kitty flags: kimbo-vt's `CSI 118;5u`, the form the
     // program asked for.
-    let kitty_ctrl_v: &[u8] = match EngineKind::from_env() {
-        EngineKind::KimboVt => b"\x1b[118;5u",
-        EngineKind::Alacritty => b"\x16",
-    };
+    let kitty_ctrl_v: &[u8] = b"\x1b[118;5u";
     assert_eq!(
         encoded_after(b"\x1b[>1u", "ctrl-v", both).as_deref(),
         Some(kitty_ctrl_v)
@@ -536,7 +527,7 @@ async fn cmd_v_with_finder_files_pastes_the_empty_text(cx: &mut TestAppContext) 
 /// Control+V reaches the program (Claude Code reads the clipboard's
 /// image on it): 0x16 in the legacy encoding, and kimbo-vt's
 /// `CSI 118;5u` once the program set kitty keyboard flags (it asked for
-/// Ctrl+V in that form; alacritty has no kitty encoder). No Kimbo binding
+/// Ctrl+V in that form). No Kimbo binding
 /// takes it.
 #[gpui::test]
 async fn ctrl_v_reaches_the_program(cx: &mut TestAppContext) {
@@ -549,10 +540,7 @@ async fn ctrl_v_reaches_the_program(cx: &mut TestAppContext) {
     relaunch(cx, &hex_script("\\033[>1u"));
     let (_handle, mut kitty, kitty_view) = open_hex(cx).await;
     kitty.simulate_keystrokes("ctrl-v");
-    let want: &[u8] = match EngineKind::from_env() {
-        EngineKind::KimboVt => b"\x1b[118;5u",
-        EngineKind::Alacritty => b"\x16",
-    };
+    let want: &[u8] = b"\x1b[118;5u";
     expect_received(&mut kitty, &kitty_view, want);
     expect_nothing_more(&mut kitty, &kitty_view, want);
 }
@@ -820,17 +808,13 @@ async fn wheel_on_the_alternate_screen_sends_arrows(cx: &mut TestAppContext) {
 }
 
 /// Kitty keyboard flags come from the engine: after `CSI > 1 u` kimbo-vt
-/// sends Escape as `CSI 27 u`; alacritty has no kitty encoder and sends
-/// the legacy ESC.
+/// sends Escape as `CSI 27 u`.
 #[gpui::test]
 async fn kitty_keyboard_flags_come_from_the_engine(cx: &mut TestAppContext) {
     install(cx, &hex_script("\\033[>1u"));
     let (_handle, mut vcx, view) = open_hex(cx).await;
     vcx.simulate_keystrokes("escape");
-    let want: &[u8] = match EngineKind::from_env() {
-        EngineKind::KimboVt => b"\x1b[27u",
-        EngineKind::Alacritty => b"\x1b",
-    };
+    let want: &[u8] = b"\x1b[27u";
     expect_received(&mut vcx, &view, want);
 }
 

@@ -1,6 +1,5 @@
-//! The checks every [`TerminalEngine`] must pass, shared by the kimbo-vt
-//! engine (`tests/engine.rs`) and the alacritty_terminal adapter
-//! (`tests/engine_alacritty.rs`).
+//! The checks every [`TerminalEngine`] must pass, run on the kimbo-vt
+//! engine by `tests/engine.rs`.
 //!
 //! Each check builds its own engines through the `make` function, drives
 //! them through the trait only and asserts on what the user would see: row

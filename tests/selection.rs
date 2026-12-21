@@ -5,8 +5,7 @@
 //! split panes and a second window.
 //!
 //! Every window runs a real pane: `/bin/sh` with an empty `ENV` and a
-//! temporary `HOME`, on the engine `KIMBO_ENGINE` picks (kimbo-vt by
-//! default). The pane's command prints a fixed text, then prints every
+//! temporary `HOME`, on kimbo-vt. The pane's command prints a fixed text, then prints every
 //! line the test writes to it as a `printf` format, with echo off. The
 //! assertions read what the user would copy (`selection_text`, through the
 //! engine's buffer) and the rows the overlay draws (`overlay_rows`); the
@@ -620,8 +619,8 @@ async fn row_count_change_clears_width_change_keeps(cx: &mut TestAppContext) {
     if vcx.update(|_, cx| view.read(cx).pane().engine().capabilities().row_ids) {
         assert_eq!(text(&mut vcx, &view).as_deref(), Some("hello"), "kept");
     } else {
-        // Decision 24: alacritty's row ids end at any change that can move
-        // rows, a resize included, so the selection ends there.
+        // Without stable row ids a selection ends at any change that can
+        // move rows, a resize included.
         assert_eq!(text(&mut vcx, &view), None);
     }
 }
@@ -965,8 +964,7 @@ async fn option_click_moves_the_shell_cursor(cx: &mut TestAppContext) {
 
 /// At a prompt the shell marks (OSC 133), the first ⌘A selects only the
 /// command line being typed and a second ⌘A the whole buffer. An engine
-/// that does not track the marks (the alacritty adapter) selects the whole
-/// buffer at once.
+/// that does not track the marks selects the whole buffer at once.
 #[gpui::test]
 async fn cmd_a_selects_the_command_line_then_everything(cx: &mut TestAppContext) {
     install(
