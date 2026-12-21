@@ -27,6 +27,8 @@ pub fn read_coalesced_nonblocking(
     buf: &mut [u8],
     settle: Duration,
 ) -> io::Result<usize> {
+    // SAFETY: `buf` is a live, exclusively borrowed slice and the length passed is `buf.len()`, so
+    // `read` writes only inside it. A bad `fd` yields an error return, not UB.
     let first = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
     if first < 0 {
         return Err(io::Error::last_os_error());
@@ -40,6 +42,8 @@ pub fn read_coalesced_nonblocking(
             Ok(true) => {}
             _ => break,
         }
+        // SAFETY: The destination is `buf[total..]` and the length is `buf.len() - total` (total <
+        // buf.len() by the loop condition), so the write stays inside `buf`.
         let n = unsafe {
             libc::read(
                 fd,
@@ -82,6 +86,7 @@ pub fn wait_readable_any<const N: usize>(
         .as_nanos()
         .div_ceil(1_000_000)
         .min(libc::c_int::MAX as u128) as libc::c_int;
+    // SAFETY: `pfds` is a live array of exactly N `pollfd` and N is passed as the count.
     let ready = unsafe { libc::poll(pfds.as_mut_ptr(), N as libc::nfds_t, ms) };
     if ready < 0 {
         return Err(io::Error::last_os_error());
@@ -115,6 +120,7 @@ pub fn wait_ready_any<const N: usize>(
         .as_nanos()
         .div_ceil(1_000_000)
         .min(libc::c_int::MAX as u128) as libc::c_int;
+    // SAFETY: `pfds` is a live array of exactly N `pollfd` and N is passed as the count.
     let ready = unsafe { libc::poll(pfds.as_mut_ptr(), N as libc::nfds_t, ms) };
     if ready < 0 {
         return Err(io::Error::last_os_error());
@@ -135,7 +141,10 @@ mod tests {
 
     fn pipe() -> (std::os::unix::io::RawFd, std::fs::File) {
         let mut fds = [0i32; 2];
+        // SAFETY: `fds` is a two-element array, which is what `pipe` fills in.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: `fds[1]` is the write end `pipe` just returned; nothing else owns it, so the
+        // `File` takes over a valid, unshared fd.
         (fds[0], unsafe { std::fs::File::from_raw_fd(fds[1]) })
     }
 
@@ -221,7 +230,9 @@ mod tests {
 
     fn nonblocking_pipe() -> (std::os::unix::io::RawFd, std::fs::File) {
         let (rfd, w) = pipe();
+        // SAFETY: `rfd` is the read end of a pipe created in this test and still open.
         let flags = unsafe { libc::fcntl(rfd, libc::F_GETFL) };
+        // SAFETY: `rfd` is the read end of a pipe created in this test and still open.
         unsafe { libc::fcntl(rfd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
         (rfd, w)
     }
@@ -237,6 +248,7 @@ mod tests {
     #[test]
     fn nonblocking_read_never_changes_the_fd_flags() {
         let (rfd, mut w) = nonblocking_pipe();
+        // SAFETY: `rfd` is the read end of a pipe created in this test and still open.
         let before = unsafe { libc::fcntl(rfd, libc::F_GETFL) };
         let writer = thread::spawn(move || {
             for i in 0..8u8 {
@@ -254,6 +266,7 @@ mod tests {
                 Ok(n) => total += n,
                 Err(e) => assert_eq!(e.kind(), io::ErrorKind::WouldBlock),
             }
+            // SAFETY: `rfd` is the read end of a pipe created in this test and still open.
             seen.push(unsafe { libc::fcntl(rfd, libc::F_GETFL) });
         }
         writer.join().unwrap();
@@ -317,6 +330,7 @@ mod ready_tests {
     #[test]
     fn wait_ready_any_reports_read_and_write_readiness() {
         let mut fds = [0i32; 2];
+        // SAFETY: `fds` is a two-element array, which is what `pipe` fills in.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
         let (r, w) = (fds[0], fds[1]);
         // An empty pipe: its write end is writable, its read end is not
@@ -324,11 +338,15 @@ mod ready_tests {
         let [rr, ww] = wait_ready_any([(r, false), (w, true)], Duration::ZERO).unwrap();
         assert_eq!(rr, FdReady::default());
         assert!(ww.writable);
+        // SAFETY: `w` is the write end `pipe` just returned; nothing else owns it, so the `File`
+        // takes over a valid, unshared fd.
         let mut writer = unsafe { std::fs::File::from_raw_fd(w) };
         writer.write_all(b"x").unwrap();
         let [rr] = wait_ready_any([(r, false)], Duration::from_millis(100)).unwrap();
         assert!(rr.readable);
         assert!(!rr.writable, "not asked to wait for writing");
+        // SAFETY: `r` is the read end from `pipe`, closed exactly once here and not used
+        // afterwards.
         unsafe { libc::close(r) };
     }
 }

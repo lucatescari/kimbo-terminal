@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 fn is_alive(pid: u32) -> bool {
     let p = pid as libc::pid_t;
     // Reap if a zombie is ours (no-op otherwise).
+    // SAFETY: `waitpid` takes a pid and a null status pointer, which is allowed, so no memory is
+    // accessed.
     unsafe { libc::waitpid(p, std::ptr::null_mut(), libc::WNOHANG) };
+    // SAFETY: `kill` with signal 0 takes only integers and touches no memory of ours.
     unsafe { libc::kill(p, 0) == 0 }
 }
 
@@ -33,6 +36,8 @@ fn wait_dead(pid: u32, timeout: Duration) -> bool {
 /// PTY's controlling terminal. When the shell runs a foreground job with
 /// job control enabled, this returns the job's new PGID (not the shell's).
 fn fg_pgid(master_fd: RawFd) -> libc::pid_t {
+    // SAFETY: `tcgetpgrp` takes only an fd, which the caller keeps open, and reports failure by
+    // return value.
     unsafe { libc::tcgetpgrp(master_fd) }
 }
 
@@ -207,6 +212,8 @@ fn child_sees_kimbo_terminal_identity() {
 #[test]
 #[serial(pty)]
 fn child_inherits_the_parent_environment() {
+    // SAFETY: Every test in this file is `#[serial(pty)]`, so no other test thread reads the
+    // environment while it changes.
     unsafe { std::env::set_var("KIMBO_PTY_INHERIT_PROBE", "inherited-ok") };
     let mut session =
         PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
@@ -215,6 +222,8 @@ fn child_inherits_the_parent_environment() {
         b"printf 'KIMBO_PROBE_%s\\n' \"$KIMBO_PTY_INHERIT_PROBE\"",
         1,
     );
+    // SAFETY: Every test in this file is `#[serial(pty)]`, so no other test thread reads the
+    // environment while it changes.
     unsafe { std::env::remove_var("KIMBO_PTY_INHERIT_PROBE") };
     assert!(
         out.contains("KIMBO_PROBE_inherited-ok"),
@@ -590,6 +599,7 @@ fn drop_kills_descendants_that_detached_via_setsid() {
     if !killed {
         // Clean up the orphan ourselves so a CI run doesn't leak a
         // long-running `sleep 300` that outlives the test process.
+        // SAFETY: `kill` takes only integers and touches no memory of ours.
         unsafe { libc::kill(child as libc::pid_t, libc::SIGKILL) };
     }
     assert!(
@@ -851,6 +861,7 @@ fn try_wait_does_not_free_the_pid() {
         PtySession::with_options(plain_sh(&home, vec!["exit", "4"])).expect("failed to spawn PTY");
     let pid = session.pid() as libc::pid_t;
     assert_eq!(wait_status(&session, Duration::from_secs(5)), Some(4));
+    // SAFETY: `kill` with signal 0 takes only integers and touches no memory of ours.
     assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "pid {pid} was reaped");
     drop(session);
     assert!(wait_dead(pid as u32, Duration::from_secs(3)));
@@ -863,6 +874,7 @@ fn try_wait_reports_a_signal_as_128_plus_signal() {
     let home = temp_home("signal");
     let session = PtySession::with_options(plain_sh(&home, vec!["sleep", "30"]))
         .expect("failed to spawn PTY");
+    // SAFETY: `kill` takes only integers and touches no memory of ours.
     unsafe { libc::kill(session.pid() as libc::pid_t, libc::SIGKILL) };
     assert_eq!(
         wait_status(&session, Duration::from_secs(5)),

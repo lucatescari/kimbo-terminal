@@ -156,7 +156,7 @@ mod encode_tests {
     }
 }
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolve the Kimbo notify socket path.
 ///
@@ -170,7 +170,11 @@ use std::path::PathBuf;
 /// Caller is expected to override `$HOME` in tests to redirect.
 pub fn resolve_socket_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".kimbo").join("notify.sock"))
+    Some(socket_path_under(Path::new(&home)))
+}
+
+fn socket_path_under(home: &Path) -> PathBuf {
+    home.join(".kimbo").join("notify.sock")
 }
 
 #[cfg(test)]
@@ -180,16 +184,7 @@ mod path_tests {
     #[test]
     fn resolves_path_under_home_dot_kimbo() {
         let dir = tempfile::tempdir().unwrap();
-        // SAFETY: tests in this crate are single-threaded inside this module.
-        let saved = std::env::var_os("HOME");
-        unsafe {
-            std::env::set_var("HOME", dir.path());
-        }
-        let got = resolve_socket_path().unwrap();
-        match saved {
-            Some(v) => unsafe { std::env::set_var("HOME", v) },
-            None => unsafe { std::env::remove_var("HOME") },
-        }
+        let got = socket_path_under(dir.path());
         assert_eq!(got, dir.path().join(".kimbo").join("notify.sock"));
     }
 }
