@@ -1262,12 +1262,7 @@ fn hidden_tab_comes_back_pixel_identical() {
     let scale = scale_factor(&mut cx, window);
     let below_row = (kimbo::look::metrics::TAB_ROW_LINE_Y * scale) as usize;
     let width = before.width() as usize;
-    let differing = before
-        .pixels()
-        .zip(first_back.pixels())
-        .skip(below_row * width)
-        .filter(|(a, b)| a != b)
-        .count();
+    let differing = differing_pixels(&before, &first_back, below_row * width);
     assert_eq!(
         differing, 0,
         "{differing} device pixels below the tab row differ in the first frame after hide, hibernate and show"
@@ -1275,16 +1270,21 @@ fn hidden_tab_comes_back_pixel_identical() {
     // The row settled, the whole window is as before.
     settle(&mut cx, window, TAB_ROW_MOTION);
     let after = capture(&mut cx, window);
-    let differing = before
-        .pixels()
-        .zip(after.pixels())
-        .filter(|(a, b)| a != b)
-        .count();
+    let differing = differing_pixels(&before, &after, 0);
     assert_eq!(
         differing, 0,
         "{differing} device pixels differ after hide, hibernate and show"
     );
     assert!(before.as_raw() == after.as_raw());
+}
+
+/// How many pixels differ between `a` and `b`, the first `skip` left out.
+fn differing_pixels(a: &image::RgbaImage, b: &image::RgbaImage, skip: usize) -> usize {
+    a.pixels()
+        .zip(b.pixels())
+        .skip(skip)
+        .filter(|(a, b)| a != b)
+        .count()
 }
 
 /// Longer than the tab row's motion: its slide and its fade.

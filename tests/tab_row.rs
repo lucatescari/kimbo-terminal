@@ -458,16 +458,8 @@ fn scroll_state(
         .unwrap()
 }
 
-/// Eleven tabs while the window
-/// is resized, narrower then wider, a few pixels a frame. In every frame
-/// the tab in front (the sixth) is shown whole inside the tab list, every
-/// tab is the width the layout gives that window at once (no ease runs),
-/// and the arrows' room comes or goes at most once each way. While the
-/// tabs overflow, < is hidden at the start of the scroll and > at its end,
-/// and an arrow showing or hiding moves no tab.
-#[gpui::test]
-async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
-    use kimbo::chrome::tab_motion::{strip_layout, strip_room};
+/// Eleven tabs, the sixth in front.
+async fn open_eleven(cx: &mut TestAppContext) -> (WindowHandle<KimboWindow>, VisualTestContext) {
     install(cx, IDLE, "");
     let (handle, mut vcx) = open(cx).await;
     for _ in 1..11 {
@@ -477,7 +469,19 @@ async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
     draw(&mut vcx);
     assert_eq!(tab_count(&mut vcx, handle), 11);
     assert_eq!(active_tab(&mut vcx, handle), 5);
+    (handle, vcx)
+}
 
+/// Eleven tabs while the window
+/// is resized, narrower then wider, a few pixels a frame. In every frame
+/// the tab in front (the sixth) is shown whole inside the tab list, every
+/// tab is the width the layout gives that window at once (no ease runs),
+/// and the arrows' room comes or goes at most once each way. While the
+/// tabs overflow, < is hidden at the start of the scroll and > at its end.
+#[gpui::test]
+async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
+    use kimbo::chrome::tab_motion::{strip_layout, strip_room};
+    let (handle, mut vcx) = open_eleven(cx).await;
     let narrowing: Vec<f32> = (0..=110).map(|k| 1600.0 - k as f32 * 9.0).collect();
     let widening: Vec<f32> = narrowing.iter().rev().copied().collect();
     let mut overflow_prev = None::<bool>;
@@ -531,11 +535,15 @@ async fn resizing_with_eleven_tabs_is_calm(cx: &mut TestAppContext) {
         }
         assert!(toggles <= 1, "{sweep}: the arrows changed {toggles} times");
     }
+}
 
-    // At one overflowing width: from the start (< hidden) to the end (>
-    // hidden) and back with the wheel. The list keeps its box and every
-    // tab its place in the strip (drawn left plus the scroll) while the
-    // arrows show and hide.
+/// At one overflowing width: from the start (< hidden) to the end (>
+/// hidden) and back with the wheel. The list keeps its box and every
+/// tab its place in the strip (drawn left plus the scroll) while the
+/// arrows show and hide.
+#[gpui::test]
+async fn arrows_showing_and_hiding_move_no_tab(cx: &mut TestAppContext) {
+    let (handle, mut vcx) = open_eleven(cx).await;
     vcx.simulate_resize(size(px(900.0), px(500.0)));
     draw(&mut vcx);
     vcx.simulate_keystrokes("cmd-1");

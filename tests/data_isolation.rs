@@ -177,16 +177,9 @@ fn self_test_flag_is_refused_without_the_env_var() {
     );
 }
 
-#[test]
-fn self_test_session_writes_only_into_the_data_folder() {
-    let home = Home(PathBuf::from(format!(
-        "/private/tmp/kn-iso-{}",
-        std::process::id()
-    )));
-    fs::remove_dir_all(&home.0).ok();
-    let h = &home.0;
-    let data = h.join("Library/Application Support/kimbo");
-
+/// Kimbo's own files in `data`: settings, themes, UI prefs and a session of
+/// four tabs, the first three in the folders it returns, the fourth in HOME.
+fn write_kimbo_files(h: &Path, data: &Path) -> Vec<PathBuf> {
     write(
         &data.join("config.toml"),
         "[theme]\nname = \"fixture-red\"\n\n[font]\nsize = 17.0\n\n[scrollback]\nlines = 20000\n",
@@ -232,18 +225,11 @@ fn self_test_session_writes_only_into_the_data_folder() {
         &data.join("session.json"),
         serde_json::to_vec_pretty(&session).expect("session json"),
     );
-    write(
-        &h.join("Library/WebKit/com.kimbo.terminal/marker"),
-        "webkit",
-    );
-    write(&h.join(".claude/settings.json"), "{\"hooks\":{}}\n");
-    fs::create_dir_all(h.join(".kimbo")).expect(".kimbo");
-    let sock = h.join(".kimbo/notify.sock");
-    let listener = UnixListener::bind(&sock).expect("bind the notify socket");
-    let import = h.join("import/imported.json");
-    write(&import, theme("Imported", "#00ff00"));
-    // The community index the self-test installs from (no network).
-    let catalog = h.join("catalog");
+    work
+}
+
+/// A community index with one theme, and that theme.
+fn write_catalog(catalog: &Path) {
     write(
         &catalog.join("index.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
@@ -270,59 +256,11 @@ fn self_test_session_writes_only_into_the_data_folder() {
         &catalog.join("gallery-green.json"),
         theme("Gallery Green", "#00aa00"),
     );
-    let out = h.join("out.json");
+}
 
-    let before = snapshot(h);
-    assert!(
-        before.len() >= 6,
-        "the snapshot sees the files outside the data folder: {before:?}"
-    );
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kimbo"))
-        .arg("--self-test")
-        .arg(&out)
-        .arg("--self-test-theme")
-        .arg(&import)
-        .arg("--self-test-catalog")
-        .arg(&catalog)
-        .env("KIMBO_SELF_TEST", "1")
-        .env("HOME", h)
-        .env("CFFIXED_USER_HOME", h)
-        .env("SHELL", "/bin/sh")
-        .env("ENV", "")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("kimbo starts");
-    let start = Instant::now();
-    while child.try_wait().expect("child status").is_none() {
-        if start.elapsed() > RUN_TIMEOUT {
-            child.kill().ok();
-            let output = child.wait_with_output().expect("child output");
-            panic!(
-                "the self-test was still running after {RUN_TIMEOUT:?}\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let output = child.wait_with_output().expect("child output");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "self-test failed\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    // The WebKit store, the socket and Claude's settings are unchanged.
-    let after = snapshot(h);
-    assert_eq!(
-        after, before,
-        "the WebKit store, the socket and Claude's settings are unchanged"
-    );
-    let _client = UnixStream::connect(&sock).expect("the test's socket still accepts");
+/// The socket the test bound still takes a connection.
+fn assert_still_accepts(listener: &UnixListener, sock: &Path) {
+    let _client = UnixStream::connect(sock).expect("the test's socket still accepts");
     listener.set_nonblocking(true).expect("nonblocking");
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -334,6 +272,60 @@ fn self_test_session_writes_only_into_the_data_folder() {
             Err(e) => panic!("the test's listener did not get the connection: {e}"),
         }
     }
+}
+
+#[test]
+fn self_test_session_writes_only_into_the_data_folder() {
+    let home = Home(PathBuf::from(format!(
+        "/private/tmp/kn-iso-{}",
+        std::process::id()
+    )));
+    fs::remove_dir_all(&home.0).ok();
+    let h = &home.0;
+    let data = h.join("Library/Application Support/kimbo");
+
+    let work = write_kimbo_files(h, &data);
+    write(
+        &h.join("Library/WebKit/com.kimbo.terminal/marker"),
+        "webkit",
+    );
+    write(&h.join(".claude/settings.json"), "{\"hooks\":{}}\n");
+    fs::create_dir_all(h.join(".kimbo")).expect(".kimbo");
+    let sock = h.join(".kimbo/notify.sock");
+    let listener = UnixListener::bind(&sock).expect("bind the notify socket");
+    let import = h.join("import/imported.json");
+    write(&import, theme("Imported", "#00ff00"));
+    // The community index the self-test installs from (no network).
+    let catalog = h.join("catalog");
+    write_catalog(&catalog);
+    let out = h.join("out.json");
+
+    let before = snapshot(h);
+    assert!(
+        before.len() >= 6,
+        "the snapshot sees the files outside the data folder: {before:?}"
+    );
+
+    run_self_test(
+        h,
+        &[
+            "--self-test".as_ref(),
+            out.as_os_str(),
+            "--self-test-theme".as_ref(),
+            import.as_os_str(),
+            "--self-test-catalog".as_ref(),
+            catalog.as_os_str(),
+        ],
+        &std::env::var("PATH").expect("PATH"),
+    );
+
+    // The WebKit store, the socket and Claude's settings are unchanged.
+    let after = snapshot(h);
+    assert_eq!(
+        after, before,
+        "the WebKit store, the socket and Claude's settings are unchanged"
+    );
+    assert_still_accepts(&listener, &sock);
 
     let result: serde_json::Value =
         serde_json::from_slice(&fs::read(&out).expect("self-test result")).expect("result json");
@@ -413,8 +405,13 @@ fn self_test_session_writes_only_into_the_data_folder() {
         "⌘T opens in the front tab's live folder"
     );
 
-    // Settings (steps 8 to 13): every change is in config.toml,
-    // and the outside edit was applied live by the hot reload.
+    check_saved_settings(h, &data, &result, &config);
+    check_saved_session(&data, &result, &[moved, canon_work[1].clone(), canon_home]);
+}
+
+/// Settings (steps 8 to 13): every change is in config.toml, and the outside
+/// edit was applied live by the hot reload.
+fn check_saved_settings(h: &Path, data: &Path, result: &serde_json::Value, config: &AppConfig) {
     assert_eq!(result["settings_font_size"], 15.0, "font size applied live");
     assert_eq!(result["settings_toast_position"], "top");
     assert_eq!(
@@ -462,10 +459,13 @@ fn self_test_session_writes_only_into_the_data_folder() {
         !data.join("config.toml.bak").exists(),
         "the config was never broken, so no config.toml.bak"
     );
+}
 
-    // The saved session: the third tab (its shell exited) was closed, the first
-    // tab was brought to the front (active 0, not the saved 1), the first
-    // tab's live folder is where it moved to, and the HOME tab kept HOME.
+/// The saved session: the third tab (its shell exited) was closed, the first
+/// tab was brought to the front (active 0, not the saved 1) and the tabs'
+/// folders are `folders`: the first tab's live folder is where it moved to,
+/// and the HOME tab kept HOME.
+fn check_saved_session(data: &Path, result: &serde_json::Value, folders: &[PathBuf]) {
     let session_bytes = fs::read(data.join("session.json")).expect("session.json");
     let raw: serde_json::Value = serde_json::from_slice(&session_bytes).expect("session json");
     assert_eq!(raw["version"], 2, "session.json is now version 2");
@@ -513,10 +513,10 @@ fn self_test_session_writes_only_into_the_data_folder() {
         "the closed tab is gone from the saved session: {cwds:?}"
     );
     assert_eq!(main.active_tab, 0, "the tab switch was saved");
-    assert_eq!(cwds[0], moved, "the first tab's live folder was saved");
+    assert_eq!(cwds[0], folders[0], "the first tab's live folder was saved");
     assert_eq!(
         cwds[1..],
-        [canon_work[1].clone(), canon_home],
+        folders[1..],
         "the other tabs' folders were saved"
     );
 }
@@ -581,30 +581,8 @@ echo "$$" > "$HOME/fake/claude.pid"
 while :; do sleep 1; done
 "#;
 
-/// The self-test, driven through Claude's paths, writes nothing of
-/// Claude's: `~/.claude`, `~/.claude.json` and `~/.kimbo` are byte for
-/// byte what they were (but the session file the fake `claude` itself
-/// wrote, which Kimbo left as it was written), the test's notify socket
-/// still accepts and no other `notify.sock` exists. Its own writes landed
-/// in the data folder.
-///
-/// The self-test starts Claude's side through `start_claude`, as `run()`
-/// does, but never the writers (notify socket, installer), which `run()`
-/// alone starts; tests/system_writes.rs covers those against temp homes.
-#[test]
-fn self_test_never_writes_claude_files() {
-    let home = Home(PathBuf::from(format!(
-        "/private/tmp/kn-cl-{}",
-        std::process::id()
-    )));
-    fs::remove_dir_all(&home.0).ok();
-    let h = &home.0;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_millis() as u64;
-
-    // Claude's files.
+/// Claude's files, and the cache of Kimbo's rate limit shim.
+fn write_claude_files(h: &Path, now_ms: u64) {
     write(
         &h.join(".claude/sessions/1.json"),
         r#"{"pid":1,"sessionId":"00000000-0000-0000-0000-000000000001","cwd":"/","startedAt":1,"status":"idle"}"#,
@@ -628,7 +606,6 @@ fn self_test_never_writes_claude_files() {
         &h.join(".claude.json"),
         r#"{"projects":{},"oauthAccount":{"emailAddress":"ada@example.com"}}"#,
     );
-    // Kimbo's rate-limit shim's cache, and the notify socket.
     write(
         &h.join("Library/Application Support/kimbo/claude-rate-limits.json"),
         format!(
@@ -636,23 +613,14 @@ fn self_test_never_writes_claude_files() {
             now_ms / 1000 + 7200
         ),
     );
-    fs::create_dir_all(h.join(".kimbo")).expect(".kimbo");
-    let sock = h.join(".kimbo/notify.sock");
-    let listener = UnixListener::bind(&sock).expect("bind the notify socket");
-    // The fake claude, first on PATH; the folder the link opens.
-    let bin = h.join("bin");
-    write(&bin.join("claude"), FAKE_CLAUDE);
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755))
-            .expect("chmod claude");
-    }
-    let linked = h.join("work/linked");
-    fs::create_dir_all(&linked).expect("link folder");
-    let url = format!(
+}
+
+/// Kimbo's link that opens `folder`.
+fn open_link(folder: &Path) -> String {
+    format!(
         "{}://open?path={}",
         kimbo::os::URL_SCHEME,
-        linked
+        folder
             .to_str()
             .expect("UTF-8")
             .bytes()
@@ -662,27 +630,12 @@ fn self_test_never_writes_claude_files() {
                 format!("%{b:02X}")
             })
             .collect::<String>()
-    );
-    let out = h.join("out.json");
+    )
+}
 
-    let before = snapshot(h);
-    assert!(
-        before.len() >= 10,
-        "the snapshot sees Claude's files: {before:?}"
-    );
-
-    run_self_test(
-        h,
-        &[
-            "--self-test".as_ref(),
-            out.as_os_str(),
-            "--self-test-claude".as_ref(),
-            url.as_ref(),
-        ],
-        &format!("{}:/usr/bin:/bin", bin.display()),
-    );
-
-    // The fake claude's own session file: what it wrote, untouched.
+/// `~/.claude`, `~/.claude.json` and `~/.kimbo` are as `before`, but for the
+/// session file of the fake claude, which is as the fake wrote it.
+fn check_only_the_fakes_file_is_new(h: &Path, before: &BTreeMap<PathBuf, Entry>) {
     let pid = fs::read_to_string(h.join("fake/claude.pid")).expect("the fake claude ran");
     let pid = pid.trim();
     let mut after = snapshot(h);
@@ -703,49 +656,30 @@ fn self_test_never_writes_claude_files() {
     assert_eq!((&now.kind, now.mode), (&was.kind, was.mode));
     now.mtime_ns = was.mtime_ns;
     assert_eq!(
-        after, before,
+        &after, before,
         "~/.claude, ~/.claude.json and ~/.kimbo are unchanged"
     );
+}
 
-    // The test's socket still accepts; no other notify.sock anywhere.
-    let _client = UnixStream::connect(&sock).expect("the test's socket still accepts");
-    listener.set_nonblocking(true).expect("nonblocking");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match listener.accept() {
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => panic!("the test's listener did not get the connection: {e}"),
+/// Every notify.sock below `dir`.
+fn sockets(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else { continue };
+        if entry.file_name() == "notify.sock" {
+            out.push(path.clone());
+        }
+        if ft.is_dir() && !ft.is_symlink() {
+            sockets(&path, out);
         }
     }
-    fn sockets(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else { continue };
-            if entry.file_name() == "notify.sock" {
-                out.push(path.clone());
-            }
-            if ft.is_dir() && !ft.is_symlink() {
-                sockets(&path, out);
-            }
-        }
-    }
-    let mut found = Vec::new();
-    sockets(h, &mut found);
-    assert_eq!(
-        found,
-        vec![sock.clone()],
-        "the only notify.sock is the test's"
-    );
+}
 
-    // What the user saw.
-    let result: serde_json::Value =
-        serde_json::from_slice(&fs::read(&out).expect("self-test result")).expect("result json");
+/// What the user saw in the run whose link opened `linked`.
+fn check_claude_report(result: &serde_json::Value, linked: &Path) {
     let texts = |key: &str| -> Vec<String> {
         result[key]
             .as_array()
@@ -774,7 +708,7 @@ fn self_test_never_writes_claude_files() {
     assert_eq!(result["link_question"], "Open a new tab here?");
     assert_eq!(
         result["link_tab_title"],
-        canon(&linked).display().to_string(),
+        canon(linked).display().to_string(),
         "the link opened a tab in its folder"
     );
     assert_eq!(result["quit_question"], "Quit Kimbo?");
@@ -789,6 +723,81 @@ fn self_test_never_writes_claude_files() {
     // the front (keys typed in another app must not reach its shells).
     assert_eq!(result["active_after_link"], false, "{result}");
     assert_eq!(result["active_after_quit_question"], false, "{result}");
+}
+
+/// The self-test, driven through Claude's paths, writes nothing of
+/// Claude's: `~/.claude`, `~/.claude.json` and `~/.kimbo` are byte for
+/// byte what they were (but the session file the fake `claude` itself
+/// wrote, which Kimbo left as it was written), the test's notify socket
+/// still accepts and no other `notify.sock` exists. Its own writes landed
+/// in the data folder.
+///
+/// The self-test starts Claude's side through `start_claude`, as `run()`
+/// does, but never the writers (notify socket, installer), which `run()`
+/// alone starts; tests/system_writes.rs covers those against temp homes.
+#[test]
+fn self_test_never_writes_claude_files() {
+    let home = Home(PathBuf::from(format!(
+        "/private/tmp/kn-cl-{}",
+        std::process::id()
+    )));
+    fs::remove_dir_all(&home.0).ok();
+    let h = &home.0;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as u64;
+
+    write_claude_files(h, now_ms);
+    fs::create_dir_all(h.join(".kimbo")).expect(".kimbo");
+    let sock = h.join(".kimbo/notify.sock");
+    let listener = UnixListener::bind(&sock).expect("bind the notify socket");
+    // The fake claude, first on PATH; the folder the link opens.
+    let bin = h.join("bin");
+    write(&bin.join("claude"), FAKE_CLAUDE);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755))
+            .expect("chmod claude");
+    }
+    let linked = h.join("work/linked");
+    fs::create_dir_all(&linked).expect("link folder");
+    let url = open_link(&linked);
+    let out = h.join("out.json");
+
+    let before = snapshot(h);
+    assert!(
+        before.len() >= 10,
+        "the snapshot sees Claude's files: {before:?}"
+    );
+
+    run_self_test(
+        h,
+        &[
+            "--self-test".as_ref(),
+            out.as_os_str(),
+            "--self-test-claude".as_ref(),
+            url.as_ref(),
+        ],
+        &format!("{}:/usr/bin:/bin", bin.display()),
+    );
+
+    check_only_the_fakes_file_is_new(h, &before);
+
+    // The test's socket still accepts; no other notify.sock anywhere.
+    assert_still_accepts(&listener, &sock);
+    let mut found = Vec::new();
+    sockets(h, &mut found);
+    assert_eq!(
+        found,
+        vec![sock.clone()],
+        "the only notify.sock is the test's"
+    );
+
+    // What the user saw.
+    let result: serde_json::Value =
+        serde_json::from_slice(&fs::read(&out).expect("self-test result")).expect("result json");
+    check_claude_report(&result, &linked);
 
     // The writes happened, in the data folder.
     let data = h.join("Library/Application Support/kimbo");
