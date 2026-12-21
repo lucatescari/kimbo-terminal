@@ -15,6 +15,7 @@ use super::{
     EngineEvent, EngineResolvedColors, KeyInput, MouseFormat, MouseInput, MouseTracking, RenderRow,
     Rgb, RowId, TerminalEngine,
 };
+use crate::images::{self, ImageFit};
 
 /// The cell size in pixels until the app passes the real one with
 /// [`TerminalEngine::resize`]: a 13 pt monospace cell at 1x, close enough
@@ -55,6 +56,11 @@ pub struct KimboVtEngine {
     held_pos: usize,
     /// When the current hold began.
     hold_started: Option<Instant>,
+    /// The view's cell size in logical pixels, once it told us.
+    image_cell: Option<(f32, f32)>,
+    /// The answer to the hold in effect, fitted here: image token, rows,
+    /// fallback line.
+    answer: Option<(u64, u16, Option<String>)>,
 }
 
 /// What XTVERSION (`CSI > q`) answers: the app and its version, as
@@ -85,6 +91,8 @@ impl KimboVtEngine {
             held: Vec::new(),
             held_pos: 0,
             hold_started: None,
+            image_cell: None,
+            answer: None,
         };
         // Before the first PTY read: cell size (size
         // reports), then colours and colour scheme (OSC 10 to 12, DSR 996).
@@ -139,6 +147,35 @@ impl KimboVtEngine {
         self.drain_terminal();
     }
 
+    /// Fits `img` when the engine waits on it and knows the cell size, and
+    /// keeps the answer for [`Self::answer_holds`].
+    fn fit_held(&mut self, img: &kimbo_vt::InlineImage) -> Option<ImageFit> {
+        let cell = self.image_cell?;
+        if self.term.image_hold() != Some(img.token) {
+            return None;
+        }
+        let (cols, rows) = self.term.size();
+        let args = images::parse_args(&img.args);
+        let (fit, height, line) =
+            match images::fit(&args, &img.data, img.too_large, cell, cols, rows) {
+                Ok(placed) => (ImageFit::Placed(placed), placed.cells.1, None),
+                Err(line) => (ImageFit::Refused, 0, Some(line)),
+            };
+        self.answer = Some((img.token, height, line));
+        Some(fit)
+    }
+
+    /// Answers the holds fitted here, and those of the images in the output
+    /// they kept, one after the other.
+    fn answer_holds(&mut self) {
+        while let Some((id, rows, line)) = self.answer.take() {
+            if !self.term.advance_for_image(id, rows, line.as_deref()) {
+                break;
+            }
+            self.feed_held(false);
+        }
+    }
+
     /// Keep `bytes` behind the hold, growing the buffer at most to
     /// [`MAX_IMAGE_HOLD`] (the caller checked they fit).
     fn hold_bytes(&mut self, bytes: &[u8]) {
@@ -161,7 +198,8 @@ impl KimboVtEngine {
         } else {
             self.pty_out.extend_from_slice(&replies);
         }
-        for event in self.term.drain_events() {
+        let events: Vec<Event> = self.term.drain_events().collect();
+        for event in events {
             let mapped = match event {
                 Event::Title(t) => EngineEvent::Title(t),
                 Event::Cwd(c) => EngineEvent::Cwd(c),
@@ -181,7 +219,10 @@ impl KimboVtEngine {
                 Event::Notification { title, body } => EngineEvent::Notification { title, body },
                 Event::ColorsChanged => EngineEvent::ColorsChanged,
                 Event::RenderHold(on) => EngineEvent::RenderHold(on),
-                Event::InlineImage(img) => EngineEvent::InlineImage(img),
+                Event::InlineImage(img) => {
+                    let fit = self.fit_held(&img);
+                    EngineEvent::InlineImage(img, fit)
+                }
                 Event::ImagesCleared(tokens) => EngineEvent::ImagesCleared(tokens),
                 Event::Prompt(PromptEvent::OutputStart { .. }) => {
                     EngineEvent::Command(CommandEvent::Started)
@@ -233,6 +274,7 @@ impl TerminalEngine for KimboVtEngine {
             self.hold_started = Some(Instant::now());
         }
         self.drain_terminal();
+        self.answer_holds();
     }
 
     fn resize(&mut self, cols: u16, rows: u16, cell_px: (u16, u16)) {
@@ -442,6 +484,11 @@ impl TerminalEngine for KimboVtEngine {
         }
         // Feed what waited; another image in it may start a new hold.
         self.feed_held(false);
+        self.answer_holds();
+    }
+
+    fn set_image_cell(&mut self, cell: (f32, f32)) {
+        self.image_cell = Some(cell);
     }
 
     fn expire_image_hold(&mut self, now: Instant) -> Option<Instant> {

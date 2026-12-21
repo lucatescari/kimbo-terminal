@@ -471,6 +471,47 @@ pub fn cells_for(
     )
 }
 
+/// Where an inline image goes: `cells` (columns, rows) large; `px` is its
+/// natural size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub px: (u32, u32),
+    pub cells: (u16, u16),
+}
+
+/// How an inline image was fitted when it arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFit {
+    Placed(Placement),
+    /// Not drawn: its fallback line was printed where it was.
+    Refused,
+}
+
+/// Measures the image of `args` and `data` (its header only) and fits it
+/// into cells of `cell` logical pixels on a `cols` x `rows` screen. A
+/// refusal comes with its fallback line.
+pub fn fit(
+    args: &ImageArgs,
+    data: &[u8],
+    too_large: bool,
+    cell: (f32, f32),
+    cols: u16,
+    rows: u16,
+) -> Result<Placement, String> {
+    let measured = if too_large {
+        Err(Refusal::TooLarge)
+    } else {
+        measure(data, args)
+    };
+    match measured {
+        Ok(px) => Ok(Placement {
+            px,
+            cells: cells_for(args, px, cell, cols, rows),
+        }),
+        Err(refusal) => Err(fallback_line(args, refusal, None)),
+    }
+}
+
 /// The line printed where an image is not drawn:
 /// `[inline image: <name>, <geometry>, <size>, <reason>]`.
 /// `bytes` is the data's size when the sequence carried it; the `size`

@@ -325,7 +325,7 @@ fn cap_event_bytes(queue: &mut VecDeque<EngineEvent>, max: usize) {
         if total <= max {
             return;
         }
-        if let EngineEvent::InlineImage(img) = ev {
+        if let EngineEvent::InlineImage(img, _) = ev {
             if !img.data.is_empty() {
                 total -= img.data.len();
                 img.data = Vec::new();
@@ -356,14 +356,17 @@ mod tests {
     use crate::engine::{InlineImage, RowId};
 
     fn image(n: usize) -> EngineEvent {
-        EngineEvent::InlineImage(InlineImage {
-            args: "inline=0".into(),
-            data: vec![b'A'; n],
-            too_large: false,
-            anchor: RowId(0),
-            col: 0,
-            token: 0,
-        })
+        EngineEvent::InlineImage(
+            InlineImage {
+                args: "inline=0".into(),
+                data: vec![b'A'; n],
+                too_large: false,
+                anchor: RowId(0),
+                col: 0,
+                token: 0,
+            },
+            None,
+        )
     }
 
     fn clip(kind: ClipboardKind, tag: u32) -> EngineEvent {
@@ -374,14 +377,17 @@ mod tests {
     }
 
     fn tagged_image(tag: u32) -> EngineEvent {
-        EngineEvent::InlineImage(InlineImage {
-            args: tag.to_string(),
-            data: Vec::new(),
-            too_large: false,
-            anchor: RowId(0),
-            col: 0,
-            token: 0,
-        })
+        EngineEvent::InlineImage(
+            InlineImage {
+                args: tag.to_string(),
+                data: Vec::new(),
+                too_large: false,
+                anchor: RowId(0),
+                col: 0,
+                token: 0,
+            },
+            None,
+        )
     }
 
     /// A release-all can queue a huge batch at once. Merging it is linear
@@ -424,7 +430,7 @@ mod tests {
         let tags: Vec<u32> = queue
             .iter()
             .filter_map(|e| match e {
-                EngineEvent::InlineImage(i) => Some(i.args.parse().unwrap()),
+                EngineEvent::InlineImage(i, _) => Some(i.args.parse().unwrap()),
                 _ => None,
             })
             .collect();
@@ -556,7 +562,7 @@ mod tests {
         let shape: Vec<_> = queue
             .iter()
             .map(|e| match e {
-                EngineEvent::InlineImage(i) => format!("img {} {}", i.data.len(), i.too_large),
+                EngineEvent::InlineImage(i, _) => format!("img {} {}", i.data.len(), i.too_large),
                 other => format!("{other:?}"),
             })
             .collect();

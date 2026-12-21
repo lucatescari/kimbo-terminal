@@ -137,6 +137,12 @@ pub const SYNC_HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 pub const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(600);
 
 /// A fallback line as the engine is fed it: plain text, then CR LF.
+/// The cell size inline images are laid out in, in logical pixels.
+fn image_cell(metrics: &CellMetrics) -> (f32, f32) {
+    let cell = metrics.cell_size();
+    (f32::from(cell.width), f32::from(cell.height))
+}
+
 fn fallback_bytes(line: &str) -> Vec<u8> {
     let mut out: Vec<u8> = line
         .chars()
@@ -506,6 +512,7 @@ impl TerminalView {
             font,
             window.scale_factor(),
         );
+        pane.engine().set_image_cell(image_cell(&metrics));
 
         // The reader thread calls the waker at most every 8 ms; it only
         // pokes this channel (a full channel already means "woken"), and
@@ -945,6 +952,7 @@ impl TerminalView {
             &self.font,
             window.scale_factor(),
         );
+        self.pane.engine().set_image_cell(image_cell(&metrics));
         if metrics.cell_px() != self.metrics.cell_px() {
             let (cols, rows) = self.pane.engine().size();
             self.pane.resize(cols, rows, metrics.cell_px());
@@ -1078,7 +1086,9 @@ impl TerminalView {
                         self.hold_started.get_or_insert(now);
                     }
                     EngineEvent::RenderHold(false) => self.hold_started = None,
-                    EngineEvent::InlineImage(img) => self.inline_image(img, &mut released, cx),
+                    EngineEvent::InlineImage(img, fit) => {
+                        self.inline_image(img, fit, &mut released, cx)
+                    }
                     EngineEvent::ImagesCleared(tokens) => {
                         // Clearing the screen removes the
                         // images on it, as iTerm2 does.
@@ -1484,51 +1494,48 @@ impl TerminalView {
         false
     }
 
-    /// An inline image arrived. Its size comes from the header alone, so
-    /// an engine hold is answered at once, within the frame; the full
-    /// decode runs on the background executor. An image Kimbo cannot draw
-    /// prints its fallback line where it was (or, with no hold to answer,
-    /// at the cursor).
+    /// An inline image arrived. Its size comes from the header alone. The
+    /// engine fitted it already when it knew the cell size (`fit`);
+    /// otherwise an engine hold is answered here, within the frame. The
+    /// full decode runs on the background executor. An image Kimbo cannot
+    /// draw prints its fallback line where it was (or, with no hold to
+    /// answer, at the cursor).
     fn inline_image(
         &mut self,
         img: crate::engine::InlineImage,
+        fit: Option<images::ImageFit>,
         released: &mut Vec<EngineEvent>,
         cx: &mut Context<Self>,
     ) {
         let args = images::parse_args(&img.args);
-        let measured = if img.too_large {
-            Err(Refusal::TooLarge)
-        } else {
-            images::measure(&img.data, &args)
-        };
         let mut engine = self.pane.engine();
-        let held = engine.image_hold() == Some(img.token);
-        let px = match measured {
-            Ok(px) => px,
-            Err(refusal) => {
-                let line = images::fallback_line(&args, refusal, None);
-                if held {
-                    engine.advance_for_image(img.token, 0, Some(&line));
-                } else {
-                    engine.feed(fallback_bytes(&line).as_slice());
+        let (px, cells) = match fit {
+            Some(images::ImageFit::Refused) => return,
+            Some(images::ImageFit::Placed(placed)) => (placed.px, placed.cells),
+            None => {
+                let (cols, rows) = engine.size();
+                let cell = image_cell(&self.metrics);
+                let held = engine.image_hold() == Some(img.token);
+                match images::fit(&args, &img.data, img.too_large, cell, cols, rows) {
+                    Ok(placed) => {
+                        if held {
+                            engine.advance_for_image(img.token, placed.cells.1, None);
+                            engine.drain_events(released);
+                        }
+                        (placed.px, placed.cells)
+                    }
+                    Err(line) => {
+                        if held {
+                            engine.advance_for_image(img.token, 0, Some(&line));
+                        } else {
+                            engine.feed(fallback_bytes(&line).as_slice());
+                        }
+                        engine.drain_events(released);
+                        return;
+                    }
                 }
-                engine.drain_events(released);
-                return;
             }
         };
-        let (cols, rows) = engine.size();
-        let cell = self.cell_size();
-        let cells = images::cells_for(
-            &args,
-            px,
-            (f32::from(cell.width), f32::from(cell.height)),
-            cols,
-            rows,
-        );
-        if held {
-            engine.advance_for_image(img.token, cells.1, None);
-            engine.drain_events(released);
-        }
         // Rows that left meanwhile free their images before this one counts.
         let mut dropped = if engine.alt_screen() {
             Vec::new()
