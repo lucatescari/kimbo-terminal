@@ -394,7 +394,7 @@ fn hooks_of(status: shared::HookStatus) -> Hooks {
 /// user's own statusLine after its backup), off removes it; the pref
 /// follows only a write that worked.
 fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx: &mut App) {
-    use crate::toast::{self, Toast};
+    use crate::notice::{self, Toast};
     let Some(installer) = shared::installer(cx) else {
         return;
     };
@@ -425,15 +425,15 @@ fn set_rate_limits(on: bool, state: &Shared, view: &WeakEntity<SettingsView>, cx
                             "Your statusLine ({replaced}) was saved. It comes back when you turn this off."
                         ));
                     }
-                    toast::show(cx, t);
+                    notice::show(cx, t);
                 }
                 Ok(_) => {
                     settings::update(cx, |s| s.prefs.claude_rate_limits_enabled = Tri::Off);
-                    toast::show(cx, Toast::info("Rate-limit display disabled"));
+                    notice::show(cx, Toast::info("Rate-limit display disabled"));
                 }
                 Err(e) => {
                     let what = if on { "enable" } else { "disable" };
-                    toast::show(
+                    notice::show(
                         cx,
                         Toast::error(format!("Couldn't {what} rate-limit display"))
                             .detail(format!("{e:#}")),
@@ -493,7 +493,7 @@ fn run_hooks(
         + Send
         + 'static,
 ) {
-    use crate::toast::{self, Toast};
+    use crate::notice::{self, Toast};
     let Some(installer) = shared::installer(cx) else {
         return;
     };
@@ -531,7 +531,7 @@ fn run_hooks(
         }
         cx.update(|cx| {
             if let Err((verb, e)) = result {
-                toast::show(
+                notice::show(
                     cx,
                     Toast::error(format!("Couldn't {verb} Claude hooks")).detail(format!("{e:#}")),
                 );

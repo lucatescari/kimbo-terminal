@@ -57,8 +57,8 @@ use serde_json::Value;
 use crate::claude::monitor::{ClaudeMonitor, MonitorEvent};
 use crate::claude::ClaudeHome;
 use crate::data::DataPaths;
+use crate::notice::{self, Toast};
 use crate::settings::{self, model::Tri};
-use crate::toast::{self, Toast};
 
 /// The hook events Kimbo listens to.
 const HOOK_EVENTS: &[&str] = &["Stop", "Notification"];
@@ -1037,7 +1037,7 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
             if !set_rate_if_unset(cx, Tri::On) {
                 return;
             }
-            toast::show(
+            notice::show(
                 cx,
                 Toast::success("Kimbo enabled rate-limit display in Claude.")
                     .detail("Disable in Settings → Claude Code → HUD."),
@@ -1047,7 +1047,7 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
             if !set_rate_if_unset(cx, Tri::Dismissed) {
                 return;
             }
-            toast::show(
+            notice::show(
                 cx,
                 Toast::info("Enable rate-limit display in Claude?").detail(format!(
                     "Your current statusLine ({existing}) would be replaced. Toggle in Settings → Claude Code → HUD if you'd like to enable it."
@@ -1056,7 +1056,7 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
         }
         Err(e) => {
             log::warn!("rate-limit display not enabled: {e:#}");
-            toast::show(
+            notice::show(
                 cx,
                 Toast::error("Couldn't enable rate-limit display").detail(format!("{e:#}")),
             );
@@ -1086,7 +1086,7 @@ fn apply_notify(cx: &mut App, result: anyhow::Result<HooksOutcome>) {
                 s.prefs.notify_on_stop = Tri::On;
                 s.prefs.notify_on_permission = Tri::On;
             });
-            toast::show(
+            notice::show(
                 cx,
                 Toast::success("Kimbo enabled Claude notifications.")
                     .detail("Disable in Settings → Claude Code → Notifications."),
@@ -1097,7 +1097,7 @@ fn apply_notify(cx: &mut App, result: anyhow::Result<HooksOutcome>) {
             if cx.has_global::<AutoInstall>() {
                 cx.global_mut::<AutoInstall>().notify_attempted = false;
             }
-            toast::show(
+            notice::show(
                 cx,
                 Toast::error("Couldn't enable Claude notifications").detail(format!("{e:#}")),
             );

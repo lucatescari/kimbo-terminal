@@ -16,13 +16,13 @@ use kimbo_config::look::Base;
 use super::grid::{by_line_of, preview, GRID_COLUMNS, GRID_GAP, NO_MATCH, STATUS_PAD_Y};
 use crate::look::metrics::{LINE, RADIUS_PILL};
 use crate::look::{self, text, Look, TokenKey};
+use crate::notice::{self, Toast};
 use crate::settings::{self, model::ThemePickerMode};
 use crate::settings_ui::SettingsView;
 use crate::themes::catalog::{self, Catalog, CatalogState, InstallError};
 use crate::themes::filter::{matches, ThemeFacts};
 use crate::themes::library::ThemeLibrary;
 use crate::themes::preview::PreviewColors;
-use crate::toast::{self, Toast};
 use crate::ui::selectable_card;
 use crate::ui::{button, context, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT};
 
@@ -96,7 +96,7 @@ fn card_label(entry: &CommunityThemeEntry) -> String {
 
 /// The toast in the window the action came from, else the active one.
 fn show_in(handle: AnyWindowHandle, toast: Toast, cx: &mut App) {
-    toast::show_in(cx, Some(handle), toast);
+    notice::show_in(cx, Some(handle), toast);
 }
 
 /// Installs `slug` (through the catalog: download, validate, write, apply)

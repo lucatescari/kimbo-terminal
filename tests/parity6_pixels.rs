@@ -387,7 +387,7 @@ fn thumb_pixels() {
         "above the thumb"
     );
     let mut fg = Look::builtin_default().rgba(TokenKey::Fg);
-    fg.a *= kimbo::chrome::scrollbar::THUMB_ALPHA;
+    fg.a *= kimbo::term_view::scrollbar::THUMB_ALPHA;
     let expected = support::to_u8(support::over(fg, rgba(ground)));
     assert_within(
         pixel(&image, scale, bar.thumb.center()),

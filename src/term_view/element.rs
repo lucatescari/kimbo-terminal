@@ -19,8 +19,8 @@ use gpui::{
 use super::cell_glyphs;
 use super::ime::TerminalInputHandler;
 use super::{CursorPaint, Frame, TerminalView, HOLLOW_CURSOR_BORDER};
-use crate::chrome::scrollbar::SCROLLBAR_RADIUS;
 use crate::look::metrics::{MATCH_RADIUS, TERMINAL_PAD_TOP, TERMINAL_PAD_X};
+use crate::term_view::scrollbar::SCROLLBAR_RADIUS;
 
 /// Where the grid goes in an element at `bounds`: inside the terminal
 /// padding (none at the bottom), never negative.

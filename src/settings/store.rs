@@ -15,7 +15,7 @@ use super::model::{
     Settings,
 };
 use crate::data::{DataPaths, OrderedWriter, CONFIG_FILE, UI_PREFS_FILE};
-use crate::toast::{self, Toast};
+use crate::notice::{self, Toast};
 
 /// Where a broken `config.toml` is kept before the first save replaces
 /// it (data folder).
@@ -439,7 +439,7 @@ fn saved(cx: &mut App, file: File, seq: u64, outcome: Option<Result<(), String>>
         return;
     }
     store.save_error_shown = true;
-    toast::show(cx, Toast::error(SAVE_FAILED).detail(error));
+    notice::show(cx, Toast::error(SAVE_FAILED).detail(error));
 }
 
 /// Sets a timer that writes `file`'s newest bytes again, unless a newer
@@ -587,7 +587,7 @@ pub(crate) fn read_failed(cx: &mut App, rel: &str, bytes: &[u8], error: &str) {
         return;
     }
     *shown = Some(bytes.to_vec());
-    toast::show(cx, read_failed_toast(file, error));
+    notice::show(cx, read_failed_toast(file, error));
 }
 
 /// The own `config.toml` became broken (`Some`: its bytes go to

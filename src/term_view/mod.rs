@@ -78,6 +78,7 @@ pub mod link_hover;
 pub mod overlay;
 mod preview;
 pub mod row_cache;
+pub mod scrollbar;
 pub mod selecting;
 mod viewport;
 
@@ -93,7 +94,6 @@ use gpui::{
 };
 use kimbo_config::look::TerminalFont;
 
-use crate::chrome::scrollbar::{self as bar, Fade, ScrollbarPaint};
 use crate::engine::{
     CellWidth, CursorShape, EngineColors, EngineCursor, EngineDamage, EngineEvent,
     EngineResolvedColors, OptionAsAlt, RenderRow, RowId,
@@ -105,6 +105,7 @@ use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
+use crate::term_view::scrollbar::{self as bar, Fade, ScrollbarPaint};
 use kimbo_core::text::prompts::pick_prompt;
 
 pub use element::TerminalElement;
@@ -307,7 +308,7 @@ pub struct Frame {
     pub(crate) scrollbar_hitbox: Option<gpui::Hitbox>,
 }
 
-/// The auto-hiding scrollbar's state (see `chrome::scrollbar`).
+/// The auto-hiding scrollbar's state (see `term_view::scrollbar`).
 #[derive(Default)]
 struct ScrollbarState {
     /// A scroll asked for the thumb since the last frame.

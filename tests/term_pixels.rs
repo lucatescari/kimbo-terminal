@@ -20,10 +20,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{px, Bounds, Entity, HeadlessAppContext, Pixels, Rgba, WindowHandle};
 use image::RgbaImage;
-use kimbo::chrome::scrollbar::{SCROLLBAR_FADE, SCROLLBAR_IDLE_HIDE};
 use kimbo::chrome::tab_motion::{TAB_FADE, TAB_SLIDE};
 use kimbo::engine::conformance::row_text;
 use kimbo::engine::EngineCursor;
+use kimbo::term_view::scrollbar::{SCROLLBAR_FADE, SCROLLBAR_IDLE_HIDE};
 use kimbo::{KimboWindow, TerminalLaunch, TerminalView};
 use kimbo_config::look::TerminalFont;
 use kimbo_config::look::{Color, Tokens};

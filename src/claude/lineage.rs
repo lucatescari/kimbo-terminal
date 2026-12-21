@@ -33,8 +33,8 @@ use serde::Deserialize;
 use super::monitor::{ClaudeMonitor, MonitorEvent};
 use super::probe::session_origin;
 use super::{ClaudeEnv, ClaudeHome};
+use crate::notice::{self, Toast};
 use crate::settings::model::SplitTarget;
-use crate::toast::{self, Toast};
 use kimbo_core::panes::PaneId;
 
 /// Longest `claude agents --json`, or the login shell that looks `claude`
@@ -621,7 +621,7 @@ fn open_other_side(cx: &mut App, pane: PaneId, event: &LineageEvent) {
         return;
     };
     if let Some(message) = message {
-        toast::show_in(cx, Some(window), Toast::info(message));
+        notice::show_in(cx, Some(window), Toast::info(message));
     }
 }
 

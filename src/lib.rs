@@ -24,6 +24,7 @@ pub mod log_err;
 pub mod look;
 pub mod mascot;
 mod menus;
+pub mod notice;
 pub mod os;
 pub mod palette;
 pub mod pane;
