@@ -18,8 +18,8 @@ use gpui::{
 use super::{appearance, PageBody, Row, Section};
 use crate::look::icons::Icon;
 use crate::look::metrics::RADIUS_CARD;
+use crate::look::skin::{self, Picture};
 use crate::look::{self, text, TokenKey};
-use crate::mascot::{skin, Picture};
 use crate::settings::{self, model::Settings, shell};
 use crate::settings_ui::SettingsView;
 use crate::ui::{button, selectable_card, switch, ButtonKind, Select, SelectEvent};

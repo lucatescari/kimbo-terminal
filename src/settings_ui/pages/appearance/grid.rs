@@ -491,11 +491,6 @@ pub(super) fn preview(p: &PreviewColors, look: &Look, bottom_line: bool) -> impl
         )
 }
 
-/// The `Active` badge (the kit's; the palette's Themes rows show it too).
-pub(crate) fn active_pill(slug: &str, look: &Look) -> impl IntoElement {
-    crate::ui::active_badge(format!("theme-active:{slug}"), look)
-}
-
 /// Makes `slug` the configured theme (applied live in every window).
 fn pick(slug: &str, cx: &mut App) {
     let slug = slug.to_string();

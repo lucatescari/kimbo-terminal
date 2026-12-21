@@ -1,9 +1,9 @@
 //! The window's side of the terminal's context menu
-//! ([`crate::chrome::terminal_menu`]).
+//! ([`crate::term_view::menu`]).
 
 use gpui::{App, Entity, Pixels, Point, Window};
 
-use crate::chrome::terminal_menu::{rows, MenuRow, TerminalMenu};
+use crate::term_view::menu::{rows, MenuRow, TerminalMenu};
 use crate::term_view::TerminalView;
 use crate::KimboWindow;
 

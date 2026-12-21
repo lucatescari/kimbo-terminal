@@ -23,8 +23,8 @@ pub fn layer(name: &str) -> Option<u8> {
         "settings" | "themes" | "session" | "claude" | "updater" | "os" | "bell" | "keys"
         | "notice" => 2,
         "look" | "ui" => 3,
-        "term_view" | "chrome" | "palette" | "settings_ui" | "find_bar" | "toast" | "confirm"
-        | "whats_new" | "welcome" | "mascot" | "tab_drag" | "hud_view" => VIEWS,
+        "term_view" | "chrome" | "palette" | "settings_ui" | "toast" | "confirm" | "whats_new"
+        | "welcome" | "mascot" | "tab_drag" | "hud_view" => VIEWS,
         "window" | "panes" | "tabs" | "menus" | "startup" | "cli" | "lib" | "main" | "bench"
         | "self_test" | "settings_apply" => 5,
         _ => return None,

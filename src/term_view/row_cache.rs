@@ -23,11 +23,11 @@ use gpui::{
     SharedString, StrikethroughStyle, TextRun, UnderlineStyle, WindowTextSystem,
 };
 
-use super::font::{cell_font, CellMetrics};
 use crate::engine::{
     CellText, CellWidth, Color, EngineResolvedColors, RenderCell, RenderRow, Rgb, RowId, Style,
     StyleFlags, Underline,
 };
+use crate::look::cell_font::{cell_font, CellMetrics};
 use crate::look::fonts::JETBRAINS_NERD_FAMILY;
 
 /// Foreground alpha of faint (SGR 2) text.

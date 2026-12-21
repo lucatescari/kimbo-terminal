@@ -49,7 +49,8 @@ use gpui::{
 
 use super::row_cache::rgb_to_rgba;
 use super::viewport::Viewport;
-use super::{font, TerminalView};
+use super::TerminalView;
+use crate::look::cell_font::cell_font;
 
 /// Height of the line under marked text, in logical pixels.
 pub const MARKED_UNDERLINE_HEIGHT: f32 = 1.0;
@@ -157,7 +158,7 @@ impl TerminalView {
         let background: Hsla = rgb_to_rgba(self.colors.background).into();
         let run = TextRun {
             len: marked.text.len(),
-            font: font::cell_font(&self.metrics.family, false, false, false),
+            font: cell_font(&self.metrics.family, false, false, false),
             color,
             background_color: None,
             underline: None,

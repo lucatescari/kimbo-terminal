@@ -25,10 +25,11 @@ use gpui::{
 use kimbo_config::look::Corner;
 
 use super::motion::{self, bubble_pose, Across, Ease, OverlayKind, Transform};
-use super::sprite::{self, Dress, Filter, Picture, BOX, ROOM};
+use super::sprite::{self, Dress, Filter, BOX, ROOM};
 use super::{on_mood, react, KimboEvent, Milestones, Mood, MoodMachine, Now, Reaction};
-use crate::chrome::mascot::{badge_origin, LABEL};
+use crate::look::badge::badge_origin;
 use crate::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH, LISTBOX_WINDOW_MARGIN};
+use crate::look::skin::Picture;
 use crate::look::{self, Look, TokenKey};
 use crate::ui::{entering, menu_item, menu_panel};
 
@@ -45,6 +46,9 @@ pub const SETTINGS_ITEM: &str = "Kimbo settings\u{2026}";
 /// The picture's filter and shadow change over this long (with CSS's
 /// default `ease`).
 pub const FILTER_TRANSITION: Duration = Duration::from_millis(200);
+
+/// What VoiceOver reads for the badge.
+const LABEL: &str = "Kimbo";
 
 /// The UI font for the bubble and the menu (the system font).
 const SYSTEM_FONT: &str = ".SystemUIFont";

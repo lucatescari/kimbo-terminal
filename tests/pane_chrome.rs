@@ -1,7 +1,7 @@
 //! The pane head, the status bar, the badge and the cwd poll under the
 //! gpui test platform. Layout is read through
 //! `VisualTestContext::debug_bounds` (the `debug_selector` names of
-//! `chrome::pane_head`, `chrome::status_bar` and `chrome::mascot`); what
+//! `chrome::pane_head`, `chrome::status_bar` and `look::badge`); what
 //! they look like is checked in pixels in `tests/look_pixels.rs`.
 //!
 //! Every tab runs a real pane: `/bin/sh` with an empty `ENV` and a
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{point, px, size, Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
-use kimbo::chrome::mascot::badge_origin;
+use kimbo::look::badge::badge_origin;
 use kimbo::look::metrics::{
     status_line_y, BADGE_HEIGHT, BADGE_WIDTH, LINE, PANE_HEAD_HEIGHT, PANE_TOP, STATUS_BAR_HEIGHT,
     TERMINAL_PAD_TOP, TERMINAL_PAD_X, WINDOW_HEIGHT, WINDOW_WIDTH,

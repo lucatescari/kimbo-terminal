@@ -24,9 +24,9 @@ use gpui::{
 };
 
 use crate::look::metrics::{LINE, RADIUS_DIALOG, RADIUS_PILL, RADIUS_ROW};
+use crate::look::skin::Picture as Mascot;
 use crate::look::ui::{floating_layer, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
-use crate::mascot::sprite::Picture as Mascot;
 use crate::ui::{button, icon_button, ButtonKind, ModalMotion, Probe};
 use crate::whats_new::notes::{Block, Entry};
 use crate::whats_new::parts::{entry_head, points};
@@ -235,7 +235,7 @@ impl WhatsNewView {
             .when(look.mascot.enabled, |el| {
                 let skin = &crate::settings::current(cx).prefs.kimbo_skin;
                 el.child(
-                    img(crate::mascot::skin::skin(skin).path(Mascot::Happy))
+                    img(crate::look::skin::skin(skin).path(Mascot::Happy))
                         .flex_none()
                         .w(px(MASCOT_W))
                         .h(px(MASCOT_H))

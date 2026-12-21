@@ -18,7 +18,7 @@ use gpui::{
     point, px, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, WindowHandle,
 };
-use kimbo::chrome::terminal_menu::MenuRow;
+use kimbo::term_view::menu::MenuRow;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
 
 /// How long a pane gets to show its output.

@@ -7,7 +7,25 @@
 
 use std::sync::Mutex;
 
-use super::sprite::Picture;
+/// One of the three expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    /// `kimbo_normal.png`: idle, sleepy, focused and sad.
+    Normal,
+    /// `kimbo_happy.png`: happy, love and excited.
+    Happy,
+    /// `kimbo_surprised.png`: wave and curious.
+    Surprised,
+}
+
+impl Picture {
+    pub const ALL: [Picture; 3] = [Picture::Normal, Picture::Happy, Picture::Surprised];
+
+    /// The asset path [`super::KimboAssets`] serves it at, in the Classic skin.
+    pub fn path(self) -> &'static str {
+        skin(DEFAULT_SKIN).path(self)
+    }
+}
 
 /// A skin: its id, its name in the picker and its pictures.
 #[derive(Debug, PartialEq, Eq)]

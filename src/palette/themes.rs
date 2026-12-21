@@ -9,7 +9,6 @@ use kimbo_config::look::Base;
 use super::model::{rank, score_command};
 use crate::look::metrics::LINE;
 use crate::look::{self, text, Look, TokenKey};
-use crate::settings_ui::pages::active_pill;
 use crate::themes::library::{installed_of, InstalledTheme, ThemeLibrary};
 use crate::themes::preview::PreviewColors;
 
@@ -89,7 +88,12 @@ pub fn trailing(theme: &InstalledTheme, active: bool, look: &Look) -> AnyElement
         .flex_row()
         .items_center()
         .gap(px(TRAILING_GAP))
-        .when(active, |el| el.child(active_pill(&theme.slug, look)))
+        .when(active, |el| {
+            el.child(crate::ui::active_badge(
+                format!("theme-active:{}", theme.slug),
+                look,
+            ))
+        })
         .child(
             text::label(div())
                 .text_color(look.color(TokenKey::Fg3))

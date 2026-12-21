@@ -400,7 +400,7 @@ async fn clear_find_removes_highlights(cx: &mut TestAppContext) {
 // received and the bar's laid out bounds.
 
 use gpui::{px, Bounds, Modifiers, Pixels};
-use kimbo::find_bar::FindBar;
+use kimbo::term_view::find_bar::FindBar;
 
 fn find_bar(
     vcx: &mut VisualTestContext,

@@ -21,10 +21,11 @@ use gpui::{
     WindowHandle,
 };
 use image::RgbaImage;
-use kimbo::chrome::mascot::badge_origin;
 use kimbo::chrome::status_bar::MONO_META_ADVANCE;
 use kimbo::chrome::tab_motion::{strip_room, tab_width, TAB_SLIDE};
 use kimbo::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
+use kimbo::look::badge::badge_origin;
+use kimbo::look::cell_font::{cell_font, no_ligatures};
 use kimbo::look::fonts::{installed_families, JETBRAINS_NERD_FAMILY};
 use kimbo::look::metrics::{
     status_line_y, ACTIVITY_DOT, BADGE_HEIGHT, BADGE_WIDTH, BOARD_HEIGHT, BOARD_WIDTH, ICON_SIZE,
@@ -36,7 +37,6 @@ use kimbo::look::metrics::{
 use kimbo::look::ui::floating_layer;
 use kimbo::look::{self, Look, TokenKey};
 use kimbo::tab_drag::ARROW_BUTTON;
-use kimbo::term_view::font::{cell_font, no_ligatures};
 use kimbo::PaneInfo;
 use kimbo::{KimboWindow, TerminalLaunch, TerminalView};
 use kimbo_config::look::{

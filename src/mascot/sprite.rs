@@ -19,6 +19,7 @@ use image::{Frame, RgbaImage};
 use super::motion::Transform;
 use super::Mood;
 use crate::look::icons::KimboAssets;
+use crate::look::skin::{self, Picture};
 
 /// The box the picture is contained in (56 x 56).
 pub const BOX: f32 = 56.0;
@@ -31,31 +32,13 @@ pub const ROOM: f32 = 32.0;
 /// offset (4 px) fade out well inside it.
 const SHADOW_ROOM: f32 = 24.0;
 
-/// One of the three expressions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Picture {
-    /// `kimbo_normal.png`: idle, sleepy, focused and sad.
-    Normal,
-    /// `kimbo_happy.png`: happy, love and excited.
-    Happy,
-    /// `kimbo_surprised.png`: wave and curious.
-    Surprised,
-}
-
 impl Picture {
-    pub const ALL: [Picture; 3] = [Picture::Normal, Picture::Happy, Picture::Surprised];
-
     pub fn for_mood(mood: Mood) -> Picture {
         match mood {
             Mood::Idle | Mood::Sleepy | Mood::Focused | Mood::Sad => Picture::Normal,
             Mood::Happy | Mood::Love | Mood::Excited => Picture::Happy,
             Mood::Wave | Mood::Curious => Picture::Surprised,
         }
-    }
-
-    /// The asset path [`KimboAssets`] serves it at, in the Classic skin.
-    pub fn path(self) -> &'static str {
-        super::skin::skin(super::skin::DEFAULT_SKIN).path(self)
     }
 }
 
@@ -134,7 +117,7 @@ impl Shadow {
 /// its shadow.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dress {
-    /// The skin's index in [`super::skin::all`].
+    /// The skin's index in [`skin::all`].
     pub skin: usize,
     pub picture: Picture,
     pub filter: Filter,
@@ -145,7 +128,7 @@ impl Dress {
     /// In the default skin.
     pub fn new(mood: Mood, dragging: bool) -> Dress {
         Dress {
-            skin: super::skin::index_of(super::skin::DEFAULT_SKIN),
+            skin: skin::index_of(skin::DEFAULT_SKIN),
             picture: Picture::for_mood(mood),
             filter: Filter::for_mood(mood),
             shadow: if dragging { Shadow::DRAG } else { Shadow::REST },
@@ -155,14 +138,14 @@ impl Dress {
     /// In the skin `id` names (the default for an unknown id).
     pub fn in_skin(self, id: &str) -> Dress {
         Dress {
-            skin: super::skin::index_of(id),
+            skin: skin::index_of(id),
             ..self
         }
     }
 
     /// The asset path of its picture.
     pub fn path(self) -> &'static str {
-        super::skin::at(self.skin).path(self.picture)
+        skin::at(self.skin).path(self.picture)
     }
 
     fn key(self, scale: f32) -> BaseKey {

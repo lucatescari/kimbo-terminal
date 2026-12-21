@@ -6,7 +6,7 @@
 use gpui::{point, px, Pixels, Point, Size};
 use kimbo_config::look::settings::Corner;
 
-use crate::chrome::mascot::badge_origin;
+use crate::look::badge::badge_origin;
 use crate::look::metrics::{BADGE_HEIGHT, BADGE_MARGIN_X, BADGE_WIDTH};
 use crate::ui::callout::TAIL_H;
 

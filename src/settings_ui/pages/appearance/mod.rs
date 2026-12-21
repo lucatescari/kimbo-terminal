@@ -10,7 +10,6 @@
 mod gallery;
 mod grid;
 
-pub(crate) use grid::active_pill;
 pub(super) use grid::{GRID_COLUMNS, GRID_GAP, PREVIEW_HEIGHT, PREVIEW_RADIUS};
 
 use gpui::prelude::*;
