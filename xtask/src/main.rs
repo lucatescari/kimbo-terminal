@@ -5,6 +5,7 @@ mod cmd;
 mod comments;
 mod git_hooks;
 mod hook;
+mod layers;
 mod lints;
 mod packages;
 mod targets;
@@ -27,6 +28,8 @@ cargo xtask <task>
       git hooks: pre-commit and pre-push run `verify --changed --fast`
   comments
       the comment rules (AGENTS.md) on every tracked Rust file
+  layers [--base <commit>]
+      the app's module layers; xtask/layers.allow may only shrink
   hook <pre-edit|post-edit|stop|bash-guard>
       a Claude Code hook (.claude/settings.json); reads the event JSON on
       stdin, exit 2 blocks. KIMBO_HOOKS=off turns them all off.
@@ -44,6 +47,7 @@ fn main() -> ExitCode {
         Some("verify") => verify::run(&root, &args[1..]),
         Some("install-hooks") => git_hooks::run(&root, &args[1..]),
         Some("comments") => comments::run(&root),
+        Some("layers") => layers::run(&root, &args[1..]),
         Some("hook") => return ExitCode::from(hook::run(&root, args.get(1).map(String::as_str))),
         Some("help") | None => {
             print!("{HELP}");

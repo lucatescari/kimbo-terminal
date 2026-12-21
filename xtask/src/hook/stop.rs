@@ -114,6 +114,7 @@ fn run_lints(root: &Path, scope: &Scope, deadline: Instant) -> Outcome {
     let mut steps = vec![cmd::strings(&["cargo", "fmt", "--all", "--check"]), clippy];
     if scope.includes_root() {
         steps.push(cmd::strings(&["./scripts/check-data-rule.sh"]));
+        steps.push(cmd::strings(&["cargo", "xtask", "layers"]));
     }
     first_failure(steps, root, deadline)
 }

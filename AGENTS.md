@@ -72,6 +72,20 @@ while someone is working at the machine unless they agreed. Never run two
 of them at once. The other targets, `*_pixels.rs` included, are headless
 and safe.
 
+## Layers
+
+Each top-level module of `src/` sits in a layer, and imports only its own
+layer or a lower one: 0 helpers (`text`, `links`), 1 adapters (`engine`,
+`pane`, `data`), 2 services (`settings`, `session`, `claude`), 3 kit
+(`look`, `ui`), 4 views (`term_view`, `chrome`, `palette`, ...), 5 shell
+(`window`, `tabs`, `keys`, `menus`). Views do not import other views: the
+shell composes them. The full table is in `xtask/src/layers.rs`.
+
+`cargo xtask layers` checks it (`verify` and the stop hook run it). Today's
+exceptions are in `xtask/layers.allow`, which may only shrink: remove an
+entry when you fix it, never add one. Move the code down, or have the
+shell pass it in, instead.
+
 ## Known traps
 
 - **Write files only through `DataPaths` (`src/data.rs`).**
