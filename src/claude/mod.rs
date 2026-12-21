@@ -27,9 +27,9 @@ pub mod lineage;
 pub mod monitor;
 pub mod notify;
 pub mod notify_socket;
-pub mod pricing;
+pub use kimbo_claude::pricing;
 pub mod probe;
-pub mod title;
+pub use kimbo_claude::title;
 
 /// The home folder Claude's files are read from: the user's in the app, a
 /// temp folder in tests. Gives read paths only: no method names Claude's

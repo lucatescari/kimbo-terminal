@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use kimbo_terminal::claude_session::BackgroundJobState;
+use kimbo_claude::session::BackgroundJobState;
 
 pub use super::probe::PaneClaudeState;
 
@@ -184,7 +184,7 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::panes::PaneId;
-    use kimbo_terminal::claude_session::BackgroundJobState;
+    use kimbo_claude::session::BackgroundJobState;
 
     // 2026-08-31T12:00:00.000Z
     const NOW: u64 = 1_788_177_600_000;

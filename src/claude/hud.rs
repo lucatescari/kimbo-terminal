@@ -3,8 +3,8 @@
 //!
 //! Pure: no gpui, no clock (`now_ms` is passed in), no I/O.
 
+pub use kimbo_claude::ClaudeStatus;
 use kimbo_claude_statusline::{LimitWindow, RateLimits};
-pub use kimbo_terminal::ClaudeStatus;
 
 use super::account::AccountInfo;
 use super::pricing::{estimate_cost, format_cost, format_duration, format_tokens};

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use kimbo_terminal::run_shell_with_deadline;
+use kimbo_claude::run_shell_with_deadline;
 use serde::Deserialize;
 
 use super::probe::read_capped;

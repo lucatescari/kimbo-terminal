@@ -2968,6 +2968,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "image",
+ "kimbo-claude",
  "kimbo-claude-notify",
  "kimbo-claude-statusline",
  "kimbo-config",
@@ -2996,6 +2997,15 @@ dependencies = [
  "ureq",
  "url",
  "window-vibrancy",
+]
+
+[[package]]
+name = "kimbo-claude"
+version = "2.0.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3046,8 +3056,6 @@ dependencies = [
  "dirs 7.0.0",
  "libc",
  "log",
- "serde",
- "serde_json",
  "serial_test",
  "thiserror 2.0.21",
 ]

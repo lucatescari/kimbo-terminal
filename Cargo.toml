@@ -6,6 +6,7 @@ members = [
     "crates/kimbo-config",
     "crates/kimbo-terminal",
     "crates/kimbo-core",
+    "crates/kimbo-claude",
     "crates/kimbo-workspace",
     "crates/kimbo-claude-statusline",
     "crates/kimbo-claude-notify",
@@ -96,6 +97,8 @@ kimbo-vt = { path = "crates/kimbo-vt" }
 kimbo-terminal = { path = "crates/kimbo-terminal" }
 # The app logic without a UI.
 kimbo-core = { path = "crates/kimbo-core" }
+# Claude Code session discovery, pricing and titles.
+kimbo-claude = { path = "crates/kimbo-claude" }
 # Project detection for the palette's Projects mode
 # (src/palette/projects.rs).
 kimbo-workspace = { path = "crates/kimbo-workspace" }

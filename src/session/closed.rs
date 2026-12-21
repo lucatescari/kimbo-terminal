@@ -176,9 +176,9 @@ pub struct CaptureSource {
 /// Asks whether Claude runs under a shell (pid, folder).
 pub type ClaudeProbe = fn(u32, Option<&str>) -> Option<String>;
 
-/// The app's probe: `kimbo_terminal::claude_session`.
+/// The app's probe: `kimbo_claude::session`.
 pub fn probe_claude(pid: u32, cwd: Option<&str>) -> Option<String> {
-    kimbo_terminal::claude_session::probe_claude_session_for_pid(pid, cwd)
+    kimbo_claude::session::probe_claude_session_for_pid(pid, cwd)
 }
 
 /// Captures a closing tab's panes (blocking; run it off the UI thread):

@@ -27,8 +27,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AsyncApp, Global, Task};
+use kimbo_claude::ClaudeStatus;
 use kimbo_claude_statusline::RateLimits;
-use kimbo_terminal::ClaudeStatus;
 
 use super::account::{fetch_account_info, AccountCache, AccountInfo, SignalReader};
 use super::activity::{pane_activity, tab_activity, Activity, PaneActivity};
