@@ -110,13 +110,16 @@ pub fn scope_of<'a>(root: &Path, files: impl IntoIterator<Item = &'a Path>) -> S
     Scope::Packages(set)
 }
 
-/// Files changed against the merge base with `main`, uncommitted and
-/// untracked ones included, relative to `root`.
-pub fn changed_files(root: &Path) -> anyhow::Result<Vec<String>> {
-    let base = ["main", "origin/main"]
+/// Files changed against the merge base with `base`, or with `main` when
+/// none is given, uncommitted and untracked ones included, relative to
+/// `root`. CI passes the pull request's base commit: `main` may already
+/// hold the pull request by the time its run starts.
+pub fn changed_files(root: &Path, base: Option<&str>) -> anyhow::Result<Vec<String>> {
+    let candidates = base.map_or(vec!["main", "origin/main"], |b| vec![b]);
+    let base = candidates
         .iter()
-        .find_map(|branch| git(root, &["merge-base", "HEAD", branch]))
-        .ok_or_else(|| anyhow::anyhow!("no merge base with main or origin/main"))?;
+        .find_map(|rev| git(root, &["merge-base", "HEAD", rev]))
+        .ok_or_else(|| anyhow::anyhow!("no merge base with {}", candidates.join(" or ")))?;
     let base = base.trim().to_owned();
     let mut files: BTreeSet<String> = BTreeSet::new();
     for args in [
@@ -146,6 +149,63 @@ mod tests {
 
     fn repo() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    /// A repo whose `main` already holds the pull request's commit, as when
+    /// a pull request is merged before its CI run starts. Returns the repo
+    /// and the commit `main` was at before.
+    fn repo_with_main_moved_on(name: &str) -> (std::path::PathBuf, String) {
+        let dir =
+            std::env::temp_dir().join(format!("kimbo-packages-{}-{name}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).expect("old dir removed");
+        }
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        let run = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .expect("git runs")
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("README.md"), "a").expect("write");
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "base"]);
+        let base = git(&dir, &["rev-parse", "HEAD"])
+            .expect("sha")
+            .trim()
+            .to_owned();
+        std::fs::write(dir.join("src/lib.rs"), "").expect("write");
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "pull request"]);
+        (dir, base)
+    }
+
+    #[test]
+    fn the_pull_requests_base_finds_its_changes_after_main_moved_on() {
+        let (dir, base) = repo_with_main_moved_on("base");
+        assert_eq!(
+            changed_files(&dir, None).expect("files"),
+            Vec::<String>::new(),
+            "against main itself nothing differs: why CI needs the base"
+        );
+        assert_eq!(
+            changed_files(&dir, Some(&base)).expect("files"),
+            ["src/lib.rs"]
+        );
+        std::fs::remove_dir_all(&dir).expect("cleaned up");
     }
 
     fn package(name: &str) -> Owner {

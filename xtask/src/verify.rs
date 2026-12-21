@@ -10,15 +10,23 @@ use crate::targets;
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     changed: bool,
+    base: Option<String>,
     fast: bool,
     gui: bool,
 }
 
 fn parse(args: &[String]) -> anyhow::Result<Options> {
     let mut options = Options::default();
-    for arg in args {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--changed" => options.changed = true,
+            "--base" => {
+                let rev = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("verify: --base needs a commit"))?;
+                options.base = Some(rev.clone());
+            }
             "--fast" => options.fast = true,
             "--gui" => options.gui = true,
             other => anyhow::bail!("verify: unknown option `{other}`"),
@@ -29,6 +37,9 @@ fn parse(args: &[String]) -> anyhow::Result<Options> {
             "verify --gui opens real windows that catch typing; run it only with nobody \
              at the machine, as KIMBO_GUI_OK=1 cargo xtask verify --gui"
         );
+    }
+    if options.base.is_some() && !options.changed {
+        anyhow::bail!("verify: --base goes with --changed");
     }
     Ok(options)
 }
@@ -171,13 +182,13 @@ fn deny_available(root: &Path) -> bool {
 pub fn run(root: &Path, args: &[String]) -> anyhow::Result<bool> {
     let options = parse(args)?;
     let scope = if options.changed {
-        let files = packages::changed_files(root)?;
+        let files = packages::changed_files(root, options.base.as_deref())?;
         packages::scope_of(root, files.iter().map(Path::new))
     } else {
         Scope::All
     };
     if scope.is_empty() {
-        println!("verify: no package changed since main, nothing to check");
+        println!("verify: no package changed, nothing to check");
         return Ok(true);
     }
     let wants_deny = !options.fast && scope == Scope::All && root.join("deny.toml").exists();
@@ -362,8 +373,17 @@ mod tests {
             Options {
                 changed: true,
                 fast: true,
-                gui: false
+                ..Options::default()
             }
         );
+        assert_eq!(
+            parse(&cmd::strings(&["--changed", "--base", "abc123"]))
+                .expect("valid")
+                .base
+                .as_deref(),
+            Some("abc123")
+        );
+        assert!(parse(&cmd::strings(&["--changed", "--base"])).is_err());
+        assert!(parse(&cmd::strings(&["--base", "abc123"])).is_err());
     }
 }

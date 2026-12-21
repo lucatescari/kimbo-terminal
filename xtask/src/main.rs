@@ -16,9 +16,10 @@ use std::process::ExitCode;
 const HELP: &str = "\
 cargo xtask <task>
 
-  verify [--changed] [--fast] [--gui]
+  verify [--changed [--base <commit>]] [--fast] [--gui]
       fmt, clippy, the data rule, the tests and cargo deny.
       --changed  only the packages touched since main
+      --base     since this commit instead of main (CI: the pull request's base)
       --fast     no tests and no cargo deny (the pre-commit hook)
       --gui      also the test targets that open windows, one at a time;
                  needs KIMBO_GUI_OK=1 and nobody at the machine
