@@ -1,0 +1,4 @@
+[alias]
+# The project tasks (xtask/). Built into their own target dir so a task never
+# waits on, or invalidates, the main build.
+xtask = "run --quiet --package xtask --target-dir target/xtask --"

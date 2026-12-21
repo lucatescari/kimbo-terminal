@@ -33,7 +33,8 @@ Build new UI from the kit in `src/ui/` and the tokens in `src/look/`, not from r
 ```sh
 cargo test --lib                 # unit tests
 cargo test --test whats_new      # one integration target
-./scripts/test-all.sh            # everything, one target after another, with a summary
+cargo xtask verify               # every check and every target that opens no window
+KIMBO_GUI_OK=1 ./scripts/test-all.sh   # also the window targets, with nobody typing
 ```
 
 There are three kinds of integration targets in `tests/`:
@@ -52,13 +53,10 @@ Rules for tests, for people and coding agents alike:
 ## Before you open a pull request
 
 ```sh
-cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test --lib
-./scripts/check-data-rule.sh
+cargo xtask verify --changed
 ```
 
-and the test targets your change touches. Then:
+It runs fmt, clippy, the data rule and the tests of the packages your change touches. Then:
 
 - one fix or feature per pull request
 - a test for new behaviour, and for a bug fix a test that failed before it

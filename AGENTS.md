@@ -10,16 +10,16 @@ Kimbo is a native macOS terminal in Rust. The UI is drawn with
 ## Commands
 
 ```sh
-cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test --lib
+cargo xtask verify --changed     # fmt, clippy, data rule and tests of what you touched
+cargo xtask verify               # everything that opens no window, plus cargo deny
 cargo test --test <target>       # one file in tests/
-./scripts/check-data-rule.sh     # where files may be written, see below
-./scripts/test-all.sh            # every target in turn, with a summary
+KIMBO_GUI_OK=1 ./scripts/test-all.sh   # also the window targets, one at a time
 ```
 
-Per change, run fmt, clippy, the lib tests and the test targets you touched.
-Run `./scripts/test-all.sh` once before merging a larger change.
+`verify` runs every step and prints one summary line per step; the logs of
+failed steps are kept in `target/xtask-logs/`. Per change, run
+`verify --changed`. Run `test-all.sh` once before merging a larger change,
+only with nobody at the machine (see below).
 
 ## Testing: prove the behaviour, not the call
 

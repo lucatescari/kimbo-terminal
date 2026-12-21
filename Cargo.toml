@@ -10,6 +10,7 @@ members = [
     "crates/kimbo-claude-notify",
     "tools/vt-record",
     "tools/sign-update",
+    "xtask",
 ]
 # Their own workspaces, each with its own lockfile: the cargo-fuzz targets
 # (nightly, see docs/fuzzing.md) and vt-reference (Zig and libghostty-vt
