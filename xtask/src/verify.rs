@@ -50,6 +50,8 @@ impl Step {
     }
 }
 
+const ENGINE_PACKAGE: &str = "kimbo-vt";
+
 fn package_args(scope: &Scope) -> Vec<String> {
     match scope {
         Scope::All => vec!["--workspace".into()],
@@ -151,6 +153,24 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
         let mut test = cmd::strings(&["cargo", "test", "--no-fail-fast"]);
         test.extend(others);
         steps.push(Step::new("tests: crates and tools", test));
+    }
+    // fuzz/ is a workspace of its own on kimbo-vt's public API, so nothing
+    // above builds it. The check needs no Zig: only the ghostty feature does.
+    let engine_changed = match scope {
+        Scope::All => true,
+        Scope::Packages(set) => set.contains(ENGINE_PACKAGE),
+    };
+    if engine_changed {
+        steps.push(Step::new(
+            "fuzz targets compile",
+            cmd::strings(&[
+                "cargo",
+                "check",
+                "--manifest-path",
+                "fuzz/Cargo.toml",
+                "--all-targets",
+            ]),
+        ));
     }
     if deny && *scope == Scope::All {
         steps.push(Step::new(
@@ -288,6 +308,7 @@ mod tests {
                 "tests: engine_alacritty",
                 "tests: pane on alacritty",
                 "tests: crates and tools",
+                "fuzz targets compile",
                 "cargo deny"
             ]
         );
@@ -320,7 +341,15 @@ mod tests {
     fn a_crate_scope_skips_the_root_checks() {
         let scope = Scope::Packages(["kimbo-vt".to_owned()].into());
         let steps = steps(&scope, &Options::default(), &targets(), true);
-        assert_eq!(names(&steps), ["fmt", "clippy", "tests: crates and tools"]);
+        assert_eq!(
+            names(&steps),
+            [
+                "fmt",
+                "clippy",
+                "tests: crates and tools",
+                "fuzz targets compile"
+            ]
+        );
         assert_eq!(
             steps[1].argv.join(" "),
             "cargo clippy -p kimbo-vt --all-targets -- -D warnings"
@@ -329,6 +358,17 @@ mod tests {
             steps[2].argv.join(" "),
             "cargo test --no-fail-fast -p kimbo-vt"
         );
+        assert_eq!(
+            steps[3].argv.join(" "),
+            "cargo check --manifest-path fuzz/Cargo.toml --all-targets"
+        );
+    }
+
+    #[test]
+    fn the_fuzz_check_runs_only_when_the_engine_changed() {
+        let scope = Scope::Packages(["kimbo-config".to_owned()].into());
+        let steps = steps(&scope, &Options::default(), &targets(), true);
+        assert!(!names(&steps).contains(&"fuzz targets compile"));
     }
 
     #[test]

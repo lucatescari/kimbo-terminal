@@ -560,3 +560,19 @@ fn hyperlink_on_a_scrollback_row_resolves_until_evicted() {
     assert_eq!(t.row_y(id), None);
     assert_eq!(t.hyperlink_at(id, 0), None);
 }
+
+/// `cell_at_byte` finds the cell of a character by its byte offset, past
+/// a wide character, and nothing for a byte inside one.
+#[test]
+fn cell_at_byte_maps_byte_offsets_to_cells() {
+    let mut t = term(8, 3);
+    t.feed("a日b".as_bytes());
+    let id = active_id(&t, 0);
+    let line = t.line_text(id, usize::MAX).unwrap();
+    let at = |col| Some(CellPos { row: id, col });
+    assert_eq!(line.cell_at_byte(0), at(0));
+    assert_eq!(line.cell_at_byte(1), at(1));
+    assert_eq!(line.cell_at_byte(4), at(3));
+    assert_eq!(line.cell_at_byte(2), None, "inside 日");
+    assert_eq!(line.cell_at_byte(99), None);
+}
