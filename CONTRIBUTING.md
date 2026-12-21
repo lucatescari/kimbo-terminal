@@ -22,7 +22,7 @@ Both variables are needed: macOS reads the home folder from `CFFIXED_USER_HOME` 
 
 ## How the code is organised
 
-- `src/` is the app. `window.rs` holds a window's tabs, panes and overlays; `ui/` is the component kit every screen draws with (buttons, cards, menus, tags, the callout tail); `look/` holds the design tokens, text styles and metrics. Feature folders (`palette/`, `settings_ui/`, `mascot/`, `whats_new/`, `updater/`, `claude/` and the rest) each own one part of the app.
+- `src/` is the app. `window.rs` holds a window's state, and `window/` what it does with its tabs, panes and overlays; `ui/` is the component kit every screen draws with (buttons, cards, menus, tags, the callout tail); `look/` holds the design tokens, text styles and metrics. Feature folders (`palette/`, `settings_ui/`, `mascot/`, `whats_new/`, `updater/`, `claude/` and the rest) each own one part of the app.
 - `crates/kimbo-vt` is the terminal engine. `crates/kimbo-config` reads and writes the config file and resolves themes into tokens.
 - `assets/` is compiled into the binary. `packaging/` is what the app bundle needs around it.
 
