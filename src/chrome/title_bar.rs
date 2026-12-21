@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, Action, App, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent,
-    Rgba, Role, SharedString, Window,
+    canvas, div, px, Action, App, ClickEvent, Context, Div, FontWeight, MouseButton,
+    MouseDownEvent, Rgba, Role, SharedString, Stateful, Window,
 };
 
 use super::colors::{bar_background, brighten, light_color, light_ring, mix};
@@ -301,86 +301,84 @@ impl TitleBar {
     }
 }
 
-impl Render for TitleBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = cx.background_executor().now();
-        if self.glyph_fade.is_running(now) || self.light_fades.iter().any(|f| f.is_running(now)) {
-            window.request_animation_frame();
-        }
+impl TitleBar {
+    /// One traffic light with its `ring` (colour and width) and its glyph
+    /// at `glyph_opacity`.
+    fn light(
+        &self,
+        light: TrafficLight,
+        ring: Option<(Rgba, f32)>,
+        glyph_opacity: f32,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let group = light_group_bounds();
-        let glyph_opacity = self.glyph_fade.value_at(now);
-        // The 1 px `line-strong` ring of the grey lights; the 0.5 px macOS
-        // rim of the coloured ones.
-        let ring = self.light_ring().map(|colour| {
-            let width = if self.glyphs_visible() { 0.5 } else { LINE };
-            (colour, width)
-        });
-
-        let lights = TrafficLight::ALL.map(|light| {
-            let bounds = light_bounds(light);
-            div()
-                .id(light_id(light))
-                .role(Role::Button)
-                .aria_label(light_label(light))
-                .absolute()
-                .left(bounds.origin.x - group.origin.x)
-                .top(px(0.0))
-                .size(px(LIGHT_DIAMETER))
-                .rounded_full()
-                .bg(self.light_fill_at(light, now))
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    this.set_light_hovered(light, *hovered, cx)
-                }))
-                // Only the first click of a multi-click acts, so a
-                // double-click on zoom zooms once instead of twice.
-                .on_click(move |event: &ClickEvent, window, cx| {
-                    if event.click_count() == 1 {
-                        window.dispatch_action(light_action(light), cx);
-                    }
-                })
-                // The ring is an absolute overlay, not a border on the
-                // light: a gpui border is part of taffy layout and would
-                // inset the glyph box below, shifting every glyph.
-                .when_some(ring, |el, (colour, width)| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded_full()
-                            .border(px(width))
-                            .border_color(colour),
-                    )
-                })
-                .child(
+        let bounds = light_bounds(light);
+        div()
+            .id(light_id(light))
+            .role(Role::Button)
+            .aria_label(light_label(light))
+            .absolute()
+            .left(bounds.origin.x - group.origin.x)
+            .top(px(0.0))
+            .size(px(LIGHT_DIAMETER))
+            .rounded_full()
+            .bg(self.light_fill_at(light, now))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.set_light_hovered(light, *hovered, cx)
+            }))
+            // Only the first click of a multi-click acts, so a
+            // double-click on zoom zooms once instead of twice.
+            .on_click(move |event: &ClickEvent, window, cx| {
+                if event.click_count() == 1 {
+                    window.dispatch_action(light_action(light), cx);
+                }
+            })
+            // The ring is an absolute overlay, not a border on the
+            // light: a gpui border is part of taffy layout and would
+            // inset the glyph box below, shifting every glyph.
+            .when_some(ring, |el, (colour, width)| {
+                el.child(
                     div()
-                        .debug_selector(|| glyph_selector(light).into())
-                        .size_full()
-                        .opacity(glyph_opacity)
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, (), window, _| match glyph_path(light, bounds) {
-                                    Ok(path) => window.paint_path(path, glyph_color()),
-                                    // The shapes are fixed, so this means a gpui
-                                    // path builder change. Say so instead of
-                                    // drawing a light with no glyph in silence.
-                                    Err(error) => {
-                                        log::warn!("{light:?} glyph not drawn: {error:#}")
-                                    }
-                                },
-                            )
-                            .size_full(),
-                        ),
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .border(px(width))
+                        .border_color(colour),
                 )
-        });
+            })
+            .child(
+                div()
+                    .debug_selector(|| glyph_selector(light).into())
+                    .size_full()
+                    .opacity(glyph_opacity)
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| match glyph_path(light, bounds) {
+                                Ok(path) => window.paint_path(path, glyph_color()),
+                                // The shapes are fixed, so this means a gpui
+                                // path builder change. Say so instead of
+                                // drawing a light with no glyph in silence.
+                                Err(error) => {
+                                    log::warn!("{light:?} glyph not drawn: {error:#}")
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+    }
 
+    /// `Kimbo / <name>`.
+    fn title_text(&self, window: &Window) -> Stateful<Div> {
         let look = &self.look;
         // Each part at its shaped width (`text::exact_width`); the name can
         // still shrink and truncate in a narrow window.
         let app_width = text::shaped_width(window, TITLE_APP, GEIST, 13.0, FontWeight::SEMIBOLD);
         let slash_width = text::shaped_width(window, "/", GEIST, 13.0, FontWeight::NORMAL);
         let name_width = text::shaped_width(window, &self.title, GEIST, 13.0, FontWeight::NORMAL);
-        let title = div()
+        div()
             .id("title")
             .debug_selector(|| "title".into())
             .flex()
@@ -412,8 +410,28 @@ impl Render for TitleBar {
                         .text_color(look.color(TokenKey::Fg2))
                         .child(self.title.clone()),
                 ),
-            );
+            )
+    }
+}
 
+impl Render for TitleBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        if self.glyph_fade.is_running(now) || self.light_fades.iter().any(|f| f.is_running(now)) {
+            window.request_animation_frame();
+        }
+        let group = light_group_bounds();
+        let glyph_opacity = self.glyph_fade.value_at(now);
+        // The 1 px `line-strong` ring of the grey lights; the 0.5 px macOS
+        // rim of the coloured ones.
+        let ring = self.light_ring().map(|colour| {
+            let width = if self.glyphs_visible() { 0.5 } else { LINE };
+            (colour, width)
+        });
+
+        let lights = TrafficLight::ALL.map(|light| self.light(light, ring, glyph_opacity, now, cx));
+
+        let look = &self.look;
         let button = |id: &'static str, glyph: Icon, label: &'static str| {
             icon_button(look, id, glyph, TITLE_BUTTON, RADIUS_SM, label)
                 .debug_selector(move || id.into())
@@ -457,7 +475,7 @@ impl Render for TitleBar {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(title),
+                            .child(self.title_text(window)),
                     )
                     .child(
                         div()

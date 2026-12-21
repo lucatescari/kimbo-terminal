@@ -12,11 +12,11 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, MouseButton, Role,
-    SharedString, Stateful, Window,
+    div, px, AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, FontWeight,
+    MouseButton, Role, SharedString, Stateful, Window,
 };
 
-use super::motion;
+use super::motion::{self, MotionState};
 use super::{swallow_mouse, tokens, Probe};
 use crate::look::metrics::{CARD_SELECTED_RING, LINE, RADIUS_CARD, RADIUS_PILL};
 use crate::look::{current, text, Look, TokenKey};
@@ -175,6 +175,50 @@ pub fn card_ring(look: &Look, hover: f32, press: f32, picked: f32) -> (f32, gpui
     (LINE + (CARD_SELECTED_RING - LINE) * picked, colour)
 }
 
+/// Keeps `state` told whether the pointer is over `el` and pressed on it;
+/// `on_hover` is the owner's own handler.
+fn follow_pointer(
+    mut el: Stateful<Div>,
+    state: &Entity<MotionState>,
+    on_hover: Option<HoverHandler>,
+) -> Stateful<Div> {
+    let hover_state = state.downgrade();
+    el = el.on_hover(move |h, window, cx| {
+        let h = *h;
+        hover_state
+            .update(cx, |m, cx| {
+                m.hovered = h;
+                cx.notify();
+            })
+            .ok();
+        if let Some(f) = &on_hover {
+            f(h, window, cx);
+        }
+    });
+    let (down, up, out) = (state.downgrade(), state.downgrade(), state.downgrade());
+    el.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        down.update(cx, |m, cx| {
+            m.pressed = true;
+            cx.notify();
+        })
+        .ok();
+    })
+    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+        up.update(cx, |m, cx| {
+            m.pressed = false;
+            cx.notify();
+        })
+        .ok();
+    })
+    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+        out.update(cx, |m, cx| {
+            m.pressed = false;
+            cx.notify();
+        })
+        .ok();
+    })
+}
+
 impl RenderOnce for SelectableCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = motion::state(self.id.clone(), window, cx);
@@ -260,43 +304,7 @@ impl RenderOnce for SelectableCard {
         } else if selectable {
             el = el.key_context(super::context(super::BUTTON_CONTEXT));
         }
-        let hover_state = state.downgrade();
-        let user_hover = self.on_hover.clone();
-        el = el.on_hover(move |h, window, cx| {
-            let h = *h;
-            hover_state
-                .update(cx, |m, cx| {
-                    m.hovered = h;
-                    cx.notify();
-                })
-                .ok();
-            if let Some(f) = &user_hover {
-                f(h, window, cx);
-            }
-        });
-        let (down, up, out) = (state.downgrade(), state.downgrade(), state.downgrade());
-        el = el
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                down.update(cx, |m, cx| {
-                    m.pressed = true;
-                    cx.notify();
-                })
-                .ok();
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                up.update(cx, |m, cx| {
-                    m.pressed = false;
-                    cx.notify();
-                })
-                .ok();
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                out.update(cx, |m, cx| {
-                    m.pressed = false;
-                    cx.notify();
-                })
-                .ok();
-            });
+        el = follow_pointer(el, &state, self.on_hover.clone());
         if let Some(f) = self.on_pick.filter(|_| selectable) {
             let g = f.clone();
             el = el

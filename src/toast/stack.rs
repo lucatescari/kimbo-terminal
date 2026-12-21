@@ -4,17 +4,17 @@
 
 use gpui::prelude::*;
 use gpui::{
-    deferred, div, px, Context, ElementId, FontWeight, MouseButton, Role, ScrollEvent,
+    deferred, div, px, Context, Div, ElementId, FontWeight, MouseButton, Role, ScrollEvent,
     SharedString, Window,
 };
 
-use super::{ToastId, ToastPosition, ToastState};
+use super::{Toast, ToastId, ToastPosition, ToastState};
 use crate::look::metrics::{
     LINE, RADIUS_PILL, TAB_ROW_LINE_Y, TOAST_BOTTOM, TOAST_GAP, TOAST_HEIGHT, TOAST_ICON,
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
 };
 use crate::look::ui::{floating_layer, icon};
-use crate::look::{self, text, Icon, TokenKey};
+use crate::look::{self, text, Icon, Look, TokenKey};
 use crate::ui::tokens;
 use crate::ui::Probe;
 
@@ -24,6 +24,36 @@ const SLIDE_OUT: f32 = 8.0;
 /// The icon: Lucide's circle fills its 24 box to 2 px of the edge, so 20
 /// px reads like the old 22 px ball without the fill.
 const GLYPH: f32 = 20.0;
+/// The message over its detail, each cut to one line.
+fn lines(toast: &Toast, look: &Look) -> Div {
+    let mut lines = div()
+        .flex()
+        .flex_col()
+        .flex_shrink(1.0)
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            text::desc(div())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.color(TokenKey::Fg))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(toast.message.clone()),
+        );
+    if let Some(detail) = &toast.detail {
+        lines = lines.child(
+            text::mono_meta(div())
+                .text_color(look.color(TokenKey::Fg3))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(detail.clone()),
+        );
+    }
+    lines
+}
+
 /// The column, or `None` with no toast.
 pub(crate) fn toast_layer<V: 'static>(
     state: &mut ToastState,
@@ -60,31 +90,6 @@ pub(crate) fn toast_layer<V: 'static>(
                 label.push_str(detail);
             }
             let on_click = toast.on_click.clone();
-            let mut lines = div()
-                .flex()
-                .flex_col()
-                .flex_shrink(1.0)
-                .min_w_0()
-                .overflow_hidden()
-                .child(
-                    text::desc(div())
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(look.color(TokenKey::Fg))
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(toast.message.clone()),
-                );
-            if let Some(detail) = &toast.detail {
-                lines = lines.child(
-                    text::mono_meta(div())
-                        .text_color(look.color(TokenKey::Fg3))
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(detail.clone()),
-                );
-            }
             let mut pill = div()
                 .id(ElementId::NamedInteger("toast".into(), id.0))
                 .debug_selector(move || format!("toast-{}", id.0))
@@ -131,7 +136,7 @@ pub(crate) fn toast_layer<V: 'static>(
                         .probe(format!("toast-icon-{}", id.0))
                         .child(icon(glyph, px(GLYPH), look.color(glyph_color))),
                 )
-                .child(lines)
+                .child(lines(toast, &look))
                 .when(on_click.is_some(), |el| {
                     el.child(div().flex_1()).child(icon(
                         Icon::ChevronRight,

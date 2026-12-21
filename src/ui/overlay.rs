@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, Role, SharedString,
-    Styled, Window,
+    div, px, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    MouseButton, Role, ScrollEvent, SharedString, Styled, Window,
 };
 
 use super::motion::{self, MotionState};
@@ -45,6 +45,18 @@ impl ModalMotion {
 /// The scrim's colour `presence` of the way in.
 pub fn scrim(look: &Look, presence: f32) -> Hsla {
     motion::fade(look.color(TokenKey::Scrim), presence)
+}
+
+/// A scrim keeps the other buttons and the wheel from what is under it (a
+/// dialog answers the left button and the moves itself).
+pub(crate) fn keep_from_beneath<E: InteractiveElement>(el: E) -> E {
+    let mut el = el.on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation());
+    for button in [MouseButton::Right, MouseButton::Middle] {
+        el = el
+            .on_mouse_down(button, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(button, |_, _, cx| cx.stop_propagation());
+    }
+    el
 }
 
 /// A dialog's card `presence` of the way in: it fades in and rises

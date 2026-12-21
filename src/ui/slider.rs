@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, canvas, div, px, App, Bounds, Context, EventEmitter, FocusHandle, Focusable,
+    actions, canvas, div, px, App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Role,
     SharedString, Window,
 };
@@ -23,7 +23,7 @@ use crate::look::metrics::{
     RADIUS_PILL, SLIDER_GAP, SLIDER_KNOB, SLIDER_KNOB_RING, SLIDER_TRACK, SLIDER_VALUE_WIDTH,
     SLIDER_WIDTH,
 };
-use crate::look::{current, TokenKey};
+use crate::look::{current, Look, TokenKey};
 
 pub const SLIDER_CONTEXT: &str = "Slider";
 
@@ -212,6 +212,73 @@ pub fn slider_knob(hovered: bool, dragging: bool) -> f32 {
     }
 }
 
+impl Slider {
+    /// The thumb at `filled` along the track, `size` across, `ring` of the
+    /// way into its focus ring.
+    fn knob(&self, filled: f32, size: f32, ring: f32, look: &Look, cx: &mut Context<Self>) -> Div {
+        div()
+            .absolute()
+            .top(px((SLIDER_KNOB - size) / 2.0))
+            .left(px(filled - size / 2.0))
+            .size(px(size))
+            .rounded(px(RADIUS_PILL))
+            .bg(look.color(TokenKey::Surface))
+            .border(px(SLIDER_KNOB_RING))
+            .border_color(look.color(TokenKey::Accent))
+            .shadow(
+                motion::focus_ring(look.color(TokenKey::Accent), ring)
+                    .into_iter()
+                    .chain([super::raised_shadow(look)])
+                    .collect(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.start_drag(e, cx)),
+            )
+    }
+
+    /// Measures the track and follows the window-wide drag: moves and the
+    /// release anywhere, in the capture phase so no widget under the
+    /// pointer keeps them, and kept from everything else while a drag runs.
+    fn drag_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cell = self.track.clone();
+        let entity = cx.entity();
+        canvas(
+            move |bounds, _, _| cell.set(Some(bounds)),
+            move |_, _, window, _| {
+                let e = entity.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() || e.read(cx).drag_from.is_none() {
+                        return;
+                    }
+                    if ev.pressed_button != Some(MouseButton::Left) {
+                        e.update(cx, |s, cx| s.end_drag(cx));
+                    } else {
+                        e.update(cx, |s, cx| s.move_to_x(ev.position.x, cx));
+                    }
+                    cx.stop_propagation();
+                });
+                let e = entity;
+                window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                    if !phase.capture()
+                        || ev.button != MouseButton::Left
+                        || e.read(cx).drag_from.is_none()
+                    {
+                        return;
+                    }
+                    e.update(cx, |s, cx| {
+                        s.move_to_x(ev.position.x, cx);
+                        s.end_drag(cx);
+                    });
+                    cx.stop_propagation();
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+}
+
 impl Render for Slider {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = current(cx).clone();
@@ -241,27 +308,6 @@ impl Render for Slider {
         };
         let label = self.aria_label.clone();
         let track_label = self.aria_label.clone();
-        let cell = self.track.clone();
-        let entity = cx.entity();
-        let knob = div()
-            .absolute()
-            .top(px((SLIDER_KNOB - knob_size) / 2.0))
-            .left(px(filled - knob_size / 2.0))
-            .size(px(knob_size))
-            .rounded(px(RADIUS_PILL))
-            .bg(look.color(TokenKey::Surface))
-            .border(px(SLIDER_KNOB_RING))
-            .border_color(look.color(TokenKey::Accent))
-            .shadow(
-                motion::focus_ring(look.color(TokenKey::Accent), ring)
-                    .into_iter()
-                    .chain([super::raised_shadow(&look)])
-                    .collect(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| this.start_drag(e, cx)),
-            );
         let track = div()
             .id("slider-track")
             .debug_selector({
@@ -281,44 +327,7 @@ impl Render for Slider {
                 this.motion.hovered = *hovered;
                 cx.notify();
             }))
-            .child(
-                // The window-wide drag: moves and the release anywhere, in
-                // the capture phase so no widget under the pointer keeps
-                // them, and kept from everything else while a drag runs.
-                canvas(
-                    move |bounds, _, _| cell.set(Some(bounds)),
-                    move |_, _, window, _| {
-                        let e = entity.clone();
-                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if !phase.capture() || e.read(cx).drag_from.is_none() {
-                                return;
-                            }
-                            if ev.pressed_button != Some(MouseButton::Left) {
-                                e.update(cx, |s, cx| s.end_drag(cx));
-                            } else {
-                                e.update(cx, |s, cx| s.move_to_x(ev.position.x, cx));
-                            }
-                            cx.stop_propagation();
-                        });
-                        let e = entity;
-                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                            if !phase.capture()
-                                || ev.button != MouseButton::Left
-                                || e.read(cx).drag_from.is_none()
-                            {
-                                return;
-                            }
-                            e.update(cx, |s, cx| {
-                                s.move_to_x(ev.position.x, cx);
-                                s.end_drag(cx);
-                            });
-                            cx.stop_propagation();
-                        });
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
+            .child(self.drag_canvas(cx))
             .child(
                 div()
                     .absolute()
@@ -336,7 +345,7 @@ impl Render for Slider {
                             .bg(look.color(TokenKey::Accent)),
                     ),
             )
-            .child(knob);
+            .child(self.knob(filled, knob_size, ring, &look, cx));
         let track = super::cursor::set(
             track,
             super::cursor::control(false),

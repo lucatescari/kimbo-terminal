@@ -17,14 +17,14 @@
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, px, App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-    Role, ScrollEvent, SharedString, Subscription, Window,
+    actions, div, px, App, Context, Div, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    MouseButton, Role, SharedString, Subscription, Window,
 };
 
 use crate::keys::keymap;
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
 use crate::look::ui::{floating_layer, key_cap};
-use crate::look::{self, text, TokenKey};
+use crate::look::{self, text, Look, TokenKey};
 use crate::ui::{self as widgets, button, ButtonKind, Probe};
 
 /// The key context of the popup's bindings
@@ -212,27 +212,10 @@ fn caps(cx: &App, id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-impl Render for WelcomeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let presence = self.modal.presence(window, cx);
-        let look = look::current(cx).clone();
-        let viewport = window.viewport_size();
-        let top = card_top(f32::from(viewport.height));
-
-        self.rows_shown = ROWS
-            .iter()
-            .map(|(label, id)| (label.to_string(), caps(cx, id)))
-            .collect();
-        self.body_cap_shown =
-            keymap::active_chord(cx, "command_palette").map(|chord| chord.display_parts().concat());
-
-        let logo = widgets::app_icon(LOGO, LOGO_RADIUS)
-            .debug_selector(|| "welcome-logo".into())
-            .probe("welcome-logo");
-        let title = text::title(div())
-            .text_color(look.color(TokenKey::Fg))
-            .child(TITLE);
-        // The body wraps word by word, with the cap inline.
+impl WelcomeView {
+    /// The text under the title, which wraps word by word with the cap
+    /// inline.
+    fn body(&self, look: &Look) -> Div {
         let mut body = text::body(div())
             .flex()
             .flex_row()
@@ -245,7 +228,11 @@ impl Render for WelcomeView {
         if let Some(cap) = &self.body_cap_shown {
             body = body.child(key_cap(cap.clone()).color(TokenKey::Fg));
         }
-        body = body.children(BODY_AFTER.split(' ').map(|word| div().child(word)));
+        body.children(BODY_AFTER.split(' ').map(|word| div().child(word)))
+    }
+
+    /// The shortcuts, one row each.
+    fn rows(&self, look: &Look) -> Div {
         let count = self.rows_shown.len();
         let rows = self
             .rows_shown
@@ -276,6 +263,11 @@ impl Render for WelcomeView {
                             .children(parts.iter().map(|p| key_cap(p.clone()))),
                     )
             });
+        div().flex().flex_col().children(rows)
+    }
+
+    /// "Don't show again" and the button that closes the popup.
+    fn buttons(&self, cx: &mut Context<Self>) -> Div {
         let this = cx.entity().downgrade();
         let never = button(
             "welcome-never-button",
@@ -302,7 +294,7 @@ impl Render for WelcomeView {
                 })
                 .ok();
             });
-        let buttons = div()
+        div()
             .flex()
             .flex_row()
             .justify_end()
@@ -314,8 +306,30 @@ impl Render for WelcomeView {
                     .debug_selector(|| "welcome-ok".into())
                     .probe("welcome-ok")
                     .child(ok),
-            );
+            )
+    }
+}
 
+impl Render for WelcomeView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
+        let look = look::current(cx).clone();
+        let viewport = window.viewport_size();
+        let top = card_top(f32::from(viewport.height));
+
+        self.rows_shown = ROWS
+            .iter()
+            .map(|(label, id)| (label.to_string(), caps(cx, id)))
+            .collect();
+        self.body_cap_shown =
+            keymap::active_chord(cx, "command_palette").map(|chord| chord.display_parts().concat());
+
+        let logo = widgets::app_icon(LOGO, LOGO_RADIUS)
+            .debug_selector(|| "welcome-logo".into())
+            .probe("welcome-logo");
+        let title = text::title(div())
+            .text_color(look.color(TokenKey::Fg))
+            .child(TITLE);
         let card = floating_layer(
             &look,
             div()
@@ -356,14 +370,13 @@ impl Render for WelcomeView {
         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
         .child(logo)
         .child(title)
-        .child(body)
-        .child(div().flex().flex_col().children(rows))
-        .child(buttons);
+        .child(self.body(&look))
+        .child(self.rows(&look))
+        .child(self.buttons(cx));
         let card = crate::ui::dialog_card(card, presence);
 
         // The scrim over the whole window.
-        div()
-            .id("welcome-overlay")
+        crate::ui::keep_from_beneath(div().id("welcome-overlay"))
             .w(viewport.width)
             .h(viewport.height)
             .flex()
@@ -378,8 +391,6 @@ impl Render for WelcomeView {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -389,10 +400,7 @@ impl Render for WelcomeView {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
             .child(card)
     }
 }
