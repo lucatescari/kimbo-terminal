@@ -182,7 +182,8 @@ fn test_pty_spawn_and_write() {
 fn test_pty_resize() {
     let mut session =
         PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
-    session.resize(120, 40); // Should not panic
+    // Should not panic
+    session.resize(120, 40);
 }
 
 /// The child's environment is built in the parent and passed to `execve`.
@@ -668,7 +669,8 @@ fn kill_tree_terminates_shell_and_backgrounded_descendant() {
     assert!(is_alive(sleep_pid), "sleep alive before kill_tree");
 
     session.kill_tree();
-    drop(session); // closes master fd
+    // closes master fd
+    drop(session);
 
     // SIGHUP fires sync, SIGKILL escalates after 150 ms. 1s slack for CI.
     assert!(
@@ -689,7 +691,8 @@ fn kill_tree_is_idempotent() {
     // must not error. The AtomicBool guard short-circuits the second one.
     session.kill_tree();
     session.kill_tree();
-    let _ = is_alive(session.pid()); // touch pid — silences "unused" if added later
+    // touch pid: silences "unused" if added later
+    let _ = is_alive(session.pid());
 }
 
 #[test]
@@ -701,7 +704,8 @@ fn drop_after_explicit_kill_tree_does_not_re_signal() {
     // killing explicitly, dropping, and confirming no panic / no hang.
     let session = PtySession::new(None, None, None).unwrap();
     session.kill_tree();
-    drop(session); // no panic, no double-spawn of the 150 ms thread observable to the test
+    // no panic, no double-spawn of the 150 ms thread observable to the test
+    drop(session);
 }
 
 /// A pane opened on a command runs it, then hands back an interactive shell.

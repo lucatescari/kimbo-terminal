@@ -2,6 +2,7 @@
 //! CI all run. See `cargo xtask help`.
 
 mod cmd;
+mod comments;
 mod git_hooks;
 mod hook;
 mod lints;
@@ -22,8 +23,9 @@ cargo xtask <task>
       --gui      also the test targets that open windows, one at a time;
                  needs KIMBO_GUI_OK=1 and nobody at the machine
   install-hooks [--force]
-      git hooks: pre-commit runs `verify --changed --fast`, pre-push runs
-      `verify --changed`
+      git hooks: pre-commit and pre-push run `verify --changed --fast`
+  comments
+      the comment rules (AGENTS.md) on every tracked Rust file
   hook <pre-edit|post-edit|stop|bash-guard>
       a Claude Code hook (.claude/settings.json); reads the event JSON on
       stdin, exit 2 blocks. KIMBO_HOOKS=off turns them all off.
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("verify") => verify::run(&root, &args[1..]),
         Some("install-hooks") => git_hooks::run(&root, &args[1..]),
+        Some("comments") => comments::run(&root),
         Some("hook") => return ExitCode::from(hook::run(&root, args.get(1).map(String::as_str))),
         Some("help") | None => {
             print!("{HELP}");

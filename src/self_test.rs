@@ -724,7 +724,7 @@ fn import_theme(path: &Path, cx: &mut AsyncApp) -> anyhow::Result<String> {
     Ok(cx.update(|cx| ThemeLibrary::import(cx, path))?)
 }
 
-/// Step 14: installs the catalog's first theme through the gallery's
+/// Installs the catalog's first theme through the gallery's
 /// install, then uninstalls it. Returns its slug.
 async fn install_and_uninstall(cx: &mut AsyncApp) -> anyhow::Result<String> {
     cx.update(|cx| catalog::refresh(cx, true));
@@ -790,7 +790,7 @@ async fn close_and_reopen_split(
     Ok(1)
 }
 
-/// Step 15: saves the session and every pane's scrollback as Quit does and
+/// Saves the session and every pane's scrollback as Quit does and
 /// returns how many files `sessions/` then holds.
 async fn save_scrollback(cx: &mut AsyncApp) -> anyhow::Result<usize> {
     cx.update(|cx| {

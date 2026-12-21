@@ -274,7 +274,8 @@ mod tests {
         let (a, b) = (w.issue(), w.issue());
         assert!(w.pending());
         w.write(b, &new);
-        w.write(a, &old); // older, finishes last: skipped
+        // older, finishes last: skipped
+        w.write(a, &old);
         assert!(!w.pending());
         assert_eq!(data.load_session(), Some(new));
     }

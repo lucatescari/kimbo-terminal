@@ -1,8 +1,8 @@
 //! PostToolUse on Edit|Write|MultiEdit: formats an edited Rust file with
 //! rustfmt, then checks the lines the edit added for what clippy reports
 //! only at the end of the turn, or not at all: a suppression without a
-//! reason, `unsafe` without a `SAFETY` comment, an em dash in user-facing
-//! text. Exit 2 hands the findings to Claude while the edit is fresh.
+//! reason, `unsafe` without a `SAFETY` comment, a comment the rules in
+//! AGENTS.md ban, an em dash in user-facing text. Exit 2 hands the findings to Claude while the edit is fresh.
 
 use std::path::Path;
 
@@ -115,6 +115,9 @@ fn rust_findings(change: &Change, lines: &[&str]) -> Vec<String> {
                  Better, fix what the lint names."
             ));
         }
+        if let Some(rule) = crate::comments::finding(line) {
+            findings.push(format!("line {number}: {rule}."));
+        }
         if opens_unsafe(line) && !has_safety_note(lines, *number) {
             findings.push(format!(
                 "line {number}: unsafe code needs a `// SAFETY:` comment above it saying why it is sound."
@@ -157,6 +160,15 @@ mod tests {
 
     fn findings(lines: &[&str]) -> Vec<String> {
         rust_findings(&change(lines), lines)
+    }
+
+    #[test]
+    fn a_banned_comment_on_an_added_line_is_flagged() {
+        let found = findings(&["    // TODO: later", "    let x = 1; // why"]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].starts_with("line 1: a TODO-style marker"));
+        assert!(found[1].starts_with("line 2: a comment after code"));
+        assert!(findings(&["    // The reader drains first."]).is_empty());
     }
 
     #[test]

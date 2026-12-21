@@ -15,12 +15,14 @@ fn main() -> ExitCode {
 
     let payload = match parse_hook_payload(&buf) {
         Some(p) => p,
-        None => return ExitCode::SUCCESS, // unknown / malformed — drop
+        // unknown / malformed: drop
+        None => return ExitCode::SUCCESS,
     };
 
     let sock_path = match resolve_socket_path() {
         Some(p) => p,
-        None => return ExitCode::SUCCESS, // no $HOME — drop
+        // no $HOME: drop
+        None => return ExitCode::SUCCESS,
     };
 
     // If kimbo isn't running (or this claude session isn't inside a kimbo

@@ -58,13 +58,16 @@ macro_rules! modes {
 
 modes! {
     // ANSI.
-    DisableKeyboard = 2, true, default false, configurable true; // KAM
+    // KAM
+    DisableKeyboard = 2, true, default false, configurable true;
     Insert = 4, true, default false, configurable true;
-    SendReceiveMode = 12, true, default true, configurable true; // SRM
+    // SRM
+    SendReceiveMode = 12, true, default true, configurable true;
     Linefeed = 20, true, default false, configurable true;
 
     // DEC.
-    CursorKeys = 1, false, default false, configurable true; // DECCKM
+    // DECCKM
+    CursorKeys = 1, false, default false, configurable true;
     Column132 = 3, false, default false, configurable false;
     SlowScroll = 4, false, default false, configurable true;
     ReverseColors = 5, false, default false, configurable true;

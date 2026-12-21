@@ -164,9 +164,12 @@ fn save_cursor() {
 fn decsc_saves_all_charset_state() {
     let mut t = term(10, 3);
     t.feed(b"\x1b(0\x1b)A\x1b*B\x1b+0");
-    t.feed(b"\x0e"); // GL = G1
-    t.feed(b"\x1b|"); // GR = G3
-    t.feed(b"\x1bN"); // single shift G2
+    // GL = G1
+    t.feed(b"\x0e");
+    // GR = G3
+    t.feed(b"\x1b|");
+    // single shift G2
+    t.feed(b"\x1bN");
     let saved: CharsetState = t.core.screen.charset;
     assert_eq!(saved.get(Slot::G0), Charset::DecSpecial);
     assert_eq!(saved.get(Slot::G1), Charset::British);
@@ -422,7 +425,8 @@ fn grid_state(t: &Terminal) -> (GridDump, (u16, u16), bool, Option<char>) {
 #[test]
 fn print_slice_charset_batched_fill() {
     let mut t = term(5, 2);
-    t.feed(b"\x1b)0\x0e"); // G1 = DEC special, GL = G1
+    // G1 = DEC special, GL = G1
+    t.feed(b"\x1b)0\x0e");
     t.feed(b"\x1b[?2027h");
 
     // Background-only cells use the general fill path.

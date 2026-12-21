@@ -1557,7 +1557,8 @@ fn utf8_encodes_large_coordinates() {
         .expect("UTF-8")
         .chars()
         .collect();
-    assert_eq!(rest, ['\u{14d}', '\u{1b1}']); // 333 and 433
+    // 333 and 433
+    assert_eq!(rest, ['\u{14d}', '\u{1b1}']);
 }
 
 #[test]

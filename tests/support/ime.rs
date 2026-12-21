@@ -233,10 +233,12 @@ impl Layout {
             UCKeyTranslate(
                 self.uchr,
                 code,
-                0, // kUCKeyActionDown
+                // kUCKeyActionDown
+                0,
                 uc_modifiers(flags),
                 self.kbd,
-                0, // dead keys on
+                // dead keys on
+                0,
                 state,
                 buf.len(),
                 &mut len,
@@ -282,7 +284,8 @@ pub fn find_dead_key() -> Option<DeadKey> {
         let composed = layout.translate(KEY_E, 0, &mut state);
         let mut accent_state = 0;
         layout.translate(code, flags, &mut accent_state);
-        let accent = layout.translate(49, 0, &mut accent_state); // kVK_Space
+        // kVK_Space
+        let accent = layout.translate(49, 0, &mut accent_state);
         (composed.chars().count() == 1 && composed != base && !accent.is_empty()).then(|| DeadKey {
             layout: layout.id.clone(),
             key_code: code,

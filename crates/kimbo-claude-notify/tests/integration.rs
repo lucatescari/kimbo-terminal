@@ -32,7 +32,8 @@ fn run_with_temp_home<F: FnOnce(&std::path::Path)>(stdin: &str, f: F) {
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
-        let _ = sock_path_clone; // prevent early drop
+        // prevent early drop
+        let _ = sock_path_clone;
         line
     });
 
