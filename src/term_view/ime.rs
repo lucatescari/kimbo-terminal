@@ -48,6 +48,7 @@ use gpui::{
 };
 
 use super::row_cache::rgb_to_rgba;
+use super::viewport::Viewport;
 use super::{font, TerminalView};
 
 /// Height of the line under marked text, in logical pixels.
@@ -121,8 +122,9 @@ impl TerminalView {
     fn cursor_cell(&self) -> (u16, usize) {
         let (cols, rows) = self.grid;
         let col = self.cursor.x.min(cols.saturating_sub(1));
-        let row = (usize::from(self.cursor.y) + self.drawn_offset)
-            .min(usize::from(rows.saturating_sub(1)));
+        let row = Viewport::new(rows, self.drawn_offset)
+            .screen_row(self.cursor.y as isize)
+            .unwrap_or(usize::from(rows.saturating_sub(1)));
         (col, row)
     }
 

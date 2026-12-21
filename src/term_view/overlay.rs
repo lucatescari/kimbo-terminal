@@ -5,6 +5,7 @@
 
 use gpui::{point, size, Bounds, Hsla, Pixels, Point, ShapedLine};
 
+use super::viewport::Viewport;
 use crate::images::paint::ImagePaint;
 use crate::text::select::Span;
 
@@ -59,8 +60,8 @@ impl OverlayPaint {
     }
 }
 
-/// The rectangles `span` covers on a `cols` x `rows` screen whose engine
-/// row `y` is drawn at screen row `y + drawn_offset`, from the grid's
+/// The rectangles `span` covers on a `cols` wide screen shown as `view`
+/// (see [`Viewport`]), from the grid's
 /// `origin` with cells of `cell`. Whole cells: a block takes its columns on
 /// every row; otherwise the first row runs from the start column, the last
 /// to the end column, and the rows between take the full width. Rows off
@@ -68,8 +69,7 @@ impl OverlayPaint {
 pub(crate) fn selection_rects(
     span: &Span,
     cols: u16,
-    rows: u16,
-    drawn_offset: usize,
+    view: Viewport,
     origin: Point<Pixels>,
     cell: gpui::Size<Pixels>,
 ) -> (Vec<Bounds<Pixels>>, Vec<u16>) {
@@ -79,13 +79,12 @@ pub(crate) fn selection_rects(
         return (rects, screen_rows);
     }
     let last_col = cols - 1;
-    let offset = isize::try_from(drawn_offset).unwrap_or(isize::MAX);
     // Only the rows on screen: a long selection costs what is drawn.
-    let first_y = span.start.y.max(-offset);
-    let last_y = span.end.y.min((rows as isize) - 1 - offset);
+    let visible = view.engine_rows();
+    let first_y = span.start.y.max(*visible.start());
+    let last_y = span.end.y.min(*visible.end());
     for y in first_y..=last_y {
-        let screen = y + offset;
-        let Ok(screen) = u16::try_from(screen) else {
+        let Some(screen) = view.screen_row(y).and_then(|s| u16::try_from(s).ok()) else {
             continue;
         };
         let (c0, c1) = if span.block {
@@ -141,7 +140,7 @@ mod tests {
             end: gp(2, 1),
             block: false,
         };
-        let (rects, rows) = selection_rects(&span, 8, 5, 0, origin(), CELL);
+        let (rects, rows) = selection_rects(&span, 8, Viewport::new(5, 0), origin(), CELL);
         assert_eq!(rows, vec![0, 1, 2]);
         assert_eq!(
             rects,
@@ -160,7 +159,7 @@ mod tests {
             end: gp(1, 2),
             block: true,
         };
-        let (rects, _) = selection_rects(&span, 8, 5, 0, origin(), CELL);
+        let (rects, _) = selection_rects(&span, 8, Viewport::new(5, 0), origin(), CELL);
         assert_eq!(
             rects,
             vec![
@@ -179,9 +178,9 @@ mod tests {
             end: gp(-1, 0),
             block: false,
         };
-        let (_, rows) = selection_rects(&span, 8, 5, 10, origin(), CELL);
+        let (_, rows) = selection_rects(&span, 8, Viewport::new(5, 10), origin(), CELL);
         assert_eq!(rows, vec![0, 1, 2, 3, 4]);
-        let (_, rows) = selection_rects(&span, 8, 5, 0, origin(), CELL);
+        let (_, rows) = selection_rects(&span, 8, Viewport::new(5, 0), origin(), CELL);
         assert!(rows.is_empty(), "all of it above the screen");
     }
 }

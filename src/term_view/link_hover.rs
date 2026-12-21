@@ -270,7 +270,7 @@ impl TerminalView {
 
     fn grid_point(&self, (col, row): (u16, u16)) -> GridPoint {
         GridPoint {
-            y: row as isize - self.drawn_offset as isize,
+            y: self.drawn_viewport().engine_row(usize::from(row)),
             col,
         }
     }
@@ -463,12 +463,12 @@ impl TerminalView {
     /// Hovers `target` over `runs`, noting the drawn rows it covers.
     fn set_hovered(&mut self, runs: Vec<(TextPoint, TextPoint)>, target: LinkTarget) {
         let engine = self.pane.engine();
-        let offset = self.drawn_offset as isize;
+        let view = self.snapshot_viewport();
         let keys = runs
             .iter()
             .filter_map(|(a, _)| {
                 let y = locate(&**engine, *a)?.y;
-                let screen = usize::try_from(y + offset).ok()?;
+                let screen = view.screen_row(y)?;
                 Some((screen, self.rows.get(screen)?.key))
             })
             .collect();
@@ -517,8 +517,8 @@ impl TerminalView {
         engine: &dyn TerminalEngine,
         at: GridPoint,
     ) -> Option<(Vec<(GridPoint, GridPoint)>, String)> {
-        let offset = self.drawn_offset as isize;
-        let screen = usize::try_from(at.y + offset).ok()?;
+        let view = self.snapshot_viewport();
+        let screen = view.screen_row(at.y)?;
         let cells = &self.rows.get(screen)?.row.cells;
         let mut col = usize::from(at.col);
         if cells.get(col)?.width == CellWidth::Spacer && col > 0 {
@@ -528,7 +528,7 @@ impl TerminalView {
         let uri = engine.hyperlink_uri(id)?;
         let mut runs = Vec::new();
         for (s, snap) in self.rows.iter().enumerate() {
-            let y = s as isize - offset;
+            let y = view.engine_row(s);
             let mut run: Option<(u16, u16)> = None;
             for (x, cell) in snap.row.cells.iter().enumerate() {
                 let x = x as u16;
@@ -627,13 +627,13 @@ impl TerminalView {
         let engine = self.pane.engine();
         let cell = self.cell_size();
         let alpha = self.paint_alpha();
-        let offset = self.drawn_offset as isize;
+        let view = self.snapshot_viewport();
         let mut out = Vec::new();
         for (a, b) in &link.runs {
             let (Some(a), Some(b)) = (locate(&**engine, *a), locate(&**engine, *b)) else {
                 continue;
             };
-            let Ok(screen) = usize::try_from(a.y + offset) else {
+            let Some(screen) = view.screen_row(a.y) else {
                 continue;
             };
             let Some(snap) = self.rows.get(screen) else {
@@ -734,9 +734,8 @@ impl TerminalView {
     }
 
     fn is_wide(&self, y: isize, col: u16) -> bool {
-        let screen = y + self.drawn_offset as isize;
-        usize::try_from(screen)
-            .ok()
+        self.snapshot_viewport()
+            .screen_row(y)
             .and_then(|s| self.rows.get(s))
             .and_then(|snap| snap.row.cells.get(usize::from(col)))
             .is_some_and(|c| c.width == CellWidth::Wide)

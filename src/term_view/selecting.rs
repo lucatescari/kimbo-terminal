@@ -36,6 +36,7 @@ use gpui::{
     Pixels, Point, Task, WeakEntity,
 };
 
+use super::viewport::Viewport;
 use super::TerminalView;
 use crate::engine::{KeyInput, KeyMods, MouseTracking};
 use crate::text::cursor_move::cursor_moves;
@@ -386,7 +387,7 @@ impl TerminalView {
         let (offset_before, selection_before) = (self.offset, self.selection.clone());
         self.scroll_lines(scroll);
         let (cols, rows) = self.grid;
-        let offset = isize::try_from(self.offset).unwrap_or(isize::MAX);
+        let visible = Viewport::new(rows, self.offset).engine_rows();
         let block = self
             .selection
             .as_ref()
@@ -398,14 +399,14 @@ impl TerminalView {
             } else {
                 (0, Side::Left)
             };
-            (-offset, col, side)
+            (*visible.start(), col, side)
         } else {
             let (col, side) = if block {
                 (head_col, head_side)
             } else {
                 (cols.saturating_sub(1), Side::Right)
             };
-            ((rows as isize) - 1 - offset, col, side)
+            (*visible.end(), col, side)
         };
         if let Some(selection) = self.selection.as_mut() {
             selection.extend(&**self.pane.engine(), GridPoint { y, col }, side);
