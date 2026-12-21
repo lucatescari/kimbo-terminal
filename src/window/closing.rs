@@ -8,7 +8,7 @@ use crate::confirm::{busy_now, busy_panes, copy_for, BusyPane, ConfirmEvent, Con
 use crate::controls::{perform, WindowControl};
 use crate::pane::Pane;
 use crate::panes::PaneId;
-use crate::settings::{self};
+use crate::settings;
 use crate::tabs::TabId;
 use crate::KimboWindow;
 use crate::QuitPending;
@@ -99,7 +99,7 @@ impl KimboWindow {
     /// A close or quit is being asked or checked here, or a quit anywhere:
     /// a new request is dropped (the dialog up stays the only one).
     fn close_blocked(&self, cx: &App) -> bool {
-        self.confirm.is_some() || self.close_check || crate::quit_pending(cx)
+        self.overlays.confirm.is_some() || self.close_check || crate::quit_pending(cx)
     }
 
     /// Closes `target`, first asking when "Confirm before quitting" is on
@@ -407,7 +407,7 @@ pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
     let asked = front.map(|w| {
         w.update(cx, |root, window, cx| {
             root.ask_quit(busy, window, cx);
-            if root.confirm.is_some() && crate::os::may_activate() {
+            if root.overlays.confirm.is_some() && crate::os::may_activate() {
                 cx.activate(true);
                 window.activate_window();
             }

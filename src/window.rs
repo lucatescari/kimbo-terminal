@@ -32,14 +32,13 @@ pub(crate) use opening::{
     bring_all_to_front, free_window_key, open_fresh_window, open_fresh_window_at, open_window_with,
 };
 pub use opening::{main_window_options, open_launch_window, open_launch_windows, open_main_window};
+use overlays::{OpenBubble, Overlays};
 pub(crate) use saving::save_all_sessions;
 
 use crate::chrome::TitleBar;
-use crate::confirm::ConfirmDialog;
 use crate::find_bar::FindBar;
 use crate::look::{self, Base, Look};
 use crate::mascot::{KimboEvent, Mascot};
-use crate::palette::CommandPalette;
 use crate::panes::render::{DraggedDivider, FocusRingState};
 use crate::panes::PaneId;
 use crate::session::book::{SessionBook, SessionSaver};
@@ -48,16 +47,14 @@ use crate::session::restore::saved_bounds;
 use crate::session::SessionWriter;
 use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
-use crate::settings_ui::{SettingsPage, SettingsView};
+use crate::settings_ui::SettingsPage;
 use crate::startup::{remap_active, Startup, MAIN_WINDOW};
 use crate::tab_drag::TabStrip;
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{Toast, ToastId, ToastQueue, ToastState};
-use crate::welcome::WelcomeView;
-use crate::whats_new::bubble::WhatsNewBubble;
 use crate::whats_new::notes::Entry;
-use crate::whats_new::view::{ImageLoader, WhatsNewView};
+use crate::whats_new::view::ImageLoader;
 
 /// Title the window reports to the OS before its first frame, and with no
 /// tab (Mission Control, the Window menu, the Dock's window list).
@@ -151,45 +148,24 @@ pub struct KimboWindow {
     /// bounds observer).
     bounds: Option<SavedBounds>,
     _bounds: Subscription,
-    /// The command palette, while it is open; drawn over everything.
-    palette: Option<Entity<CommandPalette>>,
-    /// The window's subscription to the open palette's events.
-    palette_events: Option<Subscription>,
-    /// The Settings dialog, while it is open; drawn over the palette slot.
-    settings: Option<Entity<SettingsView>>,
-    /// The window's subscription to the open dialog's events.
-    settings_events: Option<Subscription>,
+    /// The dialogs that are up.
+    overlays: Overlays,
     /// The page Settings showed last in this window (it opens there).
     settings_page: SettingsPage,
     /// The find field had the keys when Settings opened: closing Settings
     /// gives them back to it.
     settings_from_find: bool,
-    /// The welcome popup, while it is up: over Settings (inside its
-    /// dialog) when that is open, else over the window.
-    welcome: Option<Entity<WelcomeView>>,
-    /// The window's subscription to the popup's events.
-    welcome_events: Option<Subscription>,
-    /// The What's new dialog, while it is up (over Settings when opened
-    /// from About, inside its focus tree like the welcome).
-    whats_new: Option<Entity<WhatsNewView>>,
-    whats_new_events: Option<Subscription>,
     /// What's new that arrived while the welcome was up: it shows when the
     /// welcome closes.
     whats_new_pending: Option<WhatsNewPending>,
-    /// The What's new bubble next to the badge, while it is up, with the
-    /// entries and images "Read all notes" opens the dialog with.
-    whats_new_bubble: Option<(Entity<WhatsNewBubble>, Vec<Entry>, ImageLoader)>,
-    whats_new_bubble_events: Option<Subscription>,
+    /// The What's new bubble next to the badge, while it is up.
+    whats_new_bubble: Option<OpenBubble>,
     /// Toasts that came while the bubble was up where they would meet it:
     /// they show when it closes.
     held_toasts: Vec<(ToastId, Toast)>,
     /// Called when the What's new up now is dismissed (the launch check
     /// records the version then).
     whats_new_on_close: Option<crate::whats_new::OnClose>,
-    /// A confirm dialog ([`crate::confirm`]), while one is up: over
-    /// everything but the toasts. Its answer goes to `confirm_answer`.
-    confirm: Option<Entity<ConfirmDialog>>,
-    _confirm_events: Option<Subscription>,
     /// A close request's busy check is running off the UI thread (a PTY
     /// lock was taken when it was asked): other close requests are
     /// dropped until it answers.
@@ -399,7 +375,7 @@ impl KimboWindow {
         // drag) must not stay in the other windows.
         let released = cx.on_release(move |this: &mut Self, cx| {
             ToastQueue::unregister(cx, window_handle);
-            if let Some(view) = this.settings.take() {
+            if let Some(view) = this.settings_view().cloned() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
             // The window's panes are gone for the Claude watchers.
@@ -541,24 +517,14 @@ impl KimboWindow {
             _bounds: cx.observe_window_bounds(window, |this, window, _| {
                 this.bounds = saved_bounds(window.window_bounds());
             }),
-            palette: None,
-            palette_events: None,
-            settings: None,
-            settings_events: None,
+            overlays: Overlays::default(),
             // The first page.
             settings_page: SettingsPage::Appearance,
             settings_from_find: false,
-            welcome: None,
-            welcome_events: None,
-            whats_new: None,
-            whats_new_events: None,
             whats_new_pending: None,
             whats_new_bubble: None,
-            whats_new_bubble_events: None,
             held_toasts: Vec::new(),
             whats_new_on_close: None,
-            confirm: None,
-            _confirm_events: None,
             close_check: false,
             commands_running: Default::default(),
             toasts: {

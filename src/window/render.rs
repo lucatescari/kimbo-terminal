@@ -20,7 +20,7 @@ use crate::mascot::KimboEvent;
 use crate::palette::model::PaletteMode;
 use crate::panes::render::{pane_area, FocusRing, PaneOverlays};
 use crate::panes::SplitDirection;
-use crate::settings::{self};
+use crate::settings;
 use crate::settings_ui::SettingsPage;
 use crate::toast::toast_layer;
 use crate::KimboWindow;
@@ -177,7 +177,7 @@ impl Render for KimboWindow {
         // also sits over the find bar's next and close buttons, so it steps
         // aside while the bar is open in this window.
         let mascot_shown = !self.find_open
-            && self.settings.is_none()
+            && self.overlays.settings.is_none()
             && look.mascot.enabled
             && !self.mascot.read(cx).hidden();
         // The What's new bubble speaks for the badge (or takes its place
@@ -185,10 +185,9 @@ impl Render for KimboWindow {
         let quiet = self.whats_new_bubble.is_some();
         self.mascot.update(cx, |m, _| m.set_quiet(quiet));
         let bubble = self
-            .whats_new_bubble
-            .as_ref()
-            .filter(|_| self.settings.is_none())
-            .map(|(bubble, _, _)| {
+            .whats_new_bubble()
+            .filter(|_| self.overlays.settings.is_none())
+            .map(|bubble| {
                 bubble.update(cx, |b, _| b.set_mascot(mascot_shown));
                 div()
                     .absolute()
@@ -245,7 +244,7 @@ impl Render for KimboWindow {
             // While a close or quit question shows, the window's own
             // shortcuts wait: nothing changes behind the dialog. Its own
             // keys (Tab, Enter, Space, Escape) are its actions, not these.
-            .when(self.confirm.is_some(), |root| {
+            .when(self.overlays.confirm.is_some(), |root| {
                 macro_rules! hold {
                     ($root:expr, $($action:ty),* $(,)?) => {{
                         let root = $root;
@@ -344,7 +343,7 @@ impl Render for KimboWindow {
             })
             // ⌘K: closed, open on Commands; open in any mode, close.
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
-                if this.palette.is_some() {
+                if this.palette().is_some() {
                     this.close_palette(window, cx);
                 } else {
                     this.open_palette(PaletteMode::Commands, window, cx);
@@ -353,7 +352,7 @@ impl Render for KimboWindow {
             // ⌘O: closed, open on Projects; open on Projects, close; open in
             // another mode, switch to Projects.
             .on_action(cx.listener(|this, _: &ToggleProjects, window, cx| {
-                let mode = this.palette.as_ref().map(|p| p.read(cx).mode());
+                let mode = this.palette().map(|p| p.read(cx).mode());
                 if mode == Some(PaletteMode::Projects) {
                     this.close_palette(window, cx);
                 } else {
@@ -426,28 +425,28 @@ impl Render for KimboWindow {
             .children(terminal_menu)
             // Last, over everything; a child of the root so the window's
             // actions stay reachable while its field has the focus.
-            .children(self.palette.clone())
+            .children(self.palette().cloned())
             // Settings: above the palette slot (and the find bar),
             // below the toasts.
-            .children(self.settings.clone())
+            .children(self.settings_view().cloned())
             // The welcome, when Settings is not open (else the dialog
             // draws it).
             .children(
-                self.welcome
-                    .clone()
-                    .filter(|_| self.settings.is_none())
+                self.welcome()
+                    .cloned()
+                    .filter(|_| self.overlays.settings.is_none())
                     .map(|welcome| div().absolute().top_0().left_0().size_full().child(welcome)),
             )
             .children(
-                self.whats_new
-                    .clone()
-                    .filter(|_| self.settings.is_none())
+                self.whats_new()
+                    .cloned()
+                    .filter(|_| self.overlays.settings.is_none())
                     .map(|view| div().absolute().top_0().left_0().size_full().child(view)),
             )
             // A confirm dialog: over Settings and the welcome.
             .children(
-                self.confirm
-                    .clone()
+                self.confirm()
+                    .cloned()
                     .map(|confirm| div().absolute().top_0().left_0().size_full().child(confirm)),
             )
             // Last of all, and deferred above the other deferred layers:
