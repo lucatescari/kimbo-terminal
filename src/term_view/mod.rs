@@ -79,6 +79,7 @@ pub mod overlay;
 mod preview;
 pub mod row_cache;
 pub mod selecting;
+mod viewport;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -114,6 +115,7 @@ pub use overlay::OverlayPaint;
 pub use row_cache::{RowCache, ShapedRow};
 
 use row_cache::{cell_colors, rgb_to_rgba, shape_row, with_alpha, RowLook};
+use viewport::Viewport;
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
@@ -459,6 +461,17 @@ pub struct TerminalView {
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
 impl TerminalView {
+    /// The grid as drawn: its rows, scrolled to `drawn_offset`.
+    fn drawn_viewport(&self) -> Viewport {
+        Viewport::new(self.grid.1, self.drawn_offset)
+    }
+
+    /// The rows of the last snapshot, scrolled to `drawn_offset`.
+    fn snapshot_viewport(&self) -> Viewport {
+        let rows = u16::try_from(self.rows.len()).unwrap_or(u16::MAX);
+        Viewport::new(rows, self.drawn_offset)
+    }
+
     /// A view of `pane`, coloured by `look` and drawn in `font`. The pane's
     /// engine gets the look's terminal colours here; the caller sizes the
     /// pane (its cell size comes from [`CellMetrics::measure`] with the
@@ -1688,12 +1701,10 @@ impl TerminalView {
                 ..OverlayPaint::default()
             };
         }
-        let (cols, rows) = self.grid;
         let (rects, screen_rows) = overlay::selection_rects(
             &span,
-            cols,
-            rows,
-            self.drawn_offset,
+            self.grid.0,
+            self.drawn_viewport(),
             origin,
             self.cell_size(),
         );

@@ -22,6 +22,7 @@ use std::time::Duration;
 use gpui::{AsyncApp, Context, WeakEntity};
 
 use super::overlay::{selection_rects, OverlayPaint};
+use super::viewport::Viewport;
 use super::{TerminalEvent, TerminalView};
 use crate::text::search::{
     count_text, find_all, first_at_or_after, step, FindError, FindQuery, FindResults, Match,
@@ -272,9 +273,7 @@ impl TerminalView {
             };
             (start.y, engine.size().1, engine.history_len())
         };
-        let offset = isize::try_from(self.offset).unwrap_or(isize::MAX);
-        let screen = y + offset;
-        if screen >= 0 && screen < rows as isize {
+        if Viewport::new(rows, self.offset).screen_row(y).is_some() {
             return;
         }
         let middle = (rows / 2) as isize;
@@ -327,10 +326,10 @@ impl TerminalView {
         let Some(find) = self.find.as_ref() else {
             return;
         };
-        let (cols, rows) = self.grid;
+        let cols = self.grid.0;
         let cell = self.cell_size();
-        let offset = isize::try_from(self.drawn_offset).unwrap_or(isize::MAX);
-        let (top, bottom) = (-offset, rows as isize - 1 - offset);
+        let visible = self.drawn_viewport().engine_rows();
+        let (top, bottom) = (*visible.start(), *visible.end());
         let current = find.current;
         let mut drawn_rows = Vec::new();
         let mut current_span = None;
@@ -356,7 +355,7 @@ impl TerminalView {
                     block: false,
                 };
                 let (rects, screen_rows) =
-                    selection_rects(&span, cols, rows, self.drawn_offset, origin, cell);
+                    selection_rects(&span, cols, self.drawn_viewport(), origin, cell);
                 drawn_rows.extend(screen_rows);
                 if Some(ix) == current {
                     paint.current = rects;
@@ -392,7 +391,7 @@ impl TerminalView {
         Vec<(gpui::Point<gpui::Pixels>, gpui::ShapedLine)>,
         Vec<super::overlay::DrawnAt>,
     ) {
-        let offset = isize::try_from(self.drawn_offset).unwrap_or(isize::MAX);
+        let view = self.snapshot_viewport();
         let mut colors = self.colors.clone();
         colors.foreground = self.on_match_current;
         let text_system = window.text_system().clone();
@@ -400,13 +399,12 @@ impl TerminalView {
         let mut glyphs = Vec::new();
         let mut drawn = Vec::new();
         for y in span.start.y..=span.end.y {
-            let Some(snap) = usize::try_from(y + offset)
-                .ok()
-                .and_then(|screen| self.rows.get(screen))
-            else {
+            let Some(screen) = view.screen_row(y) else {
                 continue;
             };
-            let screen = (y + offset) as usize;
+            let Some(snap) = self.rows.get(screen) else {
+                continue;
+            };
             let c0 = if y == span.start.y { span.start.col } else { 0 };
             let c1 = if y == span.end.y {
                 span.end.col
@@ -457,9 +455,9 @@ impl TerminalView {
     /// (a match ends on the start cell of its last character). Read from
     /// the rows drawn this frame; a row off screen is left as it is.
     fn widened_end(&self, end: GridPoint) -> GridPoint {
-        let offset = isize::try_from(self.drawn_offset).unwrap_or(isize::MAX);
-        let wide = usize::try_from(end.y + offset)
-            .ok()
+        let wide = self
+            .snapshot_viewport()
+            .screen_row(end.y)
             .and_then(|screen| self.rows.get(screen))
             .and_then(|snap| snap.row.cells.get(usize::from(end.col)))
             .is_some_and(|c| c.width == crate::engine::CellWidth::Wide);
