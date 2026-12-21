@@ -8,6 +8,7 @@ description = "Kimbo's project tasks: verify, the git hooks and the Claude Code 
 
 [dependencies]
 anyhow.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
