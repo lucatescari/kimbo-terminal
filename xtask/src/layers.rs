@@ -1,16 +1,11 @@
 //! The app crate's layers: each top-level module of `src/` sits in one, and
 //! may import only its own layer or a lower one. Views (layer 4) do not
-//! import other views; the shell composes them. Today's exceptions are in
-//! [`ALLOWLIST`], which may only shrink: a new violation fails, an entry no
-//! longer needed must go, and an entry added since the base fails.
+//! import other views; the shell composes them. There are no exceptions.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::packages::git;
-
-/// The allowlist, relative to the repo root: one `from -> to` per line.
-pub const ALLOWLIST: &str = "xtask/layers.allow";
 
 const VIEWS: u8 = 4;
 
@@ -261,83 +256,27 @@ fn declared(source: &str) -> Vec<String> {
     out
 }
 
-/// The pairs listed in allowlist `text`.
-pub fn parse_allowlist(text: &str) -> BTreeSet<Pair> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| {
-            let (a, b) = l.split_once("->")?;
-            Some((a.trim().to_owned(), b.trim().to_owned()))
-        })
-        .collect()
+/// What to tell about the violation `from -> to`.
+fn problem((from, to): &Pair) -> String {
+    format!(
+        "src/{from} imports {to}, a higher layer or another view: \
+         move the code down, or pass it in from the shell"
+    )
 }
 
-/// What is wrong, given the violations, the allowlist and the allowlist
-/// at the base (`None`: no base to compare with).
-pub fn problems(
-    found: &BTreeSet<Pair>,
-    allow: &BTreeSet<Pair>,
-    base: Option<&BTreeSet<Pair>>,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for (a, b) in found.difference(allow) {
-        out.push(format!(
-            "src/{a} imports {b}, a higher layer or another view: \
-             move the code down, or pass it in from the shell"
-        ));
-    }
-    for (a, b) in allow.difference(found) {
-        out.push(format!(
-            "{a} -> {b} no longer happens: remove it from {ALLOWLIST}"
-        ));
-    }
-    if let Some(base) = base {
-        for (a, b) in allow.difference(base) {
-            out.push(format!(
-                "{a} -> {b} was added to {ALLOWLIST}: it may only shrink"
-            ));
-        }
-    }
-    out
-}
-
-/// `cargo xtask layers [--base <commit>]`.
+/// `cargo xtask layers`.
 pub fn run(root: &Path, args: &[String]) -> anyhow::Result<bool> {
-    let base_rev = match args {
-        [] => None,
-        [flag, rev] if flag == "--base" => Some(rev.as_str()),
-        _ => anyhow::bail!("layers: usage: cargo xtask layers [--base <commit>]"),
-    };
+    anyhow::ensure!(args.is_empty(), "layers: usage: cargo xtask layers");
     let found = violations(root)?;
-    let allow = parse_allowlist(&std::fs::read_to_string(root.join(ALLOWLIST))?);
-    let base = base_rev
-        .map_or_else(
-            || {
-                ["main", "origin/main"]
-                    .iter()
-                    .find_map(|b| git(root, &["merge-base", "HEAD", b]))
-            },
-            |rev| git(root, &["merge-base", "HEAD", rev]),
-        )
-        .and_then(|sha| git(root, &["show", &format!("{}:{ALLOWLIST}", sha.trim())]))
-        .map(|text| parse_allowlist(&text));
-    let problems = problems(&found, &allow, base.as_ref());
-    for p in &problems {
-        println!("{p}");
+    for pair in &found {
+        println!("{}", problem(pair));
     }
-    Ok(problems.is_empty())
+    Ok(found.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn pairs(list: &[(&str, &str)]) -> BTreeSet<Pair> {
-        list.iter()
-            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
-            .collect()
-    }
 
     #[test]
     fn reads_paths_and_use_groups() {
@@ -390,38 +329,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_violation_fails_and_an_allowed_one_passes() {
-        let found = pairs(&[("settings", "toast"), ("ui", "keys")]);
-        let allow = pairs(&[("settings", "toast")]);
-        let got = problems(&found, &allow, Some(&allow));
-        assert_eq!(got.len(), 1);
-        assert!(got[0].starts_with("src/ui imports keys"), "{got:?}");
-    }
-
-    #[test]
-    fn a_stale_entry_must_be_removed() {
-        let allow = pairs(&[("settings", "toast")]);
-        let got = problems(&BTreeSet::new(), &allow, Some(&allow));
+    fn a_violation_names_both_modules_and_the_way_out() {
         assert_eq!(
-            got,
-            ["settings -> toast no longer happens: remove it from xtask/layers.allow"]
+            problem(&("ui".to_owned(), "keys".to_owned())),
+            "src/ui imports keys, a higher layer or another view: \
+             move the code down, or pass it in from the shell"
         );
     }
 
     #[test]
-    fn the_allowlist_may_only_shrink() {
-        let found = pairs(&[("settings", "toast"), ("ui", "keys")]);
-        let base = pairs(&[("settings", "toast")]);
-        let got = problems(&found, &found, Some(&base));
-        assert_eq!(
-            got,
-            ["ui -> keys was added to xtask/layers.allow: it may only shrink"]
-        );
-    }
-
-    #[test]
-    fn every_module_of_the_app_has_a_layer() {
+    fn the_app_keeps_to_its_layers() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        violations(&root).expect("every src/ module is in the table");
+        let found = violations(&root).expect("every src/ module is in the table");
+        assert_eq!(found, BTreeSet::new());
     }
 }

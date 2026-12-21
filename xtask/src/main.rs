@@ -28,8 +28,8 @@ cargo xtask <task>
       git hooks: pre-commit and pre-push run `verify --changed --fast`
   comments
       the comment rules (AGENTS.md) on every tracked Rust file
-  layers [--base <commit>]
-      the app's module layers; xtask/layers.allow may only shrink
+  layers
+      the app's module layers (AGENTS.md): no import goes up or between views
   hook <pre-edit|post-edit|stop|bash-guard>
       a Claude Code hook (.claude/settings.json); reads the event JSON on
       stdin, exit 2 blocks. KIMBO_HOOKS=off turns them all off.

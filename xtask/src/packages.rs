@@ -62,11 +62,12 @@ pub fn owner(root: &Path, rel: &Path) -> Owner {
         [".cargo" | ".github", ..] => Owner::Workspace,
         ["src" | "tests" | "benches", ..] | ["build.rs"] => Owner::Package(ROOT_PACKAGE.into()),
         // Embedded in the app with include_str! or include_bytes!, or read
-        // by its data rule or layer check.
+        // by its data rule.
         ["assets" | "whats-new" | "packaging", ..]
         | ["theme-tokens.json"]
-        | ["scripts", "check-data-rule.sh" | "check-data-rule-test.sh"]
-        | ["xtask", "layers.allow"] => Owner::Package(ROOT_PACKAGE.into()),
+        | ["scripts", "check-data-rule.sh" | "check-data-rule-test.sh"] => {
+            Owner::Package(ROOT_PACKAGE.into())
+        }
         ["tools", "vt-reference", ..] | ["fuzz", ..] => Owner::Nothing,
         ["crates" | "tools", dir, _, ..] => {
             package_name(&root.join(parts[0]).join(dir)).map_or(Owner::Nothing, Owner::Package)
@@ -253,7 +254,6 @@ mod tests {
             "packaging/Info.plist",
             "theme-tokens.json",
             "scripts/check-data-rule.sh",
-            "xtask/layers.allow",
         ] {
             assert_eq!(owner(&root, Path::new(file)), package("kimbo"), "{file}");
         }

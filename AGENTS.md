@@ -75,16 +75,38 @@ and safe.
 ## Layers
 
 Each top-level module of `src/` sits in a layer, and imports only its own
-layer or a lower one: 0 helpers (`text`, `links`), 1 adapters (`engine`,
-`pane`, `data`), 2 services (`settings`, `session`, `claude`), 3 kit
-(`look`, `ui`), 4 views (`term_view`, `chrome`, `palette`, ...), 5 shell
-(`window`, `tabs`, `keys`, `menus`). Views do not import other views: the
-shell composes them. The full table is in `xtask/src/layers.rs`.
+layer or a lower one. Views do not import other views: the shell composes
+them.
 
-`cargo xtask layers` checks it (`verify` and the stop hook run it). Today's
-exceptions are in `xtask/layers.allow`, which may only shrink: remove an
-entry when you fix it, never add one. Move the code down, or have the
-shell pass it in, instead.
+| Layer | Modules, for example |
+|---|---|
+| 0 helpers | `actions`, `links`, `log_err` |
+| 1 adapters | `engine`, `pane`, `data`, `host`, `platform` |
+| 2 services | `settings`, `session`, `claude`, `updater`, `keys`, `notice` |
+| 3 kit | `look`, `ui`, `themes` |
+| 4 views | `term_view`, `chrome`, `palette`, `settings_ui`, `toast`, ... |
+| 5 shell | `window`, `tabs`, `panes`, `menus`, `startup` |
+
+`xtask/src/layers.rs` has the full table; a new module goes in it.
+`cargo xtask layers` checks the imports (`verify` and the stop hook run
+it). There are no exceptions: move the code down, or have the shell pass it
+in.
+
+Decisions that need no window (what closing asks, which dialog may open,
+which tab comes to front) live in `crates/kimbo-core`, which does not know
+gpui, with plain unit tests. The shell carries them out.
+
+## How modules talk
+
+- **Down:** the shell gives a view what it draws. App-wide state (settings,
+  look) is a `Global`; readers use its `current(cx)` or observe it.
+- **Up:** a view emits a typed event (`EventEmitter`) or calls the handler
+  it was given; its owner reacts. Nothing below the shell names
+  `KimboWindow`; what a service needs from the windows goes through
+  `src/host.rs`.
+- **Toasts:** raise them with `notice::show` or `show_in`, from anywhere.
+- **Keys:** each view defines its own `key_bindings`; `src/lib.rs` lists
+  them.
 
 ## Known traps
 

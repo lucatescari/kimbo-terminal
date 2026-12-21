@@ -164,11 +164,10 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
             "data-rule-test",
             cmd::strings(&["./scripts/check-data-rule-test.sh"]),
         ));
-        let mut layers = cmd::strings(&["cargo", "xtask", "layers"]);
-        if let Some(base) = &options.base {
-            layers.extend(["--base".to_owned(), base.clone()]);
-        }
-        steps.push(Step::new("layers", layers));
+        steps.push(Step::new(
+            "layers",
+            cmd::strings(&["cargo", "xtask", "layers"]),
+        ));
     }
     if options.fast {
         return steps;
