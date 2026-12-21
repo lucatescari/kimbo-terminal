@@ -2,14 +2,52 @@
 //! autosave and the final save.
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, AsyncApp, Task, WeakEntity};
 
+use super::{Autosave, AUTOSAVE_EVERY};
 use crate::panes::PaneId;
 use crate::session::book::{BookWindow, SaveReason, SessionBook, SessionSaver};
 use crate::session::WindowEntry;
+use crate::startup::Startup;
 use crate::KimboWindow;
 
 impl KimboWindow {
+    /// Starts the autosave (nothing without a [`Startup`] global). The
+    /// state the window opened with is the baseline: opening writes
+    /// nothing, the first change does. `adopted` are the scrollback files
+    /// its restored panes came from.
+    pub(super) fn start_autosave(
+        &mut self,
+        adopted: Vec<(PaneId, String, usize)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = cx.try_global::<Startup>().map(|s| s.data.clone()) else {
+            return;
+        };
+        SessionSaver::ensure(cx, data);
+        let timer = cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
+                cx.background_executor().timer(AUTOSAVE_EVERY).await;
+                if this.update(cx, |this, cx| this.autosave_now(cx)).is_err() {
+                    break;
+                }
+            },
+        );
+        self.autosave = Some(Autosave {
+            writer: SessionSaver::writer(cx).expect("installed above"),
+            last: None,
+            closed: false,
+            _timer: timer,
+        });
+        for (id, name, raw_len) in adopted {
+            SessionSaver::adopt(cx, id, name, raw_len, 0);
+        }
+        if let Some(entry) = self.book_window(cx) {
+            self.record(entry, true, cx);
+        }
+        SessionBook::set_focused(cx, &self.key);
+    }
+
     /// The window as the session saves it: every tab's split tree (each
     /// pane's folder), labels and names, the tab in front, and a handle on
     /// each pane's engine for the scrollback. `None` with no tab.

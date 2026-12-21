@@ -8,11 +8,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AsyncApp, Bounds, Entity, FocusHandle, Pixels, Subscription, Task, WeakEntity, Window};
+use gpui::{Bounds, Entity, FocusHandle, Pixels, Subscription, Task, Window};
 use kimbo_config::look::TerminalFont;
 
+mod actions;
 mod background;
 mod closing;
+mod first_tabs;
 pub(crate) mod host_impl;
 pub(crate) mod open_requests;
 mod opening;
@@ -27,9 +29,9 @@ mod toasts;
 
 use background::{attach_blur_probe, blur_probe_requested, refresh_vibrancy};
 pub(crate) use closing::{ask_quit_in_front, kill_all_panes, quit_panes};
-use opening::is_later_window_key;
+use first_tabs::{window_key, TabsPlan};
 pub(crate) use opening::{
-    bring_all_to_front, free_window_key, open_fresh_window, open_fresh_window_at, open_window_with,
+    bring_all_to_front, open_fresh_window, open_fresh_window_at, open_window_with,
 };
 pub use opening::{main_window_options, open_launch_window, open_launch_windows, open_main_window};
 use overlays::{OpenBubble, Overlays};
@@ -41,14 +43,13 @@ use crate::look::{self, Base, Look};
 use crate::mascot::{KimboEvent, Mascot};
 use crate::panes::render::{DraggedDivider, FocusRingState};
 use crate::panes::PaneId;
-use crate::session::book::{SessionBook, SessionSaver};
+use crate::session::book::SessionBook;
 use crate::session::closed::ClosedTabs;
 use crate::session::restore::saved_bounds;
 use crate::session::SessionWriter;
 use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::SettingsPage;
-use crate::startup::{remap_active, Startup, MAIN_WINDOW};
 use crate::tab_drag::TabStrip;
 use crate::tabs::{PaneInfo, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
@@ -147,7 +148,6 @@ pub struct KimboWindow {
     /// Where the window is, as the session saves it (kept current by the
     /// bounds observer).
     bounds: Option<SavedBounds>,
-    _bounds: Subscription,
     /// The dialogs that are up.
     overlays: Overlays,
     /// The page Settings showed last in this window (it opens there).
@@ -191,18 +191,8 @@ pub struct KimboWindow {
     _find_events: Option<Subscription>,
     /// Test seam: where the leaf holding the find bar was laid out.
     find_leaf_box: Rc<Cell<Option<Bounds<Pixels>>>>,
-    _activation: Subscription,
-    _look: Subscription,
-    /// Redraws on a settings change (density, toast position, Settings).
-    _settings: Subscription,
-    /// Redraws when the Claude monitor changes.
-    _claude: Subscription,
-    _toasts_queued: Subscription,
-    _mascot_events: Subscription,
-    /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
-    _options: Subscription,
-    /// The window going away, by any route, ends Settings' previews.
-    _released: Subscription,
+    /// What the window follows for as long as it lives ([`Self::observe`]).
+    _subscriptions: Vec<Subscription>,
     _cwd_poll: Task<()>,
     /// The tabs closed in this window that ⌘⇧T can reopen (in memory
     /// only), and the captures of tabs still closing.
@@ -250,61 +240,12 @@ enum Opening {
     Restore(usize),
 }
 
-/// What a new window's tabs come from.
-enum TabsPlan {
-    /// One tab per folder, and the index of the tab in front.
-    Dirs(Vec<Option<PathBuf>>, usize),
-    /// A saved window.
-    Saved {
-        entry: WindowEntry,
-        data: crate::data::DataPaths,
-        home: Option<PathBuf>,
-    },
-}
-
 impl KimboWindow {
     fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::init(cx);
         let look = look::current(cx).clone();
-        // With a `Startup` global (the app), the restored tabs (its look is the
-        // `Look` global, see `startup::install`); without one (tests, the
-        // bench), one tab. A fresh window opens one tab in the default
-        // folder either way.
-        let startup = match &opening {
-            // Without a `Startup` global too: the folder decides.
-            Opening::FreshAt(dir) => Some(TabsPlan::Dirs(vec![Some(dir.clone())], 0)),
-            _ => cx.try_global::<Startup>().map(|s| {
-                let dirs = || -> TabsPlan {
-                    let dirs: Vec<Option<PathBuf>> =
-                        s.tabs.iter().map(|t| s.launch_dir(t.clone())).collect();
-                    TabsPlan::Dirs(dirs, s.active)
-                };
-                match &opening {
-                    Opening::Session => dirs(),
-                    Opening::Restore(n) => match s.windows.get(*n) {
-                        Some(entry) => TabsPlan::Saved {
-                            entry: entry.clone(),
-                            data: s.data.clone(),
-                            home: s.home.clone(),
-                        },
-                        None => dirs(),
-                    },
-                    Opening::Fresh | Opening::FreshAt(_) => {
-                        TabsPlan::Dirs(vec![s.launch_dir(None)], 0)
-                    }
-                }
-            }),
-        };
-        let taken = SessionBook::taken_keys(cx);
-        let key = match (&opening, &startup) {
-            (Opening::Restore(0), _) => MAIN_WINDOW.to_string(),
-            (Opening::Restore(_), Some(TabsPlan::Saved { entry, .. }))
-                if is_later_window_key(&entry.key) && !taken.contains(&entry.key) =>
-            {
-                entry.key.clone()
-            }
-            _ => free_window_key(&taken),
-        };
+        let plan = TabsPlan::new(&opening, cx);
+        let key = window_key(&opening, plan.as_ref(), cx);
         SessionBook::claim_key(cx, &key);
         let focused = window.is_window_active();
         let title_bar = cx.new(|_| TitleBar::new(&look, focused));
@@ -314,6 +255,84 @@ impl KimboWindow {
         if blur_probe {
             attach_blur_probe(&look, window, cx);
         }
+        let mut subscriptions = Self::observe(blur_probe, window, cx);
+        let focus_handle = cx.focus_handle();
+        let mascot = cx.new(|cx| Mascot::new(window, cx));
+        subscriptions.push(Self::follow_mascot(&mascot, window, cx));
+        // The first window schedules the updater's launch check.
+        crate::updater::state::window_opened(cx);
+        // Keys go to the terminal in front (`new_tab_at` focuses it); the
+        // window's own handle has focus only when there is none.
+        let mut tabs = Tabs::new();
+        let plan = plan.unwrap_or(TabsPlan::Dirs(vec![None], 0));
+        let adopted = plan.open(&mut tabs, &look, window, cx);
+        if tabs.is_empty() {
+            window.focus(&focus_handle, cx);
+        }
+        let mut this = Self {
+            title_bar,
+            tabs,
+            focused,
+            activating_press: false,
+            activated_since_press: true,
+            tab_strip: TabStrip::new(),
+            vibrancy_dark,
+            focus_handle,
+            pane_info_override: None,
+            divider_press: None,
+            divider_drag: None,
+            focus_ring: FocusRingState::default(),
+            drop_target: None,
+            drop_paths: None,
+            drop_hint_shown: None,
+            os_title: WINDOW_TITLE.to_string(),
+            drop_hint_box: Rc::default(),
+            status_shown: None,
+            hud_shown: Rc::default(),
+            autosave: None,
+            key,
+            bounds: saved_bounds(window.window_bounds()),
+            overlays: Overlays::default(),
+            // The first page.
+            settings_page: SettingsPage::Appearance,
+            settings_from_find: false,
+            whats_new_pending: None,
+            whats_new_bubble: None,
+            held_toasts: Vec::new(),
+            whats_new_on_close: None,
+            close_check: false,
+            toasts: {
+                let mut toasts = ToastState::new();
+                toasts.position = crate::settings_apply::toast_position_of(settings::current(cx));
+                toasts
+            },
+            look_font: look.font.clone(),
+            find_bar: None,
+            find_open: false,
+            mascot,
+            asked_app_start: false,
+            tab_rename: None,
+            tab_menu: None,
+            terminal_menu: None,
+            _find_events: None,
+            find_leaf_box: Rc::default(),
+            _subscriptions: subscriptions,
+            _cwd_poll: Tabs::start_cwd_poll(cx),
+            closed: ClosedTabs::default(),
+        };
+        // A config.toml or ui-prefs.json that did not parse at launch:
+        // the first window says so, once.
+        for toast in settings::store::take_launch_toasts(cx) {
+            this.show_toast(toast, cx);
+        }
+        this.start_autosave(adopted, cx);
+        this
+    }
+
+    /// Follows everything the window answers to: its activation and bounds,
+    /// the shared look, settings, options, Claude monitor and toasts, and
+    /// its own end.
+    fn observe(blur_probe: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
         let activation = cx.observe_window_activation(window, move |this, window, cx| {
             let focused = window.is_window_active();
             this.set_window_focused(focused, window, cx);
@@ -378,189 +397,32 @@ impl KimboWindow {
             this.tabs.forget_panes(cx);
             SessionBook::release_key(cx, &this.key);
         });
-        let focus_handle = cx.focus_handle();
-        let mascot = cx.new(|cx| Mascot::new(window, cx));
-        let mascot_events =
-            cx.subscribe_in(&mascot, window, |this, _, event, window, cx| match event {
-                crate::mascot::view::MascotEvent::Hidden => cx.notify(),
-                crate::mascot::view::MascotEvent::OpenSettings => {
-                    this.open_settings(Some(SettingsPage::Kimbo), window, cx)
-                }
-            });
-        // The first window schedules the updater's launch check.
-        crate::updater::state::window_opened(cx);
-        let mut tabs = Tabs::new();
-        // Keys go to the terminal in front (`new_tab_at` focuses it); the
-        // window's own handle has focus only when there is none.
-        let mut opened = Vec::new();
-        let mut adopted = Vec::new();
-        let active = match startup.unwrap_or(TabsPlan::Dirs(vec![None], 0)) {
-            TabsPlan::Dirs(cwds, active) => {
-                for cwd in cwds {
-                    let result = tabs.new_tab_at(cwd, &look, window, cx);
-                    if let Err(error) = &result {
-                        log::error!("could not start the terminal: {error:#}");
-                    }
-                    opened.push(result.is_ok());
-                }
-                active
+        let bounds_changed = cx.observe_window_bounds(window, |this, window, _| {
+            this.bounds = saved_bounds(window.window_bounds());
+        });
+        vec![
+            activation,
+            look_changed,
+            settings_changed,
+            claude_changed,
+            toasts_queued,
+            options_changed,
+            released,
+            bounds_changed,
+        ]
+    }
+
+    fn follow_mascot(
+        mascot: &Entity<Mascot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(mascot, window, |this, _, event, window, cx| match event {
+            crate::mascot::view::MascotEvent::Hidden => cx.notify(),
+            crate::mascot::view::MascotEvent::OpenSettings => {
+                this.open_settings(Some(SettingsPage::Kimbo), window, cx)
             }
-            TabsPlan::Saved { entry, data, home } => {
-                let mut budget = cx.global::<Startup>().restore_budget;
-                let mut panes_left = cx.global::<Startup>().restore_panes_left;
-                for tab in &entry.tabs {
-                    // Past the launch's pane cap: the tab is dropped.
-                    if panes_left == 0 {
-                        crate::session::restore::note_pane_cap();
-                        opened.push(false);
-                        continue;
-                    }
-                    let restored = tabs.restore_tab(
-                        tab,
-                        &data,
-                        home.as_deref(),
-                        &mut budget,
-                        &mut panes_left,
-                        &look,
-                        window,
-                        cx,
-                    );
-                    match restored {
-                        Ok(files) => {
-                            adopted.extend(files);
-                            opened.push(true);
-                        }
-                        // That tab opens as one default pane.
-                        Err(error) => {
-                            log::error!("could not restore a tab: {error:#}");
-                            let result = tabs.new_tab_at(home.clone(), &look, window, cx);
-                            if let Err(error) = &result {
-                                log::error!("could not start the terminal: {error:#}");
-                            }
-                            opened.push(result.is_ok());
-                        }
-                    }
-                }
-                // Every tab past the cap: the window still gets one
-                // default pane.
-                if tabs.is_empty() && opened.iter().all(|o| !o) && !opened.is_empty() {
-                    let result = tabs.new_tab_at(home.clone(), &look, window, cx);
-                    if let Err(error) = &result {
-                        log::error!("could not start the terminal: {error:#}");
-                    }
-                    opened = vec![result.is_ok()];
-                }
-                let startup = cx.global_mut::<Startup>();
-                startup.restore_budget = budget;
-                startup.restore_panes_left = panes_left;
-                entry.active_tab
-            }
-        };
-        let active = remap_active(&opened, active);
-        if tabs.is_empty() {
-            window.focus(&focus_handle, cx);
-        } else if active.min(tabs.len() - 1) != tabs.active() {
-            tabs.activate(active.min(tabs.len() - 1), window, cx);
-        }
-        let autosave = cx
-            .try_global::<Startup>()
-            .map(|s| s.data.clone())
-            .map(|data| {
-                SessionSaver::ensure(cx, data);
-                let timer = cx.spawn(
-                    async move |this: WeakEntity<Self>, cx: &mut AsyncApp| loop {
-                        cx.background_executor().timer(AUTOSAVE_EVERY).await;
-                        if this.update(cx, |this, cx| this.autosave_now(cx)).is_err() {
-                            break;
-                        }
-                    },
-                );
-                Autosave {
-                    writer: SessionSaver::writer(cx).expect("installed above"),
-                    last: None,
-                    closed: false,
-                    _timer: timer,
-                }
-            });
-        let mut this = Self {
-            title_bar,
-            tabs,
-            focused,
-            activating_press: false,
-            activated_since_press: true,
-            tab_strip: TabStrip::new(),
-            vibrancy_dark,
-            focus_handle,
-            pane_info_override: None,
-            divider_press: None,
-            divider_drag: None,
-            focus_ring: FocusRingState::default(),
-            drop_target: None,
-            drop_paths: None,
-            drop_hint_shown: None,
-            os_title: WINDOW_TITLE.to_string(),
-            drop_hint_box: Rc::default(),
-            status_shown: None,
-            hud_shown: Rc::default(),
-            autosave: None,
-            key,
-            bounds: saved_bounds(window.window_bounds()),
-            _bounds: cx.observe_window_bounds(window, |this, window, _| {
-                this.bounds = saved_bounds(window.window_bounds());
-            }),
-            overlays: Overlays::default(),
-            // The first page.
-            settings_page: SettingsPage::Appearance,
-            settings_from_find: false,
-            whats_new_pending: None,
-            whats_new_bubble: None,
-            held_toasts: Vec::new(),
-            whats_new_on_close: None,
-            close_check: false,
-            toasts: {
-                let mut toasts = ToastState::new();
-                toasts.position = crate::settings_apply::toast_position_of(settings::current(cx));
-                toasts
-            },
-            look_font: look.font.clone(),
-            find_bar: None,
-            find_open: false,
-            mascot,
-            asked_app_start: false,
-            tab_rename: None,
-            tab_menu: None,
-            terminal_menu: None,
-            _find_events: None,
-            find_leaf_box: Rc::default(),
-            _activation: activation,
-            _look: look_changed,
-            _settings: settings_changed,
-            _options: options_changed,
-            _claude: claude_changed,
-            _toasts_queued: toasts_queued,
-            _mascot_events: mascot_events,
-            _released: released,
-            _cwd_poll: Tabs::start_cwd_poll(cx),
-            closed: ClosedTabs::default(),
-        };
-        // A config.toml or ui-prefs.json that did not parse at launch:
-        // the first window says so, once.
-        for toast in settings::store::take_launch_toasts(cx) {
-            this.show_toast(toast, cx);
-        }
-        // The restored state is the baseline: opening writes nothing; the
-        // first change does.
-        if let Some(autosave) = autosave {
-            this.autosave = Some(autosave);
-            for (id, name, raw_len) in adopted {
-                SessionSaver::adopt(cx, id, name, raw_len, 0);
-            }
-            if let Some(entry) = this.book_window(cx) {
-                this.record(entry, true, cx);
-            }
-            SessionBook::set_focused(cx, &this.key);
-        }
-        this
+        })
     }
 
     /// Pushes the current look to the title bar and every tab (hidden ones
