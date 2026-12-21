@@ -925,17 +925,19 @@ async fn mascot_hides_while_the_find_bar_is_open(cx: &mut TestAppContext) {
 
 // Prompt jumps (⌘⇧↑ and ⌘⇧↓).
 
-/// Five prompt marks (OSC 133;A) each followed by 40 lines.
+/// Five prompt marks (OSC 133;A) each followed by 40 lines, then `end`.
 fn prompt_blocks() -> String {
     (0..5)
         .map(|i| format!("\\033]133;A\\007$ cmd{i}\\r\\n{}", "x\\r\\n".repeat(40)))
+        .chain(["end\\r\\n".to_string()])
         .collect()
 }
 
-/// Waits until the last block's lines fill the pane.
+/// Waits until all the blocks were printed. The rows of an earlier block
+/// look like the last one's, so only `end` tells.
 fn wait_filled(vcx: &mut VisualTestContext, view: &Entity<TerminalView>) {
-    wait_shown(vcx, view, "the last block", |r| {
-        r.iter().filter(|r| *r == "x").count() >= 20
+    wait_shown(vcx, view, "the end of the blocks", |r| {
+        r.iter().any(|r| r == "end")
     });
 }
 

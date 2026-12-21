@@ -1,0 +1,203 @@
+//! What a pane's terminal reports, as its tab takes it: titles, folders,
+//! bells and clipboard writes.
+
+use super::Tabs;
+use super::TabsHost;
+use crate::bell;
+use crate::claude::monitor::ClaudeMonitor;
+use crate::claude::title::classify_title;
+use crate::engine::{ClipboardKind, EngineEvent};
+use crate::host::Badge;
+use crate::panes::{local_osc7_path, PaneId};
+use crate::term_view::TerminalEvent;
+use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
+use kimbo_core::workspace::TabId;
+use std::time::Duration;
+
+/// The shortest time between two re-arms of a pane's bell flash (one
+/// frame at 60 Hz).
+pub(super) const FLASH_REARM: Duration = Duration::from_millis(16);
+
+impl Tabs {
+    /// `window_active`: the window is the key window (a bell in its
+    /// focused pane in front badges nothing).
+    pub(super) fn on_terminal_event<H: TabsHost>(
+        &mut self,
+        id: TabId,
+        pane: PaneId,
+        event: &TerminalEvent,
+        window_active: bool,
+        cx: &mut Context<H>,
+    ) {
+        let Some(ix) = self.index_of(id) else {
+            return;
+        };
+        match event {
+            TerminalEvent::Output => {
+                let now = cx.background_executor().now();
+                if let Some(hidden) = self.tabs[ix].hidden.as_mut() {
+                    hidden.note_output(now);
+                    self.arm(id, cx);
+                }
+            }
+            // The pane stays, showing
+            // "[Process exited]" (its view wrote it), until the user
+            // closes it.
+            TerminalEvent::Exited(code) => {
+                log::debug!("tab {} pane {}: shell exited ({code:?})", id.0, pane.0);
+            }
+            TerminalEvent::Engine(EngineEvent::Bell) => {
+                self.on_bell(id, ix, pane, window_active, cx)
+            }
+            TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
+            // The host's or the find bar's.
+            TerminalEvent::FindUpdated
+            | TerminalEvent::PromptJumpUnavailable
+            | TerminalEvent::ContextMenu(_)
+            | TerminalEvent::Typed => {}
+        }
+    }
+
+    /// Pane `pane` of tab `ix` (id `id`) rang the bell: it flashes for
+    /// [`bell::FLASH`] with "Flash on bell" on (another bell restarts it,
+    /// at most once per [`FLASH_REARM`]),
+    /// beeps with "Play sound on bell" on ([`bell::beep`]), and its tab
+    /// gets [`Badge::Bell`] unless the pane is the focused one of the tab
+    /// in front of the key window. A bell gives no pane badge.
+    pub(super) fn on_bell<H: TabsHost>(
+        &mut self,
+        id: TabId,
+        ix: usize,
+        pane: PaneId,
+        window_active: bool,
+        cx: &mut Context<H>,
+    ) {
+        let prefs = &crate::settings::current(cx).prefs;
+        let (visual, sound) = (prefs.bell_visual, prefs.bell_sound);
+        let now = cx.background_executor().now();
+        // A burst of bells re-arms the flash (a timer and a redraw) at
+        // most once a frame.
+        let armed_lately = self.tabs[ix]
+            .panes
+            .slot(pane)
+            .and_then(|slot| slot.flash.as_ref())
+            .is_some_and(|(until, _)| now < *until - bell::FLASH + FLASH_REARM);
+        if visual && !armed_lately {
+            let until = now + bell::FLASH;
+            let timer = cx.spawn(async move |this: WeakEntity<H>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(bell::FLASH).await;
+                this.update(cx, |this, cx| {
+                    let tabs = this.tabs_mut();
+                    let Some(ix) = tabs.index_of(id) else {
+                        return;
+                    };
+                    let Some(slot) = tabs.tabs[ix].panes.slot_mut(pane) else {
+                        return;
+                    };
+                    // Only this flash's own end: a later bell put
+                    // its own deadline.
+                    if slot.flash.as_ref().is_some_and(|(t, _)| *t == until) {
+                        if let Some((_, timer)) = slot.flash.take() {
+                            timer.detach();
+                        }
+                        cx.notify();
+                    }
+                })
+                .ok();
+            });
+            if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {
+                // Replacing the timer cancels the earlier flash's end.
+                slot.flash = Some((until, timer));
+            }
+            cx.notify();
+        }
+        if sound {
+            bell::beep(cx);
+        }
+        let tab = &self.tabs[ix];
+        let watched = window_active && ix == self.tabs.active() && tab.panes.active() == pane;
+        if !watched {
+            let tab = &mut self.tabs[ix];
+            if !tab.bell_panes.contains(&pane) {
+                tab.bell_panes.push(pane);
+            }
+            if self.set_badge(ix, Badge::Bell) {
+                cx.notify();
+            }
+        }
+    }
+
+    /// The tab in front loses its [`Badge::Bell`] once the
+    /// user watches a pane that rang, that is when it is the focused pane
+    /// and `window_active` (the window is key). Selecting the tab is not
+    /// needed: it is in front already. Gives whether the badge cleared.
+    pub(crate) fn clear_watched_bell(&mut self, window_active: bool) -> bool {
+        let Some(tab) = self.tabs.front_mut() else {
+            return false;
+        };
+        if !window_active
+            || tab.badge != Some(Badge::Bell)
+            || !tab.bell_panes.contains(&tab.panes.active())
+        {
+            return false;
+        }
+        tab.badge = None;
+        tab.bell_panes.clear();
+        true
+    }
+
+    pub(super) fn on_engine_event<H: TabsHost>(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        event: &EngineEvent,
+        cx: &mut Context<H>,
+    ) {
+        let tab = &mut self.tabs[ix];
+        match event {
+            // Any pane's title labels the tab, the latest one winning.
+            EngineEvent::Title(title) => {
+                ClaudeMonitor::note_title(cx, pane, title);
+                // Codex's spinner and Claude's glyphs say what the program
+                // does (the dot shows it), not what the tab is.
+                let title = classify_title(title).title;
+                let title = (!title.is_empty()).then_some(title);
+                if tab.title != title {
+                    tab.title = title;
+                    cx.notify();
+                }
+            }
+            // `on_bell`.
+            EngineEvent::Bell => {}
+            EngineEvent::Clipboard { kind, data } => match kind {
+                ClipboardKind::Standard => {
+                    let text = String::from_utf8_lossy(data).into_owned();
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                // macOS has one clipboard; a program writing the X11
+                // selection or primary buffer does not replace it.
+                ClipboardKind::Selection | ClipboardKind::Primary => {
+                    log::debug!("clipboard write to {kind:?} ignored");
+                }
+            },
+            EngineEvent::Notification { title, body } => {
+                log::info!("notification from tab {}: {title}: {body}", tab.id.0);
+            }
+            // Where a pane split from this one starts, and what its head
+            // shows.
+            EngineEvent::Cwd(value) => {
+                if let Some(path) = local_osc7_path(value) {
+                    tab.panes.set_osc7_cwd(pane, path, cx);
+                    cx.notify();
+                }
+            }
+            // The host's ([`TabsHost::on_pane_event`]).
+            EngineEvent::Command(_) => {}
+            // The view keeps these.
+            EngineEvent::ColorsChanged
+            | EngineEvent::RenderHold(_)
+            | EngineEvent::InlineImage(..)
+            | EngineEvent::ImagesCleared(_) => {}
+        }
+    }
+}
