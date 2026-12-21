@@ -23,14 +23,14 @@ use gpui::prelude::*;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    actions, div, px, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    KeyDownEvent, MouseButton, Role, ScrollEvent, SharedString, Subscription, Toggled, Window,
+    actions, div, px, App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable,
+    KeyBinding, KeyDownEvent, MouseButton, Role, SharedString, Subscription, Toggled, Window,
 };
 
 use super::{ConfirmCopy, CANCEL, DONT_ASK_AGAIN};
 use crate::look::metrics::{LINE, RADIUS_DIALOG};
 use crate::look::ui::floating_layer;
-use crate::look::{self, text, TokenKey};
+use crate::look::{self, text, Look, TokenKey};
 use crate::ui::motion::MotionState;
 use crate::ui::{self as widgets, button, ButtonKind, Probe};
 use crate::ui::{checkbox_box, dialog_card, scrim, tokens, ModalMotion};
@@ -305,28 +305,9 @@ impl ConfirmDialog {
     }
 }
 
-impl Render for ConfirmDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let presence = self.modal.presence(window, cx);
-        let (ticked, check_ring) = {
-            let on = self.dont_ask_again;
-            let focused = self.checkbox.is_focused(window);
-            let mut f = self.motion.frame(window, cx);
-            let ticked = f.toggle("tick", on, tokens::COLOUR);
-            let ring = f.toggle("ring", focused, tokens::FOCUS);
-            f.finish(window);
-            (ticked, ring)
-        };
-        let look = look::current(cx).clone();
-        let viewport = window.viewport_size();
-        let title = text::title(div())
-            .text_color(look.color(TokenKey::Fg))
-            .child(self.spec.title.clone());
-        let body = text::body(div().id("confirm-body"))
-            .role(Role::Label)
-            .text_color(look.color(TokenKey::Fg2))
-            .aria_label(self.spec.body.clone())
-            .child(self.spec.body.clone());
+impl ConfirmDialog {
+    /// Cancel and the confirming button.
+    fn buttons(&self, cx: &mut Context<Self>) -> Div {
         let this = cx.entity().downgrade();
         let cancel = button(
             "confirm-cancel-button",
@@ -353,7 +334,7 @@ impl Render for ConfirmDialog {
         .on_click(move |_, cx| {
             this.update(cx, |this, cx| this.answer(true, cx)).ok();
         });
-        let buttons = div()
+        div()
             .flex()
             .flex_row()
             .justify_end()
@@ -369,43 +350,80 @@ impl Render for ConfirmDialog {
                     .flex_none()
                     .debug_selector(|| "confirm-ok".into())
                     .child(confirm),
+            )
+    }
+
+    /// The checkbox row: `ticked` and `ring` of the way in.
+    fn checkbox(
+        &self,
+        label: SharedString,
+        ticked: f32,
+        ring: f32,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let on = self.dont_ask_again;
+        let square = checkbox_box(look, ticked, ring);
+        let row = div()
+            .id("confirm-checkbox")
+            .debug_selector(|| "confirm-checkbox".into())
+            .role(Role::CheckBox)
+            .aria_label(label.clone())
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .track_focus(&self.checkbox)
+            .key_context(CHECKBOX_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &ToggleConfirmCheckbox, _, cx| this.toggle_checkbox(cx)),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                // Keys arrive as the toggle action (key down).
+                if !event.is_keyboard() {
+                    window.focus(&this.checkbox, cx);
+                    this.toggle_checkbox(cx);
+                }
+            }))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(CHECKBOX_GAP))
+            .cursor_pointer()
+            .child(square)
+            .child(
+                text::desc(div())
+                    .text_color(look.color(TokenKey::Fg2))
+                    .child(label),
             );
+        div().flex().flex_row().child(row)
+    }
+}
 
-        let checkbox = self.spec.checkbox.clone().map(|label| {
+impl Render for ConfirmDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presence = self.modal.presence(window, cx);
+        let (ticked, check_ring) = {
             let on = self.dont_ask_again;
-            let square = checkbox_box(&look, ticked, check_ring);
-            let row = div()
-                .id("confirm-checkbox")
-                .debug_selector(|| "confirm-checkbox".into())
-                .role(Role::CheckBox)
-                .aria_label(label.clone())
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .track_focus(&self.checkbox)
-                .key_context(CHECKBOX_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &ToggleConfirmCheckbox, _, cx| this.toggle_checkbox(cx)),
-                )
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    // Keys arrive as the toggle action (key down).
-                    if !event.is_keyboard() {
-                        window.focus(&this.checkbox, cx);
-                        this.toggle_checkbox(cx);
-                    }
-                }))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(CHECKBOX_GAP))
-                .cursor_pointer()
-                .child(square)
-                .child(
-                    text::desc(div())
-                        .text_color(look.color(TokenKey::Fg2))
-                        .child(label),
-                );
-            div().flex().flex_row().child(row)
-        });
-
+            let focused = self.checkbox.is_focused(window);
+            let mut f = self.motion.frame(window, cx);
+            let ticked = f.toggle("tick", on, tokens::COLOUR);
+            let ring = f.toggle("ring", focused, tokens::FOCUS);
+            f.finish(window);
+            (ticked, ring)
+        };
+        let look = look::current(cx).clone();
+        let viewport = window.viewport_size();
+        let title = text::title(div())
+            .text_color(look.color(TokenKey::Fg))
+            .child(self.spec.title.clone());
+        let body = text::body(div().id("confirm-body"))
+            .role(Role::Label)
+            .text_color(look.color(TokenKey::Fg2))
+            .aria_label(self.spec.body.clone())
+            .child(self.spec.body.clone());
+        let checkbox = self
+            .spec
+            .checkbox
+            .clone()
+            .map(|label| self.checkbox(label, ticked, check_ring, &look, cx));
         let card = floating_layer(
             &look,
             div()
@@ -463,14 +481,13 @@ impl Render for ConfirmDialog {
         .child(title)
         .child(body)
         .children(checkbox)
-        .child(buttons);
+        .child(self.buttons(cx));
         let card = dialog_card(card, presence);
 
         // The scrim over the whole window, the card centred. A click on it
         // answers on the release, which it also keeps, so nothing beneath
         // sees half a click.
-        div()
-            .id("confirm-overlay")
+        crate::ui::keep_from_beneath(div().id("confirm-overlay"))
             .w(viewport.width)
             .h(viewport.height)
             .flex()
@@ -486,8 +503,6 @@ impl Render for ConfirmDialog {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -497,10 +512,7 @@ impl Render for ConfirmDialog {
                     }
                 }),
             )
-            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
             .child(card)
     }
 }

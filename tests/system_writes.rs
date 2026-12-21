@@ -792,36 +792,31 @@ mod notify_socket {
         String::from_utf8_lossy(&out.stdout).trim().parse().ok()
     }
 
-    /// The listener runs alone in a child process of this test binary
-    /// (`listener_in_child`), so the RSS measured is the listener's only,
-    /// not the other tests' running beside it; this test attacks it and
-    /// samples the child's RSS before and during the attack.
-    #[test]
-    fn socket_survives_hostile_peers() {
-        use std::io::BufRead as _;
+    /// The listener at `path`, in a child process of this test binary
+    /// (`listener_in_child`).
+    fn spawn_listener(path: &Path) -> std::process::Child {
         use std::process::{Command, Stdio};
-        let home = Home::new();
-        let path = socket_path(&home.0);
-        let mut child = {
-            let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
-            Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "notify_socket::listener_in_child",
-                    "--exact",
-                    "--ignored",
-                    "--nocapture",
-                    "--test-threads=1",
-                ])
-                .env("KIMBO_TEST_SOCKET", &path)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .unwrap()
-        };
-        let pid = child.id();
+        let _spawns = SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "notify_socket::listener_in_child",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("KIMBO_TEST_SOCKET", path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap()
+    }
+
+    /// The lines of `stdout`, read on a thread of their own.
+    fn lines_of(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<String> {
+        use std::io::BufRead as _;
         let (lines_tx, lines) = std::sync::mpsc::channel::<String>();
-        let stdout = child.stdout.take().unwrap();
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(stdout)
                 .lines()
@@ -832,6 +827,39 @@ mod notify_socket {
                 }
             }
         });
+        lines
+    }
+
+    /// Sends 1000 valid lines from 10 threads, within five seconds.
+    fn flood(path: &Path) {
+        let started = Instant::now();
+        let flood: Vec<_> = (0..10)
+            .map(|t| {
+                let path = path.to_path_buf();
+                std::thread::spawn(move || {
+                    for i in 0..100 {
+                        send(&path, stop_line(&format!("flood-{t}-{i}")).as_bytes()).ok();
+                    }
+                })
+            })
+            .collect();
+        for f in flood {
+            f.join().unwrap();
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// The listener runs alone in a child process of this test binary
+    /// (`listener_in_child`), so the RSS measured is the listener's only,
+    /// not the other tests' running beside it; this test attacks it and
+    /// samples the child's RSS before and during the attack.
+    #[test]
+    fn socket_survives_hostile_peers() {
+        let home = Home::new();
+        let path = socket_path(&home.0);
+        let mut child = spawn_listener(&path);
+        let pid = child.id();
+        let lines = lines_of(child.stdout.take().unwrap());
         let mut all = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -879,21 +907,7 @@ mod notify_socket {
         const { assert!(MAX_CONNECTIONS < 40) };
         std::thread::sleep(Duration::from_millis(2300));
         // 1000 valid lines within five seconds from 10 threads.
-        let started = Instant::now();
-        let flood: Vec<_> = (0..10)
-            .map(|t| {
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    for i in 0..100 {
-                        send(&path, stop_line(&format!("flood-{t}-{i}")).as_bytes()).ok();
-                    }
-                })
-            })
-            .collect();
-        for f in flood {
-            f.join().unwrap();
-        }
-        assert!(started.elapsed() < Duration::from_secs(5));
+        flood(&path);
 
         // A valid line after all that (the server given a moment to
         // drain the flood's queued connections, which the OS refuses

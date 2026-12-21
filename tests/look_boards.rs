@@ -1046,15 +1046,11 @@ fn as_rect(v: &Value) -> Rect {
     rect(n(0), n(1), n(2), n(3))
 }
 
-/// Compares `cap` with `board`'s measures; returns one message per region
-/// outside its tolerance.
-fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) -> Vec<String> {
-    let masks = Masks::new();
+/// Flat runs: every pixel within 1 level.
+/// In the tab row, left of `TabLayout::ROW_END`, the board's runs draw
+/// its content-sized tabs: `tab_row_ground` checks that part instead.
+fn compare_flat(measures: &Value, cap: &RgbImage) -> Vec<String> {
     let mut failures = Vec::new();
-
-    // Flat runs: every pixel within 1 level.
-    // In the tab row, left of `TabLayout::ROW_END`, the board's runs draw
-    // its content-sized tabs: `tab_row_ground` checks that part instead.
     let (row_top, row_bottom) = TabLayout::row_y();
     let mut bad_runs = Vec::new();
     let mut bad_pixels = 0usize;
@@ -1093,17 +1089,19 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
             bad_runs.len()
         ));
     }
+    failures
+}
 
-    failures.extend(tab_row_ground(measures, cap, tabs));
-
-    // Edges and boxes: within 1 px. The active tab: the board's top,
-    // bottom and left edge, the layout's right edge, measured over the
-    // layout's first tab (the next starts after a 4 px gap).
-    let mut got = edges(cap, &masks);
+/// Edges and boxes: within 1 px. The active tab: the board's top,
+/// bottom and left edge, the layout's right edge, measured over the
+/// layout's first tab (the next starts after a 4 px gap).
+fn compare_edges(measures: &Value, cap: &RgbImage, tabs: &TabLayout, masks: &Masks) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut got = edges(cap, masks);
     let (_, active_right) = tabs.tab_x(0);
     got.insert(
         "active tab".into(),
-        shape_box(cap, rect(0, 46, active_right as u32 + 2, 89), &masks)
+        shape_box(cap, rect(0, 46, active_right as u32 + 2, 89), masks)
             .into_iter()
             .flat_map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from))
             .collect(),
@@ -1137,9 +1135,13 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
             ));
         }
     }
+    failures
+}
 
-    // Text lines: ink box within 1 px on every side, mass within
-    // `TEXT_MASS_BAND`, the cursor cell left out.
+/// Text lines: ink box within 1 px on every side, mass within
+/// `TEXT_MASS_BAND`, the cursor cell left out.
+fn compare_text(measures: &Value, cap: &RgbImage, tabs: &TabLayout) -> Vec<String> {
+    let mut failures = Vec::new();
     let text_masks = Masks::for_text();
     for line in measures["text"].as_array().expect("text") {
         let name = line["name"].as_str().unwrap();
@@ -1184,6 +1186,20 @@ fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) ->
             ));
         }
     }
+    failures
+}
+
+/// Compares `cap` with `board`'s measures; returns one message per region
+/// outside its tolerance.
+fn compare(board: &Board, measures: &Value, cap: &RgbImage, tabs: &TabLayout) -> Vec<String> {
+    let masks = Masks::new();
+    let mut failures = Vec::new();
+
+    failures.extend(compare_flat(measures, cap));
+    failures.extend(tab_row_ground(measures, cap, tabs));
+
+    failures.extend(compare_edges(measures, cap, tabs, &masks));
+    failures.extend(compare_text(measures, cap, tabs));
 
     // Chrome text colours: within 16 levels per channel, as the runs.
     for (name, r) in text_colour_boxes() {

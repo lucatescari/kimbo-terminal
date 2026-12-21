@@ -49,6 +49,7 @@ use motion::MotionState;
 
 pub use card::{active_badge, selectable_card, SelectableCard, ACTIVE};
 pub use number::{NumberField, NumberFieldEvent};
+pub(crate) use overlay::keep_from_beneath;
 pub use overlay::{
     dialog_card, entering, menu_item, menu_panel, menu_separator, scrim, Entering, MenuItem,
     ModalMotion,
@@ -814,6 +815,105 @@ struct SegmentBounds {
 const SEGMENT_HEIGHT: f32 = CHIP_HEIGHT - 2.0 * LINE - 2.0 * tokens::SEGMENTED_INSET;
 const SEGMENT_PAD_X: f32 = CHIP_PAD_X - tokens::SEGMENTED_INSET;
 
+/// Calls `f` with the bounds of the element it is laid over, each frame.
+fn measure(f: impl FnOnce(gpui::Bounds<gpui::Pixels>) + 'static) -> impl IntoElement {
+    gpui::canvas(move |bounds, _, _| f(bounds), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+impl<T: Copy + PartialEq + 'static> Chips<T> {
+    /// The owner's handler, unless the group is disabled.
+    fn picks(&self) -> Option<SelectHandler<T>> {
+        self.on_select.clone().filter(|_| !self.disabled)
+    }
+
+    /// The arrow keys pick the segment before or after the one at `at`.
+    fn step_with_keys(&self, mut group: Stateful<Div>, at: Option<usize>) -> Stateful<Div> {
+        if let Some(f) = self.picks() {
+            let opts = self.options.clone();
+            let step = move |delta: isize, window: &mut Window, cx: &mut App| {
+                let Some(at) = at else { return };
+                let next = (at as isize + delta).clamp(0, opts.len() as isize - 1) as usize;
+                if next != at {
+                    f(opts[next].0, window, cx);
+                }
+            };
+            let step = Rc::new(step);
+            let back = step.clone();
+            group = group
+                .on_action(move |_: &ChipPrev, window, cx| back(-1, window, cx))
+                .on_action(move |_: &ChipNext, window, cx| step(1, window, cx));
+        }
+        group
+    }
+
+    /// Segment `ix`, its text `weight` of the way to the selected colour.
+    /// The selected one has its own fill until the sliding `pill` shows.
+    fn segment(
+        &self,
+        ix: usize,
+        weight: f32,
+        pill: bool,
+        measured: &Rc<std::cell::RefCell<SegmentBounds>>,
+        look: &crate::look::Look,
+        window: &mut Window,
+    ) -> Stateful<Div> {
+        let (value, label) = self.options[ix];
+        let hover = look.color(TokenKey::Hover);
+        let selected = value == self.selected;
+        let fg = motion::mix(
+            look.color(TokenKey::Fg),
+            look.color(TokenKey::OnAccent),
+            weight,
+        );
+        let cell = measured.clone();
+        let mut seg = text::desc(div())
+            .id(ElementId::NamedInteger("chip".into(), ix as u64))
+            .debug_selector(move || format!("chip:{label}"))
+            .probe(format!("chip:{label}"))
+            .role(Role::RadioButton)
+            .aria_label(label)
+            .aria_selected(selected)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(SEGMENT_HEIGHT))
+            .px(px(SEGMENT_PAD_X))
+            .rounded(px(RADIUS_PILL))
+            .text_color(fg)
+            .whitespace_nowrap()
+            .when(selected && !pill, |el| el.bg(look.color(TokenKey::Accent)))
+            .when(!selected && !self.disabled, |el| {
+                el.hover(move |s| s.bg(hover))
+            })
+            // From the padding box's corner, not the padded content's.
+            .child(measure(move |bounds| {
+                if let Some(slot) = cell.borrow_mut().segments.get_mut(ix) {
+                    *slot = Some(bounds);
+                }
+            }))
+            .child(label);
+        seg = cursor::set(
+            seg,
+            cursor::control(self.disabled),
+            format!("chip:{label}"),
+            window,
+        );
+        if let Some(f) = self.picks() {
+            seg = seg.on_click(move |event: &ClickEvent, window, cx| {
+                if !event.is_keyboard() && !selected {
+                    f(value, window, cx)
+                }
+            });
+        }
+        seg
+    }
+}
+
 impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let motion = motion::state(self.id.clone(), window, cx);
@@ -890,7 +990,6 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
                     .into_iter()
                     .collect(),
             );
-        let on_select = self.on_select.clone().filter(|_| !self.disabled);
         if !self.disabled {
             group = tab_moves(
                 group
@@ -899,21 +998,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
                     .key_context(context(CHIPS_CONTEXT)),
             );
         }
-        if let Some(f) = on_select.clone() {
-            let opts = self.options.clone();
-            let step = move |delta: isize, window: &mut Window, cx: &mut App| {
-                let Some(at) = at else { return };
-                let next = (at as isize + delta).clamp(0, opts.len() as isize - 1) as usize;
-                if next != at {
-                    f(opts[next].0, window, cx);
-                }
-            };
-            let step = Rc::new(step);
-            let back = step.clone();
-            group = group
-                .on_action(move |_: &ChipPrev, window, cx| back(-1, window, cx))
-                .on_action(move |_: &ChipNext, window, cx| step(1, window, cx));
-        }
+        group = self.step_with_keys(group, at);
         let strip_cell = measured.clone();
         let mut strip = div()
             .relative()
@@ -921,16 +1006,9 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             .flex_none()
             .items_center()
             .h(px(SEGMENT_HEIGHT))
-            .child(
-                gpui::canvas(
-                    move |bounds, _, _| strip_cell.borrow_mut().strip = Some(bounds),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
+            .child(measure(move |bounds| {
+                strip_cell.borrow_mut().strip = Some(bounds)
+            }));
         if let Some((x, w)) = pill {
             let pill_id = self.id.clone();
             strip = strip.child(
@@ -951,68 +1029,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Chips<T> {
             window.request_animation_frame();
         }
         measured.borrow_mut().segments.resize(n, None);
-        let hover = look.color(TokenKey::Hover);
-        for (ix, (value, label)) in self.options.iter().copied().enumerate() {
-            let selected = value == self.selected;
-            let fg = motion::mix(
-                look.color(TokenKey::Fg),
-                look.color(TokenKey::OnAccent),
-                weights[ix],
-            );
-            let cell = measured.clone();
-            let mut seg = text::desc(div())
-                .id(ElementId::NamedInteger("chip".into(), ix as u64))
-                .debug_selector(move || format!("chip:{label}"))
-                .probe(format!("chip:{label}"))
-                .role(Role::RadioButton)
-                .aria_label(label)
-                .aria_selected(selected)
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(SEGMENT_HEIGHT))
-                .px(px(SEGMENT_PAD_X))
-                .rounded(px(RADIUS_PILL))
-                .text_color(fg)
-                .whitespace_nowrap()
-                .when(selected && pill.is_none(), |el| {
-                    el.bg(look.color(TokenKey::Accent))
-                })
-                .when(!selected && !self.disabled, |el| {
-                    el.hover(move |s| s.bg(hover))
-                })
-                .child(
-                    gpui::canvas(
-                        move |bounds, _, _| {
-                            if let Some(slot) = cell.borrow_mut().segments.get_mut(ix) {
-                                *slot = Some(bounds);
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    // From the padding box's corner, not the padded
-                    // content's.
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-                .child(label);
-            seg = cursor::set(
-                seg,
-                cursor::control(self.disabled),
-                format!("chip:{label}"),
-                window,
-            );
-            if let Some(f) = on_select.clone() {
-                seg = seg.on_click(move |event: &ClickEvent, window, cx| {
-                    if !event.is_keyboard() && !selected {
-                        f(value, window, cx)
-                    }
-                });
-            }
-            strip = strip.child(seg);
+        for (ix, weight) in weights.into_iter().enumerate() {
+            strip = strip.child(self.segment(ix, weight, pill.is_some(), &measured, &look, window));
         }
         swallow_mouse(div().flex_none()).child(group.child(strip))
     }

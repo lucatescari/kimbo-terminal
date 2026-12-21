@@ -528,27 +528,12 @@ fn show_page(
         .map_err(|e| format!("window closed: {e}"))
 }
 
-/// The General page exposes its switches (labelled with their row titles,
-/// with their on or off state) and the two selects as combo boxes.
-/// Appearance exposes the theme cards as the radio group "Theme" with the
-/// current theme selected (each card labelled with its name, base and
-/// author), the theme search field and the filter combo box, the density
-/// chips as the radio group "Density", and the opacity slider with its
-/// value and range. After ⌘, closes the dialog, no settings node is
-/// left.
-async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
-    use kimbo::settings_ui::SettingsPage;
-    let (window, view) = open(cx).await?;
-    let _ = tree_when(cx, window, &view, |tree| {
-        has(tree, "AXTextArea", "Terminal")
-    })
-    .await;
-    window
-        .update(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(kimbo::OpenSettings), cx)
-        })
-        .map_err(|e| format!("window closed: {e}"))?;
-    show_page(cx, window, SettingsPage::General)?;
+/// The General page, shown: its switches and its two selects.
+async fn general_page_is_labelled(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     // The defaults: every switch on but the bell sound.
     let switches = [
         ("Confirm before quitting with active panes", "1"),
@@ -560,7 +545,7 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
         has(tree, HEADING_ROLE, "General")
             && switches.iter().all(|(l, _)| has(tree, SWITCH_ROLE, l))
     };
-    let tree = tree_when(cx, window, &view, general).await;
+    let tree = tree_when(cx, window, view, general).await;
     if !general(&tree) {
         return Err(format!(
             "no General page with its switches: {}",
@@ -587,15 +572,23 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
             value(launch)
         ));
     }
+    Ok(())
+}
 
-    show_page(cx, window, SettingsPage::Appearance)?;
+/// The Appearance page, shown: the Window rows, then the theme cards and the
+/// density chips.
+async fn appearance_page_is_labelled(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     let groups = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, RADIO_GROUP_ROLE, "Theme")
             && has(tree, RADIO_GROUP_ROLE, "Density")
             && has(tree, SWITCH_ROLE, "Transparent black background")
             && has(tree, SLIDER_ROLE, "Background opacity")
     };
-    let tree = tree_when(cx, window, &view, groups).await;
+    let tree = tree_when(cx, window, view, groups).await;
     // The Window rows (moved here from General): the switch is on by
     // default, and the opacity slider reads 100 % of 0 to 100.
     let transparent = find(&tree, SWITCH_ROLE, "Transparent black background")
@@ -615,9 +608,14 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
             "the opacity slider reads value, min, max {reading:?}, not (100%, 0, 100)"
         ));
     }
+    themes_and_density_are_labelled(&tree)
+}
+
+/// The theme cards, their search and filter, and the density chips in `tree`.
+fn themes_and_density_are_labelled(tree: &[(Node, Retained<AnyObject>)]) -> TestResult {
     let picked = |label: &str| -> Result<Vec<String>, String> {
-        let group = find(&tree, RADIO_GROUP_ROLE, label)
-            .ok_or_else(|| format!("no {label} radio group: {}", dump(&tree)))?;
+        let group = find(tree, RADIO_GROUP_ROLE, label)
+            .ok_or_else(|| format!("no {label} radio group: {}", dump(tree)))?;
         let inside = walk(group);
         let buttons: Vec<_> = inside.iter().filter(|(n, _)| n.role == LINK_ROLE).collect();
         if buttons.is_empty() {
@@ -650,12 +648,12 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
     } else {
         format!("Kimbo Light, Light theme, by {}", light.author)
     };
-    find(&tree, LINK_ROLE, &light_label)
-        .ok_or_else(|| format!("no {light_label} card: {}", dump(&tree)))?;
-    find(&tree, "AXTextField", "Search themes")
-        .ok_or_else(|| format!("no Search themes field: {}", dump(&tree)))?;
-    let filter = find(&tree, COMBO_ROLE, "Filter themes")
-        .ok_or_else(|| format!("no Filter themes combo box: {}", dump(&tree)))?;
+    find(tree, LINK_ROLE, &light_label)
+        .ok_or_else(|| format!("no {light_label} card: {}", dump(tree)))?;
+    find(tree, "AXTextField", "Search themes")
+        .ok_or_else(|| format!("no Search themes field: {}", dump(tree)))?;
+    let filter = find(tree, COMBO_ROLE, "Filter themes")
+        .ok_or_else(|| format!("no Filter themes combo box: {}", dump(tree)))?;
     if value(filter) != "All themes" {
         return Err(format!(
             "Filter themes reads {:?}, not \"All themes\"",
@@ -668,6 +666,34 @@ async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestRe
             "selected density chips {density:?}, not [Comfortable]"
         ));
     }
+    Ok(())
+}
+
+/// The General page exposes its switches (labelled with their row titles,
+/// with their on or off state) and the two selects as combo boxes.
+/// Appearance exposes the theme cards as the radio group "Theme" with the
+/// current theme selected (each card labelled with its name, base and
+/// author), the theme search field and the filter combo box, the density
+/// chips as the radio group "Density", and the opacity slider with its
+/// value and range. After ⌘, closes the dialog, no settings node is
+/// left.
+async fn settings_controls_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
+    use kimbo::settings_ui::SettingsPage;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo::OpenSettings), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    show_page(cx, window, SettingsPage::General)?;
+    general_page_is_labelled(cx, window, &view).await?;
+
+    show_page(cx, window, SettingsPage::Appearance)?;
+    appearance_page_is_labelled(cx, window, &view).await?;
 
     window
         .update(cx, |_, window, cx| {
@@ -852,6 +878,63 @@ async fn themes_are_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult {
     result
 }
 
+/// The palette's Themes tab lists `names`, the active theme selected.
+async fn palette_lists_themes(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+    names: Vec<String>,
+) -> TestResult {
+    window
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(kimbo::ToggleCommandPalette), cx)
+        })
+        .map_err(|e| format!("window closed: {e}"))?;
+    let tree = tree_when(cx, window, view, |tree| {
+        has(tree, "AXRadioButton", "Themes")
+    })
+    .await;
+    let chip = find(&tree, "AXRadioButton", "Themes")
+        .ok_or_else(|| format!("no Themes tab in the palette: {}", dump(&tree)))?;
+    if !press(chip) {
+        return Err("the Themes tab refused the press".into());
+    }
+    let options = |tree: &[(Node, Retained<AnyObject>)]| {
+        find(tree, LIST_ROLE, "Themes")
+            .map(|l| {
+                walk(l)
+                    .into_iter()
+                    .filter(|(n, _)| n.role == OPTION_ROLE)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let listed = |tree: &[(Node, Retained<AnyObject>)]| {
+        options(tree)
+            .iter()
+            .map(|(n, _)| n.label.clone())
+            .collect::<Vec<_>>()
+            == names
+    };
+    let tree = tree_when(cx, window, view, listed).await;
+    if !listed(&tree) {
+        return Err(format!(
+            "the palette's Themes list is not {names:?}: {}",
+            dump(&tree)
+        ));
+    }
+    let active = cx.update(|cx| kimbo::look::current(cx).theme.name.clone());
+    let picked: Vec<String> = options(&tree)
+        .into_iter()
+        .filter(|(_, e)| selected(e))
+        .map(|(n, _)| n.label)
+        .collect();
+    if picked != [active.clone()] {
+        return Err(format!("selected theme rows {picked:?}, not [{active}]"));
+    }
+    Ok(())
+}
+
 async fn themes_tree(
     cx: &mut AsyncApp,
     appearance: kimbo::settings_ui::SettingsPage,
@@ -941,54 +1024,8 @@ async fn themes_tree(
     })
     .await;
 
-    window
-        .update(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(kimbo::ToggleCommandPalette), cx)
-        })
-        .map_err(|e| format!("window closed: {e}"))?;
-    let tree = tree_when(cx, window, &view, |tree| {
-        has(tree, "AXRadioButton", "Themes")
-    })
-    .await;
-    let chip = find(&tree, "AXRadioButton", "Themes")
-        .ok_or_else(|| format!("no Themes tab in the palette: {}", dump(&tree)))?;
-    if !press(chip) {
-        return Err("the Themes tab refused the press".into());
-    }
-    let names: Vec<String> = installed.iter().map(|(n, _)| n.clone()).collect();
-    let options = |tree: &[(Node, Retained<AnyObject>)]| {
-        find(tree, LIST_ROLE, "Themes")
-            .map(|l| {
-                walk(l)
-                    .into_iter()
-                    .filter(|(n, _)| n.role == OPTION_ROLE)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    };
-    let listed = |tree: &[(Node, Retained<AnyObject>)]| {
-        options(tree)
-            .iter()
-            .map(|(n, _)| n.label.clone())
-            .collect::<Vec<_>>()
-            == names
-    };
-    let tree = tree_when(cx, window, &view, listed).await;
-    if !listed(&tree) {
-        return Err(format!(
-            "the palette's Themes list is not {names:?}: {}",
-            dump(&tree)
-        ));
-    }
-    let active = cx.update(|cx| kimbo::look::current(cx).theme.name.clone());
-    let picked: Vec<String> = options(&tree)
-        .into_iter()
-        .filter(|(_, e)| selected(e))
-        .map(|(n, _)| n.label)
-        .collect();
-    if picked != [active.clone()] {
-        return Err(format!("selected theme rows {picked:?}, not [{active}]"));
-    }
+    let names = installed.into_iter().map(|(n, _)| n).collect();
+    palette_lists_themes(cx, window, &view, names).await?;
     Ok(())
 }
 
@@ -1085,37 +1122,17 @@ async fn confirm_dialog_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult
     Ok(())
 }
 
-/// Newer surfaces as VoiceOver reads them, in the real window:
-/// - the Claude HUD strip is a group "Claude Code session" whose copyable
-///   spans are buttons "Copy email" and "Copy resume command" (a second
-///   window, whose pane runs no Claude, shows no strip);
-/// - the mascot is an image "Kimbo"; its right click menu is a menu
-///   "Kimbo menu" with its two items;
-/// - the tab rename field is a text field "Tab name" reading the name;
-/// - the scrollbar, drawn after a scroll, is decorative: no scroll bar or
-///   other node for it;
-/// - the quit question is a dialog (window, dialog subrole) named by its
-///   title, with the "Don't ask again" checkbox and its two buttons.
-async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
+/// The HUD strip, in this window's pane only.
+async fn hud_strip_is_labelled(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+    other_view: &NSView,
+) -> TestResult {
     use kimbo::claude::account::AccountInfo;
     use kimbo::claude::hud::{hud_segments, ClaudeStatus, HudPrefs};
     use kimbo::claude::monitor::{ClaudeMonitor, PaneClaude};
 
-    // The mascot on (the first test of this app turns it off in the
-    // shared look).
-    cx.update(|cx| {
-        let mut look = kimbo::look::current(cx).clone();
-        look.mascot.enabled = true;
-        kimbo::look::install(cx, look);
-    });
-    let (other, other_view) = open(cx).await?;
-    let (window, view) = open(cx).await?;
-    let _ = tree_when(cx, window, &view, |tree| {
-        has(tree, "AXTextArea", "Terminal")
-    })
-    .await;
-
-    // The HUD, in this window's pane only.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -1169,16 +1186,23 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
             has(&inner, "AXButton", "Copy email") && has(&inner, "AXButton", "Copy resume command")
         })
     };
-    let tree = tree_when(cx, window, &view, strip_complete).await;
+    let tree = tree_when(cx, window, view, strip_complete).await;
     if !strip_complete(&tree) {
         return Err(format!("no labelled HUD strip: {}", dump(&tree)));
     }
-    if walk(&other_view).iter().any(|(n, _)| n.label == hud) {
+    if walk(other_view).iter().any(|(n, _)| n.label == hud) {
         return Err("the other window shows a HUD strip".into());
     }
+    Ok(())
+}
 
-    // The mascot and its menu (a right click on the badge, through gpui's
-    // input path).
+/// The mascot and its menu (a right click on the badge, through gpui's
+/// input path).
+async fn mascot_menu_is_labelled(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     let size = window
         .update(cx, |_, window, _| window.viewport_size())
         .map_err(|e| format!("window closed: {e}"))?;
@@ -1215,7 +1239,7 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
             && has(tree, "AXMenuItem", "Hide for this session")
             && has(tree, "AXMenuItem", "Kimbo settings\u{2026}")
     };
-    let tree = tree_when(cx, window, &view, mascot).await;
+    let tree = tree_when(cx, window, view, mascot).await;
     if !mascot(&tree) {
         return Err(format!("no labelled mascot and menu: {}", dump(&tree)));
     }
@@ -1224,8 +1248,15 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
         window.dispatch_keystroke(gpui::Keystroke::parse("escape").expect("a key"), cx);
     })
     .map_err(|e| format!("window closed: {e}"))?;
+    Ok(())
+}
 
-    // The tab rename field.
+/// The tab rename field reads the tab's name.
+async fn rename_field_is_labelled(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     let name = window
         .update(cx, |root, window, cx| {
             root.start_rename(0, window, cx);
@@ -1235,7 +1266,7 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
     let field = |tree: &[(Node, Retained<AnyObject>)]| {
         find(tree, "AXTextField", "Tab name").is_some_and(|f| value(f) == name)
     };
-    let tree = tree_when(cx, window, &view, field).await;
+    let tree = tree_when(cx, window, view, field).await;
     if !field(&tree) {
         return Err(format!(
             "no text field \"Tab name\" reading {name:?}: {}",
@@ -1245,8 +1276,16 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
     window
         .update(cx, |root, window, cx| root.cancel_rename(window, cx))
         .map_err(|e| format!("window closed: {e}"))?;
+    Ok(())
+}
 
-    // The scrollbar: history, a scroll back, a frame that draws the thumb.
+/// No node for the scrollbar: history, a scroll back, a frame that draws the
+/// thumb.
+async fn scrollbar_is_decorative(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     let term = window
         .update(cx, |root, _, _| root.terminal().cloned())
         .map_err(|e| format!("window closed: {e}"))?
@@ -1280,15 +1319,22 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
         window.update(cx, |_, window, _| window.refresh()).ok();
         wait(cx, 20).await;
     }
-    let tree = walk(&view);
+    let tree = walk(view);
     if let Some((n, _)) = tree
         .iter()
         .find(|(n, _)| n.role == "AXScrollBar" || n.label.to_lowercase().contains("scroll"))
     {
         return Err(format!("the scrollbar is exposed as {n:?}"));
     }
+    Ok(())
+}
 
-    // The quit question.
+/// The quit question is a dialog with its checkbox and its two buttons.
+async fn quit_question_is_a_dialog(
+    cx: &mut AsyncApp,
+    window: WindowHandle<KimboWindow>,
+    view: &NSView,
+) -> TestResult {
     let copy = kimbo::confirm::copy_for(kimbo::confirm::ConfirmKind::Quit, &[]);
     let title = copy.title.clone();
     let asked = window
@@ -1312,7 +1358,7 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
                 && has(&inner, SWITCH_ROLE, "Don't ask again")
         })
     };
-    let tree = tree_when(cx, window, &view, complete).await;
+    let tree = tree_when(cx, window, view, complete).await;
     let Some(dialog) = dialog_of(&tree).filter(|_| complete(&tree)) else {
         return Err(format!("no complete dialog {title:?}: {}", dump(&tree)));
     };
@@ -1326,6 +1372,40 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
     if title != "Quit Kimbo?" {
         return Err(format!("the quit title is {title:?}"));
     }
+    Ok(())
+}
+
+/// Newer surfaces as VoiceOver reads them, in the real window:
+/// - the Claude HUD strip is a group "Claude Code session" whose copyable
+///   spans are buttons "Copy email" and "Copy resume command" (a second
+///   window, whose pane runs no Claude, shows no strip);
+/// - the mascot is an image "Kimbo"; its right click menu is a menu
+///   "Kimbo menu" with its two items;
+/// - the tab rename field is a text field "Tab name" reading the name;
+/// - the scrollbar, drawn after a scroll, is decorative: no scroll bar or
+///   other node for it;
+/// - the quit question is a dialog (window, dialog subrole) named by its
+///   title, with the "Don't ask again" checkbox and its two buttons.
+async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
+    // The mascot on (the first test of this app turns it off in the
+    // shared look).
+    cx.update(|cx| {
+        let mut look = kimbo::look::current(cx).clone();
+        look.mascot.enabled = true;
+        kimbo::look::install(cx, look);
+    });
+    let (other, other_view) = open(cx).await?;
+    let (window, view) = open(cx).await?;
+    let _ = tree_when(cx, window, &view, |tree| {
+        has(tree, "AXTextArea", "Terminal")
+    })
+    .await;
+
+    hud_strip_is_labelled(cx, window, &view, &other_view).await?;
+    mascot_menu_is_labelled(cx, window, &view).await?;
+    rename_field_is_labelled(cx, window, &view).await?;
+    scrollbar_is_decorative(cx, window, &view).await?;
+    quit_question_is_a_dialog(cx, window, &view).await?;
     let _ = other;
     Ok(())
 }

@@ -172,143 +172,173 @@ const fn gen_table() -> Table {
         s += 1;
     }
 
+    escape_and_string_states(&mut t);
+    dcs_states(&mut t);
+    csi_states(&mut t);
+    t
+}
+
+/// The transitions out of the states of ESC, OSC, and the SOS, PM and APC strings.
+const fn escape_and_string_states(t: &mut Table) {
+    use Action as A;
+    use State as S;
+
     // escape_intermediate
     {
         let src = S::EscapeIntermediate;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        range(&mut t, 0x20, 0x2F, src, src, A::Collect);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        range(t, 0x20, 0x2F, src, src, A::Collect);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x30, 0x7E, src, S::Ground, A::EscDispatch);
+        range(t, 0x30, 0x7E, src, S::Ground, A::EscDispatch);
     }
 
     // sos_pm_apc_string
     {
         let src = S::SosPmApcString;
-        single(&mut t, 0x19, src, src, A::ApcPut);
-        range(&mut t, 0, 0x17, src, src, A::ApcPut);
-        range(&mut t, 0x1C, 0x1F, src, src, A::ApcPut);
-        range(&mut t, 0x20, 0x7F, src, src, A::ApcPut);
+        single(t, 0x19, src, src, A::ApcPut);
+        range(t, 0, 0x17, src, src, A::ApcPut);
+        range(t, 0x1C, 0x1F, src, src, A::ApcPut);
+        range(t, 0x20, 0x7F, src, src, A::ApcPut);
     }
 
     // escape
     {
         let src = S::Escape;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x30, 0x4F, src, S::Ground, A::EscDispatch);
-        range(&mut t, 0x51, 0x57, src, S::Ground, A::EscDispatch);
-        range(&mut t, 0x60, 0x7E, src, S::Ground, A::EscDispatch);
-        single(&mut t, 0x59, src, S::Ground, A::EscDispatch);
-        single(&mut t, 0x5A, src, S::Ground, A::EscDispatch);
-        single(&mut t, 0x5C, src, S::Ground, A::EscDispatch);
+        range(t, 0x30, 0x4F, src, S::Ground, A::EscDispatch);
+        range(t, 0x51, 0x57, src, S::Ground, A::EscDispatch);
+        range(t, 0x60, 0x7E, src, S::Ground, A::EscDispatch);
+        single(t, 0x59, src, S::Ground, A::EscDispatch);
+        single(t, 0x5A, src, S::Ground, A::EscDispatch);
+        single(t, 0x5C, src, S::Ground, A::EscDispatch);
 
         // => escape_intermediate
-        range(&mut t, 0x20, 0x2F, src, S::EscapeIntermediate, A::Collect);
+        range(t, 0x20, 0x2F, src, S::EscapeIntermediate, A::Collect);
 
         // => sos_pm_apc_string
-        single(&mut t, 0x58, src, S::SosPmApcString, A::None);
-        single(&mut t, 0x5E, src, S::SosPmApcString, A::None);
-        single(&mut t, 0x5F, src, S::SosPmApcString, A::None);
+        single(t, 0x58, src, S::SosPmApcString, A::None);
+        single(t, 0x5E, src, S::SosPmApcString, A::None);
+        single(t, 0x5F, src, S::SosPmApcString, A::None);
 
         // => dcs_entry
-        single(&mut t, 0x50, src, S::DcsEntry, A::None);
+        single(t, 0x50, src, S::DcsEntry, A::None);
 
         // => csi_entry
-        single(&mut t, 0x5B, src, S::CsiEntry, A::None);
+        single(t, 0x5B, src, S::CsiEntry, A::None);
 
         // => osc_string
-        single(&mut t, 0x5D, src, S::OscString, A::None);
+        single(t, 0x5D, src, S::OscString, A::None);
     }
+
+    // osc_string
+    {
+        let src = S::OscString;
+        single(t, 0x19, src, src, A::Ignore);
+        range(t, 0, 0x06, src, src, A::Ignore);
+        range(t, 0x08, 0x17, src, src, A::Ignore);
+        range(t, 0x1C, 0x1F, src, src, A::Ignore);
+        range(t, 0x20, 0xFF, src, src, A::OscPut);
+
+        // xterm accepts either BEL or ST to end an OSC string.
+        single(t, 0x07, src, S::Ground, A::None);
+    }
+}
+
+/// The transitions out of the states of DCS.
+const fn dcs_states(t: &mut Table) {
+    use Action as A;
+    use State as S;
 
     // dcs_entry
     {
         let src = S::DcsEntry;
-        single(&mut t, 0x19, src, src, A::Ignore);
-        range(&mut t, 0, 0x17, src, src, A::Ignore);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Ignore);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Ignore);
+        range(t, 0, 0x17, src, src, A::Ignore);
+        range(t, 0x1C, 0x1F, src, src, A::Ignore);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => dcs_intermediate
-        range(&mut t, 0x20, 0x2F, src, S::DcsIntermediate, A::Collect);
+        range(t, 0x20, 0x2F, src, S::DcsIntermediate, A::Collect);
 
         // => dcs_ignore
-        single(&mut t, 0x3A, src, S::DcsIgnore, A::None);
+        single(t, 0x3A, src, S::DcsIgnore, A::None);
 
         // => dcs_param
-        range(&mut t, 0x30, 0x39, src, S::DcsParam, A::Param);
-        single(&mut t, 0x3B, src, S::DcsParam, A::Param);
-        range(&mut t, 0x3C, 0x3F, src, S::DcsParam, A::Collect);
+        range(t, 0x30, 0x39, src, S::DcsParam, A::Param);
+        single(t, 0x3B, src, S::DcsParam, A::Param);
+        range(t, 0x3C, 0x3F, src, S::DcsParam, A::Collect);
 
         // => dcs_passthrough
-        range(&mut t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
+        range(t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
     }
 
     // dcs_intermediate
     {
         let src = S::DcsIntermediate;
-        single(&mut t, 0x19, src, src, A::Ignore);
-        range(&mut t, 0, 0x17, src, src, A::Ignore);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Ignore);
-        range(&mut t, 0x20, 0x2F, src, src, A::Collect);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Ignore);
+        range(t, 0, 0x17, src, src, A::Ignore);
+        range(t, 0x1C, 0x1F, src, src, A::Ignore);
+        range(t, 0x20, 0x2F, src, src, A::Collect);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => dcs_ignore
-        range(&mut t, 0x30, 0x3F, src, S::DcsIgnore, A::None);
+        range(t, 0x30, 0x3F, src, S::DcsIgnore, A::None);
 
         // => dcs_passthrough
-        range(&mut t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
+        range(t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
     }
 
     // dcs_ignore
     {
         let src = S::DcsIgnore;
-        single(&mut t, 0x19, src, src, A::Ignore);
-        range(&mut t, 0, 0x17, src, src, A::Ignore);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Ignore);
+        range(t, 0, 0x17, src, src, A::Ignore);
+        range(t, 0x1C, 0x1F, src, src, A::Ignore);
 
         // High bytes are ignored payload, overriding the anywhere C1
         // transitions: a UTF-8 payload in an ignored DCS must not start a
         // live sequence mid-string (for example 0x9B => csi_entry).
-        range(&mut t, 0x80, 0xFF, src, src, A::Ignore);
+        range(t, 0x80, 0xFF, src, src, A::Ignore);
     }
 
     // dcs_param
     {
         let src = S::DcsParam;
-        single(&mut t, 0x19, src, src, A::Ignore);
-        range(&mut t, 0, 0x17, src, src, A::Ignore);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Ignore);
-        range(&mut t, 0x30, 0x39, src, src, A::Param);
-        single(&mut t, 0x3B, src, src, A::Param);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Ignore);
+        range(t, 0, 0x17, src, src, A::Ignore);
+        range(t, 0x1C, 0x1F, src, src, A::Ignore);
+        range(t, 0x30, 0x39, src, src, A::Param);
+        single(t, 0x3B, src, src, A::Param);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => dcs_ignore
-        single(&mut t, 0x3A, src, S::DcsIgnore, A::None);
-        range(&mut t, 0x3C, 0x3F, src, S::DcsIgnore, A::None);
+        single(t, 0x3A, src, S::DcsIgnore, A::None);
+        range(t, 0x3C, 0x3F, src, S::DcsIgnore, A::None);
 
         // => dcs_intermediate
-        range(&mut t, 0x20, 0x2F, src, S::DcsIntermediate, A::Collect);
+        range(t, 0x20, 0x2F, src, S::DcsIntermediate, A::Collect);
 
         // => dcs_passthrough
-        range(&mut t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
+        range(t, 0x40, 0x7E, src, S::DcsPassthrough, A::None);
     }
 
     // dcs_passthrough
     {
         let src = S::DcsPassthrough;
-        single(&mut t, 0x19, src, src, A::Put);
-        range(&mut t, 0, 0x17, src, src, A::Put);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Put);
-        range(&mut t, 0x20, 0x7E, src, src, A::Put);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Put);
+        range(t, 0, 0x17, src, src, A::Put);
+        range(t, 0x1C, 0x1F, src, src, A::Put);
+        range(t, 0x20, 0x7E, src, src, A::Put);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // High bytes are payload data, overriding the anywhere C1
         // transitions, like osc_string below. DCS payloads carry UTF-8 text
@@ -317,96 +347,87 @@ const fn gen_table() -> Table {
         // ("U with diaeresis" is 0xC3 0x9C), and 8-bit C1 controls are not
         // honored in ground either. DCS ends with 7-bit ST (ESC \) or aborts
         // with CAN/SUB, which are unaffected.
-        range(&mut t, 0x80, 0xFF, src, src, A::Put);
+        range(t, 0x80, 0xFF, src, src, A::Put);
     }
+}
+
+/// The transitions out of the states of CSI.
+const fn csi_states(t: &mut Table) {
+    use Action as A;
+    use State as S;
 
     // csi_param
     {
         let src = S::CsiParam;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        range(&mut t, 0x30, 0x39, src, src, A::Param);
-        single(&mut t, 0x3A, src, src, A::Param);
-        single(&mut t, 0x3B, src, src, A::Param);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        range(t, 0x30, 0x39, src, src, A::Param);
+        single(t, 0x3A, src, src, A::Param);
+        single(t, 0x3B, src, src, A::Param);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
+        range(t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
 
         // => csi_ignore
-        range(&mut t, 0x3C, 0x3F, src, S::CsiIgnore, A::None);
+        range(t, 0x3C, 0x3F, src, S::CsiIgnore, A::None);
 
         // => csi_intermediate
-        range(&mut t, 0x20, 0x2F, src, S::CsiIntermediate, A::Collect);
+        range(t, 0x20, 0x2F, src, S::CsiIntermediate, A::Collect);
     }
 
     // csi_ignore
     {
         let src = S::CsiIgnore;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        range(&mut t, 0x20, 0x3F, src, src, A::Ignore);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        range(t, 0x20, 0x3F, src, src, A::Ignore);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x40, 0x7E, src, S::Ground, A::None);
+        range(t, 0x40, 0x7E, src, S::Ground, A::None);
     }
 
     // csi_intermediate
     {
         let src = S::CsiIntermediate;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        range(&mut t, 0x20, 0x2F, src, src, A::Collect);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        range(t, 0x20, 0x2F, src, src, A::Collect);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
+        range(t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
 
         // => csi_ignore
-        range(&mut t, 0x30, 0x3F, src, S::CsiIgnore, A::None);
+        range(t, 0x30, 0x3F, src, S::CsiIgnore, A::None);
     }
 
     // csi_entry
     {
         let src = S::CsiEntry;
-        single(&mut t, 0x19, src, src, A::Execute);
-        range(&mut t, 0, 0x17, src, src, A::Execute);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Execute);
-        single(&mut t, 0x7F, src, src, A::Ignore);
+        single(t, 0x19, src, src, A::Execute);
+        range(t, 0, 0x17, src, src, A::Execute);
+        range(t, 0x1C, 0x1F, src, src, A::Execute);
+        single(t, 0x7F, src, src, A::Ignore);
 
         // => ground
-        range(&mut t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
+        range(t, 0x40, 0x7E, src, S::Ground, A::CsiDispatch);
 
         // => csi_ignore
-        single(&mut t, 0x3A, src, S::CsiIgnore, A::None);
+        single(t, 0x3A, src, S::CsiIgnore, A::None);
 
         // => csi_intermediate
-        range(&mut t, 0x20, 0x2F, src, S::CsiIntermediate, A::Collect);
+        range(t, 0x20, 0x2F, src, S::CsiIntermediate, A::Collect);
 
         // => csi_param
-        range(&mut t, 0x30, 0x39, src, S::CsiParam, A::Param);
-        single(&mut t, 0x3B, src, S::CsiParam, A::Param);
-        range(&mut t, 0x3C, 0x3F, src, S::CsiParam, A::Collect);
+        range(t, 0x30, 0x39, src, S::CsiParam, A::Param);
+        single(t, 0x3B, src, S::CsiParam, A::Param);
+        range(t, 0x3C, 0x3F, src, S::CsiParam, A::Collect);
     }
-
-    // osc_string
-    {
-        let src = S::OscString;
-        single(&mut t, 0x19, src, src, A::Ignore);
-        range(&mut t, 0, 0x06, src, src, A::Ignore);
-        range(&mut t, 0x08, 0x17, src, src, A::Ignore);
-        range(&mut t, 0x1C, 0x1F, src, src, A::Ignore);
-        range(&mut t, 0x20, 0xFF, src, src, A::OscPut);
-
-        // xterm accepts either BEL or ST to end an OSC string.
-        single(&mut t, 0x07, src, S::Ground, A::None);
-    }
-
-    t
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     actions, anchored, canvas, deferred, div, point, px, radians, svg, App, Bounds, ClickEvent,
-    Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseDownEvent, Pixels,
-    Render, Role, SharedString, Subscription, Transformation, Window,
+    Context, Div, ElementId, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseDownEvent,
+    Pixels, Render, Role, SharedString, Stateful, Subscription, Transformation, Window,
 };
 
 use super::motion::{self, MotionState};
@@ -26,7 +26,7 @@ use crate::look::metrics::{
     SELECT_PAD_RIGHT, SELECT_WIDTH,
 };
 use crate::look::ui::{floating_layer, icon};
-use crate::look::{current, text, Icon, TokenKey};
+use crate::look::{current, text, Icon, Look, TokenKey};
 
 pub const SELECT_CONTEXT: &str = "Select";
 
@@ -216,6 +216,68 @@ impl Select {
         self.options.len() as f32 * LISTBOX_OPTION_HEIGHT + 2.0 * LISTBOX_PAD + 2.0 * LINE
     }
 
+    /// Option `ix` of the listbox.
+    fn option(
+        &self,
+        ix: usize,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let option_label = &self.options[ix].1;
+        let is_selected = self.selected_index() == Some(ix);
+        let lit = ix == self.highlight;
+        let fg = if lit || is_selected {
+            TokenKey::Fg
+        } else {
+            TokenKey::Fg2
+        };
+        let fg = look.color(fg);
+        let mut option = text::desc(div())
+            .id(ElementId::NamedInteger("option".into(), ix as u64))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SELECT_GAP))
+            .h(px(LISTBOX_OPTION_HEIGHT))
+            .px(px(10.0))
+            .rounded(px(RADIUS_ROW_TIGHT))
+            .text_color(fg)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(option_label.clone()),
+            )
+            .when(is_selected, |el| {
+                el.child(icon(Icon::Check, px(ICON_SIZE), fg))
+            });
+        if self.open {
+            option = super::cursor::set(
+                option,
+                super::cursor::control(false),
+                format!("option:{option_label}"),
+                window,
+            );
+            option = option
+                .role(Role::ListBoxOption)
+                .aria_label(option_label.clone())
+                .aria_selected(is_selected)
+                .when(lit, |el| el.aria_active_descendant())
+                .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.highlight != ix {
+                        this.highlight = ix;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(ix, cx)));
+        }
+        option
+    }
+
     fn render_listbox(
         &mut self,
         window: &mut Window,
@@ -257,7 +319,6 @@ impl Select {
             return None;
         }
         let look = current(cx).clone();
-        let selected = self.selected_index();
         let label = self.aria_label.clone();
         let frame = listbox_frame(presence, height, above);
         // The panel that shows: it grows from the box's edge and fades in,
@@ -296,58 +357,8 @@ impl Select {
                 .rounded(px(RADIUS_ROW_TIGHT))
                 .bg(look.color(TokenKey::Hover)),
         );
-        for (ix, (_, option_label)) in self.options.iter().enumerate() {
-            let is_selected = selected == Some(ix);
-            let lit = ix == self.highlight;
-            let fg = if lit || is_selected {
-                TokenKey::Fg
-            } else {
-                TokenKey::Fg2
-            };
-            let fg = look.color(fg);
-            let mut option = text::desc(div())
-                .id(ElementId::NamedInteger("option".into(), ix as u64))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(SELECT_GAP))
-                .h(px(LISTBOX_OPTION_HEIGHT))
-                .px(px(10.0))
-                .rounded(px(RADIUS_ROW_TIGHT))
-                .text_color(fg)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(option_label.clone()),
-                )
-                .when(is_selected, |el| {
-                    el.child(icon(Icon::Check, px(ICON_SIZE), fg))
-                });
-            if open {
-                option = super::cursor::set(
-                    option,
-                    super::cursor::control(false),
-                    format!("option:{option_label}"),
-                    window,
-                );
-                option = option
-                    .role(Role::ListBoxOption)
-                    .aria_label(option_label.clone())
-                    .aria_selected(is_selected)
-                    .when(lit, |el| el.aria_active_descendant())
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.highlight != ix {
-                            this.highlight = ix;
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(ix, cx)));
-            }
-            options = options.child(option);
+        for ix in 0..self.options.len() {
+            options = options.child(self.option(ix, &look, window, cx));
         }
         panel = panel.child(options);
         // The listbox's own box: its final place and size from the first
@@ -429,6 +440,76 @@ pub fn listbox_frame(presence: f32, height: f32, above: bool) -> ListboxFrame {
     }
 }
 
+impl Select {
+    /// The select's keys, its hover and its clicks.
+    fn answer_input(&self, select: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        select
+            .track_focus(&self.focus)
+            .key_context(context(if self.open {
+                LISTBOX_CONTEXT
+            } else {
+                SELECT_CONTEXT
+            }))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.open_listbox(cx)))
+            .on_action(cx.listener(|this, _: &HighlightPrev, _, cx| {
+                this.highlight = this.highlight.saturating_sub(1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &HighlightNext, _, cx| {
+                this.highlight = (this.highlight + 1).min(this.options.len().saturating_sub(1));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Pick, _, cx| this.pick(this.highlight, cx)))
+            .on_action(cx.listener(|this, _: &Close, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                this.close(cx);
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
+                this.close(cx);
+                window.focus_prev(cx);
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.motion.hovered = *hovered;
+                cx.notify();
+            }))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.is_keyboard() {
+                    return;
+                }
+                if this.open {
+                    this.close(cx);
+                } else {
+                    this.open_listbox(cx);
+                }
+            }))
+    }
+
+    /// Keeps the select's own bounds: the wrapper it sits in has no padding
+    /// or border.
+    fn measure(&self) -> impl IntoElement {
+        let cell = self.bounds.clone();
+        let open = self.open;
+        canvas(
+            move |bounds, window, _| {
+                if cell.get() != Some(bounds) {
+                    cell.set(Some(bounds));
+                    if open {
+                        // The listbox was placed from the old
+                        // bounds: place it again.
+                        window.request_animation_frame();
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
 impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._blur.is_none() {
@@ -438,7 +519,6 @@ impl Render for Select {
         let label = self.label();
         let compact = self.compact;
         let aria = self.aria_label.clone();
-        let cell = self.bounds.clone();
         let open = self.open;
         let ring_on = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let (hover, opened, ring) = {
@@ -527,71 +607,11 @@ impl Render for Select {
             format!("select:{aria}"),
             window,
         );
-        {
-            select = select
-                .track_focus(&self.focus)
-                .key_context(context(if open {
-                    LISTBOX_CONTEXT
-                } else {
-                    SELECT_CONTEXT
-                }))
-                .on_action(cx.listener(|this, _: &Open, _, cx| this.open_listbox(cx)))
-                .on_action(cx.listener(|this, _: &HighlightPrev, _, cx| {
-                    this.highlight = this.highlight.saturating_sub(1);
-                    cx.notify();
-                }))
-                .on_action(cx.listener(|this, _: &HighlightNext, _, cx| {
-                    this.highlight = (this.highlight + 1).min(this.options.len().saturating_sub(1));
-                    cx.notify();
-                }))
-                .on_action(cx.listener(|this, _: &Pick, _, cx| this.pick(this.highlight, cx)))
-                .on_action(cx.listener(|this, _: &Close, _, cx| this.close(cx)))
-                .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
-                    this.close(cx);
-                    window.focus_next(cx);
-                }))
-                .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
-                    this.close(cx);
-                    window.focus_prev(cx);
-                }))
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.motion.hovered = *hovered;
-                    cx.notify();
-                }))
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    if event.is_keyboard() {
-                        return;
-                    }
-                    if this.open {
-                        this.close(cx);
-                    } else {
-                        this.open_listbox(cx);
-                    }
-                }));
-        }
+        let select = self.answer_input(select, cx);
         let listbox = self.render_listbox(window, cx);
-        // The wrapper has no padding or border, so the canvas measures the
-        // select's own box.
-        let measure = canvas(
-            move |bounds, window, _| {
-                if cell.get() != Some(bounds) {
-                    cell.set(Some(bounds));
-                    if open {
-                        // The listbox was placed from the old
-                        // bounds: place it again.
-                        window.request_animation_frame();
-                    }
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
         swallow_mouse(div().relative().flex_none())
             .child(select)
-            .child(measure)
+            .child(self.measure())
             .when_some(listbox, |el, lb| el.child(lb))
     }
 }

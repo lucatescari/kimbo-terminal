@@ -342,6 +342,23 @@ struct Item {
 }
 
 impl Item {
+    /// A tab that just opened: it grows in, its colours its own at once.
+    fn opened(tab: &LiveTab, width: f32) -> Item {
+        Item {
+            id: tab.id,
+            label: String::new(),
+            number: 0,
+            ghost: None,
+            presence: Item::slide(0.0),
+            width: Item::slide(width),
+            shift: Item::slide(tab.shift),
+            highlight: Item::fade(on(tab.active || tab.hovered)),
+            active: Item::fade(on(tab.active)),
+            close: Item::fade(on(tab.show_close)),
+            drawn_left: None,
+        }
+    }
+
     fn slide(value: f32) -> Tween {
         Tween::at(value, TAB_SLIDE, Ease::Out)
     }
@@ -375,6 +392,38 @@ pub struct TabMotion {
     drawn: bool,
     /// The strip's room in the last frame: a different one is a resize.
     room: Option<f32>,
+}
+
+/// Adds to `items` the tabs of `old` that are gone from it, each after the
+/// tab it followed: they shrink out where they were.
+fn add_closing(items: &mut Vec<Item>, old: &[Item], now: Instant) {
+    for (pos, item) in old.iter().enumerate() {
+        if items.iter().any(|i| i.id == item.id) {
+            continue;
+        }
+        let mut ghost = item.clone();
+        if ghost.ghost.is_none() {
+            ghost.ghost = Some(Ghost {
+                label: item.label.clone(),
+                number: item.number,
+                highlight: item.highlight.value(now),
+                active: item.active.value(now),
+                close: item.close.value(now),
+            });
+            ghost.shift.snap(item.shift.value(now));
+            ghost.width.snap(item.width.value(now));
+            ghost.presence.retarget(0.0, now, true);
+        }
+        if !ghost.presence.running(now) && ghost.presence.value(now) <= 0.0 {
+            continue;
+        }
+        let at = old[..pos]
+            .iter()
+            .rev()
+            .find_map(|before| items.iter().position(|i| i.id == before.id))
+            .map_or(0, |p| p + 1);
+        items.insert(at, ghost);
+    }
 }
 
 impl TabMotion {
@@ -433,21 +482,7 @@ impl TabMotion {
                         ghost: None,
                         ..item.clone()
                     },
-                    None => Item {
-                        id: tab.id,
-                        label: String::new(),
-                        number: 0,
-                        ghost: None,
-                        // A new tab grows in; its colours are its own at
-                        // once.
-                        presence: Item::slide(0.0),
-                        width: Item::slide(width),
-                        shift: Item::slide(tab.shift),
-                        highlight: Item::fade(on(tab.active || tab.hovered)),
-                        active: Item::fade(on(tab.active)),
-                        close: Item::fade(on(tab.show_close)),
-                        drawn_left: None,
-                    },
+                    None => Item::opened(tab, width),
                 };
                 item.presence.retarget(1.0, now, animate);
                 item.label = tab.label.clone();
@@ -470,33 +505,7 @@ impl TabMotion {
 
         // The tabs that closed shrink out where they were.
         if animate {
-            for (pos, item) in old.iter().enumerate() {
-                if items.iter().any(|i| i.id == item.id) {
-                    continue;
-                }
-                let mut ghost = item.clone();
-                if ghost.ghost.is_none() {
-                    ghost.ghost = Some(Ghost {
-                        label: item.label.clone(),
-                        number: item.number,
-                        highlight: item.highlight.value(now),
-                        active: item.active.value(now),
-                        close: item.close.value(now),
-                    });
-                    ghost.shift.snap(item.shift.value(now));
-                    ghost.width.snap(item.width.value(now));
-                    ghost.presence.retarget(0.0, now, true);
-                }
-                if !ghost.presence.running(now) && ghost.presence.value(now) <= 0.0 {
-                    continue;
-                }
-                let at = old[..pos]
-                    .iter()
-                    .rev()
-                    .find_map(|before| items.iter().position(|i| i.id == before.id))
-                    .map_or(0, |p| p + 1);
-                items.insert(at, ghost);
-            }
+            add_closing(&mut items, &old, now);
         }
 
         // Laid out with this frame's widths.

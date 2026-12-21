@@ -26,8 +26,7 @@ use gpui::prelude::*;
 use gpui::{
     actions, anchored, deferred, div, point, px, AnyElement, AnyView, App, Context, EventEmitter,
     FocusHandle, Focusable, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Subscription,
-    Window,
+    MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Window,
 };
 
 use crate::controls::{perform, WindowControl};
@@ -776,8 +775,7 @@ impl Render for SettingsView {
         let dialog = widgets::dialog_card(dialog, presence);
         // The scrim over the whole window: nothing under it (terminal,
         // title bar, tab row) sees the pointer while the dialog is open.
-        div()
-            .id("settings-overlay")
+        crate::ui::keep_from_beneath(div().id("settings-overlay"))
             .absolute()
             .top_0()
             .left_0()
@@ -791,19 +789,14 @@ impl Render for SettingsView {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| this.scrim_down(e, cx)),
             )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| this.scrim_up(e, cx)),
             )
-            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(
                 cx.listener(|this, e: &MouseMoveEvent, window, cx| this.scrim_move(e, window, cx)),
             )
             // The page scrolls first (it is deeper); the terminal never.
-            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
             .child(dialog)
     }
 }

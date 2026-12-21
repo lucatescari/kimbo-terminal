@@ -20,7 +20,7 @@ use gpui::{
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
 
-use super::tab_motion::{fitted_width, strip_room, Ghost, LiveTab, Slot};
+use super::tab_motion::{fitted_width, strip_room, Frame, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, RenameHandlers, TabRename};
 use super::{drag_press, hairline};
 use crate::keys::keymap::with_chord;
@@ -33,7 +33,7 @@ use crate::look::metrics::{
 use crate::look::ui::{icon, tooltip};
 use crate::look::{text, Icon, Look, TokenKey};
 use crate::tab_drag::{TabStrip, ARROW_BUTTON};
-use crate::tabs::{TabDot, Tabs};
+use crate::tabs::{TabDot, TabId, Tabs};
 use crate::ui::probe::Probe;
 use crate::{CloseTab, NewTab};
 
@@ -591,6 +591,64 @@ fn scroll_arrow<V: 'static>(
         .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
 }
 
+/// The tab in front and where it starts and ends in the strip.
+fn active_span(tabs: &Tabs, frame: &Frame) -> Option<(TabId, f32, f32)> {
+    (!tabs.is_empty())
+        .then(|| {
+            frame
+                .slots
+                .iter()
+                .find(|slot| slot.tab == Some(tabs.active()))
+                .map(|slot| (tabs.id(tabs.active()), slot.left, slot.left + slot.width))
+        })
+        .flatten()
+}
+
+/// What the row's motion needs to know of each tab this frame.
+fn live_tabs(
+    tabs: &Tabs,
+    rename: Option<&TabRename>,
+    preview: Option<&crate::tab_drag::Preview>,
+    window: &Window,
+    cx: &App,
+) -> Vec<LiveTab> {
+    // "Fit tabs to their titles": each tab needs its number and name at
+    // their shaped widths (a tab being renamed keeps the shared width, so
+    // the field has room).
+    let fit_titles = crate::settings::current(cx).prefs.tabs_fit_titles;
+    let fit = |ix: usize, label: &str| {
+        if !fit_titles || rename.is_some_and(|r| r.tab() == tabs.id(ix)) {
+            return None;
+        }
+        let number = text::shaped_width(
+            window,
+            &(ix + 1).to_string(),
+            GEIST_MONO,
+            11.0,
+            FontWeight::NORMAL,
+        );
+        let label = text::shaped_width(window, label, GEIST, 13.0, FontWeight::NORMAL);
+        Some(fitted_width(f32::from(number), f32::from(label)))
+    };
+    (0..tabs.len())
+        .map(|ix| {
+            let label = tabs.label(ix);
+            LiveTab {
+                id: tabs.id(ix),
+                fit: fit(ix, &label),
+                label,
+                active: ix == tabs.active(),
+                hovered: tabs.is_hovered(ix),
+                show_close: show_close(tabs, ix),
+                shift: preview
+                    .and_then(|p| p.shifts.get(ix).copied())
+                    .unwrap_or(0.0),
+                dragged: preview.is_some_and(|p| p.from == ix),
+            }
+        })
+        .collect()
+}
+
 /// The tab row and its bottom line, for `root`'s `tabs`. The tabs scroll
 /// sideways in their strip, with arrows at its ends when they do not fit
 /// (`strip`). Its controls act on `root` through `on`.
@@ -615,46 +673,8 @@ pub fn tab_row<V: 'static>(
         still: reduce || !window.is_window_active() || !window.is_visible(),
     };
     let preview = strip.preview(tabs);
-    let shift = |ix: usize| {
-        preview
-            .as_ref()
-            .and_then(|p| p.shifts.get(ix).copied())
-            .unwrap_or(0.0)
-    };
     let dragged = preview.as_ref().map(|p| p.from);
-    // "Fit tabs to their titles": each tab needs its number and name at
-    // their shaped widths (a tab being renamed keeps the shared width, so
-    // the field has room).
-    let fit_titles = crate::settings::current(cx).prefs.tabs_fit_titles;
-    let fit = |ix: usize, label: &str| {
-        if !fit_titles || rename.is_some_and(|r| r.tab() == tabs.id(ix)) {
-            return None;
-        }
-        let number = text::shaped_width(
-            window,
-            &(ix + 1).to_string(),
-            GEIST_MONO,
-            11.0,
-            FontWeight::NORMAL,
-        );
-        let label = text::shaped_width(window, label, GEIST, 13.0, FontWeight::NORMAL);
-        Some(fitted_width(f32::from(number), f32::from(label)))
-    };
-    let live: Vec<LiveTab> = (0..tabs.len())
-        .map(|ix| {
-            let label = tabs.label(ix);
-            LiveTab {
-                id: tabs.id(ix),
-                fit: fit(ix, &label),
-                label,
-                active: ix == tabs.active(),
-                hovered: tabs.is_hovered(ix),
-                show_close: show_close(tabs, ix),
-                shift: shift(ix),
-                dragged: dragged == Some(ix),
-            }
-        })
-        .collect();
+    let live = live_tabs(tabs, rename, preview.as_ref(), window, cx);
     // Whether the tabs fit and how wide they are comes from the window's
     // width alone, in this frame: no frame waits on the last one's layout,
     // so a resize never shows a frame of tabs that do not fit.
@@ -667,15 +687,7 @@ pub fn tab_row<V: 'static>(
     if frame.running {
         window.request_animation_frame();
     }
-    let active = (!tabs.is_empty())
-        .then(|| {
-            frame
-                .slots
-                .iter()
-                .find(|slot| slot.tab == Some(tabs.active()))
-                .map(|slot| (tabs.id(tabs.active()), slot.left, slot.left + slot.width))
-        })
-        .flatten();
+    let active = active_span(tabs, &frame);
     strip.place(
         room,
         tabs.len(),

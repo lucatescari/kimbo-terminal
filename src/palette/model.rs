@@ -140,14 +140,19 @@ fn action(make: fn() -> Box<dyn Action>) -> CommandRun {
 
 /// The 16 commands, in their groups and order.
 pub fn commands() -> Vec<PaletteCommand> {
-    use CommandGroup::{Kimbo, PanesAndTabs, Terminal};
-    const SETTINGS: Option<&str> = Some("Settings");
+    let mut all = pane_and_tab_commands();
+    all.extend(kimbo_commands());
+    all.extend(terminal_commands());
+    all
+}
+
+fn pane_and_tab_commands() -> Vec<PaletteCommand> {
     vec![
         cmd(
             "new-tab",
             "New tab",
             Icon::Plus,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::NewTab)),
@@ -156,7 +161,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "split-right",
             "Split pane right",
             Icon::Split,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &["vertical"],
             None,
             action(|| Box::new(crate::SplitRight)),
@@ -165,7 +170,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "split-down",
             "Split pane down",
             Icon::SplitDown,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &["horizontal"],
             None,
             action(|| Box::new(crate::SplitDown)),
@@ -174,7 +179,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "close-pane",
             "Close pane",
             Icon::Close,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::ClosePane)),
@@ -183,7 +188,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "close-tab",
             "Close tab",
             Icon::Close,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::CloseTab)),
@@ -192,7 +197,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "next-tab",
             "Next tab",
             Icon::ChevronRight,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::NextTab)),
@@ -201,16 +206,22 @@ pub fn commands() -> Vec<PaletteCommand> {
             "prev-tab",
             "Previous tab",
             Icon::ChevronLeft,
-            PanesAndTabs,
+            CommandGroup::PanesAndTabs,
             &[],
             None,
             action(|| Box::new(crate::PrevTab)),
         ),
+    ]
+}
+
+fn kimbo_commands() -> Vec<PaletteCommand> {
+    const SETTINGS: Option<&str> = Some("Settings");
+    vec![
         cmd(
             "settings",
             "Open settings",
             Icon::Sliders,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             None,
             action(|| Box::new(crate::OpenSettings)),
@@ -219,7 +230,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "theme",
             "Change theme…",
             Icon::Theme,
-            Kimbo,
+            CommandGroup::Kimbo,
             &["appearance"],
             Some("Themes"),
             CommandRun::EnterMode(PaletteMode::Themes),
@@ -228,7 +239,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "font",
             "Change font…",
             Icon::Type,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             SETTINGS,
             action(|| Box::new(crate::OpenSettingsFont)),
@@ -237,7 +248,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "keybinds",
             "Edit keybinds…",
             Icon::Keyboard,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             SETTINGS,
             action(|| Box::new(crate::OpenSettingsKeybinds)),
@@ -246,7 +257,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "workspace",
             "Open project…",
             Icon::Folder,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[
                 "workspace",
                 "project",
@@ -262,16 +273,21 @@ pub fn commands() -> Vec<PaletteCommand> {
             "quit",
             format!("Quit {APP_NAME}"),
             Icon::Close,
-            Kimbo,
+            CommandGroup::Kimbo,
             &[],
             None,
             action(|| Box::new(crate::Quit)),
         ),
+    ]
+}
+
+fn terminal_commands() -> Vec<PaletteCommand> {
+    vec![
         cmd(
             "clear",
             "Clear terminal buffer",
             Icon::Terminal,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::ClearBuffer)),
@@ -280,7 +296,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "find",
             "Find in terminal",
             Icon::Search,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::Find)),
@@ -289,7 +305,7 @@ pub fn commands() -> Vec<PaletteCommand> {
             "copy",
             "Copy selection",
             Icon::Copy,
-            Terminal,
+            CommandGroup::Terminal,
             &[],
             None,
             action(|| Box::new(crate::Copy)),
@@ -460,176 +476,185 @@ mod tests {
     }
 
     /// id, label, icon, group, keywords, text hint, what it runs.
-    type Row<'a> = (
-        &'a str,
-        &'a str,
+    type Row = (
+        &'static str,
+        &'static str,
         Icon,
         CommandGroup,
-        &'a [&'a str],
-        Option<&'a str>,
-        &'a str,
+        &'static [&'static str],
+        Option<&'static str>,
+        &'static str,
     );
+
+    const PANE_AND_TAB_ROWS: &[Row] = &[
+        (
+            "new-tab",
+            "New tab",
+            Icon::Plus,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::NewTab",
+        ),
+        (
+            "split-right",
+            "Split pane right",
+            Icon::Split,
+            CommandGroup::PanesAndTabs,
+            &["vertical"],
+            None,
+            "kimbo::SplitRight",
+        ),
+        (
+            "split-down",
+            "Split pane down",
+            Icon::SplitDown,
+            CommandGroup::PanesAndTabs,
+            &["horizontal"],
+            None,
+            "kimbo::SplitDown",
+        ),
+        (
+            "close-pane",
+            "Close pane",
+            Icon::Close,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::ClosePane",
+        ),
+        (
+            "close-tab",
+            "Close tab",
+            Icon::Close,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::CloseTab",
+        ),
+        (
+            "next-tab",
+            "Next tab",
+            Icon::ChevronRight,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::NextTab",
+        ),
+        (
+            "prev-tab",
+            "Previous tab",
+            Icon::ChevronLeft,
+            CommandGroup::PanesAndTabs,
+            &[],
+            None,
+            "kimbo::PrevTab",
+        ),
+    ];
+
+    const KIMBO_ROWS: &[Row] = &[
+        (
+            "settings",
+            "Open settings",
+            Icon::Sliders,
+            CommandGroup::Kimbo,
+            &[],
+            None,
+            "kimbo::OpenSettings",
+        ),
+        (
+            "theme",
+            "Change theme…",
+            Icon::Theme,
+            CommandGroup::Kimbo,
+            &["appearance"],
+            Some("Themes"),
+            "mode:Themes",
+        ),
+        (
+            "font",
+            "Change font…",
+            Icon::Type,
+            CommandGroup::Kimbo,
+            &[],
+            Some("Settings"),
+            "kimbo::OpenSettingsFont",
+        ),
+        (
+            "keybinds",
+            "Edit keybinds…",
+            Icon::Keyboard,
+            CommandGroup::Kimbo,
+            &[],
+            Some("Settings"),
+            "kimbo::OpenSettingsKeybinds",
+        ),
+        (
+            "workspace",
+            "Open project…",
+            Icon::Folder,
+            CommandGroup::Kimbo,
+            &[
+                "workspace",
+                "project",
+                "launcher",
+                "directory",
+                "repo",
+                "git",
+            ],
+            None,
+            "mode:Projects",
+        ),
+        (
+            "quit",
+            "Quit {APP_NAME}",
+            Icon::Close,
+            CommandGroup::Kimbo,
+            &[],
+            None,
+            "kimbo::Quit",
+        ),
+    ];
+
+    const TERMINAL_ROWS: &[Row] = &[
+        (
+            "clear",
+            "Clear terminal buffer",
+            Icon::Terminal,
+            CommandGroup::Terminal,
+            &[],
+            None,
+            "kimbo::ClearBuffer",
+        ),
+        (
+            "find",
+            "Find in terminal",
+            Icon::Search,
+            CommandGroup::Terminal,
+            &[],
+            None,
+            "kimbo::Find",
+        ),
+        (
+            "copy",
+            "Copy selection",
+            Icon::Copy,
+            CommandGroup::Terminal,
+            &[],
+            None,
+            "kimbo::Copy",
+        ),
+    ];
 
     #[test]
     fn commands_match_today() {
         use CommandGroup::*;
-        let quit = format!("Quit {APP_NAME}");
-        let want: [Row; 16] = [
-            (
-                "new-tab",
-                "New tab",
-                Icon::Plus,
-                PanesAndTabs,
-                &[],
-                None,
-                "kimbo::NewTab",
-            ),
-            (
-                "split-right",
-                "Split pane right",
-                Icon::Split,
-                PanesAndTabs,
-                &["vertical"],
-                None,
-                "kimbo::SplitRight",
-            ),
-            (
-                "split-down",
-                "Split pane down",
-                Icon::SplitDown,
-                PanesAndTabs,
-                &["horizontal"],
-                None,
-                "kimbo::SplitDown",
-            ),
-            (
-                "close-pane",
-                "Close pane",
-                Icon::Close,
-                PanesAndTabs,
-                &[],
-                None,
-                "kimbo::ClosePane",
-            ),
-            (
-                "close-tab",
-                "Close tab",
-                Icon::Close,
-                PanesAndTabs,
-                &[],
-                None,
-                "kimbo::CloseTab",
-            ),
-            (
-                "next-tab",
-                "Next tab",
-                Icon::ChevronRight,
-                PanesAndTabs,
-                &[],
-                None,
-                "kimbo::NextTab",
-            ),
-            (
-                "prev-tab",
-                "Previous tab",
-                Icon::ChevronLeft,
-                PanesAndTabs,
-                &[],
-                None,
-                "kimbo::PrevTab",
-            ),
-            (
-                "settings",
-                "Open settings",
-                Icon::Sliders,
-                Kimbo,
-                &[],
-                None,
-                "kimbo::OpenSettings",
-            ),
-            (
-                "theme",
-                "Change theme…",
-                Icon::Theme,
-                Kimbo,
-                &["appearance"],
-                Some("Themes"),
-                "mode:Themes",
-            ),
-            (
-                "font",
-                "Change font…",
-                Icon::Type,
-                Kimbo,
-                &[],
-                Some("Settings"),
-                "kimbo::OpenSettingsFont",
-            ),
-            (
-                "keybinds",
-                "Edit keybinds…",
-                Icon::Keyboard,
-                Kimbo,
-                &[],
-                Some("Settings"),
-                "kimbo::OpenSettingsKeybinds",
-            ),
-            (
-                "workspace",
-                "Open project…",
-                Icon::Folder,
-                Kimbo,
-                &[
-                    "workspace",
-                    "project",
-                    "launcher",
-                    "directory",
-                    "repo",
-                    "git",
-                ],
-                None,
-                "mode:Projects",
-            ),
-            (
-                "quit",
-                quit.as_str(),
-                Icon::Close,
-                Kimbo,
-                &[],
-                None,
-                "kimbo::Quit",
-            ),
-            (
-                "clear",
-                "Clear terminal buffer",
-                Icon::Terminal,
-                Terminal,
-                &[],
-                None,
-                "kimbo::ClearBuffer",
-            ),
-            (
-                "find",
-                "Find in terminal",
-                Icon::Search,
-                Terminal,
-                &[],
-                None,
-                "kimbo::Find",
-            ),
-            (
-                "copy",
-                "Copy selection",
-                Icon::Copy,
-                Terminal,
-                &[],
-                None,
-                "kimbo::Copy",
-            ),
-        ];
+        let want = [PANE_AND_TAB_ROWS, KIMBO_ROWS, TERMINAL_ROWS].concat();
+        assert_eq!(want.len(), 16);
         let got = commands();
         assert_eq!(got.len(), 16);
         for (c, (id, label, icon, group, keywords, hint, run)) in got.iter().zip(want) {
+            let label = label.replace("{APP_NAME}", APP_NAME);
             assert_eq!(c.id, id);
             assert_eq!(c.label.as_ref(), label, "{id}");
             assert_eq!(c.icon, icon, "{id}");

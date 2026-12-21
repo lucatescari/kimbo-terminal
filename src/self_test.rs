@@ -444,6 +444,25 @@ async fn drive_claude(url: &str, cx: &mut AsyncApp) -> anyhow::Result<serde_json
     }))
 }
 
+/// Waits until the shell of tab `ix` ended and its view saw it (its reader
+/// is done once the last output is fed).
+async fn wait_for_exit(
+    window: &WindowHandle<KimboWindow>,
+    ix: usize,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<()> {
+    loop {
+        let ended = window.read_with(cx, |root, cx: &App| {
+            let pane = root.tabs().view(ix).read(cx).pane();
+            pane.state() != crate::pane::PaneState::Running && pane.reader_finished()
+        })?;
+        if ended {
+            return Ok(());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+}
+
 async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report> {
     let window = cx
         .update(|cx| {
@@ -521,18 +540,7 @@ async fn drive(args: &SelfTestArgs, cx: &mut AsyncApp) -> anyhow::Result<Report>
     window.update(cx, |root, window, cx| root.close_tab(new_ix, window, cx))?;
 
     send(&window, 2, b"exit\n", cx)?;
-    // The shell ended and its view saw it (its reader is done once the
-    // last output is fed).
-    loop {
-        let ended = window.read_with(cx, |root, cx: &App| {
-            let pane = root.tabs().view(2).read(cx).pane();
-            pane.state() != crate::pane::PaneState::Running && pane.reader_finished()
-        })?;
-        if ended {
-            break;
-        }
-        cx.background_executor().timer(POLL).await;
-    }
+    wait_for_exit(&window, 2, cx).await?;
     cx.background_executor().timer(POLL * 5).await;
     let exited_tab_stayed = window.read_with(cx, |root, _| root.tabs().len())? == tabs_after;
     window.update(cx, |root, window, cx| root.close_tab(2, window, cx))?;

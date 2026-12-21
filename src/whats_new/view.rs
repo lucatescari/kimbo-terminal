@@ -19,8 +19,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     actions, div, img, px, AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable,
-    FontWeight, ImageSource, KeyBinding, MouseButton, ObjectFit, RenderImage, Role, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, Subscription, Task, Window,
+    FontWeight, ImageSource, KeyBinding, MouseButton, ObjectFit, RenderImage, Role, ScrollHandle,
+    SharedString, Stateful, Subscription, Task, Window,
 };
 
 use crate::look::metrics::{LINE, RADIUS_DIALOG, RADIUS_PILL, RADIUS_ROW};
@@ -395,8 +395,7 @@ impl WhatsNewView {
     /// The scrim over the window: a press and release on it closes the
     /// dialog; nothing reaches what is under it.
     fn scrim(&self, look: &Look, presence: f32, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id("whats-new-overlay")
+        crate::ui::keep_from_beneath(div().id("whats-new-overlay"))
             .size_full()
             .flex()
             .flex_col()
@@ -411,8 +410,6 @@ impl WhatsNewView {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -422,10 +419,7 @@ impl WhatsNewView {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll(|_: &ScrollEvent, _, cx| cx.stop_propagation())
     }
 }
 
