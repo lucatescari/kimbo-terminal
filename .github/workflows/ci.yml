@@ -69,3 +69,12 @@ jobs:
           else
             cargo xtask verify --gui
           fi
+      # A failed step's log stays on the runner otherwise: the summary line
+      # names it, but only this makes it readable.
+      - name: upload the logs of failed steps
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-logs
+          path: target/xtask-logs/
+          retention-days: 7
