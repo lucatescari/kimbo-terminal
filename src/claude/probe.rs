@@ -18,8 +18,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kimbo_terminal::claude_session::BackgroundJobState;
-use kimbo_terminal::{run_shell_with_deadline, ClaudeStatus};
+use kimbo_claude::session::BackgroundJobState;
+use kimbo_claude::{run_shell_with_deadline, ClaudeStatus};
 use serde::Deserialize;
 
 use super::ClaudeHome;

@@ -1,0 +1,19 @@
+[package]
+name = "kimbo-claude"
+description = "Claude Code integration without a UI: session discovery, pricing and tab titles"
+version.workspace = true
+edition = "2021"
+publish = false
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
