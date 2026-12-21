@@ -22,10 +22,10 @@ use gpui::{
 
 use crate::look::metrics::LISTBOX_WINDOW_MARGIN;
 use crate::look::Look;
-use crate::tabs::TabId;
 use crate::ui::field::QueryField;
 use crate::ui::probe::Probe;
 use crate::ui::{entering, menu_item, menu_panel};
+use kimbo_core::workspace::TabId;
 
 pub const KEY_CONTEXT: &str = "TabRename";
 

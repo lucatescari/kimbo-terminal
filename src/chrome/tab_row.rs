@@ -1,7 +1,7 @@
 //! The tab row under the title bar: pill tabs with their index,
 //! name, dot slot ([`TabDot`]: Claude's activity and the tab's badge) and
-//! close button, and the new tab button. Drawn from the window's [`Tabs`] every frame;
-//! which tab is hovered lives in `Tabs`, the tabs' widths and motion in
+//! close button, and the new tab button. Drawn every frame from the
+//! window's tabs as [`TabInfo`]s; the tabs' widths and motion in
 //! the window's [`TabStrip`] ([`super::tab_motion`]). Every tab is as wide
 //! as the others and keeps the places of its dot and close button, so
 //! nothing but opening, closing or dragging a tab moves one.
@@ -19,7 +19,10 @@ use gpui::{
     Transformation, Window,
 };
 use kimbo_config::look::{GEIST, GEIST_MONO};
+use kimbo_core::workspace::TabId;
 
+use super::tab_drag::{Preview, TabStrip, ARROW_BUTTON};
+use super::tab_info::{TabDot, TabInfo};
 use super::tab_motion::{fitted_width, strip_room, Frame, Ghost, LiveTab, Slot};
 use super::tab_rename::{self, RenameHandlers, TabRename};
 use super::{drag_press, hairline};
@@ -32,8 +35,6 @@ use crate::look::metrics::{
 };
 use crate::look::ui::{icon, tooltip};
 use crate::look::{text, Icon, Look, TokenKey};
-use crate::tab_drag::{TabStrip, ARROW_BUTTON};
-use crate::tabs::{TabDot, TabId, Tabs};
 use crate::ui::probe::Probe;
 use crate::{CloseTab, NewTab};
 
@@ -367,7 +368,7 @@ fn close_slot(button: Option<AnyElement>, fading: Option<(f32, &Look)>) -> Div {
     reason = "one tab is drawn from its slot, drag, rename and motion state and the window"
 )]
 fn tab<V: 'static>(
-    tabs: &Tabs,
+    tabs: &[TabInfo],
     ix: usize,
     slot: &Slot,
     dragging: bool,
@@ -377,10 +378,9 @@ fn tab<V: 'static>(
     on: TabRowHandlers<V>,
     window: &Window,
     motion: Motion,
-    cx: &App,
 ) -> Stateful<Div> {
-    let dot = tabs.dot(ix, cx);
-    let dot_el = dot_slot(ix, dot, tabs.dot_tooltip(ix, cx), look, motion);
+    let dot = tabs[ix].dot;
+    let dot_el = dot_slot(ix, dot, tabs[ix].dot_tooltip.clone(), look, motion);
     // Renaming: the name is edited in place, the close button makes room
     // and the outline lights up (`fg-2`).
     let renaming = editor.is_some();
@@ -393,7 +393,7 @@ fn tab<V: 'static>(
     let label_colour = tab_label_colour(look, slot.active);
     let fg3 = look.color(TokenKey::Fg3);
     let close_hover = look.color(TokenKey::Active);
-    let label = tabs.label(ix);
+    let label = tabs[ix].label.clone();
 
     let on_hover = root.downgrade();
     let on_press = root.downgrade();
@@ -472,7 +472,7 @@ fn tab<V: 'static>(
             .ok();
     })
     // A press on a tab does not move the window: its release selects
-    // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
+    // the tab, unless the pointer dragged it ([`crate::chrome::tab_drag`]).
     .on_mouse_down(
         MouseButton::Left,
         move |event: &MouseDownEvent, window, cx| {
@@ -528,8 +528,8 @@ fn closing_tab(slot: &Slot, ghost: &Ghost, look: &Look, window: &Window) -> Stat
 
 /// Whether tab `ix` shows its close button: in front or hovered, and not
 /// the only tab.
-fn show_close(tabs: &Tabs, ix: usize) -> bool {
-    tabs.len() > 1 && (ix == tabs.active() || tabs.is_hovered(ix))
+fn show_close(tabs: &[TabInfo], ix: usize) -> bool {
+    tabs.len() > 1 && (tabs[ix].active || tabs[ix].hovered)
 }
 
 fn new_tab_button(look: &Look) -> Stateful<Div> {
@@ -592,23 +592,17 @@ fn scroll_arrow<V: 'static>(
 }
 
 /// The tab in front and where it starts and ends in the strip.
-fn active_span(tabs: &Tabs, frame: &Frame) -> Option<(TabId, f32, f32)> {
-    (!tabs.is_empty())
-        .then(|| {
-            frame
-                .slots
-                .iter()
-                .find(|slot| slot.tab == Some(tabs.active()))
-                .map(|slot| (tabs.id(tabs.active()), slot.left, slot.left + slot.width))
-        })
-        .flatten()
+fn active_span(tabs: &[TabInfo], frame: &Frame) -> Option<(TabId, f32, f32)> {
+    let ix = tabs.iter().position(|tab| tab.active)?;
+    let slot = frame.slots.iter().find(|slot| slot.tab == Some(ix))?;
+    Some((tabs[ix].id, slot.left, slot.left + slot.width))
 }
 
 /// What the row's motion needs to know of each tab this frame.
 fn live_tabs(
-    tabs: &Tabs,
+    tabs: &[TabInfo],
     rename: Option<&TabRename>,
-    preview: Option<&crate::tab_drag::Preview>,
+    preview: Option<&Preview>,
     window: &Window,
     cx: &App,
 ) -> Vec<LiveTab> {
@@ -617,7 +611,7 @@ fn live_tabs(
     // the field has room).
     let fit_titles = crate::settings::current(cx).prefs.tabs_fit_titles;
     let fit = |ix: usize, label: &str| {
-        if !fit_titles || rename.is_some_and(|r| r.tab() == tabs.id(ix)) {
+        if !fit_titles || rename.is_some_and(|r| r.tab() == tabs[ix].id) {
             return None;
         }
         let number = text::shaped_width(
@@ -632,13 +626,13 @@ fn live_tabs(
     };
     (0..tabs.len())
         .map(|ix| {
-            let label = tabs.label(ix);
+            let label = tabs[ix].label.clone();
             LiveTab {
-                id: tabs.id(ix),
+                id: tabs[ix].id,
                 fit: fit(ix, &label),
                 label,
-                active: ix == tabs.active(),
-                hovered: tabs.is_hovered(ix),
+                active: tabs[ix].active,
+                hovered: tabs[ix].hovered,
                 show_close: show_close(tabs, ix),
                 shift: preview
                     .and_then(|p| p.shifts.get(ix).copied())
@@ -658,7 +652,7 @@ fn live_tabs(
     reason = "the row is drawn from the tabs, their strip, rename state, the window and its handlers"
 )]
 pub fn tab_row<V: 'static>(
-    tabs: &Tabs,
+    tabs: &[TabInfo],
     strip: &mut TabStrip,
     rename: Option<&TabRename>,
     look: &Look,
@@ -672,7 +666,8 @@ pub fn tab_row<V: 'static>(
         reduce,
         still: reduce || !window.is_window_active() || !window.is_visible(),
     };
-    let preview = strip.preview(tabs);
+    let ids: Vec<TabId> = tabs.iter().map(|tab| tab.id).collect();
+    let preview = strip.preview(&ids);
     let dragged = preview.as_ref().map(|p| p.from);
     let live = live_tabs(tabs, rename, preview.as_ref(), window, cx);
     // Whether the tabs fit and how wide they are comes from the window's
@@ -724,7 +719,7 @@ pub fn tab_row<V: 'static>(
                 .map(|slot| match (slot.tab, &slot.ghost) {
                     (Some(ix), _) => {
                         let editor = rename
-                            .filter(|r| r.tab() == tabs.id(ix))
+                            .filter(|r| r.tab() == tabs[ix].id)
                             .map(|r| tab_rename::editor(r, root, on.edit, cx));
                         tab(
                             tabs,
@@ -737,7 +732,6 @@ pub fn tab_row<V: 'static>(
                             on,
                             window,
                             motion,
-                            cx,
                         )
                     }
                     (None, Some(ghost)) => closing_tab(slot, ghost, look, window),

@@ -22,6 +22,7 @@ use gpui::{
 };
 use image::RgbaImage;
 use kimbo::chrome::status_bar::MONO_META_ADVANCE;
+use kimbo::chrome::tab_drag::ARROW_BUTTON;
 use kimbo::chrome::tab_motion::{strip_room, tab_width, TAB_SLIDE};
 use kimbo::chrome::{light_bounds, TrafficLight, TITLE_APP, TITLE_INSET};
 use kimbo::look::badge::badge_origin;
@@ -36,7 +37,6 @@ use kimbo::look::metrics::{
 };
 use kimbo::look::ui::floating_layer;
 use kimbo::look::{self, Look, TokenKey};
-use kimbo::tab_drag::ARROW_BUTTON;
 use kimbo::PaneInfo;
 use kimbo::{KimboWindow, TerminalLaunch, TerminalView};
 use kimbo_config::look::{

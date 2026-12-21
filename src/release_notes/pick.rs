@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 
 use crate::data::DataPaths;
+use crate::release_notes::notes::Entry;
 use crate::updater::manifest::{is_newer, same_version};
-use crate::whats_new::notes::Entry;
 
 /// The record's file, in the data dir.
 pub const SEEN_FILE: &str = "whats-new.json";

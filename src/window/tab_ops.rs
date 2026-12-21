@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Entity, WeakEntity, Window};
 
+use crate::chrome::tab_drag::{ease_scroll, Release};
 use crate::controls::{perform, WindowControl};
 use crate::engine::EngineEvent;
 use crate::look;
@@ -15,7 +16,6 @@ use crate::session::book::BookWindow;
 use crate::session::closed::{capture_leaves, probe_claude, ClosedTab, CLAUDE_PROBE_BUDGET};
 use crate::session::WindowEntry;
 use crate::startup::Startup;
-use crate::tab_drag::{ease_scroll, Release};
 use crate::tabs::{Badge, Tabs, TabsHost};
 use crate::term_view::{TerminalEvent, TerminalView};
 use crate::KimboWindow;
@@ -268,7 +268,7 @@ impl KimboWindow {
     }
 
     /// A primary press on tab `ix` at `x`: a click or the start of a drag
-    /// ([`crate::tab_drag`]). Under an open dialog no tab press starts:
+    /// ([`crate::chrome::tab_drag`]). Under an open dialog no tab press starts:
     /// its scrim covers the tab row.
     pub(crate) fn press_tab(&mut self, ix: usize, x: f32) {
         if self.dialog_open() {
@@ -339,7 +339,7 @@ impl KimboWindow {
     /// held: a click (within the row) activates the tab, a drag moves it,
     /// a cancelled drag does nothing.
     pub(super) fn tab_release(&mut self, y: f32, window: &mut Window, cx: &mut Context<Self>) {
-        match self.tab_strip.release(&self.tabs, y) {
+        match self.tab_strip.release(&self.tabs.ids(), y) {
             Some(Release::Click(ix)) => self.activate_tab(ix, window, cx),
             Some(Release::Move { from, to }) => self.move_tab(from, to, cx),
             Some(Release::Nothing) | None => {}
@@ -348,7 +348,7 @@ impl KimboWindow {
     }
 
     /// An overflow arrow: scrolls the tab row by one tab, over
-    /// [`crate::tab_drag::ARROW_SCROLL_DURATION`] (at once with reduce
+    /// [`crate::chrome::tab_drag::ARROW_SCROLL_DURATION`] (at once with reduce
     /// motion).
     pub(crate) fn scroll_tabs(&mut self, right: bool, cx: &mut Context<Self>) {
         let Some(to) = self.tab_strip.arrow_target(right) else {

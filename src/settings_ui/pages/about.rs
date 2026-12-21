@@ -219,7 +219,7 @@ impl PageBody for About {
             )
             .on_click(move |_, cx| cx.open_url(page)),
         );
-        if crate::whats_new::available(cx) {
+        if crate::release_notes::available(cx) {
             releases = releases.child(
                 button(
                     "about-whats-new",
@@ -227,7 +227,9 @@ impl PageBody for About {
                     ButtonKind::Ghost,
                     BUTTON_HEIGHT,
                 )
-                .on_click(|window, cx| crate::whats_new::open_latest(window.window_handle(), cx)),
+                .on_click(|window, cx| {
+                    crate::release_notes::open_latest(window.window_handle(), cx)
+                }),
             );
         }
         releases = releases.child(

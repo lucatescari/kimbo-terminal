@@ -20,12 +20,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::{point, px, ScrollHandle, Task};
+use kimbo_core::workspace::TabId;
 
-use crate::chrome::tab_motion::{
+use super::tab_motion::{
     keep_in_view, strip_layout, Ease, StripLayout, TabMotion, Tween, TAB_FADE,
 };
 use crate::look::metrics::{TAB_GAP, TAB_ROW_HEIGHT};
-use crate::tabs::{TabId, Tabs};
 
 /// How far (px) the pointer moves from the press before it is a drag.
 pub const DRAG_THRESHOLD: f32 = 5.0;
@@ -432,9 +432,9 @@ impl TabStrip {
     }
 
     /// The dragged tab's index and where it lands now.
-    fn target(&self, tabs: &Tabs) -> Option<(usize, usize, f32)> {
+    fn target(&self, tabs: &[TabId]) -> Option<(usize, usize, f32)> {
         let d = self.drag.filter(|d| d.started && !d.cancelled)?;
-        let from = tabs.index_of(d.id)?;
+        let from = tabs.iter().position(|id| *id == d.id)?;
         let widths = self.widths();
         if widths.len() != tabs.len() {
             return None;
@@ -454,7 +454,7 @@ impl TabStrip {
     }
 
     /// What the row draws while a tab is dragged (`None` otherwise).
-    pub fn preview(&self, tabs: &Tabs) -> Option<Preview> {
+    pub fn preview(&self, tabs: &[TabId]) -> Option<Preview> {
         let (from, to, dx) = self.target(tabs)?;
         let mut shifts = shifts(&self.widths(), from, to);
         shifts[from] = dx;
@@ -463,7 +463,7 @@ impl TabStrip {
 
     /// The press was released at height `y`: what it does. The press is
     /// over. A release with no drag is a click only within the row.
-    pub(crate) fn release(&mut self, tabs: &Tabs, y: f32) -> Option<Release> {
+    pub(crate) fn release(&mut self, tabs: &[TabId], y: f32) -> Option<Release> {
         let target = self.target(tabs);
         let d = self.drag.take()?;
         self.stop_auto_scroll();
@@ -474,7 +474,11 @@ impl TabStrip {
             if !self.in_row(y) {
                 return Some(Release::Nothing);
             }
-            return Some(tabs.index_of(d.id).map_or(Release::Nothing, Release::Click));
+            return Some(
+                tabs.iter()
+                    .position(|id| *id == d.id)
+                    .map_or(Release::Nothing, Release::Click),
+            );
         }
         Some(match target {
             Some((from, to, _)) if from != to => Release::Move { from, to },

@@ -27,8 +27,9 @@ use crate::look::metrics::{LINE, RADIUS_DIALOG, RADIUS_PILL, RADIUS_ROW};
 use crate::look::skin::Picture as Mascot;
 use crate::look::ui::{floating_layer, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
+use crate::release_notes::notes::{Block, Entry};
+pub use crate::release_notes::ImageLoader;
 use crate::ui::{button, icon_button, ButtonKind, ModalMotion, Probe};
-use crate::whats_new::notes::{Block, Entry};
 use crate::whats_new::parts::{entry_head, points};
 use crate::whats_new::rich::rich;
 
@@ -50,10 +51,6 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Close, Some(KEY_CONTEXT)),
     ]
 }
-
-/// Given an entry's image `src`, the decoded image, or `None` when it
-/// cannot be had. Blocks; called on the background executor.
-pub type ImageLoader = Arc<dyn Fn(&str) -> Option<Arc<RenderImage>> + Send + Sync>;
 
 pub const TITLE: &str = "What's new";
 pub const OK: &str = "Got it";

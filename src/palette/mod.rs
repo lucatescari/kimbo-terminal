@@ -42,7 +42,6 @@ use crate::look::metrics::{
 };
 use crate::look::ui::{floating_layer, icon, key_cap};
 use crate::look::{self, text, Icon, Look, TokenKey};
-use crate::tabs::TabId;
 use crate::ui::motion::{self, MotionState};
 use crate::ui::{scrim, tokens, ModalMotion};
 use crate::{
@@ -50,6 +49,7 @@ use crate::{
     SelectTab9, ToggleProjects,
 };
 use field::{QueryField, QueryFieldEvent};
+use kimbo_core::workspace::TabId;
 use model::{
     clamp_selection, commands, count_text, filter_projects, rank, score_command, tilde, CommandRun,
     PaletteCommand, PaletteMode, Project,
