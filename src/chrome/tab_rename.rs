@@ -30,9 +30,6 @@ use crate::KimboWindow;
 
 pub const KEY_CONTEXT: &str = "TabRename";
 
-/// The longest user name, in characters.
-pub const TITLE_MAX_CHARS: usize = 64;
-
 pub const RENAME_ITEM: &str = "Rename";
 /// The rename field's placeholder and VoiceOver name.
 pub const FIELD_LABEL: &str = "Tab name";
@@ -55,19 +52,6 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Commit, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(KEY_CONTEXT)),
     ]
-}
-
-/// `raw` as a tab name: control characters (line breaks and tabs
-/// included) and bidirectional controls dropped, trimmed, cut to
-/// [`TITLE_MAX_CHARS`]. `None` when nothing is left.
-pub fn clean_title(raw: &str) -> Option<String> {
-    let kept: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
-        .collect();
-    let cut: String = kept.trim().chars().take(TITLE_MAX_CHARS).collect();
-    let cut = cut.trim_end();
-    (!cut.is_empty()).then(|| cut.to_string())
 }
 
 /// A rename in progress.
@@ -291,27 +275,4 @@ pub fn menu_overlay(
         .with_priority(1)
         .into_any_element(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clean_title_strips_controls_and_bidi() {
-        assert_eq!(clean_title("  api  ").as_deref(), Some("api"));
-        assert_eq!(clean_title("a\nb\tc\u{1b}[31m").as_deref(), Some("abc[31m"));
-        assert_eq!(
-            clean_title("x\u{202E}yz\u{2066}\u{200F}").as_deref(),
-            Some("xyz")
-        );
-        assert_eq!(clean_title(" \n\u{202E} "), None);
-        assert_eq!(clean_title(""), None);
-    }
-
-    #[test]
-    fn clean_title_caps_the_length_in_characters() {
-        let long = "é".repeat(TITLE_MAX_CHARS + 30);
-        assert_eq!(clean_title(&long).unwrap().chars().count(), TITLE_MAX_CHARS);
-    }
 }

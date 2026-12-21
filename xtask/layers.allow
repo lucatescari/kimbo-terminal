@@ -3,14 +3,12 @@
 
 app_icon -> settings
 bell -> tabs
-chrome -> confirm
 chrome -> keys
 chrome -> mascot
 chrome -> palette
 chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
-claude -> confirm
 claude -> look
 claude -> panes
 claude -> tabs
@@ -23,7 +21,6 @@ engine -> session
 find_bar -> keys
 find_bar -> palette
 find_bar -> term_view
-images -> confirm
 links -> look
 look -> mascot
 mascot -> chrome
@@ -34,8 +31,6 @@ os -> window
 palette -> keys
 palette -> settings_ui
 palette -> tabs
-session -> chrome
-session -> confirm
 session -> panes
 session -> startup
 session -> window

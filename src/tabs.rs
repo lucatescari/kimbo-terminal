@@ -328,10 +328,10 @@ impl Tabs {
     }
 
     /// Gives tab `ix` the name `name` (cleaned by
-    /// [`crate::chrome::tab_rename::clean_title`]; `None` or an empty
+    /// [`kimbo_core::names::clean_title`]; `None` or an empty
     /// result clears it). Returns whether the label may have changed.
     pub fn set_user_name(&mut self, ix: usize, name: Option<&str>) -> bool {
-        let name = name.and_then(crate::chrome::tab_rename::clean_title);
+        let name = name.and_then(kimbo_core::names::clean_title);
         match self.tabs.get_mut(ix) {
             Some(tab) if tab.user_name != name => {
                 tab.user_name = name;

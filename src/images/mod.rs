@@ -524,7 +524,7 @@ pub fn fallback_line(args: &ImageArgs, refusal: Refusal, bytes: Option<u64>) -> 
         .as_deref()
         .unwrap_or("")
         .chars()
-        .filter(|&c| !c.is_control() && !crate::confirm::is_bidi_control(c))
+        .filter(|&c| kimbo_core::names::is_shown(c))
         .take(MAX_NAME_CHARS)
         .collect();
     let name = if name.is_empty() { "image" } else { &name };

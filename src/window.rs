@@ -75,7 +75,7 @@ pub(crate) const MAX_TITLE_LABEL_CHARS: usize = 60;
 pub(crate) fn window_title(label: &str) -> String {
     let clean: String = label
         .chars()
-        .filter(|c| !c.is_control() && !crate::confirm::is_bidi_control(*c))
+        .filter(|c| kimbo_core::names::is_shown(*c))
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {
