@@ -116,7 +116,7 @@ impl KimboWindow {
             // otherwise (gpui validates menu items with
             // `is_action_available`).
             .when(
-                !self.closed.is_empty() || self.closed.pending() > 0,
+                !self.workspace.closed.is_empty() || self.workspace.closed.pending() > 0,
                 |root| {
                     root.on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
                         this.reopen_closed_tab(window, cx)
