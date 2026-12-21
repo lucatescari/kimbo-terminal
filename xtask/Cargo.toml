@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Kimbo's project tasks: verify, the git hooks and the Claude Code hooks"
+
+[dependencies]
+anyhow.workspace = true
