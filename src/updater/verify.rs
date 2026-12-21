@@ -20,7 +20,7 @@ struct FileGuard(Option<PathBuf>);
 impl Drop for FileGuard {
     fn drop(&mut self) {
         if let Some(p) = self.0.take() {
-            let _ = std::fs::remove_file(p);
+            std::fs::remove_file(p).ok();
         }
     }
 }
@@ -217,7 +217,7 @@ mod tests {
             apple_check_production(&tgz).is_err(),
             "the Apple check would refuse the tarball itself"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn fixture(name: &str) -> PathBuf {

@@ -46,7 +46,7 @@ struct Home(PathBuf);
 
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -139,7 +139,7 @@ fn self_test_flag_is_refused_without_the_env_var() {
         "/private/tmp/kn-st-{}",
         std::process::id()
     )));
-    let _ = fs::remove_dir_all(&home.0);
+    fs::remove_dir_all(&home.0).ok();
     let h = &home.0;
     fs::create_dir_all(h).expect("home");
     let out = h.join("out.json");
@@ -158,7 +158,7 @@ fn self_test_flag_is_refused_without_the_env_var() {
     let start = Instant::now();
     while child.try_wait().expect("child status").is_none() {
         if start.elapsed() > RUN_TIMEOUT {
-            let _ = child.kill();
+            child.kill().ok();
             panic!("kimbo was still running after {RUN_TIMEOUT:?}");
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -183,7 +183,7 @@ fn self_test_session_writes_only_into_the_data_folder() {
         "/private/tmp/kn-iso-{}",
         std::process::id()
     )));
-    let _ = fs::remove_dir_all(&home.0);
+    fs::remove_dir_all(&home.0).ok();
     let h = &home.0;
     let data = h.join("Library/Application Support/kimbo");
 
@@ -297,7 +297,7 @@ fn self_test_session_writes_only_into_the_data_folder() {
     let start = Instant::now();
     while child.try_wait().expect("child status").is_none() {
         if start.elapsed() > RUN_TIMEOUT {
-            let _ = child.kill();
+            child.kill().ok();
             let output = child.wait_with_output().expect("child output");
             panic!(
                 "the self-test was still running after {RUN_TIMEOUT:?}\nstdout: {}\nstderr: {}",
@@ -540,7 +540,7 @@ fn run_self_test(home: &Path, args: &[&std::ffi::OsStr], path: &str) {
     let start = Instant::now();
     while child.try_wait().expect("child status").is_none() {
         if start.elapsed() > RUN_TIMEOUT {
-            let _ = child.kill();
+            child.kill().ok();
             let output = child.wait_with_output().expect("child output");
             panic!(
                 "the self-test was still running after {RUN_TIMEOUT:?}\nstdout: {}\nstderr: {}",
@@ -597,7 +597,7 @@ fn self_test_never_writes_claude_files() {
         "/private/tmp/kn-cl-{}",
         std::process::id()
     )));
-    let _ = fs::remove_dir_all(&home.0);
+    fs::remove_dir_all(&home.0).ok();
     let h = &home.0;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

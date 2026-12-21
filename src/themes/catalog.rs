@@ -456,12 +456,12 @@ mod tests {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
     fn temp(tag: &str) -> TempDir {
         let dir = std::env::temp_dir().join(format!("kimbo-catalog-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
@@ -789,8 +789,8 @@ mod tests {
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n",
             body.len()
         );
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(body);
+        stream.write_all(head.as_bytes()).ok();
+        stream.write_all(body).ok();
     }
 
     fn handle(mut stream: TcpStream, port: u16) {

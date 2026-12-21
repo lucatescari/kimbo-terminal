@@ -302,7 +302,7 @@ impl DataPaths {
             fs::rename(&tmp, &dest).with_context(|| format!("rename to {name}"))
         })();
         if result.is_err() {
-            let _ = fs::remove_file(&tmp);
+            fs::remove_file(&tmp).ok();
         }
         result
     }
@@ -563,12 +563,12 @@ mod tests {
     struct TempDir(PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            fs::remove_dir_all(&self.0).ok();
         }
     }
     fn temp(tag: &str) -> TempDir {
         let dir = std::env::temp_dir().join(format!("kimbo-data-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
@@ -601,16 +601,17 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let q = p.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(q.load_session().is_none());
+            tx.send(q.load_session().is_none()).ok();
         });
         let answer = rx.recv_timeout(std::time::Duration::from_secs(3));
         if answer.is_err() {
             // Unblock the reader the old code left waiting.
             use std::os::unix::fs::OpenOptionsExt;
-            let _ = fs::OpenOptions::new()
+            fs::OpenOptions::new()
                 .write(true)
                 .custom_flags(O_NONBLOCK)
-                .open(&fifo);
+                .open(&fifo)
+                .ok();
         }
         assert_eq!(
             answer,

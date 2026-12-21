@@ -231,17 +231,23 @@ pub fn editor(rename: &TabRename, root: &Entity<KimboWindow>, cx: &App) -> State
         .items_center()
         .h(px(FIELD_HEIGHT))
         .on_action(move |_: &Commit, window, cx| {
-            let _ = commit.update(cx, |this, cx| this.commit_rename(window, cx));
+            commit
+                .update(cx, |this, cx| this.commit_rename(window, cx))
+                .ok();
         })
         .on_action(move |_: &Cancel, window, cx| {
-            let _ = cancel.update(cx, |this, cx| this.cancel_rename(window, cx));
+            cancel
+                .update(cx, |this, cx| this.cancel_rename(window, cx))
+                .ok();
         })
         // A press in the field neither selects nor drags the tab.
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
             cx.stop_propagation()
         })
         .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| {
-            let _ = outside.update(cx, |this, cx| this.commit_rename(window, cx));
+            outside
+                .update(cx, |this, cx| this.commit_rename(window, cx))
+                .ok();
         })
         .child(rename.field.clone())
 }
@@ -260,15 +266,18 @@ pub fn menu_overlay(
     let item = menu_item("tab-menu-item", RENAME_ITEM)
         .selector(format!("tab-menu-item:{RENAME_ITEM}"))
         .on_click(move |window, cx| {
-            let _ = pick.update(cx, |this, cx| this.start_rename(ix, window, cx));
+            pick.update(cx, |this, cx| this.start_rename(ix, window, cx))
+                .ok();
         });
     let list = menu_panel(look, "tab-menu", "Tab menu")
         .debug_selector(|| "tab-menu".into())
         .w(px(MENU_WIDTH))
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            let _ = outside.update(cx, |this, cx| {
-                this.close_tab_menu(cx);
-            });
+            outside
+                .update(cx, |this, cx| {
+                    this.close_tab_menu(cx);
+                })
+                .ok();
         })
         .child(item);
     let list = entering("tab-menu-entering", list);

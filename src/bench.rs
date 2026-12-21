@@ -747,7 +747,7 @@ fn json_string(s: &str) -> String {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+                write!(out, "\\u{:04x}", c as u32).ok();
             }
             c => out.push(c),
         }
@@ -901,7 +901,7 @@ mod tests {
         let n = (3 << 20) + 12_345;
         generate(GenKind::Cat, &path, n).unwrap();
         let bytes = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         assert_eq!(bytes.len() as u64, n);
         let block = inputs::cat_block();
         assert_eq!(&bytes[..block.len()], &block[..]);

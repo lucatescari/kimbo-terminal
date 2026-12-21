@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn stale_tmp_files_go_and_nothing_else() {
         let root = std::env::temp_dir().join(format!("kimbo-restore-sweep-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
         let data = DataPaths::for_home(&root);
         let dir = data.path(SESSIONS_DIR).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
@@ -578,6 +578,6 @@ mod tests {
         assert!(dir.join("folder.tmp").is_dir());
         assert!(std::fs::symlink_metadata(dir.join("link.tmp")).is_ok());
         assert_eq!(std::fs::read_to_string(&legacy_tmp).unwrap(), "legacy");
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

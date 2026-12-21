@@ -151,9 +151,9 @@ impl Core {
                 continue;
             }
             if attr == 4 && pen.underline != Underline::Single {
-                let _ = write!(out, ";4:{}", underline_number(pen.underline));
+                write!(out, ";4:{}", underline_number(pen.underline)).ok();
             } else {
-                let _ = write!(out, ";{attr}");
+                write!(out, ";{attr}").ok();
             }
         }
         write_color(&mut out, pen.fg, 3, 9, 38);
@@ -177,13 +177,14 @@ fn underline_number(u: Underline) -> u8 {
 /// base colours, `;38:5:N` for the rest of the palette, `;38:2::R:G:B` for
 /// a direct colour.
 fn write_color(out: &mut String, color: Color, base: u8, bright: u8, ext: u8) {
-    let _ = match color {
+    (match color {
         Color::Default => Ok(()),
         Color::Palette(i) if i < 8 => write!(out, ";{base}{i}"),
         Color::Palette(i) if i < 16 => write!(out, ";{bright}{}", i - 8),
         Color::Palette(i) => write!(out, ";{ext}:5:{i}"),
         Color::Rgb(r, g, b) => write!(out, ";{ext}:2::{r}:{g}:{b}"),
-    };
+    })
+    .ok();
 }
 
 /// The raw capability name a hex-encoded (uppercase) key stands for,
@@ -238,7 +239,7 @@ fn xtgettcap_reply(out: &mut Vec<u8>, key: &[u8], value: &[u8]) {
 fn hex_upper(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
-        let _ = write!(s, "{b:02X}");
+        write!(s, "{b:02X}").ok();
     }
     s
 }

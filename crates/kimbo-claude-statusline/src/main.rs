@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         return ExitCode::from(4);
     }
 
-    let _ = writeln!(std::io::stdout(), "{line}");
+    writeln!(std::io::stdout(), "{line}").ok();
     ExitCode::SUCCESS
 }
 

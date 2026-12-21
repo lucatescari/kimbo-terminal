@@ -17,13 +17,13 @@ struct TempDir(PathBuf);
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
 fn temp_dir(tag: &str) -> TempDir {
     let dir = std::env::temp_dir().join(format!("kimbo-test-bench-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).expect("temp dir");
     TempDir(dir)
 }
@@ -49,7 +49,7 @@ fn run_bench(args: &[&str], dir: &Path) -> std::process::Output {
             break;
         }
         if start.elapsed() > RUN_TIMEOUT {
-            let _ = child.kill();
+            child.kill().ok();
             let out = child.wait_with_output().expect("child output");
             panic!(
                 "the bench was still running after {RUN_TIMEOUT:?}\nstdout: {}\nstderr: {}",

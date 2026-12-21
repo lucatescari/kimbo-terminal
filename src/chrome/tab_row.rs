@@ -392,11 +392,13 @@ fn tab(
         // The click that brought the window to the front closes
         // nothing: the button may only have shown under it then.
         .on_click(move |_, window, cx| {
-            let _ = on_close.update(cx, |this, cx| {
-                if !this.activating_press() {
-                    this.request_close_tab_at(ix, window, cx);
-                }
-            });
+            on_close
+                .update(cx, |this, cx| {
+                    if !this.activating_press() {
+                        this.request_close_tab_at(ix, window, cx);
+                    }
+                })
+                .ok();
         })
         .into_any_element()
     });
@@ -441,11 +443,13 @@ fn tab(
         }])
     })
     .on_hover(move |hovered: &bool, _, cx| {
-        let _ = on_hover.update(cx, |this, cx| {
-            if this.tabs_mut().set_hovered(ix, *hovered) {
-                cx.notify();
-            }
-        });
+        on_hover
+            .update(cx, |this, cx| {
+                if this.tabs_mut().set_hovered(ix, *hovered) {
+                    cx.notify();
+                }
+            })
+            .ok();
     })
     // A press on a tab does not move the window: its release selects
     // the tab, unless the pointer dragged it ([`crate::tab_drag`]).
@@ -456,16 +460,20 @@ fn tab(
             let x = f32::from(event.position.x);
             // The second press of a double click renames the tab.
             if event.click_count == 2 {
-                let _ = on_press.update(cx, |this, cx| this.start_rename(ix, window, cx));
+                on_press
+                    .update(cx, |this, cx| this.start_rename(ix, window, cx))
+                    .ok();
                 return;
             }
-            let _ = on_press.update(cx, |this, _| this.press_tab(ix, x));
+            on_press.update(cx, |this, _| this.press_tab(ix, x)).ok();
         },
     )
     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
         cx.stop_propagation();
         let at = event.position;
-        let _ = on_menu.update(cx, |this, cx| this.open_tab_menu(ix, at, cx));
+        on_menu
+            .update(cx, |this, cx| this.open_tab_menu(ix, at, cx))
+            .ok();
     })
 }
 
@@ -556,7 +564,7 @@ fn scroll_arrow(
             el.hover(move |style| style.bg(hover))
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
-                    let _ = root.update(cx, |this, cx| this.scroll_tabs(right, cx));
+                    root.update(cx, |this, cx| this.scroll_tabs(right, cx)).ok();
                 })
         })
         .child(icon(glyph, px(ICON_SIZE), look.color(TokenKey::Fg3)))
@@ -667,10 +675,11 @@ pub fn tab_row(
             let root = root.downgrade();
             move |_, _, cx| {
                 // The arrows follow the scroll in the next frame.
-                let _ = root.update(cx, |this, cx| {
+                root.update(cx, |this, cx| {
                     this.tab_wheel();
                     cx.notify();
-                });
+                })
+                .ok();
             }
         })
         .children(

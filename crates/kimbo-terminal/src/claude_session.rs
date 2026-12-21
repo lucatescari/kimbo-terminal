@@ -605,8 +605,8 @@ fn run_with_deadline(prog: &str, args: &[&str], deadline: Instant) -> Option<Str
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut buf = String::new();
-        let _ = stdout.read_to_string(&mut buf);
-        let _ = tx.send(buf);
+        stdout.read_to_string(&mut buf).ok();
+        tx.send(buf).ok();
     });
 
     loop {
@@ -621,8 +621,8 @@ fn run_with_deadline(prog: &str, args: &[&str], deadline: Instant) -> Option<Str
             }
             None => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    child.kill().ok();
+                    child.wait().ok();
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -682,8 +682,8 @@ pub fn run_shell_with_deadline(
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut buf = String::new();
-        let _ = stdout.read_to_string(&mut buf);
-        let _ = tx.send(buf);
+        stdout.read_to_string(&mut buf).ok();
+        tx.send(buf).ok();
     });
 
     loop {
@@ -705,7 +705,7 @@ pub fn run_shell_with_deadline(
                     // SAFETY: `killpg` takes only integers and touches no memory of ours; `pgid` is
                     // the group of the child spawned above with `process_group(0)`.
                     unsafe { libc::killpg(pgid, libc::SIGKILL) };
-                    let _ = child.wait();
+                    child.wait().ok();
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -899,7 +899,7 @@ junk junk
     fn newest_jsonl_uuid_in_dir_returns_none_when_empty() {
         let dir = unique_temp_subdir("empty");
         assert!(newest_jsonl_uuid_in_dir(&dir).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -909,7 +909,7 @@ junk junk
         std::fs::write(dir.join("not-a-uuid.jsonl"), "{}").unwrap();
         std::fs::write(dir.join("README.md"), "x").unwrap();
         assert!(newest_jsonl_uuid_in_dir(&dir).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -922,7 +922,7 @@ junk junk
         let new_uuid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
         std::fs::write(dir.join(format!("{}.jsonl", new_uuid)), "new").unwrap();
         let got = newest_jsonl_uuid_in_dir(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         assert_eq!(got.as_deref(), Some(new_uuid));
     }
 
@@ -1147,7 +1147,7 @@ not-json-at-all\n\
             // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -1172,7 +1172,7 @@ not-json-at-all\n\
             // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A `sessionId` is read straight out of `~/.claude/sessions/<pid>.json`
@@ -1228,7 +1228,7 @@ not-json-at-all\n\
             // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(
             status.input_tokens, 0,
@@ -1311,7 +1311,7 @@ not-json-at-all\n\
         let home = unique_temp_subdir("read-all-jobs-missing");
         let got = read_all_jobs(home.to_str().expect("utf8 path"));
         assert!(got.is_empty());
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
@@ -1354,7 +1354,7 @@ not-json-at-all\n\
         );
         assert_eq!(got[0].session_id, "job-1");
 
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     fn pid_session(session_id: &str, status: &str) -> PidSession {
@@ -1480,7 +1480,7 @@ not-json-at-all\n\
         // it running, reparented to launchd -- exactly the orphaning the
         // app's quit path exists to prevent.
         let pidfile = std::env::temp_dir().join(format!("kimbo-probe-{}", std::process::id()));
-        let _ = std::fs::remove_file(&pidfile);
+        std::fs::remove_file(&pidfile).ok();
         let script = format!("sleep 30 & echo $! > {}; wait", pidfile.display());
 
         let out = run_shell_with_deadline("/bin/sh", &["-c"], &script, Duration::from_millis(300));
@@ -1500,7 +1500,7 @@ not-json-at-all\n\
         }
         // SAFETY: `kill` with signal 0 takes only integers and touches no memory of ours.
         let alive = unsafe { libc::kill(pid, 0) } == 0;
-        let _ = std::fs::remove_file(&pidfile);
+        std::fs::remove_file(&pidfile).ok();
         assert!(
             !alive,
             "grandchild {pid} outlived the probe that spawned it"

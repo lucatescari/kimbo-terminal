@@ -338,7 +338,7 @@ fn queue_with(
         let quiet = report.is_some();
         cx.update(|cx| saved(cx, file, seq, outcome, quiet));
         if let Some(report) = report {
-            let _ = report.try_send(reported);
+            report.try_send(reported).ok();
         }
     })
     .detach();

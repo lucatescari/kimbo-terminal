@@ -501,13 +501,13 @@ impl TerminalView {
         let (tx, rx) = async_channel::bounded::<()>(1);
         let waker_tx = tx.clone();
         pane.set_waker(Box::new(move || {
-            let _ = waker_tx.try_send(());
+            waker_tx.try_send(()).ok();
         }));
         // A shell that ended before the waker was set woke nobody: wake
         // the view once so it reports the exit (and its tab closes). A
         // shell that ends from here on wakes it through the waker.
         if pane.state() != PaneState::Running {
-            let _ = tx.try_send(());
+            tx.try_send(()).ok();
         }
         let focus_handle = cx.focus_handle();
         // gpui ends a composition only on a mouse press: a view that loses
@@ -1115,7 +1115,7 @@ impl TerminalView {
                     let wait = deadline - now;
                     let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                         cx.background_executor().timer(wait).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
+                        this.update(cx, |_, cx| cx.notify()).ok();
                     });
                     self.hold_timer = Some((deadline, timer));
                 }
@@ -1364,7 +1364,7 @@ impl TerminalView {
             let wait = hide_at - now;
             let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
+                this.update(cx, |_, cx| cx.notify()).ok();
             });
             sb.timer = Some((hide_at, timer));
         }
@@ -1534,7 +1534,8 @@ impl TerminalView {
             .spawn(async move { images::decode(&data, &decode_args) });
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = decoding.await;
-            let _ = this.update(cx, |view, cx| view.image_decoded(token, &args, result, cx));
+            this.update(cx, |view, cx| view.image_decoded(token, &args, result, cx))
+                .ok();
         });
         dropped.extend(self.images.place(PlacedImage {
             token,
@@ -1594,14 +1595,15 @@ impl TerminalView {
                 .spawn(async move { images::kitty::decode(&img) });
             let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let result = decoding.await;
-                let _ = this.update(cx, |view, cx| {
+                this.update(cx, |view, cx| {
                     if let Err(image) = view.kitty.decoded(id, generation, result) {
                         // Dropped while it decoded.
                         cx.drop_image(image, None);
                     } else if view.visible {
                         cx.notify();
                     }
-                });
+                })
+                .ok();
             });
             self.kitty.decoding(id, generation, task);
         }
@@ -1807,7 +1809,7 @@ impl TerminalView {
         self.resize_task = Some(cx.spawn(
             async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(RESIZE_DEBOUNCE).await;
-                let _ = this.update(cx, |view, cx| view.apply_resize(cx));
+                this.update(cx, |view, cx| view.apply_resize(cx)).ok();
             },
         ));
     }
@@ -1861,7 +1863,7 @@ impl TerminalView {
             let wait = next.saturating_duration_since(now);
             let timer = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
+                this.update(cx, |_, cx| cx.notify()).ok();
             });
             self.blink_timer = Some((next, timer));
         }

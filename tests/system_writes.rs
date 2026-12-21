@@ -96,7 +96,7 @@ fn swap_replaces_the_bundle() {
             "{mode:?}: no .old left"
         );
         assert!(names(&root.join(".stage")).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 
@@ -123,7 +123,7 @@ fn failed_swap_keeps_the_current_bundle() {
             [".stage", "Kimbo.app"],
             "{mode:?}: no .old left"
         );
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
     }
 }
 
@@ -135,7 +135,7 @@ fn only_an_app_bundle_is_a_target() {
     assert!(check_target(Path::new("Kimbo.app")).is_err(), "relative");
     let app = make_bundle(&root, "1.2.0");
     assert!(check_target(&app).is_ok());
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A `latest.json` for `version`'s tarball (the test fixture).
@@ -295,7 +295,7 @@ async fn install_restarts_after_sweeping(cx: &mut TestAppContext) {
             .is_some_and(|raw| String::from_utf8_lossy(&raw).contains("sweep-marker"))
     });
     assert!(marked, "B's scrollback holds its output: {names:?}");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// Prints `marker` in the one pane of `handle` and waits until the engine
@@ -355,7 +355,7 @@ async fn reinstall_stable_allows_downgrade(cx: &mut TestAppContext) {
     us::wait_until(&mut vcx, "the restart", |_| restarted.borrow().is_some());
     assert_eq!(restarted.borrow().clone(), Some(Some(bundle.clone())));
     assert_eq!(version_of(&bundle), "1.3.0", "downgraded");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// Not running from an app bundle (tests, `cargo run`): the install is
@@ -418,7 +418,7 @@ async fn staged_app_must_be_the_release_the_manifest_names(cx: &mut TestAppConte
     assert_eq!(tree(&bundle), before, "the bundle is unchanged");
     assert_eq!(names(&root), ["Kimbo.app"], "no staging folder left");
     assert!(restarted.borrow().is_none(), "no restart");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[gpui::test]
@@ -451,7 +451,7 @@ async fn staged_app_must_have_the_channels_bundle_id(cx: &mut TestAppContext) {
     assert_eq!(tree(&bundle), before, "the bundle is unchanged");
     assert_eq!(names(&root), ["Kimbo.app"], "no staging folder left");
     assert!(restarted.borrow().is_none(), "no restart");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A bundle in a folder the app cannot write to fails before anything is
@@ -483,7 +483,7 @@ async fn unwritable_folder_fails_before_the_download(cx: &mut TestAppContext) {
         0,
         "nothing was downloaded"
     );
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A translocated copy is refused for what it is.
@@ -497,7 +497,7 @@ fn translocated_apps_are_refused() {
         }
         other => panic!("{other:?}"),
     }
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// Putting the new bundle in place fails and so does moving the old one
@@ -523,7 +523,7 @@ fn failed_rollback_keeps_both_apps() {
     }
     assert_eq!(tree(&old), before, "the old app is whole");
     assert_eq!(version_of(&staged), "1.3.0", "the new app is kept");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 /// A reinstall asked while a download runs does nothing, and leaves
@@ -570,7 +570,7 @@ async fn a_refused_reinstall_does_not_install_later(cx: &mut TestAppContext) {
         us::status(&mut vcx)
     );
     assert_eq!(version_of(&bundle), "1.2.0");
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
 }
 
 // The notify socket. Every socket lives under a short temp folder (a
@@ -611,7 +611,7 @@ mod notify_socket {
                 std::process::id(),
                 N.fetch_add(1, Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             Home(dir)
         }
@@ -619,7 +619,7 @@ mod notify_socket {
 
     impl Drop for Home {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -862,17 +862,17 @@ mod notify_socket {
         // A 10 MB line: dropped, the connection closed (the write fails).
         {
             let big = vec![b'a'; 10 * 1024 * 1024];
-            let _ = send(&path, &big);
+            send(&path, &big).ok();
         }
         // Invalid UTF-8, then a line that is no event.
-        let _ = send(&path, b"{\"session_id\":\"\xff\xfe\",\"kind\":\"stop\"}\n");
-        let _ = send(&path, b"rm -rf /\n");
+        send(&path, b"{\"session_id\":\"\xff\xfe\",\"kind\":\"stop\"}\n").ok();
+        send(&path, b"rm -rf /\n").ok();
         // 40 connections held open without a newline: at most
         // MAX_CONNECTIONS readers, each gone after its 2 s.
         let idle: Vec<UnixStream> = (0..40)
             .filter_map(|_| {
                 let mut s = UnixStream::connect(&path).ok()?;
-                let _ = s.write_all(b"{\"session_id\":");
+                s.write_all(b"{\"session_id\":").ok();
                 Some(s)
             })
             .collect();
@@ -885,7 +885,7 @@ mod notify_socket {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     for i in 0..100 {
-                        let _ = send(&path, stop_line(&format!("flood-{t}-{i}")).as_bytes());
+                        send(&path, stop_line(&format!("flood-{t}-{i}")).as_bytes()).ok();
                     }
                 })
             })
@@ -956,7 +956,7 @@ mod notify_socket {
         });
         println!("ready");
         let mut sink = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink).ok();
     }
 
     /// Well over the burst plus a second's refill, as fast as one peer
@@ -974,7 +974,7 @@ mod notify_socket {
         // the reader cap and the listen backlog drop next to nothing and
         // what is missing is the rate cap's.
         for i in 0..SENT {
-            let _ = send(&path, stop_line(&format!("r-{i}")).as_bytes());
+            send(&path, stop_line(&format!("r-{i}")).as_bytes()).ok();
         }
         // The readers still running finish.
         std::thread::sleep(Duration::from_millis(100));
@@ -1261,7 +1261,7 @@ mod claude_install {
                 std::process::id(),
                 N.fetch_add(1, Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             // The real path (macOS /var is a link to /private/var), so
             // paths compare with what the installer resolves.
@@ -1301,7 +1301,7 @@ mod claude_install {
 
     impl Drop for Tmp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -1508,10 +1508,10 @@ mod claude_install {
         let gone = tmp.0.join("dotfiles/settings.json");
         let looping = tmp.claude().join("loop.json");
         for to in [gone.clone(), looping.clone()] {
-            let _ = std::fs::remove_file(tmp.settings());
+            std::fs::remove_file(tmp.settings()).ok();
             std::os::unix::fs::symlink(&to, tmp.settings()).unwrap();
             if to == looping {
-                let _ = std::fs::remove_file(&looping);
+                std::fs::remove_file(&looping).ok();
                 std::os::unix::fs::symlink(tmp.settings(), &looping).unwrap();
             }
             assert!(inst.install_hooks().is_err(), "{}", to.display());

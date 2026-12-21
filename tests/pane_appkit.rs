@@ -113,7 +113,7 @@ struct Probe {
 impl Probe {
     fn new(name: &str) -> Self {
         let dir = support::test_home("pane-appkit-probes").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("probe directory");
         Probe { dir }
     }
@@ -175,7 +175,7 @@ impl Probe {
 impl Drop for Probe {
     /// The folder goes when its test ends, failed or not.
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
@@ -225,9 +225,9 @@ impl Win {
     }
 
     fn close(&self, cx: &mut AsyncApp) {
-        let _ = self
-            .window
-            .update(cx, |_, window, _| window.remove_window());
+        self.window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 
     fn press(&self, code: u16, chars: &str, modifiers: usize) {
@@ -730,7 +730,9 @@ fn main() -> ExitCode {
                 // Let a failed test's window go before the next opens.
                 let windows = cx.update(|cx| cx.windows());
                 for window in windows {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
                 }
                 wait(cx, 200).await;
             }

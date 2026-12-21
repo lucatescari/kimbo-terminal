@@ -32,7 +32,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -115,7 +115,7 @@ fn install(cx: &mut TestAppContext) -> Fixture {
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)
     ));
-    let _ = std::fs::remove_dir_all(&home);
+    std::fs::remove_dir_all(&home).ok();
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");

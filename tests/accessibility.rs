@@ -145,7 +145,7 @@ async fn tree_when(
         if done(&tree) || Instant::now() > deadline {
             return tree;
         }
-        let _ = window.update(cx, |_, window, _| window.refresh());
+        window.update(cx, |_, window, _| window.refresh()).ok();
         wait(cx, 100).await;
     }
 }
@@ -1074,7 +1074,7 @@ async fn confirm_dialog_is_exposed_to_voiceover(cx: &mut AsyncApp) -> TestResult
         if Instant::now() > deadline {
             return Err(format!("pressing the checkbox left it at {ticked:?}"));
         }
-        let _ = window.update(cx, |_, window, _| window.refresh());
+        window.update(cx, |_, window, _| window.refresh()).ok();
         wait(cx, 50).await;
     }
     let other_tree = walk(&other_view);
@@ -1277,7 +1277,7 @@ async fn new_surfaces_are_labelled(cx: &mut AsyncApp) -> TestResult {
         if Instant::now() > deadline {
             return Err("the scrollbar was never drawn".into());
         }
-        let _ = window.update(cx, |_, window, _| window.refresh());
+        window.update(cx, |_, window, _| window.refresh()).ok();
         wait(cx, 20).await;
     }
     let tree = walk(&view);
@@ -1437,7 +1437,9 @@ fn main() -> ExitCode {
                 }
                 let windows = cx.update(|cx| cx.windows());
                 for window in windows {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
                 }
                 wait(cx, 200).await;
             }

@@ -16,6 +16,7 @@ pub mod find_bar;
 pub mod images;
 pub mod keys;
 pub mod links;
+pub mod log_err;
 pub mod look;
 pub mod mascot;
 mod menus;

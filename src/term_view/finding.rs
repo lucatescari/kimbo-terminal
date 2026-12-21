@@ -202,7 +202,7 @@ impl TerminalView {
         find.refresh = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(FIND_REFRESH).await;
-                let _ = this.update(cx, |view, cx| view.refresh_find(true, cx));
+                this.update(cx, |view, cx| view.refresh_find(true, cx)).ok();
             }),
         );
     }

@@ -156,7 +156,7 @@ struct PartGuard(Option<PathBuf>);
 impl Drop for PartGuard {
     fn drop(&mut self) {
         if let Some(p) = self.0.take() {
-            let _ = std::fs::remove_file(p);
+            std::fs::remove_file(p).ok();
         }
     }
 }
@@ -173,7 +173,7 @@ fn clear_dir(dir: &Path) {
     };
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|t| t.is_file()) {
-            let _ = std::fs::remove_file(entry.path());
+            std::fs::remove_file(entry.path()).ok();
         }
     }
 }

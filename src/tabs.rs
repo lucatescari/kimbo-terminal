@@ -1494,7 +1494,7 @@ impl Tabs {
             let timer = cx.spawn(
                 async move |this: WeakEntity<KimboWindow>, cx: &mut AsyncApp| {
                     cx.background_executor().timer(bell::FLASH).await;
-                    let _ = this.update(cx, |this, cx| {
+                    this.update(cx, |this, cx| {
                         let tabs = this.tabs_mut();
                         let Some(ix) = tabs.index_of(id) else {
                             return;
@@ -1510,7 +1510,8 @@ impl Tabs {
                             }
                             cx.notify();
                         }
-                    });
+                    })
+                    .ok();
                 },
             );
             if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {
@@ -1729,6 +1730,6 @@ mod tests {
             })
             .unwrap();
         assert_eq!(label(&mut vcx), "project", "the cwd again once cleared");
-        let _ = std::fs::remove_dir_all(&home);
+        std::fs::remove_dir_all(&home).ok();
     }
 }

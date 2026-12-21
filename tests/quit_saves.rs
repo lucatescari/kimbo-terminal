@@ -25,13 +25,13 @@ struct TempRoot(PathBuf);
 impl gpui::Global for TempRoot {}
 impl Drop for TempRoot {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
 fn root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("kimbo-test-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    std::fs::remove_dir_all(&root).ok();
     root
 }
 

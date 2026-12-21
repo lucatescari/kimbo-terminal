@@ -196,7 +196,7 @@ impl TerminalView {
             self.preview.hide = Some(cx.spawn(
                 async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     timer.await;
-                    let _ = this.update(cx, |view, cx| {
+                    this.update(cx, |view, cx| {
                         view.preview.hide = None;
                         let want = view.preview_target(cx);
                         let shown = view.preview.shown.as_ref().map(|s| s.path.clone());
@@ -204,7 +204,8 @@ impl TerminalView {
                             view.preview_take_down(cx);
                             cx.notify();
                         }
-                    });
+                    })
+                    .ok();
                 },
             ));
         }
@@ -229,7 +230,8 @@ impl TerminalView {
         let applied = path.clone();
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = reading.await;
-            let _ = this.update(cx, |view, cx| view.preview_loaded(applied, result, cx));
+            this.update(cx, |view, cx| view.preview_loaded(applied, result, cx))
+                .ok();
         });
         self.preview.loading = Some((path, task));
     }

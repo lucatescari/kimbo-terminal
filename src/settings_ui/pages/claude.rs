@@ -152,7 +152,7 @@ fn dim(el: impl IntoElement, disabled: bool) -> AnyElement {
 }
 
 fn redraw(view: &WeakEntity<SettingsView>, cx: &mut App) {
-    let _ = view.update(cx, |_, cx| cx.notify());
+    view.update(cx, |_, cx| cx.notify()).ok();
 }
 
 impl Claude {
@@ -222,7 +222,7 @@ impl Claude {
                 s.hooks = hooks_of(status);
             }
             drop(s);
-            let _ = view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
     }

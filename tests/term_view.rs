@@ -43,7 +43,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -1153,7 +1153,7 @@ async fn command_events_of_zsh(
         "kimbo-test-term-view-cmd-{tag}-{}",
         std::process::id()
     ));
-    let _ = std::fs::remove_dir_all(&home);
+    std::fs::remove_dir_all(&home).ok();
     let data = kimbo::data::DataPaths::for_home(&home);
     let dir = kimbo::settings::shell::write_scripts(&data).expect("scripts written");
     let init = dir.join("kimbo-init.zsh");

@@ -628,13 +628,15 @@ fn open_other_side(cx: &mut App, pane: PaneId, event: &LineageEvent) {
             continue;
         }
         let message = lineage_toast(event, target);
-        let _ = handle.update(cx, |root, window, cx| {
-            if root.open_lineage(pane, command, target, window, cx) {
-                if let Some(message) = message {
-                    root.show_toast(Toast::info(message), cx);
+        handle
+            .update(cx, |root, window, cx| {
+                if root.open_lineage(pane, command, target, window, cx) {
+                    if let Some(message) = message {
+                        root.show_toast(Toast::info(message), cx);
+                    }
                 }
-            }
-        });
+            })
+            .ok();
         return;
     }
 }
@@ -1034,7 +1036,7 @@ mod tests {
                 std::process::id(),
                 N.fetch_add(1, Ordering::SeqCst)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             Tmp(dir)
         }
@@ -1042,7 +1044,7 @@ mod tests {
 
     impl Drop for Tmp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 

@@ -264,10 +264,12 @@ impl RenderOnce for SelectableCard {
         let user_hover = self.on_hover.clone();
         el = el.on_hover(move |h, window, cx| {
             let h = *h;
-            let _ = hover_state.update(cx, |m, cx| {
-                m.hovered = h;
-                cx.notify();
-            });
+            hover_state
+                .update(cx, |m, cx| {
+                    m.hovered = h;
+                    cx.notify();
+                })
+                .ok();
             if let Some(f) = &user_hover {
                 f(h, window, cx);
             }
@@ -275,22 +277,25 @@ impl RenderOnce for SelectableCard {
         let (down, up, out) = (state.downgrade(), state.downgrade(), state.downgrade());
         el = el
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                let _ = down.update(cx, |m, cx| {
+                down.update(cx, |m, cx| {
                     m.pressed = true;
                     cx.notify();
-                });
+                })
+                .ok();
             })
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                let _ = up.update(cx, |m, cx| {
+                up.update(cx, |m, cx| {
                     m.pressed = false;
                     cx.notify();
-                });
+                })
+                .ok();
             })
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                let _ = out.update(cx, |m, cx| {
+                out.update(cx, |m, cx| {
                     m.pressed = false;
                     cx.notify();
-                });
+                })
+                .ok();
             });
         if let Some(f) = self.on_pick.filter(|_| selectable) {
             let g = f.clone();

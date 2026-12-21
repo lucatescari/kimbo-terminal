@@ -310,10 +310,11 @@ fn attach_blur_probe(look: &Look, window: &mut Window, cx: &mut Context<KimboWin
                 cx.background_executor()
                     .timer(Duration::from_millis(300))
                     .await;
-                let _ = cx.update(|window, _| {
+                cx.update(|window, _| {
                     let set = scrim_probe::set_blur_radius(window, scrim_probe::RADIUS);
                     log::info!("blur probe radius set on {set} backdrop layer(s)");
-                });
+                })
+                .ok();
             },
         )
         .detach();
@@ -930,12 +931,13 @@ impl KimboWindow {
                 };
                 // The panes end here (their views drop on the UI thread).
                 drop(taken);
-                let _ = this.update_in(cx, |this, window, cx| {
+                this.update_in(cx, |this, window, cx| {
                     this.closed.finish(seq, entry);
                     this.run_reopens(window, cx);
                     // The menu item and the key follow the stack.
                     cx.notify();
-                });
+                })
+                .ok();
             },
         )
         .detach();
@@ -1326,13 +1328,14 @@ impl KimboWindow {
                 self.close_check = true;
                 cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
                     let busy = check.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
+                    this.update_in(cx, |this, window, cx| {
                         this.close_check = false;
                         if this.close_blocked(cx) {
                             return;
                         }
                         this.decide_close(target, busy, window, cx);
-                    });
+                    })
+                    .ok();
                 })
                 .detach();
             }
@@ -1471,14 +1474,15 @@ impl KimboWindow {
                 crate::set_quit_pending(cx, QuitPending::In(window.window_handle()));
                 cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
                     let busy = check.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
+                    this.update_in(cx, |this, window, cx| {
                         crate::set_quit_pending(cx, QuitPending::None);
                         if busy.is_empty() {
                             this.quit_now(cx);
                         } else {
                             this.ask_quit(busy, window, cx);
                         }
-                    });
+                    })
+                    .ok();
                 })
                 .detach();
             }
@@ -1953,7 +1957,7 @@ impl KimboWindow {
             duration.map(|duration| {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     cx.background_executor().timer(duration).await;
-                    let _ = this.update(cx, |this, cx| this.dismiss_toast(id, cx));
+                    this.update(cx, |this, cx| this.dismiss_toast(id, cx)).ok();
                 })
             })
         });
@@ -1982,10 +1986,11 @@ impl KimboWindow {
             entry.timer = Some(
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     cx.background_executor().timer(toast::MOTION).await;
-                    let _ = this.update(cx, |this, cx| {
+                    this.update(cx, |this, cx| {
                         this.toasts.entries.retain(|e| e.id != id);
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }),
             );
         }
@@ -2211,9 +2216,10 @@ impl KimboWindow {
                 // Settings once that update ends.
                 let this = this.clone();
                 window.defer(cx, move |window, cx| {
-                    let _ = this.update(cx, |this, cx| {
+                    this.update(cx, |this, cx| {
                         this.open_settings(Some(SettingsPage::Kimbo), window, cx)
-                    });
+                    })
+                    .ok();
                 });
             });
         self.show_toast(toast, cx);
@@ -2860,7 +2866,9 @@ impl Render for KimboWindow {
         {
             let greeter = self.mascot.downgrade();
             cx.defer(move |cx| {
-                let _ = greeter.update(cx, |m, cx| m.event(KimboEvent::AppStart, cx));
+                greeter
+                    .update(cx, |m, cx| m.event(KimboEvent::AppStart, cx))
+                    .ok();
             });
         }
         div()
@@ -3440,7 +3448,9 @@ pub(crate) fn bring_all_to_front(cx: &mut App) {
     cx.defer(|cx| {
         let windows = cx.window_stack().unwrap_or_else(|| cx.windows());
         for window in windows.into_iter().rev() {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
+            window
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
         }
     });
 }
@@ -3490,10 +3500,12 @@ pub(crate) fn quit_panes<'a>(
 pub(crate) fn kill_all_panes(cx: &mut App) {
     for window in cx.windows() {
         if let Some(window) = window.downcast::<KimboWindow>() {
-            let _ = window.update(cx, |root, _, cx| {
-                root.tabs
-                    .for_each_view(cx, |view, _| view.pane().kill_tree());
-            });
+            window
+                .update(cx, |root, _, cx| {
+                    root.tabs
+                        .for_each_view(cx, |view, _| view.pane().kill_tree());
+                })
+                .ok();
         }
     }
 }
@@ -3528,7 +3540,9 @@ pub(crate) fn ask_quit_in_front(busy: Vec<BusyPane>, cx: &mut App) {
 pub(crate) fn save_all_sessions(cx: &mut App) {
     for window in cx.windows() {
         if let Some(window) = window.downcast::<KimboWindow>() {
-            let _ = window.update(cx, |root, _, cx| root.save_session_blocking(cx));
+            window
+                .update(cx, |root, _, cx| root.save_session_blocking(cx))
+                .ok();
         }
     }
 }

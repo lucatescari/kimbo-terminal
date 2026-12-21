@@ -113,8 +113,8 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body);
+    stream.write_all(head.as_bytes()).ok();
+    stream.write_all(body).ok();
 }
 
 fn handle(mut stream: TcpStream, mode: Mode, port: u16) {
@@ -161,14 +161,16 @@ fn handle(mut stream: TcpStream, mode: Mode, port: u16) {
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body[..body.len() / 2]);
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(&body[..body.len() / 2]).ok();
+            stream.shutdown(std::net::Shutdown::Both).ok();
         }
         Mode::NoLengthExtra => {
             body.extend_from_slice(&[0u8; 100_000]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
-            let _ = stream.write_all(&body);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                .ok();
+            stream.write_all(&body).ok();
         }
         Mode::RedirectOutside => respond(
             &mut stream,
@@ -253,7 +255,7 @@ fn good_download_verifies() {
     let last = events.last().unwrap();
     assert_eq!(last.downloaded, size);
     assert!(events.iter().all(|p| p.total == Some(size)));
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -302,7 +304,7 @@ fn tampered_and_truncated_downloads_never_install() {
     let r = verify_with(file, &release, &test_pubkey(), |_| Err("team".into()));
     assert!(matches!(r, Err(UpdateError::Verify(_))), "{r:?}");
     assert_eq!(files_in(&dir), Vec::<String>::new());
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -324,7 +326,7 @@ fn cancel_removes_the_part() {
     assert!(matches!(r, Err(UpdateError::Cancelled)), "{r:?}");
     assert!(seen >= 1);
     assert_eq!(files_in(&dir), Vec::<String>::new());
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -345,7 +347,7 @@ fn redirect_outside_allowlist_is_refused() {
     // Production settings refuse plain http before connecting.
     let r = fetch_manifest_with(&server.url("latest.json"), &Net::github());
     assert!(r.is_err(), "{r:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A body past the manifest's size with no Content-Length is cut off while
@@ -365,7 +367,7 @@ fn streaming_size_cap_stops_a_body_with_no_length() {
         )))
     );
     assert_eq!(files_in(&dir), Vec::<String>::new());
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A symlink planted at the partial file's path is replaced, never followed:
@@ -385,8 +387,8 @@ fn planted_part_symlink_is_not_followed() {
     let meta = std::fs::symlink_metadata(verified.path()).unwrap();
     assert!(meta.file_type().is_file(), "a real file, not a link");
     assert_eq!(std::fs::read(verified.path()).unwrap(), payload());
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&outside).ok();
 }
 
 #[path = "support/update_server.rs"]

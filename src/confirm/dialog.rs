@@ -338,7 +338,7 @@ impl Render for ConfirmDialog {
         .ring_on_focus()
         .track_focus(&self.cancel)
         .on_click(move |_, cx| {
-            let _ = this.update(cx, |this, cx| this.answer(false, cx));
+            this.update(cx, |this, cx| this.answer(false, cx)).ok();
         });
         let this = cx.entity().downgrade();
         let confirm = button(
@@ -351,7 +351,7 @@ impl Render for ConfirmDialog {
         .ring_on_focus()
         .track_focus(&self.confirm)
         .on_click(move |_, cx| {
-            let _ = this.update(cx, |this, cx| this.answer(true, cx));
+            this.update(cx, |this, cx| this.answer(true, cx)).ok();
         });
         let buttons = div()
             .flex()

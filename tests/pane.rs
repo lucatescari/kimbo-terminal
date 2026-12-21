@@ -273,7 +273,7 @@ fn waker_fires_after_the_last_output() {
     let (tx, rx) = mpsc::channel::<()>();
     let tx = Mutex::new(tx);
     pane.set_waker(Box::new(move || {
-        let _ = tx.lock().unwrap().send(());
+        tx.lock().unwrap().send(()).ok();
     }));
     pane.write(b"printf 'wake-%s\\n' me\n");
     // Redraw on every wake, as the UI does, until the pane goes quiet.
@@ -367,10 +367,11 @@ fn drop_ends_the_shell_and_the_reader() {
 
 /// Kill a process group the test started, if a pane failed to.
 fn kill_group(pid: u32) {
-    let _ = std::process::Command::new("kill")
+    std::process::Command::new("kill")
         .args(["-9", "--", &format!("-{pid}")])
         .stderr(std::process::Stdio::null())
-        .status();
+        .status()
+        .ok();
 }
 
 /// Writes into a program that never reads its input, while it floods
@@ -421,7 +422,7 @@ fn writes_to_a_program_that_never_reads_do_not_block() {
     std::thread::spawn(move || {
         let t = Instant::now();
         drop(pane);
-        let _ = tx.send(t.elapsed());
+        tx.send(t.elapsed()).ok();
     });
     match rx.recv_timeout(Duration::from_secs(5)) {
         Ok(took) => assert!(took < Duration::from_secs(3), "drop took {took:?}"),
@@ -512,11 +513,11 @@ fn waker_may_set_a_new_waker() {
     let second = Mutex::new(tx);
     let second = Arc::new(second);
     pane.set_waker(Box::new(move || {
-        let _ = first.lock().unwrap().send(1);
+        first.lock().unwrap().send(1).ok();
         if let Some(pane) = weak.upgrade() {
             let second = second.clone();
             pane.set_waker(Box::new(move || {
-                let _ = second.lock().unwrap().send(2);
+                second.lock().unwrap().send(2).ok();
             }));
         }
     }));

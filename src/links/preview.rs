@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn fifo_is_refused_without_blocking() {
         let dir = std::env::temp_dir().join(format!("kimbo-preview-fifo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("temp dir");
         let fifo = dir.join("shot.png");
         let made = std::process::Command::new("/usr/bin/mkfifo")
@@ -332,14 +332,14 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let path = fifo.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(load(&path).map(|_| ()));
+            tx.send(load(&path).map(|_| ())).ok();
         });
         let got = rx.recv_timeout(std::time::Duration::from_secs(1));
         if got.is_err() {
             // Unblock the stuck open so the thread can end.
-            let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+            std::fs::OpenOptions::new().write(true).open(&fifo).ok();
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         assert_eq!(
             got.expect("load returned within 1 s"),
             Err(PreviewError::NotAFile)
@@ -433,7 +433,7 @@ mod tests {
         let ok = temp_file("ok", &png_header(640, 480));
         assert_eq!(load(&ok).map(|i| i.format), Ok(ImageFormat::Png));
         for p in [bomb, wide, text, big_path, ok] {
-            let _ = std::fs::remove_file(p);
+            std::fs::remove_file(p).ok();
         }
     }
 

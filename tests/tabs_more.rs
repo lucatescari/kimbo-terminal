@@ -38,7 +38,7 @@ impl gpui::Global for TempHome {}
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        std::fs::remove_dir_all(&self.0).ok();
     }
 }
 
@@ -1338,7 +1338,9 @@ async fn quit_and_restore(
     vcx.update(|window, cx| window.dispatch_action(Box::new(kimbo::Quit), cx));
     vcx.run_until_parked();
     assert!(own.join("session.json").exists(), "Quit wrote the session");
-    let _ = handle.update(cx, |_, window, _| window.remove_window());
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
     cx.run_until_parked();
     cx.update(|cx| {
         cx.set_global(kimbo::startup::Startup::load(

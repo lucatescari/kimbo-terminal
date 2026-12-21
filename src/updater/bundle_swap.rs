@@ -76,7 +76,7 @@ pub fn preflight(bundle: &Path) -> Result<(), UpdateError> {
     let probe = parent.join(format!(".kimbo-write-probe-{}", std::process::id()));
     match std::fs::create_dir(&probe) {
         Ok(()) => {
-            let _ = std::fs::remove_dir(&probe);
+            std::fs::remove_dir(&probe).ok();
             Ok(())
         }
         Err(e) => Err(install_error(format!(
@@ -118,7 +118,7 @@ pub fn swap_and_clean(
     let keep = result.is_err() && !whole;
     if !keep {
         if let Some(dir) = staged.parent() {
-            let _ = std::fs::remove_dir_all(dir);
+            std::fs::remove_dir_all(dir).ok();
         }
     }
     result
@@ -176,7 +176,7 @@ struct DirGuard(Option<PathBuf>);
 impl Drop for DirGuard {
     fn drop(&mut self) {
         if let Some(dir) = self.0.take() {
-            let _ = std::fs::remove_dir_all(dir);
+            std::fs::remove_dir_all(dir).ok();
         }
     }
 }
@@ -271,7 +271,7 @@ pub fn swap_with(
         return match rename_swap(staged, current) {
             Ok(()) => {
                 // `staged` now holds the old bundle.
-                let _ = std::fs::remove_dir_all(staged);
+                std::fs::remove_dir_all(staged).ok();
                 Ok(())
             }
             Err(e) if e.raw_os_error() == Some(ENOTSUP) => {
@@ -304,7 +304,7 @@ pub fn swap_with(
         }
         return Err(disk(e));
     }
-    let _ = std::fs::remove_dir_all(&old);
+    std::fs::remove_dir_all(&old).ok();
     Ok(())
 }
 
@@ -344,10 +344,12 @@ pub fn sweep(cx: &mut App) {
     crate::session::book::SessionSaver::seal(cx);
     for window in cx.windows() {
         if let Some(window) = window.downcast::<KimboWindow>() {
-            let _ = window.update(cx, |root, _, cx| {
-                root.tabs()
-                    .for_each_view(cx, |view, _| view.pane().kill_tree());
-            });
+            window
+                .update(cx, |root, _, cx| {
+                    root.tabs()
+                        .for_each_view(cx, |view, _| view.pane().kill_tree());
+                })
+                .ok();
         }
     }
 }

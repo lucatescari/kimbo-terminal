@@ -144,7 +144,8 @@ impl PageBody for General {
         .track_focus(&self.preview_focus)
         .on_click(move |_, cx| {
             // Settings stays open under the popup.
-            let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::ShowWelcome));
+            view.update(cx, |_, cx| cx.emit(SettingsEvent::ShowWelcome))
+                .ok();
         })
         .into_any_element();
         vec![

@@ -21,6 +21,7 @@ pub mod placement;
 pub mod rich;
 pub mod view;
 
+use crate::log_err::ResultExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -151,7 +152,7 @@ pub fn window_opened(window: AnyWindowHandle, cx: &mut App) {
             let (data, version) = (record.data.clone(), record.current_version.clone());
             cx.background_executor()
                 .spawn(async move {
-                    let _ = pick::write_seen(&data, &version);
+                    pick::write_seen(&data, &version).log_err();
                 })
                 .detach();
         };
@@ -199,9 +200,11 @@ fn show_bubble(
     let Some(handle) = window.downcast::<KimboWindow>() else {
         return;
     };
-    let _ = handle.update(cx, |root, window, cx| {
-        root.show_whats_new_bubble(entries, images, Some(on_close), window, cx)
-    });
+    handle
+        .update(cx, |root, window, cx| {
+            root.show_whats_new_bubble(entries, images, Some(on_close), window, cx)
+        })
+        .ok();
 }
 
 /// Called once when What's new is dismissed.
@@ -217,9 +220,11 @@ fn show(
     let Some(handle) = window.downcast::<KimboWindow>() else {
         return;
     };
-    let _ = handle.update(cx, |root, window, cx| {
-        root.show_whats_new_then(entries, images, on_close, window, cx)
-    });
+    handle
+        .update(cx, |root, window, cx| {
+            root.show_whats_new_then(entries, images, on_close, window, cx)
+        })
+        .ok();
 }
 
 #[cfg(test)]
@@ -229,7 +234,7 @@ mod tests {
     fn temp(tag: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("kimbo-whats-new-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -249,6 +254,6 @@ mod tests {
         std::fs::remove_file(dir.join(crate::data::SESSION_FILE)).unwrap();
         std::fs::create_dir_all(dir.join("themes")).unwrap();
         assert!(!first_run(&data), "a themes folder");
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

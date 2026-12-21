@@ -166,7 +166,7 @@ impl WhatsNewBubble {
         let emit = move |event: BubbleEvent| {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |_, cx| cx.emit(event));
+                this.update(cx, |_, cx| cx.emit(event)).ok();
             }
         };
         let read_all = button(

@@ -196,7 +196,7 @@ mod tests {
 
     fn temp(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("kimbo-themes-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -250,7 +250,7 @@ mod tests {
             let big = load("big", &dd).slug;
             let pipe = load("pipe", &dd).slug;
             let good = load("good", &dd).name;
-            let _ = tx.send((slugs, big, pipe, good));
+            tx.send((slugs, big, pipe, good)).ok();
         });
         let (slugs, big, pipe, good) = rx
             .recv_timeout(std::time::Duration::from_secs(5))

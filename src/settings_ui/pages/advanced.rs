@@ -155,7 +155,7 @@ fn cli_action(
                 row.status = status;
                 row.busy = false;
             }
-            let _ = view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |_, cx| cx.notify()).ok();
             if let Err(error) = result {
                 let message = if install {
                     "Couldn't install the command line tool"

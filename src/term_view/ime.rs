@@ -385,9 +385,11 @@ impl InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let _ = self.view.update(cx, |view, cx| {
-            view.replace_text_in_range(replacement_range, text, window, cx)
-        });
+        self.view
+            .update(cx, |view, cx| {
+                view.replace_text_in_range(replacement_range, text, window, cx)
+            })
+            .ok();
     }
 
     fn replace_and_mark_text_in_range(
@@ -398,21 +400,23 @@ impl InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let _ = self.view.update(cx, |view, cx| {
-            view.replace_and_mark_text_in_range(
-                range_utf16,
-                new_text,
-                new_selected_range,
-                window,
-                cx,
-            )
-        });
+        self.view
+            .update(cx, |view, cx| {
+                view.replace_and_mark_text_in_range(
+                    range_utf16,
+                    new_text,
+                    new_selected_range,
+                    window,
+                    cx,
+                )
+            })
+            .ok();
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
-        let _ = self
-            .view
-            .update(cx, |view, cx| view.unmark_text(window, cx));
+        self.view
+            .update(cx, |view, cx| view.unmark_text(window, cx))
+            .ok();
     }
 
     fn bounds_for_range(

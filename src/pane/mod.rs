@@ -327,7 +327,7 @@ impl Pane {
             Queued::Written => true,
             Queued::Pending => {
                 // The reader may be asleep polling for output only.
-                let _ = (&*self.wake_tx).write(&[1]);
+                (&*self.wake_tx).write_all(&[1]).ok();
                 true
             }
         }
@@ -577,7 +577,7 @@ impl PaneHandle {
         let queued = queue_engine_replies(&self.shared, &self.pty, &mut **engine);
         parking_lot::MutexGuard::unlock_fair(engine);
         if matches!(queued, Queued::Pending) {
-            let _ = (&*self.wake_tx).write(&[1]);
+            (&*self.wake_tx).write_all(&[1]).ok();
         }
         out
     }
@@ -619,7 +619,7 @@ impl Drop for EngineGuard<'_> {
         drop(engine);
         if matches!(queued, Queued::Pending) {
             // The reader may be asleep polling for output only.
-            let _ = (&*self.pane.wake_tx).write(&[1]);
+            (&*self.pane.wake_tx).write_all(&[1]).ok();
         }
     }
 }
@@ -750,7 +750,7 @@ impl Drop for Pane {
     /// for the PTY lock.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        let _ = (&*self.wake_tx).write(&[1]);
+        (&*self.wake_tx).write_all(&[1]).ok();
         self.killer.kill_tree();
         let Some(reader) = self.reader.take() else {
             return;
@@ -760,7 +760,7 @@ impl Drop for Pane {
             std::thread::sleep(Duration::from_millis(2));
         }
         if reader.is_finished() {
-            let _ = reader.join();
+            reader.join().ok();
         } else {
             // It keeps its own reference to the PTY, so the fd it reads
             // stays open until it ends.

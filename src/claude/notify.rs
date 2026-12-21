@@ -267,19 +267,21 @@ fn focus_pane(cx: &mut App, pane: PaneId, activate: bool) {
     let Some((handle, _)) = find_pane(cx, pane) else {
         return;
     };
-    let _ = handle.update(cx, |root, window, cx| {
-        if activate {
-            window.activate_window();
-        }
-        let tabs = root.tabs();
-        let Some(ix) = (0..tabs.len()).find(|&ix| tabs.panes(ix).ids().contains(&pane)) else {
-            return;
-        };
-        if tabs.active() != ix {
-            root.activate_tab(ix, window, cx);
-        }
-        root.focus_pane(pane, window, cx);
-    });
+    handle
+        .update(cx, |root, window, cx| {
+            if activate {
+                window.activate_window();
+            }
+            let tabs = root.tabs();
+            let Some(ix) = (0..tabs.len()).find(|&ix| tabs.panes(ix).ids().contains(&pane)) else {
+                return;
+            };
+            if tabs.active() != ix {
+                root.activate_tab(ix, window, cx);
+            }
+            root.focus_pane(pane, window, cx);
+        })
+        .ok();
 }
 
 /// Paints `ev` ([`NotifyRouter::route`] decides whether): for the pane

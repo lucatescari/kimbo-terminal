@@ -110,16 +110,16 @@ pub fn run_cli_to(
             Some("--") => only_folders = true,
             Some("--new-window") => new_window = true,
             Some("-h" | "--help") => {
-                let _ = out.write_all(usage().as_bytes());
+                out.write_all(usage().as_bytes()).ok();
                 return 0;
             }
             Some("-v" | "--version") => {
-                let _ = writeln!(out, "{}", version_line());
+                writeln!(out, "{}", version_line()).ok();
                 return 0;
             }
             _ => {
-                let _ = writeln!(err, "{CLI_NAME}: unknown option: {}", shown(arg));
-                let _ = err.write_all(usage().as_bytes());
+                writeln!(err, "{CLI_NAME}: unknown option: {}", shown(arg)).ok();
+                err.write_all(usage().as_bytes()).ok();
                 return 2;
             }
         }
@@ -132,29 +132,31 @@ pub fn run_cli_to(
     for folder in folders {
         let too_long = |p: &Path| p.as_os_str().len() > crate::os::MAX_PATH_LEN;
         if too_long(&cwd.join(folder)) {
-            let _ = writeln!(
+            writeln!(
                 err,
                 "{CLI_NAME}: path too long (over {} bytes): {}",
                 crate::os::MAX_PATH_LEN,
                 shown(folder)
-            );
+            )
+            .ok();
             failed = true;
             continue;
         }
         match folder_at(cwd, folder) {
             // The app refuses longer paths: say so here, open nothing.
             Some(dir) if too_long(&dir) => {
-                let _ = writeln!(
+                writeln!(
                     err,
                     "{CLI_NAME}: path too long (over {} bytes): {}",
                     crate::os::MAX_PATH_LEN,
                     shown(folder)
-                );
+                )
+                .ok();
                 failed = true;
             }
             Some(dir) => dirs.push(dir),
             None => {
-                let _ = writeln!(err, "{CLI_NAME}: not a folder: {}", shown(folder));
+                writeln!(err, "{CLI_NAME}: not a folder: {}", shown(folder)).ok();
                 failed = true;
             }
         }
@@ -166,11 +168,12 @@ pub fn run_cli_to(
             CliOpen::Folder(dir)
         };
         if let Err(error) = open(&target) {
-            let _ = writeln!(
+            writeln!(
                 err,
                 "{CLI_NAME}: could not open {}: {error}",
                 crate::APP_NAME
-            );
+            )
+            .ok();
             return 1;
         }
     }
@@ -611,7 +614,7 @@ mod tests {
 
     impl Drop for Temp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            std::fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -960,8 +963,8 @@ mod tests {
         let start = Instant::now();
         while child.try_wait().unwrap().is_none() {
             if start.elapsed() > Duration::from_secs(10) {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill().ok();
+                child.wait().ok();
                 return None;
             }
             std::thread::sleep(Duration::from_millis(20));

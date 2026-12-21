@@ -202,7 +202,7 @@ pub fn capture_leaves(
             .name("kimbo-claude-probe".into())
             .spawn(move || {
                 let cwd = cwd.map(|c| c.display().to_string());
-                let _ = tx.send((i, probe(pid, cwd.as_deref())));
+                tx.send((i, probe(pid, cwd.as_deref()))).ok();
             });
         if let Err(error) = spawned {
             log::warn!("claude probe not started: {error}");
@@ -409,6 +409,6 @@ mod tests {
         assert!(leaves.iter().all(|l| l.claude_resume.is_none()));
         assert!(String::from_utf8_lossy(&leaves[1].scrollback).contains("pane-two"));
         drop(panes);
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -61,7 +61,9 @@ async fn open(cx: &mut AsyncApp) -> Result<WindowHandle<KimboWindow>, String> {
 }
 
 fn close(window: WindowHandle<KimboWindow>, cx: &mut AsyncApp) {
-    let _ = window.update(cx, |_, window, _| window.remove_window());
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
 }
 
 async fn wait(cx: &mut AsyncApp, ms: u64) {

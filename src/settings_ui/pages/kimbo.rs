@@ -168,7 +168,7 @@ impl Kimbo {
                 state.install.running = false;
                 state.install.result = Some(result);
             }
-            let _ = view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
     }
@@ -239,7 +239,7 @@ impl Kimbo {
                 s.copy.shown = Some(if ok { COPIED } else { COPY_FAILED });
                 s.copy.generation
             };
-            let _ = view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |_, cx| cx.notify()).ok();
             let state = state.clone();
             let view = view.clone();
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
@@ -251,7 +251,7 @@ impl Kimbo {
                     }
                     s.copy.shown = None;
                 }
-                let _ = view.update(cx, |_, cx| cx.notify());
+                view.update(cx, |_, cx| cx.notify()).ok();
             })
             .detach();
         });

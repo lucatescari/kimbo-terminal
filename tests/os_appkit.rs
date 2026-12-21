@@ -154,7 +154,9 @@ async fn view_accepts_first_mouse(cx: &mut AsyncApp) -> TestResult {
             Ok(())
         })
         .map_err(closed)?;
-    let _ = window.update(cx, |_, window, _| window.remove_window());
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
     result
 }
 
@@ -213,7 +215,9 @@ async fn app_delegate_open_urls_reaches_kimbo(cx: &mut AsyncApp) -> TestResult {
                 })
         });
         if let Some(window) = found {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
             return Ok(());
         }
         if started.elapsed() > Duration::from_secs(10) {
@@ -336,7 +340,9 @@ async fn menu_keys_during_a_confirm_dialog_run_nothing(cx: &mut AsyncApp) -> Tes
         .ok_or("no dialog")?;
     dialog.update(cx, |d, cx| d.answer(false, cx));
     wait(cx, 100).await;
-    let _ = window.update(cx, |_, window, _| window.remove_window());
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
     Ok(())
 }
 
@@ -367,7 +373,9 @@ fn send_reopen(visible: bool) -> TestResult {
 /// when it is minimized), opens none.
 async fn dock_reopen_opens_a_window(cx: &mut AsyncApp) -> TestResult {
     for window in cx.update(|cx| cx.windows()) {
-        let _ = window.update(cx, |_, window, _| window.remove_window());
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
     let started = Instant::now();
     while !cx.update(|cx| cx.windows()).is_empty() {
@@ -399,7 +407,9 @@ async fn dock_reopen_opens_a_window(cx: &mut AsyncApp) -> TestResult {
         return Err(format!("a reopen with a window open left {n} windows"));
     }
     for window in cx.update(|cx| cx.windows()) {
-        let _ = window.update(cx, |_, window, _| window.remove_window());
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
     Ok(())
 }

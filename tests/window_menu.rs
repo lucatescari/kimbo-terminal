@@ -463,7 +463,7 @@ fn main() -> ExitCode {
             let mut failed = false;
             for name in selected {
                 let root = support::test_home("window_menu_dirs").join(name);
-                let _ = std::fs::remove_dir_all(&root);
+                std::fs::remove_dir_all(&root).ok();
                 match run(name, cx, &root).await {
                     Ok(()) => println!("test {name} ... ok"),
                     Err(message) => {
@@ -473,7 +473,9 @@ fn main() -> ExitCode {
                 }
                 let windows = cx.update(|cx| cx.windows());
                 for window in windows {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
                 }
                 wait(cx, 200).await;
             }

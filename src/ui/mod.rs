@@ -339,10 +339,11 @@ pub(crate) fn track_pointer<E: StatefulInteractiveElement>(
     let up = state.downgrade();
     let out = state.downgrade();
     let set = |s: &gpui::WeakEntity<MotionState>, cx: &mut App, f: &dyn Fn(&mut MotionState)| {
-        let _ = s.update(cx, |m, cx| {
+        s.update(cx, |m, cx| {
             f(m);
             cx.notify();
-        });
+        })
+        .ok();
     };
     el.on_hover(move |h, _, cx| {
         let h = *h;
@@ -1294,10 +1295,12 @@ impl RenderOnce for NavFace {
             let state = state.downgrade();
             move |h, _, cx| {
                 let h = *h;
-                let _ = state.update(cx, |m, cx| {
-                    m.hovered = h;
-                    cx.notify();
-                });
+                state
+                    .update(cx, |m, cx| {
+                        m.hovered = h;
+                        cx.notify();
+                    })
+                    .ok();
             }
         })
     }
@@ -1418,11 +1421,12 @@ mod tests {
             div().size_full().p(px(20.0)).child(
                 switch("sw", self.on, self.disabled, "Show welcome").on_toggle(
                     move |new, _, cx| {
-                        let _ = host.update(cx, |h, cx| {
+                        host.update(cx, |h, cx| {
                             h.calls.push(new);
                             h.on = new;
                             cx.notify();
-                        });
+                        })
+                        .ok();
                     },
                 ),
             )
@@ -1487,11 +1491,12 @@ mod tests {
                     self.selected,
                 )
                 .on_select(move |v, _, cx| {
-                    let _ = host.update(cx, |h, cx| {
+                    host.update(cx, |h, cx| {
                         h.selected = v;
                         h.calls += 1;
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }),
             )
         }

@@ -298,7 +298,8 @@ fn check_channel(cx: &mut App, channel: Channel, force: bool, allow_downgrade: b
     let spawned = std::thread::Builder::new()
         .name("kimbo-updater-check".into())
         .spawn(move || {
-            let _ = tx.send_blocking(fetch_release(&env, channel, allow_downgrade));
+            tx.send_blocking(fetch_release(&env, channel, allow_downgrade))
+                .ok();
         });
     if let Err(e) = spawned {
         set_status(cx, UpdateUi::Failed(UpdateError::Offline(e.to_string())));
@@ -432,7 +433,7 @@ pub fn start_install(cx: &mut App) {
         .name("kimbo-updater-install".into())
         .spawn(move || {
             let send = |step| {
-                let _ = tx.send_blocking(step);
+                tx.send_blocking(step).ok();
             };
             let last = match install_steps(&env, &work, target, &cancel, &send) {
                 Ok(step) => step,
@@ -503,7 +504,7 @@ fn install_steps(
         &env.net,
     )?;
     if cancel.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_file(unverified.path());
+        std::fs::remove_file(unverified.path()).ok();
         return Err(UpdateError::Cancelled);
     }
     send(Step::Verifying);
@@ -537,7 +538,7 @@ fn install_app(
         };
         bundle_swap::install(&verified, &bundle, env.apple_check, &expect).map(|()| bundle)
     });
-    let _ = std::fs::remove_file(verified.path());
+    std::fs::remove_file(verified.path()).ok();
     result.map(Step::Swapped)
 }
 

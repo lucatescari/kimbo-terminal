@@ -478,7 +478,7 @@ fn thumbnail_drawn_above_the_link() {
             image.origin.y + image.size.height < first_row_top,
             "{slug}: the thumbnail {image:?} is not above row 5 at {first_row_top:?}"
         );
-        let _ = std::fs::remove_file(&file);
+        std::fs::remove_file(&file).ok();
     }
 }
 

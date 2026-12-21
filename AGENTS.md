@@ -90,6 +90,11 @@ and safe.
 - **A test instance needs its own home.** Run a second Kimbo with both
   `HOME` and `CFFIXED_USER_HOME` pointing at a temporary folder, or it reads
   and overwrites the real settings and tabs.
+- **Never drop a `Result` silently.** `let _ =` on one is a clippy error.
+  Write `.ok()` for a failure that is expected and means nothing (a
+  window that closed, a temp file already gone) and `.log_err()`
+  (`crate::log_err::ResultExt`) for one worth knowing: it logs the error
+  with the caller's file and line.
 - **Menu items take their shortcuts from the live keymap** (`src/menus.rs`,
   `src/keys/`). A key that no menu item claims can fall through to a
   macOS default, so ⌘W or ⌘Q would act on their own.

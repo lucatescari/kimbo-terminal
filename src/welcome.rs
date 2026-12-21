@@ -287,18 +287,20 @@ impl Render for WelcomeView {
         .text_color(TokenKey::Fg2)
         .track_focus(&self.never)
         .on_click(move |_, cx| {
-            let _ = this.update(cx, |_, cx| {
+            this.update(cx, |_, cx| {
                 cx.emit(WelcomeEvent::Dismiss { never_again: true })
-            });
+            })
+            .ok();
         });
         let this = cx.entity().downgrade();
         let ok = button("welcome-ok-button", OK, ButtonKind::Primary, BUTTON_HEIGHT)
             .pad_x(OK_PAD_X)
             .track_focus(&self.ok)
             .on_click(move |_, cx| {
-                let _ = this.update(cx, |_, cx| {
+                this.update(cx, |_, cx| {
                     cx.emit(WelcomeEvent::Dismiss { never_again: false })
-                });
+                })
+                .ok();
             });
         let buttons = div()
             .flex()

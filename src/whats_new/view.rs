@@ -185,11 +185,12 @@ impl WhatsNewView {
                         .background_executor()
                         .spawn(async move { images(&src) })
                         .await;
-                    let _ = this.update(cx, |this, cx| {
+                    this.update(cx, |this, cx| {
                         let picture = got.map_or(Picture::Failed, Picture::Ready);
                         this.pictures.insert((n, k), picture);
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 }));
             }
         }
@@ -212,7 +213,8 @@ impl WhatsNewView {
         let close = icon_button("whats-new-close", Icon::Close, CLOSE_SIZE, CLOSE)
             .radius(RADIUS_PILL)
             .on_click(move |_, cx| {
-                let _ = this.update(cx, |_, cx| cx.emit(WhatsNewEvent::Dismiss));
+                this.update(cx, |_, cx| cx.emit(WhatsNewEvent::Dismiss))
+                    .ok();
             });
         let missed = self
             .missed
@@ -359,7 +361,8 @@ impl WhatsNewView {
         .ring_on_focus()
         .track_focus(&self.ok)
         .on_click(move |_, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(WhatsNewEvent::Dismiss));
+            this.update(cx, |_, cx| cx.emit(WhatsNewEvent::Dismiss))
+                .ok();
         });
         let changelog = button(
             "whats-new-changelog",
