@@ -1,7 +1,4 @@
-use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
 
 use crate::keybindings::KeybindingSet;
 
@@ -192,53 +189,6 @@ impl Default for WelcomeConfig {
     }
 }
 
-impl AppConfig {
-    /// Returns the default configuration directory (~/Library/Application Support/kimbo/ on macOS).
-    pub fn config_dir() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("~/.config"))
-            .join("kimbo")
-    }
-
-    /// Returns the default configuration file path (~/Library/Application Support/kimbo/config.toml).
-    pub fn config_path() -> PathBuf {
-        Self::config_dir().join("config.toml")
-    }
-
-    /// Loads the configuration from the default path.
-    /// Returns the default configuration if the file does not exist.
-    pub fn load() -> Result<Self> {
-        let path = Self::config_path();
-        if !path.exists() {
-            log::info!("Config file not found at {:?}, using defaults", path);
-            return Ok(Self::default());
-        }
-        Self::load_from(&path)
-    }
-
-    /// Loads the configuration from a specific file path.
-    pub fn load_from(path: &PathBuf) -> Result<Self> {
-        let content = fs::read_to_string(path)
-            .with_context(|| format!("Failed to read config from {:?}", path))?;
-        let config: AppConfig = toml::from_str(&content)
-            .with_context(|| format!("Failed to parse config from {:?}", path))?;
-        Ok(config)
-    }
-
-    /// Saves the configuration to the default path, creating directories as needed.
-    pub fn save(&self) -> Result<()> {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create config directory {:?}", parent))?;
-        }
-        let content = toml::to_string_pretty(self).context("Failed to serialize config to TOML")?;
-        fs::write(&path, content)
-            .with_context(|| format!("Failed to write config to {:?}", path))?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,29 +296,6 @@ scan_dirs = ["~/Code", "~/Work"]
         assert_eq!(parsed.scrollback.lines, config.scrollback.lines);
         assert_eq!(parsed.cursor.style, config.cursor.style);
         assert_eq!(parsed.cursor.blink, config.cursor.blink);
-    }
-
-    #[test]
-    fn test_load_from_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("config.toml");
-
-        let toml_str = r#"
-[font]
-family = "Monaco"
-size = 18.0
-
-[theme]
-name = "kimbo-dark"
-"#;
-        std::fs::write(&config_path, toml_str).unwrap();
-
-        let path = config_path.to_path_buf();
-        let config = AppConfig::load_from(&path).unwrap();
-        assert_eq!(config.font.family, "Monaco");
-        assert_eq!(config.font.size, 18.0);
-        assert_eq!(config.theme.name, "kimbo-dark");
-        assert_eq!(config.scrollback.lines, 10_000);
     }
 
     #[test]

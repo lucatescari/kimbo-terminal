@@ -440,32 +440,6 @@ impl PtySession {
         }
     }
 
-    /// Blocking read from the PTY. Intended for use in a dedicated reader thread.
-    /// Temporarily removes `O_NONBLOCK` for the duration of the read, then restores it.
-    pub fn read_blocking(&self, buf: &mut [u8]) -> io::Result<usize> {
-        let fd = self.master_fd.as_raw_fd();
-
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        if flags < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let blocking_flags = flags & !libc::O_NONBLOCK;
-        if unsafe { libc::fcntl(fd, libc::F_SETFL, blocking_flags) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-
-        let ret = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-
-        // Restore O_NONBLOCK regardless of read result
-        let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
-
-        if ret < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(ret as usize)
-        }
-    }
-
     /// Resize the PTY via `ioctl(TIOCSWINSZ)`.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let fd = self.master_fd.as_raw_fd();

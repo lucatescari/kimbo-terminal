@@ -5,8 +5,7 @@ pub use terminal::{PtyKiller, PtyOptions, PtySession};
 mod coalesce;
 #[cfg(unix)]
 pub use coalesce::{
-    read_coalesced, read_coalesced_nonblocking, wait_readable, wait_readable_any, wait_ready_any,
-    FdReady,
+    read_coalesced_nonblocking, wait_readable, wait_readable_any, wait_ready_any, FdReady,
 };
 
 pub mod claude_session;
