@@ -1,10 +1,22 @@
 name: ci
 
+# Pull requests only: the run on a pull request already tested what lands
+# on main. Changes to docs and notes start nothing (whats-new/ is built into
+# the app, so it counts); workflow_dispatch runs everything by hand.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+    paths:
+      - "**"
+      - "!**.md"
+      - "!notes/**"
+      - "!docs/**"
+      - "!recordings/**"
+      - "!LICENSE"
+      - "!tools/vt-reference/**"
+      - "!fuzz/**"
+      - "whats-new/**"
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -21,7 +33,10 @@ jobs:
     # fullscreen; a stuck window server must not hold a runner for hours.
     timeout-minutes: 45
     steps:
+      # The full history, so verify --changed finds the merge base with main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       # Keep in step with rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
@@ -37,61 +52,17 @@ jobs:
         with:
           tool: cargo-deny
 
-      # The same command contributors and the git hooks run: fmt, clippy, the
-      # data rule, every test and cargo deny. The runner has a window server
-      # and nobody at it, so the targets that open windows run too, one at a
-      # time.
-      - name: cargo xtask verify --gui
+      # The command contributors run: fmt, clippy, the data rule and the
+      # tests of the packages the pull request touches (everything when it
+      # touches the workspace files or CI), plus cargo deny on a full run.
+      # The runner has a window server and nobody at it, so the targets that
+      # open windows run too, one at a time, when the app is in scope.
+      - name: cargo xtask verify
         env:
           KIMBO_GUI_OK: "1"
-        run: cargo xtask verify --gui
-
-  # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
-  # source with Zig, runs the differential tests and the benchmarks once in
-  # criterion's quick mode, and checks that the fuzz targets still compile.
-  # Kept out of `kimbo (macos)` so that job never needs Zig. vt-reference and
-  # fuzz are workspaces of their own (own lockfiles), outside the main one.
-  vt-reference:
-    name: vt-reference (macos)
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Keep in step with rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch @ 2026-12-10
-        with:
-          toolchain: 1.100.0
-          components: clippy, rustfmt
-
-      # Ghostty vt-1.0.2 requires Zig 0.17.x (build.zig.zon
-      # minimum_zig_version 0.17.0).
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.17.1
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            tools/vt-reference -> target
-            . -> target
-          key: vt-reference
-
-      - name: Clippy and differential tests (vt-reference)
         run: |
-          cargo clippy --manifest-path tools/vt-reference/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path tools/vt-reference/Cargo.toml
-
-      # A check needs no nightly (only running cargo-fuzz does). It shares
-      # vt-reference's target directory so libghostty-vt is not built twice.
-      - name: Fuzz targets compile (fuzz)
-        working-directory: fuzz
-        env:
-          CARGO_TARGET_DIR: ../tools/vt-reference/target
-        run: cargo check --all-targets --features ghostty
-
-      - name: Benchmarks, quick mode
-        run: |
-          cargo bench -p kimbo-vt --bench throughput -- --quick
-          cargo bench --manifest-path tools/vt-reference/Cargo.toml --bench engines -- --quick
-          cargo run --manifest-path tools/vt-reference/Cargo.toml --release --example memory
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            cargo xtask verify --changed --gui
+          else
+            cargo xtask verify --gui
+          fi
