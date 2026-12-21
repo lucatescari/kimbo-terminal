@@ -15,7 +15,9 @@ pub use derive::{
     base_tokens, derive_rule, infer_base, resolve, SURFACE_STEPS_DARK, SURFACE_STEPS_LIGHT,
     TEXT_STEPS_DARK, TEXT_STEPS_LIGHT,
 };
-pub use format::{parse, Format, ParseWarning, SparseTheme, LEGACY_KEY_MAP, LEGACY_UNUSED_KEYS};
+pub use format::{
+    parse, Format, ParseError, ParseWarning, SparseTheme, LEGACY_KEY_MAP, LEGACY_UNUSED_KEYS,
+};
 pub use settings::{
     own_config_with_theme, read_layered, Corner, LookSettings, MascotSettings, TerminalFont, GEIST,
     GEIST_MONO, JETBRAINS_MONO,

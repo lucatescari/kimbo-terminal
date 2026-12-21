@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 use super::color::Color;
@@ -103,12 +102,24 @@ fn read_color(
     }
 }
 
+/// Why a theme file could not be read.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParseError {
+    #[error("not JSON: {0}")]
+    NotJson(serde_json::Error),
+    #[error("theme file is not a JSON object")]
+    NotAnObject,
+    #[error("theme file has neither 'tokens' nor 'colors'")]
+    NoColors,
+}
+
 /// Detects the format (an object with `tokens` is new, one with `colors` is
 /// legacy, both: new wins) and returns only what the file set.
-pub fn parse(bytes: &[u8]) -> Result<SparseTheme> {
-    let root: Value = serde_json::from_slice(bytes).map_err(|e| anyhow!("not JSON: {e}"))?;
+pub fn parse(bytes: &[u8]) -> Result<SparseTheme, ParseError> {
+    let root: Value = serde_json::from_slice(bytes).map_err(ParseError::NotJson)?;
     if !root.is_object() {
-        bail!("theme file is not a JSON object");
+        return Err(ParseError::NotAnObject);
     }
     let new_map = root.get("tokens").and_then(Value::as_object);
     let legacy_map = root.get("colors").and_then(Value::as_object);
@@ -146,7 +157,7 @@ pub fn parse(bytes: &[u8]) -> Result<SparseTheme> {
         }
         declared_base = parse_base(root.get("type"));
     } else {
-        bail!("theme file has neither 'tokens' nor 'colors'");
+        return Err(ParseError::NoColors);
     }
 
     let base = declared_base.unwrap_or_else(|| match set.get(&TokenKey::Bg) {
@@ -180,6 +191,22 @@ fn parse_base(v: Option<&Value>) -> Option<Base> {
 mod tests {
     use super::*;
     use crate::look::derive::resolve;
+
+    #[test]
+    fn unreadable_files_say_why() {
+        let not_json = parse(b"{").unwrap_err();
+        assert!(matches!(not_json, ParseError::NotJson(_)));
+        assert!(not_json.to_string().starts_with("not JSON: "));
+        let array = parse(b"[]").unwrap_err();
+        assert!(matches!(array, ParseError::NotAnObject));
+        assert_eq!(array.to_string(), "theme file is not a JSON object");
+        let empty = parse(b"{}").unwrap_err();
+        assert!(matches!(empty, ParseError::NoColors));
+        assert_eq!(
+            empty.to_string(),
+            "theme file has neither 'tokens' nor 'colors'"
+        );
+    }
 
     fn c(s: &str) -> Color {
         Color::parse(s).unwrap()
