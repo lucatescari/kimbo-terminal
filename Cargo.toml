@@ -32,7 +32,6 @@ serde_json = "1"
 anyhow = "1"
 dirs = "7"
 log = "0.4"
-ureq = "3"
 
 # Every package inherits these ([lints] workspace = true). A lint joins here
 # only once the whole workspace passes it. A suppression names its reason:

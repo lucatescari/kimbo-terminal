@@ -437,21 +437,6 @@ impl Key {
         })
     }
 
-    /// Whether this is one of the eight modifier keys.
-    pub fn is_modifier(self) -> bool {
-        matches!(
-            self,
-            Key::ShiftLeft
-                | Key::ShiftRight
-                | Key::ControlLeft
-                | Key::ControlRight
-                | Key::AltLeft
-                | Key::AltRight
-                | Key::MetaLeft
-                | Key::MetaRight
-        )
-    }
-
     pub fn is_keypad(self) -> bool {
         (Key::Numpad0 as u8..=Key::NumpadPageDown as u8).contains(&(self as u8))
     }

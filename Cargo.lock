@@ -3041,7 +3041,6 @@ dependencies = [
 name = "kimbo-claude-notify"
 version = "0.1.0"
 dependencies = [
- "libc",
  "serde_json",
  "tempfile",
 ]
@@ -3061,13 +3060,11 @@ name = "kimbo-config"
 version = "2.0.1"
 dependencies = [
  "anyhow",
- "dirs 7.0.0",
  "log",
  "serde",
  "serde_json",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
- "ureq",
 ]
 
 [[package]]
@@ -3097,11 +3094,8 @@ dependencies = [
 name = "kimbo-workspace"
 version = "2.0.1"
 dependencies = [
- "anyhow",
  "dirs 7.0.0",
- "serde",
  "tempfile",
- "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
