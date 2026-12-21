@@ -56,7 +56,7 @@ Rules for tests, for people and coding agents alike:
 cargo xtask verify --changed
 ```
 
-It runs fmt, clippy, the data rule and the tests of the packages your change touches. Then:
+It runs fmt, clippy, the data rule and the tests of the packages your change touches. To run it on its own, install the git hooks once with `cargo xtask install-hooks`: pre-commit then checks fmt and clippy, and pre-push runs the tests of what changed. CI runs `cargo xtask verify --gui`, every check and every target. Then:
 
 - one fix or feature per pull request
 - a test for new behaviour, and for a bug fix a test that failed before it

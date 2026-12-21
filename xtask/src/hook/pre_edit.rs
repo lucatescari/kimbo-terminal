@@ -1,6 +1,6 @@
 //! PreToolUse on Edit|Write|MultiEdit|NotebookEdit: blocks edits to what
 //! decides what the checks enforce (lint and deny configs, the hook
-//! settings, the git hooks): those are the person's. Records every other
+//! settings): those are the person's. Records every other
 //! edited file for the stop hook.
 
 use std::path::Path;
@@ -18,9 +18,6 @@ fn protected(rel: &Path) -> Option<&'static str> {
     }
     if rel == Path::new(".claude/settings.json") {
         return Some("the Claude Code hook settings");
-    }
-    if rel.starts_with(".githooks") {
-        return Some("a git hook");
     }
     None
 }
@@ -54,7 +51,6 @@ mod tests {
             "deny.toml",
             "crates/kimbo-vt/rustfmt.toml",
             ".claude/settings.json",
-            ".githooks/pre-commit",
         ] {
             assert!(protected(Path::new(file)).is_some(), "{file}");
         }

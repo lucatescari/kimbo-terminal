@@ -33,21 +33,18 @@ jobs:
         with:
           workspaces: ". -> target"
 
-      - name: Rustfmt, clippy and tests
-        run: |
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          scripts/check-data-rule.sh
-          cargo test --workspace
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-deny
 
-      # The alacritty_terminal safety-net engine is behind a feature the
-      # step above does not build: lint it and run its conformance and pane
-      # tests.
-      - name: Safety-net engine (engine-alacritty feature)
-        run: |
-          cargo clippy --features engine-alacritty --all-targets -- -D warnings
-          cargo test --features engine-alacritty --test engine_alacritty
-          KIMBO_ENGINE=alacritty cargo test --features engine-alacritty --test pane
+      # The same command contributors and the git hooks run: fmt, clippy, the
+      # data rule, every test and cargo deny. The runner has a window server
+      # and nobody at it, so the targets that open windows run too, one at a
+      # time.
+      - name: cargo xtask verify --gui
+        env:
+          KIMBO_GUI_OK: "1"
+        run: cargo xtask verify --gui
 
   # kimbo-vt against Ghostty: builds libghostty-vt (Ghostty vt-1.0.2) from
   # source with Zig, runs the differential tests and the benchmarks once in

@@ -21,6 +21,27 @@ failed steps are kept in `target/xtask-logs/`. Per change, run
 `verify --changed`. Run `test-all.sh` once before merging a larger change,
 only with nobody at the machine (see below).
 
+## Hooks: checks while you work
+
+Claude Code runs the hooks in `.claude/settings.json` (`cargo xtask hook`):
+
+- after each edit of a Rust file: rustfmt, and the added lines are checked
+  for a suppression without a reason, `unsafe` without `// SAFETY:` and an
+  em dash in a string;
+- before a turn ends: fmt, clippy, the data rule and the lib tests of the
+  packages you edited, plus edited headless test targets; tests that lost
+  assertions or gained `#[ignore]`, and a looser lint table, are flagged;
+- on shell commands: `--no-verify`, CI skip markers, pushes to `main`, and
+  window-opening test targets or `cargo run` without `KIMBO_GUI_OK=1` are
+  blocked;
+- the lint and deny configs and the hook settings can't be edited: fix the
+  code, or tell the person what you would change.
+
+A block explains itself. Fix the cause; never route around a hook.
+`KIMBO_HOOKS=off` turns them off for a person who needs to.
+`cargo xtask install-hooks` adds git hooks for people: pre-commit runs
+`verify --changed --fast`, pre-push `verify --changed`.
+
 ## Testing: prove the behaviour, not the call
 
 A green run proves only what the tests look at.
