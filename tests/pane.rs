@@ -698,3 +698,29 @@ fn query_behind_an_unanswered_image_is_answered() {
         "the cursor position reply did not reach the program: {rows:#?}"
     );
 }
+
+/// Dropping a pane whose program floods output returns at once: Drop wakes
+/// the reader through its pipe, so the caller (the UI thread, when a tab
+/// closes) never waits out the reader's bounded join.
+#[test]
+fn drop_returns_at_once_while_the_program_floods() {
+    let _flood = one_flood_at_a_time();
+    for round in 0..3 {
+        let pane = spawn(
+            "dropflood",
+            Some(&["sh", "-c", "yes 'kimbo flood line with some width to it'"]),
+        );
+        let probe = pane.reader_probe();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pane.bytes_fed() < 4 << 20 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(pane.bytes_fed() >= 4 << 20, "the flood never reached 4 MiB");
+        let started = Instant::now();
+        drop(pane);
+        let took = started.elapsed();
+        println!("round {round}: drop took {took:?}");
+        assert!(probe.finished(), "reader outlived the pane");
+        assert!(took < Duration::from_millis(100), "drop took {took:?}");
+    }
+}
