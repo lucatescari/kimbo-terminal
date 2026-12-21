@@ -132,7 +132,7 @@ mod names {
         texts.push(crate::window::window_title("src"));
         texts.push(crate::window::window_title(""));
         texts.push(crate::cli::version_line());
-        texts.push(crate::os::ask_body(Path::new("/tmp/x")));
+        texts.push(crate::window::open_requests::ask_body(Path::new("/tmp/x")));
         let quit = crate::confirm::copy_for(crate::confirm::ConfirmKind::Quit, &[]);
         texts.push(quit.title);
         texts.push(quit.body);

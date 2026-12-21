@@ -23,7 +23,7 @@ use kimbo_claude::{run_shell_with_deadline, ClaudeStatus};
 use serde::Deserialize;
 
 use super::ClaudeHome;
-use crate::panes::PaneId;
+use kimbo_core::panes::PaneId;
 
 /// Cap on one `ps` snapshot.
 pub const PROBE_BUDGET: Duration = Duration::from_millis(500);

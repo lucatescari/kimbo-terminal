@@ -30,7 +30,6 @@ use gpui::{AnyWindowHandle, App, Global, Task};
 use crate::data::DataPaths;
 use crate::updater::download::Net;
 use crate::updater::Channel;
-use crate::window::KimboWindow;
 use notes::Entry;
 use view::ImageLoader;
 
@@ -189,6 +188,25 @@ pub fn open_latest(window: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
+/// How the shell shows What's new in a window: the bubble next to the
+/// badge, and the full dialog. Registered with [`set_presenter`].
+#[derive(Clone, Copy)]
+pub struct Presenter {
+    pub bubble: ShowFn,
+    pub dialog: ShowFn,
+}
+
+/// Shows the entries in the window; `OnClose` is called once when the
+/// user dismisses them.
+pub type ShowFn = fn(AnyWindowHandle, Vec<Entry>, ImageLoader, Option<OnClose>, &mut App);
+
+impl Global for Presenter {}
+
+/// Registers how What's new shows. Without one nothing shows.
+pub fn set_presenter(cx: &mut App, presenter: Presenter) {
+    cx.set_global(presenter);
+}
+
 /// After an update: the bubble next to the badge.
 fn show_bubble(
     window: AnyWindowHandle,
@@ -197,14 +215,9 @@ fn show_bubble(
     on_close: OnClose,
     cx: &mut App,
 ) {
-    let Some(handle) = window.downcast::<KimboWindow>() else {
-        return;
-    };
-    handle
-        .update(cx, |root, window, cx| {
-            root.show_whats_new_bubble(entries, images, Some(on_close), window, cx)
-        })
-        .ok();
+    if let Some(presenter) = cx.try_global::<Presenter>().copied() {
+        (presenter.bubble)(window, entries, images, Some(on_close), cx);
+    }
 }
 
 /// Called once when What's new is dismissed.
@@ -217,14 +230,9 @@ fn show(
     on_close: Option<OnClose>,
     cx: &mut App,
 ) {
-    let Some(handle) = window.downcast::<KimboWindow>() else {
-        return;
-    };
-    handle
-        .update(cx, |root, window, cx| {
-            root.show_whats_new_then(entries, images, on_close, window, cx)
-        })
-        .ok();
+    if let Some(presenter) = cx.try_global::<Presenter>().copied() {
+        (presenter.dialog)(window, entries, images, on_close, cx);
+    }
 }
 
 #[cfg(test)]

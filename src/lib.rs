@@ -15,6 +15,7 @@ pub mod data;
 pub mod engine;
 pub mod file_drop;
 pub mod find_bar;
+pub mod host;
 pub mod hud_view;
 pub mod images;
 pub mod keys;
@@ -53,6 +54,7 @@ pub use controls::{WindowControl, WindowControls};
 pub use menus::{app_menus, APP_NAME, USER_AGENT};
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
+pub use window::open_requests::launch;
 pub use window::{
     main_window_options, open_launch_window, open_launch_windows, open_main_window, KimboWindow,
     AUTOSAVE_EVERY,
@@ -89,6 +91,10 @@ pub fn init(cx: &mut App) {
     // A settings change reaches the look, the terminals and the keymap
     // through this, also before (or without) a settings store.
     settings::store::set_applier(cx, settings_apply::apply);
+    // What the services and the open requests need from the windows.
+    host::install(cx, window::host_impl::window_host());
+    whats_new::set_presenter(cx, window::host_impl::whats_new_presenter());
+    os::set_opener(cx, window::open_requests::opener());
     themes::library::ThemeLibrary::init_builtin(cx);
     // Offline until `run` installs the real catalog: tests and `--bench`
     // never reach the network.
@@ -334,7 +340,7 @@ pub fn run() {
         // At a cold launch AppKit hands over the URLs before this runs:
         // they are waiting already, so the launch sees them.
         opens.drain(cx);
-        os::launch(cx).detach();
+        launch(cx).detach();
         opens.start(cx);
         cx.activate(true);
     });

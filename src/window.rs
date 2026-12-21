@@ -17,6 +17,8 @@ use gpui::{
 };
 use kimbo_config::look::TerminalFont;
 
+pub(crate) mod host_impl;
+pub(crate) mod open_requests;
 mod tab_rename_ops;
 mod terminal_menu_ops;
 

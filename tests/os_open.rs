@@ -552,7 +552,7 @@ async fn cold_launch_url_is_replayed(cx: &mut TestAppContext) {
     cx.update(os::begin_launch);
     cx.update(|cx| handle_open_urls(vec![file_url(&dir)], cx));
     assert!(kimbo_windows(cx).is_empty(), "nothing opens before startup");
-    let launched = cx.update(os::launch);
+    let launched = cx.update(kimbo::launch);
     let window = launched.await.expect("the launch window opened");
     cx.run_until_parked();
 
@@ -827,7 +827,7 @@ async fn cold_launch_link_asks_after_the_window(cx: &mut TestAppContext) {
     cx.update(os::begin_launch);
     cx.update(|cx| handle_open_urls(vec![open_url(&dir)], cx));
     assert!(kimbo_windows(cx).is_empty(), "nothing before startup");
-    let window = cx.update(os::launch).await.expect("launch window");
+    let window = cx.update(kimbo::launch).await.expect("launch window");
     cx.run_until_parked();
     assert_eq!(kimbo_windows(cx), vec![window]);
     assert!(

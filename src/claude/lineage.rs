@@ -33,10 +33,9 @@ use serde::Deserialize;
 use super::monitor::{ClaudeMonitor, MonitorEvent};
 use super::probe::session_origin;
 use super::{ClaudeEnv, ClaudeHome};
-use crate::panes::PaneId;
 use crate::settings::model::SplitTarget;
-use crate::toast::Toast;
-use crate::KimboWindow;
+use crate::toast::{self, Toast};
+use kimbo_core::panes::PaneId;
 
 /// Longest `claude agents --json`, or the login shell that looks `claude`
 /// up, may take before its process group is killed.
@@ -617,27 +616,12 @@ fn open_other_side(cx: &mut App, pane: PaneId, event: &LineageEvent) {
         return;
     };
     let target = crate::settings::current(cx).prefs.claude_split_target;
-    for handle in cx.windows() {
-        let Some(handle) = handle.downcast::<KimboWindow>() else {
-            continue;
-        };
-        let holds = handle
-            .read(cx)
-            .is_ok_and(|root| root.tabs().tab_of_pane(pane).is_some());
-        if !holds {
-            continue;
-        }
-        let message = lineage_toast(event, target);
-        handle
-            .update(cx, |root, window, cx| {
-                if root.open_lineage(pane, command, target, window, cx) {
-                    if let Some(message) = message {
-                        root.show_toast(Toast::info(message), cx);
-                    }
-                }
-            })
-            .ok();
+    let message = lineage_toast(event, target);
+    let Some(window) = crate::host::open_lineage(cx, pane, command, target) else {
         return;
+    };
+    if let Some(message) = message {
+        toast::show_in(cx, Some(window), Toast::info(message));
     }
 }
 

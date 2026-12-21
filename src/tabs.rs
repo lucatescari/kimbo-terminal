@@ -68,17 +68,7 @@ use kimbo_config::look::TerminalFont;
 /// frame at 60 Hz).
 const FLASH_REARM: Duration = Duration::from_millis(16);
 
-/// Something that happened in a tab or pane the user has not looked at
-/// since, least to most urgent (the order is the priority).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Badge {
-    /// The bell rang.
-    Bell,
-    /// Claude finished.
-    Stop,
-    /// Claude needs permission.
-    Perm,
-}
+pub use crate::host::Badge;
 
 /// What a tab's dot slot shows, from its Claude activity and its
 /// badge ([`tab_dot`]).

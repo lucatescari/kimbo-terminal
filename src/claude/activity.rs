@@ -183,8 +183,8 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panes::PaneId;
     use kimbo_claude::session::BackgroundJobState;
+    use kimbo_core::panes::PaneId;
 
     // 2026-08-31T12:00:00.000Z
     const NOW: u64 = 1_788_177_600_000;
