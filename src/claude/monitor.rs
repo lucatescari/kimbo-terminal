@@ -22,11 +22,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, AsyncApp, Global, Task};
+use gpui::{App, AppContext as _, AsyncApp, Entity, EventEmitter, Global, Task};
 use kimbo_claude::ClaudeStatus;
 use kimbo_claude_statusline::RateLimits;
 
@@ -93,7 +92,6 @@ pub enum MonitorEvent {
 type StatusAndCwd = (ClaudeStatus, Option<PathBuf>);
 /// The process table under the given pane pids (their descendants only).
 type TableSource = Arc<dyn Fn(&[u32]) -> Option<ProcessTable> + Send + Sync>;
-type Subscriber = Box<dyn FnMut(&MonitorEvent, &mut App)>;
 
 /// What windows show, compared before each update so an unchanged tick
 /// redraws nothing.
@@ -118,7 +116,6 @@ pub struct ClaudeMonitor {
     table_source: TableSource,
     /// `.claude.json`'s account signal, parsed again only when it changed.
     signals: Arc<SignalReader>,
-    subscribers: Rc<RefCell<Vec<Subscriber>>>,
     ticks: Cell<u64>,
     hud_probes: Cell<u64>,
     _poll: Option<Task<()>>,
@@ -133,7 +130,6 @@ impl Default for ClaudeMonitor {
             seen_jobs: RefCell::default(),
             table_source: Arc::new(|roots| Some(read_descendant_table(roots))),
             signals: Arc::default(),
-            subscribers: Rc::default(),
             ticks: Cell::new(0),
             hud_probes: Cell::new(0),
             _poll: None,
@@ -181,15 +177,12 @@ impl ClaudeMonitor {
         cx.global_mut::<ClaudeMonitor>().table_source = Arc::new(move |_| source());
     }
 
-    /// Calls `f` with every [`MonitorEvent`] from now on.
-    pub fn subscribe(cx: &mut App, f: impl FnMut(&MonitorEvent, &mut App) + 'static) {
-        if !cx.has_global::<ClaudeMonitor>() {
-            cx.set_global(ClaudeMonitor::default());
-        }
-        cx.global::<ClaudeMonitor>()
-            .subscribers
-            .borrow_mut()
-            .push(Box::new(f));
+    /// Calls `f` with every [`MonitorEvent`] from now on, for as long as
+    /// the app runs.
+    pub fn subscribe(cx: &mut App, mut f: impl FnMut(&MonitorEvent, &mut App) + 'static) {
+        let events = MonitorEvents::get(cx);
+        cx.subscribe(&events, move |_, event, cx| f(event, cx))
+            .detach();
     }
 
     /// Pane `id`'s Claude session as the HUD tick last saw it.
@@ -618,21 +611,37 @@ fn apply(cx: &mut App, plan: &Plan, found: Found) -> (Vec<MonitorEvent>, Option<
     (events, any_claude)
 }
 
+/// What the monitor's [`MonitorEvent`]s are emitted from.
+struct MonitorEvents;
+
+impl EventEmitter<MonitorEvent> for MonitorEvents {}
+
+/// The app's one [`MonitorEvents`].
+struct MonitorEventsHandle(Entity<MonitorEvents>);
+
+impl Global for MonitorEventsHandle {}
+
+impl MonitorEvents {
+    fn get(cx: &mut App) -> Entity<MonitorEvents> {
+        if let Some(handle) = cx.try_global::<MonitorEventsHandle>() {
+            return handle.0.clone();
+        }
+        let events = cx.new(|_| MonitorEvents);
+        cx.set_global(MonitorEventsHandle(events.clone()));
+        events
+    }
+}
+
 fn send(cx: &mut App, events: Vec<MonitorEvent>) {
     if events.is_empty() {
         return;
     }
-    let subs = cx.global::<ClaudeMonitor>().subscribers.clone();
-    let mut taken = std::mem::take(&mut *subs.borrow_mut());
-    for event in &events {
-        for f in &mut taken {
-            f(event, cx);
+    let emitter = MonitorEvents::get(cx);
+    emitter.update(cx, |_, cx| {
+        for event in events {
+            cx.emit(event);
         }
-    }
-    // Keep any added while sending.
-    let mut current = subs.borrow_mut();
-    taken.append(&mut current);
-    *current = taken;
+    });
 }
 
 async fn poll_loop(cx: &mut AsyncApp) {

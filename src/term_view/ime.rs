@@ -257,7 +257,7 @@ impl EntityInputHandler for TerminalView {
         if self.marked.take().is_some() {
             // A composition's keys were not counted as typed (`key_down`
             // leaves them to the input method): its commit is.
-            crate::mascot::emit(cx, crate::mascot::KimboEvent::Typed);
+            cx.emit(super::TerminalEvent::Typed);
             cx.notify();
         }
         if !self.send_input(text.as_bytes(), cx) {

@@ -14,7 +14,7 @@ pub use motion::OverlayKind;
 pub use skin::{Skin, DEFAULT_SKIN, SKINS};
 pub use sprite::Picture;
 pub use state::{Mood, MoodMachine, IDLE_AFTER};
-pub use view::{emit, Mascot};
+pub use view::Mascot;
 
 /// A moment: milliseconds on any monotonic-enough clock the caller picks
 /// (but fixed per mascot) and the local hour of day (0 to 23).

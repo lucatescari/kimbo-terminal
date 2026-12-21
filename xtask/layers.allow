@@ -22,7 +22,6 @@ settings_ui -> whats_new
 tab_drag -> chrome
 tab_drag -> tabs
 term_view -> chrome
-term_view -> mascot
 themes -> look
 updater -> toast
 welcome -> keys

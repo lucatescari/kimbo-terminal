@@ -349,6 +349,9 @@ pub enum TerminalEvent {
     /// context menu there. The click has already selected the word under
     /// it, or kept the selection it landed in.
     ContextMenu(Point<Pixels>),
+    /// A key the program gets, or a committed composition: the window's
+    /// mascot wakes and counts it.
+    Typed,
 }
 
 /// A pane's grid as a gpui view.
