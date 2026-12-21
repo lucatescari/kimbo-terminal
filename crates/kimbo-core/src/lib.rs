@@ -8,6 +8,7 @@
 pub mod closed_tabs;
 pub mod grid;
 pub mod names;
+pub mod overlays;
 pub mod panes;
 pub mod session;
 pub mod session_record;
