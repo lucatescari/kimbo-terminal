@@ -38,10 +38,11 @@ use crate::session::closed::{
     capture_leaves, probe_claude, ClosedTab, ClosedTabs, CLAUDE_PROBE_BUDGET,
 };
 use crate::session::restore::{fit_bounds, saved_bounds};
+use crate::session::SessionWriter;
 use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, model::SplitTarget, store::SettingsStore};
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
-use crate::startup::{remap_active, SessionWriter, Startup, MAIN_WINDOW};
+use crate::startup::{remap_active, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, Release, TabStrip};
 use crate::tabs::{Badge, PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};

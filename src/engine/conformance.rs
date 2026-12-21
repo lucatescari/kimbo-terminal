@@ -942,7 +942,7 @@ pub fn serialised_history_replays_identically(make: &MakeEngine) {
         a.feed(format!("filler {i}\r\n").as_bytes());
     }
     assert!(a.history_len() > 20, "the rows reach history");
-    let out = crate::session::ansi::serialise(&*a, crate::session::ansi::MAX_PANE_BYTES);
+    let out = crate::engine::ansi::serialise(&*a, crate::engine::ansi::MAX_PANE_BYTES);
     let mut b = make(40, 6);
     b.feed(&out);
     let cursor_y = a.cursor().y as isize;
@@ -970,7 +970,7 @@ pub fn alt_screen_saves_nothing_main_history_returns(make: &MakeEngine) {
         e.feed(format!("line {i}\r\n").as_bytes());
     }
     let text = |e: &dyn TerminalEngine| {
-        String::from_utf8(crate::session::ansi::serialise(e, 1 << 20)).unwrap()
+        String::from_utf8(crate::engine::ansi::serialise(e, 1 << 20)).unwrap()
     };
     let main = text(&*e);
     for i in 1..=10 {
@@ -981,7 +981,7 @@ pub fn alt_screen_saves_nothing_main_history_returns(make: &MakeEngine) {
     }
     e.feed(b"\x1b[?1049h\x1b[Hvim stuff\r\nmore vim");
     assert_eq!(
-        crate::session::ansi::serialise(&*e, 1 << 20),
+        crate::engine::ansi::serialise(&*e, 1 << 20),
         Vec::<u8>::new(),
         "the alternate screen saves nothing"
     );

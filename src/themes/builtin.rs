@@ -4,13 +4,7 @@
 use anyhow::{anyhow, Result};
 use kimbo_config::look::{parse, resolve, LookTheme, Origin, TokenKey, Tokens};
 
-/// Kimbo's built-ins, in the grid's order.
-pub const BUILTIN_SLUGS: [&str; 4] = [
-    "kimbo-dark",
-    "kimbo-light",
-    "kimbo-classic-dark",
-    "kimbo-classic-light",
-];
+pub use kimbo_core::themes::{is_builtin, BUILTIN_SLUGS};
 
 /// The theme for a built-in slug: kimbo-config's two, or a classic file.
 pub fn builtin(slug: &str) -> Option<LookTheme> {
@@ -30,10 +24,6 @@ pub fn builtin(slug: &str) -> Option<LookTheme> {
         origin: Origin::Builtin,
         tokens,
     })
-}
-
-pub fn is_builtin(slug: &str) -> bool {
-    BUILTIN_SLUGS.contains(&slug)
 }
 
 /// The port rule as a pure function: a legacy `colors` theme in, the new

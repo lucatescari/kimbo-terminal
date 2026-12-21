@@ -9,7 +9,7 @@
 
 use gpui::{App, Global};
 
-use crate::settings::model::AppIcon;
+use kimbo_core::settings::AppIcon;
 
 /// The Light artwork, shaped and with macOS's margins, as the Dock draws
 /// it (`scripts/make-app-icon.sh` renders it from the bundle's icon).

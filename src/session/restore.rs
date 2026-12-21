@@ -363,8 +363,8 @@ mod tests {
 
     #[test]
     fn keep_leaves_cuts_the_tree_to_its_first_leaves() {
-        use crate::panes::SplitDirection;
         use crate::session::ShapeNode;
+        use kimbo_core::panes::SplitDirection;
         let l = |c: &str| ShapeNode::leaf(Some(c.into()));
         let tree = ShapeNode::Split {
             direction: SplitDirection::Right,

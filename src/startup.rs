@@ -9,10 +9,10 @@
 
 use std::path::PathBuf;
 
-use crate::data::{DataPaths, OrderedWriter, SESSION_FILE};
+use crate::data::DataPaths;
 use crate::look::sources::look_for;
 use crate::look::{self, Look};
-use crate::session::{self, SessionFile, ShapeNode, WindowEntry};
+use crate::session::{SessionFile, ShapeNode, WindowEntry};
 use crate::settings::model::{OpenOnLaunch, Settings};
 
 /// The window session `session_tabs` reads and `save_session` writes.
@@ -99,52 +99,6 @@ pub fn install(cx: &mut gpui::App, startup: Startup) {
     cx.set_global(startup);
 }
 
-/// Writes session snapshots off the UI thread, one at a time, newest wins
-/// (an [`OrderedWriter`] for `session.json`).
-#[derive(Clone)]
-pub struct SessionWriter {
-    inner: OrderedWriter,
-}
-
-impl SessionWriter {
-    pub fn new(data: DataPaths) -> Self {
-        SessionWriter {
-            inner: OrderedWriter::new(data, SESSION_FILE),
-        }
-    }
-
-    /// Takes a number for the next write (on the UI thread, in order).
-    pub fn issue(&self) -> u64 {
-        self.inner.issue()
-    }
-
-    /// Writes `session` as write number `seq` unless a newer one is on disk.
-    /// True when this write ran and landed.
-    pub fn write(&self, seq: u64, session: &SessionFile) -> bool {
-        matches!(
-            self.inner.write(seq, &session::to_bytes(session)),
-            Some(Ok(()))
-        )
-    }
-
-    /// How many writes ran so far, failed ones included.
-    pub fn writes_run(&self) -> u64 {
-        self.inner.writes_run()
-    }
-
-    /// True once after a write failed: the caller saves again on its next
-    /// tick instead of treating that snapshot as saved.
-    pub fn take_failed(&self) -> bool {
-        self.inner.take_failed().is_some()
-    }
-
-    /// Some issued write has not finished (or was skipped for a newer one
-    /// still running).
-    pub fn pending(&self) -> bool {
-        self.inner.pending()
-    }
-}
-
 /// The index of the saved active tab among the tabs that opened (`opened`
 /// says, per saved tab, whether its shell started). When the active one
 /// failed, the nearest opened tab before it, else the first.
@@ -198,6 +152,7 @@ pub fn session_tabs(session: Option<&SessionFile>) -> (Vec<Option<PathBuf>>, usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SessionWriter;
     use crate::session::{TabEntry, WindowEntry};
 
     struct TempDir(PathBuf);
