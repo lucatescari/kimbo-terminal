@@ -16,17 +16,16 @@
 
 use gpui::prelude::*;
 use gpui::{
-    actions, anchored, deferred, div, point, px, AnyElement, App, Div, Entity, KeyBinding,
+    actions, anchored, deferred, div, point, px, AnyElement, App, Context, Div, Entity, KeyBinding,
     MouseButton, MouseDownEvent, Pixels, Point, Role, Stateful, Subscription, Window,
 };
 
 use crate::look::metrics::LISTBOX_WINDOW_MARGIN;
 use crate::look::Look;
 use crate::tabs::TabId;
-use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
+use crate::ui::field::QueryField;
 use crate::ui::probe::Probe;
 use crate::ui::{entering, menu_item, menu_panel};
-use crate::KimboWindow;
 
 pub const KEY_CONTEXT: &str = "TabRename";
 
@@ -56,12 +55,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 
 /// A rename in progress.
 pub struct TabRename {
-    tab: TabId,
-    field: Entity<QueryField>,
+    pub(crate) tab: TabId,
+    pub(crate) field: Entity<QueryField>,
     /// The text the field was prefilled with.
-    initial: String,
-    _blur: Subscription,
-    _changed: Subscription,
+    pub(crate) initial: String,
+    pub(crate) _blur: Subscription,
+    pub(crate) _changed: Subscription,
 }
 
 impl TabRename {
@@ -72,128 +71,33 @@ impl TabRename {
 
 /// The open context menu of a tab.
 pub struct TabMenu {
-    tab: TabId,
-    at: Point<Pixels>,
+    pub(crate) tab: TabId,
+    pub(crate) at: Point<Pixels>,
 }
 
-impl KimboWindow {
-    pub fn renaming_tab(&self) -> Option<usize> {
-        let rename = self.tab_rename.as_ref()?;
-        self.tabs().index_of(rename.tab)
-    }
+/// What a rename field does on its view `V`: keep the typed name, or
+/// leave the name as it was.
+pub struct RenameHandlers<V> {
+    pub commit: fn(&mut V, &mut Window, &mut Context<V>),
+    pub cancel: fn(&mut V, &mut Window, &mut Context<V>),
+}
 
-    /// The open tab menu: its tab's index and its items.
-    pub fn tab_menu(&self) -> Option<(usize, Vec<String>)> {
-        let menu = self.tab_menu.as_ref()?;
-        let ix = self.tabs().index_of(menu.tab)?;
-        Some((ix, vec![RENAME_ITEM.to_string()]))
-    }
-
-    /// Opens the context menu of tab `ix` at `at`.
-    pub(crate) fn open_tab_menu(
-        &mut self,
-        ix: usize,
-        at: Point<Pixels>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.dialog_open() || ix >= self.tabs().len() {
-            return;
-        }
-        self.tab_menu = Some(TabMenu {
-            tab: self.tabs().id(ix),
-            at,
-        });
-        cx.notify();
-    }
-
-    /// Closes the tab menu; whether one was open.
-    pub(crate) fn close_tab_menu(&mut self, cx: &mut gpui::Context<Self>) -> bool {
-        let was = self.tab_menu.take().is_some();
-        if was {
-            cx.notify();
-        }
-        was
-    }
-
-    /// Starts editing the name of tab `ix`: the field takes the keys.
-    pub fn start_rename(&mut self, ix: usize, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if self.dialog_open() || ix >= self.tabs().len() {
-            return;
-        }
-        self.tab_menu = None;
-        if self.tab_rename.is_some() {
-            self.commit_rename(window, cx);
-        }
-        let initial = self.tabs().label(ix);
-        let field = cx.new(|cx| {
-            let mut field =
-                QueryField::new(FIELD_LABEL.into(), cx).with_text_size(FieldTextSize::Desc);
-            field.set_text(&initial, cx);
-            field.select_all_text(cx);
-            field
-        });
-        let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
-        let blur = cx.on_blur(&focus, window, |this, window, cx| {
-            this.commit_rename(window, cx)
-        });
-        let changed = cx.subscribe(&field, |_, _, event, cx| match event {
-            // The box follows the text.
-            QueryFieldEvent::Changed => cx.notify(),
-        });
-        self.tab_rename = Some(TabRename {
-            tab: self.tabs().id(ix),
-            field,
-            initial,
-            _blur: blur,
-            _changed: changed,
-        });
-        window.focus(&focus, cx);
-        cx.notify();
-    }
-
-    /// Keeps the typed name (an unedited label is no name), and gives the
-    /// keys back to the terminal when the field still had them.
-    pub fn commit_rename(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let Some(rename) = self.tab_rename.take() else {
-            return;
-        };
-        let text = rename.field.read(cx).text().to_string();
-        if text != rename.initial {
-            if let Some(ix) = self.tabs().index_of(rename.tab) {
-                self.tabs_mut().set_user_name(ix, Some(&text));
-            }
-        }
-        self.end_rename(&rename, window, cx);
-        self.autosave_now(cx);
-    }
-
-    /// Leaves the name as it was.
-    pub fn cancel_rename(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if let Some(rename) = self.tab_rename.take() {
-            self.end_rename(&rename, window, cx);
-        }
-    }
-
-    fn end_rename(
-        &mut self,
-        rename: &TabRename,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let focus = gpui::Focusable::focus_handle(rename.field.read(cx), cx);
-        if focus.is_focused(window) {
-            if let Some(view) = self.tabs().active_view().cloned() {
-                let focus = view.read(cx).focus_handle().clone();
-                window.focus(&focus, cx);
-            }
-        }
-        cx.notify();
+impl<V> Clone for RenameHandlers<V> {
+    fn clone(&self) -> Self {
+        *self
     }
 }
+
+impl<V> Copy for RenameHandlers<V> {}
 
 /// The field that takes tab `ix`'s label's place: the room the label
 /// had, the text where the label's text was.
-pub fn editor(rename: &TabRename, root: &Entity<KimboWindow>, cx: &App) -> Stateful<Div> {
+pub fn editor<V: 'static>(
+    rename: &TabRename,
+    root: &Entity<V>,
+    on: RenameHandlers<V>,
+    cx: &App,
+) -> Stateful<Div> {
     let shown = rename.field.read(cx).text().to_string();
     let commit = root.downgrade();
     let cancel = root.downgrade();
@@ -216,12 +120,12 @@ pub fn editor(rename: &TabRename, root: &Entity<KimboWindow>, cx: &App) -> State
         .h(px(FIELD_HEIGHT))
         .on_action(move |_: &Commit, window, cx| {
             commit
-                .update(cx, |this, cx| this.commit_rename(window, cx))
+                .update(cx, |this, cx| (on.commit)(this, window, cx))
                 .ok();
         })
         .on_action(move |_: &Cancel, window, cx| {
             cancel
-                .update(cx, |this, cx| this.cancel_rename(window, cx))
+                .update(cx, |this, cx| (on.cancel)(this, window, cx))
                 .ok();
         })
         // A press in the field neither selects nor drags the tab.
@@ -230,18 +134,21 @@ pub fn editor(rename: &TabRename, root: &Entity<KimboWindow>, cx: &App) -> State
         })
         .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| {
             outside
-                .update(cx, |this, cx| this.commit_rename(window, cx))
+                .update(cx, |this, cx| (on.commit)(this, window, cx))
                 .ok();
         })
         .child(rename.field.clone())
 }
 
 /// The tab menu's popover, when one is open on a tab that is still there.
-pub fn menu_overlay(
+/// `rename` starts renaming tab `ix` on `root`, `close` closes the menu.
+pub fn menu_overlay<V: 'static>(
     menu: Option<&TabMenu>,
     look: &Look,
-    root: &Entity<KimboWindow>,
+    root: &Entity<V>,
     index_of: impl Fn(TabId) -> Option<usize>,
+    rename: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    close: fn(&mut V, &mut Context<V>),
 ) -> Option<AnyElement> {
     let menu = menu?;
     let ix = index_of(menu.tab)?;
@@ -250,18 +157,14 @@ pub fn menu_overlay(
     let item = menu_item("tab-menu-item", RENAME_ITEM)
         .selector(format!("tab-menu-item:{RENAME_ITEM}"))
         .on_click(move |window, cx| {
-            pick.update(cx, |this, cx| this.start_rename(ix, window, cx))
+            pick.update(cx, |this, cx| rename(this, ix, window, cx))
                 .ok();
         });
     let list = menu_panel(look, "tab-menu", "Tab menu")
         .debug_selector(|| "tab-menu".into())
         .w(px(MENU_WIDTH))
         .on_mouse_down_out(move |_: &MouseDownEvent, _, cx| {
-            outside
-                .update(cx, |this, cx| {
-                    this.close_tab_menu(cx);
-                })
-                .ok();
+            outside.update(cx, close).ok();
         })
         .child(item);
     let list = entering("tab-menu-entering", list);

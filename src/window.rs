@@ -17,7 +17,12 @@ use gpui::{
 };
 use kimbo_config::look::TerminalFont;
 
+mod tab_rename_ops;
+mod terminal_menu_ops;
+
 use crate::chrome::status_bar::{home, status_bar_with, status_strings};
+use crate::chrome::tab_rename::RenameHandlers;
+use crate::chrome::tab_row::TabRowHandlers;
 use crate::chrome::{tab_row, TitleBar};
 use crate::confirm::{
     busy_now, busy_panes, copy_for, BusyPane, ConfirmCopy, ConfirmDialog, ConfirmEvent,
@@ -61,6 +66,34 @@ use crate::{
     SelectTab1, SelectTab2, SelectTab3, SelectTab4, SelectTab5, SelectTab6, SelectTab7, SelectTab8,
     SelectTab9, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects,
     ZoomWindow,
+};
+
+/// What the tab row's controls do on the window.
+const TAB_ROW_HANDLERS: TabRowHandlers<KimboWindow> = TabRowHandlers {
+    hover: |this, ix, hovered, cx| {
+        if this.tabs_mut().set_hovered(ix, hovered) {
+            cx.notify();
+        }
+    },
+    press: |this, ix, x| this.press_tab(ix, x),
+    rename: |this, ix, window, cx| this.start_rename(ix, window, cx),
+    menu: |this, ix, at, cx| this.open_tab_menu(ix, at, cx),
+    // The click that brought the window to the front closes nothing: the
+    // button may only have shown under it then.
+    close: |this, ix, window, cx| {
+        if !this.activating_press() {
+            this.request_close_tab_at(ix, window, cx);
+        }
+    },
+    scroll: |this, right, cx| this.scroll_tabs(right, cx),
+    wheel: |this, cx| {
+        this.tab_wheel();
+        cx.notify();
+    },
+    edit: RenameHandlers {
+        commit: |this, window, cx| this.commit_rename(window, cx),
+        cancel: |this, window, cx| this.cancel_rename(window, cx),
+    },
 };
 
 /// Title the window reports to the OS before its first frame, and with no
@@ -2821,19 +2854,29 @@ impl Render for KimboWindow {
             self.tab_rename.as_ref(),
             look,
             &root,
+            TAB_ROW_HANDLERS,
             window,
             cx,
         );
-        let tab_menu =
-            crate::chrome::tab_rename::menu_overlay(self.tab_menu.as_ref(), look, &root, |id| {
-                self.tabs.index_of(id)
-            });
+        let tab_menu = crate::chrome::tab_rename::menu_overlay(
+            self.tab_menu.as_ref(),
+            look,
+            &root,
+            |id| self.tabs.index_of(id),
+            |this, ix, window, cx| this.start_rename(ix, window, cx),
+            |this, cx| {
+                this.close_tab_menu(cx);
+            },
+        );
         let menu_view = self.live_terminal_menu(window, cx);
         let terminal_menu = crate::chrome::terminal_menu::overlay(
             self.terminal_menu.as_ref(),
             menu_view,
             look,
             &root,
+            |this, cx| {
+                this.close_terminal_menu(cx);
+            },
             window,
             cx,
         );
