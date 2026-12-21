@@ -28,17 +28,36 @@ pub(crate) struct PaneSlot {
     pub(crate) shell: String,
     /// The shell's OS process id.
     pub(crate) pid: u32,
-    /// The folder the shell last reported with OSC 7.
+    /// The folder the shell last reported with OSC 7. Only the
+    /// [`PaneGroup`] changes the two folders, which keeps the one the
+    /// view's links start from in step.
     pub(crate) osc7: Option<PathBuf>,
     /// The shell process's folder as last read (when the pane opened, by
     /// the cwd poll, when its tab comes to the front).
     pub(crate) polled: Option<PathBuf>,
     /// What its head's badge dot shows; cleared when it takes the focus.
     pub(crate) badge: Option<Badge>,
+    /// A command start came since the last end: an end without one (the
+    /// precmd mark before each prompt) is no command.
+    pub(crate) command_running: bool,
     /// While a bell flashes it: when the flash ends, and the timer that
     /// ends it.
     pub(crate) flash: Option<(Instant, Task<()>)>,
     pub(crate) _events: Subscription,
+}
+
+impl PaneSlot {
+    /// The folder its shell is in as far as known: the OSC 7 value, else
+    /// the last one read.
+    fn known_cwd(&self) -> Option<&PathBuf> {
+        self.osc7.as_ref().or(self.polled.as_ref())
+    }
+
+    /// Tells the view the folder its relative link paths start from.
+    fn push_link_cwd(&self, cx: &mut App) {
+        let cwd = self.known_cwd().cloned();
+        self.view.update(cx, |view, _| view.set_link_cwd(cwd));
+    }
 }
 
 /// One tab's panes. Always at least one; the focused pane is one of them.
@@ -158,20 +177,30 @@ impl PaneGroup {
     /// The folder the head and tab label show for `id` without asking the
     /// OS: the OSC 7 value, else the last one read.
     pub fn known_cwd(&self, id: PaneId) -> Option<&PathBuf> {
-        let slot = self.panes.get(&id)?;
-        slot.osc7.as_ref().or(slot.polled.as_ref())
+        self.panes.get(&id)?.known_cwd()
     }
 
-    pub(crate) fn set_osc7_cwd(&mut self, id: PaneId, path: PathBuf) {
+    /// The shell of pane `id` reported its folder.
+    pub(crate) fn set_osc7_cwd(&mut self, id: PaneId, path: PathBuf, cx: &mut App) {
         if let Some(slot) = self.panes.get_mut(&id) {
             slot.osc7 = Some(path);
+            slot.push_link_cwd(cx);
         }
     }
 
-    pub(crate) fn set_polled_cwd(&mut self, id: PaneId, path: PathBuf) {
-        if let Some(slot) = self.panes.get_mut(&id) {
-            slot.polled = Some(path);
+    /// Reads every pane's folder from its shell. Returns whether any
+    /// changed.
+    pub(crate) fn read_cwds(&mut self, cx: &mut App) -> bool {
+        let mut changed = false;
+        for slot in self.panes.values_mut() {
+            let cwd = slot.view.read(cx).pane().cwd();
+            if cwd.is_some() && slot.polled != cwd {
+                slot.polled = cwd;
+                slot.push_link_cwd(cx);
+                changed = true;
+            }
         }
+        changed
     }
 
     pub(crate) fn slot(&self, id: PaneId) -> Option<&PaneSlot> {
