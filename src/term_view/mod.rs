@@ -105,7 +105,7 @@ use crate::look::fonts::installed_families;
 use crate::look::metrics::UNFOCUSED_PANE_OPACITY;
 use crate::look::{Look, TokenKey};
 use crate::pane::{Pane, PaneOptions, PaneState};
-use crate::text::prompts::pick_prompt;
+use kimbo_core::text::prompts::pick_prompt;
 
 pub use element::TerminalElement;
 pub use finding::{FindStatus, FindStep, FIND_REFRESH};
@@ -402,7 +402,7 @@ pub struct TerminalView {
     option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
     /// The selection (see `selecting`), held on row ids.
-    selection: Option<crate::text::select::Selection>,
+    selection: Option<kimbo_core::text::select::Selection>,
     select_state: selecting::SelectState,
     /// The screen rows the selection was drawn on in the last frame.
     overlay_rows: Vec<u16>,
@@ -1684,8 +1684,8 @@ impl TerminalView {
         let engine = self.pane.engine();
         let span = selection.span(&**engine);
         let rows_gone = span.is_none()
-            && (crate::text::locate(&**engine, selection.anchor.at).is_none()
-                || crate::text::locate(&**engine, selection.head.at).is_none());
+            && (kimbo_core::text::locate(&**engine, selection.anchor.at).is_none()
+                || kimbo_core::text::locate(&**engine, selection.head.at).is_none());
         drop(engine);
         let Some(span) = span else {
             if rows_gone || !self.is_selecting() {

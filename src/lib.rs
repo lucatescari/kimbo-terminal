@@ -35,7 +35,6 @@ pub mod tab_drag;
 pub mod tabs;
 pub mod telemetry;
 pub mod term_view;
-pub mod text;
 pub mod themes;
 pub mod toast;
 pub mod ui;

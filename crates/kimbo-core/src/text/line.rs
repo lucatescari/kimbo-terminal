@@ -16,7 +16,8 @@
 //! becomes a space; a rectangle copies each row's columns, trimmed.
 
 use super::GridPoint;
-use crate::engine::{CellText, CellWidth, RenderRow, TerminalEngine};
+use crate::grid::Grid;
+use kimbo_vt::{CellText, CellWidth, RenderRow};
 
 /// How many rows above and below a row a logical line is joined over.
 pub const MAX_WRAP_ROWS: usize = 16;
@@ -87,7 +88,7 @@ fn widen_start(row: &RenderRow, from: usize) -> usize {
     }
 }
 
-fn read(engine: &dyn TerminalEngine, y: isize) -> Option<RenderRow> {
+fn read(engine: &dyn Grid, y: isize) -> Option<RenderRow> {
     let mut row = RenderRow::default();
     engine.read_row(y, &mut row).then_some(row)
 }
@@ -112,7 +113,7 @@ fn line_of(rows: &[RenderRow], first_y: isize, starts_line: bool) -> LogicalLine
 }
 
 /// Row `y` alone as text. `None` for a row outside history and screen.
-pub fn row_line(engine: &dyn TerminalEngine, y: isize) -> Option<LogicalLine> {
+pub fn row_line(engine: &dyn Grid, y: isize) -> Option<LogicalLine> {
     let row = read(engine, y)?;
     let above = y > -(engine.history_len() as isize);
     let starts_line = !(above && read(engine, y - 1).is_some_and(|r| r.wrapped));
@@ -121,7 +122,7 @@ pub fn row_line(engine: &dyn TerminalEngine, y: isize) -> Option<LogicalLine> {
 
 /// The soft-wrapped run through row `y`, joined, over at most `max_rows`
 /// rows above and below `y`. `None` for a row outside history and screen.
-pub fn logical_line(engine: &dyn TerminalEngine, y: isize, max_rows: usize) -> Option<LogicalLine> {
+pub fn logical_line(engine: &dyn Grid, y: isize, max_rows: usize) -> Option<LogicalLine> {
     let oldest = -(engine.history_len() as isize);
     let mut rows = vec![read(engine, y)?];
     let mut first_y = y;
@@ -153,12 +154,7 @@ pub fn logical_line(engine: &dyn TerminalEngine, y: isize, max_rows: usize) -> O
 /// The text of the cells from `start` to `end`, both included, by the copy
 /// rules (see the [module docs](self)). With `block`, the columns between
 /// the two points on every row between them.
-pub fn text_in(
-    engine: &dyn TerminalEngine,
-    start: GridPoint,
-    end: GridPoint,
-    block: bool,
-) -> String {
+pub fn text_in(engine: &dyn Grid, start: GridPoint, end: GridPoint, block: bool) -> String {
     let (start, end) = if start <= end {
         (start, end)
     } else {
@@ -210,14 +206,14 @@ pub fn text_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::KimboVtEngine;
+    use crate::grid::test_term;
     use crate::text::{anchor, locate};
 
-    fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<dyn TerminalEngine>> {
-        vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))]
+    fn engines(cols: u16, rows: u16, scrollback: usize) -> Vec<Box<kimbo_vt::Terminal>> {
+        vec![Box::new(test_term(cols, rows, scrollback))]
     }
 
-    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
+    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<kimbo_vt::Terminal>> {
         let mut all = engines(cols, rows, scrollback);
         for e in &mut all {
             e.feed(bytes.as_bytes());
@@ -231,7 +227,7 @@ mod tests {
 
     #[test]
     fn wide_and_clustered_text_maps_to_cells() {
-        fn cols_of(e: &mut dyn TerminalEngine) -> Vec<u16> {
+        fn cols_of(e: &mut kimbo_vt::Terminal) -> Vec<u16> {
             e.feed("a日b👍🏽c".as_bytes());
             let line = row_line(e, 0).unwrap();
             assert_eq!(line.text, "a日b👍🏽c");
@@ -242,7 +238,7 @@ mod tests {
             cols
         }
         // The emoji and its skin tone share one cell.
-        assert_eq!(cols_of(&mut KimboVtEngine::new(20, 3, 10)), [0, 1, 3, 4, 6]);
+        assert_eq!(cols_of(&mut test_term(20, 3, 10)), [0, 1, 3, 4, 6]);
     }
 
     #[test]
@@ -373,7 +369,7 @@ mod tests {
 
     #[test]
     fn text_points_follow_rows_as_output_scrolls() {
-        let mut e = KimboVtEngine::new(20, 5, 100);
+        let mut e = test_term(20, 5, 100);
         e.feed(b"first\r\n");
         let t = anchor(&e, gp(0, 2)).unwrap();
         e.feed(b"a\r\nb\r\nc\r\nd\r\ne\r\n");

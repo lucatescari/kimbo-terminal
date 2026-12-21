@@ -3,7 +3,7 @@
 //!
 //! Two kinds of point: a [`GridPoint`] is a place in engine coordinates
 //! (`y` 0 the top of the screen, negative history, as in
-//! [`TerminalEngine::read_row`]), valid until the next feed; a
+//! [`Grid::read_row`]), valid until the next feed; a
 //! [`TextPoint`] names the row by its [`RowId`] so it keeps naming the same
 //! text while the row scrolls, and stops resolving once the row is gone.
 
@@ -15,7 +15,8 @@ pub mod select;
 
 pub use line::{logical_line, row_line, text_in, LogicalLine, MAX_WRAP_ROWS};
 
-use crate::engine::{RowId, TerminalEngine};
+use crate::grid::Grid;
+use kimbo_vt::RowId;
 
 /// A cell in engine coordinates. Ordered by row, then column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,7 +35,7 @@ pub struct TextPoint {
 
 /// The [`TextPoint`] for `p`, or `None` for a row outside history and
 /// screen.
-pub fn anchor(engine: &dyn TerminalEngine, p: GridPoint) -> Option<TextPoint> {
+pub fn anchor(engine: &dyn Grid, p: GridPoint) -> Option<TextPoint> {
     Some(TextPoint {
         row: engine.row_id_at(p.y)?,
         col: p.col,
@@ -43,7 +44,7 @@ pub fn anchor(engine: &dyn TerminalEngine, p: GridPoint) -> Option<TextPoint> {
 
 /// Where `p` is now, or `None` once its row is gone (evicted, or on the
 /// other screen).
-pub fn locate(engine: &dyn TerminalEngine, p: TextPoint) -> Option<GridPoint> {
+pub fn locate(engine: &dyn Grid, p: TextPoint) -> Option<GridPoint> {
     Some(GridPoint {
         y: engine.row_y(p.row)?,
         col: p.col,

@@ -4,7 +4,7 @@
 
 use kimbo::engine::conformance::{self, MakeEngine};
 use kimbo::engine::{
-    encode_key_legacy, EngineEvent, InlineImage, KeyCode, KeyInput, KeyMods, KimboVtEngine,
+    encode_key_legacy, EngineEvent, Grid, InlineImage, KeyCode, KeyInput, KeyMods, KimboVtEngine,
     LegacyKeyModes, OptionAsAlt, TerminalEngine,
 };
 

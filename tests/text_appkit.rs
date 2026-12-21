@@ -33,9 +33,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_app_kit::NSWindow;
 use objc2_foundation::NSString;
 
-use kimbo::text::select::SelectionMode;
-use kimbo::text::GridPoint;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
+use kimbo_core::text::select::SelectionMode;
+use kimbo_core::text::GridPoint;
 use support::ime;
 
 /// Hard limit for the whole run.

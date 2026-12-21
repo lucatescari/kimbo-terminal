@@ -38,8 +38,8 @@ use crate::links::paths::{detect_paths, PathCandidate};
 use crate::links::resolve::{resolve_in, PathCache, PathKey};
 use crate::links::url::find_urls;
 use crate::look::metrics::{LINK_UNDERLINE, LINK_UNDERLINE_FROM_BOTTOM};
-use crate::text::MAX_WRAP_ROWS;
-use crate::text::{anchor, locate, logical_line, row_line, GridPoint, LogicalLine, TextPoint};
+use kimbo_core::text::MAX_WRAP_ROWS;
+use kimbo_core::text::{anchor, locate, logical_line, row_line, GridPoint, LogicalLine, TextPoint};
 
 /// The link under the pointer.
 #[derive(Clone, Debug, PartialEq)]

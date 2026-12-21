@@ -38,10 +38,10 @@ use gpui::{
 
 use super::viewport::Viewport;
 use super::TerminalView;
-use crate::engine::{KeyInput, KeyMods, MouseTracking};
-use crate::text::cursor_move::cursor_moves;
-use crate::text::select::{self, Selection, SelectionMode, Side};
-use crate::text::GridPoint;
+use crate::engine::{KeyCode, KeyInput, KeyMods, MouseTracking};
+use kimbo_core::text::cursor_move::{cursor_moves, Arrow};
+use kimbo_core::text::select::{self, Selection, SelectionMode, Side};
+use kimbo_core::text::GridPoint;
 
 /// How often a drag past an edge scrolls (xterm's `DRAG_SCROLL_INTERVAL`).
 pub const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -89,6 +89,15 @@ pub fn drag_scroll_rows(past: f32) -> isize {
     let amount = d.signum() + (d * (DRAG_SCROLL_MAX_SPEED - 1.0)).round();
     // xterm scrolls down (towards the bottom) for a positive amount.
     -(amount as isize)
+}
+
+fn arrow_key(arrow: Arrow) -> KeyCode {
+    match arrow {
+        Arrow::Left => KeyCode::ArrowLeft,
+        Arrow::Right => KeyCode::ArrowRight,
+        Arrow::Up => KeyCode::ArrowUp,
+        Arrow::Down => KeyCode::ArrowDown,
+    }
 }
 
 impl TerminalView {
@@ -454,7 +463,10 @@ impl TerminalView {
         {
             let engine = self.pane.engine();
             for code in cursor_moves(&**engine, at) {
-                engine.encode_key(&KeyInput::new(code, "", KeyMods::default()), &mut bytes);
+                engine.encode_key(
+                    &KeyInput::new(arrow_key(code), "", KeyMods::default()),
+                    &mut bytes,
+                );
             }
         }
         self.send_input(&bytes, cx);

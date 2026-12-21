@@ -16,6 +16,7 @@ use super::{
     Rgb, RowId, TerminalEngine,
 };
 use crate::images::{self, ImageFit};
+use kimbo_core::grid::Grid;
 
 /// The cell size in pixels until the app passes the real one with
 /// [`TerminalEngine::resize`]: a 13 pt monospace cell at 1x, close enough
@@ -247,6 +248,40 @@ fn clipboard_kind(target: ClipboardTarget) -> ClipboardKind {
     }
 }
 
+impl Grid for KimboVtEngine {
+    fn size(&self) -> (u16, u16) {
+        Grid::size(&self.term)
+    }
+
+    fn read_row(&self, y: isize, out: &mut RenderRow) -> bool {
+        Grid::read_row(&self.term, y, out)
+    }
+
+    fn history_len(&self) -> usize {
+        Grid::history_len(&self.term)
+    }
+
+    fn row_id_at(&self, y: isize) -> Option<RowId> {
+        Grid::row_id_at(&self.term, y)
+    }
+
+    fn row_y(&self, id: RowId) -> Option<isize> {
+        Grid::row_y(&self.term, id)
+    }
+
+    fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
+        Grid::command_input(&self.term)
+    }
+
+    fn alt_screen(&self) -> bool {
+        Grid::alt_screen(&self.term)
+    }
+
+    fn cursor_pos(&self) -> (u16, u16) {
+        Grid::cursor_pos(&self.term)
+    }
+}
+
 impl TerminalEngine for KimboVtEngine {
     fn feed(&mut self, bytes: &[u8]) {
         if let Some(id) = self.term.image_hold() {
@@ -286,35 +321,11 @@ impl TerminalEngine for KimboVtEngine {
         self.drain_terminal();
     }
 
-    fn size(&self) -> (u16, u16) {
-        self.term.size()
-    }
-
     fn take_damage(&mut self) -> EngineDamage {
         match self.term.take_damage() {
             Damage::Full => EngineDamage::Full,
             Damage::Rows(rows) => EngineDamage::Rows(rows),
         }
-    }
-
-    fn read_row(&self, y: isize, out: &mut RenderRow) -> bool {
-        self.term.read_row(y, out)
-    }
-
-    fn history_len(&self) -> usize {
-        self.term.history_len()
-    }
-
-    fn row_id_at(&self, y: isize) -> Option<RowId> {
-        let at = usize::try_from(self.term.history_len() as isize + y).ok()?;
-        // kimbo-vt counts scrollback and active area together; past the
-        // screen's last row it has no row.
-        self.term.row_id_at(at)
-    }
-
-    fn row_y(&self, id: RowId) -> Option<isize> {
-        let at = self.term.row_y(id)?;
-        Some(at as isize - self.term.history_len() as isize)
     }
 
     fn hyperlink_uri(&self, id: u32) -> Option<String> {
@@ -327,14 +338,6 @@ impl TerminalEngine for KimboVtEngine {
             .prompt_starts()
             .filter_map(|id| Some(self.term.row_y(id)? as isize - history))
             .collect()
-    }
-
-    fn command_input(&self) -> Option<((isize, u16), (isize, u16))> {
-        self.term.command_input()
-    }
-
-    fn alt_screen(&self) -> bool {
-        self.term.alt_screen_active()
     }
 
     fn cursor(&self) -> EngineCursor {

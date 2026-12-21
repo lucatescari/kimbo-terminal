@@ -3031,6 +3031,10 @@ dependencies = [
 [[package]]
 name = "kimbo-core"
 version = "2.0.1"
+dependencies = [
+ "kimbo-vt",
+ "regex",
+]
 
 [[package]]
 name = "kimbo-terminal"

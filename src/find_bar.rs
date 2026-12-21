@@ -38,8 +38,8 @@ use crate::look::metrics::{
 use crate::look::{self, text, ui, Icon, Look, TokenKey};
 use crate::palette::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::term_view::{FindStatus, FindStep};
-use crate::text::search::FindQuery;
 use crate::{TerminalEvent, TerminalView};
+use kimbo_core::text::search::FindQuery;
 
 /// The key context the bar's bindings use.
 pub const KEY_CONTEXT: &str = "FindBar";

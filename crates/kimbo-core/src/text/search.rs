@@ -9,7 +9,7 @@
 use regex::RegexBuilder;
 
 use super::{anchor, line::logical_line, locate, GridPoint, TextPoint};
-use crate::engine::TerminalEngine;
+use crate::grid::Grid;
 
 /// Most matches a search collects; the count shows `1000+` past it.
 pub const MATCH_LIMIT: usize = 1000;
@@ -44,7 +44,7 @@ pub enum FindError {
 /// Every match of `query`, oldest first, at most `limit`. An empty query
 /// finds nothing. A pattern that does not compile is an error.
 pub fn find_all(
-    engine: &dyn TerminalEngine,
+    engine: &dyn Grid,
     query: &FindQuery,
     limit: usize,
 ) -> Result<FindResults, FindError> {
@@ -95,11 +95,7 @@ pub fn find_all(
 
 /// The index of the first match starting at or after `p`, or `None` when
 /// every match is before it.
-pub fn first_at_or_after(
-    engine: &dyn TerminalEngine,
-    results: &FindResults,
-    p: GridPoint,
-) -> Option<usize> {
+pub fn first_at_or_after(engine: &dyn Grid, results: &FindResults, p: GridPoint) -> Option<usize> {
     results
         .matches
         .iter()
@@ -139,11 +135,11 @@ pub fn count_text(current: Option<usize>, total: usize, capped: bool, query_empt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::KimboVtEngine;
+    use crate::grid::test_term;
 
-    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
-        let mut all: Vec<Box<dyn TerminalEngine>> =
-            vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))];
+    fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<kimbo_vt::Terminal>> {
+        let mut all: Vec<Box<kimbo_vt::Terminal>> =
+            vec![Box::new(test_term(cols, rows, scrollback))];
         for e in &mut all {
             e.feed(bytes.as_bytes());
         }
@@ -158,7 +154,7 @@ mod tests {
         }
     }
 
-    fn cells(e: &dyn TerminalEngine, r: &FindResults) -> Vec<((isize, u16), (isize, u16))> {
+    fn cells(e: &dyn Grid, r: &FindResults) -> Vec<((isize, u16), (isize, u16))> {
         r.matches
             .iter()
             .map(|m| {
@@ -292,9 +288,9 @@ mod tests {
             }
             text.push_str("\r\n");
         }
-        let mut engine = KimboVtEngine::new(80, 24, LINES);
+        let mut engine = test_term(80, 24, LINES);
         engine.feed(text.as_bytes());
-        let e: &dyn TerminalEngine = &engine;
+        let e: &dyn Grid = &engine;
         assert_eq!(e.history_len(), LINES, "the scrollback is full");
 
         for (query, want) in [("e", (MATCH_LIMIT, true)), ("zzzz", (0, false))] {

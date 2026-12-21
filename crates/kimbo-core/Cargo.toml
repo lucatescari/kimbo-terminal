@@ -3,9 +3,14 @@ name = "kimbo-core"
 description = "Kimbo's app logic without a UI: text, tabs, panes, sessions and settings models"
 version.workspace = true
 edition = "2021"
+publish = false
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+kimbo-vt = { path = "../kimbo-vt" }
+regex = "1"
