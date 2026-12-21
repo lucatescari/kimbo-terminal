@@ -1,2 +1,0 @@
-# Imports that break the app's layers today (see xtask/src/layers.rs).
-# This list may only shrink: cargo xtask layers fails on an added entry.
