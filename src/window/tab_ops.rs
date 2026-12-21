@@ -4,17 +4,51 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{WeakEntity, Window};
+use gpui::{Entity, WeakEntity, Window};
 
-use crate::look::{self};
+use crate::controls::{perform, WindowControl};
+use crate::engine::EngineEvent;
+use crate::look;
 use crate::mascot::KimboEvent;
+use crate::panes::PaneId;
 use crate::session::book::BookWindow;
 use crate::session::closed::{capture_leaves, probe_claude, ClosedTab, CLAUDE_PROBE_BUDGET};
 use crate::session::WindowEntry;
 use crate::startup::Startup;
 use crate::tab_drag::{ease_scroll, Release};
-use crate::tabs::Badge;
+use crate::tabs::{Badge, Tabs, TabsHost};
+use crate::term_view::{TerminalEvent, TerminalView};
 use crate::KimboWindow;
+
+impl TabsHost for KimboWindow {
+    fn tabs_mut(&mut self) -> &mut Tabs {
+        &mut self.tabs
+    }
+
+    fn on_pane_event(
+        &mut self,
+        pane: PaneId,
+        view: &Entity<TerminalView>,
+        event: &TerminalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalEvent::ContextMenu(at) => self.open_terminal_menu(view, *at, cx),
+            TerminalEvent::Typed => self.on_typed(cx),
+            // The view forwards these only with shell integration on;
+            // starts and ends need not pair up.
+            TerminalEvent::Engine(EngineEvent::Command(command)) => {
+                self.on_command(pane, *command, cx)
+            }
+            TerminalEvent::PromptJumpUnavailable => self.on_prompt_jump_unavailable(window, cx),
+            TerminalEvent::Output
+            | TerminalEvent::Exited(_)
+            | TerminalEvent::FindUpdated
+            | TerminalEvent::Engine(_) => {}
+        }
+    }
+}
 
 impl KimboWindow {
     /// How many closed tabs ⌘⇧T can reopen in this window.
@@ -123,7 +157,7 @@ impl KimboWindow {
             self.save_final_session(Some(empty), cx);
         }
         if closes_window {
-            self.tabs.close_tab(ix, window, cx);
+            perform(WindowControl::Close, window, cx);
             return;
         }
         if let Some(taken) = self.tabs.take_tab(ix, window, cx) {

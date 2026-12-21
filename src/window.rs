@@ -170,9 +170,6 @@ pub struct KimboWindow {
     /// lock was taken when it was asked): other close requests are
     /// dropped until it answers.
     close_check: bool,
-    /// Panes with a command start seen since their last end: an end in
-    /// any other pane (the precmd mark before each prompt) is no command.
-    commands_running: std::collections::HashSet<PaneId>,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -378,13 +375,7 @@ impl KimboWindow {
             if let Some(view) = this.settings_view().cloned() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
-            // The window's panes are gone for the Claude watchers.
-            for ix in 0..this.tabs.len() {
-                for pane in this.tabs.panes(ix).ids() {
-                    crate::claude::monitor::ClaudeMonitor::forget_pane(cx, pane);
-                    crate::claude::lineage::forget(cx, pane);
-                }
-            }
+            this.tabs.forget_panes(cx);
             SessionBook::release_key(cx, &this.key);
         });
         let focus_handle = cx.focus_handle();
@@ -526,7 +517,6 @@ impl KimboWindow {
             held_toasts: Vec::new(),
             whats_new_on_close: None,
             close_check: false,
-            commands_running: Default::default(),
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = crate::settings_apply::toast_position_of(settings::current(cx));
@@ -681,11 +671,11 @@ impl KimboWindow {
     ) {
         let event = match command {
             crate::engine::CommandEvent::Started => {
-                self.commands_running.insert(pane);
+                self.tabs.set_command_running(pane, true);
                 KimboEvent::CommandStart
             }
             crate::engine::CommandEvent::Ended { exit } => {
-                if !self.commands_running.remove(&pane) {
+                if !self.tabs.set_command_running(pane, false) {
                     return;
                 }
                 KimboEvent::CommandEnd { exit }
