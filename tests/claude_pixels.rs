@@ -28,7 +28,6 @@ use kimbo::data::DataPaths;
 use kimbo::look::metrics::{BOARD_HEIGHT, BOARD_WIDTH};
 use kimbo::look::widgets::probe;
 use kimbo::panes::PaneId;
-use kimbo::settings;
 use kimbo::themes::builtin::builtin;
 use kimbo::{KimboWindow, TerminalLaunch};
 use kimbo_claude_statusline::{LimitWindow, RateLimits};
@@ -75,7 +74,7 @@ fn app_with(tag: &str, reduce: bool) -> HeadlessAppContext {
     let home = support::test_home(tag);
     std::fs::create_dir_all(&home).expect("temp HOME");
     cx.update(|cx| {
-        settings::store::install(cx, Some(DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home)));
     });
     cx.run_until_parked();
     let mut launch = TerminalLaunch::isolated_sh(home);

@@ -1599,7 +1599,7 @@ mod tests {
     ) {
         let data = DataPaths::for_home(&home.0);
         cx.update(|cx| {
-            settings::store::install(cx, Some(data));
+            crate::settings_apply::install(cx, Some(data));
             settings::update(cx, |s| {
                 s.prefs.notify_on_stop = stop;
                 s.prefs.notify_on_permission = permission;

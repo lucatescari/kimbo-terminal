@@ -321,7 +321,7 @@ fn fitted_tabs_hug_their_titles() {
     let home = support::test_home("tab-fit-prefs");
     std::fs::create_dir_all(&home).expect("temp HOME");
     cx.update(|cx| {
-        kimbo::settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&home)))
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&home)))
     });
     let window = with_tabs(&mut cx, 3);
     let names = [

@@ -1,7 +1,6 @@
 //! Settings: the model read from Kimbo's data folder, the store that saves
-//! them there, and applying them live.
+//! them there. Applying them live is the shell's (`settings_apply`).
 
-pub mod apply;
 pub mod model;
 pub mod shell;
 pub mod store;

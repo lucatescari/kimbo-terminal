@@ -109,7 +109,7 @@ fn install(cx: &mut TestAppContext, sound: bool) -> Fixture {
         );
         // A store over the temp home: without one the settings stay the
         // defaults.
-        settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
+        kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
         settings::update(cx, |s| {
             s.prefs.notify_on_stop = Tri::On;
             s.prefs.notify_on_permission = Tri::On;

@@ -76,7 +76,7 @@ fn app(tag: &str) -> HeadlessAppContext {
     let home = support::test_home(tag);
     std::fs::create_dir_all(&home).expect("temp HOME");
     cx.update(|cx| {
-        settings::store::install(cx, Some(DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home)));
     });
     cx.run_until_parked();
     assert_eq!(

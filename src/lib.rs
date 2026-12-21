@@ -29,6 +29,7 @@ pub mod platform;
 pub mod self_test;
 pub mod session;
 pub mod settings;
+pub mod settings_apply;
 pub mod settings_ui;
 pub mod startup;
 pub mod tab_drag;
@@ -322,7 +323,7 @@ pub fn application() -> Application {
         .with_quit_mode(QuitMode::LastWindowClosed)
 }
 
-/// Installs the settings store from `$HOME` ([`settings::store::install`]:
+/// Installs the settings store from `$HOME` ([`settings_apply::install`]:
 /// the settings, look, terminal options and keymap), then the
 /// [`startup::Startup`] global (the tabs to open), makes its look the
 /// shared one ([`startup::install`]) and installs the
@@ -331,7 +332,7 @@ pub fn application() -> Application {
 /// [`init`], before opening the main window.
 pub fn install_startup(cx: &mut App) {
     let data = data::DataPaths::from_env();
-    settings::store::install(cx, data.clone());
+    settings_apply::install(cx, data.clone());
     let Some(data) = data else {
         return;
     };

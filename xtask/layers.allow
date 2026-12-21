@@ -33,10 +33,6 @@ palette -> settings_ui
 palette -> tabs
 session -> panes
 session -> startup
-settings -> keys
-settings -> look
-settings -> mascot
-settings -> term_view
 settings -> toast
 settings_ui -> cli
 settings_ui -> keys

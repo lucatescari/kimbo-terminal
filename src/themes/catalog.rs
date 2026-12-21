@@ -506,7 +506,7 @@ mod tests {
         let source: Arc<dyn ThemeCatalog> = fake.clone();
         cx.update(|cx| {
             crate::init(cx);
-            settings::store::install(cx, Some(data.clone()));
+            crate::settings_apply::install(cx, Some(data.clone()));
             ThemeLibrary::init(cx, data);
             init(cx, source);
         });

@@ -253,7 +253,7 @@ mod tests {
         let d = data.clone();
         cx.update(|cx| {
             crate::init(cx);
-            settings::store::install(cx, Some(d.clone()));
+            crate::settings_apply::install(cx, Some(d.clone()));
             ThemeLibrary::init(cx, d);
         });
         data

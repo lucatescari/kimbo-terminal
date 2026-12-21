@@ -1118,7 +1118,7 @@ mod notify_socket {
                 cx,
                 Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
             );
-            settings::store::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
+            kimbo::settings_apply::install(cx, Some(kimbo::data::DataPaths::for_home(&h)));
             settings::update(cx, |s| s.prefs.notify_on_stop = Tri::On);
             kimbo::claude::notify_socket::start(cx);
         });
@@ -1878,7 +1878,7 @@ mod claude_install {
                 cx,
                 Box::new(move || Some(ProcessTable(source.lock().unwrap().clone()))),
             );
-            settings::store::install(cx, Some(DataPaths::for_home(&h)));
+            kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&h)));
             settings::update(cx, prefs);
             kimbo::claude::claude_install::start(cx, sidecars);
         });

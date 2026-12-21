@@ -42,7 +42,7 @@ fn install(cx: &mut TestAppContext) -> std::path::PathBuf {
     cx.update(|cx| {
         kimbo::init(cx);
         cx.set_global(TempHome(home.clone()));
-        kimbo::settings::store::install(cx, Some(DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home)));
         let mut launch = TerminalLaunch::isolated_sh(home.clone());
         launch.pane.command = Some(vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()]);
         cx.set_global(launch);

@@ -123,7 +123,7 @@ fn app_in(theme: &LookTheme, tag: &str) -> HeadlessAppContext {
     std::fs::create_dir_all(&home).expect("temp HOME");
     let slug = theme.slug.clone();
     cx.update(|cx| {
-        settings::store::install(cx, Some(DataPaths::for_home(&home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(&home)));
         settings::update(cx, |s| s.config.theme.name = slug);
     });
     cx.run_until_parked();

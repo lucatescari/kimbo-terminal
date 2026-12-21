@@ -1254,7 +1254,7 @@ fn install_themes(cx: &mut TestAppContext) {
     );
     cx.update(|cx| {
         let data = DataPaths::for_home(&home);
-        kimbo::settings::store::install(cx, Some(data.clone()));
+        kimbo::settings_apply::install(cx, Some(data.clone()));
         ThemeLibrary::init(cx, data);
     });
 }

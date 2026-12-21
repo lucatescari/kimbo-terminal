@@ -10,9 +10,9 @@
 use std::path::PathBuf;
 
 use crate::data::{DataPaths, OrderedWriter, SESSION_FILE};
+use crate::look::sources::look_for;
 use crate::look::{self, Look};
 use crate::session::{self, SessionFile, ShapeNode, WindowEntry};
-use crate::settings::apply::look_for;
 use crate::settings::model::{OpenOnLaunch, Settings};
 
 /// The window session `session_tabs` reads and `save_session` writes.

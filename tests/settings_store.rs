@@ -71,7 +71,7 @@ fn install(cx: &mut TestAppContext, home: &Path) {
     cx.update(|cx| {
         kimbo::init(cx);
         cx.set_global(TempHome(home.to_path_buf()));
-        store::install(cx, Some(DataPaths::for_home(home)));
+        kimbo::settings_apply::install(cx, Some(DataPaths::for_home(home)));
         let mut launch = TerminalLaunch::isolated_sh(home.join("shell-home"));
         launch.pane.cols = 80;
         launch.pane.rows = 24;
