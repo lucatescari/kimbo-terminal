@@ -6,7 +6,6 @@ chrome -> tab_drag
 chrome -> tabs
 chrome -> term_view
 claude -> toast
-confirm -> menus
 confirm -> panes
 find_bar -> term_view
 mascot -> chrome

@@ -51,9 +51,10 @@ mod window;
 use gpui::{App, Application, QuitMode, TaskExt as _};
 
 pub use controls::{WindowControl, WindowControls};
-pub use menus::{app_menus, APP_NAME, USER_AGENT};
+pub use menus::app_menus;
 pub use tabs::{PaneInfo, TabId, Tabs};
 pub use term_view::{TerminalEvent, TerminalLaunch, TerminalView};
+pub use version::{APP_NAME, USER_AGENT};
 pub use window::open_requests::launch;
 pub use window::{
     main_window_options, open_launch_window, open_launch_windows, open_main_window, KimboWindow,

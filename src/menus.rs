@@ -9,12 +9,7 @@ use crate::{
     SplitRight, ToggleFullscreen, ZoomWindow,
 };
 
-/// Name of the app menu and of its About and Quit items, the window
-/// titles and every other place the app names itself.
-pub const APP_NAME: &str = "Kimbo";
-
-/// The HTTP user agent (update feed, theme gallery).
-pub const USER_AGENT: &str = "Kimbo";
+use crate::version::APP_NAME;
 
 /// The app menu (About, Settings…, Services, Quit), File (New Window, New
 /// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
