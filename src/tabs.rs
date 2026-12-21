@@ -121,18 +121,7 @@ pub struct PaneInfo {
     pub cwd: Option<PathBuf>,
 }
 
-/// A tab's identity for the life of its window (indices move when a tab
-/// before it closes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TabId(u64);
-
-impl TabId {
-    /// A made-up id for unit tests.
-    #[cfg(test)]
-    pub(crate) fn test(n: u64) -> TabId {
-        TabId(n)
-    }
-}
+pub use kimbo_core::workspace::TabId;
 
 /// The hibernation state of a hidden tab.
 struct Hidden {

@@ -5,13 +5,15 @@
 pub mod dialog;
 
 pub use dialog::*;
+pub use kimbo_core::workspace::{BusyPane, ConfirmKind};
 
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, FutureExt as _, Task};
 
+use kimbo_core::panes::PaneId;
+
 use crate::pane::Pane;
-use crate::panes::PaneId;
 use crate::version::APP_NAME;
 
 /// The close and quit questions' checkbox.
@@ -23,14 +25,6 @@ pub const CANCEL: &str = "Cancel";
 /// check has not answered by then counts as idle: better to skip a
 /// question than to hang a close.
 pub const BUSY_BUDGET: Duration = Duration::from_millis(300);
-
-/// A pane with a program running in the foreground.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BusyPane {
-    pub pane: PaneId,
-    /// The label of the pane's tab, as the questions name it.
-    pub tab_label: String,
-}
 
 /// Which of `panes` (id, tab label, pane) run a foreground program. Every
 /// check runs off the UI thread, all of them at once, within
@@ -76,19 +70,6 @@ pub fn busy_now<'a>(
         }
     }
     Some(busy)
-}
-
-/// What a confirmation is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConfirmKind {
-    /// Closing one pane of a split.
-    ClosePane,
-    /// Closing a tab (or its only pane) with `busy` busy panes.
-    CloseTab { busy: usize },
-    /// Closing a window.
-    CloseWindow,
-    /// Quitting the app.
-    Quit,
 }
 
 /// What a confirmation says.

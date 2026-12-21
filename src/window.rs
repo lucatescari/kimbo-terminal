@@ -28,7 +28,7 @@ mod terminal_menu_ops;
 mod toasts;
 
 use background::{attach_blur_probe, blur_probe_requested, refresh_vibrancy};
-pub(crate) use closing::{ask_quit_in_front, kill_all_panes, quit_panes};
+pub(crate) use closing::{kill_all_panes, request_quit_app};
 use first_tabs::{window_key, TabsPlan};
 pub(crate) use opening::{
     bring_all_to_front, open_fresh_window, open_fresh_window_at, open_window_with,
@@ -56,6 +56,7 @@ use crate::term_view::{TerminalOptions, TerminalView};
 use crate::toast::{Toast, ToastId, ToastQueue, ToastState};
 use crate::whats_new::notes::Entry;
 use crate::whats_new::view::ImageLoader;
+use kimbo_core::workspace::Workspace;
 
 /// Title the window reports to the OS before its first frame, and with no
 /// tab (Mission Control, the Window menu, the Dock's window list).
@@ -166,10 +167,8 @@ pub struct KimboWindow {
     /// Called when the What's new up now is dismissed (the launch check
     /// records the version then).
     whats_new_on_close: Option<crate::whats_new::OnClose>,
-    /// A close request's busy check is running off the UI thread (a PTY
-    /// lock was taken when it was asked): other close requests are
-    /// dropped until it answers.
-    close_check: bool,
+    /// Decides what a close or quit request does.
+    workspace: Workspace,
     /// The window's toasts, drawn last.
     toasts: ToastState,
     /// The look's font last pushed to the panes: a look change that keeps
@@ -300,7 +299,7 @@ impl KimboWindow {
             whats_new_bubble: None,
             held_toasts: Vec::new(),
             whats_new_on_close: None,
-            close_check: false,
+            workspace: Workspace::default(),
             toasts: {
                 let mut toasts = ToastState::new();
                 toasts.position = crate::settings_apply::toast_position_of(settings::current(cx));

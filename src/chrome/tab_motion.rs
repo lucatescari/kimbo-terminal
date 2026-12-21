@@ -638,7 +638,7 @@ mod tests {
     use super::*;
 
     fn ids(n: u64) -> Vec<TabId> {
-        (0..n).map(TabId::test).collect()
+        (0..n).map(TabId).collect()
     }
 
     fn live(ids: &[TabId], active: usize) -> Vec<LiveTab> {

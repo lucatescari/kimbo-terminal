@@ -102,7 +102,7 @@ pub fn init(cx: &mut App) {
     themes::catalog::init_offline(cx);
     // Quit with no Kimbo window in front (a window in front handles it
     // itself, `KimboWindow::request_quit`, and stops it there).
-    cx.on_action(|_: &Quit, cx| request_quit_app(cx));
+    cx.on_action(|_: &Quit, cx| window::request_quit_app(cx));
     // File > New Window, ⌘N and the Dock menu with no window in front: a
     // fresh window, no session, centred. With a window in front its own
     // handler opens it cascaded from that window.
@@ -179,46 +179,6 @@ pub(crate) fn quit_pending(cx: &App) -> bool {
 
 pub(crate) fn set_quit_pending(cx: &mut App, pending: QuitPending) {
     cx.set_global(pending);
-}
-
-/// Quit with no Kimbo window in front: asks first in the window in front
-/// when "Confirm before quitting" is on and a pane runs a program, then
-/// quits ([`quit_saving`]).
-fn request_quit_app(cx: &mut App) {
-    if quit_pending(cx) {
-        return;
-    }
-    if !settings::current(cx).prefs.confirm_quit {
-        quit_saving(cx);
-        return;
-    }
-    let found = {
-        let app: &App = cx;
-        let list = window::quit_panes(None, app);
-        match confirm::busy_now(list.iter().map(|(id, l, p)| (*id, l.clone(), *p))) {
-            Some(busy) => Ok(busy),
-            None => Err(confirm::busy_panes(list.into_iter(), app)),
-        }
-    };
-    match found {
-        Ok(busy) if busy.is_empty() => quit_saving(cx),
-        Ok(busy) => window::ask_quit_in_front(busy, cx),
-        Err(check) => {
-            set_quit_pending(cx, QuitPending::App);
-            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-                let busy = check.await;
-                cx.update(|cx| {
-                    set_quit_pending(cx, QuitPending::None);
-                    if busy.is_empty() {
-                        quit_saving(cx);
-                    } else {
-                        window::ask_quit_in_front(busy, cx);
-                    }
-                });
-            })
-            .detach();
-        }
-    }
 }
 
 /// Quits with nothing handed over: [`quit_saving_with`].
