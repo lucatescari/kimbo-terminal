@@ -171,6 +171,9 @@ impl gpui::Global for QuitRequests {}
 pub fn init(cx: &mut App) {
     look::fonts::register(cx);
     look::init(cx);
+    // A settings change reaches the look, the terminals and the keymap
+    // through this, also before (or without) a settings store.
+    settings::store::set_applier(cx, settings_apply::apply);
     themes::library::ThemeLibrary::init_builtin(cx);
     // Offline until `run` installs the real catalog: tests and `--bench`
     // never reach the network.
