@@ -90,8 +90,8 @@ fn opens_unsafe(line: &str) -> bool {
     false
 }
 
-/// Whether a `SAFETY:` comment (or a `# Safety` doc section) sits on the
-/// line or in the few lines above it.
+/// Whether a safety note (a comment starting with SAFETY and a colon, or a
+/// `# Safety` doc section) sits on the line or in the few lines above it.
 fn has_safety_note(lines: &[&str], number: usize) -> bool {
     let at = number.saturating_sub(1);
     let from = at.saturating_sub(4);

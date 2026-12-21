@@ -692,6 +692,8 @@ pub fn run_shell_with_deadline(
                 // after the shell exits (see run_with_deadline). Wait up to
                 // the deadline, then signal the group like a timeout.
                 let Ok(out) = rx.recv_timeout(remaining(deadline)) else {
+                    // SAFETY: `killpg` takes only integers and touches no memory of ours; `pgid` is
+                    // the group of the child spawned above with `process_group(0)`.
                     unsafe { libc::killpg(pgid, libc::SIGKILL) };
                     return None;
                 };
@@ -699,6 +701,8 @@ pub fn run_shell_with_deadline(
             }
             None => {
                 if Instant::now() >= deadline {
+                    // SAFETY: `killpg` takes only integers and touches no memory of ours; `pgid` is
+                    // the group of the child spawned above with `process_group(0)`.
                     unsafe { libc::killpg(pgid, libc::SIGKILL) };
                     let _ = child.wait();
                     return None;
@@ -1119,6 +1123,8 @@ not-json-at-all\n\
 
         let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
+        // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes it;
+        // the rest of the crate reads the environment through std, which locks against this write.
         unsafe {
             std::env::set_var("HOME", &dir);
         }
@@ -1131,7 +1137,13 @@ not-json-at-all\n\
         assert_eq!(status.model.as_deref(), Some("claude-opus-4-7"));
 
         match saved {
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             Some(v) => unsafe { std::env::set_var("HOME", v) },
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1142,13 +1154,21 @@ not-json-at-all\n\
         let dir = unique_temp_subdir("status-missing");
         let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
+        // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes it;
+        // the rest of the crate reads the environment through std, which locks against this write.
         unsafe {
             std::env::set_var("HOME", &dir);
         }
         // No sessions/ directory at all.
         assert!(read_status_for_pid(99999).is_none());
         match saved {
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             Some(v) => unsafe { std::env::set_var("HOME", v) },
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1188,6 +1208,8 @@ not-json-at-all\n\
 
         let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var_os("HOME");
+        // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes it;
+        // the rest of the crate reads the environment through std, which locks against this write.
         unsafe {
             std::env::set_var("HOME", &dir);
         }
@@ -1196,7 +1218,13 @@ not-json-at-all\n\
             .expect("the sessions/<pid>.json itself is still valid, so a status comes back");
 
         match saved {
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             Some(v) => unsafe { std::env::set_var("HOME", v) },
+            // SAFETY: HOME_LOCK is held for the whole test and every test that changes HOME takes
+            // it; the rest of the crate reads the environment through std, which locks against this
+            // write.
             None => unsafe { std::env::remove_var("HOME") },
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1465,9 +1493,11 @@ not-json-at-all\n\
 
         // The signal is asynchronous; give it a moment before judging.
         let deadline = Instant::now() + Duration::from_secs(2);
+        // SAFETY: `kill` with signal 0 takes only integers and touches no memory of ours.
         while Instant::now() < deadline && unsafe { libc::kill(pid, 0) } == 0 {
             std::thread::sleep(Duration::from_millis(20));
         }
+        // SAFETY: `kill` with signal 0 takes only integers and touches no memory of ours.
         let alive = unsafe { libc::kill(pid, 0) } == 0;
         let _ = std::fs::remove_file(&pidfile);
         assert!(

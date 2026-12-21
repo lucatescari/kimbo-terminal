@@ -55,7 +55,9 @@ lossy_float_literal = "warn"
 rc_buffer = "warn"
 rest_pat_in_fully_bound_structs = "warn"
 todo = "warn"
+undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
+unnecessary_safety_comment = "warn"
 
 [package]
 name = "kimbo"

@@ -17,6 +17,8 @@ fn get_cwd_of_pid(pid: u32) -> Option<PathBuf> {
     const STRUCT_SIZE: usize = 2352;
 
     let mut buf = vec![0u8; STRUCT_SIZE];
+    // SAFETY: `buf` is a live, writable allocation of exactly STRUCT_SIZE bytes, the size passed,
+    // so `proc_pidinfo` writes only inside it.
     let ret = unsafe {
         libc::proc_pidinfo(
             pid as i32,
@@ -307,6 +309,10 @@ impl PtySession {
         // take turns. The child never unlocks: it only `chdir`s and `execve`s.
         let (pid, spawn_error) = {
             let guard = FORKPTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: `master_fd` and `winsize_ptr` are null or point to live locals for the call,
+            // and FORKPTY_LOCK is held. In the child, the code below only calls `chdir`, `execve`,
+            // `write` and `_exit` (all async-signal-safe) on strings and arrays built before the
+            // fork.
             let pid = unsafe {
                 libc::forkpty(
                     &mut master_fd as *mut libc::c_int,
@@ -327,6 +333,10 @@ impl PtySession {
 
         if pid == 0 {
             // === Child process ===
+            // SAFETY: This is the forked child: it uses only async-signal-safe calls (`chdir`,
+            // `execve`, `write`, `_exit`) on `c_working_directory`, `c_shell`, `argv` and `envp`,
+            // all built before the fork. `argv` and `envp` are NULL-terminated arrays of pointers
+            // into strings that stay alive, and `execve` replaces the process or `_exit` ends it.
             unsafe {
                 if let Some(ref dir) = c_working_directory {
                     // Best effort, as before: a directory that has since gone
@@ -350,9 +360,12 @@ impl PtySession {
         }
 
         // === Parent process ===
+        // SAFETY: `master_fd` was just returned by `forkpty` in the parent and nothing else owns or
+        // closes it, so the `OwnedFd` takes sole ownership.
         let master_owned = unsafe { OwnedFd::from_raw_fd(master_fd) };
 
         // Set master fd to non-blocking for try_read.
+        // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
         let flags = unsafe { libc::fcntl(master_fd, libc::F_GETFL) };
         if flags < 0 {
             return Err(anyhow::anyhow!(
@@ -360,6 +373,7 @@ impl PtySession {
                 io::Error::last_os_error()
             ));
         }
+        // SAFETY: `master_fd` is open: it is held by `master_owned` until this function returns.
         let ret = unsafe { libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
         if ret < 0 {
             return Err(anyhow::anyhow!(
@@ -387,6 +401,9 @@ impl PtySession {
         let fd = self.master_fd.as_raw_fd();
         let mut offset = 0;
         while offset < data.len() {
+            // SAFETY: `fd` is open while `self.master_fd` lives. The pointer is `data[offset..]`
+            // (offset < data.len()) and the length is the rest of `data`, so the read stays inside
+            // the slice.
             let ret = unsafe {
                 libc::write(
                     fd,
@@ -417,6 +434,8 @@ impl PtySession {
         }
         let fd = self.master_fd.as_raw_fd();
         loop {
+            // SAFETY: `fd` is open while `self.master_fd` lives, and the pointer and length are
+            // those of `data`.
             let ret = unsafe { libc::write(fd, data.as_ptr() as *const libc::c_void, data.len()) };
             if ret >= 0 {
                 return Ok(ret as usize);
@@ -432,6 +451,8 @@ impl PtySession {
     /// nothing is available. Returns `Ok(0)` on EOF (shell exited).
     pub fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let fd = self.master_fd.as_raw_fd();
+        // SAFETY: `fd` is open while `self.master_fd` lives. `buf` is a live, exclusively borrowed
+        // slice and its length is passed, so `read` writes only inside it.
         let ret = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
         if ret < 0 {
             Err(io::Error::last_os_error())
@@ -449,6 +470,8 @@ impl PtySession {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
+        // SAFETY: `fd` is open while `self.master_fd` lives and `&ws` points to a valid `winsize`,
+        // which is what TIOCSWINSZ reads.
         let ret = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &ws) };
         if ret < 0 {
             log::warn!("TIOCSWINSZ failed: {}", io::Error::last_os_error());
@@ -504,6 +527,8 @@ impl PtySession {
     /// `false` — better to skip a confirmation than to falsely warn about
     /// a dead pane.
     pub fn is_busy(&self) -> bool {
+        // SAFETY: The fd comes from `self.master_fd`, which is open; `tcgetpgrp` only takes the fd
+        // and reports failure by return value.
         let fg = unsafe { libc::tcgetpgrp(self.master_fd.as_raw_fd()) };
         if fg < 0 {
             return false;
@@ -563,6 +588,8 @@ impl PtyKiller {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(150));
             session_kill(shell_pid, libc::SIGKILL);
+            // SAFETY: `waitpid` takes a pid and a null status pointer, which is allowed, so no
+            // memory is accessed.
             unsafe {
                 libc::waitpid(shell_pid, std::ptr::null_mut(), libc::WNOHANG);
             }
@@ -595,7 +622,11 @@ impl Drop for PtySession {
 #[cfg(unix)]
 fn peek_exit_code(pid: libc::pid_t) -> Option<i32> {
     // Zeroed so that "no child has changed state" (WNOHANG) reads as pid 0.
+    // SAFETY: `siginfo_t` is plain integers and unions of them, for which all-zero bytes are a
+    // valid value.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a valid, writable `siginfo_t` that lives past the call, which is the out-
+    // parameter `waitid` fills in.
     let ret = unsafe {
         libc::waitid(
             libc::P_PID,
@@ -629,6 +660,7 @@ fn peek_exit_code(pid: libc::pid_t) -> Option<i32> {
 fn session_kill(sid: libc::pid_t, sig: libc::c_int) {
     // Always hit the session leader's own PGRP first — covers the
     // idle-shell case where proc_listpids below hasn't refreshed.
+    // SAFETY: `killpg` takes only integers and touches no memory of ours.
     unsafe { libc::killpg(sid, sig) };
     let pids = list_session_pids(sid);
     log::debug!(
@@ -639,6 +671,8 @@ fn session_kill(sid: libc::pid_t, sig: libc::c_int) {
     );
     for pid in &pids {
         if *pid > 0 && *pid != sid {
+            // SAFETY: `kill` takes only integers and touches no memory of ours, and `*pid` is
+            // checked to be positive.
             unsafe { libc::kill(*pid, sig) };
         }
     }
@@ -655,6 +689,8 @@ fn session_kill(sid: libc::pid_t, sig: libc::c_int) {
     for pid in descendants {
         if pid > 0 && pid != sid {
             // Duplicate kills are harmless (ESRCH if already dead).
+            // SAFETY: `kill` takes only integers and touches no memory of ours, and `pid` is
+            // checked to be positive.
             unsafe { libc::kill(pid, sig) };
         }
     }
@@ -703,12 +739,16 @@ fn list_descendant_pids(root: libc::pid_t) -> Vec<libc::pid_t> {
     const PROC_ALL_PIDS: u32 = 1;
     const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
 
+    // SAFETY: A null buffer with size 0 is the documented way to ask `proc_listpids` for the needed
+    // byte count; nothing is written.
     let needed = unsafe { proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
     if needed <= 0 {
         return Vec::new();
     }
     let count = (needed as usize) / std::mem::size_of::<libc::pid_t>() + 32;
     let mut pids: Vec<libc::pid_t> = vec![0; count];
+    // SAFETY: `pids` is a live allocation of `pids.len()` pids and the byte size passed is exactly
+    // `pids.len() * size_of::<pid_t>()`, so `proc_listpids` writes only inside it.
     let filled = unsafe {
         proc_listpids(
             PROC_ALL_PIDS,
@@ -742,6 +782,8 @@ fn list_descendant_pids(root: libc::pid_t) -> Vec<libc::pid_t> {
             pbsi_svgid: 0,
             pbsi_rfu_1: 0,
         };
+        // SAFETY: `info` is a `#[repr(C)]` mirror of `proc_bsdshortinfo`, writable and live, and
+        // the size passed is its `size_of`, so `proc_pidinfo` writes only inside it.
         let ret = unsafe {
             proc_pidinfo(
                 pid,
@@ -839,6 +881,8 @@ fn list_session_pids(sid: libc::pid_t) -> Vec<libc::pid_t> {
         ) -> libc::c_int;
     }
     const PROC_ALL_PIDS: u32 = 1;
+    // SAFETY: A null buffer with size 0 is the documented way to ask `proc_listpids` for the needed
+    // byte count; nothing is written.
     let needed = unsafe { proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
     if needed <= 0 {
         return Vec::new();
@@ -846,6 +890,8 @@ fn list_session_pids(sid: libc::pid_t) -> Vec<libc::pid_t> {
     // Add a safety margin — processes can fork between the two calls.
     let count = (needed as usize) / std::mem::size_of::<libc::pid_t>() + 32;
     let mut pids: Vec<libc::pid_t> = vec![0; count];
+    // SAFETY: `pids` is a live allocation of `pids.len()` pids and the byte size passed is exactly
+    // `pids.len() * size_of::<pid_t>()`, so `proc_listpids` writes only inside it.
     let filled = unsafe {
         proc_listpids(
             PROC_ALL_PIDS,
@@ -859,6 +905,7 @@ fn list_session_pids(sid: libc::pid_t) -> Vec<libc::pid_t> {
     }
     let n = (filled as usize) / std::mem::size_of::<libc::pid_t>();
     pids.truncate(n);
+    // SAFETY: `getsid` takes only an integer pid and touches no memory of ours.
     pids.retain(|&p| p > 0 && unsafe { libc::getsid(p) } == sid);
     pids
 }

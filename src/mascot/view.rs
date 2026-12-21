@@ -149,9 +149,11 @@ fn local_hour() -> u8 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    // SAFETY: every field of `Tm` is an integer or a raw pointer, for which
+    // all zero bits are a valid value.
+    let mut tm: Tm = unsafe { std::mem::zeroed() };
     // SAFETY: `localtime_r` writes only into `tm`, which is a valid,
     // writable `struct tm` (the macOS layout above); `now` outlives it.
-    let mut tm: Tm = unsafe { std::mem::zeroed() };
     let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
     if ok {
         tm.hour.clamp(0, 23) as u8
