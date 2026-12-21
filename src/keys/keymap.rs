@@ -9,14 +9,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use gpui::{Action, App, Global, KeyBinding};
+use gpui::{Action, App, Global, KeyBinding, Menu};
 
 use crate::data::DataPaths;
-use crate::find_bar::{self, KEY_CONTEXT as FIND_BAR};
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
-use crate::palette::{self, KEY_CONTEXT as PALETTE};
-use crate::term_view::KEY_CONTEXT as TERMINAL;
-use crate::ui::field::{self as query_field, KEY_CONTEXT as QUERY_FIELD};
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
     SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
@@ -159,17 +155,33 @@ pub fn install(cx: &mut App, overrides: &HashMap<String, String>) {
     apply(cx);
 }
 
-/// Installs the defaults unless a keymap is set already, then applies.
-pub fn init(cx: &mut App) {
+/// What the shell adds to the keymap, as this module knows no view and no
+/// menu.
+#[derive(Clone, Copy)]
+pub struct Parts {
+    /// The keys each view binds in its own contexts, bound after the
+    /// app's, in this order: of two bindings equally deep in the focus
+    /// path the later one wins.
+    pub views: &'static [fn() -> Vec<KeyBinding>],
+    /// The menu bar, built again whenever a shortcut changes.
+    pub menus: fn() -> Vec<Menu>,
+}
+
+impl Global for Parts {}
+
+/// Installs the defaults unless a keymap is set already, then applies it
+/// with `parts`, which every later change keeps.
+pub fn init(cx: &mut App, parts: Parts) {
+    cx.set_global(parts);
     if !cx.has_global::<Keymap>() {
         cx.set_global(Keymap::resolve(&BTreeMap::new()));
     }
     apply(cx);
 }
 
-/// The keys no user setting changes, bound after the registry's.
-pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![
+/// The app's keys no user setting changes, bound after the registry's.
+fn fixed_bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("cmd-1", SelectTab1, None),
         KeyBinding::new("cmd-2", SelectTab2, None),
         KeyBinding::new("cmd-3", SelectTab3, None),
@@ -184,54 +196,7 @@ pub(crate) fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-c", Copy, None),
         KeyBinding::new("cmd-a", SelectAll, None),
-        // The palette's query field. With a context these beat the
-        // context-free pane focus on cmd-left and cmd-right while the
-        // field has focus.
-        KeyBinding::new("backspace", query_field::Backspace, Some(QUERY_FIELD)),
-        KeyBinding::new("delete", query_field::Delete, Some(QUERY_FIELD)),
-        KeyBinding::new("left", query_field::Left, Some(QUERY_FIELD)),
-        KeyBinding::new("right", query_field::Right, Some(QUERY_FIELD)),
-        KeyBinding::new("home", query_field::Home, Some(QUERY_FIELD)),
-        KeyBinding::new("cmd-left", query_field::Home, Some(QUERY_FIELD)),
-        KeyBinding::new("end", query_field::End, Some(QUERY_FIELD)),
-        KeyBinding::new("cmd-right", query_field::End, Some(QUERY_FIELD)),
-        KeyBinding::new(
-            "cmd-backspace",
-            query_field::DeleteToStart,
-            Some(QUERY_FIELD),
-        ),
-        // The command palette, while its field has focus.
-        KeyBinding::new("up", palette::SelectPrev, Some(PALETTE)),
-        KeyBinding::new("down", palette::SelectNext, Some(PALETTE)),
-        KeyBinding::new("enter", palette::Confirm, Some(PALETTE)),
-        KeyBinding::new("escape", palette::Dismiss, Some(PALETTE)),
-        KeyBinding::new("tab", palette::NextMode, Some(PALETTE)),
-        KeyBinding::new("shift-tab", palette::PrevMode, Some(PALETTE)),
-        // The find bar, while its field has focus.
-        KeyBinding::new("enter", find_bar::FindNext, Some(FIND_BAR)),
-        KeyBinding::new("shift-enter", find_bar::FindPrev, Some(FIND_BAR)),
-        KeyBinding::new("escape", find_bar::CloseFind, Some(FIND_BAR)),
-        // Escape in the terminal closes an open find bar. The window
-        // handles `CloseFind` only while the bar is open; otherwise the
-        // binding has no handler and Escape reaches the program.
-        KeyBinding::new("escape", find_bar::CloseFind, Some(TERMINAL)),
-    ];
-    // The tab rename field (enter, escape).
-    bindings.extend(crate::chrome::tab_rename::key_bindings());
-    // The settings widgets, while one has focus.
-    bindings.extend(crate::ui::key_bindings());
-    // The Settings dialog (escape, tab, shift-tab), shallower than the
-    // widgets' contexts, so an open listbox or a number field takes its
-    // own Escape first.
-    bindings.extend(crate::settings_ui::key_bindings());
-    // The welcome popup (enter, escape, tab, shift-tab); a focused
-    // button's Enter is deeper and presses that button.
-    bindings.extend(crate::welcome::key_bindings());
-    bindings.extend(crate::whats_new::view::key_bindings());
-    // The confirm dialog (escape, tab, shift-tab); a focused button's
-    // Enter is deeper and presses that button.
-    bindings.extend(crate::confirm::key_bindings());
-    bindings
+    ]
 }
 
 /// How many key captures hold the keymap suspended ([`suspend`]).
@@ -290,9 +255,15 @@ fn apply(cx: &mut App) {
         }
     }
     bindings.extend(fixed_bindings());
+    let parts = cx.try_global::<Parts>().copied();
+    for view in parts.iter().flat_map(|p| p.views) {
+        bindings.extend(view());
+    }
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
-    cx.set_menus(crate::app_menus());
+    if let Some(parts) = parts {
+        cx.set_menus((parts.menus)());
+    }
 }
 
 /// The chord registry action `id` has now.
@@ -460,7 +431,13 @@ mod tests {
     #[gpui::test]
     fn suspend_nests_and_resume_applies_what_changed(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
-            init(cx);
+            init(
+                cx,
+                Parts {
+                    views: &[],
+                    menus: Vec::new,
+                },
+            );
             let chord_of_new_tab = |cx: &App| {
                 cx.key_bindings()
                     .borrow()

@@ -42,7 +42,7 @@ use crate::ui::{self as widgets, nav_item, section_label, settings_row_code, Pro
 use pages::PageBody;
 
 /// The key context of the dialog's bindings
-/// ([`crate::keys::keymap`]'s `fixed_bindings`).
+/// ([`key_bindings`]).
 pub const KEY_CONTEXT: &str = "SettingsDialog";
 
 actions!(

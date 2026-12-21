@@ -9,7 +9,7 @@
 //! scrolls to keep the caret in view.
 //!
 //! Keys: the field's key context is `QueryField`, and its bindings sit in
-//! [`crate::keys::keymap`]'s `fixed_bindings`. A binding with a context
+//! [`key_bindings`]. A binding with a context
 //! beats one without while the field has focus, so ⌘← and ⌘→ move the
 //! caret here instead of focusing panes. ⌘V and ⌘A are bound with no
 //! context and reach whichever of the field and the terminal has focus.
@@ -20,9 +20,9 @@ use gpui::prelude::*;
 use gpui::{
     actions, div, fill, point, px, relative, size, App, Bounds, ClipboardItem, ContentMask,
     Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId, KeyBinding, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -30,6 +30,23 @@ use crate::look::{self, text, TokenKey};
 
 /// The key context the field's bindings use.
 pub const KEY_CONTEXT: &str = "QueryField";
+
+/// The field's keys. With a context these beat the context-free pane
+/// focus on cmd-left and cmd-right while the field has focus.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    let context = Some(KEY_CONTEXT);
+    vec![
+        KeyBinding::new("backspace", Backspace, context),
+        KeyBinding::new("delete", Delete, context),
+        KeyBinding::new("left", Left, context),
+        KeyBinding::new("right", Right, context),
+        KeyBinding::new("home", Home, context),
+        KeyBinding::new("cmd-left", Home, context),
+        KeyBinding::new("end", End, context),
+        KeyBinding::new("cmd-right", End, context),
+        KeyBinding::new("cmd-backspace", DeleteToStart, context),
+    ]
+}
 
 actions!(
     query_field,
@@ -843,7 +860,7 @@ mod tests {
     fn host(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::look::init(cx);
-            crate::keys::keymap::init(cx);
+            crate::init_keymap(cx);
         });
         let (host, vcx) = cx.add_window_view(|_window, cx| {
             let field = cx.new(|cx| QueryField::new("Search commands".into(), cx));

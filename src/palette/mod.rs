@@ -23,8 +23,9 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{
     actions, div, px, relative, Action, AnyElement, App, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription, Task, Window,
+    FocusHandle, Focusable, FontWeight, Hsla, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Window,
 };
 
 use crate::keys::keymap::chord_for_action;
@@ -58,9 +59,21 @@ use themes::{base_word, filter_themes, theme_rows};
 
 use crate::themes::library::InstalledTheme;
 
-/// The key context the palette's bindings use
-/// ([`crate::keys::keymap`]'s `fixed_bindings`).
+/// The key context the palette's bindings use ([`key_bindings`]).
 pub const KEY_CONTEXT: &str = "CommandPalette";
+
+/// The palette's keys, while its field has focus.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    let context = Some(KEY_CONTEXT);
+    vec![
+        KeyBinding::new("up", SelectPrev, context),
+        KeyBinding::new("down", SelectNext, context),
+        KeyBinding::new("enter", Confirm, context),
+        KeyBinding::new("escape", Dismiss, context),
+        KeyBinding::new("tab", NextMode, context),
+        KeyBinding::new("shift-tab", PrevMode, context),
+    ]
+}
 
 actions!(
     palette,
