@@ -45,8 +45,8 @@ use crate::panes::render::{DraggedDivider, FocusRingState};
 use crate::panes::PaneId;
 use crate::session::book::SessionBook;
 use crate::session::restore::saved_bounds;
+use crate::session::SavedBounds;
 use crate::session::SessionWriter;
-use crate::session::{SavedBounds, WindowEntry};
 use crate::settings::{self, store::SettingsStore};
 use crate::settings_ui::SettingsPage;
 use crate::tab_drag::TabStrip;
@@ -204,12 +204,6 @@ pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(2);
 struct Autosave {
     /// The saver's `session.json` writer (shared), for the write counters.
     writer: SessionWriter,
-    /// The entry recorded last and its panes' ids per tab: two tabs with
-    /// the same entry that swap places change only the ids.
-    last: Option<(WindowEntry, Vec<Vec<PaneId>>)>,
-    /// The window is closing and its final session is written: no later
-    /// autosave may overwrite it (a closed last tab must stay closed).
-    closed: bool,
     _timer: Task<()>,
 }
 

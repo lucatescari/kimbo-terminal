@@ -4,6 +4,7 @@
 
 use crate::closed_tabs::ClosedTabs;
 use crate::panes::PaneId;
+use crate::session_record::SessionRecord;
 
 /// A tab's identity for the life of its window (indices move when a tab
 /// before it closes).
@@ -94,6 +95,8 @@ pub struct Workspace {
     checking: Option<CloseTarget>,
     /// The tabs ⌘⇧T brings back.
     pub closed: ClosedTabs,
+    /// What of this window the session holds.
+    pub record: SessionRecord,
 }
 
 impl Workspace {
