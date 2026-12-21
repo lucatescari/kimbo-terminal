@@ -246,12 +246,9 @@ fn sanitise_tree(tree: ShapeNode) -> ShapeNode {
 }
 
 /// A tab name from the file: control and bidi characters dropped (as
-/// [`crate::window::window_title`] does), then [`cut`].
+/// `window_title` in the app does), then [`cut`].
 fn clean_name(s: String) -> String {
-    cut(s
-        .chars()
-        .filter(|c| kimbo_core::names::is_shown(*c))
-        .collect())
+    cut(s.chars().filter(|c| crate::names::is_shown(*c)).collect())
 }
 
 fn sanitise_tab(tab: TabEntry) -> TabEntry {
@@ -260,9 +257,7 @@ fn sanitise_tab(tab: TabEntry) -> TabEntry {
     TabEntry {
         name: tab.name.map(clean_name),
         // As a rename: trimmed, capped, nothing left is no name.
-        user_name: tab
-            .user_name
-            .and_then(|n| kimbo_core::names::clean_title(&n)),
+        user_name: tab.user_name.and_then(|n| crate::names::clean_title(&n)),
         title_override: tab.title_override.map(clean_name),
         focused_leaf: tab.focused_leaf.min(last),
         tree,
@@ -473,7 +468,7 @@ mod tests {
         assert_eq!(names[2], Some("padded name"));
         assert_eq!(
             names[3].map(|n| n.chars().count()),
-            Some(kimbo_core::names::TITLE_MAX_CHARS)
+            Some(crate::names::TITLE_MAX_CHARS)
         );
     }
 
