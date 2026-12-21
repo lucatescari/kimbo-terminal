@@ -1,0 +1,5 @@
+# Thresholds for the clippy lints in [workspace.lints] (Cargo.toml).
+too-many-lines-threshold = 120
+# Lints apply to public items too: nothing outside this workspace builds on
+# its crates.
+avoid-breaking-exported-api = false

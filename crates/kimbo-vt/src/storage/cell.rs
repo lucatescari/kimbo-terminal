@@ -35,7 +35,10 @@ pub enum CellContent {
 /// Width role of a cell.
 // Ghostty's `Cell.Wide` names; clippy flags `Wide::Wide` now that the type
 // is internal (it skipped it while the type was public API).
-#[allow(clippy::enum_variant_names)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names follow Ghostty's Cell.Wide"
+)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Wide {
     /// A one-column cell.

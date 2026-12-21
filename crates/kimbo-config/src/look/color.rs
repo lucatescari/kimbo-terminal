@@ -30,7 +30,7 @@ impl Color {
     }
 
     /// Uppercase, 6 digits when opaque, else 8.
-    pub fn to_hex(&self) -> String {
+    pub fn to_hex(self) -> String {
         if self.a == 255 {
             format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
         } else {

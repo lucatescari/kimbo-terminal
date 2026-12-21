@@ -16,6 +16,7 @@ macro_rules! modes {
         /// A terminal mode.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[repr(u8)]
+        #[expect(clippy::enum_variant_names, reason = "the names follow Ghostty's mode names")]
         pub enum Mode {
             $( $name, )*
         }

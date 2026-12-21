@@ -142,7 +142,10 @@ mod tests {
     use crate::engine::KimboVtEngine;
 
     fn fed(cols: u16, rows: u16, scrollback: usize, bytes: &str) -> Vec<Box<dyn TerminalEngine>> {
-        #[allow(unused_mut)]
+        #[allow(
+            unused_mut,
+            reason = "pushed to only with the engine-alacritty feature"
+        )]
         let mut all: Vec<Box<dyn TerminalEngine>> =
             vec![Box::new(KimboVtEngine::new(cols, rows, scrollback))];
         #[cfg(feature = "engine-alacritty")]

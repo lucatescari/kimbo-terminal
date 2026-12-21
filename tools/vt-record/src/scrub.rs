@@ -289,7 +289,7 @@ fn marked_runs(
 /// Returns the visible text and, for each of its bytes, the cell it shows;
 /// `cells` holds the view byte ranges of every character written to a
 /// cell. `None` when the view has no backspace.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "one private helper's return value")]
 fn overstruck(bytes: &[u8]) -> Option<(Vec<u8>, Vec<usize>, Vec<Vec<(usize, usize)>>)> {
     if !bytes.contains(&0x08) {
         return None;

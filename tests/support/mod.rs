@@ -39,7 +39,10 @@
 //! Coordinates: tests give logical pixels; [`pixel`] multiplies by the
 //! window's scale factor, never a hard-coded device size.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by many test binaries, each uses part of it"
+)]
 
 pub mod appkit;
 pub mod ime;

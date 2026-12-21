@@ -34,6 +34,30 @@ dirs = "7"
 log = "0.4"
 ureq = "3"
 
+# Every package inherits these ([lints] workspace = true). A lint joins here
+# only once the whole workspace passes it. A suppression names its reason:
+# #[expect(lint, reason = "...")], or #[allow] where the lint fires only in
+# some builds (a feature, one of the test binaries sharing a module).
+[workspace.lints.rust]
+single_use_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+empty_drop = "warn"
+fn_params_excessive_bools = "warn"
+fn_to_numeric_cast_any = "warn"
+inefficient_to_string = "warn"
+lossy_float_literal = "warn"
+rc_buffer = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [package]
 name = "kimbo"
 version.workspace = true
@@ -117,6 +141,9 @@ sentry = { version = "0.49", default-features = false, features = ["backtrace", 
 # as a fallback and so the bench can measure both engines. Build with
 # `--features engine-alacritty` and run with KIMBO_ENGINE=alacritty.
 alacritty_terminal = { version = "=0.26.0", default-features = false, optional = true }
+
+[lints]
+workspace = true
 
 [features]
 engine-alacritty = ["dep:alacritty_terminal"]

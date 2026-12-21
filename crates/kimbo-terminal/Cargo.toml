@@ -20,3 +20,6 @@ libc = "0.2"
 dirs = "7"
 libc = "0.2"
 serial_test = "4"
+
+[lints]
+workspace = true

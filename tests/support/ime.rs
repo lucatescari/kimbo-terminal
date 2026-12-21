@@ -134,7 +134,6 @@ extern "C" {
     static kTISPropertyUnicodeKeyLayoutData: *const std::ffi::c_void;
     static kTISPropertyInputSourceID: *const std::ffi::c_void;
     fn LMGetKbdType() -> u8;
-    #[allow(clippy::too_many_arguments)]
     fn UCKeyTranslate(
         layout: *const std::ffi::c_void,
         key_code: u16,

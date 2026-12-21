@@ -4,7 +4,10 @@
 //! reaches only that server. No real network, no release key, no real app
 //! is replaced.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by many test binaries, each uses part of it"
+)]
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

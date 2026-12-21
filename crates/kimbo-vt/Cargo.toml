@@ -26,3 +26,6 @@ harness = false
 [[bench]]
 name = "compress"
 harness = false
+
+[lints]
+workspace = true

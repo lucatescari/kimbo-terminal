@@ -53,7 +53,10 @@ use super::row::RowMeta;
 /// docs). The metadata methods here never decode.
 // A hot page is stored inline: boxing it would add a pointer chase to
 // every cell access, and a list has a few hundred slots at most.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a hot page lives inline on purpose; boxing it adds a pointer chase per row"
+)]
 pub(crate) enum PageSlot {
     Hot(Page),
     Cold(ColdPage),
