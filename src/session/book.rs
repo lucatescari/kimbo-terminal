@@ -34,8 +34,7 @@ use kimbo_core::panes::PaneId;
 pub const SCROLLBACK_EVERY: Duration = Duration::from_secs(60);
 /// How long Quit (and closing a window) waits for the scrollback.
 pub const QUIT_BUDGET: Duration = Duration::from_millis(1500);
-/// The most raw scrollback one save keeps, all panes together.
-pub const MAX_SESSION_BYTES: usize = 32 * 1024 * 1024;
+pub use kimbo_core::session::MAX_SESSION_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveReason {

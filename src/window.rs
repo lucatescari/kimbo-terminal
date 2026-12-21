@@ -44,7 +44,6 @@ use crate::mascot::{KimboEvent, Mascot};
 use crate::panes::render::{DraggedDivider, FocusRingState};
 use crate::panes::PaneId;
 use crate::session::book::SessionBook;
-use crate::session::closed::ClosedTabs;
 use crate::session::restore::saved_bounds;
 use crate::session::SessionWriter;
 use crate::session::{SavedBounds, WindowEntry};
@@ -193,9 +192,6 @@ pub struct KimboWindow {
     /// What the window follows for as long as it lives ([`Self::observe`]).
     _subscriptions: Vec<Subscription>,
     _cwd_poll: Task<()>,
-    /// The tabs closed in this window that ⌘⇧T can reopen (in memory
-    /// only), and the captures of tabs still closing.
-    closed: ClosedTabs,
 }
 
 /// How often the autosave looks for changes. Tab
@@ -317,7 +313,6 @@ impl KimboWindow {
             find_leaf_box: Rc::default(),
             _subscriptions: subscriptions,
             _cwd_poll: Tabs::start_cwd_poll(cx),
-            closed: ClosedTabs::default(),
         };
         // A config.toml or ui-prefs.json that did not parse at launch:
         // the first window says so, once.

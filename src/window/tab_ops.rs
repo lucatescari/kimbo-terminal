@@ -53,12 +53,12 @@ impl TabsHost for KimboWindow {
 impl KimboWindow {
     /// How many closed tabs ⌘⇧T can reopen in this window.
     pub fn closed_tab_count(&self) -> usize {
-        self.closed.len()
+        self.workspace.closed.len()
     }
 
     /// A closed tab of this window is still being captured.
     pub fn closed_captures_pending(&self) -> bool {
-        self.closed.pending() > 0
+        self.workspace.closed.pending() > 0
     }
 
     /// Test seam: sets tab `ix`'s user name and title override.
@@ -178,7 +178,7 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let seq = self.closed.begin();
+        let seq = self.workspace.closed.begin();
         let sources = std::mem::take(&mut taken.sources);
         let capture = cx
             .background_executor()
@@ -199,7 +199,7 @@ impl KimboWindow {
                 // The panes end here (their views drop on the UI thread).
                 drop(taken);
                 this.update_in(cx, |this, window, cx| {
-                    this.closed.finish(seq, entry);
+                    this.workspace.closed.finish(seq, entry);
                     this.run_reopens(window, cx);
                     // The menu item and the key follow the stack.
                     cx.notify();
@@ -217,7 +217,7 @@ impl KimboWindow {
     /// stack is empty and no capture runs. A tab that cannot be rebuilt
     /// goes back on the stack and the bell rings.
     pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.closed.request_reopen() {
+        if self.workspace.closed.request_reopen() {
             self.run_reopens(window, cx);
         }
     }
@@ -225,7 +225,7 @@ impl KimboWindow {
     /// Serves the reopens whose captures have ended.
     fn run_reopens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut reopened = false;
-        while let Some(entry) = self.closed.next_reopen() {
+        while let Some(entry) = self.workspace.closed.next_reopen() {
             let look = look::current(cx).clone();
             let home = cx.try_global::<Startup>().and_then(|s| s.home.clone());
             let result = self.tabs.insert_tab_at(
@@ -238,7 +238,7 @@ impl KimboWindow {
             );
             if let Err(error) = result {
                 log::error!("could not reopen the tab: {error:#}");
-                self.closed.push_back(entry);
+                self.workspace.closed.push_back(entry);
                 window.play_system_bell();
                 break;
             }

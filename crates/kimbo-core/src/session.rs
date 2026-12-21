@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::panes::SplitDirection;
 
+/// The most raw scrollback one save keeps, all panes together.
+pub const MAX_SESSION_BYTES: usize = 32 * 1024 * 1024;
+
 pub const SESSION_VERSION: u32 = 2;
 /// The largest session file read, as Kimbo 1 caps it.
 pub const MAX_SESSION_JSON: usize = 1024 * 1024;

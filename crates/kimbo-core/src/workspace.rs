@@ -2,6 +2,7 @@
 //! takes what happened ([`Msg`]) and answers with what to do ([`Cmd`]).
 //! The app crate runs the commands against gpui and reports back.
 
+use crate::closed_tabs::ClosedTabs;
 use crate::panes::PaneId;
 
 /// A tab's identity for the life of its window (indices move when a tab
@@ -91,6 +92,8 @@ pub enum Cmd {
 pub struct Workspace {
     /// The target whose busy check runs.
     checking: Option<CloseTarget>,
+    /// The tabs ⌘⇧T brings back.
+    pub closed: ClosedTabs,
 }
 
 impl Workspace {
