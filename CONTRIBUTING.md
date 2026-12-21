@@ -56,14 +56,14 @@ Rules for tests, for people and coding agents alike:
 cargo xtask verify --changed
 ```
 
-It runs fmt, clippy, the data rule and the tests of the packages your change touches. Then:
+It runs fmt, clippy, the data rule and the tests of the packages your change touches. To run it on its own, install the git hooks once with `cargo xtask install-hooks`: pre-commit and pre-push then check fmt, clippy and the data rule. The tests stay with `verify --changed`, which you run before you push, because a push waiting on the test suites would outlast GitHub's connection timeout. CI runs `cargo xtask verify --changed --gui` on each pull request: the same checks for what the pull request touches, plus the targets that open windows when the app is in scope. A change to the workspace files or to CI checks everything; a change to Markdown or `notes/` alone starts no CI. Then:
 
 - one fix or feature per pull request
 - a test for new behaviour, and for a bug fix a test that failed before it
 - an entry under `## Unreleased` in `CHANGELOG.md` for anything a user would notice
 - user-facing text (UI copy, changelog, PR descriptions) in plain sentences, without em dashes
 
-CI runs the same checks on every pull request (`.github/workflows/ci.yml`).
+CI runs the same checks on pull requests (`.github/workflows/ci.yml`), and the Ghostty differential tests when `kimbo-vt`, `tools/vt-reference` or `fuzz` change (`.github/workflows/vt-reference.yml`).
 
 ## The data rule
 
