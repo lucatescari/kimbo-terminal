@@ -276,6 +276,28 @@ async fn a_toast_belongs_to_one_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_toast_raised_inside_a_window_update_is_shown(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, _vcx_a) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    vcx_b.update(|window, _| window.activate_window());
+    vcx_b.run_until_parked();
+    // A settings page or the HUD raises a toast from its own listener,
+    // while its window is being updated.
+    b.update(&mut vcx_b, |_, _, cx| {
+        toast::show(cx, Toast::info("Copied").sticky());
+    })
+    .expect("window open");
+    draw(&mut vcx_b);
+    let messages: Vec<String> = toasts(&mut vcx_b, b).into_iter().map(|t| t.1).collect();
+    assert_eq!(messages, ["Copied"], "the window being updated shows it");
+    a.update(&mut vcx_b, |root, _, _| {
+        assert!(root.toasts().is_empty(), "the other window has none");
+    })
+    .expect("window open");
+}
+
+#[gpui::test]
 async fn reduce_motion_skips_the_slide(cx: &mut TestAppContext) {
     install(cx);
     cx.update(|cx| cx.set_reduce_motion(true));

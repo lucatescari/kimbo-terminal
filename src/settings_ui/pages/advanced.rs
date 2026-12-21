@@ -21,7 +21,6 @@ use crate::settings::{self};
 use crate::settings_ui::SettingsView;
 use crate::toast::{self, Toast};
 use crate::ui::{button, switch, ButtonKind, NumberField, NumberFieldEvent};
-use crate::window::KimboWindow;
 
 const SCROLLBACK_LABEL: &str = "Scrollback lines";
 const CONFIG: &str = "Config file";
@@ -68,7 +67,7 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
         return;
     };
     let written = settings::store::materialise_config(cx);
-    let handle = window.window_handle().downcast::<KimboWindow>();
+    let handle = window.window_handle();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let written = written.await;
         cx.update(|cx| match written {
@@ -76,13 +75,7 @@ fn open_in_editor(window: &mut Window, cx: &mut App) {
             Err(error) => {
                 let toast = Toast::error("Couldn't open config in editor")
                     .detail(format!("{}\n{error}", path.display()));
-                let shown = handle.and_then(|h| {
-                    h.update(cx, |root, _, cx| root.show_toast(toast.clone(), cx))
-                        .ok()
-                });
-                if shown.is_none() {
-                    toast::show(cx, toast);
-                }
+                toast::show_in(cx, Some(handle), toast);
             }
         })
     })
@@ -110,11 +103,7 @@ fn ask_reset(window: &mut Window, cx: &mut App) {
 /// The crash report switch turned on: says when it applies, in this window.
 fn restart_note(window: &mut Window, cx: &mut App) {
     let toast = Toast::info(RESTART_NOTE).duration(RESTART_NOTE_FOR);
-    if let Some(Some(root)) = window.root::<KimboWindow>() {
-        root.update(cx, |root, cx| root.show_toast(toast, cx));
-    } else {
-        toast::show(cx, toast);
-    }
+    toast::show_in(cx, Some(window.window_handle()), toast);
 }
 
 /// The command line row: what is at the link's place, and whether an
@@ -138,7 +127,7 @@ fn cli_action(
         return;
     }
     let paths = CliPaths::of(cx);
-    let handle = window.window_handle().downcast::<KimboWindow>();
+    let handle = window.window_handle();
     let work = cx.background_spawn(async move {
         let result = if install {
             paths.install().map(|_| ())
@@ -163,13 +152,7 @@ fn cli_action(
                     "Couldn't uninstall the command line tool"
                 };
                 let toast = Toast::error(message).detail(error.to_string());
-                let shown = handle.and_then(|h| {
-                    h.update(cx, |root, _, cx| root.show_toast(toast.clone(), cx))
-                        .ok()
-                });
-                if shown.is_none() {
-                    toast::show(cx, toast);
-                }
+                toast::show_in(cx, Some(handle), toast);
             }
         })
     })

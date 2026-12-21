@@ -46,7 +46,9 @@ use crate::startup::{remap_active, Startup, MAIN_WINDOW};
 use crate::tab_drag::{ease_scroll, Release, TabStrip};
 use crate::tabs::{Badge, PaneInfo, TabId, Tabs};
 use crate::term_view::{TerminalOptions, TerminalView};
-use crate::toast::{self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastState};
+use crate::toast::{
+    self, toast_layer, Toast, ToastId, ToastInfo, ToastPosition, ToastQueue, ToastState,
+};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::whats_new::bubble::{BubbleEvent, WhatsNewBubble};
 use crate::whats_new::notes::Entry;
@@ -226,6 +228,7 @@ pub struct KimboWindow {
     _settings: Subscription,
     /// Redraws when the Claude monitor changes.
     _claude: Subscription,
+    _toasts_queued: Subscription,
     /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     _options: Subscription,
     /// The window going away, by any route, ends Settings' previews.
@@ -437,6 +440,15 @@ impl KimboWindow {
         // shown changed.
         let claude_changed =
             cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|_, cx| cx.notify());
+        // Toasts raised for this window anywhere, from inside its own
+        // update too: taken once that update ends.
+        let window_handle = window.window_handle();
+        ToastQueue::register(cx, window_handle);
+        let toasts_queued = cx.observe_global::<ToastQueue>(move |this, cx| {
+            for (id, toast) in ToastQueue::take(cx, window_handle) {
+                this.show_toast_as(id, toast, cx);
+            }
+        });
         let options_changed = cx.observe_global::<TerminalOptions>(|this, cx| {
             let options = cx.global::<TerminalOptions>().clone();
             this.tabs
@@ -453,7 +465,8 @@ impl KimboWindow {
         // However the window goes (the red light, the OS, the last pane
         // exiting), an uncommitted preview of its Settings (an opacity
         // drag) must not stay in the other windows.
-        let released = cx.on_release(|this: &mut Self, cx| {
+        let released = cx.on_release(move |this: &mut Self, cx| {
+            ToastQueue::unregister(cx, window_handle);
             if let Some(view) = this.settings.take() {
                 view.update(cx, |v, cx| v.leave(cx));
             }
@@ -631,6 +644,7 @@ impl KimboWindow {
             _settings: settings_changed,
             _options: options_changed,
             _claude: claude_changed,
+            _toasts_queued: toasts_queued,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
             closed: ClosedTabs::default(),
@@ -1937,18 +1951,22 @@ impl KimboWindow {
 
     /// Shows `toast` in this window. A fifth live toast drops the oldest.
     pub fn show_toast(&mut self, toast: Toast, cx: &mut Context<Self>) -> ToastId {
+        let id = toast::next_id();
+        self.show_toast_as(id, toast, cx);
+        id
+    }
+
+    /// Shows `toast` under `id`, from [`toast::next_id`].
+    fn show_toast_as(&mut self, id: ToastId, toast: Toast, cx: &mut Context<Self>) {
         if self.whats_new_bubble.is_some()
             && self.toasts.position == ToastPosition::Bottom
             && crate::whats_new::placement::is_bottom(crate::look::current(cx).mascot.corner)
         {
             // It would show over the bubble: it waits for it to close.
-            let id = self.toasts.reserve_id();
             self.held_toasts.push((id, toast));
-            return id;
+            return;
         }
-        let id = self.toasts.reserve_id();
         self.place_toast(id, toast, cx);
-        id
     }
 
     /// Shows `toast` under the id it was given.
@@ -3111,7 +3129,12 @@ impl Render for KimboWindow {
             // Last of all, and deferred above the other deferred layers:
             // over the palette, Settings, the welcome (also when Settings
             // draws it) and an open listbox.
-            .children(toast_layer(&mut self.toasts, window, cx))
+            .children(toast_layer(
+                &mut self.toasts,
+                window,
+                cx,
+                Self::dismiss_toast,
+            ))
     }
 }
 

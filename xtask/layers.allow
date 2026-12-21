@@ -25,13 +25,11 @@ settings_ui -> mascot
 settings_ui -> term_view
 settings_ui -> toast
 settings_ui -> whats_new
-settings_ui -> window
 tab_drag -> chrome
 tab_drag -> tabs
 term_view -> chrome
 term_view -> mascot
 themes -> look
-toast -> window
 updater -> settings_ui
 updater -> toast
 welcome -> keys

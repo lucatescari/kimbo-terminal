@@ -692,14 +692,7 @@ impl Ctx<'_> {
 /// A HUD span copied its value: say so in the window's toast stack.
 fn hud_copied(done: &'static str, value: String, window: &mut Window, cx: &mut App) {
     let toast = crate::toast::Toast::success(done).detail(value);
-    match window.root::<crate::KimboWindow>() {
-        Some(Some(root)) => {
-            root.update(cx, |root, cx| root.show_toast(toast, cx));
-        }
-        _ => {
-            crate::toast::show(cx, toast);
-        }
-    }
+    crate::toast::show_in(cx, Some(window.window_handle()), toast);
 }
 
 #[cfg(test)]
