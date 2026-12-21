@@ -30,9 +30,7 @@ use super::{on_mood, react, KimboEvent, Milestones, Mood, MoodMachine, Now, Reac
 use crate::chrome::mascot::{badge_origin, LABEL};
 use crate::look::metrics::{BADGE_HEIGHT, BADGE_WIDTH, LISTBOX_WINDOW_MARGIN};
 use crate::look::{self, Look, TokenKey};
-use crate::settings_ui::SettingsPage;
 use crate::ui::{entering, menu_item, menu_panel};
-use crate::KimboWindow;
 
 /// How long a bubble stays (`setTimeout(.., 2500)`).
 pub const BUBBLE_FOR: Duration = Duration::from_millis(2500);
@@ -250,7 +248,6 @@ pub struct Mascot {
     drag_origin: Option<Point<Pixels>>,
     /// The open menu, where it was asked for.
     menu: Option<Point<Pixels>>,
-    root: WeakEntity<KimboWindow>,
     timer: Option<Task<()>>,
     /// What the last frame drew (`None`: no badge).
     shown_mood: Option<Mood>,
@@ -277,8 +274,19 @@ pub struct Mascot {
     hour_cache: std::cell::Cell<Option<(u64, u8)>>,
 }
 
+/// What the mascot asks of the window it sits in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MascotEvent {
+    /// Hidden for the session from its menu: the window lays out again.
+    Hidden,
+    /// Its menu's Settings item: open Settings on the Kimbo page.
+    OpenSettings,
+}
+
+impl gpui::EventEmitter<MascotEvent> for Mascot {}
+
 impl Mascot {
-    pub fn new(root: WeakEntity<KimboWindow>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let start = cx.background_executor().now();
         let now = Now {
             ms: 0,
@@ -301,7 +309,6 @@ impl Mascot {
             press: None,
             drag_origin: None,
             menu: None,
-            root,
             timer: None,
             shown_mood: None,
             shown_picture: None,
@@ -575,9 +582,7 @@ impl Mascot {
         self.hidden = true;
         self.menu = None;
         cx.notify();
-        if let Some(root) = self.root.upgrade() {
-            root.update(cx, |_, cx| cx.notify());
-        }
+        cx.emit(MascotEvent::Hidden);
     }
 
     fn press_left(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1040,7 +1045,7 @@ impl Render for Mascot {
             root = root.child(drag_catcher(this.clone()));
         }
         if let Some(at) = self.menu {
-            root = root.child(menu(&look, at, &this, &self.root));
+            root = root.child(menu(&look, at, &this));
         }
         root
     }
@@ -1089,16 +1094,10 @@ fn drag_catcher(mascot: Entity<Mascot>) -> impl IntoElement {
 
 /// The right click menu: the kit's menu (the tab menu's look), entering
 /// as a popover does.
-fn menu(
-    look: &Look,
-    at: Point<Pixels>,
-    mascot: &Entity<Mascot>,
-    root: &WeakEntity<KimboWindow>,
-) -> AnyElement {
+fn menu(look: &Look, at: Point<Pixels>, mascot: &Entity<Mascot>) -> AnyElement {
     let hide = mascot.downgrade();
     let open = mascot.downgrade();
     let outside = mascot.downgrade();
-    let window_root = root.clone();
     let list = menu_panel(look, "mascot-menu", "Kimbo menu")
         .debug_selector(|| "mascot-menu".into())
         .min_w(px(MENU_MIN_WIDTH))
@@ -1115,13 +1114,12 @@ fn menu(
         .child(
             menu_item(SETTINGS_ITEM, SETTINGS_ITEM)
                 .selector(format!("mascot-menu-item:{SETTINGS_ITEM}"))
-                .on_click(move |window, cx| {
-                    open.update(cx, |m, cx| m.close_menu(cx)).ok();
-                    window_root
-                        .update(cx, |w, cx| {
-                            w.open_settings(Some(SettingsPage::Kimbo), window, cx)
-                        })
-                        .ok();
+                .on_click(move |_, cx| {
+                    open.update(cx, |m, cx| {
+                        m.close_menu(cx);
+                        cx.emit(MascotEvent::OpenSettings);
+                    })
+                    .ok();
                 }),
         );
     deferred(

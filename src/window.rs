@@ -262,6 +262,7 @@ pub struct KimboWindow {
     /// Redraws when the Claude monitor changes.
     _claude: Subscription,
     _toasts_queued: Subscription,
+    _mascot_events: Subscription,
     /// Pushes [`TerminalOptions`] to every view, hidden tabs too.
     _options: Subscription,
     /// The window going away, by any route, ends Settings' previews.
@@ -513,8 +514,14 @@ impl KimboWindow {
             SessionBook::release_key(cx, &this.key);
         });
         let focus_handle = cx.focus_handle();
-        let root = cx.entity().downgrade();
-        let mascot = cx.new(|cx| Mascot::new(root, window, cx));
+        let mascot = cx.new(|cx| Mascot::new(window, cx));
+        let mascot_events =
+            cx.subscribe_in(&mascot, window, |this, _, event, window, cx| match event {
+                crate::mascot::view::MascotEvent::Hidden => cx.notify(),
+                crate::mascot::view::MascotEvent::OpenSettings => {
+                    this.open_settings(Some(SettingsPage::Kimbo), window, cx)
+                }
+            });
         crate::mascot::view::register(cx, window.window_handle().window_id(), &mascot);
         // The first window schedules the updater's launch check.
         crate::updater::state::window_opened(cx);
@@ -678,6 +685,7 @@ impl KimboWindow {
             _options: options_changed,
             _claude: claude_changed,
             _toasts_queued: toasts_queued,
+            _mascot_events: mascot_events,
             _released: released,
             _cwd_poll: Tabs::start_cwd_poll(cx),
             closed: ClosedTabs::default(),
