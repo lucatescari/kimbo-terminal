@@ -4,7 +4,7 @@
 //! [`ALLOWLIST`], which may only shrink: a new violation fails, an entry no
 //! longer needed must go, and an entry added since the base fails.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::packages::git;
@@ -145,6 +145,12 @@ pub type Pair = (String, String);
 pub fn violations(root: &Path) -> anyhow::Result<BTreeSet<Pair>> {
     let mut found = BTreeSet::new();
     let src = root.join("src");
+    let lib = std::fs::read_to_string(src.join("lib.rs"))?;
+    let items = root_items(&lib, |module| {
+        std::fs::read_to_string(src.join(format!("{module}.rs")))
+            .or_else(|_| std::fs::read_to_string(src.join(module).join("mod.rs")))
+            .unwrap_or_default()
+    });
     let files = git(root, &["ls-files", "src"]).unwrap_or_default();
     for rel in files
         .lines()
@@ -163,6 +169,13 @@ pub fn violations(root: &Path) -> anyhow::Result<BTreeSet<Pair>> {
             layer(from).ok_or_else(|| anyhow::anyhow!("layers: src/{top} has no layer"))?;
         let source = std::fs::read_to_string(src.join(inside))?;
         for to in imports(&source) {
+            let to = match layer(&to) {
+                Some(_) => to,
+                None => match items.get(&to) {
+                    Some(module) => module.clone(),
+                    None => continue,
+                },
+            };
             if to == from {
                 continue;
             }
@@ -174,6 +187,77 @@ pub fn violations(root: &Path) -> anyhow::Result<BTreeSet<Pair>> {
         }
     }
     Ok(found)
+}
+
+/// The items `crate::` names at the crate root (`lib` is the root's own
+/// source), each with the top-level module that defines it: what
+/// `pub use module::{..}` and `pub use module::*` bring up, and what the
+/// root itself declares (`lib`). `module_source` reads a module's file.
+pub fn root_items(lib: &str, module_source: impl Fn(&str) -> String) -> HashMap<String, String> {
+    let code = without_tests(&without_comments(lib));
+    let mut out = HashMap::new();
+    for name in declared(&code) {
+        out.insert(name, "lib".to_owned());
+    }
+    for stmt in code.split(';') {
+        let Some(path) = stmt.trim().strip_prefix("pub use ") else {
+            continue;
+        };
+        let path = path.trim();
+        let module = ident(path);
+        if layer(module).is_none() || module == "lib" {
+            continue;
+        }
+        let rest = &path[module.len()..];
+        if rest.trim() == "::*" {
+            for name in declared(&module_source(module)) {
+                out.insert(name, module.to_owned());
+            }
+            continue;
+        }
+        for leaf in rest.replace(['{', '}'], ",").split(',') {
+            let leaf = leaf.trim();
+            let name = match leaf.rsplit_once(" as ") {
+                Some((_, alias)) => alias.trim(),
+                None => leaf.rsplit("::").next().unwrap_or("").trim(),
+            };
+            if !name.is_empty() && name != "self" && name != "*" {
+                out.insert(name.to_owned(), module.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The names `source` declares at its top: `pub` items, and the actions
+/// of an `actions!(namespace, [..])` block.
+fn declared(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix("pub ") else {
+            continue;
+        };
+        for kind in [
+            "fn ", "struct ", "enum ", "const ", "static ", "type ", "trait ",
+        ] {
+            if let Some(name) = rest.strip_prefix(kind) {
+                out.push(ident(name).to_owned());
+            }
+        }
+    }
+    if let Some(at) = source.find("actions!(") {
+        let body = &source[at..];
+        if let (Some(open), Some(close)) = (body.find('['), body.find(']')) {
+            for line in body[open + 1..close].lines() {
+                let name = ident(line.trim());
+                if !name.is_empty() && name.starts_with(char::is_uppercase) {
+                    out.push(name.to_owned());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The pairs listed in allowlist `text`.
@@ -269,6 +353,24 @@ mod tests {
         assert_eq!(imports(source), ["look", "ui"].map(String::from).into());
         assert!(is_test_file("src/ui/motion_tests.rs"));
         assert!(!is_test_file("src/ui/motion.rs"));
+    }
+
+    #[test]
+    fn crate_root_items_count_as_their_module() {
+        let lib = "pub mod window;\npub use window::{open, KimboWindow as Root};\npub use actions::*;\npub use menus::APP_NAME;\npub fn save_for_exit() {}\n";
+        let items = root_items(lib, |m| {
+            match m {
+            "actions" => "actions!(\n    kimbo,\n    [\n        /// Close it.\n        CloseTab,\n        NewTab,\n    ]\n);\n".into(),
+            _ => String::new(),
+        }
+        });
+        assert_eq!(items.get("Root").map(String::as_str), Some("window"));
+        assert_eq!(items.get("open").map(String::as_str), Some("window"));
+        assert_eq!(items.get("CloseTab").map(String::as_str), Some("actions"));
+        assert_eq!(items.get("NewTab").map(String::as_str), Some("actions"));
+        assert_eq!(items.get("APP_NAME").map(String::as_str), Some("menus"));
+        assert_eq!(items.get("save_for_exit").map(String::as_str), Some("lib"));
+        assert_eq!(items.get("KimboWindow"), None, "renamed by as");
     }
 
     #[test]

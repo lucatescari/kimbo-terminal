@@ -7,6 +7,13 @@ pub struct BuildInfo {
     pub build_id: Option<String>,
 }
 
+/// Name of the app menu and of its About and Quit items, the window
+/// titles and every other place the app names itself.
+pub const APP_NAME: &str = "Kimbo";
+
+/// The HTTP user agent (update feed, theme gallery).
+pub const USER_AGENT: &str = "Kimbo";
+
 /// Version reported when the bundle has none (`cargo run`, tests).
 pub const DEV_VERSION: &str = "0.0.0-dev";
 

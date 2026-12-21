@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, FutureExt as _, Task};
 
-use crate::menus::APP_NAME;
 use crate::pane::Pane;
 use crate::panes::PaneId;
+use crate::version::APP_NAME;
 
 /// The close and quit questions' checkbox.
 pub const DONT_ASK_AGAIN: &str = "Don't ask again";
