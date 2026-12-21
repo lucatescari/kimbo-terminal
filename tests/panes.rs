@@ -1296,7 +1296,7 @@ fn mouse_recording_launch(cx: &mut gpui::App, file: &std::path::Path) {
     launch.pane.command = Some(vec![
         "/bin/sh".into(),
         "-c".into(),
-        "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat > \"$0\"".into(),
+        "stty raw -echo; printf '\\033[?1000h\\033[?1006h'; cat > \"$0\"".into(),
         file.display().to_string(),
     ]);
     cx.set_global(launch);
