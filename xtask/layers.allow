@@ -12,7 +12,6 @@ confirm -> menus
 confirm -> panes
 find_bar -> term_view
 mascot -> chrome
-mascot -> settings_ui
 os -> confirm
 os -> window
 palette -> keys
