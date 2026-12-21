@@ -19,7 +19,7 @@ use crate::term_view::TerminalView;
 
 pub use cwd::local_osc7_path;
 pub use geometry::{dragged_ratio, predicted_grid};
-pub use kimbo_core::panes::{Node, PaneId, PaneTree, Split, SplitDirection, SplitId};
+pub use kimbo_core::panes::{Node, PaneId, PaneLayout, PaneTree, Split, SplitDirection, SplitId};
 
 /// One pane of a [`PaneGroup`]: its view and what the head shows about it.
 pub(crate) struct PaneSlot {
@@ -62,16 +62,14 @@ impl PaneSlot {
 
 /// One tab's panes. Always at least one; the focused pane is one of them.
 pub struct PaneGroup {
-    tree: PaneTree,
-    active: PaneId,
+    layout: PaneLayout,
     panes: HashMap<PaneId, PaneSlot>,
 }
 
 impl PaneGroup {
     pub(crate) fn new(id: PaneId, slot: PaneSlot) -> Self {
         PaneGroup {
-            tree: PaneTree::new(id),
-            active: id,
+            layout: PaneLayout::new(PaneTree::new(id), id),
             panes: HashMap::from([(id, slot)]),
         }
     }
@@ -84,24 +82,18 @@ impl PaneGroup {
         active: PaneId,
     ) -> Self {
         debug_assert!(tree.leaves().iter().all(|id| panes.contains_key(id)));
-        let active = if panes.contains_key(&active) {
-            active
-        } else {
-            tree.leaves()[0]
-        };
         PaneGroup {
-            tree,
-            active,
+            layout: PaneLayout::new(tree, active),
             panes,
         }
     }
 
     pub fn active(&self) -> PaneId {
-        self.active
+        self.layout.active()
     }
 
     pub fn active_view(&self) -> &Entity<TerminalView> {
-        &self.panes[&self.active].view
+        &self.panes[&self.layout.active()].view
     }
 
     pub fn view(&self, id: PaneId) -> Option<&Entity<TerminalView>> {
@@ -109,7 +101,7 @@ impl PaneGroup {
     }
 
     pub fn ids(&self) -> Vec<PaneId> {
-        self.tree.leaves()
+        self.layout.tree().leaves()
     }
 
     pub fn len(&self) -> usize {
@@ -121,11 +113,11 @@ impl PaneGroup {
     }
 
     pub fn tree(&self) -> &PaneTree {
-        &self.tree
+        self.layout.tree()
     }
 
     pub(crate) fn set_ratio(&mut self, split: SplitId, ratio: f32) -> bool {
-        self.tree.set_ratio(split, ratio)
+        self.layout.set_ratio(split, ratio)
     }
 
     /// The folder a pane opened from `id` starts in: the OSC 7 value, else
@@ -149,22 +141,25 @@ impl PaneGroup {
         scrollback_for: impl Fn(PaneId) -> Option<String>,
         cx: &App,
     ) -> crate::session::ShapeNode {
-        self.tree.shape(|id| crate::session::ShapeNode::Leaf {
-            cwd: self.panes.get(&id).and_then(|slot| {
-                slot.view
-                    .read(cx)
-                    .pane()
-                    .cwd()
-                    .or_else(|| self.known_cwd(id).cloned())
-                    .map(|p| p.display().to_string())
-            }),
-            scrollback: scrollback_for(id),
-        })
+        self.layout
+            .tree()
+            .shape(|id| crate::session::ShapeNode::Leaf {
+                cwd: self.panes.get(&id).and_then(|slot| {
+                    slot.view
+                        .read(cx)
+                        .pane()
+                        .cwd()
+                        .or_else(|| self.known_cwd(id).cloned())
+                        .map(|p| p.display().to_string())
+                }),
+                scrollback: scrollback_for(id),
+            })
     }
 
     /// The panes with a handle on each engine, in tree order.
     pub fn handles(&self, cx: &App) -> Vec<(PaneId, crate::pane::PaneHandle)> {
-        self.tree
+        self.layout
+            .tree()
             .leaves()
             .into_iter()
             .filter_map(|id| {
@@ -226,8 +221,7 @@ impl PaneGroup {
             return false;
         };
         slot.badge = None;
-        self.active = id;
-        true
+        self.layout.focus(id)
     }
 
     /// Sets pane `id`'s badge (`None` clears it). It goes with the pane.
@@ -249,7 +243,7 @@ impl PaneGroup {
     /// The pane after (or before) the focused one in tree order, wrapping;
     /// `None` with one pane.
     pub fn cycle(&self, forward: bool) -> Option<PaneId> {
-        self.tree.cycle(self.active, forward)
+        self.layout.cycle(forward)
     }
 
     /// Puts `slot` as `new` in the second half of `target`, split in
@@ -263,11 +257,10 @@ impl PaneGroup {
         split: SplitId,
         slot: PaneSlot,
     ) -> bool {
-        if !self.tree.split(target, direction, new, split) {
+        if !self.layout.split(target, direction, new, split) {
             return false;
         }
         self.panes.insert(new, slot);
-        self.active = new;
         true
     }
 
@@ -277,12 +270,8 @@ impl PaneGroup {
     /// ends the pane's shell). `None` (nothing changed) for the last pane
     /// or an unknown one.
     pub(crate) fn remove(&mut self, id: PaneId) -> Option<PaneSlot> {
-        if !self.panes.contains_key(&id) {
+        if !self.layout.remove(id) {
             return None;
-        }
-        let promoted = self.tree.remove(id)?;
-        if self.active == id {
-            self.active = promoted;
         }
         self.panes.remove(&id)
     }
