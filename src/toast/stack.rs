@@ -8,7 +8,7 @@ use gpui::{
     SharedString, Window,
 };
 
-use super::{ToastPosition, ToastState};
+use super::{ToastId, ToastPosition, ToastState};
 use crate::look::metrics::{
     LINE, RADIUS_PILL, TAB_ROW_LINE_Y, TOAST_BOTTOM, TOAST_GAP, TOAST_HEIGHT, TOAST_ICON,
     TOAST_MAX_WIDTH, TOAST_PAD_LEFT, TOAST_PAD_RIGHT, TOAST_STACK_GAP, TOAST_TOP_GAP, TOAST_WIDTH,
@@ -17,7 +17,6 @@ use crate::look::ui::{floating_layer, icon};
 use crate::look::{self, text, Icon, TokenKey};
 use crate::ui::tokens;
 use crate::ui::Probe;
-use crate::window::KimboWindow;
 
 /// Slide distance in, and out (towards the edge the stack sits at).
 const SLIDE_IN: f32 = 12.0;
@@ -26,10 +25,11 @@ const SLIDE_OUT: f32 = 8.0;
 /// px reads like the old 22 px ball without the fill.
 const GLYPH: f32 = 20.0;
 /// The column, or `None` with no toast.
-pub(crate) fn toast_layer(
+pub(crate) fn toast_layer<V: 'static>(
     state: &mut ToastState,
     window: &Window,
-    cx: &mut Context<KimboWindow>,
+    cx: &mut Context<V>,
+    dismiss: fn(&mut V, ToastId, &mut Context<V>),
 ) -> Option<impl IntoElement> {
     if state.entries.is_empty() {
         return None;
@@ -145,7 +145,7 @@ pub(crate) fn toast_layer(
                             if let Some(f) = &on_click {
                                 f(window, cx);
                             }
-                            this.dismiss_toast(id, cx);
+                            dismiss(this, id, cx);
                         }))
                 })
                 .relative();

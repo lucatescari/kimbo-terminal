@@ -18,7 +18,6 @@ use crate::keys::keymap::{self, RebindError};
 use crate::keys::Chord;
 use crate::settings;
 use crate::toast::Toast;
-use crate::window::KimboWindow;
 
 /// What the row shows while it captures.
 pub const PROMPT: &str = "Press keys…";
@@ -138,11 +137,5 @@ impl KeyCapture {
 
 /// An info toast in the capture's own window.
 fn toast(message: String, window: &mut Window, cx: &mut App) {
-    if let Some(Some(root)) = window.root::<KimboWindow>() {
-        root.update(cx, |root, cx| {
-            root.show_toast(Toast::info(message), cx);
-        });
-    } else {
-        crate::toast::show(cx, Toast::info(message));
-    }
+    crate::toast::show_in(cx, Some(window.window_handle()), Toast::info(message));
 }

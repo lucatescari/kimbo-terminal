@@ -29,7 +29,6 @@ use crate::toast::{self, Toast};
 use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
 use crate::ui::selectable_card;
 use crate::ui::{context, swallow_mouse, Select, SelectEvent, BUTTON_CONTEXT};
-use crate::KimboWindow;
 
 /// The grid's label, and its radio group's name.
 pub(super) const THEME: &str = "Theme";
@@ -531,16 +530,7 @@ fn press_x(
         }
         if let Err(e) = result {
             let toast = Toast::error(UNINSTALL_FAILED).detail(e.to_string());
-            // The window the click came from (it is busy with the
-            // click, so `toast::show` could not reach it).
-            match window.root::<KimboWindow>() {
-                Some(Some(root)) => {
-                    root.update(cx, |root, cx| root.show_toast(toast, cx));
-                }
-                _ => {
-                    toast::show(cx, toast);
-                }
-            }
+            toast::show_in(cx, Some(window.window_handle()), toast);
         }
         redraw(view, cx);
         return;

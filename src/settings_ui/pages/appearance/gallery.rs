@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, AsyncApp, ClickEvent, Context, FocusHandle, FontWeight,
-    PathPromptOptions, Role, SharedString, Subscription, Window, WindowHandle,
+    div, px, AnyElement, AnyWindowHandle, App, AsyncApp, ClickEvent, Context, FocusHandle,
+    FontWeight, PathPromptOptions, Role, SharedString, Subscription, Window,
 };
 use kimbo_config::community::CommunityThemeEntry;
 use kimbo_config::look::Base;
@@ -25,7 +25,6 @@ use crate::themes::preview::PreviewColors;
 use crate::toast::{self, Toast};
 use crate::ui::selectable_card;
 use crate::ui::{button, context, swallow_mouse, tab_moves, ButtonKind, Press, BUTTON_CONTEXT};
-use crate::KimboWindow;
 
 pub(super) const GALLERY: &str = "Community gallery";
 pub(super) const STATUS_SELECTOR: &str = "gallery-status";
@@ -96,14 +95,8 @@ fn card_label(entry: &CommunityThemeEntry) -> String {
 }
 
 /// The toast in the window the action came from, else the active one.
-fn show_in(handle: Option<WindowHandle<KimboWindow>>, toast: Toast, cx: &mut App) {
-    let shown = handle.and_then(|h| {
-        h.update(cx, |root, _, cx| root.show_toast(toast.clone(), cx))
-            .ok()
-    });
-    if shown.is_none() {
-        toast::show(cx, toast);
-    }
+fn show_in(handle: AnyWindowHandle, toast: Toast, cx: &mut App) {
+    toast::show_in(cx, Some(handle), toast);
 }
 
 /// Installs `slug` (through the catalog: download, validate, write, apply)
@@ -113,7 +106,7 @@ fn start_install(slug: &str, name: &str, window: &mut Window, cx: &mut App) {
     if catalog::installing(cx, slug) {
         return;
     }
-    let handle = window.window_handle().downcast::<KimboWindow>();
+    let handle = window.window_handle();
     let name = name.to_string();
     let task = catalog::install(cx, slug);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -133,7 +126,7 @@ fn start_install(slug: &str, name: &str, window: &mut Window, cx: &mut App) {
 /// Import from file: the open panel (never blocking the UI thread), then
 /// the import's checks; the imported theme is applied.
 fn import_from_file(window: &mut Window, cx: &mut App) {
-    let handle = window.window_handle().downcast::<KimboWindow>();
+    let handle = window.window_handle();
     let picked = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,

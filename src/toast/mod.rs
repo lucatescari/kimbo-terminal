@@ -1,15 +1,17 @@
 //! Toasts: short messages over the bottom (or top) of a window. A toast
-//! belongs to one window; [`show`] picks the active one.
+//! belongs to one window; [`show`] picks the active one. Toasts go through
+//! the [`ToastQueue`], so code running inside any window's update can raise
+//! one, its own window included.
 
 mod stack;
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::{App, Context, Task, Window};
+use gpui::{AnyWindowHandle, App, Global, Task, Window};
 
 use crate::look::{Icon, TokenKey};
-use crate::window::KimboWindow;
 use gpui::SharedString;
 
 pub(crate) use stack::toast_layer;
@@ -147,7 +149,6 @@ pub(crate) struct Entry {
 /// A window's toasts, oldest first.
 pub(crate) struct ToastState {
     pub(crate) entries: Vec<Entry>,
-    next: u64,
     pub(crate) position: ToastPosition,
 }
 
@@ -155,7 +156,6 @@ impl ToastState {
     pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
-            next: 1,
             position: ToastPosition::Bottom,
         }
     }
@@ -173,14 +173,7 @@ impl ToastState {
             .collect()
     }
 
-    /// A new toast's id, not yet used.
-    pub(crate) fn reserve_id(&mut self) -> ToastId {
-        let id = ToastId(self.next);
-        self.next += 1;
-        id
-    }
-
-    /// Adds `toast` under `id`, from [`Self::reserve_id`].
+    /// Adds `toast` under `id`, from [`next_id`].
     pub(crate) fn push_as(
         &mut self,
         id: ToastId,
@@ -201,24 +194,83 @@ impl ToastState {
     }
 }
 
-/// Shows `toast` in the active Kimbo window, else the first one. With no
-/// window it is logged and dropped.
+/// A toast id no other toast in any window has.
+pub(crate) fn next_id() -> ToastId {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    ToastId(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// The open windows that show toasts, and the toasts raised for them that
+/// they have not taken yet. A window takes its own when the queue changes
+/// (it observes this global), so raising a toast never updates a window
+/// entity: it works from inside any window's update.
+#[derive(Default)]
+pub struct ToastQueue {
+    windows: Vec<AnyWindowHandle>,
+    pending: Vec<(AnyWindowHandle, ToastId, Toast)>,
+}
+
+impl Global for ToastQueue {}
+
+impl ToastQueue {
+    /// `window` shows toasts from now on, until [`Self::unregister`].
+    pub fn register(cx: &mut App, window: AnyWindowHandle) {
+        cx.default_global::<ToastQueue>().windows.push(window);
+    }
+
+    /// `window` closed: it is no target, and what waited for it goes.
+    pub fn unregister(cx: &mut App, window: AnyWindowHandle) {
+        if cx.has_global::<ToastQueue>() {
+            let queue = cx.global_mut::<ToastQueue>();
+            queue.windows.retain(|w| *w != window);
+            queue.pending.retain(|(w, _, _)| *w != window);
+        }
+    }
+
+    /// The toasts waiting for `window`, oldest first. The queue is changed
+    /// only when there are some, so observers taking theirs end.
+    pub fn take(cx: &mut App, window: AnyWindowHandle) -> Vec<(ToastId, Toast)> {
+        let waiting = cx
+            .try_global::<ToastQueue>()
+            .is_some_and(|q| q.pending.iter().any(|(w, _, _)| *w == window));
+        if !waiting {
+            return Vec::new();
+        }
+        let queue = cx.global_mut::<ToastQueue>();
+        let (mine, rest) = std::mem::take(&mut queue.pending)
+            .into_iter()
+            .partition(|(w, _, _)| *w == window);
+        queue.pending = rest;
+        mine.into_iter().map(|(_, id, toast)| (id, toast)).collect()
+    }
+}
+
+/// Shows `toast` in the active Kimbo window, else the first one open. With
+/// no window it is logged and dropped.
 pub fn show(cx: &mut App, toast: Toast) -> Option<ToastId> {
-    let windows = cx.windows();
-    let active = cx.active_window();
-    let target = active
-        .into_iter()
-        .chain(windows)
-        .find_map(|w| w.downcast::<KimboWindow>());
-    let Some(handle) = target else {
+    show_in(cx, None, toast)
+}
+
+/// Shows `toast` in `window` (the one an action came from) once the
+/// current update ends. Without one, or when it has closed: as [`show`].
+pub fn show_in(cx: &mut App, window: Option<AnyWindowHandle>, toast: Toast) -> Option<ToastId> {
+    let windows = cx
+        .try_global::<ToastQueue>()
+        .map(|q| q.windows.clone())
+        .unwrap_or_default();
+    let target = window
+        .filter(|w| windows.contains(w))
+        .or_else(|| cx.active_window().filter(|w| windows.contains(w)))
+        .or_else(|| windows.first().copied());
+    let Some(window) = target else {
         log::info!("toast without a window: {}", toast.message);
         return None;
     };
-    handle
-        .update(cx, |root, _, cx: &mut Context<KimboWindow>| {
-            root.show_toast(toast, cx)
-        })
-        .ok()
+    let id = next_id();
+    cx.default_global::<ToastQueue>()
+        .pending
+        .push((window, id, toast));
+    Some(id)
 }
 
 #[cfg(test)]
