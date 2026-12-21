@@ -100,9 +100,11 @@ pub enum EngineEvent {
     /// events do not always pair up.
     RenderHold(bool),
     /// An OSC 1337 inline image (kimbo-vt only). One sized in pixels,
-    /// percent or `auto` holds the engine's output until the app answers
-    /// with [`TerminalEngine::advance_for_image`].
-    InlineImage(InlineImage),
+    /// percent or `auto` holds the engine's output until it is fitted:
+    /// by the engine itself once it knows the cell size
+    /// ([`TerminalEngine::set_image_cell`]), then the fit comes along,
+    /// else by the app with [`TerminalEngine::advance_for_image`].
+    InlineImage(InlineImage, Option<crate::images::ImageFit>),
     /// The rows under these inline images (their tokens) were cleared in
     /// full, in place (ED, EL, RIS): the images go (kimbo-vt only).
     ImagesCleared(Vec<u64>),
@@ -363,6 +365,11 @@ pub trait TerminalEngine: Send {
     /// within a frame of the event (`rows` 0 if it cannot draw the image);
     /// an id the engine does not wait on is ignored.
     fn advance_for_image(&mut self, id: u64, rows: u16, fallback: Option<&str>);
+    /// The size of a cell in logical pixels, as the view lays out inline
+    /// images. With it the engine fits an image the moment it arrives, on
+    /// the thread that feeds it, so the image's place never depends on how
+    /// soon the view gets to it.
+    fn set_image_cell(&mut self, cell: (f32, f32));
     /// Release a hold that has waited [`IMAGE_HOLD_TIMEOUT`] or more by
     /// `now`, with 0 rows. Returns when the hold in effect afterwards (if
     /// any) expires. The pane's reader calls it, so a hidden pane whose

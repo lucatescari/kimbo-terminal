@@ -1606,7 +1606,7 @@ impl Tabs {
             // The view keeps these.
             EngineEvent::ColorsChanged
             | EngineEvent::RenderHold(_)
-            | EngineEvent::InlineImage(_)
+            | EngineEvent::InlineImage(..)
             | EngineEvent::ImagesCleared(_) => {}
         }
     }

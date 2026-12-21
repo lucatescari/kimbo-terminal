@@ -267,7 +267,7 @@ fn images(engine: &mut KimboVtEngine) -> Vec<InlineImage> {
     events
         .into_iter()
         .filter_map(|e| match e {
-            EngineEvent::InlineImage(img) => Some(img),
+            EngineEvent::InlineImage(img, _) => Some(img),
             _ => None,
         })
         .collect()
@@ -419,4 +419,63 @@ fn fallback_line_goes_where_the_image_was() {
         "[inline image: x]"
     );
     assert_eq!(conformance::row_text(&e, 1).unwrap().trim_end(), "after");
+}
+
+const SVG_B64: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9InJlZCIvPjwvc3ZnPgo=";
+const PNG_1PX_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/// The fits the inline image events of the last drain carried.
+fn fits(engine: &mut KimboVtEngine) -> Vec<Option<kimbo::images::ImageFit>> {
+    let mut events = Vec::new();
+    engine.drain_events(&mut events);
+    events
+        .into_iter()
+        .filter_map(|e| match e {
+            EngineEvent::InlineImage(_, fit) => Some(fit),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Once it knows the cell size, the engine prints an image it cannot draw
+/// as its fallback line in place, with nobody to answer the hold: the
+/// output after it follows on the next row at once.
+#[test]
+fn an_engine_that_knows_the_cell_size_places_a_refused_image_itself() {
+    let mut e = KimboVtEngine::new(80, 24, SCROLLBACK);
+    e.set_image_cell((8.0, 16.0));
+    e.feed(format!("\x1b]1337;File=name=eC5zdmc=;inline=1:{SVG_B64}\x07after\r\n").as_bytes());
+    assert_eq!(e.image_hold(), None, "nothing waits for the view");
+    assert_eq!(fits(&mut e), [Some(kimbo::images::ImageFit::Refused)]);
+    let row0 = conformance::row_text(&e, 0).unwrap();
+    assert!(
+        row0.starts_with("[inline image: x.svg") && row0.contains("unsupported format"),
+        "{row0:?}"
+    );
+    assert_eq!(conformance::row_text(&e, 1).unwrap().trim_end(), "after");
+}
+
+/// A drawable image gets its rows from the engine at once: 48 px high in
+/// cells 16 px high is 3 rows, and the output after it starts below them.
+#[test]
+fn an_engine_that_knows_the_cell_size_reserves_an_images_rows_itself() {
+    let mut e = KimboVtEngine::new(80, 24, SCROLLBACK);
+    e.set_image_cell((8.0, 16.0));
+    e.feed(format!("\x1b]1337;File=inline=1;height=48px:{PNG_1PX_B64}\x07after").as_bytes());
+    assert_eq!(e.image_hold(), None, "nothing waits for the view");
+    let got = fits(&mut e);
+    let Some(Some(kimbo::images::ImageFit::Placed(placed))) = got.first().copied() else {
+        panic!("not placed: {got:?}");
+    };
+    assert_eq!(placed.cells.1, 3);
+    assert_eq!(conformance::row_text(&e, 3).unwrap().trim_end(), "after");
+}
+
+/// Without the cell size the engine still waits for the view to answer.
+#[test]
+fn an_engine_without_the_cell_size_waits_for_the_view() {
+    let mut e = KimboVtEngine::new(80, 24, SCROLLBACK);
+    e.feed(format!("\x1b]1337;File=inline=1;height=48px:{PNG_1PX_B64}\x07after").as_bytes());
+    assert!(e.image_hold().is_some());
+    assert_eq!(fits(&mut e), [None]);
 }

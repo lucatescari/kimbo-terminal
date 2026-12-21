@@ -303,6 +303,45 @@ async fn refused_image_prints_fallback(cx: &mut TestAppContext) {
     assert!(vcx.update(|_, cx| view.read(cx).images()).is_empty());
 }
 
+/// The UI thread can be late: a long frame, or a slow machine. The engine
+/// stops holding output for an image after `IMAGE_HOLD_TIMEOUT`, and the
+/// fallback line of an image Kimbo cannot draw must still come before the
+/// output that followed it.
+#[gpui::test]
+async fn refused_image_keeps_its_place_when_the_ui_is_late(cx: &mut TestAppContext) {
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let svg = home.join("late.svg");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/images/tiny.svg"
+        ),
+        &svg,
+    )
+    .expect("svg copied");
+    send(&mut vcx, &view, &format!("img:{}", svg.display()));
+    send(&mut vcx, &view, "done\\n");
+    std::thread::sleep(kimbo::engine::IMAGE_HOLD_TIMEOUT * 5);
+    wait_for(&mut vcx, &view, "the fallback line", |v| {
+        let text = buffer_text(v);
+        text.iter().any(|r| r == "done")
+            && text
+                .iter()
+                .any(|r| r.starts_with("[inline image: late.svg"))
+    });
+    let text = vcx.update(|_, cx| buffer_text(view.read(cx)));
+    let at = text
+        .iter()
+        .position(|r| r.starts_with("[inline image: late.svg"))
+        .expect("fallback line");
+    let done = text.iter().position(|r| r == "done").expect("done line");
+    assert!(
+        done > at,
+        "output after the image comes after its line: {text:#?}"
+    );
+}
+
 #[gpui::test]
 async fn evicted_row_frees_the_image(cx: &mut TestAppContext) {
     let (mut vcx, view) = open_with_image(cx, Some(1000)).await;
