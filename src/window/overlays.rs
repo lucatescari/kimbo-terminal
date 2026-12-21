@@ -4,6 +4,8 @@
 use gpui::prelude::*;
 use gpui::{Bounds, Entity, Focusable, Pixels, Subscription, Window};
 
+use kimbo_core::overlays::{Answer, Opening, Overlay, Up};
+
 use super::WhatsNewPending;
 use crate::confirm::{ConfirmCopy, ConfirmDialog, ConfirmEvent, ConfirmSpec};
 use crate::find_bar::{FindBar, FindBarEvent};
@@ -64,16 +66,27 @@ enum Front<'a> {
 }
 
 impl Overlays {
+    fn up(&self) -> Up {
+        Up {
+            confirm: self.confirm.is_some(),
+            palette: self.palette.is_some(),
+            whats_new: self.whats_new.is_some(),
+            welcome: self.welcome.is_some(),
+            settings: self.settings.is_some(),
+        }
+    }
+
     fn front(&self) -> Option<Front<'_>> {
         fn view<V>(slot: &Option<Open<V>>) -> Option<&Entity<V>> {
             slot.as_ref().map(|open| &open.view)
         }
-        view(&self.confirm)
-            .map(Front::Confirm)
-            .or_else(|| view(&self.palette).map(Front::Palette))
-            .or_else(|| view(&self.whats_new).map(Front::WhatsNew))
-            .or_else(|| view(&self.welcome).map(Front::Welcome))
-            .or_else(|| view(&self.settings).map(Front::Settings))
+        match self.up().front()? {
+            Overlay::Confirm => view(&self.confirm).map(Front::Confirm),
+            Overlay::Palette => view(&self.palette).map(Front::Palette),
+            Overlay::WhatsNew => view(&self.whats_new).map(Front::WhatsNew),
+            Overlay::Welcome => view(&self.welcome).map(Front::Welcome),
+            Overlay::Settings => view(&self.settings).map(Front::Settings),
+        }
     }
 }
 
@@ -108,6 +121,24 @@ impl KimboWindow {
             Front::Welcome(v) => v.update(cx, |v, cx| v.take_keys(window, cx)),
             Front::Palette(_) | Front::Settings(_) => window.focus(&focus, cx),
         }
+    }
+
+    /// Closes what `opening` does not go together with. False when it does
+    /// not open now.
+    fn make_way(&mut self, opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Answer::Open(closes) = self.overlays.up().open(opening) else {
+            return false;
+        };
+        for overlay in closes {
+            match overlay {
+                Overlay::Confirm => self.close_confirm(window, cx),
+                Overlay::Palette => self.close_palette(window, cx),
+                Overlay::WhatsNew => self.close_whats_new(window, cx),
+                Overlay::Welcome => self.close_welcome(window, cx),
+                Overlay::Settings => self.close_settings(window, cx),
+            }
+        }
+        true
     }
 
     /// Gives the keys to the focused pane of the tab in front (its cursor
@@ -151,11 +182,9 @@ impl KimboWindow {
             palette.update(cx, |p, cx| p.set_mode(mode, window, cx));
             return;
         }
-        // Settings (and a welcome) close first, so their focus leaving
-        // does not close the palette in turn.
-        self.close_settings(window, cx);
-        self.close_welcome(window, cx);
-        self.close_whats_new(window, cx);
+        if !self.make_way(Opening::Palette, window, cx) {
+            return;
+        }
         self.mascot_event(KimboEvent::PaletteOpened, cx);
         let target = self
             .tabs
@@ -237,9 +266,9 @@ impl KimboWindow {
             view.update(cx, |v, cx| v.set_page(page, window, cx));
             return;
         }
-        self.close_palette(window, cx);
-        self.close_welcome(window, cx);
-        self.close_whats_new(window, cx);
+        if !self.make_way(Opening::Settings, window, cx) {
+            return;
+        }
         self.settings_from_find = self.find_open
             && self.find_bar.as_ref().is_some_and(|bar| {
                 gpui::Focusable::focus_handle(bar.read(cx), cx).contains_focused(window, cx)
@@ -413,19 +442,9 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // Over Settings, the welcome or the palette too: a quit must not
-        // be lost because Settings is open. Only another question blocks.
-        if self.overlays.confirm.is_some() {
+        if !self.make_way(Opening::CloseQuestion, window, cx) {
             return false;
         }
-        // They close first (as `open_palette` closes Settings): their
-        // focus leaving would close them under the question and give the
-        // keys to the terminal, and the question would then answer Cancel
-        // as its own focus left.
-        self.close_settings(window, cx);
-        self.close_welcome(window, cx);
-        self.close_whats_new(window, cx);
-        self.close_palette(window, cx);
         self.show_confirm(ConfirmSpec::close(copy), answer, window, cx);
         true
     }
@@ -438,7 +457,7 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.dialog_open() {
+        if !self.make_way(Opening::Question, window, cx) {
             return false;
         }
         self.show_confirm(spec, answer, window, cx);
@@ -518,16 +537,19 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overlays.whats_new.is_some() || entries.is_empty() {
+        if entries.is_empty() {
             return;
         }
-        if self.overlays.welcome.is_some() {
+        if self.overlays.up().open(Opening::WhatsNew) == Answer::Wait {
             self.whats_new_pending = Some(WhatsNewPending {
                 entries,
                 images,
                 on_close,
                 bubble: false,
             });
+            return;
+        }
+        if !self.make_way(Opening::WhatsNew, window, cx) {
             return;
         }
         let missed = on_close.is_some();
@@ -580,13 +602,11 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.whats_new_bubble.is_some()
-            || self.overlays.whats_new.is_some()
-            || entries.is_empty()
-        {
+        let answer = self.overlays.up().open(Opening::WhatsNew);
+        if self.whats_new_bubble.is_some() || answer == Answer::Drop || entries.is_empty() {
             return;
         }
-        if self.overlays.welcome.is_some() {
+        if answer == Answer::Wait {
             self.whats_new_pending = Some(WhatsNewPending {
                 entries,
                 images,
@@ -656,7 +676,7 @@ impl KimboWindow {
     /// Settings it sits inside the dialog's focus tree, so Settings stays
     /// open under it.
     pub fn show_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlays.welcome.is_some() {
+        if !self.make_way(Opening::Welcome, window, cx) {
             return;
         }
         let view = cx.new(|cx| WelcomeView::new(window, cx));
@@ -689,12 +709,7 @@ impl KimboWindow {
     /// being dropped under it. Under Settings, the palette or a question
     /// nothing changes.
     pub(crate) fn close_lone_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let up = &self.overlays;
-        if up.welcome.is_some()
-            && up.settings.is_none()
-            && up.palette.is_none()
-            && up.confirm.is_none()
-        {
+        if self.overlays.up().lone_welcome() {
             self.close_welcome(window, cx);
         }
     }
