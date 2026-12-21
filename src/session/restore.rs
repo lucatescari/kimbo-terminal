@@ -17,8 +17,8 @@ use std::time::{Duration, SystemTime};
 use gpui::{px, size, Bounds, Pixels};
 
 use super::ansi::MAX_URI_BYTES;
-use super::model::SavedBounds;
 use super::scrollback_file::SESSIONS_DIR;
+use super::SavedBounds;
 use crate::data::DataPaths;
 
 /// The most panes one launch restores, all windows together, so a

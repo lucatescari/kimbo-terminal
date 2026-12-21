@@ -3032,8 +3032,11 @@ dependencies = [
 name = "kimbo-core"
 version = "2.0.1"
 dependencies = [
+ "kimbo-config",
  "kimbo-vt",
  "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

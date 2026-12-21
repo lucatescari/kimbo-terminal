@@ -1,11 +1,11 @@
 //! Panes and splits. The layout rules (split, close, focus order, divider
-//! drags) are plain data in [`tree`], with no gpui entity, so they are unit
+//! drags) are plain data in `kimbo_core::panes`, with no gpui entity, so they are unit
 //! testable. [`PaneGroup`] is one tab's panes: that tree, one
 //! [`TerminalView`] (one shell) per leaf, and the focused leaf.
 
 mod cwd;
+mod geometry;
 pub(crate) mod render;
-mod tree;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,9 +18,8 @@ use crate::tabs::Badge;
 use crate::term_view::TerminalView;
 
 pub use cwd::local_osc7_path;
-pub use tree::{
-    dragged_ratio, predicted_grid, Node, PaneId, PaneTree, Split, SplitDirection, SplitId,
-};
+pub use geometry::{dragged_ratio, predicted_grid};
+pub use kimbo_core::panes::{Node, PaneId, PaneTree, Split, SplitDirection, SplitId};
 
 /// One pane of a [`PaneGroup`]: its view and what the head shows about it.
 pub(crate) struct PaneSlot {

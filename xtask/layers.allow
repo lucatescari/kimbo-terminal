@@ -33,7 +33,6 @@ palette -> settings_ui
 palette -> tabs
 session -> panes
 session -> startup
-session -> window
 settings -> keys
 settings -> look
 settings -> mascot
