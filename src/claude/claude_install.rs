@@ -54,6 +54,7 @@ use gpui::{App, AsyncApp, Global};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::claude::helper_location;
 use crate::claude::monitor::{ClaudeMonitor, MonitorEvent};
 use crate::claude::ClaudeHome;
 use crate::data::DataPaths;
@@ -615,10 +616,11 @@ impl ClaudeInstaller {
         )
     }
 
-    /// The helper `name` must be a file in the bundle before a hook points
-    /// at it.
+    /// The helper `name` must be a file in a bundle that stays before a
+    /// hook points at it.
     fn require_sidecar(&self, name: &str) -> anyhow::Result<()> {
         let p = self.sidecar(name);
+        helper_location::check(&p)?;
         if !p.is_file() {
             bail!("the bundled {name} is missing ({})", p.display());
         }
@@ -865,8 +867,9 @@ impl ClaudeInstaller {
 
     /// At launch: each wrapper that exists is
     /// rewritten to point at this app's helpers. Nothing is created. A
-    /// wrapper whose helper is missing from this bundle is left as it is
-    /// (logged), so it never points at a file that is not there.
+    /// wrapper whose helper is missing from this bundle, or whose bundle is
+    /// a temporary copy, is left as it is (logged), so it never points at a
+    /// file that is not there.
     pub fn rewrite_wrappers_if_present(&self) -> anyhow::Result<()> {
         let wrappers = [
             (
@@ -914,28 +917,15 @@ struct AutoInstall {
 
 impl Global for AutoInstall {}
 
-/// The folder of the bundled helpers: `Contents/MacOS` of the running
-/// bundle, else the executable's folder (a dev build).
-pub fn sidecar_dir(cx: &App) -> Option<PathBuf> {
-    cx.path_for_auxiliary_executable(NOTIFY_SIDECAR)
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf))
-        })
-}
-
 /// The app's installer, once [`start`] ran (Settings' Claude Code page
 /// writes through it).
 pub fn installer(cx: &App) -> Option<Arc<ClaudeInstaller>> {
     cx.try_global::<AutoInstall>().map(|a| a.installer.clone())
 }
 
-/// [`start`] with the running bundle's helpers ([`sidecar_dir`]).
+/// [`start`] with the running bundle's helpers ([`helper_location::sidecar_dir`]).
 pub fn start_from_bundle(cx: &mut App) {
-    if let Some(dir) = sidecar_dir(cx) {
+    if let Some(dir) = helper_location::sidecar_dir(cx) {
         start(cx, dir);
     }
 }
@@ -950,6 +940,8 @@ pub fn start_from_bundle(cx: &mut App) {
 /// - the hooks while both notification settings are undecided: success
 ///   turns both on with a toast; an error shows a toast and leaves them
 ///   undecided, tried again on the next session.
+///
+/// A copy in a disk image installs nothing and says once to move Kimbo.
 ///
 /// macOS asks for notification permission at the first real
 /// notification. Without a Claude home or a data folder nothing happens.
@@ -1056,6 +1048,9 @@ fn apply_rate(cx: &mut App, result: anyhow::Result<StatusLineAction>) {
         }
         Err(e) => {
             log::warn!("rate-limit display not enabled: {e:#}");
+            if helper_location::tell_once(cx, &e) {
+                return;
+            }
             notice::show(
                 cx,
                 Toast::error("Couldn't enable rate-limit display").detail(format!("{e:#}")),
@@ -1096,6 +1091,9 @@ fn apply_notify(cx: &mut App, result: anyhow::Result<HooksOutcome>) {
             log::warn!("Claude notifications not enabled: {e:#}");
             if cx.has_global::<AutoInstall>() {
                 cx.global_mut::<AutoInstall>().notify_attempted = false;
+            }
+            if helper_location::tell_once(cx, &e) {
+                return;
             }
             notice::show(
                 cx,

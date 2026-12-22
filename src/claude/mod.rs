@@ -20,6 +20,7 @@ use gpui::{App, Global};
 pub mod account;
 pub mod activity;
 pub mod claude_install;
+mod helper_location;
 pub mod hud;
 pub mod limits;
 pub mod lineage;
