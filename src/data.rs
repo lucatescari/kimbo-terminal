@@ -11,6 +11,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -140,7 +141,6 @@ const O_NONBLOCK: i32 = 0o4000;
 /// `InvalidData`.
 fn read_regular_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
     use io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt;
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(O_NONBLOCK)
@@ -167,6 +167,46 @@ fn read_regular_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
         return Err(too_big());
     }
     Ok(Some(bytes))
+}
+
+/// Creates `dir` and the folders above it that are missing, each for the
+/// user alone.
+fn create_private_dirs(dir: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+/// `path` as an empty file that only the user may read and write.
+fn create_private(path: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    // A file that was there keeps its mode through the open.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    Ok(file)
+}
+
+/// Takes the group's and everyone's rights off `path`, logged when it fails.
+fn take_others_rights(path: &Path) {
+    let taken = fs::metadata(path).and_then(|meta| {
+        let mode = meta.permissions().mode();
+        if mode & 0o077 == 0 {
+            return Ok(());
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o700))
+    });
+    match taken {
+        // A save may replace a file meanwhile.
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            log::warn!("{} is still open to other users: {e}", path.display());
+        }
+        _ => {}
+    }
 }
 
 /// Canonical form of `p`, or of its nearest existing ancestor with the
@@ -266,11 +306,37 @@ impl DataPaths {
     /// Creates the data folder when it is missing (the settings watcher
     /// needs it to exist).
     pub fn ensure_dir(&self) -> Result<()> {
-        fs::create_dir_all(&self.dir).context("could not create the data dir")?;
-        Ok(())
+        create_private_dirs(&self.dir).context("could not create the data dir")
     }
 
-    /// Writes `bytes` to `dir/rel` through a temp file and a rename.
+    /// Takes the other users' rights off the data folder and everything in
+    /// it: older versions saved files every user could read. Links are left
+    /// alone. Blocks: call it once at launch, off the UI thread.
+    pub fn make_private(&self) {
+        let mut folders = vec![self.dir.clone()];
+        while let Some(folder) = folders.pop() {
+            let entries = match fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    log::warn!("could not list {}: {e}", folder.display());
+                    continue;
+                }
+            };
+            take_others_rights(&folder);
+            for entry in entries.flatten() {
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => folders.push(entry.path()),
+                    Ok(t) if t.is_file() => take_others_rights(&entry.path()),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Writes `bytes` to `dir/rel` through a temp file and a rename. The
+    /// file, and the folders made for it, are the user's alone: the session
+    /// and its scrollback hold whatever the terminal showed.
     pub fn write(&self, rel: &str, bytes: &[u8]) -> Result<()> {
         if !valid_rel(rel) {
             bail!("bad relative path {rel:?}");
@@ -287,11 +353,11 @@ impl DataPaths {
         // again once it exists.
         let what = format!("{rel:?}");
         self.check_writable(dir, &what)?;
-        fs::create_dir_all(dir).context("could not create the data dir")?;
+        create_private_dirs(dir).context("could not create the data dir")?;
         self.check_writable(dir, &what)?;
         let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         let result = (|| -> Result<()> {
-            let mut f = fs::File::create(&tmp).context("could not create the temp file")?;
+            let mut f = create_private(&tmp).context("could not create the temp file")?;
             f.write_all(bytes)?;
             f.sync_all()?;
             drop(f);
@@ -1029,5 +1095,68 @@ mod tests {
         assert!(fs::symlink_metadata(dir.join("themes/x.json")).is_ok());
         assert_eq!(fs::read(other.join("x.json")).unwrap(), b"O");
         assert_eq!(fs::read(&outside).unwrap(), b"H");
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn what_is_written_is_the_users_alone() {
+        let (_t, p, dir) = setup("private");
+        p.write("sessions/a.ksb", b"x").unwrap();
+        assert_eq!(mode(&dir.join("sessions/a.ksb")), 0o600);
+        assert_eq!(mode(&dir.join("sessions")), 0o700);
+        assert_eq!(mode(&dir), 0o700);
+        // A temp file a crash left open to others does not pass that on.
+        let left = dir.join(format!(".b.{}.tmp", std::process::id()));
+        fs::write(&left, "old").unwrap();
+        chmod(&left, 0o644);
+        p.write("b", b"new").unwrap();
+        assert_eq!(mode(&dir.join("b")), 0o600);
+        assert_eq!(fs::read(dir.join("b")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn older_files_are_made_private_and_links_are_not_followed() {
+        let (t, p, dir) = setup("tighten");
+        p.make_private();
+        assert!(!dir.exists(), "nothing is created");
+        fs::create_dir_all(dir.join("sessions/deep")).unwrap();
+        let outside = t.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        for file in [
+            dir.join("session.json"),
+            dir.join("sessions/deep/a.ksb"),
+            dir.join("run.sh"),
+            outside.join("theirs"),
+        ] {
+            fs::write(&file, "x").unwrap();
+            chmod(&file, 0o644);
+        }
+        chmod(&dir.join("run.sh"), 0o755);
+        for folder in [&dir, &dir.join("sessions"), &dir.join("sessions/deep")] {
+            chmod(folder, 0o755);
+        }
+        chmod(&outside, 0o755);
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("theirs"), dir.join("file-link")).unwrap();
+        p.make_private();
+        for (path, want) in [
+            ("", 0o700),
+            ("session.json", 0o600),
+            ("sessions", 0o700),
+            ("sessions/deep", 0o700),
+            ("sessions/deep/a.ksb", 0o600),
+            ("run.sh", 0o700),
+        ] {
+            assert_eq!(mode(&dir.join(path)), want, "{path:?}");
+        }
+        assert_eq!(mode(&outside), 0o755);
+        assert_eq!(mode(&outside.join("theirs")), 0o644);
     }
 }

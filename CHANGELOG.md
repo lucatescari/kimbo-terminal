@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A tab name set by a program no longer contains invisible characters that change how it reads.
 - A notification from a program always says which tab it comes from, so it cannot pass for one from Kimbo.
 - A program can no longer empty the clipboard.
+- The files Kimbo saves, such as your tabs and their scrollback, can be read only by your user account, whatever the rights of the folders around them. Files that are there already change with the next start.
 
 ## 2.1.1 - 2026-12-22
 
