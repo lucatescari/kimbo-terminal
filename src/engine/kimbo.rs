@@ -437,6 +437,10 @@ impl TerminalEngine for KimboVtEngine {
         self.term.compress_cold()
     }
 
+    fn drop_decoded(&mut self) {
+        self.term.drop_decoded()
+    }
+
     fn memory_bytes(&self) -> usize {
         self.term.memory_bytes() + self.held.capacity()
     }

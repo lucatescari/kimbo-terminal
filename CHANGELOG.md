@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The Claude panel no longer reads a session's whole transcript again every two seconds. Long sessions use much less CPU.
+- Tabs in the background keep their history compressed. The regular session save used to unpack it again.
 - Inline images keep their place when Kimbo is busy.
 - A notice raised while its window was busy, such as one from a click in Settings, could be lost. It now always shows.
 

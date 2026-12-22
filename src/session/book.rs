@@ -322,7 +322,13 @@ pub(crate) struct PaneJob {
 }
 
 fn handle_source(h: PaneHandle) -> Source {
-    Box::new(move |max| serialise_main_screen(|f| h.with_engine(|e| f(e)), max))
+    Box::new(move |max| {
+        let bytes = serialise_main_screen(|f| h.with_engine(|e| f(e)), max);
+        // The rows of a hidden tab are compressed, and reading them left a
+        // decoded copy that nothing else would drop while the tab is quiet.
+        h.drop_decoded();
+        bytes
+    })
 }
 
 /// [`serialise_with`], but only while the engine shows the main screen:
@@ -1080,6 +1086,31 @@ mod tests {
         }
         pane.engine().feed(format!("{text}\r\n").as_bytes());
         pane
+    }
+
+    /// Saving a hibernated pane reads its whole history and leaves it as
+    /// small as it was; another pane, not hibernated, saves the same.
+    #[test]
+    fn a_save_leaves_history_compressed() {
+        let (dir, _data) = setup("compressed");
+        let text: String = (0..5_000)
+            .map(|i| format!("line {i} of the history\r\n"))
+            .collect();
+        let pane = pane_with(&dir.0, &text);
+        let awake = pane_with(&dir.0, &text);
+        let hot = pane.engine().memory_bytes();
+        assert!(pane.engine().hibernate() > 0);
+        let small = pane.engine().memory_bytes();
+        assert!(small * 2 < hot, "compressed: {hot} -> {small} bytes");
+
+        let bytes = handle_source(pane.handle())(MAX_PANE_BYTES).expect("the main screen");
+        let saved = String::from_utf8_lossy(&bytes);
+        assert!(saved.contains("line 0 of") && saved.contains("line 4999 of"));
+        assert_eq!(pane.engine().memory_bytes(), small);
+
+        let same = handle_source(awake.handle())(MAX_PANE_BYTES).expect("the main screen");
+        assert_eq!(same, bytes);
+        assert_eq!(awake.engine().memory_bytes(), hot);
     }
 
     fn book_window(key: &str, panes: &[(PaneId, &crate::pane::Pane)]) -> BookWindow {
