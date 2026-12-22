@@ -467,9 +467,7 @@ impl LineageWatcher {
 pub fn lineage_command(event: &LineageEvent) -> Option<Vec<String>> {
     match event {
         LineageEvent::None => None,
-        LineageEvent::Branch { origin, .. } => {
-            Some(vec!["claude".into(), "--resume".into(), origin.to_string()])
-        }
+        LineageEvent::Branch { origin, .. } => Some(super::resume::resume_command(origin)),
         LineageEvent::Fork { .. } => Some(vec!["claude".into(), "agents".into()]),
     }
 }

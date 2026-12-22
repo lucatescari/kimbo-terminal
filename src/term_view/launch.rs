@@ -147,6 +147,7 @@ pub(crate) fn spawn_pane_preloaded(
     options.preload = preload;
     if command.is_some() {
         options.command = command;
+        options.command_interactive = true;
     }
     let shell = options.shell.clone();
     let mut engine = options.create_engine();

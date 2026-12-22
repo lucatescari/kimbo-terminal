@@ -811,6 +811,36 @@ fn options_env_reaches_the_child() {
     assert!(out.contains(&want), "want {want:?} in {out:?}");
 }
 
+/// The command finds a program whose folder is only in the search path that
+/// an interactive shell's startup file sets, as nvm does it in `.zshrc`.
+#[test]
+#[serial(pty)]
+fn a_command_runs_with_the_interactive_startup_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("interactive");
+    let bin = home.join("only-interactive");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("kimbo-pty-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho \"tool:$1:end\"\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.join(".zshrc"),
+        format!("PATH='{}':$PATH\n", bin.display()),
+    )
+    .unwrap();
+    let mut opts = plain_sh(&home, vec!["kimbo-pty-tool", "found"]);
+    opts.command_interactive = true;
+    opts.shell = Some("/bin/zsh".to_string());
+    opts.env
+        .push(("ZDOTDIR".to_string(), home.display().to_string()));
+    let mut session = PtySession::with_options(opts).expect("failed to spawn PTY");
+    let mut out = String::new();
+    drain_until(&mut session, &mut out, Duration::from_secs(10), |s| {
+        s.contains("tool:found:end") || s.contains("not found")
+    });
+    assert!(out.contains("tool:found:end"), "{out:?}");
+}
+
 /// What `script` prints between `<` and `>`, run in a new pane.
 fn said(tag: &str, script: &str) -> String {
     let mut session = PtySession::with_options(plain_sh(&temp_home(tag), vec!["sh", "-c", script]))

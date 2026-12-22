@@ -13,6 +13,9 @@ use std::time::Instant;
 
 use gpui::{App, Entity, Subscription, Task};
 
+use kimbo_claude::SessionId;
+
+use crate::claude::monitor::ClaudeMonitor;
 use crate::tabs::Badge;
 use crate::term_view::TerminalView;
 
@@ -38,6 +41,9 @@ pub(crate) struct PaneSlot {
     /// A command start came since the last end: an end without one (the
     /// precmd mark before each prompt) is no command.
     pub(crate) command_running: bool,
+    /// The Claude session that ran here before a restart and can be
+    /// continued; none once a command runs here.
+    pub(crate) resume: Option<SessionId>,
     /// While a bell flashes it: when the flash ends, and the timer that
     /// ends it.
     pub(crate) flash: Option<(Instant, Task<()>)>,
@@ -151,6 +157,9 @@ impl PaneGroup {
                         .map(|p| p.display().to_string())
                 }),
                 scrollback: scrollback_for(id),
+                claude: ClaudeMonitor::session_of(cx, id)
+                    .or_else(|| self.panes.get(&id)?.resume.clone())
+                    .map(|session| session.to_string()),
             })
     }
 
@@ -260,6 +269,14 @@ impl PaneGroup {
         }
         self.panes.insert(new, slot);
         true
+    }
+
+    /// Puts `slot` in the place of pane `id`'s and returns the old one,
+    /// which the caller drops last. `None` (nothing changed) for an unknown
+    /// pane.
+    pub(crate) fn replace(&mut self, id: PaneId, slot: PaneSlot) -> Option<PaneSlot> {
+        let old = self.panes.get_mut(&id)?;
+        Some(std::mem::replace(old, slot))
     }
 
     /// Takes pane `id` out of the tree: its sibling takes its place, and

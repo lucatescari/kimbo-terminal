@@ -79,6 +79,8 @@ pub struct PaneOptions {
     /// An argv to run before the interactive shell, as
     /// [`PtySession::new`] runs it.
     pub command: Option<Vec<String>>,
+    /// As [`PtyOptions::command_interactive`].
+    pub command_interactive: bool,
     /// Variables set in the shell's environment on top of the app's.
     pub env: Vec<(String, String)>,
     pub cols: u16,
@@ -101,6 +103,7 @@ impl Default for PaneOptions {
             shell: None,
             cwd: None,
             command: None,
+            command_interactive: false,
             env: Vec::new(),
             cols: 80,
             rows: 24,
@@ -265,6 +268,7 @@ impl Pane {
             shell: opts.shell,
             working_directory: opts.cwd,
             command: opts.command,
+            command_interactive: opts.command_interactive,
             env: opts.env,
             size: Some((opts.cols, opts.rows)),
         })?;

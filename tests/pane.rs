@@ -43,6 +43,7 @@ fn options(tag: &str, command: Option<&[&str]>) -> PaneOptions {
         shell: Some("/bin/sh".into()),
         cwd: None,
         command: command.map(|argv| argv.iter().map(|s| s.to_string()).collect()),
+        command_interactive: false,
         env: vec![
             ("ENV".into(), String::new()),
             ("HOME".into(), temp_home(tag).display().to_string()),

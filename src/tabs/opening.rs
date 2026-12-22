@@ -16,8 +16,8 @@ use std::path::PathBuf;
 /// A tab built by [`Tabs::build_tab`], not yet in the row, and its panes
 /// in leaf order.
 pub(super) struct BuiltTab {
-    tab: Tab,
-    ids: Vec<PaneId>,
+    pub(super) tab: Tab,
+    pub(super) ids: Vec<PaneId>,
 }
 
 /// The last path component of the shell (`/bin/zsh` is `zsh`), from
@@ -142,7 +142,12 @@ impl Tabs {
         let mut leaves = Vec::new();
         let mut files = Vec::new();
         for leaf in shape.leaves() {
-            let ShapeNode::Leaf { cwd, scrollback } = leaf else {
+            let ShapeNode::Leaf {
+                cwd,
+                scrollback,
+                claude,
+            } = leaf
+            else {
                 continue;
             };
             let raw = scrollback
@@ -156,10 +161,10 @@ impl Tabs {
             files.push(scrollback.clone().zip(raw.as_ref().map(Vec::len)));
             leaves.push((
                 leaf_dir(cwd.as_deref(), home),
-                replay_bytes(raw, RESTORED_SEPARATOR, None),
+                replay_bytes(raw, RESTORED_SEPARATOR, claude.as_deref()),
             ));
         }
-        let built = self.build_tab(
+        let mut built = self.build_tab(
             &shape,
             leaves,
             entry.focused_leaf,
@@ -170,6 +175,7 @@ impl Tabs {
             window,
             cx,
         )?;
+        built.note_sessions(&shape);
         let adopted = built
             .ids
             .iter()
@@ -213,7 +219,7 @@ impl Tabs {
                 )
             })
             .collect();
-        let built = self.build_tab(
+        let mut built = self.build_tab(
             &closed.shape,
             leaves,
             closed.focused_leaf,
@@ -224,6 +230,7 @@ impl Tabs {
             window,
             cx,
         )?;
+        built.note_sessions(&closed.shape);
         let at = index.min(self.tabs.len());
         self.place(built.tab, at, window, cx);
         Ok(())
@@ -365,6 +372,7 @@ impl Tabs {
             polled: start_cwd,
             badge: None,
             command_running: false,
+            resume: None,
             flash: None,
             _events: events,
         }

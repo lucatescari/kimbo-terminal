@@ -24,8 +24,11 @@ use kimbo_config::JsonTheme;
 
 use kimbo_core::session::{self, SessionFile};
 
+use crate::log_err::ResultExt as _;
+
 pub const CONFIG_FILE: &str = "config.toml";
 pub const SESSION_FILE: &str = "session.json";
+pub const SESSION_BACKUP_FILE: &str = "session.json.bak";
 pub const UI_PREFS_FILE: &str = "ui-prefs.json";
 pub const THEMES_DIR: &str = "themes";
 
@@ -536,7 +539,8 @@ impl DataPaths {
     /// The saved session from `session.json`, sanitised
     /// ([`session::parse`]). Read on the UI thread at launch, so only a
     /// regular file of at most [`session::MAX_SESSION_JSON`] (what the
-    /// parser takes), without blocking on a FIFO.
+    /// parser takes), without blocking on a FIFO. One that does not parse is
+    /// copied to [`SESSION_BACKUP_FILE`] before the next save replaces it.
     pub fn load_session(&self) -> Option<SessionFile> {
         let cap = session::MAX_SESSION_JSON as u64;
         let bytes = match read_regular_capped(&self.dir.join(SESSION_FILE), cap) {
@@ -548,7 +552,8 @@ impl DataPaths {
         };
         let parsed = session::parse(&bytes);
         if parsed.is_none() {
-            log::warn!("{SESSION_FILE} is not a session, ignored");
+            log::warn!("{SESSION_FILE} is not a session, kept as {SESSION_BACKUP_FILE}");
+            self.write(SESSION_BACKUP_FILE, &bytes).log_err();
         }
         parsed
     }
@@ -853,6 +858,7 @@ mod tests {
         assert!(p.load_session().is_none());
         assert_eq!(fs::read(dir.join("config.toml")).unwrap(), b"not toml [[[");
         assert_eq!(fs::read(dir.join("session.json")).unwrap(), b"{");
+        assert_eq!(fs::read(dir.join("session.json.bak")).unwrap(), b"{");
     }
 
     #[test]

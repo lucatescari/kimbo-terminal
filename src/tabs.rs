@@ -52,6 +52,7 @@ mod events;
 mod hibernation;
 mod labels;
 mod opening;
+mod resuming;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -68,6 +69,7 @@ pub use hibernation::COMPRESS_BUSY_AFTER;
 pub use hibernation::HIBERNATE_HIDDEN_FOR;
 pub use hibernation::HIBERNATE_IDLE_FOR;
 pub use labels::DOT_REASON_MAX;
+pub(crate) use resuming::pane_text;
 
 /// How often the working folder of the tab in front is read from its
 /// shell.
@@ -292,7 +294,12 @@ impl Tabs {
         self.tabs
             .iter_mut()
             .find_map(|tab| tab.panes.slot_mut(pane))
-            .is_some_and(|slot| std::mem::replace(&mut slot.command_running, running))
+            .is_some_and(|slot| {
+                if running {
+                    slot.resume = None;
+                }
+                std::mem::replace(&mut slot.command_running, running)
+            })
     }
 
     /// Whether the pointer is over tab `ix` in the tab row.
