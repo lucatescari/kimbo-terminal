@@ -196,12 +196,12 @@ fn child_sees_kimbo_terminal_identity() {
         PtySession::new(Some("/bin/sh".to_string()), None, None).expect("failed to spawn PTY");
     let out = run_and_drain(
         &mut session,
-        b"printf 'KIMBO_ENV_%s_%s\\n' \"$TERM\" \"$TERM_PROGRAM\"",
+        b"printf 'KIMBO_ENV_%s_%s_%s\\n' \"$TERM\" \"$TERM_PROGRAM\" \"$COLORTERM\"",
         1,
     );
     assert!(
-        out.contains("KIMBO_ENV_xterm-256color_kimbo"),
-        "expected TERM and TERM_PROGRAM in the child, got: {}",
+        out.contains("KIMBO_ENV_xterm-256color_kimbo_truecolor"),
+        "expected TERM, TERM_PROGRAM and COLORTERM in the child, got: {}",
         out
     );
 }

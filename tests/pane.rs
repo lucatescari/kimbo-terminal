@@ -107,6 +107,17 @@ fn printf_reaches_the_grid() {
     assert!(pane.bytes_fed() >= 7, "fed {} bytes", pane.bytes_fed());
 }
 
+/// A test has no bundle, so Kimbo's version is the development one.
+#[test]
+fn the_program_sees_kimbos_version() {
+    let pane = spawn(
+        "version",
+        Some(&["sh", "-c", "echo \"<$TERM_PROGRAM $TERM_PROGRAM_VERSION>\""]),
+    );
+    let rows = wait_screen(&pane, Duration::from_secs(5), |rows| rows[0].contains('>'));
+    assert_eq!(rows[0].trim_end(), "<kimbo 0.0.0-dev>");
+}
+
 /// The program asks for the device attributes (CSI c) and reads the reply
 /// back from its terminal: the reply went engine -> pane -> PTY -> program.
 /// The terminal is put in raw mode without echo first, so the bytes `od`
