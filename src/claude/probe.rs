@@ -22,6 +22,7 @@ use kimbo_claude::session::BackgroundJobState;
 use kimbo_claude::{run_shell_with_deadline, ClaudeStatus};
 use serde::Deserialize;
 
+use super::transcript::Transcripts;
 use super::ClaudeHome;
 use kimbo_core::panes::PaneId;
 
@@ -33,10 +34,6 @@ pub(crate) const SESSION_FILE_CAP: u64 = 64 * 1024;
 const JOB_FILE_CAP: u64 = 64 * 1024;
 /// Most background jobs looked at.
 const MAX_JOBS: usize = 512;
-/// Most transcript bytes summed: a longer transcript's tail is not counted.
-const TRANSCRIPT_CAP: u64 = 256 * 1024 * 1024;
-/// Longest transcript line parsed; a longer one is skipped.
-const LINE_CAP: usize = 8 * 1024 * 1024;
 /// Most bytes read for a transcript's first line.
 const ORIGIN_CAP: u64 = 256 * 1024;
 /// Most project folders searched for a transcript.
@@ -211,7 +208,7 @@ const O_NONBLOCK: i32 = 0o4000;
 /// swapped in has no writer to wait for) and the type is checked on the
 /// file opened, not on the path before it, so nothing can be swapped in
 /// between.
-fn open_regular(path: &Path) -> Option<(File, u64)> {
+pub(super) fn open_regular(path: &Path) -> Option<(File, u64)> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -233,30 +230,47 @@ pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
     (body.len() as u64 <= cap).then_some(body)
 }
 
-/// Calls `f` with each line of `reader` (without its newline), at most
-/// `total` bytes in all; a line longer than `line_cap` is skipped.
-fn for_each_line(reader: impl BufRead, total: u64, line_cap: usize, mut f: impl FnMut(&[u8])) {
+/// Calls `f` with each line of `reader` (without its newline) and whether
+/// a newline ended it, at most `total` bytes in all; a line longer than
+/// `line_cap` is skipped. Returns the bytes up to and with the last newline.
+pub(super) fn for_each_line(
+    reader: impl BufRead,
+    total: u64,
+    line_cap: usize,
+    mut f: impl FnMut(&[u8], bool),
+) -> u64 {
     let mut reader = reader.take(total);
     let mut buf = Vec::new();
+    let mut at = 0;
+    let mut whole = 0;
     loop {
         buf.clear();
         match (&mut reader)
             .take(line_cap as u64 + 1)
             .read_until(b'\n', &mut buf)
         {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
+            Ok(0) | Err(_) => return whole,
+            Ok(n) => at += n as u64,
         }
-        if buf.last() == Some(&b'\n') {
+        let ended = buf.last() == Some(&b'\n');
+        if ended {
             buf.pop();
         } else if buf.len() > line_cap {
-            // Too long: drop the rest of it.
-            if reader.skip_until(b'\n').is_err() {
-                return;
+            // Too long: drop the rest of it. Whether a newline ended it is
+            // known only when something follows.
+            let Ok(skipped) = reader.skip_until(b'\n') else {
+                return whole;
+            };
+            at += skipped as u64;
+            if reader.fill_buf().is_ok_and(|rest| !rest.is_empty()) {
+                whole = at;
             }
             continue;
         }
-        f(&buf);
+        if ended {
+            whole = at;
+        }
+        f(&buf, ended);
     }
 }
 
@@ -311,117 +325,22 @@ fn first_session(home: &ClaudeHome, table: &ProcessTable, root: u32) -> Option<P
         .find_map(|(pid, _)| read_pid_session(home, pid))
 }
 
-#[derive(Default)]
-struct Stats {
-    input_tokens: u64,
-    output_tokens: u64,
-    model: Option<String>,
-    permission_mode: Option<String>,
-    message_count: u32,
-    tool_count: u32,
-}
-
-#[derive(Deserialize)]
-struct Line {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    #[serde(rename = "permissionMode")]
-    permission_mode: Option<String>,
-    message: Option<Message>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    model: Option<String>,
-    usage: Option<Usage>,
-    #[serde(default)]
-    content: Content,
-}
-
-#[derive(Deserialize)]
-struct Usage {
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Blocks(Vec<Block>),
-    #[default]
-    #[serde(skip)]
-    None,
-    Other(serde::de::IgnoredAny),
-}
-
-#[derive(Deserialize)]
-struct Block {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-}
-
-/// Sums a transcript: tokens add up, `user` and `assistant` lines are
-/// messages, `tool_use` blocks of assistant lines are tools, the model and
-/// permission mode are the last seen. Lines that do not parse are skipped.
-fn read_stats(path: &Path) -> Stats {
-    let mut stats = Stats::default();
-    let Some((file, _)) = open_regular(path) else {
-        return stats;
-    };
-    for_each_line(BufReader::new(file), TRANSCRIPT_CAP, LINE_CAP, |line| {
-        let Ok(line) = serde_json::from_slice::<Line>(line) else {
-            return;
-        };
-        let kind = line.kind.as_deref().unwrap_or("");
-        if kind == "permission-mode" {
-            if let Some(mode) = line.permission_mode {
-                stats.permission_mode = Some(mode);
-            }
-            return;
-        }
-        let assistant = kind == "assistant";
-        if assistant || kind == "user" {
-            stats.message_count = stats.message_count.saturating_add(1);
-        }
-        let Some(message) = line.message else {
-            return;
-        };
-        if let Some(usage) = message.usage {
-            stats.input_tokens = stats
-                .input_tokens
-                .saturating_add(usage.input_tokens.unwrap_or(0));
-            stats.output_tokens = stats
-                .output_tokens
-                .saturating_add(usage.output_tokens.unwrap_or(0));
-        }
-        if let Some(model) = message.model {
-            stats.model = Some(model);
-        }
-        if let (true, Content::Blocks(blocks)) = (assistant, &message.content) {
-            let tools = blocks
-                .iter()
-                .filter(|b| b.kind.as_deref() == Some("tool_use"))
-                .count();
-            stats.tool_count = stats.tool_count.saturating_add(tools as u32);
-        }
-    });
-    stats
-}
-
 /// The Claude session under `root`: the first descendant with a readable
 /// `sessions/<pid>.json`, with the totals of
 /// `projects/<encoded cwd>/<session>.jsonl` when the session id is a bare
 /// UUID (any other id could walk out of the folder, so its totals are
 /// zero and nothing else is read).
 pub fn status_for_root(home: &ClaudeHome, table: &ProcessTable, root: u32) -> Option<ClaudeStatus> {
-    status_with_cwd(home, table, root).map(|(status, _)| status)
+    status_with_cwd(home, table, root, &Transcripts::default()).map(|(status, _)| status)
 }
 
 /// [`status_for_root`] with the session's folder from its session file.
+/// `transcripts` keeps the totals between calls.
 pub fn status_with_cwd(
     home: &ClaudeHome,
     table: &ProcessTable,
     root: u32,
+    transcripts: &Transcripts,
 ) -> Option<(ClaudeStatus, Option<PathBuf>)> {
     let session = first_session(home, table, root)?;
     let stats = session
@@ -430,7 +349,7 @@ pub fn status_with_cwd(
         .filter(|_| is_uuid(&session.session_id))
         .and_then(encode_cwd)
         .map(|dir| {
-            read_stats(
+            transcripts.read(
                 &home
                     .projects_dir()
                     .join(dir)
@@ -664,7 +583,7 @@ mod tests {
             std::thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
                     let _ = read_capped(&target, 1024);
-                    let _ = read_stats(&target);
+                    let _ = Transcripts::default().read(&target);
                 }
                 done_tx.send(()).ok();
             });
@@ -792,13 +711,14 @@ mod tests {
     fn overlong_lines_are_skipped() {
         let body = b"short\nthis line is too long\nok\ntail";
         let mut seen = Vec::new();
-        for_each_line(&body[..], 1024, 8, |l| {
+        let whole = for_each_line(&body[..], 1024, 8, |l, _| {
             seen.push(String::from_utf8(l.to_vec()).unwrap())
         });
         assert_eq!(seen, ["short", "ok", "tail"]);
+        assert_eq!(whole, 31, "the last line has no newline");
         // The total cap ends the walk.
         let mut seen = Vec::new();
-        for_each_line(&body[..], 6, 8, |l| seen.push(l.to_vec()));
+        for_each_line(&body[..], 6, 8, |l, _| seen.push(l.to_vec()));
         assert_eq!(seen, [b"short".to_vec()]);
     }
 
@@ -1043,13 +963,17 @@ mod tests {
         );
         let roots = [tree.pid()];
         let table = read_descendant_table(&roots);
-        let (status, _) = status_with_cwd(&home.claude(), &table, tree.pid()).expect("found");
+        let (status, _) =
+            status_with_cwd(&home.claude(), &table, tree.pid(), &Transcripts::default())
+                .expect("found");
         assert_eq!(status.session_id, SESSION);
         let states = tab_states(&home.claude(), &table, &[(PaneId(7), tree.pid())]);
         assert_eq!(states.len(), 1);
         tree.kill();
         let table = read_descendant_table(&roots);
-        assert!(status_with_cwd(&home.claude(), &table, tree.pid()).is_none());
+        assert!(
+            status_with_cwd(&home.claude(), &table, tree.pid(), &Transcripts::default()).is_none()
+        );
         assert!(tab_states(&home.claude(), &table, &[(PaneId(7), tree.pid())]).is_empty());
     }
 

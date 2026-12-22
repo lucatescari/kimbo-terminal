@@ -37,6 +37,7 @@ use super::probe::{
     read_descendant_table, status_with_cwd, tab_states, PaneClaudeState, ProcessTable,
 };
 use super::title::classify_title;
+use super::transcript::Transcripts;
 use super::ClaudeEnv;
 use crate::data::DataPaths;
 use kimbo_core::panes::PaneId;
@@ -116,6 +117,8 @@ pub struct ClaudeMonitor {
     table_source: TableSource,
     /// `.claude.json`'s account signal, parsed again only when it changed.
     signals: Arc<SignalReader>,
+    /// The sessions' totals, so a tick reads only what was added.
+    transcripts: Arc<Transcripts>,
     ticks: Cell<u64>,
     hud_probes: Cell<u64>,
     _poll: Option<Task<()>>,
@@ -130,6 +133,7 @@ impl Default for ClaudeMonitor {
             seen_jobs: RefCell::default(),
             table_source: Arc::new(|roots| Some(read_descendant_table(roots))),
             signals: Arc::default(),
+            transcripts: Arc::default(),
             ticks: Cell::new(0),
             hud_probes: Cell::new(0),
             _poll: None,
@@ -406,6 +410,7 @@ struct Plan {
     data: Option<DataPaths>,
     source: TableSource,
     signals: Arc<SignalReader>,
+    transcripts: Arc<Transcripts>,
     account: AccountCache,
     /// Panes of the tabs in front; empty with the HUD off.
     hud: Option<Vec<(PaneId, u32)>>,
@@ -458,6 +463,7 @@ impl Plan {
             data: crate::settings::data(cx).cloned(),
             source: monitor.table_source.clone(),
             signals: monitor.signals.clone(),
+            transcripts: monitor.transcripts.clone(),
             account: monitor.shown.account.clone(),
             hud: prefs.enabled.then_some(front),
             live: all.iter().map(|(id, _)| *id).collect(),
@@ -488,8 +494,9 @@ impl Plan {
         if let (Some(panes), Some(table)) = (hud, table.as_ref()) {
             let statuses: Vec<_> = panes
                 .iter()
-                .map(|&(id, pid)| (id, status_with_cwd(home, table, pid)))
+                .map(|&(id, pid)| (id, status_with_cwd(home, table, pid, &self.transcripts)))
                 .collect();
+            self.transcripts.forget_unread();
             // The account and limits matter only with a session to show.
             if statuses.iter().any(|(_, s)| s.is_some()) {
                 let check = check_account(&self.env, &self.signals, &self.account, false, self.now);

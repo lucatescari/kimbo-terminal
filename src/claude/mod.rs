@@ -28,6 +28,7 @@ pub mod notify;
 pub mod notify_socket;
 pub use kimbo_claude::pricing;
 pub mod probe;
+mod transcript;
 pub use kimbo_claude::title;
 
 /// The home folder Claude's files are read from: the user's in the app, a
