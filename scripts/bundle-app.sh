@@ -109,7 +109,14 @@ cp "$REPO/LICENSE" "$LICENCES/Kimbo.txt"
 cp "$REPO/THIRD_PARTY_NOTICES.md" "$LICENCES/ThirdParty.md"
 cp "$REPO/crates/kimbo-vt/THIRD_PARTY_NOTICES.md" "$LICENCES/TerminalEngine.md"
 cp "$REPO/assets/fonts/Geist-OFL.txt" "$REPO/assets/fonts/JetBrainsMonoNerdFont-OFL.txt" "$LICENCES/"
-if ! (cd "$REPO" && cargo xtask licences "$LICENCES/RustCrates.txt") >&2; then
+# `cargo run` replaces the program it is about to start each time, so of two
+# at once in one build folder one can be killed or find no file. Hence a build
+# folder only this script uses, and one bundle at a time in it.
+LICENCES_BUILD="$REPO/target/licences"
+mkdir -p "$LICENCES_BUILD"
+if ! (cd "$REPO" && lockf -k "$LICENCES_BUILD/bundle.lock" \
+  cargo run --quiet --package xtask --target-dir "$LICENCES_BUILD" -- \
+  licences "$LICENCES/RustCrates.txt") >&2; then
   rm -rf "$APP"
   echo "bundle-app: could not collect the crates' licences" >&2
   exit 1
