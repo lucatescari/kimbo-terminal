@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Closing a tab or quitting right after opening a tab no longer asks about a program that is still running when there is none.
 - The Claude panel no longer reads a session's whole transcript again every two seconds. Long sessions use much less CPU.
 - Tabs in the background keep their history compressed. The regular session save used to unpack it again.
 - Inline images keep their place when Kimbo is busy.

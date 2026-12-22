@@ -555,7 +555,8 @@ impl PtySession {
         // SAFETY: The fd comes from `self.master_fd`, which is open; `tcgetpgrp` only takes the fd
         // and reports failure by return value.
         let fg = unsafe { libc::tcgetpgrp(self.master_fd.as_raw_fd()) };
-        if fg < 0 {
+        // 0: no foreground group yet, the shell is still starting.
+        if fg <= 0 {
             return false;
         }
         (fg as u32) != self.child_pid
