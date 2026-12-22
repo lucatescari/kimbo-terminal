@@ -747,7 +747,9 @@ pub(super) fn event_bytes(ev: &EngineEvent) -> usize {
         EngineEvent::Notification { title, body } => title.len() + body.len(),
         EngineEvent::InlineImage(img, _) => img.args.len() + img.data.len(),
         EngineEvent::ImagesCleared(tokens) => tokens.len() * std::mem::size_of::<u64>(),
-        EngineEvent::Bell
+        // At most a sequence of 4 KiB; the count limit holds them.
+        EngineEvent::ProgramStatus(_)
+        | EngineEvent::Bell
         | EngineEvent::ColorsChanged
         | EngineEvent::RenderHold(_)
         | EngineEvent::Command(_) => 0,

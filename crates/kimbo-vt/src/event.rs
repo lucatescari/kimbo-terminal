@@ -10,7 +10,7 @@
 //! policy: whether to let a program write or read the clipboard, whether to
 //! show a notification.
 
-use crate::osc::{encode_base64, ProgressReport, Terminator};
+use crate::osc::{encode_base64, ProgressReport, StatusReport, Terminator};
 use crate::storage::row::RowId;
 
 /// Something the app should react to. Collected while bytes are fed and
@@ -46,6 +46,9 @@ pub enum Event {
     /// A progress report (OSC 9;4). A full reset (RIS) reports the
     /// progress removed.
     Progress(ProgressReport),
+    /// A program's status (OSC 7501). A full reset (RIS) clears all of
+    /// them. The terminal keeps none and answers the query itself.
+    ProgramStatus(StatusReport),
     /// The program set the mouse pointer shape (OSC 22). An empty name
     /// resets it to [`MouseShape::Text`]; unknown names are ignored.
     MouseShape(MouseShape),

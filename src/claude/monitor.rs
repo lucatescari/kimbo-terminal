@@ -228,6 +228,11 @@ impl ClaudeMonitor {
             .map(|(p, _)| *p)
     }
 
+    /// Pane `id` runs a Claude session.
+    pub fn runs_claude(&self, id: PaneId) -> bool {
+        self.shown.sessions.contains_key(&id)
+    }
+
     /// The account from the last `claude auth status`.
     pub fn account(&self) -> Option<&AccountInfo> {
         self.shown.account.info()

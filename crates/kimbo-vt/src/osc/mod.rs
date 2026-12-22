@@ -40,8 +40,10 @@
 
 mod base64;
 mod parse;
+mod status;
 
 pub use base64::{decode_base64, encode_base64};
+pub use status::{BlockedOn, ProgramState, ProgramStatus, StatusReport, QUERY_REPLY};
 
 /// The most payload bytes a fixed-size OSC keeps (Ghostty's `MAX_BUF`).
 pub const MAX_BUF: usize = 2048;
@@ -252,6 +254,10 @@ pub enum Command<'a> {
     },
     /// OSC 9;11.
     ConEmuComment(&'a [u8]),
+    /// OSC 7501: a program's status.
+    ProgramStatus(StatusReport),
+    /// OSC 7501 with `?`: whether the terminal takes reports.
+    ProgramStatusQuery(Terminator),
     /// OSC 1337 inline image keys. `args` is the text between the key's
     /// `=` and the `:` (empty for `FilePart` and `FileEnd`), `data` the
     /// base64 text after it as sent (empty for `MultipartFile` and

@@ -605,6 +605,7 @@ impl Tabs {
 /// Pane `pane` is gone: the Claude watchers let go of it.
 fn forget_pane(pane: PaneId, cx: &mut App) {
     ClaudeMonitor::forget_pane(cx, pane);
+    crate::program_status::forget_pane(cx, pane);
     crate::claude::lineage::forget(cx, pane);
 }
 

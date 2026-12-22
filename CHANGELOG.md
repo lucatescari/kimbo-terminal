@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
 - Kimbo keeps its own warnings and errors in `kimbo.log`, next to its settings, to help with bug reports. The file stays on your Mac, holds nothing from your terminals and takes 2 MB at most. Kimbo also tells you when it cannot save your tabs.
 - Kimbo tells you when a shell cannot start, for example because too many terminals are open. Before, a new tab or split just did not appear.
 - ⌘G and ⌘⇧G go to the next and previous match while the find bar is open, also when you type in the terminal. They are in the Edit menu too.

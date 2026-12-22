@@ -354,6 +354,8 @@ impl KimboWindow {
         // shown changed.
         let claude_changed =
             cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|_, cx| cx.notify());
+        let status_changed =
+            cx.observe_global::<crate::program_status::ProgramStatuses>(|_, cx| cx.notify());
         // Toasts raised for this window anywhere, from inside its own
         // update too: taken once that update ends.
         let window_handle = window.window_handle();
@@ -395,6 +397,7 @@ impl KimboWindow {
             look_changed,
             settings_changed,
             claude_changed,
+            status_changed,
             toasts_queued,
             options_changed,
             released,

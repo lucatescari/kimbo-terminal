@@ -25,6 +25,7 @@ pub use keys::{
 pub use kimbo::{KimboVtEngine, IMAGE_HOLD_TIMEOUT, MAX_IMAGE_HOLD};
 pub use kimbo_core::grid::Grid;
 pub use kimbo_vt::input::{MouseFormat, MouseTracking};
+pub use kimbo_vt::osc::StatusReport;
 pub use kimbo_vt::{
     CellText, CellWidth, Color, InlineImage, RenderCell, RenderRow, Rgb, RowId, Style, StyleFlags,
     Underline,
@@ -95,6 +96,8 @@ pub enum EngineEvent {
         title: String,
         body: String,
     },
+    /// A program reported its status (OSC 7501).
+    ProgramStatus(StatusReport),
     /// The palette or a dynamic colour changed.
     ColorsChanged,
     /// A synchronized output hold began or ended. Read

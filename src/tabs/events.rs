@@ -11,9 +11,12 @@ use crate::host::Badge;
 use crate::links::file_url::local_path;
 use crate::panes::PaneId;
 use crate::program_notice::{self, ProgramNotice};
+use crate::program_status;
 use crate::term_view::TerminalEvent;
 use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
+use kimbo_core::program_status::TurnKind;
 use kimbo_core::workspace::TabId;
+use kimbo_vt::osc::StatusReport;
 use std::time::Duration;
 
 /// The shortest time between two re-arms of a pane's bell flash (one
@@ -69,6 +72,9 @@ impl Tabs {
                     log::debug!("clipboard write to {kind:?} ignored");
                 }
             },
+            TerminalEvent::Engine(EngineEvent::ProgramStatus(report)) => {
+                self.on_program_status(ix, pane, report.clone(), window_active, cx)
+            }
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
             // The host's or the find bar's.
             TerminalEvent::FindUpdated
@@ -167,6 +173,50 @@ impl Tabs {
         window_active && ix == self.tabs.active() && self.tabs[ix].panes.active() == pane
     }
 
+    /// A program in `pane` of tab `ix` reported its status. When it needs
+    /// the user, finished or failed while they look elsewhere, the pane is
+    /// marked and a notice names the tab. Of a pane that runs Claude only
+    /// the mark comes: Claude's hooks send its notices.
+    fn on_program_status<H: TabsHost>(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        report: StatusReport,
+        window_active: bool,
+        cx: &mut Context<H>,
+    ) {
+        let Some(turn) = program_status::take(cx, pane, report) else {
+            return;
+        };
+        if self.watched(ix, pane, window_active) {
+            return;
+        }
+        let front = ix == self.tabs.active();
+        let focused = self.tabs[ix].panes.active() == pane;
+        let (badge, title) = match turn.kind {
+            TurnKind::Blocked => (Badge::Perm, "An agent is waiting for you"),
+            TurnKind::Finished => (Badge::Stop, "An agent finished"),
+            TurnKind::Failed => (Badge::Stop, "An agent failed"),
+        };
+        if !front {
+            self.set_badge(ix, badge);
+        } else if !focused {
+            self.tabs[ix].panes.set_pane_badge(pane, Some(badge));
+        }
+        cx.notify();
+        if ClaudeMonitor::global(cx).runs_claude(pane) {
+            return;
+        }
+        let sent = ProgramNotice {
+            pane,
+            title: title.into(),
+            tab: self.label(ix),
+            body: turn.text.unwrap_or_default(),
+        };
+        // This window is being updated: show it once that is over.
+        cx.defer(move |cx| program_notice::deliver(cx, sent));
+    }
+
     /// Something happened in `pane` of tab `ix`: the tab gets
     /// [`Badge::Bell`] unless the user is looking at the pane
     /// ([`Self::watched`]). Gives whether they are not.
@@ -233,7 +283,8 @@ impl Tabs {
             // `on_terminal_event` took these.
             EngineEvent::Bell
             | EngineEvent::Notification { .. }
-            | EngineEvent::Clipboard { .. } => {}
+            | EngineEvent::Clipboard { .. }
+            | EngineEvent::ProgramStatus(_) => {}
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {
