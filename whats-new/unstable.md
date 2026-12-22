@@ -20,6 +20,13 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.3.0
+Kimbo: I learned to read! Show me a Markdown file.
+
+- ⌘-click a Markdown file and it opens beside your terminal. It updates by itself while Claude writes it.
+- Click into the page to select and copy text, search with ⌘F or change the text size with ⌘+ and ⌘-. Escape closes it.
+- Prefer your own app? Turn it off in Settings, General, Files.
+
 ## 2.2.2
 Kimbo: I tidied up behind the scenes.
 

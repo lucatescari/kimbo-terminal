@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.3.0 - 2026-12-22
+
 ### Added
 
 - ⌘-click a Markdown file and Kimbo shows it beside the terminal: headings, lists, tables, code with a copy button, links and local pictures. The page follows the file while something writes it, and nothing is loaded from the internet. Drag its edge to make it wider, press Escape in it to close it.

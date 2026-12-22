@@ -2,6 +2,13 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.3.0
+Kimbo: I learned to read! Show me a Markdown file.
+
+- ⌘-click a Markdown file and it opens beside your terminal. It updates by itself while Claude writes it.
+- Click into the page to select and copy text, search with ⌘F or change the text size with ⌘+ and ⌘-. Escape closes it.
+- Prefer your own app? Turn it off in Settings, General, Files.
+
 ## 2.2.2
 Kimbo: I tidied up behind the scenes.
 
