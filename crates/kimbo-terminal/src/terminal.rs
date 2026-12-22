@@ -203,6 +203,73 @@ fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
 /// Serialises `forkpty`; see [`PtySession::with_options`].
 static FORKPTY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Signals set back to their default in the child. An ignored signal stays
+/// ignored across `execve`, and Rust programs ignore SIGPIPE.
+const DEFAULT_SIGNALS: [libc::c_int; 11] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGPIPE,
+    libc::SIGALRM,
+    libc::SIGTERM,
+    libc::SIGCHLD,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+    libc::SIGWINCH,
+];
+
+/// One past the highest descriptor the child closes. The lowest free number
+/// is always given out first, so files other threads open before the fork
+/// land in gaps or right above the highest one open now.
+fn fd_limit() -> libc::c_int {
+    const SLACK: libc::c_int = 256;
+    let highest = std::fs::read_dir("/dev/fd").ok().and_then(|entries| {
+        entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<libc::c_int>().ok())
+            .max()
+    });
+    highest.unwrap_or(10_240 - SLACK) + SLACK
+}
+
+/// Gives a forked child a clean start: default signals, none blocked, and
+/// no file but stdin, stdout and stderr. The other panes' terminals and the
+/// app's files would stay open in the shell and all it starts.
+///
+/// # Safety
+///
+/// Only in the child, between the fork and `execve`: it closes descriptors
+/// that others own.
+unsafe fn reset_child(fd_limit: libc::c_int) {
+    // SAFETY: all of these are async-signal-safe. `mask` is a local, made
+    // empty before it is used, and the caller has only `execve` ahead.
+    unsafe {
+        for signal in DEFAULT_SIGNALS {
+            libc::signal(signal, libc::SIG_DFL);
+        }
+        let mut mask: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigprocmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
+        for fd in 3..fd_limit {
+            libc::close(fd);
+        }
+    }
+}
+
+/// Closes `master` in every program the app itself starts.
+fn set_cloexec(master: &OwnedFd) -> Result<(), SpawnError> {
+    // SAFETY: the descriptor is open: `master` holds it, borrowed for the call.
+    let ret = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    if ret < 0 {
+        return Err(SpawnError::Fcntl(
+            "F_SETFD FD_CLOEXEC",
+            io::Error::last_os_error(),
+        ));
+    }
+    Ok(())
+}
+
 /// Makes reads of `master` return at once, for `try_read`.
 fn set_nonblocking(master: &OwnedFd) -> Result<(), SpawnError> {
     let fd = master.as_raw_fd();
@@ -347,13 +414,14 @@ impl PtySession {
         // macOS `forkpty` goes through `openpty`, which is not thread-safe
         // (it uses the static buffer of `ptsname`). Two threads opening a PTY
         // at the same moment made one of them fail now and then, so spawns
-        // take turns. The child never unlocks: it only `chdir`s and `execve`s.
+        // take turns. The child never unlocks: it only sets itself up and
+        // `execve`s.
+        let fd_limit = fd_limit();
         let (pid, spawn_error) = {
             let guard = FORKPTY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: `master_fd` and `winsize_ptr` are null or point to live locals for the call,
-            // and FORKPTY_LOCK is held. In the child, the code below only calls `chdir`, `execve`,
-            // `write` and `_exit` (all async-signal-safe) on strings and arrays built before the
-            // fork.
+            // and FORKPTY_LOCK is held. In the child, the code below makes only async-signal-safe
+            // calls, on strings and arrays built before the fork.
             let pid = unsafe {
                 libc::forkpty(
                     &mut master_fd as *mut libc::c_int,
@@ -374,11 +442,13 @@ impl PtySession {
 
         if pid == 0 {
             // === Child process ===
-            // SAFETY: This is the forked child: it uses only async-signal-safe calls (`chdir`,
-            // `execve`, `write`, `_exit`) on `c_working_directory`, `c_shell`, `argv` and `envp`,
-            // all built before the fork. `argv` and `envp` are NULL-terminated arrays of pointers
-            // into strings that stay alive, and `execve` replaces the process or `_exit` ends it.
+            // SAFETY: This is the forked child: it uses only async-signal-safe calls (those of
+            // `reset_child`, `chdir`, `execve`, `write`, `_exit`) on `c_working_directory`,
+            // `c_shell`, `argv` and `envp`, all built before the fork. `argv` and `envp` are
+            // NULL-terminated arrays of pointers into strings that stay alive, and `execve`
+            // replaces the process or `_exit` ends it.
             unsafe {
+                reset_child(fd_limit);
                 if let Some(ref dir) = c_working_directory {
                     // Best effort, as before: a directory that has since gone
                     // away leaves the pane in the inherited cwd rather than
@@ -406,6 +476,7 @@ impl PtySession {
         let master_owned = unsafe { OwnedFd::from_raw_fd(master_fd) };
 
         set_nonblocking(&master_owned)?;
+        set_cloexec(&master_owned)?;
 
         log::info!(
             "PTY session spawned: pid={}, master_fd={}, shell={}",

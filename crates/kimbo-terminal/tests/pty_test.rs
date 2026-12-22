@@ -1,6 +1,6 @@
 use kimbo_terminal::PtySession;
 use serial_test::serial;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
 /// Best-effort "is this PID still alive?" at THIS instant. `kill(pid, 0)`
@@ -809,6 +809,49 @@ fn options_env_reaches_the_child() {
     });
     let want = format!("ENVCHK:extra-ok:{}:xterm-256color:", home.display());
     assert!(out.contains(&want), "want {want:?} in {out:?}");
+}
+
+/// What `script` prints between `<` and `>`, run in a new pane.
+fn said(tag: &str, script: &str) -> String {
+    let mut session = PtySession::with_options(plain_sh(&temp_home(tag), vec!["sh", "-c", script]))
+        .expect("failed to spawn PTY");
+    let mut out = String::new();
+    drain_until(&mut session, &mut out, Duration::from_secs(10), |s| {
+        s.contains('>')
+    });
+    let start = out.find('<').expect("an answer") + 1;
+    out[start..out.rfind('>').expect("a whole answer")].to_string()
+}
+
+/// A pane's shell holds its own terminal and nothing else of the app: not
+/// the terminals of the panes opened before it, not the app's files.
+#[test]
+#[serial(pty)]
+fn the_shell_inherits_no_open_files() {
+    let _panes: Vec<PtySession> = (0..3)
+        .map(|_| PtySession::new(Some("/bin/sh".to_string()), None, None).expect("a pane"))
+        .collect();
+    let file = std::fs::File::open("/etc/hosts").unwrap();
+    // SAFETY: `file` is open; a duplicate without close-on-exec, as C
+    // libraries leave them, is made and closed below.
+    let leaky = unsafe { libc::dup(file.as_raw_fd()) };
+    assert!(leaky > 2);
+    let open = said(
+        "fds",
+        "o=; i=3; while [ $i -lt 100 ]; do [ -e /dev/fd/$i ] && o=\"$o $i\"; i=$((i+1)); done; printf \"<$o>\"",
+    );
+    // SAFETY: `leaky` was made above and nothing else owns it.
+    unsafe { libc::close(leaky) };
+    assert_eq!(open, "", "descriptors open in the new pane's program");
+}
+
+/// A program in a pane dies of SIGPIPE, as in any terminal: the app itself
+/// ignores the signal, and that must not be passed on.
+#[test]
+#[serial(pty)]
+fn sigpipe_is_not_ignored_in_the_pane() {
+    let status = said("sigpipe", "sh -c 'kill -PIPE $$; exit 7'; printf \"<$?>\"");
+    assert_eq!(status, "141", "128 + SIGPIPE; 7 means it was ignored");
 }
 
 /// The size is on the PTY before the child starts, so a program that asks
