@@ -20,6 +20,11 @@ How it works:
   in full, pictures included. So put the most important points first.
 - Everything above the first "##" heading, like this text, is ignored.
 
+## 2.2.1
+Kimbo: You decide how your sessions come back!
+
+- Choose what happens to your Claude sessions after a restart: Kimbo asks, resumes them automatically, or says nothing. It is in Settings, Claude Code.
+
 ## 2.2.0
 Kimbo: I keep an eye on all your agents now!
 

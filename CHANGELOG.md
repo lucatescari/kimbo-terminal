@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.2.1 - 2026-12-22
+
 ### Added
 
 - Settings, Claude Code has a new choice, "Resume Claude sessions after a restart". Ask shows a message to click, as before. Automatically starts each session again in its old pane when Kimbo opens. Never shows nothing; the command palette can still resume them.
