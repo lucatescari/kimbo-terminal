@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::kitty::placeholder::{self, diacritic_index, DIACRITICS, PLACEHOLDER};
-use crate::kitty::{Format, KittyLocation};
+use crate::kitty::{Format, KittyLocation, FILE_BYTES_PER_FEED, MAX_IMAGES, MAX_PLACEMENTS};
 use crate::render::RenderRow;
 
 /// A 4 x 2 red PNG.
@@ -385,7 +385,8 @@ fn files_are_read_only_when_allowed() {
     t.feed(&apc("a=t,i=4,t=t,f=24,s=1,v=1", &b64(b"/etc/hosts")));
     assert_eq!(
         reply(&mut t),
-        "\x1b_Gi=4;EINVAL: temporary file not in temp dir\x1b\\"
+        "\x1b_Gi=4;EINVAL: invalid data\x1b\\",
+        "the same answer as for a missing file"
     );
 }
 
@@ -451,4 +452,219 @@ fn placeholder_runs_continue_and_break() {
         ),
         (4, 2, 9 | 1 << 24, 1)
     );
+}
+
+/// Sends one image and then `n` placements of it that keep the cursor,
+/// each with its own z.
+fn with_placements(n: usize, extra: &str) -> Terminal {
+    let mut t = term();
+    t.feed(&apc("a=t,i=1,f=24,s=1,v=1,q=2", "AAAA"));
+    for z in 0..n {
+        t.feed(&apc(&format!("a=p,i=1,C=1,q=2,z={z}{extra}"), ""));
+    }
+    t
+}
+
+#[test]
+fn placements_past_the_limit_drop_the_oldest_virtual_ones_too() {
+    for extra in ["", ",U=1"] {
+        let t = with_placements(5000, extra);
+        let zs: Vec<i32> = t.kitty_graphics().placements.iter().map(|p| p.z).collect();
+        assert_eq!(zs.len(), 2048, "placements with {extra:?}");
+        assert_eq!((zs[0], zs[2047]), (2952, 4999), "the newest stay, in order");
+    }
+    assert_eq!(MAX_PLACEMENTS, 2048);
+}
+
+#[test]
+fn adding_a_placement_does_not_look_up_every_other_one() {
+    let mut t = with_placements(1000, "");
+    let probes = |t: &Terminal| t.core.screen.pages.find_row_probes.get();
+    let before = probes(&t);
+    for _ in 0..4000 {
+        t.feed(&apc("a=p,i=1,C=1,q=2", ""));
+    }
+    let per_add = (probes(&t) - before) / 4000;
+    assert!(per_add <= 20, "{per_add} row lookups for each placement");
+}
+
+#[test]
+fn images_past_the_limit_drop_the_oldest_unplaced_first() {
+    let mut t = term();
+    t.feed(&apc("a=T,U=1,i=1,f=24,s=1,v=1,q=2", "AAAA"));
+    for id in 2..=3000 {
+        t.feed(&apc(&format!("a=t,i={id},f=24,s=1,v=1,q=2"), "AAAA"));
+    }
+    let g = t.kitty_graphics();
+    assert_eq!(g.images.len(), 1024);
+    assert_eq!(MAX_IMAGES, 1024);
+    assert!(g.image(1).is_some(), "the placed image stays");
+    assert!(g.image(1977).is_none() && g.image(1978).is_some());
+    assert!(g.image(3000).is_some(), "the newest is stored");
+}
+
+#[test]
+fn an_image_that_goes_for_a_newer_one_takes_its_placements_with_it() {
+    let mut t = term();
+    for id in 1..=1025 {
+        t.feed(&apc(&format!("a=T,U=1,i={id},f=24,s=1,v=1,q=2"), "AAAA"));
+    }
+    let g = t.kitty_graphics();
+    assert_eq!((g.images.len(), g.placements.len()), (1024, 1024));
+    assert!(
+        g.image(1).is_none(),
+        "every image is placed: the oldest goes"
+    );
+    assert_eq!(g.placements[0].image_id, 2);
+}
+
+/// A terminal that may read image files, as the app's.
+fn term_with_files() -> Terminal {
+    let config = Config {
+        kitty_graphics_files: true,
+        ..Config::default()
+    };
+    Terminal::new(20, 10, config)
+}
+
+/// A file in the temporary folder, removed when the test ends.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new(name: &str) -> Self {
+        let name = format!("kimbo-vt-{name}-{}", std::process::id());
+        TempFile(std::env::temp_dir().join(name))
+    }
+
+    fn b64(&self) -> String {
+        b64(self.0.to_str().unwrap().as_bytes())
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
+}
+
+/// A file of `len` bytes that starts as a PNG of 4 x 2 pixels.
+fn large_png(name: &str, len: usize) -> TempFile {
+    let mut png = crate::osc::decode_base64(PNG_4X2.as_bytes()).unwrap();
+    png.resize(len, 0);
+    let file = TempFile::new(name);
+    std::fs::write(&file.0, png).unwrap();
+    file
+}
+
+#[test]
+fn a_file_that_is_no_image_answers_as_a_missing_one() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let unnamed = TempFile::new("unnamed");
+    std::fs::write(&unnamed.0, b"abc").unwrap();
+    let unnamed = unnamed.0.to_str().unwrap();
+    let raw = "f=24,s=1,v=1,S=3";
+    let cases = [
+        ("t=f", raw, "/etc/hosts"),
+        ("t=f", raw, source),
+        ("t=f", "f=24,s=1,v=1,S=3,O=5", source),
+        ("t=f", "f=32,s=1,v=1,S=4", source),
+        ("t=f", "f=24,s=0,v=1", source),
+        ("t=f", "f=24,s=1,v=1,m=1", source),
+        ("t=f", "f=100", source),
+        ("t=f", raw, "/etc"),
+        ("t=t", raw, source),
+        ("t=t", "f=100", source),
+        ("t=t", raw, unnamed),
+    ];
+    for action in ["a=q", "a=t"] {
+        for (medium, keys, path) in cases {
+            let ask = |path: &str| {
+                let mut t = term_with_files();
+                let control = format!("{action},i=1,{medium},{keys}");
+                t.feed(&apc(&control, &b64(path.as_bytes())));
+                reply(&mut t)
+            };
+            let missing = ask("/no/such/folder/file");
+            assert!(missing.contains("EINVAL"), "{missing}");
+            assert_eq!(ask(path), missing, "{action} {medium} {keys} {path}");
+        }
+    }
+    assert!(std::path::Path::new(unnamed).exists(), "left alone");
+}
+
+// What `kitten icat` does: it asks with a small raw file in the temporary
+// folder, then names the PNG where it is.
+#[test]
+fn a_png_anywhere_and_a_raw_temporary_file_are_read() {
+    let png = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/app-icon.png");
+    let name = b64(png.as_bytes());
+    let mut t = term_with_files();
+    t.feed(&apc("a=q,i=1,t=f,f=100", &name));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;OK\x1b\\");
+    t.feed(&apc("a=T,i=1,t=f,f=100", &name));
+    assert_eq!(reply(&mut t), "\x1b_Gi=1;OK\x1b\\");
+    let g = t.kitty_graphics();
+    assert_eq!(*g.image(1).unwrap().data, *std::fs::read(png).unwrap());
+
+    let probe = TempFile::new("tty-graphics-protocol-probe");
+    for medium in ["t=f", "t=t"] {
+        std::fs::write(&probe.0, b"123").unwrap();
+        t.feed(&apc(
+            &format!("a=q,i=2,{medium},f=24,s=1,v=1"),
+            &probe.b64(),
+        ));
+        assert_eq!(reply(&mut t), "\x1b_Gi=2;OK\x1b\\", "{medium}");
+    }
+    assert!(!probe.0.exists(), "the program left deleting it to us");
+}
+
+#[test]
+fn a_query_and_a_file_that_is_no_png_read_only_the_header() {
+    let zeros = TempFile::new("zeros");
+    std::fs::File::create(&zeros.0)
+        .and_then(|f| f.set_len(16 * 1024 * 1024))
+        .unwrap();
+    let png = large_png("query", 8 * 1024 * 1024);
+    for (keys, file) in [
+        ("a=q,i=1,q=2,t=f,f=100,S=16777216", &zeros),
+        ("a=t,i=1,q=2,t=f,f=100", &zeros),
+        ("a=q,i=1,q=2,t=f,f=100", &png),
+        ("a=q,i=1,q=2,t=f,f=24,s=2048,v=2048,S=12582912", &zeros),
+    ] {
+        let mut t = term_with_files();
+        t.feed(&apc(keys, &file.b64()).repeat(10));
+        let read = FILE_BYTES_PER_FEED - t.core.kitty_file_bytes;
+        assert!(read <= 1024, "{keys}: {read} bytes read");
+    }
+}
+
+#[test]
+fn files_give_a_limited_number_of_bytes_in_one_feed() {
+    let png = large_png("budget", 15 * 1024 * 1024);
+    let mut t = term_with_files();
+    let send = |ids: std::ops::RangeInclusive<u32>| -> Vec<u8> {
+        ids.flat_map(|i| apc(&format!("a=t,i={i},t=f,f=100"), &png.b64()))
+            .collect()
+    };
+    t.feed(&send(1..=5));
+    let answers = reply(&mut t);
+    assert_eq!(answers.matches(";OK").count(), 4, "{answers}");
+    assert!(
+        answers.ends_with("\x1b_Gi=5;EINVAL: invalid data\x1b\\"),
+        "refused as a missing file is: {answers}"
+    );
+    t.feed(&send(5..=5));
+    assert_eq!(reply(&mut t), "\x1b_Gi=5;OK\x1b\\", "the next feed may");
+}
+
+#[test]
+fn a_placement_wider_than_any_screen_can_be_deleted_at_the_cursor() {
+    let mut t = term();
+    t.feed(b"\x1b[1;5H");
+    t.feed(&apc(
+        "a=T,i=1,f=24,s=1,v=1,c=4294967295,r=1,C=1,q=2",
+        "AAAA",
+    ));
+    t.feed(&apc("a=d,d=c", ""));
+    assert!(t.kitty_graphics().placements.is_empty());
 }

@@ -45,7 +45,7 @@ pub(crate) struct PageList {
     /// Rows `find_row` read, for the tests that keep a lookup from
     /// scanning.
     #[cfg(test)]
-    pub(super) find_row_probes: std::cell::Cell<usize>,
+    pub(crate) find_row_probes: std::cell::Cell<usize>,
     /// Rows the index rebuilds read, for the test that keeps them
     /// amortized constant per new row.
     #[cfg(test)]

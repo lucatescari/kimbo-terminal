@@ -721,7 +721,7 @@ impl TerminalView {
         self.find_overlay(bounds.origin, &mut overlay, window);
         overlay.link_underlines = self.link_underlines(bounds.origin);
         self.image_overlay(bounds.origin, &mut overlay);
-        // Images evicted while off screen and shown again decode again.
+        // After the overlay, which says which images are on screen.
         self.kitty_decode(cx);
         Frame {
             rows,

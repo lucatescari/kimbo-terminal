@@ -70,6 +70,7 @@ use tabstops::Tabstops;
 
 use crate::dump::{DumpCell, DumpRow, GridDump};
 use crate::event::{Event, MouseShape};
+use crate::kitty::FILE_BYTES_PER_FEED;
 use crate::osc::{Click, ClickEvents, Redraw};
 use crate::parser::Parser;
 use crate::storage::cell::{CellContent, SemanticContent, Wide};
@@ -203,8 +204,17 @@ impl Terminal {
     /// Process program output. Input may be split anywhere, even inside an
     /// escape sequence or a UTF-8 character.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.refill_file_bytes();
         self.parser.advance(bytes, &mut self.core);
         self.core.prune_links();
+    }
+
+    /// Lets image files a program names (kitty graphics `t=f`, `t=t`) give
+    /// [`FILE_BYTES_PER_FEED`] bytes again. [`Terminal::feed`] does so
+    /// itself; a caller of [`Terminal::feed_pausing`] does it once for each
+    /// read of program output, however many calls that takes.
+    pub fn refill_file_bytes(&mut self) {
+        self.core.kitty_file_bytes = FILE_BYTES_PER_FEED;
     }
 
     /// Change the size. A zero dimension is ignored, as Ghostty rejects it.
@@ -568,6 +578,8 @@ pub(crate) struct Core {
     pub(crate) apc: kitty::Apc,
     /// Kitty graphics may read files ([`Config::kitty_graphics_files`]).
     pub(crate) kitty_files: bool,
+    /// The bytes image files may still give in this feed.
+    pub(crate) kitty_file_bytes: usize,
     /// The scrolling region (DECSTBM and DECSLRM), inclusive; the whole
     /// screen unless set.
     region: Region,
@@ -636,6 +648,7 @@ impl Core {
             dcs: dcs::DcsState::default(),
             apc: kitty::Apc::Idle,
             kitty_files: config.kitty_graphics_files,
+            kitty_file_bytes: FILE_BYTES_PER_FEED,
             region: Region::full(cols, rows),
             print_plain: true,
             previous_char: None,

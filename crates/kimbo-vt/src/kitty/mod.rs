@@ -5,7 +5,7 @@
 //!
 //! What is supported, which is what Claude Code and `kitten icat` use:
 //! transmit (`a=t`, `a=T`) as direct data, chunked with `m=1`, or read
-//! from a file (`t=f`, `t=t`), in PNG (`f=100`), RGB (`f=24`) or RGBA
+//! from a file (`t=f`, `t=t`, see `file`), in PNG (`f=100`), RGB (`f=24`) or RGBA
 //! (`f=32`); placements at the cursor (`a=p`, `a=T`) with cell sizing,
 //! source rectangles and pixel offsets; virtual placements (`U=1`) drawn
 //! through Unicode placeholder cells (see [`placeholder`]); deletes
@@ -17,7 +17,8 @@
 //! read from its header) and the app decodes it off the UI thread. A
 //! screen keeps at most [`STORAGE_LIMIT`] bytes of image data; past that
 //! the oldest images go first, those with no placement before those with
-//! one (Ghostty's eviction order).
+//! one (Ghostty's eviction order). It also keeps at most [`MAX_IMAGES`]
+//! images and [`MAX_PLACEMENTS`] placements, the newest.
 //!
 //! Direct placements sit on the row the cursor was on ([`RowId`]), so they
 //! move with the text and leave with it. Virtual placements are not on the
@@ -26,6 +27,7 @@
 //! them.
 
 pub(crate) mod command;
+pub(crate) mod file;
 pub mod placeholder;
 pub(crate) mod storage;
 
@@ -39,10 +41,21 @@ pub use command::Format;
 /// 320 MB; Kimbo keeps less, since its panes also hold decoded copies.
 pub const STORAGE_LIMIT: usize = 64 * 1024 * 1024;
 
+/// The most images one screen keeps, however small they are.
+pub const MAX_IMAGES: usize = 1024;
+
+/// The most placements one screen keeps, virtual ones included.
+pub const MAX_PLACEMENTS: usize = 2048;
+
 /// The most bytes one image may hold: a 2048 px square RGBA image (what
 /// Claude Code sends at most), and more than any PNG Kimbo decodes
 /// (`links::preview::MAX_BYTES` in the app is 10 MiB).
 pub const MAX_IMAGE_BYTES: usize = 2048 * 2048 * 4;
+
+/// The most bytes image files (`t=f`, `t=t`) give in one feed of program
+/// output: a program can name files much faster than they are read, and the
+/// window waits for the engine meanwhile. Several of the largest images fit.
+pub const FILE_BYTES_PER_FEED: usize = 64 * 1024 * 1024;
 
 /// The longest edge of an image, in pixels (Ghostty's `max_dimension`).
 pub const MAX_DIMENSION: u32 = 10_000;
@@ -191,9 +204,39 @@ pub struct KittyGraphics {
     /// By id.
     pub images: Vec<Arc<KittyImage>>,
     pub placements: Vec<KittyPlacement>,
+    virtuals: Vec<VirtualKey>,
 }
 
+/// A virtual placement by image: `(image id, no placement id, placement
+/// id, index in the placements)`, so an image's preferred one sorts first.
+type VirtualKey = (u32, bool, u32, usize);
+
 impl KittyGraphics {
+    pub(crate) fn new(
+        generation: u64,
+        images: Vec<Arc<KittyImage>>,
+        placements: Vec<KittyPlacement>,
+    ) -> Self {
+        let mut virtuals: Vec<VirtualKey> = placements
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.location == KittyLocation::Virtual)
+            .map(|(at, p)| (p.image_id, p.placement_id == 0, p.placement_id, at))
+            .collect();
+        virtuals.sort_unstable();
+        KittyGraphics {
+            generation,
+            images,
+            placements,
+            virtuals,
+        }
+    }
+
+    /// Whether any placement is a virtual one.
+    pub fn has_virtual(&self) -> bool {
+        !self.virtuals.is_empty()
+    }
+
     pub fn image(&self, id: u32) -> Option<&Arc<KittyImage>> {
         self.images
             .binary_search_by_key(&id, |i| i.id)
@@ -204,19 +247,15 @@ impl KittyGraphics {
     /// The virtual placement placeholder cells of `image_id` with
     /// placement id `placement_id` show (Ghostty's `placeholderTarget`):
     /// that placement, or with placement id 0 the image's preferred one
-    /// (a program-given id over none, the lower id first).
+    /// (a program-given id over none, the lower id first). A lookup, not
+    /// a scan: the renderer asks for every run of placeholder cells.
     pub fn placeholder_target(&self, image_id: u32, placement_id: u32) -> Option<&KittyPlacement> {
-        let virtuals = self
-            .placements
-            .iter()
-            .filter(|p| p.image_id == image_id && p.location == KittyLocation::Virtual);
-        if placement_id > 0 {
-            return virtuals
-                .into_iter()
-                .find(|p| p.placement_id == placement_id);
+        let first = (image_id, false, placement_id, 0);
+        let at = self.virtuals.partition_point(|key| *key < first);
+        let (image, _, placement, index) = *self.virtuals.get(at)?;
+        if image != image_id || (placement_id > 0 && placement != placement_id) {
+            return None;
         }
-        // External ids (non-zero) first, lowest first; then the first
-        // without one.
-        virtuals.min_by_key(|p| (p.placement_id == 0, p.placement_id))
+        self.placements.get(index)
     }
 }

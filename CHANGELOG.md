@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Clicking the session in the Claude strip copies the resume command only when the session has a valid id.
 - Kimbo opened from its disk image no longer connects Claude Code to that copy, which stopped working once the image was ejected. It asks you once to move Kimbo to Applications.
+### Fixed
+
+- A program that draws a very large number of small pictures no longer freezes Kimbo. A pane now keeps the newest 1024 pictures and shows them in at most 2048 places.
+- Several very large pictures on screen at once no longer use up the memory. Each pane has a fixed amount for pictures; one that does not fit appears as soon as another leaves.
+- Programs, also ones on another machine over SSH, can no longer use picture commands to find out which files are on your Mac. Only PNG pictures, and picture data in temporary folders, still get an answer of their own.
+- A program that keeps naming large files as pictures no longer makes Kimbo stutter.
+- With Kimbo's shell integration, the question before pasting several lines now also comes when an earlier command left the terminal saying that a paste is safe.
+- If Kimbo itself fails while it reads a program's output, the pane now says so and ends. Before, it looked alive but no longer reacted.
 
 ## 2.1.1 - 2026-12-22
 

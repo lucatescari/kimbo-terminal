@@ -14,6 +14,10 @@ use kimbo::engine::conformance::row_text;
 use kimbo::engine::TerminalEngine;
 use kimbo::pane::{Pane, PaneOptions, PaneState, MAX_PENDING_INPUT};
 
+#[path = "support/failing_engine.rs"]
+mod failing_engine;
+use failing_engine::FailingEngine;
+
 const COLS: u16 = 80;
 const ROWS: u16 = 24;
 const SCROLLBACK: usize = 10_000;
@@ -734,4 +738,57 @@ fn drop_returns_at_once_while_the_program_floods() {
         assert!(probe.finished(), "reader outlived the pane");
         assert!(took < Duration::from_millis(100), "drop took {took:?}");
     }
+}
+
+/// An error in the engine while it takes output: the pane says so and ends
+/// as if its shell had exited, the program does not go on unseen, and
+/// another pane is not touched.
+#[test]
+fn an_engine_that_fails_ends_its_pane_and_says_so() {
+    let other = spawn("fail-other", None);
+    let script = "trap '' HUP; printf before; sleep 0.2; printf fail-now; sleep 60";
+    let pane = Pane::spawn(
+        Box::new(FailingEngine(engine())),
+        options("fail", Some(&["sh", "-c", script])),
+    )
+    .expect("spawn pane");
+    let (woken, wakes) = mpsc::channel();
+    pane.set_waker(Box::new(move || {
+        woken.send(()).ok();
+    }));
+    let state = wait_state(&pane, Duration::from_secs(5), |s| s != PaneState::Running);
+    assert!(matches!(state, PaneState::Exited(_)), "{state:?}");
+    assert!(wakes.try_recv().is_ok(), "the view hears of it");
+
+    let rows = screen(&pane);
+    assert!(
+        rows[0].starts_with("[Kimbo had an internal error"),
+        "{rows:#?}"
+    );
+    // What the view writes under it.
+    pane.engine().feed(kimbo::term_view::PROCESS_EXITED);
+    assert!(screen(&pane)
+        .iter()
+        .any(|r| r.starts_with("[Process exited]")));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let alive = || {
+        let pid = pane.pid().to_string();
+        let ps = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output();
+        let stat = String::from_utf8(ps.expect("ps").stdout).expect("utf-8");
+        !stat.trim().is_empty() && !stat.starts_with('Z')
+    };
+    while alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "the shell still runs");
+
+    other.write(b"echo still-$((40 + 2))\n");
+    let rows = wait_screen(&other, Duration::from_secs(5), |rows| {
+        rows.iter().any(|r| r.trim() == "still-42")
+    });
+    assert!(rows.iter().any(|r| r.trim() == "still-42"), "{rows:#?}");
+    assert_eq!(other.state(), PaneState::Running);
 }

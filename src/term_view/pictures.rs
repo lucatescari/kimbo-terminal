@@ -165,10 +165,16 @@ impl TerminalView {
         }
     }
 
-    /// Starts the decodes of the kitty images a placement shows and that
-    /// have no pixels yet, on the background executor.
+    /// Starts the decodes of the kitty images a placement shows, that have
+    /// no pixels yet and that fit the pane's budget, on the background
+    /// executor. Every frame asks again, so an image that waits starts once
+    /// there is room.
     pub(super) fn kitty_decode(&mut self, cx: &mut Context<Self>) {
-        for img in self.kitty.take_wanted() {
+        let wanted = self.kitty.take_wanted();
+        for image in self.kitty.take_dropped() {
+            cx.drop_image(image, None);
+        }
+        for img in wanted {
             let (id, generation) = (img.id, img.generation);
             let decoding = cx
                 .background_executor()
