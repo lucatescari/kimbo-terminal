@@ -2,6 +2,17 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.0.1
+Kimbo: I fixed a few things!
+
+This version fixes problems from the first weeks of Kimbo 2 and makes it lighter while Claude works.
+
+- Long Claude sessions use much less CPU, and so does the pulsing dot of a busy tab.
+- Neovim, bat, delta and other tools show their full colours without any setup.
+- ⌘⇧↑ and ⌘⇧↓ jump between prompts in zsh and bash with Kimbo's own shell integration.
+- Tabs in the background use less memory after a while.
+- Closing a brand-new tab no longer asks about a running program when there is none.
+
 ## 2.0.0
 Kimbo: I'm all new inside!
 
