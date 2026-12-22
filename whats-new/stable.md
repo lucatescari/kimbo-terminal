@@ -2,6 +2,13 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.1.1
+Kimbo: I take proper naps now!
+
+- Kimbo lies still while asleep, so an idle window uses much less CPU and battery.
+- Kimbo falls asleep after two minutes without typing, now also when a command or Claude woke it up in between.
+- Prefer a Kimbo that keeps moving? Turn off "Rest when idle" in Settings, Kimbo.
+
 ## 2.1.0
 Kimbo: I learned some new things!
 

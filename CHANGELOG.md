@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.1.1 - 2026-12-22
+
 ### Changed
 
 - Kimbo now lies still while asleep, so an idle window uses less CPU and battery. Kimbo falls asleep after two minutes without typing, now also when a command or Claude woke it up in between. "Rest when idle" in Settings, Kimbo turns this off.
