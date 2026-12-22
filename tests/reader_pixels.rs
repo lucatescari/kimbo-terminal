@@ -221,6 +221,90 @@ fn a_growing_file_keeps_its_place() {
     assert!(crop(&before) == crop(&after), "the page moved");
 }
 
+/// What a search finds and what is selected is drawn as such.
+fn matches_and_the_selection_show() {
+    let (mut cx, home) = app("reader-marks");
+    let window = window(&mut cx, WIDE);
+    read(&mut cx, window, &home.join("plan.md"));
+    let plain = wait(&mut cx, window, "the document", |r| r.document().is_some());
+    let handle: gpui::AnyWindowHandle = window.into();
+    let row = bounds(window, "reader-row:2");
+    let ends = [
+        row.origin + gpui::point(px(24.0), px(20.0)),
+        gpui::point(row.left() + px(300.0), row.bottom() - px(10.0)),
+    ];
+    cx.update_window(handle, |_, window, cx| {
+        use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+        let button = MouseButton::Left;
+        let down = MouseDownEvent {
+            position: ends[0],
+            button,
+            click_count: 1,
+            ..Default::default()
+        };
+        let moved = MouseMoveEvent {
+            position: ends[1],
+            pressed_button: Some(button),
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            position: ends[1],
+            button,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        window.dispatch_action(Box::new(kimbo::actions::Find), cx);
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let bar = window
+        .update(&mut cx, |root, _, cx| {
+            root.reader().expect("open").read(cx).find_bar().cloned()
+        })
+        .expect("window open")
+        .expect("the bar");
+    cx.update_window(handle, |_, _, cx| {
+        let field = bar.read(cx).field().clone();
+        field.update(cx, |field, cx| field.set_text("log", cx));
+    })
+    .expect("window open");
+    cx.run_until_parked();
+    let marked = capture(&mut cx, window);
+    save(&marked, "marks");
+    let scale = scale_factor(&mut cx, window);
+    let colour = |cx: &mut HeadlessAppContext, key| {
+        cx.update(|cx| {
+            let c = kimbo::look::current(cx).rgba(key);
+            [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8)
+        })
+    };
+    let count = |image: &RgbaImage, area: Bounds<Pixels>, want: [u8; 3]| {
+        let mut n = 0;
+        for y in 0..f32::from(area.size.height) as usize {
+            for x in 0..f32::from(area.size.width) as usize {
+                let at = area.origin + gpui::point(px(x as f32), px(y as f32));
+                n += usize::from(pixel(image, scale, at)[..3] == want);
+            }
+        }
+        n
+    };
+    let current = colour(&mut cx, kimbo::look::TokenKey::MatchCurrent);
+    // The text around the match has the same colour in this theme.
+    let line = bounds(window, "reader-row:0");
+    let (before, after) = (count(&plain, line, current), count(&marked, line, current));
+    assert!(
+        after > before + 100,
+        "{before} px, then {after} with a match"
+    );
+    let start = Bounds::new(ends[0], gpui::size(px(60.0), px(14.0)));
+    let ground = pixel(&plain, scale, start.origin);
+    let tinted = pixel(&marked, scale, start.origin);
+    assert_ne!(tinted, ground, "the selection is drawn");
+}
+
 /// Only what shows is laid out, whatever the length of the file.
 fn a_huge_file_draws_only_what_shows() {
     let (mut cx, home) = app("reader-huge");
@@ -257,7 +341,7 @@ fn a_huge_file_draws_only_what_shows() {
 
 fn main() -> ExitCode {
     let selection = support::runner::Selection::from_args();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         (
             "a_document_is_drawn_beside_the_terminal",
             a_document_is_drawn_beside_the_terminal,
@@ -269,6 +353,10 @@ fn main() -> ExitCode {
         (
             "a_growing_file_keeps_its_place",
             a_growing_file_keeps_its_place,
+        ),
+        (
+            "matches_and_the_selection_show",
+            matches_and_the_selection_show,
         ),
         (
             "a_huge_file_draws_only_what_shows",

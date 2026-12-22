@@ -544,6 +544,7 @@ async fn general_page_is_labelled(
         ("Let programs copy to the clipboard", "1"),
         ("Option key sends Alt", "0"),
         ("Ask before pasting several lines", "1"),
+        ("Read Markdown files in Kimbo", "1"),
     ];
     let general = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, HEADING_ROLE, "General")

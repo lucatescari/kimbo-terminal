@@ -10,6 +10,7 @@ use gpui::{
     point, px, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle,
 };
+use kimbo::data::DataPaths;
 use kimbo::links::open::{last_link_action, LinkAction, PathResolver};
 use kimbo::reader::ReaderView;
 use kimbo::{open_main_window, KimboWindow, TerminalLaunch, TerminalView};
@@ -53,6 +54,7 @@ fn install(cx: &mut TestAppContext) -> PathBuf {
     ]);
     cx.update(|cx| {
         kimbo::init(cx);
+        kimbo::settings_apply::install(cx, Some(DataPaths::new(home.join("own"))));
         cx.set_global(launch);
         cx.set_global(PathResolver {
             home: Some(home.clone()),
@@ -122,6 +124,15 @@ impl Shown {
 
     /// ⌘-clicks the path the pane printed and waits for the document.
     fn read_plan(&mut self) -> Entity<ReaderView> {
+        self.click_plan();
+        self.wait("the document", |t| {
+            t.reader()
+                .is_some_and(|r| t.vcx.update(|_, cx| r.read(cx).document().is_some()))
+        });
+        self.reader().unwrap()
+    }
+
+    fn click_plan(&mut self) {
         let view = self.terminal();
         self.wait("the path shows", |t| {
             t.vcx
@@ -136,11 +147,6 @@ impl Shown {
             t.vcx.update(|_, cx| view.read(cx).hovered_link().is_some())
         });
         self.press(at, Modifiers::command());
-        self.wait("the document", |t| {
-            t.reader()
-                .is_some_and(|r| t.vcx.update(|_, cx| r.read(cx).document().is_some()))
-        });
-        self.reader().unwrap()
     }
 
     fn terminal_has_keys(&mut self) -> bool {
@@ -149,14 +155,18 @@ impl Shown {
             .update(|window, cx| view.read(cx).focus_handle().is_focused(window))
     }
 
-    /// Clicks the first characters of row `ix`.
-    fn click_row(&mut self, ix: usize) {
+    /// The middle of the first character of row `ix`.
+    fn row(&mut self, ix: usize) -> Point<Pixels> {
+        self.vcx.update(|window, _| window.refresh());
+        self.vcx.run_until_parked();
         let name: &'static str = Box::leak(format!("reader-row:{ix}").into_boxed_str());
         let row = self.vcx.debug_bounds(name).expect("the row is drawn");
-        self.press(
-            point(row.left() + px(32.0), row.bottom() - px(11.0)),
-            Modifiers::none(),
-        );
+        point(row.left() + px(28.0), row.bottom() - px(11.0))
+    }
+
+    fn click_row(&mut self, ix: usize) {
+        let at = self.row(ix);
+        self.press(at, Modifiers::none());
     }
 }
 
@@ -259,6 +269,164 @@ async fn a_reader_belongs_to_its_tab(cx: &mut TestAppContext) {
         })
         .unwrap();
     shown.wait("the new version", |t| rows(t) == 1);
+}
+
+fn copied(cx: &mut TestAppContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+#[gpui::test]
+async fn without_the_setting_the_default_app_opens_it(cx: &mut TestAppContext) {
+    let home = install(cx);
+    cx.update(|cx| kimbo::settings::update(cx, |s| s.prefs.markdown_reader = false));
+    let mut shown = Shown::open(cx).await;
+    shown.click_plan();
+    let plan = home.join("plan.md");
+    shown.wait("the default app", |t| {
+        t.vcx.update(|_, cx| last_link_action(cx)) == Some(LinkAction::OpenedPath(plan.clone()))
+    });
+    assert_eq!(cx.opened_path(), Some(plan));
+    assert!(shown.reader().is_none());
+}
+
+#[gpui::test]
+async fn a_drag_selects_and_copies(cx: &mut TestAppContext) {
+    let home = install(cx);
+    save(
+        &home.join("plan.md"),
+        "First line\n\n[web](https://a.example)\n",
+    );
+    let mut shown = Shown::open(cx).await;
+    let reader = shown.read_plan();
+
+    let word = shown.row(0) + point(px(28.0), px(0.0));
+    shown.press(word, Modifiers::none());
+    shown.vcx.simulate_event(gpui::MouseDownEvent {
+        position: word,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    shown.vcx.run_until_parked();
+    shown.vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(copied(cx).as_deref(), Some("First"));
+
+    // From before the first letter to far right of the link, let go on it.
+    let from = shown.row(0) + point(px(-20.0), px(0.0));
+    let link = shown.row(1) + point(px(200.0), px(0.0));
+    let left = Some(MouseButton::Left);
+    shown
+        .vcx
+        .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    shown.vcx.simulate_mouse_move(link, left, Modifiers::none());
+    shown
+        .vcx
+        .simulate_mouse_up(link, MouseButton::Left, Modifiers::none());
+    shown.vcx.run_until_parked();
+    shown.vcx.simulate_keystrokes("cmd-c");
+    assert_eq!(copied(cx).as_deref(), Some("First line\n\nweb"));
+
+    // Letting go of a drag inside a link does not follow it.
+    let start = shown.row(1);
+    let end = start + point(px(14.0), px(0.0));
+    shown
+        .vcx
+        .simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    shown.vcx.simulate_mouse_move(end, left, Modifiers::none());
+    shown
+        .vcx
+        .simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    shown.vcx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+
+    shown.vcx.simulate_keystrokes("cmd-a cmd-c");
+    assert_eq!(copied(cx).as_deref(), Some("First line\n\nweb"));
+
+    // The file changed under the selection: nothing else is selected.
+    save(&home.join("plan.md"), "Other\n");
+    shown.vcx.executor().advance_clock(Duration::from_secs(1));
+    shown.wait("the new version", |t| {
+        t.vcx
+            .update(|_, cx| reader.read(cx).document().unwrap().rows.len())
+            == 1
+    });
+    let selected = shown.vcx.update(|_, cx| reader.read(cx).selected_text());
+    assert_eq!(selected, None);
+}
+
+#[gpui::test]
+async fn find_goes_through_the_document(cx: &mut TestAppContext) {
+    let home = install(cx);
+    let long = "text\n\n".repeat(200);
+    save(
+        &home.join("plan.md"),
+        &format!("needle in\n\n{long}Needle in\n\n{long}"),
+    );
+    let mut shown = Shown::open(cx).await;
+    let reader = shown.read_plan();
+    let row = shown.row(0);
+    shown.press(row, Modifiers::none());
+    shown.vcx.simulate_keystrokes("cmd-f");
+    shown.vcx.simulate_input("needle in");
+    shown.vcx.run_until_parked();
+    let status = |t: &mut Shown| {
+        t.vcx.run_until_parked();
+        t.vcx.update(|_, cx| {
+            let reader = reader.read(cx);
+            (reader.find_status().text(), reader.scroll_top().item_ix)
+        })
+    };
+    assert_eq!(status(&mut shown), ("1/2".into(), 0));
+
+    shown.vcx.simulate_keystrokes("enter");
+    shown.wait("the second match", |t| (150..=201).contains(&status(t).1));
+    assert_eq!(status(&mut shown).0, "2/2");
+    assert!(shown.vcx.debug_bounds("reader-row:201").is_some());
+
+    // The bar closes first, then the reader.
+    shown.vcx.simulate_keystrokes("escape");
+    assert_eq!(status(&mut shown).0, "0/0");
+    assert!(shown.reader().is_some());
+    shown.vcx.simulate_keystrokes("escape");
+    shown.vcx.run_until_parked();
+    assert!(shown.reader().is_none());
+    assert!(shown.terminal_has_keys());
+}
+
+/// Every reader has the same size; the terminal keeps its own.
+#[gpui::test]
+async fn the_text_grows_in_every_reader(cx: &mut TestAppContext) {
+    install(cx);
+    let mut shown = Shown::open(cx).await;
+    shown.read_plan();
+    let handle = shown.handle;
+    handle
+        .update(&mut shown.vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    shown.vcx.run_until_parked();
+    shown.read_plan();
+    let height = |t: &mut Shown| {
+        t.vcx.update(|window, _| window.refresh());
+        t.vcx.run_until_parked();
+        f32::from(t.vcx.debug_bounds("reader-row:1").unwrap().size.height)
+    };
+    let font = |t: &mut Shown| t.vcx.update(|_, cx| kimbo::look::current(cx).font.size);
+    let (before, terminal) = (height(&mut shown), font(&mut shown));
+
+    let row = shown.row(0) + point(px(200.0), px(0.0));
+    shown.press(row, Modifiers::none());
+    shown
+        .vcx
+        .simulate_keystrokes("cmd-= cmd-= cmd-= cmd-= cmd-=");
+    let after = height(&mut shown);
+    assert!(after > before + 8.0, "{before} became {after}");
+    handle
+        .update(&mut shown.vcx, |root, window, cx| {
+            root.activate_tab(0, window, cx)
+        })
+        .unwrap();
+    assert_eq!(height(&mut shown), after, "the other tab's");
+    assert_eq!(font(&mut shown), terminal);
 }
 
 fn save(path: &Path, text: &str) {

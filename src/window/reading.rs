@@ -4,8 +4,7 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, Focusable,
-    MouseButton, Window,
+    deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, MouseButton, Window,
 };
 use kimbo_core::reading::{share_at, width};
 
@@ -47,7 +46,9 @@ impl KimboWindow {
             ix,
             path,
             move |_, view: &Entity<ReaderView>, event, cx| {
-                let ReaderEvent::Close = event;
+                if *event != ReaderEvent::Close {
+                    return;
+                }
                 let (this, view) = (cx.weak_entity(), view.clone());
                 cx.defer(move |cx| {
                     handle
@@ -68,7 +69,7 @@ impl KimboWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let had_keys = view.focus_handle(cx).contains_focused(window, cx);
+        let had_keys = view.read(cx).has_keys(window, cx);
         self.tabs.close_reader(view);
         if had_keys {
             self.focus_terminal(window, cx);

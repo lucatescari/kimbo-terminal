@@ -6,7 +6,10 @@
 //! Markdown file opens here; every other link goes through
 //! [`crate::links::open`], as one clicked in a terminal does.
 
+mod finding;
 mod row;
+mod selecting;
+mod size;
 mod text;
 
 use std::collections::HashMap;
@@ -16,22 +19,29 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, div, list, px, App, AsyncApp, ClipboardItem, Context, EventEmitter, FocusHandle,
-    Focusable, KeyBinding, ListAlignment, ListOffset, ListState, RenderImage, SharedString, Task,
-    WeakEntity, Window,
+    actions, canvas, div, list, px, App, AsyncApp, ClipboardItem, Context, Div, EventEmitter,
+    FocusHandle, Focusable, KeyBinding, ListAlignment, ListOffset, ListState, MouseButton,
+    RenderImage, SharedString, Stateful, Task, WeakEntity, Window,
 };
 use kimbo_core::document::{link_to, Destination, Document, Kind};
+use kimbo_core::excerpt::{Change, Place};
 use kimbo_core::names::tilde;
+use kimbo_core::text::search::FindStep;
 
+use crate::actions::{ZoomIn, ZoomOut, ZoomReset};
 use crate::documents::{self, ReadError, Stamp, Version, LOOK_EVERY};
 use crate::links::open::{activate, How, LinkAction, LinkTarget, OnDone, PathResolver};
 use crate::look::metrics::{LINE, PANE_HEAD_HEIGHT, PANE_HEAD_PAD_X, RADIUS_KBD};
 use crate::look::ui::tooltip;
 use crate::look::{self, text as type_scale, Icon, Look, TokenKey};
 use crate::notice::{self, Toast};
+use crate::ui::find_bar::{CloseFind, FindNext, FindPrev};
 use crate::ui::{button, icon_button, ButtonKind, Probe};
+use finding::{Bar, Find};
 use row::{row, RowContext};
-use text::OnLink;
+use selecting::{Drawn, Selecting};
+use size::TextSize;
+use text::{Marks, OnLink};
 
 pub const KEY_CONTEXT: &str = "Reader";
 
@@ -78,6 +88,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReaderEvent {
     Close,
+    /// The file changed, and with it what the search finds.
+    Found,
 }
 
 pub struct ReaderView {
@@ -91,7 +103,16 @@ pub struct ReaderView {
     wanted: Option<String>,
     pictures: HashMap<String, Arc<RenderImage>>,
     list: ListState,
+    /// The page; the find bar's field has its own.
     focus: FocusHandle,
+    /// All of it.
+    whole: FocusHandle,
+    drawn: Drawn,
+    selecting: Selecting,
+    find: Option<Find>,
+    bar: Option<Bar>,
+    /// The match the page still has to scroll to.
+    revealing: Option<Place>,
     follow: Option<Task<()>>,
     loading_pictures: Option<Task<()>>,
 }
@@ -107,6 +128,11 @@ impl Focusable for ReaderView {
 impl ReaderView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.drop_pictures(cx)).detach();
+        cx.observe_global::<TextSize>(|this, cx| {
+            this.list.remeasure();
+            cx.notify();
+        })
+        .detach();
         let mut this = Self {
             path,
             document: None,
@@ -116,6 +142,12 @@ impl ReaderView {
             pictures: HashMap::new(),
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             focus: cx.focus_handle(),
+            whole: cx.focus_handle(),
+            drawn: Drawn::default(),
+            selecting: Selecting::default(),
+            find: None,
+            bar: None,
+            revealing: None,
             follow: None,
             loading_pictures: None,
         };
@@ -125,6 +157,11 @@ impl ReaderView {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the page or its find bar has the keys.
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.whole.contains_focused(window, cx)
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -151,6 +188,7 @@ impl ReaderView {
             self.error = None;
             self.loading_pictures = None;
             self.list.reset(0);
+            self.selecting.clear();
             self.path = path;
         }
         self.wanted = heading;
@@ -190,7 +228,7 @@ impl ReaderView {
         match version.document {
             Ok(document) => {
                 self.error = None;
-                self.replace(Arc::new(document));
+                self.replace(Arc::new(document), cx);
                 self.go_to_wanted();
                 self.load_pictures(cx);
             }
@@ -201,22 +239,15 @@ impl ReaderView {
 
     /// Only the rows that changed are laid out anew, so what is on screen
     /// stays where it is while the file grows.
-    fn replace(&mut self, new: Arc<Document>) {
+    fn replace(&mut self, new: Arc<Document>, cx: &mut Context<Self>) {
         let old = self.document.replace(new.clone());
         let old = old.as_ref().map_or(&[][..], |d| &d.rows);
-        let new = &new.rows;
-        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        let same_end = old[same..]
-            .iter()
-            .rev()
-            .zip(new[same..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        if same == old.len() && same == new.len() {
+        let Some(change) = Change::between(old, &new.rows) else {
             return;
-        }
-        self.list
-            .splice(same..old.len() - same_end, new.len() - same_end - same);
+        };
+        self.list.splice(change.old.clone(), change.new.len());
+        self.selecting.follow(|place| change.moved(place));
+        self.search_again(|place| change.moved(place), cx);
     }
 
     fn go_to_wanted(&mut self) {
@@ -267,6 +298,10 @@ impl ReaderView {
     }
 
     fn follow_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        // The release ended a selection, not a click.
+        if self.selecting.range().is_some() {
+            return;
+        }
         let (target, heading) = match link_to(link) {
             Some(Destination::Heading(heading)) => {
                 self.wanted = Some(heading);
@@ -410,6 +445,15 @@ impl ReaderView {
             this.update(cx, |this, cx| this.follow_link(link, cx)).ok();
         });
         let pictures = self.pictures.clone();
+        self.drawn.clear();
+        let drawn = self.drawn.clone();
+        let find = self.find.as_ref();
+        let marks = Marks {
+            selection: self.selecting.range(),
+            found: find.map(|f| f.found.clone()).unwrap_or_default(),
+            current: find.and_then(|f| f.current),
+        };
+        let size = TextSize::current(cx);
         let last = document.rows.len().saturating_sub(1);
         let truncated = document.truncated;
         let note = look.color(TokenKey::Fg3);
@@ -429,6 +473,9 @@ impl ReaderView {
                     quote_goes_on: ix > 0 && document.rows[ix - 1].quotes > 0,
                     look,
                     on_link: &on_link,
+                    marks: &marks,
+                    drawn: &drawn,
+                    size,
                     picture,
                 },
             );
@@ -452,31 +499,16 @@ impl ReaderView {
     }
 }
 
-impl Render for ReaderView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look::current(cx).clone();
-        let focus = self.focus.clone();
-        let label = SharedString::from(format!("Reader, {}", self.path.display()));
-        div()
-            .id("reader")
-            .debug_selector(|| "reader".into())
-            .role(gpui::Role::Document)
-            .aria_label(label)
-            // Terminals may lie under it. A release goes on to them: it may
-            // end a selection that was dragged over here.
-            .occlude()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .key_context(KEY_CONTEXT)
+impl ReaderView {
+    /// What the keys do while the page has them; in the find bar's field
+    /// they type.
+    fn page_keys(&self, page: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        page.key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                window.focus(&focus, cx);
-            })
-            .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(ReaderEvent::Close)))
-            // The close shortcut belongs to what has the keys: here the file,
-            // never the terminal beside it.
-            .on_action(cx.listener(|_, _: &crate::actions::ClosePane, _, cx| {
-                if !crate::platform::key_is_held() {
+            .on_action(cx.listener(|this, _: &Close, window, cx| {
+                if this.find_bar().is_some() {
+                    this.close_find(window, cx);
+                } else {
                     cx.emit(ReaderEvent::Close);
                 }
             }))
@@ -492,17 +524,103 @@ impl Render for ReaderView {
                 this.list.scroll_to_end();
                 cx.notify();
             }))
+            .on_action(cx.listener(Self::select_all))
+            // Only with a selection, so the menu item follows it.
+            .when(self.selecting.range().is_some(), |page| {
+                page.on_action(cx.listener(Self::copy))
+            })
+    }
+
+    /// What they do in all of the reader, which would go to the terminal
+    /// otherwise.
+    fn keys(&self, el: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let size = |change: fn(TextSize) -> TextSize| {
+            move |cx: &mut App| {
+                let size = change(TextSize::current(cx));
+                cx.set_global(size);
+            }
+        };
+        let (larger, smaller) = (size(TextSize::larger), size(TextSize::smaller));
+        let designed = size(|_| TextSize::default());
+        let el = el
+            .on_action(cx.listener(|_, _: &crate::actions::ClosePane, _, cx| {
+                if !crate::platform::key_is_held() {
+                    cx.emit(ReaderEvent::Close);
+                }
+            }))
+            .on_action(move |_: &ZoomIn, _, cx| larger(cx))
+            .on_action(move |_: &ZoomOut, _, cx| smaller(cx))
+            .on_action(move |_: &ZoomReset, _, cx| designed(cx))
+            .on_action(cx.listener(|this, _: &crate::actions::Find, window, cx| {
+                this.toggle_find(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)));
+        // Not in this view's own update: the bar searches it.
+        let step = |by: FindStep| {
+            let bar = self.find_bar().cloned();
+            move |cx: &mut App| {
+                if let Some(bar) = &bar {
+                    bar.update(cx, |bar, cx| bar.run(by, cx));
+                }
+            }
+        };
+        let (next, previous) = (step(FindStep::Next), step(FindStep::Prev));
+        el.on_action(move |_: &FindNext, _, cx| next(cx))
+            .on_action(move |_: &FindPrev, _, cx| previous(cx))
+    }
+}
+
+impl Render for ReaderView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look::current(cx).clone();
+        let focus = self.focus.clone();
+        let label = SharedString::from(format!("Reader, {}", self.path.display()));
+        let this = cx.weak_entity();
+        let settle = canvas(
+            move |_, _, cx| {
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    this.update(cx, |this, cx| this.settle(cx)).ok();
+                });
+            },
+            |_, _, _, _| {},
+        );
+        let page = div()
+            .id("reader-page")
+            .flex_1()
+            .min_h_0()
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| {
+                    window.focus(&focus, cx);
+                    this.press(event, cx);
+                }),
+            )
+            .child(self.page_or_reason(&look, cx))
+            .child(settle.absolute().size_0())
+            .child(self.pointer(cx));
+        let page = self.page_keys(page, cx);
+        let whole = div()
+            .id("reader")
+            .debug_selector(|| "reader".into())
+            .role(gpui::Role::Document)
+            .aria_label(label)
+            // Terminals may lie under it. A release goes on to them: it may
+            // end a selection that was dragged over here.
+            .occlude()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .track_focus(&self.whole);
+        self.keys(whole, cx)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(look.color(TokenKey::Bg))
             .probe("reader")
             .child(self.head(&look, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.page_or_reason(&look, cx)),
-            )
+            .child(page)
+            .children(self.bar())
     }
 }

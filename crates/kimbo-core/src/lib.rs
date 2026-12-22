@@ -8,6 +8,7 @@
 pub mod attention;
 pub mod closed_tabs;
 pub mod document;
+pub mod excerpt;
 pub mod grid;
 pub mod names;
 pub mod opening;

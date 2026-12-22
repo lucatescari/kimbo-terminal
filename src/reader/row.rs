@@ -9,7 +9,10 @@ use gpui::{
 };
 use kimbo_core::document::{Align, Column, Kind, Marker, Row, Span};
 
-use super::text::{text, OnLink};
+use super::selecting::Drawn;
+use super::size::TextSize;
+use super::text::{label, plain, text, Marks, OnLink};
+use crate::look::cell_font::no_ligatures;
 use crate::look::metrics::{LINE, RADIUS_KBD, RADIUS_SM};
 use crate::look::ui::icon;
 use crate::look::{text as type_scale, Icon, Look, TokenKey};
@@ -41,6 +44,9 @@ pub(super) struct RowContext<'a> {
     pub quote_goes_on: bool,
     pub look: &'a Look,
     pub on_link: &'a OnLink,
+    pub marks: &'a Marks,
+    pub drawn: &'a Drawn,
+    pub size: TextSize,
     /// The loaded picture, for a picture's row.
     pub picture: Option<Arc<RenderImage>>,
 }
@@ -65,11 +71,11 @@ pub(super) fn row(row: &Row, ctx: &RowContext<'_>) -> AnyElement {
     let marker = (row.indent > 0).then(|| {
         div()
             .flex_none()
-            .w(px(INDENT * row.indent as f32))
+            .w(ctx.size.px(INDENT * row.indent as f32))
             .pt(px(gap))
             .flex()
             .justify_end()
-            .children(row.marker.map(|m| marker(m, look)))
+            .children(row.marker.map(|m| marker(m, ctx)))
     });
     div()
         .w_full()
@@ -98,15 +104,19 @@ fn gap(row: &Row, ix: usize) -> f32 {
     }
 }
 
-fn body(el: Div, look: &Look) -> Div {
-    type_scale::body(el)
-        .line_height(px(LINE_HEIGHT))
-        .text_color(look.color(TokenKey::Fg))
+fn body(ctx: &RowContext<'_>) -> Div {
+    sized(type_scale::body(div()), 14.0, LINE_HEIGHT, ctx.size)
+        .text_color(ctx.look.color(TokenKey::Fg))
 }
 
-fn marker(marker: Marker, look: &Look) -> AnyElement {
-    let slot = body(div(), look)
-        .h(px(LINE_HEIGHT))
+fn sized(el: Div, text: f32, line: f32, size: TextSize) -> Div {
+    el.text_size(size.px(text)).line_height(size.px(line))
+}
+
+fn marker(marker: Marker, ctx: &RowContext<'_>) -> AnyElement {
+    let look = ctx.look;
+    let slot = body(ctx)
+        .h(ctx.size.px(LINE_HEIGHT))
         .pr(px(8.0))
         .flex()
         .items_center()
@@ -116,7 +126,7 @@ fn marker(marker: Marker, look: &Look) -> AnyElement {
         Marker::Number(n) => slot.child(format!("{n}.")),
         Marker::Task(done) => slot.pr(px(6.0)).child(
             div()
-                .size(px(BOX))
+                .size(ctx.size.px(BOX))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -128,7 +138,7 @@ fn marker(marker: Marker, look: &Look) -> AnyElement {
                         .border_color(look.color(TokenKey::Accent))
                         .child(icon(
                             Icon::Check,
-                            px(BOX - 2.0),
+                            ctx.size.px(BOX - 2.0),
                             look.color(TokenKey::OnAccent),
                         ))
                 }),
@@ -139,15 +149,14 @@ fn marker(marker: Marker, look: &Look) -> AnyElement {
 
 fn content(kind: &Kind, ctx: &RowContext<'_>) -> AnyElement {
     let look = ctx.look;
-    let id = |part: usize| SharedString::from(format!("reader-text:{}:{part}", ctx.ix));
     match kind {
-        Kind::Heading(level, spans) => heading(*level)
+        Kind::Heading(level, spans) => heading(*level, ctx.size)
             .text_color(look.color(TokenKey::Fg))
-            .child(text(id(0), spans, look, ctx.on_link))
+            .child(text(0, spans, ctx))
             .into_any_element(),
-        Kind::Text(spans) => body(div(), look)
-            .min_h(px(LINE_HEIGHT))
-            .child(text(id(0), spans, look, ctx.on_link))
+        Kind::Text(spans) => body(ctx)
+            .min_h(ctx.size.px(LINE_HEIGHT))
+            .child(text(0, spans, ctx))
             .into_any_element(),
         Kind::Rule => div()
             .my(px(GAP))
@@ -167,13 +176,11 @@ fn content(kind: &Kind, ctx: &RowContext<'_>) -> AnyElement {
                 .zip(cells)
                 .enumerate()
                 .map(|(i, (c, spans))| {
-                    cell(*c, text(id(i), spans, look, ctx.on_link))
+                    cell(*c, text(i, spans, ctx))
                         .when(i > 0, |el| el.border_l(px(LINE)))
                         .border_color(look.color(TokenKey::Line))
                 });
-            body(div(), look)
-                .text_size(px(13.0))
-                .line_height(px(20.0))
+            sized(body(ctx), 13.0, 20.0, ctx.size)
                 .flex()
                 .border_color(look.color(TokenKey::Line))
                 .border_x(px(LINE))
@@ -195,26 +202,24 @@ fn content(kind: &Kind, ctx: &RowContext<'_>) -> AnyElement {
                 .object_fit(ObjectFit::Contain)
                 .rounded(px(RADIUS_SM))
                 .into_any_element(),
-            None => unloaded(id(0), src, alt, ctx),
+            None => unloaded(src, alt, ctx),
         },
     }
 }
 
-fn heading(level: u8) -> Div {
-    match level {
-        1 => type_scale::title(div()).font_weight(FontWeight::SEMIBOLD),
-        2 => type_scale::input(div())
-            .text_size(px(18.0))
-            .line_height(px(26.0))
-            .font_weight(FontWeight::SEMIBOLD),
-        3 => type_scale::input(div()).font_weight(FontWeight::SEMIBOLD),
-        _ => type_scale::body_medium(div()).font_weight(FontWeight::SEMIBOLD),
-    }
+fn heading(level: u8, size: TextSize) -> Div {
+    let (el, text, line) = match level {
+        1 => (type_scale::title(div()), 22.0, 28.0),
+        2 => (type_scale::input(div()), 18.0, 26.0),
+        3 => (type_scale::input(div()), 16.0, 24.0),
+        _ => (type_scale::body_medium(div()), 14.0, 20.0),
+    };
+    sized(el, text, line, size).font_weight(FontWeight::SEMIBOLD)
 }
 
 /// A picture that is not shown, such as one on the web: its description,
 /// as a link to it.
-fn unloaded(id: SharedString, src: &str, alt: &str, ctx: &RowContext<'_>) -> AnyElement {
+fn unloaded(src: &str, alt: &str, ctx: &RowContext<'_>) -> AnyElement {
     let name = if alt.is_empty() { src } else { alt };
     let spans = [
         Span {
@@ -227,9 +232,9 @@ fn unloaded(id: SharedString, src: &str, alt: &str, ctx: &RowContext<'_>) -> Any
             ..Span::default()
         },
     ];
-    body(div(), ctx.look)
+    body(ctx)
         .text_color(ctx.look.color(TokenKey::Fg3))
-        .child(text(id, &spans, ctx.look, ctx.on_link))
+        .child(label(&spans, ctx))
         .into_any_element()
 }
 
@@ -261,7 +266,7 @@ fn code(kind: &Kind, ctx: &RowContext<'_>) -> AnyElement {
     };
     let look = ctx.look;
     let whole = whole.clone();
-    let lines = type_scale::mono(div())
+    let lines = sized(type_scale::mono(div()), 12.5, 20.0, ctx.size)
         .id(SharedString::from(format!("reader-code:{}", ctx.ix)))
         .px(px(CODE_PAD))
         .when(*last, |el| el.pb(px(CODE_PAD)))
@@ -269,8 +274,10 @@ fn code(kind: &Kind, ctx: &RowContext<'_>) -> AnyElement {
         // A wheel turned over it still scrolls the document.
         .restrict_scroll_to_axis()
         .whitespace_nowrap()
+        // Code reads as it is written: no arrow in place of ` ->`.
+        .font_features(no_ligatures())
         .text_color(look.color(TokenKey::Fg))
-        .child(SharedString::from(text.clone()));
+        .children(plain(text, ctx));
     let copy = icon_button(
         SharedString::from(format!("reader-copy:{}", ctx.ix)),
         Icon::Copy,

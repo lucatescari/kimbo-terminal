@@ -99,6 +99,9 @@ pub struct UiPrefs {
     /// Kimbo lies still while asleep, which asks for no frames
     /// (`kimboRests`). Off: it keeps swaying.
     pub kimbo_rests: bool,
+    /// ⌘-click shows a Markdown file beside the terminal
+    /// (`markdownReader`). Off: its default app opens it.
+    pub markdown_reader: bool,
 }
 
 impl Default for UiPrefs {
@@ -132,6 +135,7 @@ impl Default for UiPrefs {
             notify_programs: true,
             programs_copy: true,
             kimbo_rests: true,
+            markdown_reader: true,
         }
     }
 }
@@ -256,6 +260,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     p.notify_programs = b("notifyPrograms", d.notify_programs);
     p.programs_copy = b("programsCopy", d.programs_copy);
     p.kimbo_rests = b("kimboRests", d.kimbo_rests);
+    p.markdown_reader = b("markdownReader", d.markdown_reader);
     normalize_prefs(&mut p);
     (p, None)
 }
@@ -325,6 +330,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("notifyPrograms".into(), json!(prefs.notify_programs));
     o.insert("programsCopy".into(), json!(prefs.programs_copy));
     o.insert("kimboRests".into(), json!(prefs.kimbo_rests));
+    o.insert("markdownReader".into(), json!(prefs.markdown_reader));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
 
@@ -626,6 +632,7 @@ mod tests {
             last_workspace: Some(PathBuf::from("/tmp/proj")),
             programs_copy: false,
             claude_resume: ClaudeResume::Automatic,
+            markdown_reader: false,
             ..UiPrefs::default()
         };
         let v: serde_json::Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
@@ -636,6 +643,7 @@ mod tests {
         assert_eq!(v["lastWorkspace"], "/tmp/proj");
         assert_eq!(v["programsCopy"], false);
         assert_eq!(v["claudeResume"], "automatic");
+        assert_eq!(v["markdownReader"], false);
         assert!(v.get("tabStyle").is_none());
         assert!(v.get("claudeRateLimitsEnabled").is_none());
         assert_eq!(prefs_from_json(&prefs_to_json(&p)).0, p);
@@ -672,6 +680,7 @@ mod tests {
         assert!(!u.notify_sound_enabled && u.bell_visual && !u.bell_sound);
         assert!(!u.option_as_alt, "Option types @ on a Swiss keyboard");
         assert!(u.confirm_paste && u.notify_programs && u.programs_copy && u.kimbo_rests);
+        assert!(u.markdown_reader);
         assert_eq!(u.theme_picker_mode, ThemePickerMode::All);
         assert_eq!(u.last_workspace, None);
     }

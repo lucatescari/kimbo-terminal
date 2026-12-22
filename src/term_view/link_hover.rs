@@ -718,8 +718,10 @@ impl TerminalView {
         if same {
             let how = if press.reveal {
                 How::Finder
-            } else {
+            } else if crate::settings::current(cx).prefs.markdown_reader {
                 How::Reader
+            } else {
+                How::DefaultApp
             };
             let this = cx.weak_entity();
             activate(
