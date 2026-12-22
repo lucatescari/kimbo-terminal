@@ -61,10 +61,12 @@ Coming from Kimbo 1? Kimbo 2 updates over it in place. Your settings, themes, ta
 | ⌘F | Find in terminal |
 | ⌘L | Clear the terminal |
 | ⌘⇧↑ and ⌘⇧↓ | Previous and next prompt |
+| ⌘+ and ⌘- | Bigger and smaller text |
+| ⌘0 | Text size from Settings |
 | ⌘, | Settings |
 | ⌘Q | Quit |
 
-Every shortcut but ⌘1 to ⌘9 can be changed in Settings, Keybindings.
+Every shortcut but ⌘1 to ⌘9 and the text size can be changed in Settings, Keybindings.
 
 ## Configuration
 

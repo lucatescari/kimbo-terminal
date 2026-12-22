@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ⌘+ and ⌘- make the terminal text bigger and smaller in every window, and ⌘0 goes back to the size from Settings. They are also in the View menu.
+
+## 2.0.1 - 2026-12-22
+
+### Added
+
 - The app now contains the licence texts of all the software in it, in `Kimbo.app/Contents/Resources/Licenses`.
 
 ### Fixed

@@ -109,6 +109,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWindow, cx| window::open_fresh_window(cx).detach_and_log_err(cx));
     cx.on_action(|_: &About, _| platform::show_about_panel());
     cx.on_action(|_: &BringAllToFront, cx| window::bring_all_to_front(cx));
+    cx.on_action(|_: &ZoomIn, cx| settings_apply::zoom_font(settings_apply::FontZoom::In, cx));
+    cx.on_action(|_: &ZoomOut, cx| settings_apply::zoom_font(settings_apply::FontZoom::Out, cx));
+    cx.on_action(|_: &ZoomReset, cx| {
+        settings_apply::zoom_font(settings_apply::FontZoom::Reset, cx)
+    });
     // Who posts system notifications (gpui's platforms that need it;
     // macOS takes the bundle's). A click on Claude's focuses its pane.
     cx.set_app_identity(cli::BUNDLE_ID, APP_NAME);

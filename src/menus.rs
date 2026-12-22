@@ -6,14 +6,14 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use crate::{
     About, BringAllToFront, ClosePane, CloseTab, CloseWindow, Copy, MinimizeWindow, NewTab,
     NewWindow, NextTab, OpenSettings, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, SplitDown,
-    SplitRight, ToggleFullscreen, ZoomWindow,
+    SplitRight, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
 };
 
 use crate::version::APP_NAME;
 
 /// The app menu (About, Settings…, Services, Quit), File (New Window, New
 /// Tab, Close Pane, Close Tab, Reopen Closed Tab), Edit (Copy, Paste,
-/// Select All), View (Split Right, Split Down) and Window (Minimize, Zoom,
+/// Select All), View (Split Right, Split Down, the text size) and Window (Minimize, Zoom,
 /// Enter Full Screen, Show Next Tab, Show Previous Tab, Close, Bring All to
 /// Front, then AppKit's one item per open window, titled by the window's
 /// tab in front).
@@ -51,6 +51,10 @@ pub fn app_menus() -> Vec<Menu> {
         Menu::new("View").items([
             MenuItem::action("Split Right", SplitRight),
             MenuItem::action("Split Down", SplitDown),
+            MenuItem::separator(),
+            MenuItem::action("Actual Size", ZoomReset),
+            MenuItem::action("Bigger Text", ZoomIn),
+            MenuItem::action("Smaller Text", ZoomOut),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", MinimizeWindow),
