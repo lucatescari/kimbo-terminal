@@ -193,7 +193,7 @@ impl KimboWindow {
             .map(|view| view.read(cx).focus_handle().clone())
             .unwrap_or_else(|| self.focus_handle.clone());
         let tabs = (0..self.tabs.len())
-            .map(|ix| (self.tabs.id(ix), self.tabs.label(ix)))
+            .map(|ix| self.palette_tab(ix, cx))
             .collect();
         let palette = cx.new(|cx| CommandPalette::new(mode, Some(target), tabs, window, cx));
         let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| match event {

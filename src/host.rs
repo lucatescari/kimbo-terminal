@@ -26,6 +26,8 @@ pub struct HostPane {
     pub pid: u32,
     /// It is in its window's tab in front.
     pub front: bool,
+    /// What happened in it that the user has not looked at since.
+    pub badge: Option<Badge>,
 }
 
 /// The tab of a pane [`badge_pane`] marked, as a notification shows it.

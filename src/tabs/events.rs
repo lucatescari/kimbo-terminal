@@ -198,11 +198,7 @@ impl Tabs {
             TurnKind::Finished => (Badge::Stop, "An agent finished"),
             TurnKind::Failed => (Badge::Stop, "An agent failed"),
         };
-        if !front {
-            self.set_badge(ix, badge);
-        } else if !focused {
-            self.tabs[ix].panes.set_pane_badge(pane, Some(badge));
-        }
+        self.mark(ix, pane, badge);
         cx.notify();
         if ClaudeMonitor::global(cx).runs_claude(pane) {
             return;

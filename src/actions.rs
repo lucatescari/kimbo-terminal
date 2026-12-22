@@ -20,6 +20,9 @@ actions!(
         NextTab,
         /// The previous tab, wrapping (Window > Show Previous Tab, ⌘[).
         PrevTab,
+        /// Go to the next pane, in any window, whose agent waits for the
+        /// user or finished (Window > Show Waiting Agent, ⌘J).
+        GoToWaitingAgent,
         /// Tabs one to nine (⌘1 to ⌘9).
         SelectTab1,
         SelectTab2,

@@ -52,6 +52,7 @@ fn panes(cx: &App) -> Vec<HostPane> {
                     id,
                     pid: view.read(cx).pane().pid(),
                     front: ix == tabs.active(),
+                    badge: tabs.badge_of_pane(ix, id),
                 });
             }
         }
@@ -79,6 +80,10 @@ fn focus_pane(cx: &mut App, pane: PaneId, activate: bool) {
         .update(cx, |root, window, cx| {
             if activate {
                 window.activate_window();
+            }
+            // The dialog has the keys; the pane is not to take them.
+            if root.dialog_open() {
+                return;
             }
             let tabs = root.tabs();
             let Some(ix) = tab_holding(tabs, pane) else {
@@ -108,13 +113,8 @@ fn badge_pane(
                 .pane_info_for(ix, pane)
                 .and_then(|info| info.cwd)
                 .and_then(|cwd| cwd.file_name().map(|n| n.to_string_lossy().into_owned()));
-            let front = tabs.active() == ix;
-            let focused = tabs.panes(ix).active() == pane;
-            if !front {
-                root.set_tab_badge(ix, badge, cx);
-            } else if !focused {
-                root.set_pane_badge(ix, pane, Some(badge), cx);
-            }
+            root.tabs_mut().mark(ix, pane, badge);
+            cx.notify();
             Some(BadgedPane { label, folder })
         })
         .ok()

@@ -6,6 +6,7 @@
 //! The palette keeps no usage history (no recent or most used order),
 //! so nothing here is stored.
 
+use kimbo_core::workspace::TabId;
 use std::path::{Path, PathBuf};
 
 use gpui::{Action, SharedString};
@@ -247,6 +248,15 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             None,
             action(|| Box::new(crate::PrevTab)),
         ),
+        cmd(
+            "waiting-agent",
+            "Go to waiting agent",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["next", "jump", "claude", "blocked", "done"],
+            None,
+            action(|| Box::new(crate::GoToWaitingAgent)),
+        ),
     ]
 }
 
@@ -458,6 +468,15 @@ pub fn filter_projects(projects: &[Project], q: &str) -> Vec<usize> {
     hits
 }
 
+/// An open tab in the Tabs list.
+#[derive(Clone, Debug)]
+pub struct OpenTab {
+    pub id: TabId,
+    pub label: String,
+    /// What its programs do, when there is something to say.
+    pub status: Option<String>,
+}
+
 /// The footer's count: `1 result` or `N results` in Commands, with `tab` in
 /// Tabs and `theme` in Themes.
 pub fn count_text(mode: PaletteMode, n: usize) -> String {
@@ -640,6 +659,15 @@ mod tests {
             None,
             "kimbo::PrevTab",
         ),
+        (
+            "waiting-agent",
+            "Go to waiting agent",
+            Icon::Spark,
+            CommandGroup::PanesAndTabs,
+            &["next", "jump", "claude", "blocked", "done"],
+            None,
+            "kimbo::GoToWaitingAgent",
+        ),
     ];
 
     const KIMBO_ROWS: &[Row] = &[
@@ -758,9 +786,9 @@ mod tests {
     fn commands_match_today() {
         use CommandGroup::*;
         let want = [PANE_AND_TAB_ROWS, KIMBO_ROWS, TERMINAL_ROWS].concat();
-        assert_eq!(want.len(), 22);
+        assert_eq!(want.len(), 23);
         let got = commands();
-        assert_eq!(got.len(), 22);
+        assert_eq!(got.len(), 23);
         for (c, (id, label, icon, group, keywords, hint, run)) in got.iter().zip(want) {
             let label = label.replace("{APP_NAME}", APP_NAME);
             assert_eq!(c.id, id);
@@ -778,7 +806,7 @@ mod tests {
         let mut ids: Vec<_> = got.iter().map(|c| c.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 22, "ids are unique");
+        assert_eq!(ids.len(), 23, "ids are unique");
         assert_eq!(PanesAndTabs.label(), "Panes and tabs");
         assert_eq!(Kimbo.label(), "Kimbo");
         assert_eq!(Terminal.label(), "Terminal");

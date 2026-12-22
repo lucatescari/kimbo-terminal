@@ -76,6 +76,13 @@ pub static ACTIONS: &[ActionDef] = &[
         Box::new(crate::PrevTab)
     }),
     def(
+        "waiting_agent",
+        "Go to waiting agent",
+        Category::Tabs,
+        "cmd-j",
+        || Box::new(crate::GoToWaitingAgent),
+    ),
+    def(
         "split_vertical",
         "Split right",
         Category::Panes,
@@ -202,7 +209,7 @@ mod tests {
     use super::*;
     use crate::keys::Chord;
 
-    const TABLE: [(&str, &str, Category, &str); 21] = [
+    const TABLE: [(&str, &str, Category, &str); 22] = [
         ("new_window", "New window", Category::App, "cmd-n"),
         ("new_tab", "New tab", Category::Tabs, "cmd-t"),
         (
@@ -214,6 +221,12 @@ mod tests {
         ("close_tab", "Close tab", Category::Tabs, "cmd-shift-w"),
         ("next_tab", "Next tab", Category::Tabs, "cmd-]"),
         ("prev_tab", "Previous tab", Category::Tabs, "cmd-["),
+        (
+            "waiting_agent",
+            "Go to waiting agent",
+            Category::Tabs,
+            "cmd-j",
+        ),
         ("split_vertical", "Split right", Category::Panes, "cmd-d"),
         (
             "split_horizontal",
@@ -253,7 +266,7 @@ mod tests {
 
     #[test]
     fn registry_matches_today() {
-        assert_eq!(ACTIONS.len(), 21);
+        assert_eq!(ACTIONS.len(), 22);
         for (def, (id, label, cat, chord)) in ACTIONS.iter().zip(TABLE) {
             assert_eq!(def.id, id);
             assert_eq!(def.label, label);
@@ -263,11 +276,11 @@ mod tests {
         let mut ids: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 21, "ids unique");
+        assert_eq!(ids.len(), 22, "ids unique");
         let mut chords: Vec<_> = ACTIONS.iter().map(|a| a.default_chord).collect();
         chords.sort();
         chords.dedup();
-        assert_eq!(chords.len(), 21, "chords unique");
+        assert_eq!(chords.len(), 22, "chords unique");
         for a in ACTIONS {
             let c = Chord::parse(a.default_chord).unwrap();
             assert!(c.is_bindable(), "{}", a.id);

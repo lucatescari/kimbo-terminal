@@ -92,6 +92,26 @@ impl Tabs {
         }
     }
 
+    /// Something happened in `pane` of tab `ix`: the tab gets `badge` when
+    /// it is hidden, the pane when another one has the focus.
+    pub(crate) fn mark(&mut self, ix: usize, pane: PaneId, badge: Badge) {
+        if ix != self.active() {
+            if self.set_badge(ix, badge) {
+                self.tabs[ix].badged_pane = Some(pane);
+            }
+        } else if self.tabs[ix].panes.active() != pane {
+            self.tabs[ix].panes.set_pane_badge(pane, Some(badge));
+        }
+    }
+
+    /// The badge that `pane` of tab `ix` raised and the user has not looked
+    /// at since, on the pane or on its tab.
+    pub(crate) fn badge_of_pane(&self, ix: usize, pane: PaneId) -> Option<Badge> {
+        let tab = self.tabs.get(ix)?;
+        let on_tab = tab.badge.filter(|_| tab.badged_pane == Some(pane));
+        tab.panes.pane_badge(pane).max(on_tab)
+    }
+
     pub fn badge(&self, ix: usize) -> Option<Badge> {
         self.tabs.get(ix)?.badge
     }
@@ -123,10 +143,15 @@ impl Tabs {
     /// The dot's tooltip: `<label> (<reason>)`, the reason cut at
     /// [`DOT_REASON_MAX`] characters; `None` without a reason.
     pub fn dot_tooltip(&self, ix: usize, cx: &App) -> Option<String> {
+        let reason = self.dot_reason(ix, cx)?;
+        Some(format!("{} ({reason})", self.label(ix)))
+    }
+
+    /// Why tab `ix`'s dot shows what it does, when a program said so.
+    pub(crate) fn dot_reason(&self, ix: usize, cx: &App) -> Option<String> {
         let tab = self.tabs.get(ix)?;
         let reason = program_status::activity_of_tab(cx, &tab.panes.ids()).reason?;
-        let reason: String = reason.chars().take(DOT_REASON_MAX).collect();
-        Some(format!("{} ({reason})", self.label(ix)))
+        Some(reason.chars().take(DOT_REASON_MAX).collect())
     }
 
     /// What the status bar shows for tab `ix`: its focused pane's info.

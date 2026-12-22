@@ -16,6 +16,7 @@
 pub use crate::ui::field;
 pub mod model;
 pub mod projects;
+mod tab_rows;
 pub mod themes;
 
 use std::path::PathBuf;
@@ -52,7 +53,7 @@ use field::{QueryField, QueryFieldEvent};
 use kimbo_core::workspace::TabId;
 use model::{
     clamp_selection, commands, count_text, filter_projects, rank, score_command, tilde, CommandRun,
-    PaletteCommand, PaletteMode, Project,
+    OpenTab, PaletteCommand, PaletteMode, Project,
 };
 use projects::ProjectSource;
 use themes::{base_word, filter_themes, theme_rows};
@@ -145,7 +146,7 @@ pub struct CommandPalette {
     /// handle when it has no terminal).
     target: Option<FocusHandle>,
     /// The window's tabs (identity and label) when the palette opened.
-    tabs: Vec<(TabId, String)>,
+    tabs: Vec<OpenTab>,
     field: Entity<QueryField>,
     commands: Vec<PaletteCommand>,
     /// The projects the scan found (`None` until it has run). Kept for the
@@ -198,7 +199,7 @@ impl CommandPalette {
     pub fn new(
         mode: PaletteMode,
         target: Option<FocusHandle>,
-        tabs: Vec<(TabId, String)>,
+        tabs: Vec<OpenTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -331,7 +332,7 @@ impl CommandPalette {
     }
 
     pub fn tab_labels(&self) -> Vec<String> {
-        self.tabs.iter().map(|(_, label)| label.clone()).collect()
+        self.tabs.iter().map(|tab| tab.label.clone()).collect()
     }
 
     pub fn labels(&self) -> Vec<SharedString> {
@@ -344,7 +345,7 @@ impl CommandPalette {
         match self.mode {
             PaletteMode::Commands => self.commands[ix].label.clone(),
             PaletteMode::Projects => self.project(ix).name.clone().into(),
-            PaletteMode::Tabs => self.tabs[ix].1.clone().into(),
+            PaletteMode::Tabs => self.tabs[ix].label.clone().into(),
             PaletteMode::Themes => self.themes[ix].name.clone().into(),
         }
     }
@@ -478,7 +479,7 @@ impl CommandPalette {
                 let scores: Vec<u32> = self
                     .tabs
                     .iter()
-                    .map(|(_, label)| score_command(label, &[], "", &q))
+                    .map(|tab| score_command(&tab.label, &[], "", &q))
                     .collect();
                 self.rows = rank(&scores);
                 self.grouped = false;
@@ -563,7 +564,7 @@ impl CommandPalette {
                 return;
             }
             PaletteMode::Tabs => {
-                cx.emit(PaletteEvent::ActivateTab(self.tabs[ix].0));
+                cx.emit(PaletteEvent::ActivateTab(self.tabs[ix].id));
                 return;
             }
             PaletteMode::Themes => {
@@ -816,16 +817,12 @@ impl CommandPalette {
     /// to the front (⌘1 to ⌘9).
     fn tab_row_parts(&self, row: usize, look: &Look, cx: &App) -> (AnyElement, Hsla, AnyElement) {
         let ix = self.rows[row];
-        let number = text::mono_meta(div())
-            .flex_none()
-            .min_w(px(ICON_SIZE))
-            .text_color(look.color(TokenKey::Fg3))
-            .child((ix + 1).to_string())
-            .into_any_element();
+        let number = tab_rows::number(ix, look);
         let hint = match Self::tab_chord(ix, cx) {
             Some(chord) => Self::chord_caps(row, chord),
             None => div().flex_none().into_any_element(),
         };
+        let hint = tab_rows::trailing(row, self.tabs[ix].status.clone(), hint, look);
         (number, look.color(TokenKey::Fg), hint)
     }
 

@@ -6,10 +6,10 @@ use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use crate::term_view::find_bar::{FindNext, FindPrev};
 use crate::{
     About, BringAllToFront, CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Copy,
-    Find, Hide, HideOthers, MinimizeWindow, NewTab, NewWindow, NextTab, OpenIssues, OpenSettings,
-    OpenWebsite, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll, ShowAll, ShowWhatsNew,
-    SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen, ToggleProjects, ZoomIn, ZoomOut,
-    ZoomReset, ZoomWindow,
+    Find, GoToWaitingAgent, Hide, HideOthers, MinimizeWindow, NewTab, NewWindow, NextTab,
+    OpenIssues, OpenSettings, OpenWebsite, Paste, PrevTab, Quit, ReopenClosedTab, SelectAll,
+    ShowAll, ShowWhatsNew, SplitDown, SplitRight, ToggleCommandPalette, ToggleFullscreen,
+    ToggleProjects, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
 };
 
 use crate::version::APP_NAME;
@@ -77,6 +77,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Show Next Tab", NextTab),
             MenuItem::action("Show Previous Tab", PrevTab),
+            MenuItem::action("Show Waiting Agent", GoToWaitingAgent),
             MenuItem::separator(),
             MenuItem::action("Close", CloseWindow),
             MenuItem::separator(),

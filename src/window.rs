@@ -12,6 +12,7 @@ use gpui::{Bounds, Entity, FocusHandle, Pixels, Subscription, Task, Window};
 use kimbo_config::look::TerminalFont;
 
 mod actions;
+mod agents;
 mod background;
 mod closing;
 mod first_tabs;

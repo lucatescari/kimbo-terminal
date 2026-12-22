@@ -94,6 +94,8 @@ struct Tab {
     /// The most urgent thing that happened since the tab was last
     /// selected ([`Tabs::set_badge`]).
     badge: Option<Badge>,
+    /// The pane `badge` came from, when [`Tabs::mark`] set it.
+    badged_pane: Option<PaneId>,
     /// The panes whose bell gave the tab [`Badge::Bell`] since it was
     /// last selected ([`Tabs::clear_watched_bell`]).
     bell_panes: Vec<PaneId>,

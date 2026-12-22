@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp, Global, Task};
+use kimbo_core::attention::Need;
 use kimbo_core::panes::PaneId;
 use kimbo_core::program_status::{Standing, StatusBoard, Turn};
 use kimbo_vt::osc::StatusReport;
@@ -19,7 +20,7 @@ use kimbo_vt::osc::StatusReport;
 use crate::claude::activity::{tab_activity, Activity, PaneActivity};
 use crate::claude::monitor::ClaudeMonitor;
 use crate::claude::probe::program_running;
-use crate::host;
+use crate::host::{self, Badge};
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(2);
 
@@ -66,6 +67,22 @@ pub fn activity_of_tab(cx: &App, panes: &[PaneId]) -> PaneActivity {
         .filter_map(|pane| statuses.shown.get(pane).cloned());
     let each: Vec<PaneActivity> = std::iter::once(found).chain(claims).collect();
     tab_activity(&each)
+}
+
+/// Why pane `pane` wants the user, if it does; `badge` is what it raised
+/// and they have not looked at since.
+pub fn need_of(cx: &App, pane: PaneId, badge: Option<Badge>) -> Option<Need> {
+    if ClaudeMonitor::global(cx).tab_activity_for(&[pane]).activity == Activity::Waiting {
+        return Some(Need::Waiting);
+    }
+    if activity_of_tab(cx, &[pane]).activity == Activity::Waiting {
+        return Some(Need::Reported);
+    }
+    match badge? {
+        Badge::Perm => Some(Need::Reported),
+        Badge::Stop => Some(Need::Finished),
+        Badge::Bell => None,
+    }
 }
 
 fn shown_as(board: &StatusBoard) -> Option<PaneActivity> {
