@@ -11,6 +11,8 @@ use gpui::{div, px, AnyElement, Pixels};
 
 use super::hairline;
 use super::tab_info::PaneInfo;
+pub use kimbo_core::names::tilde;
+
 use crate::look::metrics::{STATUS_BAR_HEIGHT, STATUS_PAD_X};
 use crate::look::{text, Look, TokenKey};
 
@@ -29,18 +31,6 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
-}
-
-/// `path` with `home` written as `~`; only a whole leading component
-/// counts (`/Users/ab` is not under `/Users/a`).
-pub fn tilde(path: &Path, home: Option<&Path>) -> String {
-    if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
-        if rest.as_os_str().is_empty() {
-            return "~".to_string();
-        }
-        return format!("~/{}", rest.display());
-    }
-    path.display().to_string()
 }
 
 /// `text` cut from the left to at most `max_chars` characters, the cut

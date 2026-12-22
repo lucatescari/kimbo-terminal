@@ -434,10 +434,10 @@ async fn an_open_find_bar_searches_the_resumed_pane(cx: &mut TestAppContext) {
     let target = handle
         .update(&mut vcx, |root, _, cx| {
             let bar = root.find_bar().expect("the bar stays open");
-            bar.read(cx).target().and_then(|view| view.upgrade())
+            bar.read(cx).target()
         })
         .unwrap();
-    assert!(target == Some(new));
+    assert!(target == Some(new.entity_id()));
 }
 
 /// Each session starts in its pane and folder without a click; a pane

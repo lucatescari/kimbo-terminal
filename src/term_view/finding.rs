@@ -26,48 +26,14 @@ use gpui::{App, AsyncApp, Context, WeakEntity};
 use super::overlay::{selection_rects, OverlayPaint};
 use super::viewport::Viewport;
 use super::{TerminalEvent, TerminalView};
-pub use kimbo_core::text::search::FIND_REFRESH;
+use crate::ui::find_bar::Searchable;
 use kimbo_core::text::search::{
-    count_text, find_all, refresh_delay, resume_at, start_at, step, FindError, FindQuery,
-    FindResults, Match, MATCH_LIMIT,
+    find_all, refresh_delay, resume_at, start_at, step, FindError, FindQuery, FindResults, Match,
+    MATCH_LIMIT,
 };
+pub use kimbo_core::text::search::{FindStatus, FindStep, FIND_REFRESH};
 use kimbo_core::text::select::{Selection, SelectionMode, Side, Span};
 use kimbo_core::text::{locate, text_in, GridPoint};
-
-/// How [`TerminalView::find`] moves the current match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FindStep {
-    /// Search again and start at the previous current match, else near
-    /// the bottom of what is on screen.
-    Restart,
-    Next,
-    Prev,
-}
-
-/// What the find bar shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FindStatus {
-    /// The current match's index, oldest first.
-    pub current: Option<usize>,
-    pub total: usize,
-    /// More than [`MATCH_LIMIT`] matches exist.
-    pub capped: bool,
-    /// The query is a regular expression that does not compile.
-    pub bad_pattern: bool,
-    /// The query is empty.
-    pub empty: bool,
-}
-
-impl FindStatus {
-    /// The count: `1/3`, `5/1000+`, `No matches`, `Invalid pattern`,
-    /// `0/0` for an empty query.
-    pub fn text(&self) -> String {
-        if self.bad_pattern {
-            return "Invalid pattern".into();
-        }
-        count_text(self.current, self.total, self.capped, self.empty)
-    }
-}
 
 /// A pane's find: the query, its results and the current match.
 pub(crate) struct FindState {
@@ -99,6 +65,22 @@ impl FindState {
             bad_pattern: self.bad_pattern,
             empty: false,
         }
+    }
+}
+
+impl Searchable for TerminalView {
+    type Event = TerminalEvent;
+
+    fn find(&mut self, query: &FindQuery, step: FindStep, cx: &mut Context<Self>) -> FindStatus {
+        TerminalView::find(self, query, step, cx)
+    }
+
+    fn clear_find(&mut self, cx: &mut Context<Self>) {
+        TerminalView::clear_find(self, cx);
+    }
+
+    fn find_status_after(&self, event: &TerminalEvent) -> Option<FindStatus> {
+        (*event == TerminalEvent::FindUpdated).then(|| self.find_status())
     }
 }
 
@@ -468,26 +450,5 @@ impl TerminalView {
         } else {
             end
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_text_follows_the_count_copy() {
-        let s = |current, total, capped, bad_pattern, empty| FindStatus {
-            current,
-            total,
-            capped,
-            bad_pattern,
-            empty,
-        };
-        assert_eq!(s(Some(0), 3, false, false, false).text(), "1/3");
-        assert_eq!(s(Some(4), 1000, true, false, false).text(), "5/1000+");
-        assert_eq!(s(None, 0, false, false, false).text(), "No matches");
-        assert_eq!(s(None, 0, false, true, false).text(), "Invalid pattern");
-        assert_eq!(s(None, 0, false, false, true).text(), "0/0");
     }
 }

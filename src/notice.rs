@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use gpui::{AnyWindowHandle, App, Global, SharedString, Window};
 
+use crate::links::open::LinkAction;
+
 /// How long a toast stays unless it says otherwise.
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(2500);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,4 +172,16 @@ pub fn show_in(cx: &mut App, window: Option<AnyWindowHandle>, toast: Toast) -> O
         .pending
         .push((window, id, toast));
     Some(id)
+}
+
+/// What to say after a click that did not simply open its link.
+pub fn link_toast(action: &LinkAction) -> Option<Toast> {
+    match action {
+        LinkAction::ShownInstead(_) => Some(
+            Toast::info("Shown in Finder")
+                .detail("This is a program. Open it from Finder if you want to run it."),
+        ),
+        LinkAction::Refused(_) => Some(Toast::info("Kimbo can't open this link")),
+        LinkAction::OpenedUrl(_) | LinkAction::OpenedPath(_) | LinkAction::Revealed(_) => None,
+    }
 }

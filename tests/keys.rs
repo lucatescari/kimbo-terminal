@@ -940,7 +940,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
     assert!(available(cx, &kimbo::Copy), "Copy with a selection");
 
     // Stepping through matches needs an open find bar.
-    use kimbo::term_view::find_bar::{FindNext, FindPrev};
+    use kimbo::ui::find_bar::{FindNext, FindPrev};
     assert!(!available(cx, &FindNext) && !available(cx, &FindPrev));
     vcx.simulate_keystrokes("cmd-f");
     draw(&mut vcx);

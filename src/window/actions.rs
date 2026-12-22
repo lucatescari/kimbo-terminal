@@ -9,8 +9,8 @@ use crate::controls::{perform, WindowControl};
 use crate::palette::model::PaletteMode;
 use crate::panes::SplitDirection;
 use crate::settings_ui::SettingsPage;
-use crate::term_view::find_bar::{CloseFind, FindNext, FindPrev};
 use crate::term_view::FindStep;
+use crate::ui::find_bar::{CloseFind, FindNext, FindPrev};
 use crate::KimboWindow;
 use crate::{
     CheckForUpdates, ClearBuffer, ClosePane, CloseTab, CloseWindow, Find, FocusPaneDown,

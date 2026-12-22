@@ -6,6 +6,7 @@ pub mod file_url;
 pub mod open;
 pub mod paths;
 pub mod preview;
+pub mod read;
 pub mod resolve;
 pub mod scheme;
 pub mod url;

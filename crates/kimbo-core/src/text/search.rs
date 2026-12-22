@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 
 use super::{anchor, line::logical_line, locate, GridPoint, TextPoint};
 use crate::grid::Grid;
@@ -60,6 +60,19 @@ pub enum FindError {
     BadPattern(String),
 }
 
+/// `query` as the pattern it stands for.
+pub fn pattern(query: &FindQuery) -> Result<Regex, FindError> {
+    let pattern = if query.regex {
+        query.text.clone()
+    } else {
+        regex::escape(&query.text)
+    };
+    RegexBuilder::new(&pattern)
+        .case_insensitive(!query.case_sensitive)
+        .build()
+        .map_err(|e| FindError::BadPattern(e.to_string()))
+}
+
 /// The matches of `query`, oldest first; of more than `limit`, the newest.
 /// An empty query finds nothing. A pattern that does not compile is an
 /// error.
@@ -72,15 +85,7 @@ pub fn find_all(
     if query.text.is_empty() {
         return Ok(results);
     }
-    let pattern = if query.regex {
-        query.text.clone()
-    } else {
-        regex::escape(&query.text)
-    };
-    let re = RegexBuilder::new(&pattern)
-        .case_insensitive(!query.case_sensitive)
-        .build()
-        .map_err(|e| FindError::BadPattern(e.to_string()))?;
+    let re = pattern(query)?;
 
     let oldest = -(engine.history_len() as isize);
     let mut y = engine.size().1 as isize - 1;
@@ -199,6 +204,41 @@ pub fn count_text(current: Option<usize>, total: usize, capped: bool, query_empt
         current.map_or(0, |c| c + 1),
         if capped { "+" } else { "" }
     )
+}
+
+/// How a find moves the current match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindStep {
+    /// Search again and start at the previous current match, else near
+    /// the bottom of what is on screen.
+    Restart,
+    Next,
+    Prev,
+}
+
+/// What the find bar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindStatus {
+    /// The current match's index, oldest first.
+    pub current: Option<usize>,
+    pub total: usize,
+    /// More than [`MATCH_LIMIT`] matches exist.
+    pub capped: bool,
+    /// The query is a regular expression that does not compile.
+    pub bad_pattern: bool,
+    /// The query is empty.
+    pub empty: bool,
+}
+
+impl FindStatus {
+    /// The count: `1/3`, `5/1000+`, `No matches`, `Invalid pattern`,
+    /// `0/0` for an empty query.
+    pub fn text(&self) -> String {
+        if self.bad_pattern {
+            return "Invalid pattern".into();
+        }
+        count_text(self.current, self.total, self.capped, self.empty)
+    }
 }
 
 #[cfg(test)]
@@ -459,5 +499,21 @@ mod tests {
                 "find_all({query:?}) took {worst:?}, bar 30 ms"
             );
         }
+    }
+
+    #[test]
+    fn status_text_follows_the_count_copy() {
+        let s = |current, total, capped, bad_pattern, empty| FindStatus {
+            current,
+            total,
+            capped,
+            bad_pattern,
+            empty,
+        };
+        assert_eq!(s(Some(0), 3, false, false, false).text(), "1/3");
+        assert_eq!(s(Some(4), 1000, true, false, false).text(), "5/1000+");
+        assert_eq!(s(None, 0, false, false, false).text(), "No matches");
+        assert_eq!(s(None, 0, false, true, false).text(), "Invalid pattern");
+        assert_eq!(s(None, 0, false, false, true).text(), "0/0");
     }
 }

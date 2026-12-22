@@ -469,7 +469,7 @@ async fn clear_find_removes_highlights(cx: &mut TestAppContext) {
 // received and the bar's laid out bounds.
 
 use gpui::{px, Bounds, Modifiers, Pixels};
-use kimbo::term_view::find_bar::FindBar;
+use kimbo::ui::find_bar::FindBar;
 
 fn find_bar(
     vcx: &mut VisualTestContext,
@@ -511,12 +511,7 @@ fn target_is(
     bar: &Entity<FindBar>,
     view: &Entity<TerminalView>,
 ) -> bool {
-    vcx.update(|_, cx| {
-        bar.read(cx)
-            .target()
-            .and_then(|t| t.upgrade())
-            .is_some_and(|t| t == *view)
-    })
+    vcx.update(|_, cx| bar.read(cx).target() == Some(view.entity_id()))
 }
 
 fn bounds_of(vcx: &mut VisualTestContext, name: String) -> Bounds<Pixels> {

@@ -1,22 +1,17 @@
-//! The find bar (⌘F): a pill over the bottom right of the focused pane
+//! The find bar (⌘F): a pill
 //! with the query field, the count, the `Aa` (match case) and `.*`
 //! (regular expression) toggles, and the previous, next and close
 //! buttons.
 //!
-//! The bar searches its target pane ([`TerminalView::find`]): every edit
-//! and toggle runs `Restart`, Enter and the down arrow button step to the
-//! next match, Shift+Enter and the up arrow button to the previous one.
-//! ⌘G and ⌘⇧G do the same while the bar is open, also from the terminal
-//! (the window handles them there). The bar follows the target's
-//! [`TerminalEvent::FindUpdated`] (output, ⌘L) to keep the count current.
-//! The window owns the bar ([`crate::KimboWindow`]): it keeps it
-//! while closed, so the query and toggles survive, points it at the focused
-//! pane and closes it on Escape ([`CloseFind`]) or the close button
-//! ([`FindBarEvent::Close`]).
+//! It searches whatever is [`Searchable`], its target: every edit and
+//! toggle runs `Restart`, Enter and the down arrow button step to the next
+//! match, Shift+Enter and the up arrow button to the previous one. The
+//! target's events keep the count current. Its owner keeps it while
+//! closed, so the query and toggles survive, and closes it on Escape
+//! ([`CloseFind`]) or the close button ([`FindBarEvent::Close`]).
 //!
 //! Keys: the bar's key context is [`KEY_CONTEXT`], and its bindings sit in
-//! [`key_bindings`]. The field is not inside the
-//! terminal's element, so no key typed in it reaches the shell.
+//! [`key_bindings`].
 //!
 //! Test lookup keys (`VisualTestContext::debug_bounds`): `find-bar`,
 //! `find-field`, `find-count`, `find-case`, `find-regex`, `find-prev`,
@@ -27,9 +22,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    actions, canvas, div, px, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyBinding, MouseButton, Pixels, Role, SharedString, Stateful, Subscription,
-    Toggled, WeakEntity, Window,
+    actions, canvas, div, px, App, Bounds, Context, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, KeyBinding, MouseButton, Pixels, Role, SharedString, Stateful,
+    Subscription, Toggled, Window,
 };
 
 use crate::keys::Chord;
@@ -39,10 +34,8 @@ use crate::look::metrics::{
     ICON_BUTTON_FIND_BAR, ICON_SIZE, LINE, RADIUS_PILL,
 };
 use crate::look::{self, text, ui, Icon, Look, TokenKey};
-use crate::term_view::{FindStatus, FindStep};
 use crate::ui::field::{FieldTextSize, QueryField, QueryFieldEvent};
-use crate::{TerminalEvent, TerminalView};
-use kimbo_core::text::search::FindQuery;
+use kimbo_core::text::search::{FindQuery, FindStatus, FindStep};
 
 /// The key context the bar's bindings use.
 pub const KEY_CONTEXT: &str = "FindBar";
@@ -52,10 +45,9 @@ pub const KEY_CONTEXT: &str = "FindBar";
 const NEXT_KEY: &str = "cmd-g";
 const PREV_KEY: &str = "cmd-shift-g";
 
-/// The bar's keys, while its field has focus, Escape in the terminal,
-/// which closes an open bar, and ⌘G and ⌘⇧G. The window handles
-/// [`CloseFind`], [`FindNext`] and [`FindPrev`] only while the bar is open;
-/// otherwise they have no handler and Escape reaches the program.
+/// The bar's keys, while its field has focus, and ⌘G and ⌘⇧G. Its owner
+/// handles [`CloseFind`], [`FindNext`] and [`FindPrev`] only while the bar
+/// is open.
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(NEXT_KEY, FindNext, None),
@@ -63,12 +55,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", FindNext, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-enter", FindPrev, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some(KEY_CONTEXT)),
-        KeyBinding::new("escape", CloseFind, Some(crate::term_view::KEY_CONTEXT)),
     ]
 }
-
-/// The field's label and placeholder, and the bar's search role label.
-pub const FIND_LABEL: &str = "Find in pane";
 
 actions!(
     find_bar,
@@ -87,7 +75,29 @@ actions!(
     ]
 );
 
-/// What the bar tells its window.
+/// What a find bar can search.
+pub trait Searchable: Sized + 'static {
+    type Event: 'static;
+
+    /// Searches for `query`, which is not empty, and moves by `step`.
+    fn find(&mut self, query: &FindQuery, step: FindStep, cx: &mut Context<Self>) -> FindStatus;
+
+    fn clear_find(&mut self, cx: &mut Context<Self>);
+
+    /// The status after `event`, when that changed it.
+    fn find_status_after(&self, event: &Self::Event) -> Option<FindStatus>;
+}
+
+type RunFind = Box<dyn Fn(Option<(&FindQuery, FindStep)>, &mut App) -> FindStatus>;
+
+struct Target {
+    id: EntityId,
+    /// Finds, or with nothing to find clears.
+    run: RunFind,
+    _events: Subscription,
+}
+
+/// What the bar tells its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindBarEvent {
     /// The close button was pressed.
@@ -104,14 +114,15 @@ pub struct FindBarBoxes {
 }
 
 pub struct FindBar {
+    /// The field's label and placeholder, and the bar's role label.
+    label: &'static str,
     field: Entity<QueryField>,
     match_case: bool,
     regex: bool,
-    target: Option<WeakEntity<TerminalView>>,
+    target: Option<Target>,
     status: FindStatus,
     boxes: FindBarBoxes,
     _field_events: Subscription,
-    target_events: Option<Subscription>,
 }
 
 impl EventEmitter<FindBarEvent> for FindBar {}
@@ -123,13 +134,14 @@ impl Focusable for FindBar {
 }
 
 impl FindBar {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(label: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field =
-            cx.new(|cx| QueryField::new(FIND_LABEL.into(), cx).with_text_size(FieldTextSize::Desc));
+            cx.new(|cx| QueryField::new(label.into(), cx).with_text_size(FieldTextSize::Desc));
         let field_events = cx.subscribe_in(&field, window, |bar, _, event, _, cx| match event {
             QueryFieldEvent::Changed => bar.run(FindStep::Restart, cx),
         });
         FindBar {
+            label,
             field,
             match_case: false,
             regex: false,
@@ -137,7 +149,6 @@ impl FindBar {
             status: empty_status(),
             boxes: FindBarBoxes::default(),
             _field_events: field_events,
-            target_events: None,
         }
     }
 
@@ -178,44 +189,57 @@ impl FindBar {
         &self.boxes
     }
 
-    pub fn target(&self) -> Option<WeakEntity<TerminalView>> {
-        self.target.clone()
+    /// The entity it searches.
+    pub fn target(&self) -> Option<EntityId> {
+        self.target.as_ref().map(|t| t.id)
     }
 
     /// Points the bar at `target`: the old target's find is cleared, and
     /// the new one searches the query at once when it is not empty.
-    pub fn set_target(
-        &mut self,
-        target: Option<WeakEntity<TerminalView>>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(old) = self.target.take().and_then(|t| t.upgrade()) {
-            old.update(cx, |view, cx| view.clear_find(cx));
-        }
-        self.target_events = target.as_ref().and_then(|t| t.upgrade()).map(|view| {
-            cx.subscribe(&view, |bar, view, event, cx| {
-                if *event == TerminalEvent::FindUpdated {
-                    bar.status = view.read(cx).find_status();
-                    cx.notify();
-                }
-            })
+    pub fn set_target<T>(&mut self, target: &Entity<T>, cx: &mut Context<Self>)
+    where
+        T: Searchable + EventEmitter<T::Event>,
+    {
+        self.clear_target(cx);
+        let events = cx.subscribe(target, |bar, target, event: &T::Event, cx| {
+            if let Some(status) = target.read(cx).find_status_after(event) {
+                bar.status = status;
+                cx.notify();
+            }
         });
-        self.target = target;
+        let searched = target.downgrade();
+        self.target = Some(Target {
+            id: target.entity_id(),
+            run: Box::new(move |find, cx| {
+                let status = searched.update(cx, |target, cx| match find {
+                    Some((query, step)) => target.find(query, step, cx),
+                    None => {
+                        target.clear_find(cx);
+                        empty_status()
+                    }
+                });
+                status.unwrap_or_else(|_| empty_status())
+            }),
+            _events: events,
+        });
         self.run(FindStep::Restart, cx);
     }
 
+    /// Searches nothing any more; the target's find is cleared.
+    pub fn clear_target(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.target.take() {
+            (old.run)(None, cx);
+        }
+        self.status = empty_status();
+        cx.notify();
+    }
+
     /// Searches the target with the current query, moving by `step`.
-    pub(crate) fn run(&mut self, step: FindStep, cx: &mut Context<Self>) {
+    pub fn run(&mut self, step: FindStep, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        self.status = match self.target.as_ref().and_then(|t| t.upgrade()) {
-            Some(view) if !query.text.is_empty() => {
-                view.update(cx, |view, cx| view.find(&query, step, cx))
-            }
-            Some(view) => {
-                view.update(cx, |view, cx| view.clear_find(cx));
-                empty_status()
-            }
+        let find = (!query.text.is_empty()).then_some((&query, step));
+        self.status = match &self.target {
+            Some(target) => (target.run)(find, cx),
             None => empty_status(),
         };
         cx.notify();
@@ -362,7 +386,7 @@ impl Render for FindBar {
             .id("find-bar")
             .debug_selector(|| "find-bar".into())
             .role(Role::Search)
-            .aria_label(FIND_LABEL)
+            .aria_label(self.label)
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|bar, _: &FindNext, _, cx| bar.run(FindStep::Next, cx)))
             .on_action(cx.listener(|bar, _: &FindPrev, _, cx| bar.run(FindStep::Prev, cx)))
@@ -414,9 +438,9 @@ impl Render for FindBar {
                     .id("find-field")
                     .debug_selector(|| "find-field".into())
                     .role(Role::TextInput)
-                    .aria_label(FIND_LABEL)
+                    .aria_label(self.label)
                     .aria_value(query)
-                    .aria_placeholder(FIND_LABEL)
+                    .aria_placeholder(self.label)
                     .flex()
                     .flex_1()
                     .min_w_0()

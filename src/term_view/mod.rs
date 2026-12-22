@@ -72,7 +72,6 @@ mod appearance;
 pub mod cell_glyphs;
 mod cursor;
 pub mod element;
-pub mod find_bar;
 mod finding;
 pub mod ime;
 pub mod input;
@@ -138,6 +137,13 @@ use viewport::Viewport;
 
 /// The key context of a focused terminal, for key bindings (`cmd-v`).
 pub const KEY_CONTEXT: &str = "Terminal";
+
+/// Escape closes an open find bar. While none is open the action has no
+/// handler, so Escape reaches the program.
+pub fn key_bindings() -> Vec<gpui::KeyBinding> {
+    let close = crate::ui::find_bar::CloseFind;
+    vec![gpui::KeyBinding::new("escape", close, Some(KEY_CONTEXT))]
+}
 
 /// Everything [`TerminalElement`] paints in one frame (its prepaint state).
 pub struct Frame {

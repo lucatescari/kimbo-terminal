@@ -9,12 +9,12 @@
 //! [`MAX_SOURCE_EDGE`]. [`load`] and [`decode`] block: run them on the
 //! background executor, never on the UI thread.
 
-use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, RenderImage};
+
+use super::read::{read_file, ReadError};
 
 /// The largest file a preview reads.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -24,12 +24,6 @@ pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_DECODED_PIXELS: u64 = 24 * 1024 * 1024;
 /// The longest image edge a preview decodes (gpui's largest atlas texture).
 pub const MAX_SOURCE_EDGE: u32 = 16_384;
-
-/// `O_NONBLOCK` from `<fcntl.h>` (no `libc` dependency for one flag).
-#[cfg(target_vendor = "apple")]
-const O_NONBLOCK: i32 = 0x0004;
-#[cfg(not(target_vendor = "apple"))]
-const O_NONBLOCK: i32 = 0o4000;
 
 /// File name extensions worth reading (any case).
 const PREVIEWABLE: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -83,34 +77,10 @@ pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
 /// Reads `path` for a preview: a regular file of at most [`MAX_BYTES`],
 /// sniffed, its header within the pixel caps. Blocks: background only.
 pub fn load(path: &Path) -> Result<Arc<Image>, PreviewError> {
-    // A FIFO (a tar archive can carry one named `x.png`) would block the
-    // open until a writer comes: refuse anything that is not a regular
-    // file first, and open without blocking in case the path was swapped
-    // for one in between. The check on the opened file below stays.
-    let before = std::fs::metadata(path).map_err(|_| PreviewError::NotAFile)?;
-    if !before.is_file() {
-        return Err(PreviewError::NotAFile);
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NONBLOCK)
-        .open(path)
-        .map_err(|_| PreviewError::NotAFile)?;
-    let meta = file.metadata().map_err(|_| PreviewError::NotAFile)?;
-    if !meta.is_file() {
-        return Err(PreviewError::NotAFile);
-    }
-    if meta.len() > MAX_BYTES {
-        return Err(PreviewError::TooLarge);
-    }
-    // The file may grow after the check: read one byte past the cap at most.
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| PreviewError::NotAFile)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(PreviewError::TooLarge);
-    }
+    let bytes = read_file(path, MAX_BYTES).map_err(|error| match error {
+        ReadError::NotAFile => PreviewError::NotAFile,
+        ReadError::TooLarge => PreviewError::TooLarge,
+    })?;
     let format = sniff(&bytes).ok_or(PreviewError::NotAnImage)?;
     let (w, h, frames) = dimensions(format, &bytes).ok_or(PreviewError::TooManyPixels)?;
     let pixels = u64::from(w) * u64::from(h) * u64::from(frames.max(1));

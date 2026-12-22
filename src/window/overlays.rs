@@ -13,8 +13,8 @@ use crate::palette::model::PaletteMode;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::settings;
 use crate::settings_ui::{SettingsEvent, SettingsPage, SettingsView};
-use crate::term_view::find_bar::{FindBar, FindBarEvent};
 use crate::term_view::FindStep;
+use crate::ui::find_bar::{FindBar, FindBarEvent};
 use crate::welcome::{WelcomeEvent, WelcomeView};
 use crate::whats_new::bubble::{BubbleEvent, WhatsNewBubble};
 use crate::whats_new::notes::Entry;
@@ -370,7 +370,7 @@ impl KimboWindow {
         let bar = match &self.find_bar {
             Some(bar) => bar.clone(),
             None => {
-                let bar = cx.new(|cx| FindBar::new(window, cx));
+                let bar = cx.new(|cx| FindBar::new("Find in pane", window, cx));
                 self._find_events =
                     Some(
                         cx.subscribe_in(&bar, window, |this, _, event, window, cx| match event {
@@ -382,9 +382,7 @@ impl KimboWindow {
             }
         };
         self.find_open = true;
-        bar.update(cx, |bar, cx| {
-            bar.set_target(Some(view.downgrade()), window, cx);
-        });
+        bar.update(cx, |bar, cx| bar.set_target(&view, cx));
         self.focus_find_field(window, cx);
     }
 
@@ -415,7 +413,7 @@ impl KimboWindow {
         }
         self.find_open = false;
         if let Some(bar) = &self.find_bar {
-            bar.update(cx, |bar, cx| bar.set_target(None, window, cx));
+            bar.update(cx, |bar, cx| bar.clear_target(cx));
         }
         self.focus_terminal(window, cx);
         cx.notify();
