@@ -534,12 +534,13 @@ async fn general_page_is_labelled(
     window: WindowHandle<KimboWindow>,
     view: &NSView,
 ) -> TestResult {
-    // The defaults: every switch on but the bell sound.
+    // The defaults: every switch on but the bell sound and Alt.
     let switches = [
         ("Confirm before quitting with active panes", "1"),
         ("Show welcome on startup", "1"),
         ("Flash on bell", "1"),
         ("Play sound on bell", "0"),
+        ("Option key sends Alt", "0"),
     ];
     let general = |tree: &[(Node, Retained<AnyObject>)]| {
         has(tree, HEADING_ROLE, "General")

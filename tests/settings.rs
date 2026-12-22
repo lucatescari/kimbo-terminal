@@ -1144,7 +1144,7 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
 
-const GENERAL_ROWS: [&str; 7] = [
+const GENERAL_ROWS: [&str; 8] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
@@ -1152,6 +1152,7 @@ const GENERAL_ROWS: [&str; 7] = [
     "Preview welcome popup",
     "Flash on bell",
     "Play sound on bell",
+    "Option key sends Alt",
 ];
 
 /// Settings open at General in the board's window size.
@@ -1435,6 +1436,38 @@ async fn general_rows_are_live_and_show_values(cx: &mut TestAppContext) {
     assert!(!switch_off(&mut vcx, CONFIRM), "the click turned it on");
     assert!(current_settings(&mut vcx).prefs.confirm_quit);
     assert_eq!(saves_run(&mut vcx), saves + 1, "one save");
+}
+
+/// The switch reaches the panes of both windows, a new tab too, and is
+/// saved.
+#[gpui::test]
+async fn option_as_alt_reaches_every_pane(cx: &mut TestAppContext) {
+    use kimbo::engine::OptionAsAlt;
+    let home = install(cx);
+    let (a, mut vcx) = open(cx).await;
+    let (b, mut vcx_b) = open(cx).await;
+    let choices = |handle: WindowHandle<KimboWindow>, vcx: &mut VisualTestContext| {
+        let mut out = Vec::new();
+        handle
+            .update(vcx, |root, _, cx| {
+                root.tabs()
+                    .for_each_view(cx, |view, _| out.push(view.option_as_alt()));
+            })
+            .unwrap();
+        out
+    };
+    assert_eq!(choices(a, &mut vcx), [OptionAsAlt::None]);
+
+    open_general(&mut vcx, a);
+    assert!(switch_off(&mut vcx, "Option key sends Alt"), "the default");
+    click_on(&mut vcx, "switch:Option key sends Alt");
+    wait_saved(&mut vcx);
+    assert_eq!(own_prefs(&home)["optionAsAlt"], true);
+    a.update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    settle(&mut vcx);
+    assert_eq!(choices(a, &mut vcx), [OptionAsAlt::Both; 2]);
+    assert_eq!(choices(b, &mut vcx_b), [OptionAsAlt::Both]);
 }
 
 #[gpui::test]
@@ -4027,7 +4060,7 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {
         SettingsPage::General => (
-            &["Startup", "Bell"],
+            &["Startup", "Bell", "Keyboard"],
             &[
                 "Open on launch",
                 "Default shell",
@@ -4036,6 +4069,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Preview welcome popup",
                 "Flash on bell",
                 "Play sound on bell",
+                "Option key sends Alt",
             ],
         ),
         SettingsPage::Appearance => (

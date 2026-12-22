@@ -1,7 +1,7 @@
 //! What a terminal starts with: how its shell is launched and the options
 //! every view follows.
 
-use crate::engine::{CursorShape, EngineColors};
+use crate::engine::{CursorShape, EngineColors, OptionAsAlt};
 use crate::look::cell_font::CellMetrics;
 use crate::look::fonts::installed_families;
 use crate::look::Look;
@@ -49,6 +49,8 @@ pub struct TerminalOptions {
     pub transparent_black: bool,
     /// Prompt jumps (⌘⇧↑, ⌘⇧↓) work: the Kimbo page's shell integration.
     pub shell_integration: bool,
+    /// Whether Option sends Alt or types characters.
+    pub option_as_alt: OptionAsAlt,
 }
 
 impl TerminalOptions {
@@ -65,6 +67,11 @@ impl TerminalOptions {
             ligatures: settings.config.font.ligatures,
             transparent_black: settings.prefs.transparent_black_bg,
             shell_integration: settings.config.kimbo.shell_integration,
+            option_as_alt: if settings.prefs.option_as_alt {
+                OptionAsAlt::Both
+            } else {
+                OptionAsAlt::None
+            },
         }
     }
 }

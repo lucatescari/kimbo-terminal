@@ -101,7 +101,7 @@ use gpui::{
 use kimbo_config::look::TerminalFont;
 
 use crate::engine::{
-    CellWidth, EngineColors, EngineCursor, EngineEvent, EngineResolvedColors, OptionAsAlt, RowId,
+    CellWidth, EngineColors, EngineCursor, EngineEvent, EngineResolvedColors, RowId,
 };
 use crate::images::kitty::KittyImages;
 use crate::images::paint::PaneImages;
@@ -258,7 +258,6 @@ pub struct TerminalView {
     /// Keys go to the pane while this has focus.
     focus_handle: FocusHandle,
     /// Option as Meta for this pane's keys.
-    option_as_alt: OptionAsAlt,
     mouse: input::MouseState,
     /// The selection (see `selecting`), held on row ids.
     selection: Option<kimbo_core::text::select::Selection>,
@@ -476,7 +475,6 @@ impl TerminalView {
             hold_started: None,
             hold_timer: None,
             focus_handle,
-            option_as_alt: input::DEFAULT_OPTION_AS_ALT,
             mouse: input::MouseState::default(),
             selection: None,
             select_state: selecting::SelectState::default(),

@@ -58,13 +58,6 @@ use crate::engine::{
     OptionAsAlt,
 };
 
-/// By default Option types characters, as xterm.js does with
-/// `macOptionIsMeta` off: on a Swiss German layout Option+G is `@`.
-/// Pick `Both` with [`TerminalView::set_option_as_alt`] for Option as Meta.
-/// gpui 0.3.0 reports no left or right Option, so [`key_input_from`] treats
-/// `Left` and `Right` as `Both` until it does.
-pub const DEFAULT_OPTION_AS_ALT: OptionAsAlt = OptionAsAlt::None;
-
 /// The most wheel reports or arrow keys one wheel event sends.
 pub const MAX_WHEEL_STEPS: usize = 32;
 
@@ -231,13 +224,14 @@ fn button_index(button: GpuiButton) -> Option<(usize, MouseButton)> {
 const HELD_BUTTONS: [MouseButton; 3] = [MouseButton::Left, MouseButton::Middle, MouseButton::Right];
 
 impl TerminalView {
-    /// Option as Meta for this pane's keys.
+    /// Option as Meta for this pane's keys alone (a test seam; the
+    /// setting reaches every view through [`Self::set_options`]).
     pub fn set_option_as_alt(&mut self, option_as_alt: OptionAsAlt) {
-        self.option_as_alt = option_as_alt;
+        self.options.option_as_alt = option_as_alt;
     }
 
     pub fn option_as_alt(&self) -> OptionAsAlt {
-        self.option_as_alt
+        self.options.option_as_alt
     }
 
     /// A key press while the pane has focus. Stops propagation once the
@@ -262,7 +256,7 @@ impl TerminalView {
             // the program's (see the module docs).
             return;
         }
-        let Some(input) = key_input_from(event, self.option_as_alt) else {
+        let Some(input) = key_input_from(event, self.options.option_as_alt) else {
             return;
         };
         let mut out = Vec::new();
@@ -520,7 +514,7 @@ impl TerminalView {
                     .is_some_and(|(input, _)| engine.encode_mouse(&input, &mut one));
                 if !reported && engine.alternate_scroll() {
                     let key = KeyInput::new(arrow, "", KeyMods::default())
-                        .with_option_as_alt(self.option_as_alt);
+                        .with_option_as_alt(self.options.option_as_alt);
                     engine.encode_key(&key, &mut one);
                 }
             }
