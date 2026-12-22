@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
+- Tabs show what more agents are doing. Programs that report their status, such as Codex, Copilot CLI and OpenCode, now get the same dot as Claude Code: working, waiting for you or done. Claude Code itself reports faster this way. It works over SSH too, and Kimbo tells you when a program in another tab needs you.
 - Press ⌘J to go to the next agent that waits for you or finished, in any window. You can change the key in Settings. The tab list of the command palette also says what each tab is doing.
-- After a restart, Kimbo offers to resume the Claude sessions that ran in your panes. One click on the message resumes them, each in its old pane and folder. Nothing starts by itself. The command palette can also resume only the session of the pane you are in.
+- After a restart, Kimbo offers to resume the Claude sessions that ran in your panes. One click on the message resumes them, each in its old pane and folder. Nothing starts by itself, and a pane you already work in is left alone. The command palette can also resume only the session of the pane you are in.
 
 ### Changed
 

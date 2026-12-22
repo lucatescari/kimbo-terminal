@@ -356,9 +356,15 @@ impl KimboWindow {
         // HUD strips and tab dots: the monitor changes only when something
         // shown changed.
         let claude_changed =
-            cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|_, cx| cx.notify());
+            cx.observe_global::<crate::claude::monitor::ClaudeMonitor>(|this, cx| {
+                this.tabs.note_claude_sessions(cx);
+                cx.notify();
+            });
         let status_changed =
-            cx.observe_global::<crate::program_status::ProgramStatuses>(|_, cx| cx.notify());
+            cx.observe_global::<crate::program_status::ProgramStatuses>(|this, cx| {
+                this.tabs.settle_asks(cx);
+                cx.notify();
+            });
         // Toasts raised for this window anywhere, from inside its own
         // update too: taken once that update ends.
         let window_handle = window.window_handle();
@@ -457,8 +463,8 @@ impl KimboWindow {
             self.tabs.clear_hover();
         }
         if focused {
-            // Key again on the pane that rang: its bell badge clears.
-            if self.tabs.clear_watched_bell(true) {
+            // Key again: the user sees the focused pane.
+            if self.tabs.note_watched(true) {
                 cx.notify();
             }
             self.activated_since_press = true;

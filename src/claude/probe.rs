@@ -186,6 +186,23 @@ pub fn program_running(shell: u32) -> bool {
     !read_descendant_table(&[shell]).0.is_empty()
 }
 
+/// Whether shell `shell` has a child that started at `since` (Unix seconds)
+/// or later: a job in the background, a stopped program. Helpers the shell
+/// started with itself are older. Blocking syscalls: call it off the UI
+/// thread.
+#[cfg(target_os = "macos")]
+pub fn child_started_since(shell: u32, since: u64) -> bool {
+    child_pids(shell)
+        .into_iter()
+        .filter_map(bsd_info)
+        .any(|child| child.pbi_start_tvsec >= since)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn child_started_since(shell: u32, _since: u64) -> bool {
+    !read_descendant_table(&[shell]).0.is_empty()
+}
+
 /// `None` when the process is gone.
 #[cfg(target_os = "macos")]
 fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {

@@ -13,6 +13,46 @@ pub enum Need {
     Waiting,
 }
 
+/// Who raised a [`Need`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raiser {
+    Claude,
+    /// A program, by what it reports of itself.
+    Program,
+}
+
+/// What a pane raised while the user looked elsewhere: the latest of each
+/// [`Raiser`]. The default is nothing, as once they looked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unseen {
+    claude: Option<Need>,
+    program: Option<Need>,
+}
+
+impl Unseen {
+    pub fn raise(&mut self, by: Raiser, need: Need) {
+        match by {
+            Raiser::Claude => self.claude = Some(need),
+            Raiser::Program => self.program = Some(need),
+        }
+    }
+
+    /// The program does not wait for the user: what it asked is void. Gives
+    /// whether it had asked. That it finished stays, and so does all of
+    /// Claude's.
+    pub fn program_goes_on(&mut self) -> bool {
+        let asked = self.program > Some(Need::Finished);
+        if asked {
+            self.program = None;
+        }
+        asked
+    }
+
+    pub fn need(&self) -> Option<Need> {
+        self.claude.max(self.program)
+    }
+}
+
 /// The pane to go to from `from`: the most urgent one, and of equal ones
 /// the first after `from` in the order of `panes` (all of them, window by
 /// window), so that going on visits each in turn. Never `from` itself.
@@ -57,6 +97,25 @@ mod tests {
         assert_eq!(next(&needs, Some(1)), Some(3));
         assert_eq!(next(&needs, Some(3)), Some(4));
         assert_eq!(next(&needs, Some(4)), Some(1));
+    }
+
+    #[test]
+    fn a_program_takes_back_only_what_it_asked() {
+        let mut unseen = Unseen::default();
+        assert!(!unseen.program_goes_on());
+        unseen.raise(Raiser::Program, Reported);
+        assert_eq!(unseen.need(), Some(Reported));
+        assert!(unseen.program_goes_on());
+        assert_eq!(unseen.need(), None);
+
+        unseen.raise(Raiser::Program, Finished);
+        assert!(!unseen.program_goes_on());
+        assert_eq!(unseen.need(), Some(Finished));
+        unseen.raise(Raiser::Claude, Reported);
+        assert!(!unseen.program_goes_on());
+        assert_eq!(unseen.need(), Some(Reported), "Claude still asks");
+        unseen.raise(Raiser::Claude, Finished);
+        assert_eq!(unseen.need(), Some(Finished), "it was answered");
     }
 
     #[test]

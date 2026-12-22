@@ -273,6 +273,106 @@ async fn command_j_finds_a_finished_pane_once(cx: &mut TestAppContext) {
     assert_eq!(front_tab(&mut vcx, handle), 1, "it was looked at already");
 }
 
+/// The pane in front of a window in the background: nobody looks at it.
+#[gpui::test]
+async fn command_j_finds_a_pane_that_finished_in_a_background_window(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let (other, mut other_vcx) = open(cx).await;
+    assert!(is_in_front(&mut other_vcx, other));
+    type_line(&mut vcx, handle, &format!("{}\n", report("state=done")));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while messages(&mut vcx, handle).is_empty() {
+        assert!(Instant::now() < deadline, "no notice came");
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+    other_vcx.simulate_keystrokes("cmd-j");
+    other_vcx.run_until_parked();
+    assert!(is_in_front(&mut vcx, handle));
+
+    other_vcx.update(|window, _| window.activate_window());
+    other_vcx.run_until_parked();
+    other_vcx.simulate_keystrokes("cmd-j");
+    other_vcx.run_until_parked();
+    assert!(is_in_front(&mut other_vcx, other), "it was looked at");
+}
+
+#[gpui::test]
+async fn command_j_visits_both_finished_panes_of_a_tab(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx).await;
+    let views = handle
+        .update(&mut vcx, |root, window, cx| {
+            root.split(kimbo::panes::SplitDirection::Right, window, cx);
+            let panes = root.tabs().panes(0);
+            let ids = panes.ids();
+            let views: Vec<_> = ids
+                .iter()
+                .map(|id| panes.view(*id).unwrap().clone())
+                .collect();
+            root.new_tab(window, cx);
+            views
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let line = format!("{}\n", report("state=done"));
+    for view in &views {
+        view.update(&mut vcx, |view, cx| view.send_input(line.as_bytes(), cx));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while messages(&mut vcx, handle).len() < 2 {
+        assert!(Instant::now() < deadline, "not both notices came");
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        vcx.simulate_keystrokes("cmd-j");
+        vcx.run_until_parked();
+        assert_eq!(front_tab(&mut vcx, handle), 0);
+        seen.push(
+            handle
+                .update(&mut vcx, |root, _, _| root.tabs().panes(0).active())
+                .unwrap(),
+        );
+    }
+    assert_ne!(seen[0], seen[1]);
+}
+
+/// Answered elsewhere, a login in the browser for example: the tab says so.
+#[gpui::test]
+async fn a_program_that_goes_on_needs_nobody(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, _) = open_with_hidden_tab(cx).await;
+    let line = format!("{}\n", report("state=blocked:kind=auth"));
+    type_line(&mut vcx, handle, &line);
+    wait_for_dot(&mut vcx, handle, TabDot::Waiting);
+    let line = format!("{}; sleep 60\n", report("state=working"));
+    type_line(&mut vcx, handle, &line);
+    wait_for_dot(&mut vcx, handle, TabDot::Busy);
+    vcx.simulate_keystrokes("cmd-j");
+    vcx.run_until_parked();
+    assert_eq!(front_tab(&mut vcx, handle), 1, "nobody waits");
+}
+
+#[gpui::test]
+async fn a_program_that_ends_takes_back_its_question(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx, _) = open_with_hidden_tab(cx).await;
+    let line = format!("{}; sleep 0.5\n", report("state=blocked"));
+    type_line(&mut vcx, handle, &line);
+    wait_for_dot(&mut vcx, handle, TabDot::Waiting);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while dot(&mut vcx, handle, 0).0 == TabDot::Waiting {
+        assert!(Instant::now() < deadline, "the question outlived it");
+        std::thread::sleep(Duration::from_millis(50));
+        vcx.executor().advance_clock(CHECK_EVERY);
+        vcx.run_until_parked();
+    }
+    assert_eq!(dot(&mut vcx, handle, 0).0, TabDot::None);
+}
+
 #[gpui::test]
 async fn the_palette_says_what_a_tab_does(cx: &mut TestAppContext) {
     install(cx);

@@ -14,6 +14,7 @@ use crate::program_notice::{self, ProgramNotice};
 use crate::program_status;
 use crate::term_view::TerminalEvent;
 use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
+use kimbo_core::attention::{Need, Raiser};
 use kimbo_core::program_status::TurnKind;
 use kimbo_core::workspace::TabId;
 use kimbo_vt::osc::StatusReport;
@@ -22,6 +23,12 @@ use std::time::Duration;
 /// The shortest time between two re-arms of a pane's bell flash (one
 /// frame at 60 Hz).
 pub(super) const FLASH_REARM: Duration = Duration::from_millis(16);
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
 
 impl Tabs {
     /// `window_active`: the window is the key window (a bell in its
@@ -80,8 +87,15 @@ impl Tabs {
             TerminalEvent::FindUpdated
             | TerminalEvent::PromptJumpUnavailable
             | TerminalEvent::ContextMenu(_)
-            | TerminalEvent::PasteQuestion(_)
-            | TerminalEvent::Typed => {}
+            | TerminalEvent::PasteQuestion(_) => {}
+            TerminalEvent::Typed => {
+                if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {
+                    slot.unseen = Default::default();
+                    if let Some(saved) = &mut slot.resume {
+                        saved.typed(unix_now());
+                    }
+                }
+            }
         }
     }
 
@@ -191,12 +205,12 @@ impl Tabs {
         if self.watched(ix, pane, window_active) {
             return;
         }
-        let (badge, title) = match turn.kind {
-            TurnKind::Blocked => (Badge::Perm, "An agent is waiting for you"),
-            TurnKind::Finished => (Badge::Stop, "An agent finished"),
-            TurnKind::Failed => (Badge::Stop, "An agent failed"),
+        let (need, title) = match turn.kind {
+            TurnKind::Blocked => (Need::Reported, "An agent is waiting for you"),
+            TurnKind::Finished => (Need::Finished, "An agent finished"),
+            TurnKind::Failed => (Need::Finished, "An agent failed"),
         };
-        self.mark(ix, pane, badge);
+        self.mark(ix, pane, Raiser::Program, need, window_active);
         cx.notify();
         if ClaudeMonitor::global(cx).runs_claude(pane) {
             return;
@@ -234,18 +248,22 @@ impl Tabs {
         !watched
     }
 
-    /// The tab in front loses its [`Badge::Bell`] once the
-    /// user watches a pane that rang, that is when it is the focused pane
-    /// and `window_active` (the window is key). Selecting the tab is not
-    /// needed: it is in front already. Gives whether the badge cleared.
-    pub(crate) fn clear_watched_bell(&mut self, window_active: bool) -> bool {
+    /// The user looks at the focused pane of the tab in front, when
+    /// `window_active` (the window is key): nothing it raised is unseen any
+    /// more, and the tab loses its [`Badge::Bell`] when that pane rang.
+    /// Gives whether the badge cleared.
+    pub(crate) fn note_watched(&mut self, window_active: bool) -> bool {
         let Some(tab) = self.tabs.front_mut() else {
             return false;
         };
-        if !window_active
-            || tab.badge != Some(Badge::Bell)
-            || !tab.bell_panes.contains(&tab.panes.active())
-        {
+        if !window_active {
+            return false;
+        }
+        let focused = tab.panes.active();
+        if let Some(slot) = tab.panes.slot_mut(focused) {
+            slot.unseen = Default::default();
+        }
+        if tab.badge != Some(Badge::Bell) || !tab.bell_panes.contains(&focused) {
             return false;
         }
         tab.badge = None;

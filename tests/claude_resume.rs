@@ -228,10 +228,14 @@ async fn a_restart_only_offers_and_one_pane_resumes_alone(cx: &mut TestAppContex
     assert_eq!(pid(&mut vcx, &after[1].1), pids[1], "the other pane stays");
     assert!(!text(&mut vcx, &after[1].1).contains("claude got"));
 
-    // The one not continued is still there after another restart.
+    // Both are there after another restart, also while Kimbo has not seen
+    // the resumed one run yet: a Claude that fails to start loses nothing.
     vcx.dispatch_action(Quit);
     vcx.run_until_parked();
-    assert_eq!(saved_sessions(&root), [None, Some(TWO.to_string())]);
+    assert_eq!(
+        saved_sessions(&root),
+        [Some(ONE.to_string()), Some(TWO.to_string())]
+    );
 }
 
 #[gpui::test]
@@ -248,6 +252,18 @@ async fn all_sessions_of_the_window_resume_at_once(cx: &mut TestAppContext) {
             .iter()
             .all(|(_, view)| text(vcx, view).contains("in work"))
     });
+    assert_eq!(
+        toasts(&mut vcx, handle).len(),
+        1,
+        "started ones are not offered again"
+    );
+    // Kimbo sees them run: nothing is left to resume, also once they end.
+    let ids: Vec<PaneId> = panes(&mut vcx, handle).iter().map(|(id, _)| *id).collect();
+    vcx.update(|_, cx| {
+        ClaudeMonitor::show_session_for_test(cx, ids[0], ONE);
+        ClaudeMonitor::show_session_for_test(cx, ids[1], TWO);
+    });
+    vcx.run_until_parked();
     assert!(handle
         .update(&mut vcx, |root, _, cx| root.tabs().resumable(cx).is_empty())
         .unwrap());
@@ -297,4 +313,118 @@ async fn a_busy_pane_is_left_alone(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let now = panes(&mut vcx, handle)[0].1.clone();
     assert_eq!(pid(&mut vcx, &now), before);
+}
+
+/// A key (^U clears the empty line), so Kimbo knows the pane is in use; then
+/// `line`, as the test platform has no input method to type it with.
+fn type_here(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, line: &str) {
+    vcx.update(|window, cx| {
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-u");
+    let line = format!("{line}\n");
+    vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+    vcx.run_until_parked();
+}
+
+/// A shell with something of the user's in the background keeps it: neither
+/// "all" nor the pane's own command ends it.
+#[gpui::test]
+async fn a_job_in_the_background_is_never_ended(cx: &mut TestAppContext) {
+    let root = root("job");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    wait_idle(&mut vcx, handle, 1);
+    let view = panes(&mut vcx, handle)[0].1.clone();
+    let before = pid(&mut vcx, &view);
+    type_here(&mut vcx, &view, "sleep 60 & echo star''ted");
+    wait(&mut vcx, "the job runs", |vcx| {
+        text(vcx, &view).contains("started")
+    });
+    wait_idle(&mut vcx, handle, 1);
+    vcx.dispatch_action(ResumeAllClaude);
+    vcx.dispatch_action(ResumeClaude);
+    wait(&mut vcx, "both were answered", |vcx| {
+        toasts(vcx, handle).contains(&"Something still runs in this pane".to_string())
+    });
+    assert!(toasts(&mut vcx, handle)
+        .contains(&"No Claude session to resume in this window".to_string()));
+    let now = panes(&mut vcx, handle)[0].1.clone();
+    assert_eq!(pid(&mut vcx, &now), before);
+}
+
+/// A pane the user went on in is not offered at the next start, and still
+/// resumes when they ask.
+#[gpui::test]
+async fn a_pane_in_use_resumes_only_when_asked(cx: &mut TestAppContext) {
+    let root = root("used");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    wait_idle(&mut vcx, handle, 1);
+    let view = panes(&mut vcx, handle)[0].1.clone();
+    type_here(&mut vcx, &view, "echo mi''ne");
+    wait(&mut vcx, "the command ran", |vcx| {
+        text(vcx, &view).contains("mine")
+    });
+    wait_idle(&mut vcx, handle, 1);
+    vcx.dispatch_action(ResumeClaude);
+    wait(&mut vcx, "the pane runs Claude", |vcx| {
+        let view = panes(vcx, handle)[0].1.clone();
+        text(vcx, &view).contains("in work")
+    });
+}
+
+#[gpui::test]
+async fn a_pane_in_use_is_not_saved_for_the_next_offer(cx: &mut TestAppContext) {
+    let root = root("unsaved");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    wait_idle(&mut vcx, handle, 1);
+    let view = panes(&mut vcx, handle)[0].1.clone();
+    type_here(&mut vcx, &view, "true");
+    vcx.dispatch_action(Quit);
+    vcx.run_until_parked();
+    assert_eq!(saved_sessions(&root), [None]);
+}
+
+/// Another session ran in the pane since, and ended: the old one is over.
+#[gpui::test]
+async fn a_later_session_replaces_the_saved_one(cx: &mut TestAppContext) {
+    let root = root("later");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    let id = panes(&mut vcx, handle)[0].0;
+    vcx.update(|_, cx| ClaudeMonitor::show_session_for_test(cx, id, TWO));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| ClaudeMonitor::forget_pane(cx, id));
+    vcx.run_until_parked();
+    vcx.dispatch_action(Quit);
+    vcx.run_until_parked();
+    assert_eq!(saved_sessions(&root), [None]);
+}
+
+/// The find bar follows to the pane's new terminal.
+#[gpui::test]
+async fn an_open_find_bar_searches_the_resumed_pane(cx: &mut TestAppContext) {
+    let root = root("find");
+    save(&root, leaf(&root.join("work"), Some(ONE)));
+    let (handle, mut vcx) = launch(cx, &root).await;
+    wait_idle(&mut vcx, handle, 1);
+    let old = panes(&mut vcx, handle)[0].1.clone();
+    vcx.dispatch_action(kimbo::Find);
+    vcx.run_until_parked();
+    vcx.dispatch_action(ResumeClaude);
+    wait(&mut vcx, "the pane is replaced", |vcx| {
+        panes(vcx, handle)[0].1 != old
+    });
+    let new = panes(&mut vcx, handle)[0].1.clone();
+    let target = handle
+        .update(&mut vcx, |root, _, cx| {
+            let bar = root.find_bar().expect("the bar stays open");
+            bar.read(cx).target().and_then(|view| view.upgrade())
+        })
+        .unwrap();
+    assert!(target == Some(new));
 }

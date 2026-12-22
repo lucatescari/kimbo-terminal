@@ -19,6 +19,9 @@ use crate::claude::monitor::ClaudeMonitor;
 use crate::tabs::Badge;
 use crate::term_view::TerminalView;
 
+use kimbo_core::attention::Unseen;
+use kimbo_core::saved_run::SavedRun;
+
 pub use geometry::{dragged_ratio, predicted_grid};
 pub use kimbo_core::panes::{Node, PaneId, PaneLayout, PaneTree, Split, SplitDirection, SplitId};
 
@@ -41,9 +44,11 @@ pub(crate) struct PaneSlot {
     /// A command start came since the last end: an end without one (the
     /// precmd mark before each prompt) is no command.
     pub(crate) command_running: bool,
-    /// The Claude session that ran here before a restart and can be
-    /// continued; none once a command runs here.
-    pub(crate) resume: Option<SessionId>,
+    /// What it raised and the user has not looked at.
+    pub(crate) unseen: Unseen,
+    /// The Claude session that ran here before a restart; none once a
+    /// command or any Claude session runs here.
+    pub(crate) resume: Option<SavedRun<SessionId>>,
     /// While a bell flashes it: when the flash ends, and the timer that
     /// ends it.
     pub(crate) flash: Option<(Instant, Task<()>)>,
@@ -158,7 +163,10 @@ impl PaneGroup {
                 }),
                 scrollback: scrollback_for(id),
                 claude: ClaudeMonitor::session_of(cx, id)
-                    .or_else(|| self.panes.get(&id)?.resume.clone())
+                    .or_else(|| {
+                        let saved = self.panes.get(&id)?.resume.as_ref()?;
+                        saved.is_kept().then(|| saved.session().clone())
+                    })
                     .map(|session| session.to_string()),
             })
     }

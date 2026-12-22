@@ -7,7 +7,6 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 
 use crate::notice::Toast;
 use crate::panes::PaneId;
-use crate::tabs::pane_text;
 use crate::KimboWindow;
 
 /// Most sessions one click starts; the rest are offered again.
@@ -51,7 +50,7 @@ impl KimboWindow {
 
     /// Continues the window's Claude sessions, [`MAX_AT_ONCE`] at a time.
     pub(crate) fn resume_all_claude(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut panes = self.tabs.resumable(cx);
+        let mut panes = self.tabs.resumable_together(cx);
         if panes.is_empty() {
             self.nothing_to_resume("No Claude session to resume in this window", cx);
             return;
@@ -65,14 +64,14 @@ impl KimboWindow {
     }
 
     fn resume_claude(&mut self, panes: Vec<PaneId>, window: &mut Window, cx: &mut Context<Self>) {
-        let handles: Vec<_> = panes
+        let panes: Vec<_> = panes
             .into_iter()
-            .filter_map(|pane| Some((pane, self.tabs.pane_handle(pane, cx)?)))
+            .filter_map(|pane| self.tabs.pane_to_replace(pane, cx))
             .collect();
         let read = cx.background_executor().spawn(async move {
-            handles
+            panes
                 .into_iter()
-                .map(|(pane, handle)| (pane, pane_text(handle)))
+                .map(|pane| (pane.id, pane.text()))
                 .collect::<Vec<_>>()
         });
         cx.spawn_in(
@@ -88,19 +87,31 @@ impl KimboWindow {
 
     fn start_claude(
         &mut self,
-        texts: Vec<(PaneId, Vec<u8>)>,
+        texts: Vec<(PaneId, Option<Vec<u8>>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let several = texts.len() > 1;
         for (pane, text) in texts {
+            let Some(text) = text else {
+                let toast = Toast::info("Something still runs in this pane")
+                    .detail("Stop it first, then resume Claude.");
+                self.show_toast(toast, cx);
+                continue;
+            };
             if let Err(error) = self.tabs.resume_claude(pane, text, window, cx) {
                 log::warn!("could not continue a Claude session: {error:#}");
                 let toast = Toast::error("Kimbo could not start Claude in a pane")
                     .detail("The pane is as it was. Close some tabs and try again.");
                 self.show_toast(toast, cx);
-                return;
+                break;
             }
+        }
+        // The panes kept their ids: an open find bar and the saved
+        // scrollback would go on with the old engines.
+        self.after_focus_change(window, cx);
+        if let Some(entry) = self.book_window(cx) {
+            self.record(entry, true, cx);
         }
         if several {
             self.offer_claude_sessions(cx);

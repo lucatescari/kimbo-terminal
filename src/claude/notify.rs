@@ -16,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 use kimbo_claude::notification::{asks, Ask};
+use kimbo_core::attention::Need;
 use kimbo_core::panes::PaneId;
 
 use super::monitor::ClaudeMonitor;
-use crate::host::{self, Badge, BadgedPane};
+use crate::host::{self, BadgedPane};
 use crate::notice::{self, Toast};
 use crate::settings::model::Tri;
 use crate::system_alert::{self, clean_text};
@@ -246,15 +247,15 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         return;
     };
     let active = cx.active_window() == Some(window);
-    let badge = match kind {
-        NotifyKind::Stop => Badge::Stop,
-        NotifyKind::Notification => Badge::Perm,
+    let need = match kind {
+        NotifyKind::Stop => Need::Finished,
+        NotifyKind::Notification => Need::Reported,
     };
     let Some(BadgedPane {
         label,
         folder: cwd,
         in_front,
-    }) = host::badge_pane(cx, window, pane, badge)
+    }) = host::badge_pane(cx, window, pane, need)
     else {
         return;
     };
