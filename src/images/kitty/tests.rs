@@ -32,6 +32,42 @@ fn decode_wanted(k: &mut KittyImages) {
     }
 }
 
+/// Starts the decodes the view would start now; returns their image ids.
+fn start(k: &mut KittyImages) -> Vec<u32> {
+    let wanted = k.take_wanted();
+    for img in &wanted {
+        k.decoding(img.id, img.generation, Task::ready(()));
+    }
+    wanted.iter().map(|img| img.id).collect()
+}
+
+/// Bytes of a decoded 4096 x 4096 image: a quarter of the budget.
+const BIG: usize = 4096 * 4096 * 4;
+
+/// Places image `id` at the cursor, one cell in size and 4096 x 4096
+/// pixels by its PNG header (all the engine reads of it).
+fn place_big(t: &mut Terminal, id: u32) {
+    use base64::Engine as _;
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([4096u32.to_be_bytes(), 4096u32.to_be_bytes()].concat());
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    t.feed(format!("\x1b_Ga=T,i={id},c=1,r=1,C=1,q=2,f=100;{data}\x1b\\").as_bytes());
+}
+
+/// Ends the decodes of `ids` as if they gave 4096 x 4096 pixels.
+fn finish_big(k: &mut KittyImages, t: &Terminal, ids: &[u32]) {
+    let g = t.kitty_graphics();
+    for id in ids {
+        let rgba = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]));
+        let decoded = DecodedImage {
+            rgba,
+            px: (4096, 4096),
+        };
+        let generation = g.image(*id).expect("the image").generation;
+        assert!(k.decoded(*id, generation, Ok(decoded)).is_ok());
+    }
+}
+
 fn paints(k: &mut KittyImages, t: &Terminal) -> Vec<ImagePaint> {
     let rows = screen_rows(t);
     let refs: Vec<&RenderRow> = rows.iter().collect();
@@ -245,6 +281,7 @@ fn eviction_keeps_what_is_on_screen() {
     for i in 1..=4 {
         k.want(&big(i, i as u64));
     }
+    start(&mut k);
     assert_eq!(k.bytes(), MAX_KITTY_BYTES);
     k.frame = 10;
     for e in &mut k.entries {
@@ -252,9 +289,109 @@ fn eviction_keeps_what_is_on_screen() {
         e.drawn = 10;
     }
     k.entries[2].drawn = 3;
-    k.want(&big(5, 5));
     k.frame = 11;
-    let _ = k.evict();
+    k.want(&big(5, 5));
+    start(&mut k);
     let ids: Vec<u32> = k.entries.iter().map(|e| e.id).collect();
     assert_eq!(ids, vec![1, 2, 4, 5]);
+}
+
+// Ten images over each other on one row, 64 MiB each once decoded.
+#[test]
+fn images_on_screen_stay_within_the_budget_and_wait_for_room() {
+    let mut t = term();
+    for id in 1..=10 {
+        place_big(&mut t, id);
+    }
+    let mut k = KittyImages::default();
+    k.update(t.kitty_graphics());
+    paints(&mut k, &t);
+    let first = start(&mut k);
+    assert_eq!(first, vec![1, 2, 3, 4], "only what fits is decoded");
+    assert_eq!(k.bytes(), 4 * BIG);
+    assert!(start(&mut k).is_empty(), "no room while they decode");
+
+    finish_big(&mut k, &t, &first);
+    assert_eq!(paints(&mut k, &t).len(), 4);
+    assert!(start(&mut k).is_empty(), "nor while they are shown");
+    assert_eq!(k.bytes(), MAX_KITTY_BYTES);
+
+    // One goes: the next one waiting takes its place.
+    t.feed(b"\x1b_Ga=d,d=I,i=2\x1b\\");
+    assert_eq!(k.update(t.kitty_graphics()).len(), 1);
+    paints(&mut k, &t);
+    assert_eq!(start(&mut k), vec![5]);
+    finish_big(&mut k, &t, &[5]);
+    assert_eq!(paints(&mut k, &t).len(), 4);
+
+    // A decode that fails gives its room back too.
+    t.feed(b"\x1b_Ga=d,d=I,i=1\x1b\\");
+    k.update(t.kitty_graphics());
+    paints(&mut k, &t);
+    assert_eq!(start(&mut k), vec![6]);
+    let generation = t.kitty_graphics().image(6).unwrap().generation;
+    assert!(k.decoded(6, generation, Err(Refusal::Invalid)).is_ok());
+    paints(&mut k, &t);
+    assert_eq!(start(&mut k), vec![7]);
+    assert_eq!(k.bytes(), MAX_KITTY_BYTES);
+}
+
+#[test]
+fn an_image_coming_on_screen_takes_the_room_of_one_that_left() {
+    let mut t = term();
+    for id in 1..=4 {
+        t.feed(format!("\x1b[{id};1H").as_bytes());
+        place_big(&mut t, id);
+    }
+    let mut k = KittyImages::default();
+    k.update(t.kitty_graphics());
+    paints(&mut k, &t);
+    let first = start(&mut k);
+    finish_big(&mut k, &t, &first);
+    assert_eq!(paints(&mut k, &t).len(), 4);
+
+    // One line up, and a fifth image on the last row.
+    t.feed(b"\x1b[6;1H\n");
+    place_big(&mut t, 5);
+    k.update(t.kitty_graphics());
+    assert_eq!(paints(&mut k, &t).len(), 3, "the fifth has no pixels yet");
+    assert_eq!(start(&mut k), vec![5], "in the same frame");
+    assert_eq!(k.take_dropped().len(), 1, "the first image's pixels");
+    assert_eq!(k.bytes(), MAX_KITTY_BYTES);
+    finish_big(&mut k, &t, &[5]);
+    assert_eq!(paints(&mut k, &t).len(), 4);
+
+    // The first is still placed in the history: it waits there and takes
+    // nothing from what is shown.
+    t.feed(b"\x1b_Ga=p,i=5,C=1,q=2\x1b\\");
+    k.update(t.kitty_graphics());
+    paints(&mut k, &t);
+    assert!(start(&mut k).is_empty());
+    assert!(k.take_dropped().is_empty());
+}
+
+#[test]
+fn a_full_pane_leaves_another_panes_images_alone() {
+    let (mut a, mut b) = (term(), term());
+    for id in 1..=6 {
+        place_big(&mut a, id);
+    }
+    place_big(&mut b, 1);
+    let (mut ka, mut kb) = (KittyImages::default(), KittyImages::default());
+    kb.update(b.kitty_graphics());
+    paints(&mut kb, &b);
+    assert_eq!(start(&mut kb), vec![1]);
+    finish_big(&mut kb, &b, &[1]);
+
+    ka.update(a.kitty_graphics());
+    paints(&mut ka, &a);
+    assert_eq!(start(&mut ka).len(), 4);
+    assert_eq!(paints(&mut kb, &b).len(), 1, "still drawn");
+    assert_eq!((ka.bytes(), kb.bytes()), (MAX_KITTY_BYTES, BIG));
+
+    b.feed(b"\x1b[2;1H");
+    place_big(&mut b, 2);
+    kb.update(b.kitty_graphics());
+    paints(&mut kb, &b);
+    assert_eq!(start(&mut kb), vec![2], "the other pane has its own room");
 }

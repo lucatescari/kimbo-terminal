@@ -190,13 +190,13 @@ impl TerminalView {
             self.images.retain(|id| engine.row_y(id).is_some())
         };
         // Kitty graphics: a new snapshot when they changed (or the screens
-        // switched); its images are decoded off this thread.
+        // switched). Its images are decoded once the frame says which of
+        // them are on screen.
         let kitty =
             (engine.kitty_generation() != self.kitty.generation()).then(|| engine.kitty_graphics());
         drop(engine);
         if let Some(graphics) = kitty {
             dropped.extend(self.kitty.update(graphics));
-            self.kitty_decode(cx);
         }
         for image in dropped {
             cx.drop_image(image, None);

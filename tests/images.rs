@@ -557,3 +557,54 @@ async fn claude_code_kitty_image_draws_over_its_placeholder_cells(cx: &mut TestA
     assert_eq!(drawn[0].origin.x, drawn[1].origin.x);
     assert!((f32::from(drawn[1].origin.y - drawn[0].origin.y) - ch).abs() < 0.5);
 }
+
+// Six pictures of 4096 x 4096 pixels on screen at once: only as many as
+// the pane's budget holds are decoded, and one that waits is drawn once
+// another is deleted.
+#[gpui::test]
+async fn large_kitty_images_on_screen_share_a_fixed_budget(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let home = install(cx, None);
+    let (_handle, mut vcx, view) = open(cx).await;
+    let png = std::fs::read(write_png(&home, "large.png", 4096, 4096)).expect("png");
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let mut bytes = String::new();
+    for id in 1..=6 {
+        // In chunks, as programs send them.
+        let chunks: Vec<&[u8]> = b64.as_bytes().chunks(4096).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let more = u8::from(i + 1 < chunks.len());
+            let keys = if i == 0 {
+                format!("a=T,f=100,i={id},c=1,r=1,q=2,m={more}")
+            } else {
+                format!("m={more}")
+            };
+            let chunk = std::str::from_utf8(chunk).expect("base64");
+            bytes.push_str(&format!("\x1b_G{keys};{chunk}\x1b\\"));
+        }
+    }
+    let path = home.join("large.bin");
+    std::fs::write(&path, bytes).expect("bytes");
+    send(&mut vcx, &view, &format!("cat:{}", path.display()));
+    wait_for(&mut vcx, &view, "four pictures", |v| {
+        v.drawn_images().len() == 4
+    });
+    draw(&mut vcx);
+    draw(&mut vcx);
+    let budget = kimbo::images::kitty::MAX_KITTY_BYTES;
+    vcx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.drawn_images().len(), 4, "the rest wait");
+        assert_eq!(view.image_bytes(), budget);
+    });
+    let first = vcx.update(|_, cx| view.read(cx).drawn_images()[0]);
+
+    let path = home.join("delete.bin");
+    std::fs::write(&path, "\x1b_Ga=d,d=I,i=1\x1b\\").expect("bytes");
+    send(&mut vcx, &view, &format!("cat:{}", path.display()));
+    wait_for(&mut vcx, &view, "the fifth picture", |v| {
+        let drawn = v.drawn_images();
+        drawn.len() == 4 && !drawn.contains(&first)
+    });
+    vcx.update(|_, cx| assert_eq!(view.read(cx).image_bytes(), budget));
+}

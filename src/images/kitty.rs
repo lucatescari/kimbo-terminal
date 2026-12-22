@@ -6,8 +6,9 @@
 //! images a placement shows, keyed by image id and generation, so an image
 //! is decoded once (on the background executor, never per frame) and again
 //! only when the program sends a new one under its id. Decoded pixels are
-//! held to [`MAX_KITTY_BYTES`] per pane: past it, images not drawn in the
-//! last frame go first, least recently drawn first.
+//! held to [`MAX_KITTY_BYTES`] per pane, decodes in progress included. An
+//! image on screen takes the room of ones that are not, least recently drawn
+//! first; when the screen alone fills it, the rest wait for room.
 //!
 //! Two kinds of placement are drawn:
 //!
@@ -89,9 +90,10 @@ struct Entry {
     id: u32,
     generation: u64,
     state: State,
-    /// Its decoded bytes, or while not decoded, what it will take.
+    /// Its decoded bytes, or while it decodes, what it will take. 0 while
+    /// it waits.
     bytes: usize,
-    /// The frame it was last drawn in.
+    /// The last frame it was on screen in, with pixels or not.
     drawn: u64,
 }
 
@@ -100,16 +102,25 @@ struct Entry {
 #[derive(Default)]
 pub struct KittyImages {
     graphics: KittyGraphics,
+    /// By image id and generation.
     entries: Vec<Entry>,
+    /// Never over [`MAX_KITTY_BYTES`].
     bytes: usize,
     frame: u64,
+    /// Pixels evicted since [`Self::take_dropped`].
+    dropped: Vec<Arc<RenderImage>>,
+}
+
+/// Where the entry of image `id` at `generation` is, or belongs.
+fn find(entries: &[Entry], id: u32, generation: u64) -> Result<usize, usize> {
+    entries.binary_search_by_key(&(id, generation), |e| (e.id, e.generation))
 }
 
 /// The decoded size an image will take, scaled down as [`decode`] does.
 fn expected_bytes(img: &KittyImage) -> usize {
     let (w, h) = (img.width.max(1) as f64, img.height.max(1) as f64);
     let k = (f64::from(MAX_EDGE) / w.max(h)).min(1.0);
-    ((w * k).round() * (h * k).round() * 4.0) as usize
+    ((w * k).round().max(1.0) * (h * k).round().max(1.0) * 4.0) as usize
 }
 
 impl KittyImages {
@@ -163,72 +174,99 @@ impl KittyImages {
         for img in shown {
             self.want(&img);
         }
-        dropped.extend(self.evict());
         dropped
     }
 
     fn want(&mut self, img: &Arc<KittyImage>) {
-        if self
-            .entries
-            .iter()
-            .any(|e| e.id == img.id && e.generation == img.generation)
-        {
+        let Err(at) = find(&self.entries, img.id, img.generation) else {
             return;
-        }
-        let bytes = expected_bytes(img);
-        self.bytes += bytes;
-        self.entries.push(Entry {
+        };
+        let entry = Entry {
             id: img.id,
             generation: img.generation,
             state: State::Wanted(img.clone()),
-            bytes,
+            bytes: 0,
             drawn: self.frame,
-        });
+        };
+        self.entries.insert(at, entry);
     }
 
-    /// Drops pixels over [`MAX_KITTY_BYTES`]: entries not drawn in the
-    /// last frame, least recently drawn first. What is on screen stays.
-    fn evict(&mut self) -> Vec<Arc<RenderImage>> {
-        let mut dropped = Vec::new();
-        while self.bytes > MAX_KITTY_BYTES {
+    /// Drops pixels not on screen in this frame, least recently drawn
+    /// first, until `need` more bytes fit. Drops nothing when that would
+    /// not be enough. Returns whether they fit.
+    fn make_room(&mut self, need: usize) -> bool {
+        let frame = self.frame;
+        let off_screen = |e: &Entry| e.drawn < frame && e.bytes > 0;
+        let on_screen: usize = self.bytes
+            - self
+                .entries
+                .iter()
+                .filter(|e| off_screen(e))
+                .map(|e| e.bytes)
+                .sum::<usize>();
+        if on_screen + need > MAX_KITTY_BYTES {
+            return false;
+        }
+        while self.bytes + need > MAX_KITTY_BYTES {
             let victim = self
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| e.drawn + 1 < self.frame && !matches!(e.state, State::Wanted(_)))
+                .filter(|(_, e)| off_screen(e))
                 .min_by_key(|(_, e)| e.drawn)
                 .map(|(i, _)| i);
-            let Some(i) = victim else { break };
+            let Some(i) = victim else { return false };
             let e = self.entries.remove(i);
             self.bytes -= e.bytes;
             if let State::Ready(img) = e.state {
-                dropped.push(img);
+                self.dropped.push(img);
             }
         }
-        dropped
+        true
     }
 
-    /// The images to decode now: each is marked decoding by
-    /// [`Self::decoding`] with its task.
+    /// The images to decode now, after [`Self::paints`] said what is on
+    /// screen: those on screen that fit, for which pixels off screen make
+    /// room, then others that fit as it is. The caller starts each and
+    /// says so with [`Self::decoding`]; the rest wait for a later frame.
     pub fn take_wanted(&mut self) -> Vec<Arc<KittyImage>> {
-        self.entries
+        let (shown, hidden): (Vec<_>, Vec<_>) = self
+            .entries
             .iter()
             .filter_map(|e| match &e.state {
-                State::Wanted(img) => Some(img.clone()),
+                State::Wanted(img) => Some((e.drawn == self.frame, img.clone())),
                 _ => None,
             })
-            .collect()
+            .partition(|(on_screen, _)| *on_screen);
+        let mut start = Vec::new();
+        let mut started = 0;
+        for (on_screen, img) in shown.into_iter().chain(hidden) {
+            let need = started + expected_bytes(&img);
+            let fits = self.bytes + need <= MAX_KITTY_BYTES;
+            if fits || (on_screen && self.make_room(need)) {
+                started = need;
+                start.push(img);
+            }
+        }
+        start
+    }
+
+    /// The pixels [`Self::take_wanted`] evicted, for the atlas.
+    pub fn take_dropped(&mut self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut self.dropped)
     }
 
     /// The decode of image `id` at `generation` runs in `task`.
     pub fn decoding(&mut self, id: u32, generation: u64, task: Task<()>) {
-        if let Some(e) = self
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id && e.generation == generation)
-        {
-            e.state = State::Decoding(task);
+        let Ok(at) = find(&self.entries, id, generation) else {
+            return;
+        };
+        let e = &mut self.entries[at];
+        if let State::Wanted(img) = &e.state {
+            e.bytes = expected_bytes(img);
+            self.bytes += e.bytes;
         }
+        e.state = State::Decoding(task);
     }
 
     /// The decode of image `id` at `generation` finished. `Err` hands the
@@ -239,16 +277,13 @@ impl KittyImages {
         generation: u64,
         result: Result<DecodedImage, Refusal>,
     ) -> Result<(), Arc<RenderImage>> {
-        let Some(e) = self
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id && e.generation == generation)
-        else {
+        let Ok(at) = find(&self.entries, id, generation) else {
             return match result {
                 Ok(d) => Err(d.rgba),
                 Err(_) => Ok(()),
             };
         };
+        let e = &mut self.entries[at];
         self.bytes -= e.bytes;
         match result {
             Ok(d) => {
@@ -269,13 +304,12 @@ impl KittyImages {
     pub fn clear(&mut self) -> Vec<Arc<RenderImage>> {
         self.graphics = KittyGraphics::default();
         self.bytes = 0;
-        self.entries
-            .drain(..)
-            .filter_map(|e| match e.state {
-                State::Ready(img) => Some(img),
-                _ => None,
-            })
-            .collect()
+        let mut pixels = self.take_dropped();
+        pixels.extend(self.entries.drain(..).filter_map(|e| match e.state {
+            State::Ready(img) => Some(img),
+            _ => None,
+        }));
+        pixels
     }
 
     /// The placements on screen for this frame, lowest z first. `rows` are
@@ -302,20 +336,16 @@ impl KittyImages {
             cell,
             cell_px,
         };
-        let mut ready = |img: &Arc<KittyImage>, entries: &mut Vec<Entry>, frame: u64| match entries
-            .iter_mut()
-            .find(|e| e.id == img.id && e.generation == img.generation)
-        {
-            Some(e) => {
-                e.drawn = frame;
-                match &e.state {
-                    State::Ready(r) => Some(r.clone()),
-                    _ => None,
-                }
-            }
-            None => {
+        let mut ready = |img: &Arc<KittyImage>, entries: &mut Vec<Entry>, frame: u64| {
+            let Ok(at) = find(entries, img.id, img.generation) else {
                 want.push(img.clone());
-                None
+                return None;
+            };
+            let e = &mut entries[at];
+            e.drawn = frame;
+            match &e.state {
+                State::Ready(r) => Some(r.clone()),
+                _ => None,
             }
         };
 
@@ -350,12 +380,7 @@ impl KittyImages {
             }
         }
 
-        let has_virtual = self
-            .graphics
-            .placements
-            .iter()
-            .any(|p| p.location == KittyLocation::Virtual);
-        if has_virtual {
+        if self.graphics.has_virtual() {
             for (y, row) in rows.iter().enumerate() {
                 for run in placeholder::runs(&row.cells) {
                     let Some(p) = self

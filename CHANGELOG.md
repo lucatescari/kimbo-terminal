@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A program that draws a very large number of small pictures no longer freezes Kimbo. A pane now keeps the newest 1024 pictures and shows them in at most 2048 places.
+- Several very large pictures on screen at once no longer use up the memory. Each pane has a fixed amount for pictures; one that does not fit appears as soon as another leaves.
 
 ## 2.1.1 - 2026-12-22
 
