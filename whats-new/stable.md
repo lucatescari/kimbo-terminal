@@ -2,6 +2,11 @@ Notes Kimbo 2 shows after an update on the stable channel. Kimbo reads
 this file from main on GitHub, so a change here reaches people within a
 few minutes, with no release. The format is described in unstable.md.
 
+## 2.2.1
+Kimbo: You decide how your sessions come back!
+
+- Choose what happens to your Claude sessions after a restart: Kimbo asks, resumes them automatically, or says nothing. It is in Settings, Claude Code.
+
 ## 2.2.0
 Kimbo: I keep an eye on all your agents now!
 

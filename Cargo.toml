@@ -21,7 +21,7 @@ members = [
 exclude = ["fuzz", "tools/vt-reference"]
 
 [workspace.package]
-version = "2.2.1"
+version = "2.2.2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/lucatescari/kimbo-terminal"
