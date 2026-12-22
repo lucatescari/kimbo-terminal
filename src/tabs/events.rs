@@ -61,6 +61,14 @@ impl Tabs {
                     cx.defer(move |cx| program_notice::deliver(cx, sent));
                 }
             }
+            TerminalEvent::Engine(EngineEvent::Clipboard { kind, data }) => match kind {
+                ClipboardKind::Standard => self.on_copy(ix, pane, data, window_active, cx),
+                // macOS has one clipboard; a program writing the X11
+                // selection or primary buffer does not replace it.
+                ClipboardKind::Selection | ClipboardKind::Primary => {
+                    log::debug!("clipboard write to {kind:?} ignored");
+                }
+            },
             TerminalEvent::Engine(event) => self.on_engine_event(ix, pane, event, cx),
             // The host's or the find bar's.
             TerminalEvent::FindUpdated
@@ -130,10 +138,38 @@ impl Tabs {
         self.badge_unwatched(ix, pane, window_active, cx);
     }
 
+    /// A program in `pane` of tab `ix` copies `data`, with "Let programs
+    /// copy to the clipboard" on. The user is told when they are not
+    /// looking at the pane: what they paste next is not what they copied.
+    fn on_copy<H: TabsHost>(
+        &mut self,
+        ix: usize,
+        pane: PaneId,
+        data: &[u8],
+        window_active: bool,
+        cx: &mut Context<H>,
+    ) {
+        if !crate::settings::current(cx).prefs.programs_copy {
+            return;
+        }
+        let text = String::from_utf8_lossy(data).into_owned();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        if !self.watched(ix, pane, window_active) {
+            let tab = self.label(ix);
+            // This window is being updated: show it once that is over.
+            cx.defer(move |cx| program_notice::copied(cx, pane, &tab));
+        }
+    }
+
+    /// Whether the user is looking at `pane` of tab `ix`: it is the focused
+    /// one of the tab in front of the key window.
+    fn watched(&self, ix: usize, pane: PaneId, window_active: bool) -> bool {
+        window_active && ix == self.tabs.active() && self.tabs[ix].panes.active() == pane
+    }
+
     /// Something happened in `pane` of tab `ix`: the tab gets
-    /// [`Badge::Bell`] unless the user is looking at the pane, that is, it
-    /// is the focused one of the tab in front of the key window. Gives
-    /// whether they are not.
+    /// [`Badge::Bell`] unless the user is looking at the pane
+    /// ([`Self::watched`]). Gives whether they are not.
     fn badge_unwatched<H: TabsHost>(
         &mut self,
         ix: usize,
@@ -141,8 +177,7 @@ impl Tabs {
         window_active: bool,
         cx: &mut Context<H>,
     ) -> bool {
-        let tab = &self.tabs[ix];
-        let watched = window_active && ix == self.tabs.active() && tab.panes.active() == pane;
+        let watched = self.watched(ix, pane, window_active);
         if !watched {
             let tab = &mut self.tabs[ix];
             if !tab.bell_panes.contains(&pane) {
@@ -196,18 +231,9 @@ impl Tabs {
                 }
             }
             // `on_terminal_event` took these.
-            EngineEvent::Bell | EngineEvent::Notification { .. } => {}
-            EngineEvent::Clipboard { kind, data } => match kind {
-                ClipboardKind::Standard => {
-                    let text = String::from_utf8_lossy(data).into_owned();
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-                // macOS has one clipboard; a program writing the X11
-                // selection or primary buffer does not replace it.
-                ClipboardKind::Selection | ClipboardKind::Primary => {
-                    log::debug!("clipboard write to {kind:?} ignored");
-                }
-            },
+            EngineEvent::Bell
+            | EngineEvent::Notification { .. }
+            | EngineEvent::Clipboard { .. } => {}
             // Where a pane split from this one starts, and what its head
             // shows.
             EngineEvent::Cwd(value) => {

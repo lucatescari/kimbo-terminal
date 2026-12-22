@@ -671,6 +671,30 @@ async fn osc52_writes_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("hidden"));
 }
 
+/// An empty write would only take what the user copied.
+#[gpui::test]
+async fn an_empty_osc52_write_leaves_the_clipboard(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    let clipboard = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+    };
+    vcx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("mine".into())));
+    write(&mut vcx, &first, "\\033]52;c;\\007two\\n");
+    wait_engine(&mut vcx, &first, "two", |rows| rows[1] == "two");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("mine"));
+    // Right after a real one, it does not take that away either.
+    write(
+        &mut vcx,
+        &first,
+        "\\033]52;c;a2ltYm8=\\007\\033]52;c;\\007three\\n",
+    );
+    wait_engine(&mut vcx, &first, "three", |rows| rows[2] == "three");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("kimbo"));
+}
+
 /// A tab whose shell exits stays open with
 /// "[Process exited]" written under the shell's last output, hidden or in
 /// front, until the user closes it (⌘W, which closes the window with the

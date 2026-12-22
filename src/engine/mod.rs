@@ -85,7 +85,7 @@ pub enum EngineEvent {
     /// [`EngineCaps::cwd_osc7`] raise it.
     Cwd(String),
     Bell,
-    /// The program wrote a clipboard (OSC 52). Empty data clears it.
+    /// The program wrote a clipboard (OSC 52), never with nothing.
     Clipboard {
         kind: ClipboardKind,
         data: Vec<u8>,

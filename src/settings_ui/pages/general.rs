@@ -20,6 +20,7 @@ const PREVIEW_WELCOME: &str = "Preview welcome popup";
 const BELL_VISUAL: &str = "Flash on bell";
 const BELL_SOUND: &str = "Play sound on bell";
 const NOTIFY_PROGRAMS: &str = "Notifications from programs";
+const PROGRAMS_COPY: &str = "Let programs copy to the clipboard";
 const OPTION_AS_ALT: &str = "Option key sends Alt";
 const CONFIRM_PASTE: &str = "Ask before pasting several lines";
 const BUTTON_HEIGHT: f32 = 32.0;
@@ -33,6 +34,7 @@ pub(super) struct General {
     bell_visual_focus: FocusHandle,
     bell_sound_focus: FocusHandle,
     notify_programs_focus: FocusHandle,
+    programs_copy_focus: FocusHandle,
     option_as_alt_focus: FocusHandle,
     confirm_paste_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -109,6 +111,7 @@ impl General {
             bell_visual_focus: cx.focus_handle(),
             bell_sound_focus: cx.focus_handle(),
             notify_programs_focus: cx.focus_handle(),
+            programs_copy_focus: cx.focus_handle(),
             option_as_alt_focus: cx.focus_handle(),
             confirm_paste_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -154,6 +157,17 @@ impl General {
                             current.prefs.notify_programs,
                             &self.notify_programs_focus,
                             |s, on| s.prefs.notify_programs = on,
+                        ),
+                    ),
+                    row(
+                        PROGRAMS_COPY,
+                        "For tmux, Vim and other programs, also over SSH. Kimbo tells you when a pane you are not looking at copies.",
+                        setting_switch(
+                            "general-programs-copy",
+                            PROGRAMS_COPY,
+                            current.prefs.programs_copy,
+                            &self.programs_copy_focus,
+                            |s, on| s.prefs.programs_copy = on,
                         ),
                     ),
                 ],
@@ -304,6 +318,7 @@ impl PageBody for General {
             (BELL_VISUAL.into(), self.bell_visual_focus.clone()),
             (BELL_SOUND.into(), self.bell_sound_focus.clone()),
             (NOTIFY_PROGRAMS.into(), self.notify_programs_focus.clone()),
+            (PROGRAMS_COPY.into(), self.programs_copy_focus.clone()),
             (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
             (CONFIRM_PASTE.into(), self.confirm_paste_focus.clone()),
         ]

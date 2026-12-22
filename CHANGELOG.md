@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The matches and their count in Find stay current while a program keeps printing.
 - Find says "Invalid pattern" when a regular expression has a mistake. It used to say "No matches".
 - The name in the title bar is no longer cut off when there is room for it.
+- Settings, General has a new switch, "Let programs copy to the clipboard". It is on, as before, for tmux, Vim and other programs. When a pane you are not looking at copies something, Kimbo now tells you.
+
 ### Fixed
 
 - Clicking the session in the Claude strip copies the resume command only when the session has a valid id.
@@ -55,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Links in What's new open only secure web addresses.
 - A tab name set by a program no longer contains invisible characters that change how it reads.
 - A notification from a program always says which tab it comes from, so it cannot pass for one from Kimbo.
+- A program can no longer empty the clipboard.
 
 ## 2.1.1 - 2026-12-22
 

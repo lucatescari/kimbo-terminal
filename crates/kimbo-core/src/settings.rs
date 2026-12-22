@@ -89,6 +89,9 @@ pub struct UiPrefs {
     pub confirm_paste: bool,
     /// Show the notifications programs send (`notifyPrograms`).
     pub notify_programs: bool,
+    /// Let programs write the clipboard (`programsCopy`), as tmux and Vim
+    /// do over SSH.
+    pub programs_copy: bool,
     /// Kimbo lies still while asleep, which asks for no frames
     /// (`kimboRests`). Off: it keeps swaying.
     pub kimbo_rests: bool,
@@ -122,6 +125,7 @@ impl Default for UiPrefs {
             option_as_alt: false,
             confirm_paste: true,
             notify_programs: true,
+            programs_copy: true,
             kimbo_rests: true,
         }
     }
@@ -176,6 +180,7 @@ pub const PREF_KEYS: &[&str] = &[
     "optionAsAlt",
     "confirmPaste",
     "notifyPrograms",
+    "programsCopy",
     "kimboRests",
 ];
 
@@ -240,6 +245,7 @@ pub fn prefs_from_json(bytes: &[u8]) -> (UiPrefs, Option<String>) {
     p.option_as_alt = b("optionAsAlt", d.option_as_alt);
     p.confirm_paste = b("confirmPaste", d.confirm_paste);
     p.notify_programs = b("notifyPrograms", d.notify_programs);
+    p.programs_copy = b("programsCopy", d.programs_copy);
     p.kimbo_rests = b("kimboRests", d.kimbo_rests);
     normalize_prefs(&mut p);
     (p, None)
@@ -307,6 +313,7 @@ pub fn prefs_to_json(prefs: &UiPrefs) -> Vec<u8> {
     o.insert("optionAsAlt".into(), json!(prefs.option_as_alt));
     o.insert("confirmPaste".into(), json!(prefs.confirm_paste));
     o.insert("notifyPrograms".into(), json!(prefs.notify_programs));
+    o.insert("programsCopy".into(), json!(prefs.programs_copy));
     o.insert("kimboRests".into(), json!(prefs.kimbo_rests));
     serde_json::to_vec_pretty(&Value::Object(o)).unwrap_or_default()
 }
@@ -607,6 +614,7 @@ mod tests {
             notify_on_permission: Tri::On,
             claude_rate_limits_enabled: Tri::Unset,
             last_workspace: Some(PathBuf::from("/tmp/proj")),
+            programs_copy: false,
             ..UiPrefs::default()
         };
         let v: serde_json::Value = serde_json::from_slice(&prefs_to_json(&p)).unwrap();
@@ -615,6 +623,7 @@ mod tests {
         assert_eq!(v["notifyOnStop"], "dismissed");
         assert_eq!(v["notifyOnPermission"], true);
         assert_eq!(v["lastWorkspace"], "/tmp/proj");
+        assert_eq!(v["programsCopy"], false);
         assert!(v.get("tabStyle").is_none());
         assert!(v.get("claudeRateLimitsEnabled").is_none());
         assert_eq!(prefs_from_json(&prefs_to_json(&p)).0, p);
@@ -649,7 +658,7 @@ mod tests {
         assert_eq!(u.claude_rate_limits_enabled, Tri::Unset);
         assert!(!u.notify_sound_enabled && u.bell_visual && !u.bell_sound);
         assert!(!u.option_as_alt, "Option types @ on a Swiss keyboard");
-        assert!(u.confirm_paste && u.notify_programs && u.kimbo_rests);
+        assert!(u.confirm_paste && u.notify_programs && u.programs_copy && u.kimbo_rests);
         assert_eq!(u.theme_picker_mode, ThemePickerMode::All);
         assert_eq!(u.last_workspace, None);
     }

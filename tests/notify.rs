@@ -677,3 +677,59 @@ async fn program_notification_from_the_watched_pane_is_quiet(cx: &mut TestAppCon
     assert_eq!(tab_badges(&mut vcx, handle), vec![None]);
     assert!(cx.shown_system_notifications().is_empty());
 }
+
+/// OSC 52 with the base64 of a text.
+fn osc52(base64: &str) -> String {
+    format!("printf '\\033]52;c;{base64}\\007'")
+}
+
+fn clipboard(vcx: &mut VisualTestContext) -> Option<String> {
+    vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+}
+
+/// A copy from a pane out of sight says so, in its own window, at most once
+/// in a while; the copies all arrive. One from the pane in front is quiet.
+#[gpui::test]
+async fn a_copy_from_a_hidden_tab_is_announced(cx: &mut TestAppContext) {
+    let _fx = install(cx, false);
+    let (b, mut bvcx) = open(cx).await;
+    let (a, mut vcx) = open(cx).await;
+    let pane = panes(&mut vcx, a, 0)[0].0;
+    // "one" in base64.
+    run_in(&mut vcx, a, (0, pane), &osc52("b25l"), "build");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("one"));
+    assert!(toasts(&mut vcx, a).is_empty(), "the user is looking at it");
+
+    a.update(&mut vcx, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    vcx.run_until_parked();
+    // "two" and "three" in base64.
+    run_in(&mut vcx, a, (0, pane), &osc52("dHdv"), "ran");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("two"));
+    let shown = toasts(&mut vcx, a);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].kind, ToastKind::Info);
+    assert_eq!(shown[0].message, "A program copied to the clipboard");
+    assert_eq!(shown[0].detail.as_deref(), Some("In tab build"));
+    assert!(toasts(&mut bvcx, b).is_empty(), "window B got a toast");
+    assert_eq!(tab_badges(&mut vcx, a), vec![None, None]);
+
+    let last = shown[0].id.0;
+    vcx.executor().advance_clock(Duration::from_secs(20));
+    run_in(&mut vcx, a, (0, pane), &osc52("dGhyZWU="), "again");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("three"));
+    let newer = |vcx: &mut VisualTestContext| toasts(vcx, a).iter().any(|t| t.id.0 > last);
+    assert!(!newer(&mut vcx), "said again within 30 seconds");
+    vcx.executor().advance_clock(Duration::from_secs(11));
+    run_in(&mut vcx, a, (0, pane), &osc52("dHdv"), "later");
+    assert!(newer(&mut vcx), "a later copy is announced");
+    assert!(cx.shown_system_notifications().is_empty());
+
+    // Switched off, a copy changes nothing and says nothing.
+    let last = toasts(&mut vcx, a).iter().map(|t| t.id.0).max();
+    vcx.executor().advance_clock(Duration::from_secs(31));
+    vcx.update(|_, cx| settings::update(cx, |s| s.prefs.programs_copy = false));
+    run_in(&mut vcx, a, (0, pane), &osc52("b25l"), "off");
+    assert_eq!(clipboard(&mut vcx).as_deref(), Some("two"));
+    assert!(toasts(&mut vcx, a).iter().all(|t| Some(t.id.0) <= last));
+}

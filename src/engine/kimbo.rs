@@ -205,6 +205,8 @@ impl KimboVtEngine {
                 Event::Title(t) => EngineEvent::Title(t),
                 Event::Cwd(c) => EngineEvent::Cwd(c),
                 Event::Bell => EngineEvent::Bell,
+                // It would only take away what the user copied.
+                Event::Clipboard { data, .. } if data.is_empty() => continue,
                 Event::Clipboard { target, data } => EngineEvent::Clipboard {
                     kind: clipboard_kind(target),
                     data,
