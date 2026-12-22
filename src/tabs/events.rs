@@ -169,7 +169,7 @@ impl Tabs {
 
     /// Whether the user is looking at `pane` of tab `ix`: it is the focused
     /// one of the tab in front of the key window.
-    fn watched(&self, ix: usize, pane: PaneId, window_active: bool) -> bool {
+    pub(crate) fn watched(&self, ix: usize, pane: PaneId, window_active: bool) -> bool {
         window_active && ix == self.tabs.active() && self.tabs[ix].panes.active() == pane
     }
 
@@ -191,8 +191,6 @@ impl Tabs {
         if self.watched(ix, pane, window_active) {
             return;
         }
-        let front = ix == self.tabs.active();
-        let focused = self.tabs[ix].panes.active() == pane;
         let (badge, title) = match turn.kind {
             TurnKind::Blocked => (Badge::Perm, "An agent is waiting for you"),
             TurnKind::Finished => (Badge::Stop, "An agent finished"),

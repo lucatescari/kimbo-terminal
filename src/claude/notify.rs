@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
+use kimbo_claude::notification::{asks, Ask};
 use kimbo_core::panes::PaneId;
 
 use super::monitor::ClaudeMonitor;
@@ -39,7 +40,7 @@ pub const MAX_SESSION_ID: usize = 128;
 pub enum NotifyKind {
     /// Claude finished its turn.
     Stop,
-    /// Claude's `Notification` hook (only permission requests paint).
+    /// Claude's `Notification` hook (only one that waits for the user paints).
     Notification,
 }
 
@@ -53,12 +54,14 @@ pub struct NotifyEvent {
     /// The hook's message, cleaned: no control or bidi characters, at
     /// most [`system_alert::MAX_TEXT_CHARS`] characters.
     pub message: Option<String>,
+    /// Claude's `notification_type`, when it sent one.
+    pub about: Option<String>,
 }
 
 /// Parses one line from the sidecar. `None` for anything else: not a JSON
 /// object, a missing or malformed session id, a kind other than `stop` or
-/// `notification`, a `ts` that is not a whole number, a `message` that is
-/// not a string.
+/// `notification`, a `ts` that is not a whole number, a `message` or `type`
+/// that is not a string.
 pub fn parse_event_line(line: &str) -> Option<NotifyEvent> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     let obj = v.as_object()?;
@@ -79,11 +82,16 @@ pub fn parse_event_line(line: &str) -> Option<NotifyEvent> {
         None | Some(serde_json::Value::Null) => None,
         Some(m) => Some(clean_text(m.as_str()?)),
     };
+    let about = match obj.get("type") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(t) => Some(t.as_str()?.to_string()),
+    };
     Some(NotifyEvent {
         session_id: session_id.to_string(),
         kind,
         ts,
         message,
+        about,
     })
 }
 
@@ -124,15 +132,15 @@ pub struct NotifyRouter {
 
 impl Global for NotifyRouter {}
 
-/// Claude's `Notification` hook fires for permission requests and for the
-/// 60 s idle ping; only a message that mentions permission paints.
-fn is_permission_request(message: Option<&str>) -> bool {
-    message.is_some_and(|m| m.to_lowercase().contains("permission"))
+impl NotifyEvent {
+    fn asks(&self) -> Option<Ask> {
+        asks(self.about.as_deref(), self.message.as_deref())
+    }
 }
 
 impl NotifyRouter {
     /// What `ev` paints, or `None` when it is dropped: its setting is
-    /// off; a notification that is not a permission request (before the
+    /// off; a notification with which Claude waits for nothing (before the
     /// coalesce map, so an idle ping never swallows a later stop); a stop
     /// within [`COALESCE_MS`] after a notification of the same session.
     pub fn route(&mut self, ev: &NotifyEvent, prefs: NotifyPrefs) -> Option<NotifyKind> {
@@ -145,9 +153,7 @@ impl NotifyRouter {
         }
         match ev.kind {
             NotifyKind::Notification => {
-                if !is_permission_request(ev.message.as_deref()) {
-                    return None;
-                }
+                ev.asks()?;
                 self.last_notification.insert(ev.session_id.clone(), ev.ts);
                 self.prune(ev.ts);
             }
@@ -222,7 +228,8 @@ fn alert(cx: &mut App) {
 /// not in front, a system notification (a click on it within
 /// [`system_alert::FOCUS_TTL`] focuses the pane) and, with the sound on, the alert
 /// sound, at most once per pane and kind every [`SYSTEM_ALERT_GAP`]. An
-/// unknown session paints nothing.
+/// unknown session paints nothing, and neither does a pane the user is
+/// looking at.
 ///
 /// Call it outside any window update (as the socket's drain does): inside
 /// one, that window is leased and the pane is not found. From a window's
@@ -243,14 +250,25 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         NotifyKind::Stop => Badge::Stop,
         NotifyKind::Notification => Badge::Perm,
     };
-    let Some(BadgedPane { label, folder: cwd }) = host::badge_pane(cx, window, pane, badge) else {
+    let Some(BadgedPane {
+        label,
+        folder: cwd,
+        in_front,
+    }) = host::badge_pane(cx, window, pane, badge)
+    else {
         return;
     };
+    if active && in_front {
+        return;
+    }
+    let headline = match (kind, ev.asks()) {
+        (NotifyKind::Stop, _) => "Claude finished",
+        (NotifyKind::Notification, Some(Ask::Answer)) => "Claude is waiting for you",
+        (NotifyKind::Notification, _) => "Claude needs permission",
+    };
     let mut toast = match kind {
-        NotifyKind::Stop => Toast::finished(format!("Claude finished in {label}")),
-        NotifyKind::Notification => {
-            Toast::needs_permission(format!("Claude needs permission in {label}"))
-        }
+        NotifyKind::Stop => Toast::finished(format!("{headline} in {label}")),
+        NotifyKind::Notification => Toast::needs_permission(format!("{headline} in {label}")),
     }
     .duration(TOAST_DURATION)
     // The window is being updated while its toast is clicked: focus once
@@ -271,16 +289,12 @@ pub fn deliver(cx: &mut App, ev: NotifyEvent) {
         return;
     }
     gate.0.insert((pane, kind), now);
-    let title = match kind {
-        NotifyKind::Stop => "Claude finished",
-        NotifyKind::Notification => "Claude needs permission",
-    };
     let body = match cwd {
         Some(cwd) => format!("{label} · {cwd}"),
         None => label,
     };
     let tag = format!("claude-{}-{}", pane.0, ev.ts).into();
-    system_alert::show(cx, pane, tag, title.into(), body);
+    system_alert::show(cx, pane, tag, headline.into(), body);
     if prefs.sound {
         alert(cx);
     }
@@ -302,6 +316,7 @@ mod tests {
             kind,
             ts,
             message: message.map(String::from),
+            about: None,
         }
     }
 

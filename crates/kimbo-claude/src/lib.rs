@@ -4,6 +4,7 @@
 #![warn(unreachable_pub)]
 #![warn(missing_debug_implementations)]
 
+pub mod notification;
 pub mod pricing;
 pub mod session;
 pub mod session_id;

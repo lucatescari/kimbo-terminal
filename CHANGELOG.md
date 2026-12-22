@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Claude's messages are clearer. You get none for the pane you are looking at. Kimbo now goes by what Claude says a message is about, not by its words, so questions from Claude's tools show up too.
 - Find starts at the match nearest the bottom of what is on screen, no longer at the oldest one.
 - ⌘F goes back to the search field when the find bar is open and you are in the terminal. In the search field it still closes the bar.
 - Kimbo looks for updates about once a day while it is open, not only after it starts, and tries again after some minutes when a check fails, for example because the Mac was offline. It tells you about each version once. "Auto-update" in Settings, About turns this off.

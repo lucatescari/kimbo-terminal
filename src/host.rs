@@ -36,6 +36,8 @@ pub struct BadgedPane {
     pub label: String,
     /// The last component of the pane's folder.
     pub folder: Option<String>,
+    /// It has the focus, in the tab in front and under no dialog.
+    pub in_front: bool,
 }
 
 /// The shell's answers. Each reads or acts on the open windows; a window

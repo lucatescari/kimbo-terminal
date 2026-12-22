@@ -685,6 +685,7 @@ mod notify_socket {
                 session_id: session.into(),
                 kind: HookKind::Stop,
                 message: None,
+                notification_type: None,
             },
             1234,
         )
@@ -743,6 +744,7 @@ mod notify_socket {
                 kind: NotifyKind::Stop,
                 ts: 1234,
                 message: None,
+                about: None,
             }
         );
     }
@@ -1264,6 +1266,8 @@ mod notify_socket {
         let (home, handle, mut vcx, session) = app_with_socket(cx).await;
         let path = socket_path(&home.0);
         assert!(path.exists(), "the socket is bound in the temp home");
+        // The pane has the focus: only a window in the background is told.
+        vcx.deactivate_window();
         send(&path, stop_line(&session).as_bytes()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

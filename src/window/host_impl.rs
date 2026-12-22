@@ -113,9 +113,14 @@ fn badge_pane(
                 .pane_info_for(ix, pane)
                 .and_then(|info| info.cwd)
                 .and_then(|cwd| cwd.file_name().map(|n| n.to_string_lossy().into_owned()));
+            let in_front = tabs.watched(ix, pane, true) && !root.dialog_open();
             root.tabs_mut().mark(ix, pane, badge);
             cx.notify();
-            Some(BadgedPane { label, folder })
+            Some(BadgedPane {
+                label,
+                folder,
+                in_front,
+            })
         })
         .ok()
         .flatten()

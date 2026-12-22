@@ -142,6 +142,7 @@ fn action(make: fn() -> Box<dyn Action>) -> CommandRun {
 /// The commands, in their groups and order.
 pub fn commands() -> Vec<PaletteCommand> {
     let mut all = pane_and_tab_commands();
+    all.extend(agent_commands());
     all.extend(kimbo_commands());
     all.extend(terminal_commands());
     all
@@ -248,6 +249,12 @@ fn pane_and_tab_commands() -> Vec<PaletteCommand> {
             None,
             action(|| Box::new(crate::PrevTab)),
         ),
+    ]
+}
+
+/// Listed under "Panes and tabs" too.
+fn agent_commands() -> Vec<PaletteCommand> {
+    vec![
         cmd(
             "waiting-agent",
             "Go to waiting agent",
