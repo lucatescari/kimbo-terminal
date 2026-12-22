@@ -7,15 +7,42 @@
 use std::collections::BTreeMap;
 
 use gpui::App;
+use kimbo_config::look::TerminalFont;
 
 use crate::data::DataPaths;
 use crate::keys::keymap;
 use crate::look;
 use crate::look::sources::{font_of, look_for, mascot_of, opacity_of, theme_for};
-use crate::settings::model::Settings;
+use crate::settings::model::{Settings, FONT_SIZE};
 use crate::settings::store;
 use crate::term_view::{TerminalLaunch, TerminalOptions};
 use crate::toast::ToastPosition;
+
+/// A step of the text size keys (⌘+, ⌘-, ⌘0).
+pub(crate) enum FontZoom {
+    In,
+    Out,
+    Reset,
+}
+
+/// One press of ⌘+ or ⌘-, in points.
+const ZOOM_STEP: f32 = 1.0;
+
+/// Changes the terminal font size in every window until the app quits. The
+/// settings keep theirs, which [`FontZoom::Reset`] and a change of the
+/// font size in Settings go back to.
+pub(crate) fn zoom_font(zoom: FontZoom, cx: &mut App) {
+    let shown = look::current(cx).font.clone();
+    let (min, max, _) = FONT_SIZE;
+    let size = match zoom {
+        FontZoom::In => (shown.size + ZOOM_STEP).min(max as f32),
+        FontZoom::Out => (shown.size - ZOOM_STEP).max(min as f32),
+        FontZoom::Reset => font_of(store::current(cx)).size,
+    };
+    if size != shown.size {
+        look::set_font(cx, TerminalFont { size, ..shown });
+    }
+}
 
 /// The shell new panes start: `None` (`$SHELL`) for an empty setting.
 pub(crate) fn shell_of(settings: &Settings) -> Option<String> {
@@ -65,8 +92,13 @@ pub(crate) fn apply(old: &Settings, new: &Settings, cx: &mut App) {
     if o.theme.name != n.theme.name {
         look::set_theme(cx, theme_for(&n.theme.name, data.as_ref()));
     }
-    if font_of(old) != font_of(new) {
-        look::set_font(cx, font_of(new));
+    let (old_font, mut font) = (font_of(old), font_of(new));
+    if old_font != font {
+        if old_font.size == font.size {
+            // Another family or line height: a zoomed size stays.
+            font.size = look::current(cx).font.size;
+        }
+        look::set_font(cx, font);
     }
     if old.prefs.background_opacity != new.prefs.background_opacity {
         look::set_opacity(cx, opacity_of(new));

@@ -723,6 +723,9 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                 vec![
                     item("Split Right", Some("cmd-d")),
                     item("Split Down", Some("cmd-shift-d")),
+                    item("Actual Size", Some("cmd-0")),
+                    item("Bigger Text", Some("cmd-+")),
+                    item("Smaller Text", Some("cmd--")),
                 ]
             ),
             (
@@ -739,6 +742,13 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
             ),
         ]
     );
+}
+
+/// The menus' items in order with their separators, and the OS actions of
+/// the Edit menu.
+#[gpui::test]
+fn menu_bar_groups_its_items(cx: &mut TestAppContext) {
+    install(cx);
     let s = |v: &[&str]| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
     assert_eq!(
         menu_shape(cx),
@@ -767,7 +777,17 @@ fn menu_bar_matches_today(cx: &mut TestAppContext) {
                 ])
             ),
             ("Edit".to_string(), s(&["Copy", "Paste", "Select All"])),
-            ("View".to_string(), s(&["Split Right", "Split Down"])),
+            (
+                "View".to_string(),
+                s(&[
+                    "Split Right",
+                    "Split Down",
+                    "-",
+                    "Actual Size",
+                    "Bigger Text",
+                    "Smaller Text"
+                ])
+            ),
             (
                 "Window".to_string(),
                 s(&[
@@ -834,6 +854,7 @@ async fn menu_items_without_a_handler_are_disabled(cx: &mut TestAppContext) {
         ("Close Tab", &kimbo::CloseTab),
         ("Split Right", &kimbo::SplitRight),
         ("Split Down", &kimbo::SplitDown),
+        ("Bigger Text", &kimbo::ZoomIn),
         ("Paste", &kimbo::Paste),
         ("Quit", &kimbo::Quit),
         ("Minimize", &kimbo::MinimizeWindow),

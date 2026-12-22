@@ -1986,6 +1986,63 @@ async fn preview_follows_the_settings(cx: &mut TestAppContext) {
     );
 }
 
+/// ⌘+, ⌘= and ⌘- change the text in both windows, hidden tabs included,
+/// and save nothing. ⌘0 brings the size of the settings back.
+#[gpui::test]
+async fn text_size_keys_zoom_every_pane_and_save_nothing(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx).await;
+    a.update(&mut vcx_a, |root, window, cx| root.new_tab(window, cx))
+        .unwrap();
+    let (b, mut vcx_b) = open(cx).await;
+    settle(&mut vcx_a);
+    wait_saved(&mut vcx_a);
+    let saves = saves_run(&mut vcx_a);
+    let mut shows = |vcx_a: &mut VisualTestContext, want: f32| {
+        draw(vcx_a);
+        draw(&mut vcx_b);
+        let mut sizes: Vec<f32> = pane_fonts(vcx_a, a).iter().map(|f| f.size).collect();
+        sizes.extend(pane_fonts(&mut vcx_b, b).iter().map(|f| f.size));
+        assert_eq!(sizes, [want; 3], "two tabs of A and one of B");
+    };
+    shows(&mut vcx_a, 12.5);
+    vcx_a.simulate_keystrokes("cmd-+");
+    shows(&mut vcx_a, 13.5);
+    vcx_a.simulate_keystrokes("cmd-=");
+    shows(&mut vcx_a, 14.5);
+    vcx_a.simulate_keystrokes("cmd--");
+    shows(&mut vcx_a, 13.5);
+
+    // The line height changes, the zoomed size stays.
+    vcx_a.update(|_, cx| kimbo::settings::update(cx, |s| s.config.font.line_height = 1.5));
+    settle(&mut vcx_a);
+    shows(&mut vcx_a, 13.5);
+    vcx_a.simulate_keystrokes("cmd-0");
+    shows(&mut vcx_a, 12.5);
+
+    // The limits are those of the settings: 8 and 40.
+    for _ in 0..40 {
+        vcx_a.simulate_keystrokes("cmd-+");
+    }
+    shows(&mut vcx_a, 40.0);
+    for _ in 0..40 {
+        vcx_a.simulate_keystrokes("cmd--");
+    }
+    shows(&mut vcx_a, 8.0);
+    assert_eq!(current_settings(&mut vcx_a).config.font.size, 12.5);
+    wait_saved(&mut vcx_a);
+    assert_eq!(
+        saves_run(&mut vcx_a),
+        saves + 1,
+        "only the line height was saved"
+    );
+
+    // A size chosen in Settings wins over the zoom.
+    vcx_a.update(|_, cx| kimbo::settings::update(cx, |s| s.config.font.size = 16.0));
+    settle(&mut vcx_a);
+    shows(&mut vcx_a, 16.0);
+}
+
 #[gpui::test]
 async fn bad_number_input_changes_nothing(cx: &mut TestAppContext) {
     install(cx);

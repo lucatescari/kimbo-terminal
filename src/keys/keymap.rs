@@ -15,7 +15,8 @@ use crate::data::DataPaths;
 use crate::keys::{registry, Chord, ACTIONS, RESERVED};
 use crate::{
     Copy, MinimizeWindow, Paste, SelectAll, SelectTab1, SelectTab2, SelectTab3, SelectTab4,
-    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen,
+    SelectTab5, SelectTab6, SelectTab7, SelectTab8, SelectTab9, ToggleFullscreen, ZoomIn, ZoomOut,
+    ZoomReset,
 };
 
 /// The sanitised overrides (id to canonical chord) and the chord every
@@ -196,6 +197,12 @@ fn fixed_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-c", Copy, None),
         KeyBinding::new("cmd-a", SelectAll, None),
+        // The menu shows an action's first binding. ⌘= is ⌘+ without Shift
+        // on a US keyboard.
+        KeyBinding::new("cmd-+", ZoomIn, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomReset, None),
     ]
 }
 

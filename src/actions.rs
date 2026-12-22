@@ -84,6 +84,12 @@ actions!(
         Copy,
         /// Select the focused terminal's whole buffer (Edit > Select All, ⌘A).
         SelectAll,
+        /// Bigger terminal text in every window (View > Bigger Text, ⌘+).
+        ZoomIn,
+        /// Smaller terminal text (View > Smaller Text, ⌘-).
+        ZoomOut,
+        /// The text size of the settings again (View > Actual Size, ⌘0).
+        ZoomReset,
         /// Show the About panel (Kimbo > About).
         About,
         /// Bring every Kimbo window forward, the one in front staying in
