@@ -242,7 +242,10 @@ impl Core {
                 });
             }
             Command::ConEmuProgressReport(report) => self.events.push(Event::Progress(report)),
-            Command::ProgramStatus(report) => self.events.push(Event::ProgramStatus(report)),
+            Command::ProgramStatus(report) => {
+                self.status_reported = true;
+                self.events.push(Event::ProgramStatus(report));
+            }
             Command::ProgramStatusQuery(terminator) => self.answer_status_query(terminator),
             Command::MouseShape(name) => {
                 let shape = if name.is_empty() {
@@ -982,7 +985,7 @@ mod tests {
     #[test]
     fn a_status_report_is_an_event_and_sends_nothing_back() {
         let mut t = Terminal::new(20, 5, Config::default());
-        t.feed(b"\x1b]7501;state=working:id=a\x1b\\\x1b]7501;state=nonsense\x07\x1bc");
+        t.feed(b"\x1b]7501;state=working:id=a\x1b\\\x1b]7501;state=nonsense\x07\x1bc\x1bc");
         let reports: Vec<StatusReport> = t
             .drain_events()
             .filter_map(|e| match e {

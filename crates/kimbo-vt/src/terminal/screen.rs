@@ -461,9 +461,11 @@ impl Core {
             state: ProgressState::Remove,
             progress: None,
         }));
-        self.events.push(Event::ProgramStatus(StatusReport::Clear {
-            id: String::new(),
-        }));
+        if std::mem::take(&mut self.status_reported) {
+            self.events.push(Event::ProgramStatus(StatusReport::Clear {
+                id: String::new(),
+            }));
+        }
         self.region = Region::full(self.cols(), self.rows());
         self.reset_cursor_style();
         // The palette goes back to its defaults; the dynamic colours (OSC 10
