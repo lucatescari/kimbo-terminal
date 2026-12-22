@@ -238,8 +238,8 @@ fn link_toast(action: &LinkAction) -> Option<Toast> {
 }
 
 impl TerminalView {
-    /// The folder relative paths in this pane resolve against (OSC 7, else
-    /// the polled cwd). Its tab sets it whenever that changes.
+    /// The folder relative paths in this pane resolve against (the
+    /// polled cwd, else OSC 7). Its tab sets it whenever that changes.
     pub fn set_link_cwd(&mut self, cwd: Option<PathBuf>) {
         self.links.cwd = cwd;
     }

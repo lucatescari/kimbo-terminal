@@ -671,6 +671,15 @@ mod tests {
         set_folder(&mut vcx, None);
         assert_eq!(label(&mut vcx), "sh", "no title, no cwd: the shell");
 
+        handle
+            .update(&mut vcx, |root, _, _| {
+                let panes = &mut root.tabs_mut().tabs[0].panes;
+                let focused = panes.active();
+                panes.slot_mut(focused).unwrap().osc7 = Some("/srv/reported".into());
+            })
+            .unwrap();
+        assert_eq!(label(&mut vcx), "reported", "OSC 7 when nothing else says");
+
         set_folder(&mut vcx, Some("/Users/someone/demo-app"));
         assert_eq!(label(&mut vcx), "demo-app", "the cwd's basename");
 

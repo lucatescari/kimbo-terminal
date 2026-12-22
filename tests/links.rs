@@ -97,7 +97,7 @@ fn forget_later(cx: &mut TestAppContext, dir: &Path) {
     cx.update(|cx| cx.global_mut::<TempDirs>().0.push(dir));
 }
 
-/// A printf format that sets the pane's cwd to `dir` (OSC 7).
+/// A printf format that reports `dir` as the pane's folder (OSC 7).
 fn osc7(dir: &Path) -> String {
     format!("\\033]7;file://localhost{}\\033\\\\", dir.display())
 }
@@ -148,11 +148,12 @@ fn wait_row(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, row: usize
 /// Draws frames until the view knows `dir` as its cwd (the OSC 7 reached
 /// the tab, which pushed it to the view).
 fn wait_cwd(vcx: &mut VisualTestContext, view: &Entity<TerminalView>, dir: &Path) {
+    let dir = canonical(dir);
     let deadline = Instant::now() + OUTPUT_WAIT;
     loop {
         draw(vcx);
         let cwd = vcx.update(|_, cx| view.read(cx).link_cwd().cloned());
-        if cwd.as_deref() == Some(dir) {
+        if cwd.as_deref().map(canonical).as_ref() == Some(&dir) {
             return;
         }
         assert!(Instant::now() < deadline, "the cwd stayed {cwd:?}");
@@ -310,7 +311,7 @@ async fn hostile_osc8_links_open_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// A path that exists links (against the pane's OSC 7 cwd), one that does
+/// A path that exists links (against the pane's folder), one that does
 /// not does not; ⌘-click opens it, ⌘⇧-click reveals it.
 #[gpui::test]
 async fn existing_paths_link_missing_paths_do_not(cx: &mut TestAppContext) {
@@ -319,10 +320,11 @@ async fn existing_paths_link_missing_paths_do_not(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::write(cwd.join("a.txt"), "a").unwrap();
     let real = canonical(&cwd.join("a.txt"));
-    // A second app run with the OSC 7 in front of the text.
+    // A second app run, in that folder.
     cx.update(|cx| {
         let mut launch = cx.global::<TerminalLaunch>().clone();
-        launch.pane.command.as_mut().unwrap()[3] = format!("{}open a.txt and b.txt", osc7(&cwd));
+        launch.pane.cwd = Some(cwd.clone());
+        launch.pane.command.as_mut().unwrap()[3] = "open a.txt and b.txt".into();
         cx.set_global(launch);
     });
     let (_handle, mut vcx, view) = open(cx).await;
@@ -347,6 +349,33 @@ async fn existing_paths_link_missing_paths_do_not(cx: &mut TestAppContext) {
     assert_eq!(action(cx), Some(LinkAction::Revealed(real)));
 }
 
+/// Output that names another folder does not decide which file a relative
+/// path opens: the one in the shell's own folder does.
+#[gpui::test]
+async fn a_reported_folder_does_not_redirect_links(cx: &mut TestAppContext) {
+    let probe = install(cx, "");
+    let own = probe.home.join("own");
+    let other = probe.home.join("other");
+    for dir in [&own, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+    }
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.cwd = Some(own.clone());
+        launch.pane.command.as_mut().unwrap()[3] = format!("{}open a.txt", osc7(&other));
+        cx.set_global(launch);
+    });
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, 0, "open a.txt");
+    draw(&mut vcx);
+    hover(&mut vcx, &view, 5, 0);
+    assert_eq!(
+        hovered(&mut vcx, &view),
+        Some(LinkTarget::Path(canonical(&own.join("a.txt"))))
+    );
+}
+
 /// A bare file name not in the cwd is found in ~/Downloads.
 #[gpui::test]
 async fn bare_filename_found_in_downloads(cx: &mut TestAppContext) {
@@ -358,7 +387,8 @@ async fn bare_filename_found_in_downloads(cx: &mut TestAppContext) {
     std::fs::write(downloads.join("shot.png"), "png").unwrap();
     cx.update(|cx| {
         let mut launch = cx.global::<TerminalLaunch>().clone();
-        launch.pane.command.as_mut().unwrap()[3] = format!("{}see shot.png", osc7(&elsewhere));
+        launch.pane.cwd = Some(elsewhere.clone());
+        launch.pane.command.as_mut().unwrap()[3] = "see shot.png".into();
         cx.set_global(launch);
     });
     let (_handle, mut vcx, view) = open(cx).await;
@@ -426,7 +456,8 @@ async fn deleted_file_is_not_opened(cx: &mut TestAppContext) {
     std::fs::write(cwd.join("x.txt"), "x").unwrap();
     cx.update(|cx| {
         let mut launch = cx.global::<TerminalLaunch>().clone();
-        launch.pane.command.as_mut().unwrap()[3] = format!("{}x.txt here", osc7(&cwd));
+        launch.pane.cwd = Some(cwd.clone());
+        launch.pane.command.as_mut().unwrap()[3] = "x.txt here".into();
         cx.set_global(launch);
     });
     let (_handle, mut vcx, view) = open(cx).await;
@@ -583,7 +614,8 @@ async fn image_pane(
     let real = canonical(&cwd.join(name));
     cx.update(|cx| {
         let mut launch = cx.global::<TerminalLaunch>().clone();
-        launch.pane.command.as_mut().unwrap()[3] = format!("{}{name} here", osc7(&cwd));
+        launch.pane.cwd = Some(cwd.clone());
+        launch.pane.command.as_mut().unwrap()[3] = format!("{name} here");
         cx.set_global(launch);
     });
     let (handle, mut vcx, view) = open(cx).await;
@@ -727,7 +759,8 @@ async fn path_in_a_claude_code_row_links(cx: &mut TestAppContext) {
     let real = canonical(&cwd.join("src/main.rs"));
     cx.update(|cx| {
         let mut launch = cx.global::<TerminalLaunch>().clone();
-        launch.pane.command.as_mut().unwrap()[3] = format!("{}* Update(src/main.rs)", osc7(&cwd));
+        launch.pane.cwd = Some(cwd.clone());
+        launch.pane.command.as_mut().unwrap()[3] = "* Update(src/main.rs)".into();
         cx.set_global(launch);
     });
     let (_handle, mut vcx, view) = open(cx).await;
