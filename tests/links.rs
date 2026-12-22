@@ -715,3 +715,28 @@ async fn broken_image_is_not_read_again_soon(cx: &mut TestAppContext) {
     assert_eq!(loads(&mut vcx, &view), 2, "read again after 5 s");
     assert_eq!(preview(&mut vcx, &view), None);
 }
+
+/// Claude Code's tool row: the path inside it links, and only the path is
+/// underlined.
+#[gpui::test]
+async fn path_in_a_claude_code_row_links(cx: &mut TestAppContext) {
+    let probe = install(cx, "");
+    let cwd = probe.home.join("work");
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
+    std::fs::write(cwd.join("src/main.rs"), "fn main() {}").unwrap();
+    let real = canonical(&cwd.join("src/main.rs"));
+    cx.update(|cx| {
+        let mut launch = cx.global::<TerminalLaunch>().clone();
+        launch.pane.command.as_mut().unwrap()[3] = format!("{}* Update(src/main.rs)", osc7(&cwd));
+        cx.set_global(launch);
+    });
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, 0, "* Update(src/main.rs)");
+    wait_cwd(&mut vcx, &view, &cwd);
+
+    hover(&mut vcx, &view, 12, 0);
+    assert_eq!(hovered(&mut vcx, &view), Some(LinkTarget::Path(real)));
+    assert_eq!(runs(&mut vcx, &view), vec![(0, 9, 19)], "src/main.rs");
+    hover(&mut vcx, &view, 4, 0);
+    assert_eq!(hovered(&mut vcx, &view), None, "Update is no link");
+}

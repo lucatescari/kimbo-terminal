@@ -1,11 +1,12 @@
-//! The folder a shell reports with OSC 7, where a new pane starts.
+//! `file://` URLs: the folder a shell reports with OSC 7, and the files
+//! programs link to with OSC 8.
 
 use std::path::PathBuf;
 
-/// The path in an OSC 7 value (`file://host/path`). Only `file://` URLs
+/// The path in `file://host/path`. Only `file://` URLs
 /// count; the host is ignored; the path must start with `/` and is
 /// percent-decoded (bytes first, then lossy UTF-8).
-fn osc7_path(value: &str) -> Option<PathBuf> {
+fn url_path(value: &str) -> Option<PathBuf> {
     let rest = value.strip_prefix("file://")?;
     let path = &rest[rest.find('/')?..];
     let bytes = path.as_bytes();
@@ -26,17 +27,17 @@ fn osc7_path(value: &str) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf8_lossy(&out).into_owned()))
 }
 
-/// [`osc7_path`] for a folder on this Mac only: `None` when the URL names
+/// [`url_path`] for something on this Mac only: `None` when the URL names
 /// another host (a shell over ssh reports the remote folder). An empty
 /// host, `localhost` and this machine's name (with or without its domain,
 /// any case) are local.
-pub fn local_osc7_path(value: &str) -> Option<PathBuf> {
+pub fn local_path(value: &str) -> Option<PathBuf> {
     let rest = value.strip_prefix("file://")?;
     let host = &rest[..rest.find('/')?];
     if !is_local_host(host, this_host()) {
         return None;
     }
-    osc7_path(value)
+    url_path(value)
 }
 
 fn is_local_host(host: &str, this: &str) -> bool {
@@ -72,18 +73,18 @@ mod tests {
 
     #[test]
     fn remote_osc7_hosts_are_ignored() {
-        assert_eq!(local_osc7_path("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(local_path("file:///tmp"), Some(PathBuf::from("/tmp")));
         assert_eq!(
-            local_osc7_path("file://LocalHost/tmp"),
+            local_path("file://LocalHost/tmp"),
             Some(PathBuf::from("/tmp"))
         );
         let me = this_host();
         assert!(!me.is_empty(), "gethostname gave nothing");
         assert_eq!(
-            local_osc7_path(&format!("file://{me}/tmp")),
+            local_path(&format!("file://{me}/tmp")),
             Some(PathBuf::from("/tmp"))
         );
-        assert_eq!(local_osc7_path("file://remotehost.example/tmp"), None);
+        assert_eq!(local_path("file://remotehost.example/tmp"), None);
         assert!(is_local_host("mac.local", "Mac"));
         assert!(is_local_host("MAC", "mac.local"));
         assert!(!is_local_host("other", "mac.local"));
@@ -91,26 +92,26 @@ mod tests {
     }
 
     #[test]
-    fn osc7_path_decodes_file_urls() {
+    fn url_path_decodes_file_urls() {
         assert_eq!(
-            osc7_path("file://host/Users/a/my%20dir"),
+            url_path("file://host/Users/a/my%20dir"),
             Some(PathBuf::from("/Users/a/my dir"))
         );
-        assert_eq!(osc7_path("file:///tmp"), Some(PathBuf::from("/tmp")));
-        assert_eq!(osc7_path("file://h/"), Some(PathBuf::from("/")));
-        assert_eq!(osc7_path("http://x/y"), None);
-        assert_eq!(osc7_path(""), None);
-        assert_eq!(osc7_path("file://host"), None);
-        assert_eq!(osc7_path("/plain/path"), None);
+        assert_eq!(url_path("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(url_path("file://h/"), Some(PathBuf::from("/")));
+        assert_eq!(url_path("http://x/y"), None);
+        assert_eq!(url_path(""), None);
+        assert_eq!(url_path("file://host"), None);
+        assert_eq!(url_path("/plain/path"), None);
     }
 
     #[test]
-    fn osc7_path_decodes_utf8_and_keeps_stray_percent() {
+    fn url_path_decodes_utf8_and_keeps_stray_percent() {
         assert_eq!(
-            osc7_path("file://h/a/%C3%A9"),
+            url_path("file://h/a/%C3%A9"),
             Some(PathBuf::from("/a/\u{e9}"))
         );
-        assert_eq!(osc7_path("file://h/a%"), Some(PathBuf::from("/a%")));
-        assert_eq!(osc7_path("file://h/a%zz"), Some(PathBuf::from("/a%zz")));
+        assert_eq!(url_path("file://h/a%"), Some(PathBuf::from("/a%")));
+        assert_eq!(url_path("file://h/a%zz"), Some(PathBuf::from("/a%zz")));
     }
 }

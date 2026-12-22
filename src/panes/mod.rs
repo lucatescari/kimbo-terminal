@@ -3,7 +3,6 @@
 //! testable. [`PaneGroup`] is one tab's panes: that tree, one
 //! [`TerminalView`] (one shell) per leaf, and the focused leaf.
 
-mod cwd;
 mod geometry;
 pub(crate) mod render;
 
@@ -17,7 +16,6 @@ use gpui::{App, Entity, Subscription, Task};
 use crate::tabs::Badge;
 use crate::term_view::TerminalView;
 
-pub use cwd::local_osc7_path;
 pub use geometry::{dragged_ratio, predicted_grid};
 pub use kimbo_core::panes::{Node, PaneId, PaneLayout, PaneTree, Split, SplitDirection, SplitId};
 

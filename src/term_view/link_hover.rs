@@ -33,11 +33,12 @@ use super::row_cache::{cell_colors, with_alpha};
 use super::TerminalView;
 use crate::engine::{CellWidth, RowId, TerminalEngine};
 use crate::links::chain::{detect_chains, ContinuationChain, CHAIN_SPAN};
-use crate::links::open::{activate, LinkTarget, PathResolver};
+use crate::links::open::{activate, LinkAction, LinkTarget, PathResolver};
 use crate::links::paths::{detect_paths, PathCandidate};
 use crate::links::resolve::{resolve_in, PathCache, PathKey};
 use crate::links::url::find_urls;
 use crate::look::metrics::{LINK_UNDERLINE, LINK_UNDERLINE_FROM_BOTTOM};
+use crate::notice::{self, Toast};
 use kimbo_core::text::MAX_WRAP_ROWS;
 use kimbo_core::text::{anchor, locate, logical_line, row_line, GridPoint, LogicalLine, TextPoint};
 
@@ -222,6 +223,18 @@ fn to_text_runs(
     runs.iter()
         .map(|(a, b)| Some((anchor(engine, *a)?, anchor(engine, *b)?)))
         .collect()
+}
+
+/// What to say after a click that did not simply open its link.
+fn link_toast(action: &LinkAction) -> Option<Toast> {
+    match action {
+        LinkAction::ShownInstead(_) => Some(
+            Toast::info("Shown in Finder")
+                .detail("This is a program. Open it from Finder if you want to run it."),
+        ),
+        LinkAction::Refused(_) => Some(Toast::info("Kimbo can't open this link")),
+        LinkAction::OpenedUrl(_) | LinkAction::OpenedPath(_) | LinkAction::Revealed(_) => None,
+    }
 }
 
 impl TerminalView {
@@ -688,7 +701,7 @@ impl TerminalView {
             return false;
         }
         let target = link.target.clone();
-        let reveal = event.modifiers.shift && matches!(target, LinkTarget::Path(_));
+        let reveal = event.modifiers.shift && target.is_file();
         self.links.press = Some(LinkPress {
             target,
             cell,
@@ -715,7 +728,16 @@ impl TerminalView {
                 .as_ref()
                 .is_some_and(|l| l.target == press.target);
         if same {
-            activate(press.target, press.reveal, cx);
+            activate(
+                press.target,
+                press.reveal,
+                Box::new(|action, cx| {
+                    if let Some(toast) = link_toast(action) {
+                        notice::show(cx, toast);
+                    }
+                }),
+                cx,
+            );
         }
         true
     }

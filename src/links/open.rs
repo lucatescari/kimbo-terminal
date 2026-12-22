@@ -1,14 +1,15 @@
-//! Opening a link the user ⌘-clicked: URLs through the scheme gate (every
-//! `file:` URL is refused: an OSC 8 label hides its
-//! target, so it could launch an app or script behind innocent text), paths
-//! resolved again off the UI thread and only within the opener scope.
+//! Opening a link the user ⌘-clicked: URLs through the scheme gate, a
+//! `file://` URL of this Mac as the path it names, and paths
+//! resolved again off the UI thread and only within the opener scope. A
+//! file that would run when opened is shown in Finder instead.
 //! Link text never reaches a shell: gpui hands it to the system opener.
 
 use std::path::PathBuf;
 
 use gpui::{App, AsyncApp, Global};
 
-use super::resolve::{may_open, resolve_in};
+use super::file_url::local_path;
+use super::resolve::{is_program, may_open, resolve_in};
 use super::scheme::{is_allowed_uri, trimmable};
 
 /// The home directory path resolution and the opener scope use. `run`
@@ -37,12 +38,32 @@ pub enum LinkTarget {
     Path(PathBuf),
 }
 
+impl LinkTarget {
+    /// The `file:` URL a program linked its text to, without the control
+    /// characters around it.
+    fn file_url(&self) -> Option<&str> {
+        let LinkTarget::Url(url) = self else {
+            return None;
+        };
+        let url = url.trim_matches(trimmable);
+        let scheme = url.get(..5)?;
+        scheme.eq_ignore_ascii_case("file:").then_some(url)
+    }
+
+    /// Whether it names a file, which Finder can show.
+    pub fn is_file(&self) -> bool {
+        matches!(self, LinkTarget::Path(_)) || self.file_url().is_some()
+    }
+}
+
 /// What became of the last activation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkAction {
     OpenedUrl(String),
     OpenedPath(PathBuf),
     Revealed(PathBuf),
+    /// A program: shown in Finder, not run.
+    ShownInstead(PathBuf),
     Refused(String),
 }
 
@@ -57,7 +78,11 @@ pub fn last_link_action(cx: &App) -> Option<LinkAction> {
         .and_then(|last| last.0.clone())
 }
 
-fn record(action: LinkAction, cx: &mut App) {
+/// Told what became of a click, once that is known.
+pub type OnDone = Box<dyn FnOnce(&LinkAction, &mut App)>;
+
+fn record(action: LinkAction, done: OnDone, cx: &mut App) {
+    done(&action, cx);
     match &action {
         LinkAction::Refused(why) => log::warn!("link refused: {why}"),
         other => log::info!("link: {other:?}"),
@@ -68,24 +93,30 @@ fn record(action: LinkAction, cx: &mut App) {
 /// Opens `target`. A URL must pass the scheme gate. A path is resolved
 /// again on the background executor (it may have gone since the hover),
 /// must lie within the opener scope, and is then revealed in Finder when
-/// `reveal`, else opened in its default app.
-pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
+/// `reveal` or when it is a program, else opened in its default app.
+/// `done` hears the outcome.
+pub fn activate(target: LinkTarget, reveal: bool, done: OnDone, cx: &mut App) {
+    let target = match target.file_url() {
+        Some(url) => match local_path(url) {
+            Some(path) => LinkTarget::Path(path),
+            None => {
+                let why = format!("not a file on this Mac: {url}");
+                return record(LinkAction::Refused(why), done, cx);
+            }
+        },
+        None => target,
+    };
     match target {
         LinkTarget::Url(url) => {
             let trimmed = url.trim_matches(trimmable);
-            if trimmed
-                .get(..5)
-                .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
-            {
-                return record(LinkAction::Refused(format!("file URL refused: {url}")), cx);
-            }
             if is_allowed_uri(trimmed) {
                 let opened = trimmed.to_owned();
                 cx.open_url(&opened);
-                record(LinkAction::OpenedUrl(opened), cx);
+                record(LinkAction::OpenedUrl(opened), done, cx);
             } else {
                 record(
                     LinkAction::Refused(format!("scheme not allowed: {url}")),
+                    done,
                     cx,
                 );
             }
@@ -99,6 +130,7 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
             if from_home && home.is_none() {
                 return record(
                     LinkAction::Refused(format!("no home folder for {shown}")),
+                    done,
                     cx,
                 );
             }
@@ -111,22 +143,28 @@ pub fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
                 }
                 resolve_in(raw, None, home.as_deref(), false)
                     .filter(|real| may_open(real, home.as_deref()))
+                    .map(|real| (is_program(&real), real))
             });
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let resolved = check.await;
                 cx.update(|cx| match resolved {
-                    Some(real) if reveal => {
+                    Some((_, real)) if reveal => {
                         reveal_path(&real, cx);
-                        record(LinkAction::Revealed(real), cx);
+                        record(LinkAction::Revealed(real), done, cx);
                     }
-                    Some(real) => {
+                    Some((true, real)) => {
+                        reveal_path(&real, cx);
+                        record(LinkAction::ShownInstead(real), done, cx);
+                    }
+                    Some((false, real)) => {
                         cx.open_with_system(&real);
-                        record(LinkAction::OpenedPath(real), cx);
+                        record(LinkAction::OpenedPath(real), done, cx);
                     }
                     None => record(
                         LinkAction::Refused(format!(
                             "missing or outside the opener scope: {shown}"
                         )),
+                        done,
                         cx,
                     ),
                 })
@@ -159,7 +197,81 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// Every `file:` URL is refused; only http, https, mailto and tel open.
+    fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
+        super::activate(target, reveal, Box::new(|_, _| {}), cx);
+    }
+
+    /// A name that looks like a document may lead to a script or an app.
+    #[gpui::test]
+    fn a_click_never_starts_a_program(cx: &mut TestAppContext) {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let home = TempDir::new("program-home");
+        let at = |name: &str| home.path().join(name);
+        std::fs::write(at("setup.command"), "#!/bin/sh\n").unwrap();
+        symlink(at("setup.command"), at("README.md")).unwrap();
+        std::fs::create_dir(at("Notes.app")).unwrap();
+        std::fs::write(at("install"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(at("install"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        cx.update(|cx| {
+            cx.set_global(PathResolver {
+                home: Some(home.path().to_path_buf()),
+            })
+        });
+        for (name, real) in [
+            ("README.md", "setup.command"),
+            ("Notes.app", "Notes.app"),
+            ("install", "install"),
+        ] {
+            cx.update(|cx| activate(LinkTarget::Path(at(name)), false, cx));
+            cx.run_until_parked();
+            assert_eq!(cx.opened_path(), None, "{name} was opened");
+            assert_eq!(
+                cx.update(|cx| last_link_action(cx)),
+                Some(LinkAction::ShownInstead(at(real).canonicalize().unwrap())),
+                "{name}"
+            );
+        }
+    }
+
+    /// `ls --hyperlink`, eza and Claude Code link file names this way.
+    #[gpui::test]
+    fn a_file_url_opens_like_the_path_it_names(cx: &mut TestAppContext) {
+        let home = TempDir::new("fileurl-open");
+        let file = home.path().join("my note.txt");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::write(home.path().join("setup.command"), "x").unwrap();
+        let real = file.canonicalize().unwrap();
+        cx.update(|cx| {
+            cx.set_global(PathResolver {
+                home: Some(home.path().to_path_buf()),
+            })
+        });
+        let h = home.path().display();
+        for url in [
+            format!("file://{h}/my%20note.txt"),
+            format!("file://localhost{h}/my%20note.txt"),
+        ] {
+            assert!(LinkTarget::Url(url.clone()).is_file());
+            cx.update(|cx| activate(LinkTarget::Url(url.clone()), false, cx));
+            cx.run_until_parked();
+            assert_eq!(
+                cx.update(|cx| last_link_action(cx)),
+                Some(LinkAction::OpenedPath(real.clone())),
+                "{url}"
+            );
+        }
+        let program = LinkTarget::Url(format!("file://{h}/setup.command"));
+        cx.update(|cx| activate(program, false, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.opened_path(), Some(real), "the script did not open");
+        assert!(matches!(
+            cx.update(|cx| last_link_action(cx)),
+            Some(LinkAction::ShownInstead(_))
+        ));
+    }
+
+    /// A `file:` URL reaches no further than a printed path, and no other
+    /// computer.
     #[gpui::test]
     fn file_urls_are_scoped_like_paths(cx: &mut TestAppContext) {
         let home = TempDir::new("fileurl-home");
@@ -187,9 +299,9 @@ mod tests {
         let climb = format!("file://{h}/..%2F..%2F..%2F..%2F..%2F..%2F..%2F..%2Fetc/hosts");
         for url in [
             "file:///etc/hosts".to_string(),
-            format!("file://{}", file.display()),
-            format!("file://localhost{}", file.display()),
-            format!("file://LOCALHOST{}", file.display()),
+            format!("file://elsewhere.example{}", file.display()),
+            format!("file:{}", file.display()),
+            format!("file://{}/gone.txt", home.path().display()),
             "file://127.0.0.1/etc/hosts".to_string(),
             "file:/etc/hosts".to_string(),
             "file:etc/hosts".to_string(),
