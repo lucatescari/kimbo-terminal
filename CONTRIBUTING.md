@@ -26,7 +26,7 @@ Both variables are needed: macOS reads the home folder from `CFFIXED_USER_HOME` 
 - `crates/kimbo-vt` is the terminal engine. `crates/kimbo-config` reads and writes the config file and resolves themes into tokens.
 - `assets/` is compiled into the binary. `packaging/` is what the app bundle needs around it.
 
-Build new UI from the kit in `src/ui/` and the tokens in `src/look/`, not from raw colours and sizes, so every theme works.
+Build new UI from the kit in `src/ui/` and the tokens in `src/look/`, not from raw colours and sizes, so every theme works. [AGENTS.md](AGENTS.md) says which layer each part of a new feature belongs to; `cargo xtask layers` and `cargo xtask structure` check it.
 
 ## Tests
 

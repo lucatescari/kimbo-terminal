@@ -1,9 +1,9 @@
 //! Title bar and traffic light colours.
 
-use gpui::{rgb, rgba, Rgba};
+use gpui::Rgba;
 
 use super::geometry::TrafficLight;
-use crate::look::{Look, TokenKey};
+use crate::look::{system, Look, TokenKey};
 
 /// A light's fill. Unfocused: the look's `fg` at 12 %. Focused: the
 /// `active` token at rest (the boards' grey) and the macOS colours while
@@ -19,9 +19,9 @@ pub fn light_color(light: TrafficLight, focused: bool, hovered_group: bool, look
         return look.rgba(TokenKey::Active);
     }
     match light {
-        TrafficLight::Close => rgb(0xff5f57),
-        TrafficLight::Minimize => rgb(0xfebc2e),
-        TrafficLight::Zoom => rgb(0x28c840),
+        TrafficLight::Close => system::close_light(),
+        TrafficLight::Minimize => system::minimize_light(),
+        TrafficLight::Zoom => system::zoom_light(),
     }
 }
 
@@ -32,7 +32,7 @@ pub fn light_ring(focused: bool, hovered_group: bool, look: &Look) -> Option<Rgb
     match (focused, hovered_group) {
         (false, _) => None,
         (true, false) => Some(look.rgba(TokenKey::LineStrong)),
-        (true, true) => Some(rgba(0x00000033)),
+        (true, true) => Some(system::light_rim()),
     }
 }
 
@@ -71,6 +71,7 @@ pub fn brighten(c: Rgba, factor: f32) -> Rgba {
 mod tests {
     use super::*;
     use crate::look::Color;
+    use gpui::{rgb, rgba};
     use kimbo_config::look::builtin;
 
     fn look(slug: &str, opacity: f32) -> Look {

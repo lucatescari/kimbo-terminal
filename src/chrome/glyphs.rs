@@ -3,14 +3,14 @@
 //! light, so one SVG unit is one logical pixel.
 
 use gpui::{
-    point, px, rgba, Bounds, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point,
-    Result, Rgba, StrokeOptions,
+    point, px, Bounds, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, Result,
+    Rgba, StrokeOptions,
 };
 
 use super::geometry::TrafficLight;
 
 pub fn glyph_color() -> Rgba {
-    rgba(0x0000008c)
+    crate::look::system::light_glyph()
 }
 
 /// Stroke width of the close and minimize glyphs, logical pixels.

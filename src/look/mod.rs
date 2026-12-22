@@ -13,6 +13,7 @@ pub mod icons;
 pub mod metrics;
 pub mod skin;
 pub mod sources;
+pub mod system;
 pub mod text;
 pub mod ui;
 use crate::themes::builtin::{builtin, BUILTIN_SLUGS};

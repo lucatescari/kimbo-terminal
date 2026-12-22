@@ -465,7 +465,7 @@ fn tab<V: 'static>(
     // The dragged tab lifts.
     .when(dragging, |el| {
         el.opacity(DRAGGED_OPACITY).shadow(vec![BoxShadow {
-            color: gpui::hsla(0.0, 0.0, 0.0, DRAGGED_SHADOW_ALPHA),
+            color: crate::look::system::shadow(DRAGGED_SHADOW_ALPHA),
             offset: point(px(0.0), px(DRAGGED_SHADOW_Y)),
             blur_radius: px(DRAGGED_SHADOW_BLUR),
             spread_radius: px(0.0),

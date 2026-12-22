@@ -155,6 +155,10 @@ fn steps(scope: &Scope, options: &Options, test_targets: &[String], deny: bool) 
         "comments",
         cmd::strings(&["cargo", "xtask", "comments"]),
     ));
+    steps.push(Step::new(
+        "structure",
+        cmd::strings(&["cargo", "xtask", "structure"]),
+    ));
     if scope.includes_root() {
         steps.push(Step::new(
             "data-rule",
@@ -361,6 +365,7 @@ mod tests {
                 "fmt",
                 "clippy",
                 "comments",
+                "structure",
                 "data-rule",
                 "data-rule-test",
                 "layers",
@@ -371,12 +376,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            steps[6].argv.join(" "),
+            steps[7].argv.join(" "),
             "cargo test -p kimbo --no-run --lib --test tabs --test pane --test theme_pixels"
         );
         let joined = |c: &[Vec<String>]| c.iter().map(|a| a.join(" ")).collect::<Vec<_>>();
         assert_eq!(
-            joined(&steps[6].side_by_side),
+            joined(&steps[7].side_by_side),
             [
                 "cargo test -p kimbo --lib",
                 "cargo test -p kimbo --test tabs",
@@ -384,12 +389,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            joined(&steps[6].alone),
+            joined(&steps[7].alone),
             ["cargo test -p kimbo --test pane"],
             "the timed target has the machine to itself"
         );
         assert_eq!(
-            steps[7].argv.join(" "),
+            steps[8].argv.join(" "),
             "cargo test --no-fail-fast --workspace --exclude kimbo"
         );
     }
@@ -442,6 +447,7 @@ mod tests {
                 "fmt",
                 "clippy",
                 "comments",
+                "structure",
                 "data-rule",
                 "data-rule-test",
                 "layers"
@@ -459,6 +465,7 @@ mod tests {
                 "fmt",
                 "clippy",
                 "comments",
+                "structure",
                 "tests: crates and tools",
                 "fuzz targets compile"
             ]
@@ -468,12 +475,13 @@ mod tests {
             "cargo clippy -p kimbo-vt --all-targets -- -D warnings"
         );
         assert_eq!(steps[2].argv.join(" "), "cargo xtask comments");
+        assert_eq!(steps[3].argv.join(" "), "cargo xtask structure");
         assert_eq!(
-            steps[3].argv.join(" "),
+            steps[4].argv.join(" "),
             "cargo test --no-fail-fast -p kimbo-vt"
         );
         assert_eq!(
-            steps[4].argv.join(" "),
+            steps[5].argv.join(" "),
             "cargo check --manifest-path fuzz/Cargo.toml --all-targets"
         );
     }
