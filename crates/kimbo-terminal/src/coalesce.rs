@@ -15,6 +15,11 @@ use std::time::Duration;
 /// interactive and go out immediately.
 const BULK_THRESHOLD: usize = 1024;
 
+/// How often bulk output is read again at once when nothing is there yet.
+/// The writer is usually about to add more, and sleeping in `poll` for it
+/// costs more than asking again.
+const EMPTY_READS: u32 = 16;
+
 /// Read of a non-blocking `fd` into `buf` that, after a bulk-sized first
 /// chunk, keeps appending whatever arrives within `settle` of the previous
 /// chunk, until `buf` is full or the stream goes quiet. It never changes the
@@ -37,11 +42,8 @@ pub fn read_coalesced_nonblocking(
     if total == 0 || total < BULK_THRESHOLD {
         return Ok(total);
     }
+    let mut empty_reads = 0;
     while total < buf.len() {
-        match wait_readable(fd, settle) {
-            Ok(true) => {}
-            _ => break,
-        }
         // SAFETY: The destination is `buf[total..]` and the length is `buf.len() - total` (total <
         // buf.len() by the loop condition), so the write stays inside `buf`.
         let n = unsafe {
@@ -51,12 +53,22 @@ pub fn read_coalesced_nonblocking(
                 buf.len() - total,
             )
         };
-        if n <= 0 {
-            // EAGAIN, end of stream or an error: hand back what we have; the
-            // next call sees the condition.
+        if n > 0 {
+            total += n as usize;
+            empty_reads = 0;
+            continue;
+        }
+        // End of stream or an error: hand back what we have; the next call
+        // sees the condition.
+        if n == 0 || io::Error::last_os_error().kind() != io::ErrorKind::WouldBlock {
             break;
         }
-        total += n as usize;
+        empty_reads += 1;
+        if empty_reads <= EMPTY_READS {
+            std::hint::spin_loop();
+        } else if !matches!(wait_readable(fd, settle), Ok(true)) {
+            break;
+        }
     }
     Ok(total)
 }
