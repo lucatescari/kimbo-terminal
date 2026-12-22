@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Kimbo looks for updates about once a day while it is open, not only after it starts, and tries again after some minutes when a check fails, for example because the Mac was offline. It tells you about each version once. "Auto-update" in Settings, About turns this off.
+- Kimbo no longer accepts a preview version on the stable channel, and "Reinstall latest stable" no longer accepts a version older than 2.0.0.
 
 ## 2.1.1 - 2026-12-22
 

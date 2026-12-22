@@ -2,12 +2,16 @@
 //! updater format, which Kimbo 1 also reads), and
 //! the checks every value must pass before the updater acts on it.
 
-use super::UpdateError;
+use super::{Channel, UpdateError};
 use base64::Engine;
 use serde_json::Value;
 
 /// Every updater artifact URL starts with this.
 pub const RELEASES_PREFIX: &str = "https://github.com/lucatescari/kimbo-terminal/releases/";
+
+/// The oldest version a reinstall puts in place. Kimbo 1 is signed with
+/// the same key, so its old releases would pass every other check.
+pub const OLDEST_REINSTALL: &str = "2.0.0";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -188,6 +192,24 @@ pub fn same_version(a: &str, b: &str) -> bool {
         (Some(a), Some(b)) => compare(&a, &b) == std::cmp::Ordering::Equal,
         _ => false,
     }
+}
+
+/// Why `version` may not come from `channel`, however well it is signed: a
+/// pre-release on the stable channel, or a `reinstall` of a version before
+/// [`OLDEST_REINSTALL`]. `None` when it may.
+pub fn refusal(version: &str, channel: Channel, reinstall: bool) -> Option<String> {
+    let Some(v) = parse_version(version) else {
+        return Some(format!("bad version {version:?}"));
+    };
+    if channel == Channel::Stable && !v.pre.is_empty() {
+        return Some(format!("version {version} is not a stable release"));
+    }
+    if reinstall && is_newer(OLDEST_REINSTALL, version) {
+        return Some(format!(
+            "version {version} is older than {OLDEST_REINSTALL}"
+        ));
+    }
+    None
 }
 
 /// The reinstall comparator (`remote != current`): any

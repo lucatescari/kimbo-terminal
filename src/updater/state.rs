@@ -308,8 +308,9 @@ pub fn check(cx: &mut App, force: bool) {
     set_status(cx, found);
 }
 
-/// Reinstall latest stable: any stable version other than the
-/// running one, older included, then installs it.
+/// Reinstall latest stable: any stable version other than the running one,
+/// older ones included down to [`manifest::OLDEST_REINSTALL`], then
+/// installs it.
 pub fn reinstall_stable(cx: &mut App) {
     start_check(cx, Channel::Stable, Reason::Reinstall);
 }
@@ -429,6 +430,9 @@ fn fetch_release(
 ) -> Result<Option<Release>, UpdateError> {
     let bytes = fetch_manifest_with(&env.manifest_url(channel), &env.net)?;
     let mut release = manifest::parse_tauri_latest(&bytes, TAURI_PLATFORM)?;
+    if let Some(reason) = manifest::refusal(&release.version, channel, allow_downgrade) {
+        return Err(UpdateError::Manifest(reason));
+    }
     if let Some((from, to)) = &env.seams.asset_rewrite {
         if let Some(rest) = release.url.strip_prefix(from.as_str()) {
             release.url = format!("{to}{rest}");
@@ -582,6 +586,7 @@ fn install_app(
         let expect = bundle_swap::Expect {
             version: release.version.clone(),
             current: env.current_version.clone(),
+            channel: target.channel,
             allow_downgrade: target.allow_downgrade,
             bundle_id: env.bundle_id(target.channel),
         };

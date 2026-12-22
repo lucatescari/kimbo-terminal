@@ -1,4 +1,4 @@
-use super::manifest::{is_newer, is_newer_allow_downgrade, parse_tauri_latest};
+use super::manifest::{is_newer, is_newer_allow_downgrade, parse_tauri_latest, refusal};
 use super::*;
 use base64::Engine;
 
@@ -89,6 +89,20 @@ fn version_order() {
     // Reinstall: anything different is offered, the same version is not.
     assert!(is_newer_allow_downgrade("1.2.8", "1.2.9"));
     assert!(!is_newer_allow_downgrade("1.2.9", "1.2.9"));
+}
+
+#[test]
+fn what_a_channel_may_not_bring() {
+    use Channel::{Stable, Unstable};
+    let refused = |v: &str, channel, reinstall| refusal(v, channel, reinstall).is_some();
+    assert!(!refused("2.1.2", Stable, false));
+    assert!(refused("2.1.2-unstable.1", Stable, false));
+    assert!(!refused("2.1.2-unstable.1", Unstable, false));
+    assert!(!refused("2.1.2", Unstable, false));
+    assert!(!refused("2.0.0", Stable, true));
+    assert!(refused("1.9.9", Stable, true));
+    assert!(refused("2.0.0-unstable.9", Stable, true));
+    assert!(refused("garbage", Unstable, false));
 }
 
 #[test]
