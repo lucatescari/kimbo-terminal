@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kimbo asks before it pastes several lines into a program that would run each of them right away, such as the old bash that comes with macOS. Most shells and editors take a paste as one piece, and nothing changes there. A switch in Settings, General turns the question off.
 - Programs can send notifications (OSC 9 and OSC 777), for example when a build is done. Kimbo shows them when you are looking at another tab, pane or app, and a click brings you to the pane. A switch in Settings, General turns them off.
 
+### Changed
+
+- Kimbo uses less memory with long histories. The tab in front and tabs with a program that never stops printing, such as Claude at work, now keep their history compressed too, not only quiet tabs in the background.
+
 ## 2.0.1 - 2026-12-22
 
 ### Added

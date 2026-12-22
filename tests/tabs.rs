@@ -314,7 +314,7 @@ async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
     assert!(hibernated(&mut vcx, handle, 0), "hibernated after 7 s");
     assert!(
         !hibernated(&mut vcx, handle, 1),
-        "the tab in front is never hibernated"
+        "the tab in front is not hibernated"
     );
     assert_eq!(cache_len(&mut vcx, &first), 0);
 
@@ -337,6 +337,90 @@ async fn idle_hidden_tab_hibernates(cx: &mut TestAppContext) {
         row_text(&**engine, -history)
     });
     assert!(oldest.is_some(), "the oldest history row reads back");
+}
+
+/// The tab in front, of both windows, keeps its 10,000 lines of history
+/// compressed once it has been quiet for 2 s, not before: at least 65 %
+/// less memory. What it shows stays, and scrolling back draws the history.
+#[gpui::test]
+async fn quiet_front_tab_compresses_its_history(cx: &mut TestAppContext) {
+    install(cx);
+    let (a, mut vcx_a) = open(cx, FILL_SCRIPT, "").await;
+    let (b, mut vcx_b) = open(cx, FILL_SCRIPT, "").await;
+    let first = tab_view(&mut vcx_a, a, 0);
+    let second = tab_view(&mut vcx_b, b, 0);
+    let filled = |rows: &[String]| rows.iter().any(|r| r == "10000");
+    let rows = wait_shown(&mut vcx_a, &first, "10000", filled);
+    wait_shown(&mut vcx_b, &second, "10000", filled);
+    settle(&mut vcx_a);
+    let before = [&first, &second].map(|view| memory(&mut vcx_a, view));
+
+    advance(&mut vcx_a, HIBERNATE_IDLE_FOR - Duration::from_millis(200));
+    let early = [&first, &second].map(|view| memory(&mut vcx_a, view));
+    assert_eq!(early, before, "before 2 s quiet");
+    advance(&mut vcx_a, Duration::from_millis(300));
+    for (view, before) in [&first, &second].into_iter().zip(before) {
+        let after = memory(&mut vcx_a, view);
+        assert!(
+            after * 100 <= before * 35,
+            "memory went from {before} to {after} bytes, less than 65 % down"
+        );
+    }
+    assert!(!hibernated(&mut vcx_a, a, 0), "it stays awake");
+    draw(&mut vcx_a);
+    assert_eq!(shown(&mut vcx_a, &first), rows, "the screen is the same");
+    vcx_a.update(|_, cx| first.update(cx, |view, _| view.scroll_lines(9_000)));
+    draw(&mut vcx_a);
+    let old: Vec<String> = (978..1002).map(|n| n.to_string()).collect();
+    assert_eq!(shown(&mut vcx_a, &first), old, "scrolled 9,000 rows back");
+}
+
+/// A program that prints once a second, in front or behind, never leaves
+/// 2 s of quiet: its history is compressed 30 s after its first output.
+#[gpui::test]
+async fn busy_tabs_compress_their_history(cx: &mut TestAppContext) {
+    const FILL_AND_ECHO: &str =
+        "stty -echo; seq 1 10000; while IFS= read -r l; do printf \"$l\"; done";
+    install(cx);
+    let (handle, mut vcx) = open(cx, FILL_AND_ECHO, "").await;
+    let behind = tab_view(&mut vcx, handle, 0);
+    let filled = |rows: &[String]| rows.iter().any(|r| r == "10000");
+    wait_shown(&mut vcx, &behind, "10000", filled);
+    settle(&mut vcx);
+    new_tab(&mut vcx, FILL_AND_ECHO, "");
+    let front = tab_view(&mut vcx, handle, 1);
+    wait_shown(&mut vcx, &front, "10000", filled);
+    settle(&mut vcx);
+    let both = [&behind, &front];
+    let before = both.map(|view| memory(&mut vcx, view));
+
+    let tick = |vcx: &mut VisualTestContext, n: usize| {
+        advance(vcx, Duration::from_secs(1));
+        for view in both {
+            write(vcx, view, &format!("tick{n}\\r"));
+            let mark = format!("tick{n}");
+            wait_engine(vcx, view, &mark, |rows| {
+                rows.iter().any(|r| r.starts_with(&mark))
+            });
+        }
+    };
+    for n in 1..=28 {
+        tick(&mut vcx, n);
+    }
+    for (view, before) in both.iter().zip(before) {
+        assert!(memory(&mut vcx, view) >= before, "not before 30 s");
+    }
+    for n in 29..=32 {
+        tick(&mut vcx, n);
+    }
+    for (view, before) in both.iter().zip(before) {
+        let after = memory(&mut vcx, view);
+        assert!(
+            after * 100 <= before * 35,
+            "memory went from {before} to {after} bytes, less than 65 % down"
+        );
+    }
+    assert!(!hibernated(&mut vcx, handle, 1));
 }
 
 /// Output to a hidden tab re-arms the 2 s idle timer: the tab hibernates

@@ -83,7 +83,7 @@ impl Tabs {
             title_override: None,
             badge: None,
             bell_panes: Vec::new(),
-            hidden: None,
+            rest: super::Rest::default(),
             hibernate_took: None,
         };
         self.place(tab, self.tabs.len(), window, cx);
@@ -303,7 +303,7 @@ impl Tabs {
                 title_override,
                 badge: None,
                 bell_panes: Vec::new(),
-                hidden: None,
+                rest: super::Rest::default(),
                 hibernate_took: None,
             },
             ids,
