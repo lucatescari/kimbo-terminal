@@ -4,7 +4,7 @@
 //! Nothing here decides anything; the caller links a chain only when the
 //! joined path exists on disk.
 
-use super::paths::detect_paths;
+use super::paths::{detect_paths, without_frame};
 
 /// Rows in one chain, counting the row that starts it.
 pub const MAX_CHAIN_ROWS: usize = 8;
@@ -48,6 +48,7 @@ fn indented_head(row: &str) -> Option<(usize, usize)> {
 /// The chains within `rows` that include row `target`: one per plausible
 /// tail on the starting row, longest tail first.
 pub fn detect_chains(rows: &[String], target: usize) -> Vec<ContinuationChain> {
+    let rows: Vec<String> = rows.iter().map(|row| without_frame(row)).collect();
     let mut out = Vec::new();
     for start in target.saturating_sub(CHAIN_SPAN)..=target {
         let Some(first) = rows.get(start) else {
@@ -98,6 +99,21 @@ pub fn detect_chains(rows: &[String], target: usize) -> Vec<ContinuationChain> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_broken_inside_a_box_is_joined() {
+        let boxed = rows(&[
+            "\u{2502} see /tmp/kimbo/scratch/n \u{2502}",
+            "\u{2502} ew-desktop.png           \u{2502}",
+        ]);
+        let chains = detect_chains(&boxed, 1);
+        let joined: Vec<String> = chains
+            .iter()
+            .map(|c| c.pieces.iter().map(|p| p.raw.as_str()).collect())
+            .collect();
+        assert_eq!(joined, ["/tmp/kimbo/scratch/new-desktop.png"]);
+        assert_eq!(fragments(&boxed, &chains[0].pieces)[1], "ew-desktop.png");
+    }
 
     fn rows(r: &[&str]) -> Vec<String> {
         r.iter().map(|s| s.to_string()).collect()

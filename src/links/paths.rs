@@ -9,7 +9,8 @@ use regex::Regex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathCandidate {
-    /// Path text without surrounding punctuation or a `:line[:col]` suffix.
+    /// Path text without surrounding punctuation or a location behind it
+    /// (`:12`, `:12:5`, `:12-20`, `#L12`, `#L12-L20`).
     pub raw: String,
     /// Char index of the first char of `raw` in the line.
     pub start: usize,
@@ -24,7 +25,9 @@ const TRAILING: [char; 11] = [')', ']', '}', '>', '\'', '"', '`', ',', ';', '.',
 
 fn location_suffix() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r":[0-9]+(:[0-9]+)?$").expect("suffix regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"(?::[0-9]+(?:[:-][0-9]+)?|#L[0-9]+(?:-L?[0-9]+)?)$").expect("suffix regex")
+    })
 }
 
 fn bare_filename() -> &'static Regex {
@@ -44,19 +47,58 @@ fn is_bare_filename(raw: &str) -> bool {
     raw.chars().count() >= 4 && bare_filename().is_match(raw)
 }
 
-/// Every path-like token in `line`, with the char span of the path part.
+/// Box-drawing and block characters: a frame around text is no part of it.
+fn is_frame(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{259f}')
+}
+
+fn separates(c: char) -> bool {
+    c.is_whitespace() || is_frame(c)
+}
+
+/// `row` with a space for every character of a frame, so a path inside a
+/// box starts and ends like one outside.
+pub(super) fn without_frame(row: &str) -> String {
+    row.chars()
+        .map(|c| if is_frame(c) { ' ' } else { c })
+        .collect()
+}
+
+/// The char indices in the token `raw` where a path may start behind
+/// something glued to its front: `Update(src/a.rs`, `plan](docs/plan.md`,
+/// `--config=a/b.toml`, `@docs/plan.md` and git's `a/src/x.rs`.
+fn inner_starts(raw: &[char]) -> Vec<usize> {
+    let mut starts: Vec<usize> = raw
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| matches!(c, '(' | '[' | ']' | '=' | '"' | '\'' | '`'))
+        .map(|(at, _)| at + 1)
+        .collect();
+    let front = starts.last().copied().unwrap_or(0);
+    match raw.get(front..) {
+        Some(['@', ..]) => starts.push(front + 1),
+        Some(['a' | 'b', '/', ..]) => starts.push(front + 2),
+        _ => {}
+    }
+    starts.retain(|at| *at > 0 && *at < raw.len());
+    starts
+}
+
+/// The path-like tokens in `line`, each with the char span of the path
+/// part. A token with something glued to its front comes whole first, then
+/// without it: the first one that exists is meant.
 pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i].is_whitespace() {
+        if separates(chars[i]) {
             i += 1;
             continue;
         }
         let mut start = i;
         let mut end = i;
-        while end < chars.len() && !chars[end].is_whitespace() {
+        while end < chars.len() && !separates(chars[end]) {
             end += 1;
         }
         i = end;
@@ -87,52 +129,94 @@ pub fn detect_paths(line: &str) -> Vec<PathCandidate> {
             // a URL, owned by url detection and OSC 8
             continue;
         }
-        if !raw.contains('/') {
-            if is_bare_filename(&raw) {
-                out.push(PathCandidate {
-                    raw,
-                    start,
-                    end,
-                    bare: true,
-                });
-            }
-            continue;
-        }
-        if !is_nameable(&raw) {
-            continue;
-        }
-
-        // A tag glued to the front ("[image]/abs/shot.png") never resolves;
-        // also offer the inner path.
-        let rc: Vec<char> = raw.chars().collect();
-        let first_slash = rc.iter().position(|&c| c == '/').unwrap_or(0);
-        let tag_end = rc[..first_slash].iter().rposition(|&c| c == ']');
-        out.push(PathCandidate {
-            raw: raw.clone(),
-            start,
-            end,
-            bare: false,
-        });
-        if let Some(t) = tag_end {
-            if t > 0 && end - (start + t + 1) >= 2 {
-                let inner: String = rc[t + 1..].iter().collect();
-                if is_nameable(&inner) {
-                    out.push(PathCandidate {
-                        raw: inner,
-                        start: start + t + 1,
-                        end,
-                        bare: false,
-                    });
-                }
+        out.extend(candidate(raw, start, end));
+        for at in inner_starts(&chars[start..end]) {
+            let from = start + at;
+            if end - from >= 2 {
+                out.extend(candidate(chars[from..end].iter().collect(), from, end));
             }
         }
     }
     out
 }
 
+fn candidate(raw: String, start: usize, end: usize) -> Option<PathCandidate> {
+    let bare = !raw.contains('/');
+    let path_like = if bare {
+        is_bare_filename(&raw)
+    } else {
+        is_nameable(&raw)
+    };
+    path_like.then_some(PathCandidate {
+        raw,
+        start,
+        end,
+        bare,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rows as Claude Code 2.1.355 prints them.
+    #[test]
+    fn finds_the_path_in_a_claude_code_tool_row() {
+        for (line, want) in [
+            ("\u{23fa} Update(src/main.rs)", "src/main.rs"),
+            ("\u{23fa} Read(README.md)", "README.md"),
+            ("\u{23fa} Write(~/notes/a b.md)", "~/notes/a"),
+        ] {
+            let got = detect_paths(line);
+            let c = got.iter().find(|c| c.raw == want);
+            let c = c.unwrap_or_else(|| panic!("{line}: {got:?}"));
+            assert_eq!(slice(line, c), want);
+        }
+    }
+
+    #[test]
+    fn finds_a_path_behind_what_is_glued_to_it() {
+        for (line, want) in [
+            ("see [the plan](docs/plan.md).", "docs/plan.md"),
+            ("read @docs/plan.md first", "docs/plan.md"),
+            ("run --config=conf/x.toml", "conf/x.toml"),
+            ("--- a/src/x.rs", "src/x.rs"),
+            ("+++ b/src/x.rs", "src/x.rs"),
+        ] {
+            assert!(
+                raws(line).contains(&want.to_string()),
+                "{line}: {:?}",
+                raws(line)
+            );
+        }
+    }
+
+    /// `a/x.rs` may be a real folder `a`, `f(1)/x.rs` a real file name.
+    #[test]
+    fn the_whole_token_comes_before_a_part_of_it() {
+        assert_eq!(raws("a/x.rs"), ["a/x.rs", "x.rs"]);
+        assert_eq!(raws("dir(1)/x.rs")[0], "dir(1)/x.rs");
+    }
+
+    #[test]
+    fn strips_line_ranges_and_line_anchors() {
+        for line in [
+            "src/a.rs:10-20",
+            "src/a.rs#L10",
+            "src/a.rs#L10-L20",
+            "src/a.rs#L10-20",
+        ] {
+            assert_eq!(raws(line), ["src/a.rs"], "{line}");
+        }
+    }
+
+    #[test]
+    fn a_frame_is_no_part_of_a_path() {
+        let line = "\u{2502}src/main.rs\u{2502} \u{256d}\u{2500}/tmp/a.txt\u{2500}\u{256e}";
+        let got = detect_paths(line);
+        assert_eq!(raws(line), ["src/main.rs", "/tmp/a.txt"]);
+        assert_eq!(slice(line, &got[0]), "src/main.rs");
+    }
 
     fn slice(line: &str, c: &PathCandidate) -> String {
         line.chars().skip(c.start).take(c.end - c.start).collect()
