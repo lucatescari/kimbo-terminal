@@ -18,6 +18,10 @@
 //! - Its shell keeps running: output is still fed while hidden, and each
 //!   output re-arms the idle timer, so a busy tab is hibernated 2 s after
 //!   it goes quiet (and again after each later burst).
+//! - The tab in front has its history compressed too, after the same
+//!   [`HIBERNATE_IDLE_FOR`] without output. A tab that is never quiet has it
+//!   every [`COMPRESS_BUSY_AFTER`]. Only pages that became history since
+//!   the last time cost anything, and scrolling back reads them as before.
 //! - Coming to the front calls `set_visible(true)` and draws from scratch.
 //!
 //! Hibernation covers every pane of a hidden tab.
@@ -32,7 +36,7 @@
 //! looking at that pane, gives its tab [`Badge::Bell`] (a dot in the tab
 //! row, see [`Tabs::dot`]) until it is selected, an OSC 52 clipboard
 //! write goes to the system clipboard (reads are answered empty by the engine), a
-//! notification is logged. A shell that exited leaves its pane open with
+//! notification is shown ([`crate::program_notice`]). A shell that exited leaves its pane open with
 //! "[Process exited]" under its output (the view writes it); the pane
 //! closes only when the user closes it.
 //!
@@ -59,7 +63,8 @@ use gpui::{App, AsyncApp, Context, Entity, Task, WeakEntity, Window};
 
 pub use crate::chrome::tab_info::{tab_dot, PaneInfo, TabDot, TabInfo};
 pub use crate::host::Badge;
-use hibernation::Hidden;
+use hibernation::Rest;
+pub use hibernation::COMPRESS_BUSY_AFTER;
 pub use hibernation::HIBERNATE_HIDDEN_FOR;
 pub use hibernation::HIBERNATE_IDLE_FOR;
 pub use labels::DOT_REASON_MAX;
@@ -92,8 +97,7 @@ struct Tab {
     /// The panes whose bell gave the tab [`Badge::Bell`] since it was
     /// last selected ([`Tabs::clear_watched_bell`]).
     bell_panes: Vec<PaneId>,
-    /// `Some` while the tab is behind another.
-    hidden: Option<Hidden>,
+    rest: Rest,
     /// Wall time of the last `hibernate()` call, which runs on the UI
     /// thread holding the engine lock (the bench harness reports it).
     hibernate_took: Option<Duration>,

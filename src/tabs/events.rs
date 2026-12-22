@@ -36,10 +36,8 @@ impl Tabs {
         match event {
             TerminalEvent::Output => {
                 let now = cx.background_executor().now();
-                if let Some(hidden) = self.tabs[ix].hidden.as_mut() {
-                    hidden.note_output(now);
-                    self.arm(id, cx);
-                }
+                self.tabs[ix].rest.note_output(now);
+                self.arm(id, cx);
             }
             // The pane stays, showing
             // "[Process exited]" (its view wrote it), until the user

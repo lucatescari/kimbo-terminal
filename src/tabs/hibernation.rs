@@ -1,4 +1,4 @@
-//! Tabs behind another: hidden, hibernated once quiet, and shown again.
+//! Tabs behind another, and compressing the history of every tab.
 
 use super::Tabs;
 use super::TabsHost;
@@ -12,33 +12,44 @@ pub const HIBERNATE_HIDDEN_FOR: Duration = Duration::from_secs(5);
 /// ...and has had no output for this long.
 pub const HIBERNATE_IDLE_FOR: Duration = Duration::from_secs(2);
 
-/// The hibernation state of a hidden tab.
-pub(super) struct Hidden {
-    since: Instant,
-    last_output: Instant,
-    /// `hibernate()` ran after the last output.
-    hibernated: bool,
-    /// Wakes at the next deadline; `None` once hibernated (output arms it
+/// The history of a tab that is never quiet (a spinner, a log) is
+/// compressed this long after its first output since the last time.
+pub const COMPRESS_BUSY_AFTER: Duration = Duration::from_secs(30);
+
+/// When a tab's history is compressed next.
+#[derive(Default)]
+pub(super) struct Rest {
+    /// Behind another tab since then.
+    hidden_since: Option<Instant>,
+    /// The first and the last output since the history was compressed.
+    output: Option<(Instant, Instant)>,
+    /// Wakes at the next deadline; `None` once compressed (output arms it
     /// again).
     timer: Option<Task<()>>,
 }
 
-impl Hidden {
-    /// Its panes had output: it is awake until they are quiet again.
+impl Rest {
+    /// Its panes had output.
     pub(super) fn note_output(&mut self, now: Instant) {
-        self.last_output = now;
-        self.hibernated = false;
+        let first = self.output.map_or(now, |(first, _)| first);
+        self.output = Some((first, now));
     }
 
-    fn deadline(&self) -> Instant {
-        (self.since + HIBERNATE_HIDDEN_FOR).max(self.last_output + HIBERNATE_IDLE_FOR)
+    fn deadline(&self) -> Option<Instant> {
+        let (first, last) = self.output?;
+        let due = (last + HIBERNATE_IDLE_FOR).min(first + COMPRESS_BUSY_AFTER);
+        Some(match self.hidden_since {
+            Some(since) => due.max(since + HIBERNATE_HIDDEN_FOR),
+            None => due,
+        })
     }
 }
 
 impl Tabs {
     /// Tab `ix` is hidden and was hibernated after its last output.
     pub fn is_hibernated(&self, ix: usize) -> bool {
-        self.tabs[ix].hidden.as_ref().is_some_and(|h| h.hibernated)
+        let rest = &self.tabs[ix].rest;
+        rest.hidden_since.is_some() && rest.output.is_none()
     }
 
     /// How long the last `hibernate()` of tab `ix` took (wall time, on the
@@ -53,7 +64,7 @@ impl Tabs {
     /// (its shell may not have changed to its launch folder yet).
     pub(super) fn show(&mut self, ix: usize, cx: &mut App) {
         let tab = &mut self.tabs[ix];
-        let was_hidden = tab.hidden.take().is_some();
+        let was_hidden = tab.rest.hidden_since.take().is_some();
         tab.badge = None;
         tab.bell_panes.clear();
         for (_, slot) in tab.panes.slots_mut() {
@@ -70,31 +81,27 @@ impl Tabs {
         for (_, slot) in tab.panes.slots() {
             slot.view.update(cx, |view, cx| view.set_visible(false, cx));
         }
-        tab.hidden = Some(Hidden {
-            since: now,
-            last_output: now,
-            hibernated: false,
-            timer: None,
-        });
+        tab.rest.hidden_since = Some(now);
+        tab.rest.note_output(now);
         let id = tab.id;
         self.arm(id, cx);
     }
 
-    /// Starts the hibernation timer of hidden tab `id` if it has none. The
+    /// Starts the timer that compresses tab `id` if it has none. The
     /// timer sleeps until the deadline, which output may move later while
     /// it sleeps, so it checks again when it wakes.
     pub(super) fn arm<H: TabsHost>(&mut self, id: TabId, cx: &mut Context<H>) {
         let Some(ix) = self.index_of(id) else {
             return;
         };
-        let Some(hidden) = self.tabs[ix].hidden.as_mut() else {
-            return;
-        };
-        if hidden.timer.is_some() {
+        let rest = &mut self.tabs[ix].rest;
+        if rest.timer.is_some() {
             return;
         }
-        let deadline = hidden.deadline();
-        hidden.timer = Some(
+        let Some(deadline) = rest.deadline() else {
+            return;
+        };
+        rest.timer = Some(
             cx.spawn(async move |this: WeakEntity<H>, cx: &mut AsyncApp| {
                 let mut deadline = deadline;
                 loop {
@@ -102,7 +109,7 @@ impl Tabs {
                     if now < deadline {
                         cx.background_executor().timer(deadline - now).await;
                     }
-                    let next = this.update(cx, |this, cx| this.tabs_mut().hibernate_if_due(id, cx));
+                    let next = this.update(cx, |this, cx| this.tabs_mut().compress_if_due(id, cx));
                     match next {
                         Ok(Some(later)) => deadline = later,
                         _ => break,
@@ -112,9 +119,9 @@ impl Tabs {
         );
     }
 
-    /// Hibernates hidden tab `id` if its deadline has passed. Returns the
-    /// new deadline when output moved it.
-    pub(super) fn hibernate_if_due<H: TabsHost>(
+    /// Compresses the history of tab `id` if its deadline has passed.
+    /// Returns the new deadline when output moved it.
+    pub(super) fn compress_if_due<H: TabsHost>(
         &mut self,
         id: TabId,
         cx: &mut Context<H>,
@@ -122,17 +129,16 @@ impl Tabs {
         let now = cx.background_executor().now();
         let ix = self.index_of(id)?;
         let tab = &mut self.tabs[ix];
-        let hidden = tab.hidden.as_mut()?;
-        let deadline = hidden.deadline();
+        let deadline = tab.rest.deadline()?;
         if now < deadline {
             return Some(deadline);
         }
         // The timer is the task running this: detached rather than dropped
         // (cancelled) from inside its own poll; its loop ends on `None`.
-        if let Some(timer) = hidden.timer.take() {
+        if let Some(timer) = tab.rest.timer.take() {
             timer.detach();
         }
-        hidden.hibernated = true;
+        tab.rest.output = None;
         let started = Instant::now();
         let saved: usize = tab
             .panes
@@ -141,7 +147,10 @@ impl Tabs {
             .sum();
         let took = started.elapsed();
         tab.hibernate_took = Some(took);
-        log::debug!("tab {}: hibernated in {took:?}, {saved} bytes saved", id.0);
+        log::debug!(
+            "tab {}: history compressed in {took:?}, {saved} bytes saved",
+            id.0
+        );
         None
     }
 }
