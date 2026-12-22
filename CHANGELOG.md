@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The menu bar has more of what Kimbo can do: Check for Updates, Find, Clear Buffer, Command Palette and Projects, and a Help menu with What's New, the website and the issues on GitHub.
 - The command palette also has New window, Reopen closed tab, Focus previous and next pane, and Jump to previous and next prompt.
 
+### Fixed
+
+- Kimbo looks for updates about once a day while it is open, not only after it starts, and tries again after some minutes when a check fails, for example because the Mac was offline. It tells you about each version once. "Auto-update" in Settings, About turns this off.
+
 ## 2.1.1 - 2026-12-22
 
 ### Changed

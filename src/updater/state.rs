@@ -11,9 +11,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, Global, Task};
+use kimbo_core::update_schedule::{check_due, LastCheck};
 
 use super::bundle_swap;
 use super::download::{download_with, fetch_manifest_with, Net, Progress};
@@ -24,6 +25,9 @@ use crate::notice::Toast;
 
 /// The launch check waits this long after the first window opens.
 pub const LAUNCH_DELAY: Duration = Duration::from_secs(5);
+/// How often the wall clock is read for the next automatic check: a timer
+/// for the whole day would stand still while the Mac sleeps.
+const CLOCK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The manifest's platform key for this build (Tauri updater format).
 pub const TAURI_PLATFORM: &str = "darwin-aarch64";
 
@@ -73,6 +77,8 @@ pub struct UpdaterEnv {
     pub net: Net,
     pub verify: VerifyFn,
     pub launch_delay: Duration,
+    /// The wall clock the daily check goes by.
+    pub now: fn() -> SystemTime,
     /// Test seams; [`Seams::default`] (none) in the app.
     pub seams: Seams,
     /// The running app's bundle, the only one an install may replace.
@@ -129,6 +135,7 @@ impl UpdaterEnv {
             net: Net::github(),
             verify: super::verify::verify,
             launch_delay: LAUNCH_DELAY,
+            now: SystemTime::now,
             seams: Seams::default(),
             bundle: running_bundle(),
             apple_check: super::verify::apple_check_production,
@@ -174,6 +181,29 @@ pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     shaped.then(|| app.to_path_buf())
 }
 
+/// Why a check runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reason {
+    /// The user asked for it, and sees it run.
+    Asked,
+    /// It was due. It shows only what [`replaces`] lets it.
+    Automatic,
+    /// Reinstall latest stable: it takes older versions too, and installs
+    /// what it finds.
+    Reinstall,
+}
+
+/// Whether what an automatic check found replaces what About shows. It
+/// never hides an update on offer, and a failure says nothing new once
+/// something else shows.
+fn replaces(shown: &UpdateUi, found: &UpdateUi) -> bool {
+    match found {
+        UpdateUi::Available(_) => true,
+        UpdateUi::UpToDate => !matches!(shown, UpdateUi::Available(_)),
+        _ => *shown == UpdateUi::Idle,
+    }
+}
+
 /// The one updater of the app.
 #[derive(Default)]
 pub struct UpdaterState {
@@ -182,19 +212,17 @@ pub struct UpdaterState {
     /// The last good check per channel (kept for the process lifetime).
     checked: Vec<(Channel, UpdateUi)>,
     cancel: Option<Arc<AtomicBool>>,
-    /// The launch check is scheduled (once per app run).
-    launch_scheduled: bool,
-    /// The next check that finds an update shows the launch toast.
-    toast_when_available: bool,
-    toasted: bool,
-    /// The next check that finds a release installs it (reinstall).
-    install_when_available: bool,
+    /// The last check for an update that ended.
+    last_check: Option<LastCheck>,
+    /// The versions a toast announced.
+    announced: Vec<String>,
     /// The channel the offered release came from, and whether it may be
     /// older than the running app (reinstall).
     offer: Option<(Channel, bool)>,
     /// Bumped by every check, so a stale result is dropped.
     generation: u64,
-    _launch: Option<Task<()>>,
+    /// Runs the automatic checks, from the first window on.
+    automatic: Option<Task<()>>,
 }
 
 impl Global for UpdaterState {}
@@ -223,8 +251,8 @@ fn set_status(cx: &mut App, status: UpdateUi) {
     cx.refresh_windows();
 }
 
-/// A window opened: the first one schedules the launch check when
-/// `updates.auto_check` is on.
+/// A window opened: the first one starts the automatic checks, one after
+/// the launch delay and then one whenever [`check_due`] says so.
 pub fn window_opened(cx: &mut App) {
     let Some(state) = cx.try_global::<UpdaterState>() else {
         return;
@@ -232,77 +260,88 @@ pub fn window_opened(cx: &mut App) {
     let Some(delay) = state.env.as_ref().map(|e| e.launch_delay) else {
         return;
     };
-    if state.launch_scheduled {
-        return;
-    }
-    let auto = crate::settings::current(cx).config.updates.auto_check;
-    let state = cx.global_mut::<UpdaterState>();
-    state.launch_scheduled = true;
-    if !auto {
+    if state.automatic.is_some() {
         return;
     }
     let task = cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         cx.background_executor().timer(delay).await;
-        cx.update(|cx| {
-            cx.global_mut::<UpdaterState>().toast_when_available = true;
-            check(cx, false);
-        });
+        loop {
+            cx.update(check_if_due);
+            cx.background_executor().timer(CLOCK_EVERY).await;
+        }
     });
-    cx.global_mut::<UpdaterState>()._launch = Some(task);
+    cx.global_mut::<UpdaterState>().automatic = Some(task);
+}
+
+/// Starts an automatic check when one is due, `updates.auto_check` is on
+/// and nothing else runs.
+fn check_if_due(cx: &mut App) {
+    if !crate::settings::current(cx).config.updates.auto_check {
+        return;
+    }
+    let state = cx.global::<UpdaterState>();
+    let Some(env) = &state.env else {
+        return;
+    };
+    if state.status.busy() || !check_due(state.last_check, (env.now)()) {
+        return;
+    }
+    start_check(cx, super::channel(cx), Reason::Automatic);
 }
 
 /// Checks the channel the app follows ([`super::channel`]). A result is
 /// kept for the process lifetime; `force` checks again.
 pub fn check(cx: &mut App, force: bool) {
     let channel = super::channel(cx);
-    check_channel(cx, channel, force, false);
+    let kept = cx
+        .try_global::<UpdaterState>()
+        .filter(|s| !force && (!s.status.busy() || s.status == UpdateUi::Checking))
+        .and_then(|s| s.checked.iter().find(|(c, _)| *c == channel))
+        .map(|(_, found)| found.clone());
+    let Some(found) = kept else {
+        start_check(cx, channel, Reason::Asked);
+        return;
+    };
+    if matches!(found, UpdateUi::Available(_)) {
+        cx.global_mut::<UpdaterState>().offer = Some((channel, false));
+    }
+    set_status(cx, found);
 }
 
 /// Reinstall latest stable: any stable version other than the
 /// running one, older included, then installs it.
 pub fn reinstall_stable(cx: &mut App) {
-    cx.default_global::<UpdaterState>().install_when_available = true;
-    check_channel(cx, Channel::Stable, true, true);
+    start_check(cx, Channel::Stable, Reason::Reinstall);
 }
 
-fn check_channel(cx: &mut App, channel: Channel, force: bool, allow_downgrade: bool) {
+/// Asks `channel` for its release on a thread of its own. Does nothing
+/// during a download or an install.
+fn start_check(cx: &mut App, channel: Channel, reason: Reason) {
     let Some(state) = cx.try_global::<UpdaterState>() else {
         return;
     };
     let busy = state.status.busy() && !matches!(state.status, UpdateUi::Checking);
-    let env = state.env.clone();
-    let Some(env) = env.filter(|_| !busy) else {
-        // Nothing checks now, so nothing may act on a later check's result.
-        let state = cx.global_mut::<UpdaterState>();
-        state.install_when_available = false;
-        state.toast_when_available = false;
+    let Some(env) = state.env.clone().filter(|_| !busy) else {
         return;
     };
-    if !force {
-        if let Some((_, found)) = state.checked.iter().find(|(c, _)| *c == channel) {
-            let found = found.clone();
-            if matches!(found, UpdateUi::Available(_)) {
-                cx.global_mut::<UpdaterState>().offer = Some((channel, false));
-            }
-            set_status(cx, found.clone());
-            after_check(cx, &found);
-            return;
-        }
-    }
     let state = cx.global_mut::<UpdaterState>();
     state.generation += 1;
     let generation = state.generation;
-    set_status(cx, UpdateUi::Checking);
+    if reason != Reason::Automatic {
+        set_status(cx, UpdateUi::Checking);
+    }
 
     let (tx, rx) = async_channel::bounded(1);
     let spawned = std::thread::Builder::new()
         .name("kimbo-updater-check".into())
         .spawn(move || {
+            let allow_downgrade = reason == Reason::Reinstall;
             tx.send_blocking(fetch_release(&env, channel, allow_downgrade))
                 .ok();
         });
     if let Err(e) = spawned {
-        set_status(cx, UpdateUi::Failed(UpdateError::Offline(e.to_string())));
+        let failed = Err(UpdateError::Offline(e.to_string()));
+        finish_check(cx, channel, reason, failed);
         return;
     }
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
@@ -310,50 +349,75 @@ fn check_channel(cx: &mut App, channel: Channel, force: bool, allow_downgrade: b
             return;
         };
         cx.update(|cx| {
-            if cx.global::<UpdaterState>().generation != generation {
-                return;
+            if cx.global::<UpdaterState>().generation == generation {
+                finish_check(cx, channel, reason, result);
             }
-            let found = match result {
-                Ok(Some(release)) => UpdateUi::Available(release),
-                Ok(None) => UpdateUi::UpToDate,
-                Err(e) => UpdateUi::Failed(e),
-            };
-            if matches!(found, UpdateUi::Available(_)) {
-                cx.global_mut::<UpdaterState>().offer = Some((channel, allow_downgrade));
-            }
-            if !matches!(found, UpdateUi::Failed(_)) && !allow_downgrade {
-                let state = cx.global_mut::<UpdaterState>();
-                state.checked.retain(|(c, _)| *c != channel);
-                state.checked.push((channel, found.clone()));
-            }
-            set_status(cx, found.clone());
-            after_check(cx, &found);
         });
     })
     .detach();
 }
 
-/// The launch toast and the reinstall's install, once a check found a
-/// release.
-fn after_check(cx: &mut App, found: &UpdateUi) {
-    let state = cx.global_mut::<UpdaterState>();
-    let toast = std::mem::take(&mut state.toast_when_available);
-    let install = std::mem::take(&mut state.install_when_available);
-    let UpdateUi::Available(release) = found else {
-        return;
+/// Keeps and shows what a check found, then announces it (automatic) or
+/// installs it (reinstall).
+fn finish_check(
+    cx: &mut App,
+    channel: Channel,
+    reason: Reason,
+    result: Result<Option<Release>, UpdateError>,
+) {
+    let found = match result {
+        Ok(Some(release)) => UpdateUi::Available(release),
+        Ok(None) => UpdateUi::UpToDate,
+        Err(e) => UpdateUi::Failed(e),
     };
-    if install {
-        start_install(cx);
+    let state = cx.global_mut::<UpdaterState>();
+    // A download began meanwhile. The check counts as not made, so it runs
+    // again afterwards.
+    if reason == Reason::Automatic && state.status.busy() {
         return;
     }
-    if toast && !cx.global::<UpdaterState>().toasted {
-        cx.global_mut::<UpdaterState>().toasted = true;
-        let toast = Toast::info(format!("Update available: v{}", release.version))
-            .detail("Click to install")
-            .sticky()
-            .on_click(crate::host::open_about);
-        crate::notice::show(cx, toast);
+    if reason != Reason::Reinstall {
+        let failed = matches!(found, UpdateUi::Failed(_));
+        let at = state
+            .env
+            .as_ref()
+            .map_or_else(SystemTime::now, |env| (env.now)());
+        state.last_check = Some(LastCheck { at, failed });
+        if !failed {
+            state.checked.retain(|(c, _)| *c != channel);
+            state.checked.push((channel, found.clone()));
+        }
     }
+    if reason == Reason::Automatic && !replaces(&state.status, &found) {
+        return;
+    }
+    let release = match &found {
+        UpdateUi::Available(release) => {
+            state.offer = Some((channel, reason == Reason::Reinstall));
+            Some(release.clone())
+        }
+        _ => None,
+    };
+    set_status(cx, found);
+    match (release, reason) {
+        (Some(_), Reason::Reinstall) => start_install(cx),
+        (Some(release), Reason::Automatic) => announce(cx, release.version),
+        _ => {}
+    }
+}
+
+/// One toast per version, however often a check finds it.
+fn announce(cx: &mut App, version: String) {
+    let announced = &mut cx.global_mut::<UpdaterState>().announced;
+    if announced.contains(&version) {
+        return;
+    }
+    let toast = Toast::info(format!("Update available: v{version}"))
+        .detail("Click to install")
+        .sticky()
+        .on_click(crate::host::open_about);
+    announced.push(version);
+    crate::notice::show(cx, toast);
 }
 
 /// Fetches and checks the manifest: `Some` when its release should be
@@ -541,6 +605,29 @@ pub fn cancel(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_automatic_check_never_hides_an_offer() {
+        let release = |version: &str| {
+            UpdateUi::Available(Release {
+                version: version.into(),
+                build_id: None,
+                url: String::new(),
+                size: None,
+                sha256: None,
+                signature: String::new(),
+                notes: None,
+            })
+        };
+        let failed = UpdateUi::Failed(UpdateError::Offline("x".into()));
+        assert!(replaces(&release("1.3.0"), &release("1.4.0")));
+        assert!(!replaces(&release("1.3.0"), &UpdateUi::UpToDate));
+        assert!(!replaces(&release("1.3.0"), &failed));
+        assert!(replaces(&failed, &UpdateUi::UpToDate));
+        assert!(replaces(&failed, &release("1.3.0")));
+        assert!(replaces(&UpdateUi::Idle, &failed), "the first check");
+        assert!(!replaces(&UpdateUi::UpToDate, &failed));
+    }
 
     #[test]
     fn bundle_is_found_only_inside_an_app() {

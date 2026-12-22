@@ -249,7 +249,7 @@ impl KimboWindow {
         let focus_handle = cx.focus_handle();
         let mascot = cx.new(|cx| Mascot::new(window, cx));
         subscriptions.push(Self::follow_mascot(&mascot, window, cx));
-        // The first window schedules the updater's launch check.
+        // The first window starts the updater's automatic checks.
         crate::updater::state::window_opened(cx);
         // Keys go to the terminal in front (`new_tab_at` focuses it); the
         // window's own handle has focus only when there is none.

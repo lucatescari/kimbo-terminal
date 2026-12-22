@@ -15,7 +15,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use kimbo::data::DataPaths;
@@ -71,6 +71,8 @@ pub enum Route {
     Body(Vec<u8>),
     /// The first half, then the rest once the gate opens.
     Gated(Vec<u8>, Arc<AtomicBool>),
+    /// What the test last put there; `None` answers 404.
+    Live(Arc<Mutex<Option<Vec<u8>>>>),
 }
 
 pub struct UpServer {
@@ -133,8 +135,12 @@ fn handle(
     let head = |len: usize| {
         format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
     };
-    match routes.get(&path) {
-        None => {
+    let route = match routes.get(&path) {
+        Some(Route::Live(body)) => body.lock().unwrap().clone().map(Route::Body),
+        other => other.cloned(),
+    };
+    match route {
+        None | Some(Route::Live(_)) => {
             stream
                 .write_all(
                     b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -143,7 +149,7 @@ fn handle(
         }
         Some(Route::Body(body)) => {
             stream.write_all(head(body.len()).as_bytes()).ok();
-            stream.write_all(body).ok();
+            stream.write_all(&body).ok();
         }
         Some(Route::Gated(body, gate)) => {
             stream.write_all(head(body.len()).as_bytes()).ok();
@@ -193,6 +199,7 @@ pub fn env_for(server_base: &str, home: &Path, current: &str) -> UpdaterEnv {
         },
         verify: test_verify,
         launch_delay: Duration::from_secs(5),
+        now: SystemTime::now,
         seams: Seams::test_server(
             server_base,
             "https://github.com/lucatescari/kimbo-terminal/releases/download/",

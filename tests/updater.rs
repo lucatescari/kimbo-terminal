@@ -407,6 +407,9 @@ mod ui {
     use kimbo::updater::UpdateUi;
     use kimbo::KimboWindow;
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime};
 
     /// `latest.json` for `version`'s tarball, signed with `sig`.
     fn latest_json_for(version: &str, sig: &str) -> Vec<u8> {
@@ -530,6 +533,209 @@ mod ui {
             .unwrap();
         assert_eq!(page, Some(SettingsPage::About), "the click opens About");
         assert_eq!(updates_line(&mut vcx_b, b), "v1.3.0 is available.");
+    }
+
+    /// A wall clock of its own for each test that lets days pass.
+    macro_rules! wall_clock {
+        ($secs:ident, $now:ident) => {
+            static $secs: AtomicU64 = AtomicU64::new(1_800_000_000);
+            fn $now() -> SystemTime {
+                SystemTime::UNIX_EPOCH + Duration::from_secs($secs.load(Ordering::SeqCst))
+            }
+        };
+    }
+
+    const DAY: u64 = 24 * 60 * 60;
+
+    /// Five minutes of running time, however long the wall clock says it
+    /// was: a Mac that slept has a clock ahead of its timers.
+    fn five_minutes(vcx: &mut VisualTestContext) {
+        vcx.executor().advance_clock(Duration::from_secs(5 * 60));
+        us::draw(vcx);
+    }
+
+    /// Lets an answer that changes nothing arrive.
+    fn settle(vcx: &mut VisualTestContext) {
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(20));
+            us::draw(vcx);
+        }
+    }
+
+    fn messages(vcx: &mut VisualTestContext, handle: WindowHandle<KimboWindow>) -> Vec<String> {
+        toasts(vcx, handle)
+            .into_iter()
+            .map(|t| t.message.to_string())
+            .collect()
+    }
+
+    /// The check after launch fails (the Mac is offline): Kimbo looks again
+    /// some minutes later, not before, and then says what it found.
+    #[gpui::test]
+    async fn a_failed_launch_check_runs_again(cx: &mut TestAppContext) {
+        wall_clock!(SECS, now);
+        let feed = Arc::new(Mutex::new(None));
+        let server = us::UpServer::start(vec![("latest.json", us::Route::Live(feed.clone()))]);
+        let base = server.base();
+        us::install_app(cx, |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.now = now;
+            env
+        });
+        let (a, mut vcx) = us::open(cx).await;
+        vcx.executor().advance_clock(Duration::from_secs(5));
+        us::wait_until(&mut vcx, "the failure", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Failed(_))
+        });
+        assert_eq!(server.hits("latest.json"), 1);
+
+        *feed.lock().unwrap() = Some(latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig"));
+        SECS.fetch_add(5 * 60, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        settle(&mut vcx);
+        assert_eq!(server.hits("latest.json"), 1, "not at once");
+        assert!(messages(&mut vcx, a).is_empty(), "a failure is no toast");
+
+        SECS.fetch_add(10 * 60, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        us::wait_until(&mut vcx, "the second check", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        assert_eq!(messages(&mut vcx, a), ["Update available: v1.3.0"]);
+    }
+
+    /// An app left open for days: it looks once a day, says each version
+    /// once, keeps offering a release when a later check fails, and stops
+    /// when automatic checks are turned off.
+    #[gpui::test]
+    async fn an_open_app_looks_every_day_and_says_each_version_once(cx: &mut TestAppContext) {
+        wall_clock!(SECS, now);
+        let release = |v: &str| Some(latest_json_for(v, "app-1.3.0.tar.gz.sig"));
+        let feed = Arc::new(Mutex::new(release("1.3.0")));
+        let server = us::UpServer::start(vec![("latest.json", us::Route::Live(feed.clone()))]);
+        let base = server.base();
+        us::install_app(cx, |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.now = now;
+            env
+        });
+        let (a, mut vcx) = us::open(cx).await;
+        vcx.executor().advance_clock(Duration::from_secs(5));
+        us::wait_until(&mut vcx, "the launch check", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        open_about(&mut vcx, a);
+        let next_day = |vcx: &mut VisualTestContext, hits: usize| {
+            SECS.fetch_add(DAY, Ordering::SeqCst);
+            five_minutes(vcx);
+            us::wait_until(vcx, "the daily check", |_| {
+                server.hits("latest.json") == hits
+            });
+            settle(vcx);
+        };
+
+        SECS.fetch_add(DAY / 2, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        settle(&mut vcx);
+        assert_eq!(server.hits("latest.json"), 1, "half a day is too early");
+
+        next_day(&mut vcx, 2);
+        assert_eq!(messages(&mut vcx, a), ["Update available: v1.3.0"]);
+
+        *feed.lock().unwrap() = release("1.4.0");
+        next_day(&mut vcx, 3);
+        assert_eq!(
+            messages(&mut vcx, a),
+            ["Update available: v1.3.0", "Update available: v1.4.0"]
+        );
+        assert_eq!(updates_line(&mut vcx, a), "v1.4.0 is available.");
+
+        *feed.lock().unwrap() = None;
+        next_day(&mut vcx, 4);
+        assert_eq!(
+            updates_line(&mut vcx, a),
+            "v1.4.0 is available.",
+            "a failed check hides nothing"
+        );
+
+        vcx.update(|_, cx| kimbo::settings::update(cx, |s| s.config.updates.auto_check = false));
+        SECS.fetch_add(DAY, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        settle(&mut vcx);
+        assert_eq!(server.hits("latest.json"), 4, "turned off");
+    }
+
+    /// The daily check never gets in the way: About goes on offering the
+    /// release while it runs, a download started meanwhile keeps running
+    /// when the answer comes, and no check starts during a download.
+    #[gpui::test]
+    async fn a_daily_check_leaves_a_download_alone(cx: &mut TestAppContext) {
+        wall_clock!(SECS, now);
+        let feed_gate = Arc::new(AtomicBool::new(true));
+        let tar_gate = Arc::new(AtomicBool::new(false));
+        let route = tarball_route("1.3.0");
+        let server = us::UpServer::start(vec![
+            (
+                "latest.json",
+                us::Route::Gated(
+                    latest_json_for("1.3.0", "app-1.3.0.tar.gz.sig"),
+                    feed_gate.clone(),
+                ),
+            ),
+            (
+                route.as_str(),
+                us::Route::Gated(us::read_fixture("app-1.3.0.tar.gz"), tar_gate.clone()),
+            ),
+        ]);
+        let base = server.base();
+        let bundle = running_bundle();
+        us::install_app(cx, move |home| {
+            let mut env = us::env_for(&base, home, "1.2.0");
+            env.bundle = Some(bundle);
+            env.now = now;
+            env
+        });
+        let (a, mut vcx) = us::open(cx).await;
+        vcx.executor().advance_clock(Duration::from_secs(5));
+        us::wait_until(&mut vcx, "the launch check", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        open_about(&mut vcx, a);
+
+        feed_gate.store(false, Ordering::SeqCst);
+        SECS.fetch_add(DAY, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        us::wait_until(&mut vcx, "the daily check", |_| {
+            server.hits("latest.json") == 2
+        });
+        assert_eq!(updates_line(&mut vcx, a), "v1.3.0 is available.");
+        us::click_on(&mut vcx, "button:Download & install");
+        us::wait_until(&mut vcx, "the download", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Downloading(_))
+        });
+        feed_gate.store(true, Ordering::SeqCst);
+        settle(&mut vcx);
+        assert!(matches!(us::status(&mut vcx), UpdateUi::Downloading(_)));
+
+        SECS.fetch_add(DAY, Ordering::SeqCst);
+        five_minutes(&mut vcx);
+        settle(&mut vcx);
+        assert_eq!(
+            server.hits("latest.json"),
+            2,
+            "no check during the download"
+        );
+        assert!(matches!(us::status(&mut vcx), UpdateUi::Downloading(_)));
+
+        vcx.update(|_, cx| kimbo::updater::state::cancel(cx));
+        tar_gate.store(true, Ordering::SeqCst);
+        us::wait_until(&mut vcx, "the cancel", |vcx| {
+            matches!(us::status(vcx), UpdateUi::Available(_))
+        });
+        five_minutes(&mut vcx);
+        us::wait_until(&mut vcx, "the check that waited", |_| {
+            server.hits("latest.json") == 3
+        });
     }
 
     /// Kimbo > Check for Updates… opens About and looks right away. Picked

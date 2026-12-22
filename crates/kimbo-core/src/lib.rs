@@ -17,4 +17,5 @@ pub mod settings;
 pub mod tab_list;
 pub mod text;
 pub mod themes;
+pub mod update_schedule;
 pub mod workspace;
