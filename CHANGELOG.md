@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Claude notifications and rate limits also work when the path of your home folder has a space or another special character. If they were on already, turn them off and on again once in Settings, Claude Code.
 - Links in What's new open only secure web addresses.
 - A tab name set by a program no longer contains invisible characters that change how it reads.
+- A notification from a program always says which tab it comes from, so it cannot pass for one from Kimbo.
 
 ## 2.1.1 - 2026-12-22
 

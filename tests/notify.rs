@@ -571,11 +571,15 @@ async fn program_notification_from_a_hidden_tab(cx: &mut TestAppContext) {
 
     // U+202E, which would show the rest right to left.
     let sent = notify777("Build", "all \\342\\200\\256done");
+    let tab = label(&mut vcx, a, 0);
     run_in(&mut vcx, a, (0, pane), &sent, "one");
     let shown = toasts(&mut vcx, a);
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert_eq!(shown[0].message, "Build");
-    assert_eq!(shown[0].detail.as_deref(), Some("all done"));
+    assert_eq!(
+        shown[0].detail,
+        Some(format!("From a program in tab {tab}: all done"))
+    );
     assert_eq!(shown[0].kind, ToastKind::Info);
     assert_eq!(tab_badges(&mut vcx, a), vec![Some(Badge::Bell), None]);
     assert!(cx.shown_system_notifications().is_empty(), "active window");
@@ -591,8 +595,8 @@ async fn program_notification_from_a_hidden_tab(cx: &mut TestAppContext) {
     assert_eq!(toasts(&mut vcx, a).len(), 2, "another text");
 }
 
-/// With the window not in front the system shows it, under the tab's name
-/// when the program gave no title, and a click brings the pane forward.
+/// With the window not in front the system shows it, headed by where it
+/// comes from when the program gave no title, and a click brings the pane forward.
 /// With the setting off nothing shows.
 #[gpui::test]
 async fn program_notification_reaches_the_system(cx: &mut TestAppContext) {
@@ -607,8 +611,8 @@ async fn program_notification_reaches_the_system(cx: &mut TestAppContext) {
         .unwrap();
     vcx.run_until_parked();
     vcx.deactivate_window();
-    let send = |vcx: &mut VisualTestContext, text: &str| {
-        let line = format!("printf '\\033]9;{text}\\007'; : > \"$HOME/{text}\"\n");
+    let send_osc = |vcx: &mut VisualTestContext, osc: &str, text: &str| {
+        let line = format!("printf '\\033]{osc}\\007'; : > \"$HOME/{text}\"\n");
         handle
             .update(vcx, |root, _, cx| {
                 let view = root.tabs().panes(0).view(pane).unwrap().clone();
@@ -624,10 +628,11 @@ async fn program_notification_reaches_the_system(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(200));
         vcx.run_until_parked();
     };
+    let send = |vcx: &mut VisualTestContext, text: &str| send_osc(vcx, &format!("9;{text}"), text);
     send(&mut vcx, "Done");
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1, "{shown:?}");
-    assert_eq!(shown[0].title.as_ref(), "Build tab");
+    assert_eq!(shown[0].title.as_ref(), "From a program in tab Build tab");
     assert_eq!(shown[0].body.as_ref(), "Done");
     cx.simulate_system_notification_response(SystemNotificationResponse {
         tag: shown[0].tag.clone(),
@@ -637,11 +642,22 @@ async fn program_notification_reaches_the_system(cx: &mut TestAppContext) {
     assert_eq!(front(&mut vcx, handle), (0, pane), "the pane came forward");
     assert_eq!(vcx.update(|_, cx| cx.active_window()), Some(handle.into()));
 
+    // A program that calls itself Kimbo is still a program in that tab.
     vcx.deactivate_window();
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    send_osc(&mut vcx, "777;notify;Kimbo;Update-failed", "Failed");
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[1].title.as_ref(), "Kimbo");
+    assert_eq!(
+        shown[1].body.as_ref(),
+        "From a program in tab Build tab: Update-failed"
+    );
+
     vcx.executor().advance_clock(Duration::from_secs(6));
     vcx.update(|_, cx| settings::update(cx, |s| s.prefs.notify_programs = false));
     send(&mut vcx, "Off");
-    assert_eq!(cx.shown_system_notifications().len(), 1, "setting off");
+    assert_eq!(cx.shown_system_notifications().len(), 2, "setting off");
 }
 
 /// The pane the user is looking at shows nothing: they see the program.
