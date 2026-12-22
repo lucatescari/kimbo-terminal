@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Find now reaches the newest output when a word appears more than 1000 times. It used to stop after the oldest 1000 matches.
+- The matches and their count in Find stay current while a program keeps printing.
 
 ## 2.1.1 - 2026-12-22
 

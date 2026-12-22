@@ -12,28 +12,27 @@
 //!   that match: the current match shows in `match-current`.
 //! - When the current match changes and its row is off screen, the
 //!   viewport scrolls so the row is in the middle.
-//! - New output re-runs the search [`FIND_REFRESH`] after the latest
-//!   output, without moving the viewport, keeping the current match while
-//!   it still exists, and raises [`TerminalEvent::FindUpdated`].
+//! - New output re-runs the search [`FIND_REFRESH`] later (longer after a
+//!   slow search, [`refresh_delay`]), also while output keeps coming,
+//!   without moving the viewport, keeping the current match while it still
+//!   exists, and raises [`TerminalEvent::FindUpdated`].
 //!
 //! Nothing here runs without a query: no timer, no overlay work.
 
 use std::time::Duration;
 
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::{App, AsyncApp, Context, WeakEntity};
 
 use super::overlay::{selection_rects, OverlayPaint};
 use super::viewport::Viewport;
 use super::{TerminalEvent, TerminalView};
+pub use kimbo_core::text::search::FIND_REFRESH;
 use kimbo_core::text::search::{
-    count_text, find_all, resume_at, start_at, step, FindError, FindQuery, FindResults, Match,
-    MATCH_LIMIT,
+    count_text, find_all, refresh_delay, resume_at, start_at, step, FindError, FindQuery,
+    FindResults, Match, MATCH_LIMIT,
 };
 use kimbo_core::text::select::{Selection, SelectionMode, Side, Span};
 use kimbo_core::text::{locate, text_in, GridPoint};
-
-/// How long after the latest output the search runs again.
-pub const FIND_REFRESH: Duration = Duration::from_millis(200);
 
 /// How [`TerminalView::find`] moves the current match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,8 +75,10 @@ pub(crate) struct FindState {
     results: FindResults,
     current: Option<usize>,
     bad_pattern: bool,
-    /// Re-runs the search [`FIND_REFRESH`] after the latest output.
-    /// Replaced (the old one cancelled) on each output.
+    /// How long the last search took.
+    took: Duration,
+    /// Re-runs the search. Output that comes while it waits is covered by
+    /// that run.
     refresh: Option<gpui::Task<()>>,
 }
 
@@ -117,7 +118,7 @@ impl TerminalView {
         let same_query = self.find.as_ref().is_some_and(|f| f.query == *query);
         if step_by == FindStep::Restart || !same_query {
             let previous = self.find.as_ref().and_then(FindState::current_match);
-            let (results, bad_pattern) = self.search(query);
+            let (results, bad_pattern, took) = self.search(query, cx);
             let bottom = self.last_row_on_screen();
             let current = start_at(&**self.pane.engine(), &results, previous, bottom);
             let refresh = self.find.take().and_then(|f| f.refresh);
@@ -126,6 +127,7 @@ impl TerminalView {
                 results,
                 current,
                 bad_pattern,
+                took,
                 refresh,
             });
         } else if let Some(find) = self.find.as_mut() {
@@ -186,15 +188,17 @@ impl TerminalView {
         self.refresh_find(cx);
     }
 
-    /// New output: re-run the search [`FIND_REFRESH`] after it, replacing
-    /// any refresh still waiting. Nothing without a query.
+    /// New output: run the search again after [`refresh_delay`]. A refresh
+    /// already waiting stays, so steady output cannot put it off. Nothing
+    /// without a query.
     pub(crate) fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(find) = self.find.as_mut() else {
+        let Some(find) = self.find.as_mut().filter(|f| f.refresh.is_none()) else {
             return;
         };
+        let delay = refresh_delay(find.took);
         find.refresh = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                cx.background_executor().timer(FIND_REFRESH).await;
+                cx.background_executor().timer(delay).await;
                 this.update(cx, |view, cx| view.refresh_find(cx)).ok();
             }),
         );
@@ -209,7 +213,7 @@ impl TerminalView {
         };
         let query = find.query.clone();
         let old = find.current_match();
-        let (results, bad_pattern) = self.search(&query);
+        let (results, bad_pattern, took) = self.search(&query, cx);
         let bottom = self.last_row_on_screen();
         let current = resume_at(&**self.pane.engine(), &results, old, bottom);
         let new = current.and_then(|i| results.matches.get(i).copied());
@@ -220,6 +224,7 @@ impl TerminalView {
             find.results = results;
             find.current = current;
             find.bad_pattern = bad_pattern;
+            find.took = took;
             find.refresh = None;
         }
         if follow {
@@ -240,12 +245,17 @@ impl TerminalView {
         *Viewport::new(rows, self.offset).engine_rows().end()
     }
 
-    /// The matches of `query`, and whether the pattern was refused.
-    fn search(&self, query: &FindQuery) -> (FindResults, bool) {
-        match find_all(&**self.pane.engine(), query, MATCH_LIMIT) {
+    /// The matches of `query`, whether the pattern was refused, and how
+    /// long the search took.
+    fn search(&self, query: &FindQuery, cx: &App) -> (FindResults, bool, Duration) {
+        let engine = self.pane.engine();
+        let clock = cx.background_executor();
+        let started = clock.now();
+        let (results, bad_pattern) = match find_all(&**engine, query, MATCH_LIMIT) {
             Ok(results) => (results, false),
             Err(FindError::BadPattern(_)) => (FindResults::default(), true),
-        }
+        };
+        (results, bad_pattern, clock.now() - started)
     }
 
     /// Selects the current match and scrolls its row to the

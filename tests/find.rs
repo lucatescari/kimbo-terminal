@@ -377,6 +377,29 @@ async fn new_output_keeps_the_current_match(cx: &mut TestAppContext) {
     assert_eq!(seen.get(), 1, "FindUpdated once");
 }
 
+/// A line every 50 ms, for longer than [`kimbo::term_view::FIND_REFRESH`]:
+/// the count follows while the output is still coming.
+#[gpui::test]
+async fn steady_output_does_not_hold_the_refresh_back(cx: &mut TestAppContext) {
+    install(cx, NEEDLE_LINES);
+    let (_handle, mut vcx, view) = open(cx).await;
+    wait_row(&mut vcx, &view, "d");
+    let s = find(&mut vcx, &view, &plain("needle"), FindStep::Restart);
+    assert_eq!(s.total, 3);
+    for i in 4..14 {
+        let line = format!("needle {i}\\n\n");
+        vcx.update(|_, cx| view.read(cx).pane().write(line.as_bytes()));
+        wait_row(&mut vcx, &view, &format!("needle {i}"));
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        vcx.run_until_parked();
+    }
+    let total = status(&mut vcx, &view).total;
+    assert!(
+        total >= 9,
+        "after 500 ms of output the find still counts {total} of 13"
+    );
+}
+
 /// Clearing the buffer (⌘L, through the real keymap) re-runs the query:
 /// only the cursor's row ("d") is left, so nothing is found.
 #[gpui::test]

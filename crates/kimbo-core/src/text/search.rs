@@ -9,6 +9,7 @@
 //! away.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use regex::RegexBuilder;
 
@@ -17,6 +18,20 @@ use crate::grid::Grid;
 
 /// Most matches a search collects; the count shows `1000+` past it.
 pub const MATCH_LIMIT: usize = 1000;
+
+/// How long after new output an open search runs again, unless the last
+/// one was slow ([`refresh_delay`]).
+pub const FIND_REFRESH: Duration = Duration::from_millis(200);
+
+/// The longest wait of [`refresh_delay`].
+const SLOWEST_REFRESH: Duration = Duration::from_secs(5);
+
+/// How long after new output an open search runs again, when the last run
+/// took `last`. A search holds up drawing, so while output keeps coming it
+/// may take about a tenth of the time.
+pub fn refresh_delay(last: Duration) -> Duration {
+    last.saturating_mul(10).clamp(FIND_REFRESH, SLOWEST_REFRESH)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FindQuery {
@@ -381,6 +396,15 @@ mod tests {
         assert_eq!(step(None, 3, false), Some(2));
         assert_eq!(step(None, 3, true), Some(0));
         assert_eq!(step(None, 0, true), None);
+    }
+
+    #[test]
+    fn a_slow_search_waits_longer_before_the_next() {
+        let ms = Duration::from_millis;
+        assert_eq!(refresh_delay(ms(0)), ms(200));
+        assert_eq!(refresh_delay(ms(20)), ms(200));
+        assert_eq!(refresh_delay(ms(60)), ms(600));
+        assert_eq!(refresh_delay(ms(3000)), ms(5000));
     }
 
     #[test]
