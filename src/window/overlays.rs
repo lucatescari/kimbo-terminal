@@ -144,7 +144,7 @@ impl KimboWindow {
 
     /// Gives the keys to the focused pane of the tab in front (its cursor
     /// is solid again), or to the window when it has no terminal.
-    fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.tabs.active_view() {
             Some(view) => {
                 let focus = view.read(cx).focus_handle().clone();

@@ -30,10 +30,10 @@ use gpui::{
 };
 
 use super::row_cache::{cell_colors, with_alpha};
-use super::TerminalView;
+use super::{TerminalEvent, TerminalView};
 use crate::engine::{CellWidth, RowId, TerminalEngine};
 use crate::links::chain::{detect_chains, ContinuationChain, CHAIN_SPAN};
-use crate::links::open::{activate, LinkTarget, PathResolver};
+use crate::links::open::{activate, How, LinkAction, LinkTarget, PathResolver};
 use crate::links::paths::{detect_paths, PathCandidate};
 use crate::links::resolve::{resolve_in, PathCache, PathKey};
 use crate::links::url::find_urls;
@@ -716,11 +716,20 @@ impl TerminalView {
                 .as_ref()
                 .is_some_and(|l| l.target == press.target);
         if same {
+            let how = if press.reveal {
+                How::Finder
+            } else {
+                How::Reader
+            };
+            let this = cx.weak_entity();
             activate(
                 press.target,
-                press.reveal,
-                Box::new(|action, cx| {
-                    if let Some(toast) = notice::link_toast(action) {
+                how,
+                Box::new(move |action, cx| {
+                    if let LinkAction::Document(path) = action {
+                        let event = TerminalEvent::Document(path.clone());
+                        this.update(cx, |_, cx| cx.emit(event)).ok();
+                    } else if let Some(toast) = notice::link_toast(action) {
                         notice::show(cx, toast);
                     }
                 }),

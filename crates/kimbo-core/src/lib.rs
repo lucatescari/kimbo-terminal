@@ -7,12 +7,14 @@
 
 pub mod attention;
 pub mod closed_tabs;
+pub mod document;
 pub mod grid;
 pub mod names;
 pub mod opening;
 pub mod overlays;
 pub mod panes;
 pub mod program_status;
+pub mod reading;
 pub mod saved_run;
 pub mod session;
 pub mod session_record;

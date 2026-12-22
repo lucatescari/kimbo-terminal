@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Closing a pane while its program prints a lot can no longer leave a dead entry in the list of processes until Kimbo quits.
+### Added
+
+- ⌘-click a Markdown file and Kimbo shows it beside the terminal: headings, lists, tables, code with a copy button, links and local pictures. The page follows the file while something writes it, and nothing is loaded from the internet. Drag its edge to make it wider, press Escape in it to close it.
 
 ## 2.2.1 - 2026-12-22
 

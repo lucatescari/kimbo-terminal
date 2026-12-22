@@ -1,0 +1,160 @@
+//! The reader beside the panes of the tab in front.
+
+use std::path::PathBuf;
+
+use gpui::prelude::*;
+use gpui::{
+    deferred, div, px, AnyElement, Context, CursorStyle, DragMoveEvent, Entity, Focusable,
+    MouseButton, Window,
+};
+use kimbo_core::reading::{share_at, width};
+
+use crate::look::metrics::{PANE_DIVIDER, PANE_DIVIDER_HIT};
+use crate::look::{Look, TokenKey};
+use crate::panes::PaneId;
+use crate::reader::{ReaderEvent, ReaderView};
+use crate::ui::Probe;
+use crate::KimboWindow;
+
+/// The reader's edge being dragged; nothing is drawn under the pointer.
+struct DraggedEdge;
+
+impl Render for DraggedEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+impl KimboWindow {
+    /// The reader of the tab in front.
+    pub fn reader(&self) -> Option<&Entity<ReaderView>> {
+        self.tabs.reader()
+    }
+
+    /// Shows `path` beside pane `pane`, whose keys stay where they are.
+    pub(super) fn read_document(
+        &mut self,
+        pane: PaneId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.tabs.tab_of_pane(pane) else {
+            return;
+        };
+        let handle = window.window_handle();
+        self.tabs.read(
+            ix,
+            path,
+            move |_, view: &Entity<ReaderView>, event, cx| {
+                let ReaderEvent::Close = event;
+                let (this, view) = (cx.weak_entity(), view.clone());
+                cx.defer(move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| {
+                            this.update(cx, |this, cx| this.close_reader(&view, window, cx))
+                                .ok();
+                        })
+                        .ok();
+                });
+            },
+            cx,
+        );
+    }
+
+    fn close_reader(
+        &mut self,
+        view: &Entity<ReaderView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let had_keys = view.focus_handle(cx).contains_focused(window, cx);
+        self.tabs.close_reader(view);
+        if had_keys {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// `panes` with the reader at their right, or over them in a narrow
+    /// window.
+    pub(super) fn beside_reader(
+        &self,
+        panes: AnyElement,
+        look: &Look,
+        root: &Entity<Self>,
+        window: &Window,
+    ) -> AnyElement {
+        let Some(reader) = self.tabs.reader().cloned() else {
+            return panes;
+        };
+        let total = f32::from(window.viewport_size().width);
+        let row = div().relative().flex_1().min_h_0().flex().child(panes);
+        let Some(width) = width(total, self.reader_share) else {
+            return row
+                .child(div().absolute().top_0().left_0().size_full().child(reader))
+                .into_any_element();
+        };
+        let moved = root.clone();
+        row.on_drag_move::<DraggedEdge>(move |event: &DragMoveEvent<DraggedEdge>, _, cx| {
+            let x = f32::from(event.event.position.x - event.bounds.left());
+            let total = f32::from(event.bounds.size.width);
+            moved.update(cx, |this, cx| {
+                this.reader_share = share_at(total, x);
+                cx.notify();
+            });
+        })
+        .child(edge(look, self.dialog_open()))
+        .child(
+            div()
+                .flex_none()
+                .w(px(width - PANE_DIVIDER))
+                .h_full()
+                .child(reader),
+        )
+        .into_any_element()
+    }
+}
+
+/// The line between the panes and the reader, which a wider area around it
+/// drags. Under a dialog (`covered`) only the line is drawn.
+fn edge(look: &Look, covered: bool) -> AnyElement {
+    let accent = look.color(TokenKey::Accent);
+    let line = div()
+        .relative()
+        .flex_none()
+        .w(px(PANE_DIVIDER))
+        .h_full()
+        .bg(look.color(TokenKey::Bg))
+        .child(div().absolute().inset_0().bg(look.color(TokenKey::Border)));
+    if covered {
+        return line.into_any_element();
+    }
+    let inset = (PANE_DIVIDER_HIT - PANE_DIVIDER) / 2.0;
+    let grab = div()
+        .id("reader-edge")
+        .debug_selector(|| "reader-edge".into())
+        .probe("reader-edge")
+        .group("reader-edge")
+        .role(gpui::Role::Splitter)
+        .aria_label("Reader edge")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(-inset))
+        .w(px(PANE_DIVIDER_HIT))
+        .occlude()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| DraggedEdge))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(inset))
+                .w(px(PANE_DIVIDER))
+                .group_hover("reader-edge", move |s| s.bg(accent)),
+        );
+    line.child(deferred(grab)).into_any_element()
+}

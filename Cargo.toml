@@ -28,6 +28,7 @@ repository = "https://github.com/lucatescari/kimbo-terminal"
 authors = ["Luca Tescari"]
 
 [workspace.dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
 toml = "1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -125,7 +126,7 @@ notify = { version = "9", features = ["macos_kqueue"] }
 # Find and link detection.
 regex = "1"
 url = "2"
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark.workspace = true
 # Scrollback files (src/session/scrollback_file.rs): checksum and LZ4 block.
 crc32fast = "1"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
@@ -413,6 +414,12 @@ harness = false
 [[test]]
 name = "claude_pixels"
 path = "tests/claude_pixels.rs"
+harness = false
+
+# The Markdown reader in real Metal frames: same runner as theme_pixels.
+[[test]]
+name = "reader_pixels"
+path = "tests/reader_pixels.rs"
 harness = false
 
 # The What's new bubble and dialog in real Metal frames: same runner as

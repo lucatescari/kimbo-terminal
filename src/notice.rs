@@ -182,6 +182,9 @@ pub fn link_toast(action: &LinkAction) -> Option<Toast> {
                 .detail("This is a program. Open it from Finder if you want to run it."),
         ),
         LinkAction::Refused(_) => Some(Toast::info("Kimbo can't open this link")),
-        LinkAction::OpenedUrl(_) | LinkAction::OpenedPath(_) | LinkAction::Revealed(_) => None,
+        LinkAction::OpenedUrl(_)
+        | LinkAction::OpenedPath(_)
+        | LinkAction::Revealed(_)
+        | LinkAction::Document(_) => None,
     }
 }

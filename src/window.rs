@@ -22,6 +22,7 @@ mod opening;
 mod overlays;
 mod pane_ops;
 mod paste_question;
+mod reading;
 mod render;
 mod resuming;
 mod saving;
@@ -124,6 +125,8 @@ pub struct KimboWindow {
     divider_press: Option<DraggedDivider>,
     /// The divider being dragged (only while gpui has a drag active).
     divider_drag: Option<DraggedDivider>,
+    /// The reader's share of the width, in every tab.
+    reader_share: f32,
     /// Where the focused pane's outline was last drawn, to fade it when
     /// the focus moves.
     focus_ring: FocusRingState,
@@ -275,6 +278,7 @@ impl KimboWindow {
             pane_info_override: None,
             divider_press: None,
             divider_drag: None,
+            reader_share: kimbo_core::reading::SHARE,
             focus_ring: FocusRingState::default(),
             drop_target: None,
             drop_paths: None,

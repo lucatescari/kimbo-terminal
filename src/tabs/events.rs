@@ -87,6 +87,7 @@ impl Tabs {
             TerminalEvent::FindUpdated
             | TerminalEvent::PromptJumpUnavailable
             | TerminalEvent::ContextMenu(_)
+            | TerminalEvent::Document(_)
             | TerminalEvent::PasteQuestion(_) => {}
             TerminalEvent::Typed => {
                 if let Some(slot) = self.tabs[ix].panes.slot_mut(pane) {

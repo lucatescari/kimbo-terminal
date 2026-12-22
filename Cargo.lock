@@ -3044,6 +3044,7 @@ version = "2.2.3"
 dependencies = [
  "kimbo-config",
  "kimbo-vt",
+ "pulldown-cmark",
  "regex",
  "serde",
  "serde_json",
