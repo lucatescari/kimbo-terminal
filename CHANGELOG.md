@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A program that draws a very large number of small pictures no longer freezes Kimbo. A pane now keeps the newest 1024 pictures and shows them in at most 2048 places.
 - Several very large pictures on screen at once no longer use up the memory. Each pane has a fixed amount for pictures; one that does not fit appears as soon as another leaves.
+- Programs, also ones on another machine over SSH, can no longer use picture commands to find out which files are on your Mac. Only PNG pictures, and picture data in temporary folders, still get an answer of their own.
+- A program that keeps naming large files as pictures no longer makes Kimbo stutter.
 
 ## 2.1.1 - 2026-12-22
 

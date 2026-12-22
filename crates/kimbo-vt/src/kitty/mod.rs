@@ -5,7 +5,7 @@
 //!
 //! What is supported, which is what Claude Code and `kitten icat` use:
 //! transmit (`a=t`, `a=T`) as direct data, chunked with `m=1`, or read
-//! from a file (`t=f`, `t=t`), in PNG (`f=100`), RGB (`f=24`) or RGBA
+//! from a file (`t=f`, `t=t`, see `file`), in PNG (`f=100`), RGB (`f=24`) or RGBA
 //! (`f=32`); placements at the cursor (`a=p`, `a=T`) with cell sizing,
 //! source rectangles and pixel offsets; virtual placements (`U=1`) drawn
 //! through Unicode placeholder cells (see [`placeholder`]); deletes
@@ -27,6 +27,7 @@
 //! them.
 
 pub(crate) mod command;
+pub(crate) mod file;
 pub mod placeholder;
 pub(crate) mod storage;
 
@@ -50,6 +51,11 @@ pub const MAX_PLACEMENTS: usize = 2048;
 /// Claude Code sends at most), and more than any PNG Kimbo decodes
 /// (`links::preview::MAX_BYTES` in the app is 10 MiB).
 pub const MAX_IMAGE_BYTES: usize = 2048 * 2048 * 4;
+
+/// The most bytes image files (`t=f`, `t=t`) give in one feed of program
+/// output: a program can name files much faster than they are read, and the
+/// window waits for the engine meanwhile. Several of the largest images fit.
+pub const FILE_BYTES_PER_FEED: usize = 64 * 1024 * 1024;
 
 /// The longest edge of an image, in pixels (Ghostty's `max_dimension`).
 pub const MAX_DIMENSION: u32 = 10_000;

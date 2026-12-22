@@ -79,7 +79,7 @@ impl KimboVtEngine {
         let config = Config {
             scrollback_lines,
             // Image files a program names (kitty graphics `t=f`, `t=t`),
-            // as the Ghostty app reads them.
+            // as the Ghostty app does.
             kitty_graphics_files: true,
             xtversion: Some(xtversion_name().to_string()),
             ..Config::default()
@@ -284,6 +284,7 @@ impl Grid for KimboVtEngine {
 
 impl TerminalEngine for KimboVtEngine {
     fn feed(&mut self, bytes: &[u8]) {
+        self.term.refill_file_bytes();
         if let Some(id) = self.term.image_hold() {
             if self.held.len() - self.held_pos + bytes.len() <= MAX_IMAGE_HOLD {
                 self.hold_bytes(bytes);
@@ -541,5 +542,36 @@ mod tests {
             e.feed(format!("line {i}\r\n").as_bytes());
         }
         assert_eq!(e.row_y(id), None, "the row was evicted");
+    }
+
+    /// Inline images split one read into several feeds of the terminal; the
+    /// files named in it still share one limit, and the next read has its own.
+    #[test]
+    fn files_named_in_one_read_share_a_limit() {
+        use base64::Engine as _;
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("png");
+        let mut large = png.into_inner();
+        let inline = format!("\x1b]1337;File=inline=1:{}\x07", b64(&large));
+        large.resize(15 * 1024 * 1024, 0);
+        let path = std::env::temp_dir().join(format!("kimbo-one-read-{}", std::process::id()));
+        std::fs::write(&path, large).expect("file");
+        let named = b64(path.display().to_string().as_bytes());
+        let load = format!("{inline}\x1b_Ga=t,i=1,t=f,f=100;{named}\x1b\\");
+
+        let mut e = KimboVtEngine::new(80, 5, 20);
+        e.set_image_cell((8.0, 16.0));
+        let mut loaded = |times: usize| {
+            e.feed(load.repeat(times).as_bytes());
+            let reply = String::from_utf8(e.take_pty_output()).expect("utf-8");
+            reply.matches(";OK").count()
+        };
+        let first = loaded(6);
+        let second = loaded(1);
+        std::fs::remove_file(&path).ok();
+        assert_eq!((first, second), (4, 1));
     }
 }

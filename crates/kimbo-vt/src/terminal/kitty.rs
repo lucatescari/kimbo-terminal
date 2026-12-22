@@ -5,11 +5,10 @@
 //! `execute`): the APC capture, transmit, display, delete and query, and
 //! the replies. See [`crate::kitty`] for what is supported.
 
-use std::io::{Read, Seek, SeekFrom};
-
 use crate::kitty::command::{
     self, Action, Command, Delete, DeleteWhat, Display, Medium, Quiet, Response, Transmission,
 };
+use crate::kitty::file::{self, png_size, Extent};
 use crate::kitty::storage::Loading;
 use crate::kitty::{
     Format, KittyGraphics, KittyImage, KittyLocation, KittyPlacement, MAX_APC_BYTES, MAX_DIMENSION,
@@ -46,8 +45,6 @@ enum LoadError {
     OutOfMemory,
     InvalidData,
     FilePathTooLong,
-    TemporaryFileNotInTempDir,
-    TemporaryFileNotNamedCorrectly,
     UnsupportedFormat,
     UnsupportedMedium,
     DecompressionUnsupported,
@@ -61,10 +58,6 @@ impl LoadError {
             LoadError::OutOfMemory => "ENOMEM: out of memory",
             LoadError::InvalidData => "EINVAL: invalid data",
             LoadError::FilePathTooLong => "EINVAL: file path too long",
-            LoadError::TemporaryFileNotInTempDir => "EINVAL: temporary file not in temp dir",
-            LoadError::TemporaryFileNotNamedCorrectly => {
-                "EINVAL: temporary file not named correctly"
-            }
             LoadError::UnsupportedFormat => "EINVAL: unsupported format",
             LoadError::UnsupportedMedium => "EINVAL: unsupported medium",
             LoadError::DecompressionUnsupported => "EINVAL: decompression failed",
@@ -73,14 +66,6 @@ impl LoadError {
         }
     }
 }
-
-/// The longest file path a command may name (kitty's and Claude Code's
-/// 3072 bytes, under every platform's limit).
-const MAX_PATH_BYTES: usize = 3072;
-
-/// Directories a temporary file (`t=t`) may be in, besides the system's
-/// temporary directory (Ghostty's `builtin_temp_dirs`).
-const TEMP_DIRS: [&str; 3] = ["/tmp", "/dev/shm", "/private/tmp"];
 
 impl Terminal {
     /// The kitty graphics of the active screen: its images and placements.
@@ -195,7 +180,8 @@ impl Core {
         }
     }
 
-    /// `a=q`: a full load, answered and thrown away.
+    /// `a=q`: a load, answered and thrown away. Of a file only the first
+    /// bytes are read: enough to know that it can be.
     fn kitty_query(&mut self, t: &Transmission, data: &[u8]) -> Response {
         if t.image_id == 0 {
             // No id: no reply can name it.
@@ -206,21 +192,27 @@ impl Core {
         }
         let mut resp = Response::new(t.image_id, t.image_number, t.placement_id);
         let loaded = self
-            .kitty_load_start(t, data, None, Quiet::No)
-            .and_then(complete);
+            .kitty_load_start(t, data, None, Quiet::No, Extent::Header)
+            .and_then(|loading| match t.medium {
+                Some(Medium::Direct) => complete(loading).map(drop),
+                // Checked in full before its first bytes were read.
+                _ => Ok(()),
+            });
         if let Err(e) = loaded {
             resp.message = e.message().into();
         }
         resp
     }
 
-    /// Starts a load (Ghostty's `LoadingImage.init`).
+    /// Starts a load (Ghostty's `LoadingImage.init`), reading `extent` of a
+    /// file.
     fn kitty_load_start(
-        &self,
+        &mut self,
         t: &Transmission,
         data: &[u8],
         display: Option<Display>,
         quiet: Quiet,
+        extent: Extent,
     ) -> Result<Loading, LoadError> {
         let format = t.format.ok_or(LoadError::UnsupportedFormat)?;
         let mut loading = Loading {
@@ -241,7 +233,18 @@ impl Core {
         match t.medium {
             Some(Medium::Direct) => add_data(&mut loading, data)?,
             Some(medium @ (Medium::File | Medium::TemporaryFile)) if self.kitty_files => {
-                loading.data = read_file(medium, t, data)?;
+                // Before the file is looked at, so the answer says nothing
+                // about it.
+                if data.len() > file::MAX_PATH_BYTES {
+                    return Err(LoadError::FilePathTooLong);
+                }
+                if format != Format::Png {
+                    check_dimensions(t.width, t.height)?;
+                }
+                let temporary = medium == Medium::TemporaryFile;
+                let left = &mut self.kitty_file_bytes;
+                loading.data = file::read(t, format, temporary, data, extent, left)
+                    .ok_or(LoadError::InvalidData)?;
             }
             _ => return Err(LoadError::UnsupportedMedium),
         }
@@ -282,17 +285,18 @@ impl Core {
             }
             loading
         } else {
-            let mut loading = match self.kitty_load_start(t, &cmd.data, display, cmd.quiet) {
-                Ok(loading) => loading,
-                Err(e) => {
-                    if t.image_id > 0 {
-                        self.screen.kitty.delete_image(t.image_id);
+            let mut loading =
+                match self.kitty_load_start(t, &cmd.data, display, cmd.quiet, Extent::Image) {
+                    Ok(loading) => loading,
+                    Err(e) => {
+                        if t.image_id > 0 {
+                            self.screen.kitty.delete_image(t.image_id);
+                        }
+                        let mut resp = Response::new(t.image_id, t.image_number, t.placement_id);
+                        resp.message = e.message().into();
+                        return resp;
                     }
-                    let mut resp = Response::new(t.image_id, t.image_number, t.placement_id);
-                    resp.message = e.message().into();
-                    return resp;
-                }
-            };
+                };
             if loading.id == 0 {
                 if loading.number > 0 {
                     loading.id = self.screen.kitty.next_image_id(false);
@@ -639,14 +643,14 @@ fn add_data(loading: &mut Loading, data: &[u8]) -> Result<(), LoadError> {
     Ok(())
 }
 
-/// The size a PNG's header gives, if `data` starts as a PNG.
-fn png_size(data: &[u8]) -> Option<(u32, u32)> {
-    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    if data.len() < 24 || !data.starts_with(SIGNATURE) || &data[12..16] != b"IHDR" {
-        return None;
+fn check_dimensions(width: u32, height: u32) -> Result<(), LoadError> {
+    if width == 0 || height == 0 {
+        return Err(LoadError::DimensionsRequired);
     }
-    let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
-    Some((be(&data[16..20]), be(&data[20..24])))
+    if width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err(LoadError::DimensionsTooLarge);
+    }
+    Ok(())
 }
 
 /// Ends a load (Ghostty's `LoadingImage.complete`): checks the size and
@@ -656,12 +660,7 @@ fn complete(loading: Loading) -> Result<KittyImage, LoadError> {
         Format::Png => png_size(&loading.data).ok_or(LoadError::InvalidData)?,
         _ => (loading.width, loading.height),
     };
-    if width == 0 || height == 0 {
-        return Err(LoadError::DimensionsRequired);
-    }
-    if width > MAX_DIMENSION || height > MAX_DIMENSION {
-        return Err(LoadError::DimensionsTooLarge);
-    }
+    check_dimensions(width, height)?;
     if let Some(bpp) = loading.format.bpp() {
         let expected = width as usize * height as usize * bpp;
         if loading.data.len() != expected {
@@ -677,113 +676,4 @@ fn complete(loading: Loading) -> Result<KittyImage, LoadError> {
         data: loading.data.into(),
         generation: 0,
     })
-}
-
-fn is_path_in_dir(dir: &str, path: &str) -> bool {
-    !dir.is_empty()
-        && path.starts_with(dir)
-        && (path.len() == dir.len() || dir.ends_with('/') || path.as_bytes()[dir.len()] == b'/')
-}
-
-/// `O_NONBLOCK` from `<fcntl.h>`.
-#[cfg(target_vendor = "apple")]
-const O_NONBLOCK: i32 = 0x0004;
-#[cfg(all(unix, not(target_vendor = "apple")))]
-const O_NONBLOCK: i32 = 0o4000;
-
-/// Reads `t=f` and `t=t` data (Ghostty's `readFile`): a regular file,
-/// not under `/proc`, `/sys` or `/dev` (but `/dev/shm`), `S` bytes from
-/// offset `O` (all of it with no `S`), at most [`MAX_IMAGE_BYTES`]. A
-/// temporary file must be in a temporary directory and have
-/// `tty-graphics-protocol` in its name; it is deleted after.
-#[cfg(unix)]
-fn read_file(medium: Medium, t: &Transmission, path: &[u8]) -> Result<Vec<u8>, LoadError> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
-    if path.is_empty() || path.contains(&0) {
-        return Err(LoadError::InvalidData);
-    }
-    if path.len() > MAX_PATH_BYTES {
-        return Err(LoadError::FilePathTooLong);
-    }
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
-    // Open first; the checks below are on the file that was opened. The open
-    // does not wait: a FIFO without a writer and some devices would block.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NONBLOCK)
-        .open(path)
-        .map_err(|_| LoadError::InvalidData)?;
-    let meta = file.metadata().map_err(|_| LoadError::InvalidData)?;
-    if !meta.is_file() {
-        return Err(LoadError::InvalidData);
-    }
-    let real = std::fs::canonicalize(path).map_err(|_| LoadError::InvalidData)?;
-    // The name must still lead to the file that was opened.
-    let same =
-        std::fs::metadata(&real).is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino());
-    let real = real.to_str().ok_or(LoadError::InvalidData)?;
-    if !same
-        || real.starts_with("/proc/")
-        || real.starts_with("/sys/")
-        || (real.starts_with("/dev/") && !real.starts_with("/dev/shm/"))
-    {
-        return Err(LoadError::InvalidData);
-    }
-    let mut delete = false;
-    if medium == Medium::TemporaryFile {
-        let system = std::env::temp_dir();
-        let system_real = std::fs::canonicalize(&system).ok();
-        let in_temp = TEMP_DIRS.iter().any(|d| is_path_in_dir(d, real))
-            || system
-                .to_str()
-                .is_some_and(|d| is_path_in_dir(d.trim_end_matches('/'), real))
-            || system_real
-                .as_deref()
-                .and_then(|d| d.to_str())
-                .is_some_and(|d| is_path_in_dir(d, real));
-        if !in_temp {
-            return Err(LoadError::TemporaryFileNotInTempDir);
-        }
-        if !real.contains("tty-graphics-protocol") {
-            return Err(LoadError::TemporaryFileNotNamedCorrectly);
-        }
-        delete = true;
-    }
-    let result = (|| {
-        if t.offset > 0 {
-            file.seek(SeekFrom::Start(u64::from(t.offset)))
-                .map_err(|_| LoadError::InvalidData)?;
-        }
-        let mut data = Vec::new();
-        if t.size > 0 {
-            let size = t.size as usize;
-            if size > MAX_IMAGE_BYTES {
-                return Err(LoadError::InvalidData);
-            }
-            data.resize(size, 0);
-            file.read_exact(&mut data)
-                .map_err(|_| LoadError::InvalidData)?;
-        } else {
-            let limit = MAX_IMAGE_BYTES as u64 + 1;
-            (&mut file)
-                .take(limit)
-                .read_to_end(&mut data)
-                .map_err(|_| LoadError::InvalidData)?;
-            if data.len() > MAX_IMAGE_BYTES {
-                return Err(LoadError::InvalidData);
-            }
-        }
-        Ok(data)
-    })();
-    if delete {
-        std::fs::remove_file(real).ok();
-    }
-    result
-}
-
-#[cfg(not(unix))]
-fn read_file(_: Medium, _: &Transmission, _: &[u8]) -> Result<Vec<u8>, LoadError> {
-    Err(LoadError::UnsupportedMedium)
 }
