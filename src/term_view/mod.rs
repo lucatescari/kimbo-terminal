@@ -196,6 +196,8 @@ pub enum TerminalEvent {
     /// The user pasted this text, and its line breaks would press Return
     /// in the program: the window asks first. Nothing was sent.
     PasteQuestion(String),
+    /// The user opened this Markdown file.
+    Document(std::path::PathBuf),
     /// A key the program gets, or a committed composition: the window's
     /// mascot wakes and counts it.
     Typed,

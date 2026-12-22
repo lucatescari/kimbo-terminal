@@ -76,6 +76,7 @@ impl Tabs {
         }
         if was_hidden {
             tab.panes.read_cwds(cx);
+            self.show_reader(ix, true, cx);
         }
     }
 
@@ -88,6 +89,7 @@ impl Tabs {
         tab.rest.hidden_since = Some(now);
         tab.rest.note_output(now);
         let id = tab.id;
+        self.show_reader(ix, false, cx);
         self.arm(id, cx);
     }
 

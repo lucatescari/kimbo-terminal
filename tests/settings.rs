@@ -1144,7 +1144,7 @@ async fn welcome_over_settings_keeps_it_open(cx: &mut TestAppContext) {
     typed_reaches_terminal(&mut vcx, handle, "back");
 }
 
-const GENERAL_ROWS: [&str; 11] = [
+const GENERAL_ROWS: [&str; 12] = [
     "Open on launch",
     "Default shell",
     "Confirm before quitting with active panes",
@@ -1156,6 +1156,7 @@ const GENERAL_ROWS: [&str; 11] = [
     "Let programs copy to the clipboard",
     "Option key sends Alt",
     "Ask before pasting several lines",
+    "Read Markdown files in Kimbo",
 ];
 
 /// Settings open at General in the board's window size.
@@ -4114,7 +4115,7 @@ async fn every_page_follows_todays_order(cx: &mut TestAppContext) {
 fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static str]) {
     match page {
         SettingsPage::General => (
-            &["Startup", "Bell and notifications", "Keyboard"],
+            &["Startup", "Bell and notifications", "Keyboard", "Files"],
             &[
                 "Open on launch",
                 "Default shell",
@@ -4127,6 +4128,7 @@ fn order_of(page: SettingsPage) -> (&'static [&'static str], &'static [&'static 
                 "Let programs copy to the clipboard",
                 "Option key sends Alt",
                 "Ask before pasting several lines",
+                "Read Markdown files in Kimbo",
             ],
         ),
         SettingsPage::Appearance => (

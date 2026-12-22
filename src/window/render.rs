@@ -100,6 +100,7 @@ impl Render for KimboWindow {
             &root,
             cx,
         );
+        let panes = self.beside_reader(panes, look, &root, window);
         let status = status_bar_with(self.status_shown.as_ref(), look);
         let (mascot, bubble) = self.mascot_and_bubble(cx);
         self.greet_once(cx);

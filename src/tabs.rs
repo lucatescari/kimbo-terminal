@@ -52,6 +52,7 @@ mod events;
 mod hibernation;
 mod labels;
 mod opening;
+mod reading;
 mod resuming;
 
 use std::path::PathBuf;
@@ -99,6 +100,8 @@ struct Tab {
     /// last selected ([`Tabs::note_watched`]).
     bell_panes: Vec<PaneId>,
     rest: Rest,
+    /// The Markdown file open beside its panes.
+    reader: Option<reading::Reader>,
     /// Wall time of the last `hibernate()` call, which runs on the UI
     /// thread holding the engine lock (the bench harness reports it).
     hibernate_took: Option<Duration>,

@@ -97,6 +97,7 @@ impl Tabs {
             badge: None,
             bell_panes: Vec::new(),
             rest: super::Rest::default(),
+            reader: None,
             hibernate_took: None,
         };
         self.place(tab, self.tabs.len(), window, cx);
@@ -339,6 +340,7 @@ impl Tabs {
                 badge: None,
                 bell_panes: Vec::new(),
                 rest: super::Rest::default(),
+                reader: None,
                 hibernate_took: None,
             },
             ids,

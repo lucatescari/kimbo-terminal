@@ -23,6 +23,7 @@ const NOTIFY_PROGRAMS: &str = "Notifications from programs";
 const PROGRAMS_COPY: &str = "Let programs copy to the clipboard";
 const OPTION_AS_ALT: &str = "Option key sends Alt";
 const CONFIRM_PASTE: &str = "Ask before pasting several lines";
+const MARKDOWN_READER: &str = "Read Markdown files in Kimbo";
 const BUTTON_HEIGHT: f32 = 32.0;
 
 pub(super) struct General {
@@ -37,6 +38,7 @@ pub(super) struct General {
     programs_copy_focus: FocusHandle,
     option_as_alt_focus: FocusHandle,
     confirm_paste_focus: FocusHandle,
+    markdown_reader_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -114,6 +116,7 @@ impl General {
             programs_copy_focus: cx.focus_handle(),
             option_as_alt_focus: cx.focus_handle(),
             confirm_paste_focus: cx.focus_handle(),
+            markdown_reader_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -207,6 +210,27 @@ impl General {
     }
 }
 
+impl General {
+    fn files(&self, current: &Settings) -> Section {
+        Section {
+            label: Some("Files".into()),
+            body: None,
+            footer: None,
+            rows: vec![row(
+                MARKDOWN_READER,
+                "⌘-click a Markdown file to read it beside the terminal. Off, it opens in your default app.",
+                setting_switch(
+                    "general-markdown-reader",
+                    MARKDOWN_READER,
+                    current.prefs.markdown_reader,
+                    &self.markdown_reader_focus,
+                    |s, on| s.prefs.markdown_reader = on,
+                ),
+            )],
+        }
+    }
+}
+
 /// A switch row's control that saves through `set`.
 fn setting_switch(
     id: &'static str,
@@ -296,6 +320,7 @@ impl PageBody for General {
             },
             self.bell(&current),
             self.keyboard(&current),
+            self.files(&current),
         ]
     }
 
@@ -321,6 +346,7 @@ impl PageBody for General {
             (PROGRAMS_COPY.into(), self.programs_copy_focus.clone()),
             (OPTION_AS_ALT.into(), self.option_as_alt_focus.clone()),
             (CONFIRM_PASTE.into(), self.confirm_paste_focus.clone()),
+            (MARKDOWN_READER.into(), self.markdown_reader_focus.clone()),
         ]
     }
 }

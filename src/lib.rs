@@ -12,6 +12,7 @@ pub mod cli;
 pub mod confirm;
 mod controls;
 pub mod data;
+pub mod documents;
 pub mod engine;
 pub mod file_drop;
 pub mod host;
@@ -32,6 +33,7 @@ pub mod panes;
 pub mod platform;
 pub mod program_notice;
 pub mod program_status;
+pub mod reader;
 pub mod release_notes;
 pub mod self_test;
 pub mod session;
@@ -153,6 +155,7 @@ pub(crate) fn init_keymap(cx: &mut App) {
                 palette::key_bindings,
                 ui::find_bar::key_bindings,
                 term_view::key_bindings,
+                reader::key_bindings,
                 chrome::tab_rename::key_bindings,
                 ui::key_bindings,
                 settings_ui::key_bindings,

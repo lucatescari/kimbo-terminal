@@ -14,12 +14,12 @@ pub fn layer(name: &str) -> Option<u8> {
     Some(match name {
         "actions" | "log_err" | "links" | "file_drop" => 0,
         "engine" | "host" | "pane" | "images" | "platform" | "data" | "version" | "telemetry"
-        | "app_icon" | "controls" | "log_file" => 1,
+        | "app_icon" | "controls" | "log_file" | "documents" => 1,
         "settings" | "session" | "claude" | "updater" | "os" | "bell" | "keys" | "notice"
         | "release_notes" | "cli" | "system_alert" | "program_notice" | "program_status" => 2,
         "look" | "themes" | "ui" => 3,
         "term_view" | "chrome" | "palette" | "settings_ui" | "toast" | "confirm" | "whats_new"
-        | "welcome" | "mascot" | "hud_view" => VIEWS,
+        | "welcome" | "mascot" | "hud_view" | "reader" => VIEWS,
         "window" | "panes" | "tabs" | "menus" | "startup" | "lib" | "main" | "bench"
         | "self_test" | "settings_apply" => 5,
         _ => return None,

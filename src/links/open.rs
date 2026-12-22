@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, AsyncApp, Global};
+use kimbo_core::document::is_markdown;
 
 use super::file_url::local_path;
 use super::resolve::{is_program, may_open, resolve_in};
@@ -56,12 +57,24 @@ impl LinkTarget {
     }
 }
 
+/// Where a file opens. A program is shown in Finder whatever is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    DefaultApp,
+    Finder,
+    /// A Markdown file is left to the caller ([`LinkAction::Document`]);
+    /// any other goes to its default app.
+    Reader,
+}
+
 /// What became of the last activation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkAction {
     OpenedUrl(String),
     OpenedPath(PathBuf),
     Revealed(PathBuf),
+    /// A Markdown file the caller asked for ([`How::Reader`]).
+    Document(PathBuf),
     /// A program: shown in Finder, not run.
     ShownInstead(PathBuf),
     Refused(String),
@@ -92,10 +105,9 @@ fn record(action: LinkAction, done: OnDone, cx: &mut App) {
 
 /// Opens `target`. A URL must pass the scheme gate. A path is resolved
 /// again on the background executor (it may have gone since the hover),
-/// must lie within the opener scope, and is then revealed in Finder when
-/// `reveal` or when it is a program, else opened in its default app.
+/// must lie within the opener scope, and then opens as `how` says.
 /// `done` hears the outcome.
-pub fn activate(target: LinkTarget, reveal: bool, done: OnDone, cx: &mut App) {
+pub fn activate(target: LinkTarget, how: How, done: OnDone, cx: &mut App) {
     let target = match target.file_url() {
         Some(url) => match local_path(url) {
             Some(path) => LinkTarget::Path(path),
@@ -143,20 +155,26 @@ pub fn activate(target: LinkTarget, reveal: bool, done: OnDone, cx: &mut App) {
                 }
                 resolve_in(raw, None, home.as_deref(), false)
                     .filter(|real| may_open(real, home.as_deref()))
-                    .map(|real| (is_program(&real), real))
+                    .map(|real| {
+                        let read = how == How::Reader && real.is_file() && is_markdown(&real);
+                        (is_program(&real), read, real)
+                    })
             });
             cx.spawn(async move |cx: &mut AsyncApp| {
                 let resolved = check.await;
                 cx.update(|cx| match resolved {
-                    Some((_, real)) if reveal => {
+                    Some((_, _, real)) if how == How::Finder => {
                         reveal_path(&real, cx);
                         record(LinkAction::Revealed(real), done, cx);
                     }
-                    Some((true, real)) => {
+                    Some((true, _, real)) => {
                         reveal_path(&real, cx);
                         record(LinkAction::ShownInstead(real), done, cx);
                     }
-                    Some((false, real)) => {
+                    Some((false, true, real)) => {
+                        record(LinkAction::Document(real), done, cx);
+                    }
+                    Some((false, false, real)) => {
                         cx.open_with_system(&real);
                         record(LinkAction::OpenedPath(real), done, cx);
                     }
@@ -198,7 +216,38 @@ mod tests {
     use gpui::TestAppContext;
 
     fn activate(target: LinkTarget, reveal: bool, cx: &mut App) {
-        super::activate(target, reveal, Box::new(|_, _| {}), cx);
+        let how = if reveal { How::Finder } else { How::DefaultApp };
+        super::activate(target, how, Box::new(|_, _| {}), cx);
+    }
+
+    /// The caller gets Markdown files only, and never what a Markdown name
+    /// hides.
+    #[gpui::test]
+    fn only_a_real_document_is_left_to_the_reader(cx: &mut TestAppContext) {
+        let home = TempDir::new("reader-home");
+        let at = |name: &str| home.path().join(name);
+        std::fs::write(at("plan.md"), "x").unwrap();
+        std::fs::write(at("plan.txt"), "x").unwrap();
+        std::fs::write(at("setup.command"), "x").unwrap();
+        std::fs::create_dir(at("folder.md")).unwrap();
+        std::os::unix::fs::symlink(at("setup.command"), at("fake.md")).unwrap();
+        cx.update(|cx| {
+            cx.set_global(PathResolver {
+                home: Some(home.path().to_path_buf()),
+            })
+        });
+        let real = |name: &str| at(name).canonicalize().unwrap();
+        for (name, want) in [
+            ("plan.md", LinkAction::Document(real("plan.md"))),
+            ("plan.txt", LinkAction::OpenedPath(real("plan.txt"))),
+            ("folder.md", LinkAction::OpenedPath(real("folder.md"))),
+            ("fake.md", LinkAction::ShownInstead(real("setup.command"))),
+        ] {
+            let target = LinkTarget::Path(at(name));
+            cx.update(|cx| super::activate(target, How::Reader, Box::new(|_, _| {}), cx));
+            cx.run_until_parked();
+            assert_eq!(cx.update(|cx| last_link_action(cx)), Some(want), "{name}");
+        }
     }
 
     /// A name that looks like a document may lead to a script or an app.
