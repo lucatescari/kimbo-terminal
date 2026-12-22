@@ -188,8 +188,8 @@ impl Tabs {
                 ClaudeMonitor::note_title(cx, pane, title);
                 // Codex's spinner and Claude's glyphs say what the program
                 // does (the dot shows it), not what the tab is.
-                let title = classify_title(title).title;
-                let title = (!title.is_empty()).then_some(title);
+                let title = crate::confirm::printable(&classify_title(title).title);
+                let title = Some(title.trim().to_string()).filter(|t| !t.is_empty());
                 if tab.title != title {
                     tab.title = title;
                     cx.notify();

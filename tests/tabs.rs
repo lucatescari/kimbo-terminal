@@ -628,6 +628,28 @@ async fn titles_and_bells_label_tabs(cx: &mut TestAppContext) {
     );
 }
 
+/// A title cannot show in another order than it is written, and one that
+/// holds only invisible characters is no title.
+#[gpui::test]
+async fn a_programs_title_is_cleaned(cx: &mut TestAppContext) {
+    install(cx);
+    let (handle, mut vcx) = open(cx, PRINTF_SCRIPT, "one\\n").await;
+    let first = tab_view(&mut vcx, handle, 0);
+    wait_shown(&mut vcx, &first, "one", |rows| rows[0] == "one");
+    let untitled = label(&mut vcx, handle, 0);
+    // U+202E, U+2066, U+200B and U+2028 between the letters.
+    write(
+        &mut vcx,
+        &first,
+        "\\033]2; a\\342\\200\\256b\\342\\201\\246c\\342\\200\\213d\\342\\200\\250e \\007two\\n",
+    );
+    wait_engine(&mut vcx, &first, "two", |rows| rows[1] == "two");
+    assert_eq!(label(&mut vcx, handle, 0), "abcde");
+    write(&mut vcx, &first, "\\033]2; \\342\\200\\256 \\007three\\n");
+    wait_engine(&mut vcx, &first, "three", |rows| rows[2] == "three");
+    assert_eq!(label(&mut vcx, handle, 0), untitled);
+}
+
 /// OSC 52 writes reach the system clipboard, also from a hidden tab.
 #[gpui::test]
 async fn osc52_writes_the_clipboard(cx: &mut TestAppContext) {

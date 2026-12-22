@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kimbo no longer accepts a preview version on the stable channel, and "Reinstall latest stable" no longer accepts a version older than 2.0.0.
 - Claude notifications and rate limits also work when the path of your home folder has a space or another special character. If they were on already, turn them off and on again once in Settings, Claude Code.
 - Links in What's new open only secure web addresses.
+- A tab name set by a program no longer contains invisible characters that change how it reads.
 
 ## 2.1.1 - 2026-12-22
 
