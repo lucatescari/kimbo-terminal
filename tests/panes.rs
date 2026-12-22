@@ -377,29 +377,47 @@ async fn new_pane_starts_in_focused_pane_cwd(cx: &mut TestAppContext) {
     wait_shown(&mut vcx, &b, &want, |rows| has_wrapped(rows, &want));
 }
 
+/// Output that names another folder does not decide where a split starts,
+/// nor what the pane's head shows: the shell's own folder does.
 #[gpui::test]
-async fn osc7_cwd_wins_over_process_cwd(cx: &mut TestAppContext) {
+async fn process_cwd_wins_over_osc7_cwd(cx: &mut TestAppContext) {
     install(cx);
     let (handle, mut vcx) = open_with(cx, shell_launch).await;
-    let dir = vcx.update(|_, cx| home(cx)).join("osc-dir");
-    std::fs::create_dir_all(&dir).unwrap();
-    let canonical = std::fs::canonicalize(&dir).unwrap();
+    let home = vcx.update(|_, cx| home(cx));
+    let (own, other) = (home.join("own-dir"), home.join("osc-dir"));
+    for dir in [&own, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let own = std::fs::canonicalize(&own).unwrap();
     let first = active(&mut vcx, handle);
     let a = view(&mut vcx, handle, first);
     write(
         &mut vcx,
         &a,
-        &format!("printf '\\033]7;file://localhost{}\\007'", dir.display()),
+        &format!(
+            "cd {}; printf '\\033]7;file://localhost{}\\007'; echo reported",
+            own.display(),
+            other.display()
+        ),
     );
-    settle(&mut vcx);
+    wait_shown(&mut vcx, &a, "reported", |rows| {
+        rows.iter().any(|r| r.trim() == "reported")
+    });
     draw(&mut vcx);
+    let known = handle
+        .update(&mut vcx, |root, _, _| {
+            root.tabs().panes(0).known_cwd(first).cloned()
+        })
+        .unwrap();
+    assert_eq!(known.as_ref(), Some(&own), "read again on the report");
+
     vcx.simulate_keystrokes("cmd-d");
     vcx.run_until_parked();
     let second = active(&mut vcx, handle);
     assert_ne!(second, first, "split happened");
     let b = view(&mut vcx, handle, second);
     write(&mut vcx, &b, "pwd");
-    let want = canonical.display().to_string();
+    let want = own.display().to_string();
     wait_shown(&mut vcx, &b, &want, |rows| has_wrapped(rows, &want));
 }
 

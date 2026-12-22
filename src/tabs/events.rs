@@ -297,8 +297,7 @@ impl Tabs {
             | EngineEvent::Notification { .. }
             | EngineEvent::Clipboard { .. }
             | EngineEvent::ProgramStatus(_) => {}
-            // Where a pane split from this one starts, and what its head
-            // shows.
+            // The shell may have changed folder.
             EngineEvent::Cwd(value) => {
                 if let Some(path) = local_path(value) {
                     tab.panes.set_osc7_cwd(pane, path, cx);

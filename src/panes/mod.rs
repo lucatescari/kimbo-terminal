@@ -32,7 +32,8 @@ pub(crate) struct PaneSlot {
     pub(crate) shell: String,
     /// The shell's OS process id.
     pub(crate) pid: u32,
-    /// The folder the shell last reported with OSC 7. Only the
+    /// The folder last reported with OSC 7. Any output can claim one, so it
+    /// counts only while the OS has said none. Only the
     /// [`PaneGroup`] changes the two folders, which keeps the one the
     /// view's links start from in step.
     pub(crate) osc7: Option<PathBuf>,
@@ -56,10 +57,20 @@ pub(crate) struct PaneSlot {
 }
 
 impl PaneSlot {
-    /// The folder its shell is in as far as known: the OSC 7 value, else
-    /// the last one read.
+    /// The folder its shell is in as far as known: the last one read, else
+    /// the OSC 7 value.
     fn known_cwd(&self) -> Option<&PathBuf> {
-        self.osc7.as_ref().or(self.polled.as_ref())
+        self.polled.as_ref().or(self.osc7.as_ref())
+    }
+
+    /// Reads the folder from the shell. Returns whether it changed.
+    fn read_cwd(&mut self, cx: &App) -> bool {
+        let cwd = self.view.read(cx).pane().cwd();
+        let changed = cwd.is_some() && self.polled != cwd;
+        if changed {
+            self.polled = cwd;
+        }
+        changed
     }
 
     /// Tells the view the folder its relative link paths start from.
@@ -129,17 +140,16 @@ impl PaneGroup {
         self.layout.set_ratio(split, ratio)
     }
 
-    /// The folder a pane opened from `id` starts in: the OSC 7 value, else
-    /// the shell process's folder now, else the last one read. Each only
+    /// The folder a pane opened from `id` starts in: the shell process's
+    /// folder now, else the last one read, else the OSC 7 value. Each only
     /// while it is a folder that exists (one deleted since is skipped).
     pub fn cwd(&self, id: PaneId, cx: &App) -> Option<PathBuf> {
         let slot = self.panes.get(&id)?;
         let exists = |p: &PathBuf| p.is_dir();
-        slot.osc7
-            .clone()
-            .filter(exists)
-            .or_else(|| slot.view.read(cx).pane().cwd().filter(exists))
+        let now = slot.view.read(cx).pane().cwd();
+        now.filter(exists)
             .or_else(|| slot.polled.clone().filter(exists))
+            .or_else(|| slot.osc7.clone().filter(exists))
     }
 
     /// The tab's layout as the session saves it: each leaf with its
@@ -185,15 +195,17 @@ impl PaneGroup {
     }
 
     /// The folder the head and tab label show for `id` without asking the
-    /// OS: the OSC 7 value, else the last one read.
+    /// OS: the last one read, else the OSC 7 value.
     pub fn known_cwd(&self, id: PaneId) -> Option<&PathBuf> {
         self.panes.get(&id)?.known_cwd()
     }
 
-    /// The shell of pane `id` reported its folder.
+    /// The output of pane `id` reported a folder. A shell does so when it
+    /// changed folder, so its own is read again.
     pub(crate) fn set_osc7_cwd(&mut self, id: PaneId, path: PathBuf, cx: &mut App) {
         if let Some(slot) = self.panes.get_mut(&id) {
             slot.osc7 = Some(path);
+            slot.read_cwd(cx);
             slot.push_link_cwd(cx);
         }
     }
@@ -203,9 +215,7 @@ impl PaneGroup {
     pub(crate) fn read_cwds(&mut self, cx: &mut App) -> bool {
         let mut changed = false;
         for slot in self.panes.values_mut() {
-            let cwd = slot.view.read(cx).pane().cwd();
-            if cwd.is_some() && slot.polled != cwd {
-                slot.polled = cwd;
+            if slot.read_cwd(cx) {
                 slot.push_link_cwd(cx);
                 changed = true;
             }

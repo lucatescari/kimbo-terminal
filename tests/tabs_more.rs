@@ -383,9 +383,9 @@ async fn activating_click_on_close_x_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&mut vcx, handle), 1, "the next click closes it");
 }
 
-/// The new tab starts in the focused pane's folder, OSC 7 first: pane 1
-/// `cd`s to `first` (its process folder), pane 2 reports `second` by OSC 7
-/// while its process stays in `HOME`. ⌘T from pane 2 opens in `second`;
+/// The new tab starts in the focused pane's folder, whatever its output
+/// says: pane 1 `cd`s to `first`, pane 2 to `second` while it reports
+/// `HOME` by OSC 7. ⌘T from pane 2 opens in `second`;
 /// ⌘T from pane 1 (back in tab 1) opens in `first`.
 #[gpui::test]
 async fn new_tab_uses_the_focused_pane_folder(cx: &mut TestAppContext) {
@@ -420,8 +420,8 @@ async fn new_tab_uses_the_focused_pane_folder(cx: &mut TestAppContext) {
         &second,
         format!(
             "cd {}; printf '\\033]7;file://localhost{}\\007'; echo in-second",
-            home.display(),
-            second_dir.display()
+            second_dir.display(),
+            home.display()
         ),
     );
     wait_screen(&mut vcx, &second, "in-second", |rows| {
@@ -462,7 +462,7 @@ async fn new_tab_uses_the_focused_pane_folder(cx: &mut TestAppContext) {
     assert_eq!(
         pwd_of_new_tab(&mut vcx, "from-two"),
         canonical(&second_dir),
-        "OSC 7 of the focused pane 2"
+        "the folder of the focused pane 2"
     );
     // Back to tab 1, pane 1.
     handle
@@ -515,8 +515,8 @@ fn pwd_of_new_tab(
 }
 
 /// An OSC 7 folder deleted since it was reported, or one on
-/// another host (a shell over ssh), is not where a new tab starts: it
-/// falls through to the shell's live folder.
+/// another host (a shell over ssh), is not where a new tab starts: that
+/// is the shell's live folder.
 #[gpui::test]
 async fn new_tab_skips_a_gone_or_remote_osc7_folder(cx: &mut TestAppContext) {
     let home = install(cx, None);
@@ -551,7 +551,7 @@ async fn new_tab_skips_a_gone_or_remote_osc7_folder(cx: &mut TestAppContext) {
     assert_eq!(
         pwd_of_new_tab(&mut vcx, handle, "after-delete"),
         live_name,
-        "a deleted OSC 7 folder falls through to the live folder"
+        "not in the deleted OSC 7 folder"
     );
 
     handle

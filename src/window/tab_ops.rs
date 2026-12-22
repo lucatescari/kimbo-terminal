@@ -76,8 +76,8 @@ impl KimboWindow {
     }
 
     /// Opens a tab in front (⌘T, the + button, the palette) in the focused
-    /// pane's folder: its OSC 7 value, else its shell's folder, else the
-    /// last one read ([`crate::panes::PaneGroup::cwd`]). With none, HOME with `Startup`
+    /// pane's folder: its shell's, else the last one read, else its OSC 7
+    /// value ([`crate::panes::PaneGroup::cwd`]). With none, HOME with `Startup`
     /// (the app), else the launch's default (tests, the bench). A
     /// shell that cannot start is logged and no tab opens.
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
