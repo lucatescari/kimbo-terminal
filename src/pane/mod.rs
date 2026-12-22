@@ -256,6 +256,11 @@ impl Pane {
             engine.capabilities().kitty_graphics,
             |name| std::env::var_os(name).is_some(),
         );
+        // Replaces an inherited value: that is another terminal's version.
+        opts.env.push((
+            "TERM_PROGRAM_VERSION".into(),
+            crate::version::current().version,
+        ));
         let pty = PtySession::with_options(PtyOptions {
             shell: opts.shell,
             working_directory: opts.cwd,

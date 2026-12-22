@@ -154,7 +154,8 @@ fn is_executable_file(path: &Path) -> bool {
 ///
 /// TERM tells programs the terminal's capabilities. TERM_PROGRAM lets shell
 /// startup scripts apply Kimbo-specific behavior (for example fastfetch image
-/// layout). Both were previously set with `std::env::set_var` between fork and
+/// layout). COLORTERM says that 24-bit colours work, which xterm-256color
+/// does not. All were previously set with `std::env::set_var` between fork and
 /// exec, which takes std's env lock in a process that inherited every lock the
 /// parent held.
 ///
@@ -162,7 +163,11 @@ fn is_executable_file(path: &Path) -> bool {
 /// as a C string; it is dropped rather than failing the whole spawn, which is
 /// also what it would have amounted to in the old inherited `environ`.
 fn build_child_env(extra: &[(String, String)]) -> Vec<std::ffi::CString> {
-    const OVERRIDES: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("TERM_PROGRAM", "kimbo")];
+    const OVERRIDES: [(&str, &str); 3] = [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("TERM_PROGRAM", "kimbo"),
+    ];
     let forced = |key: &str| OVERRIDES.iter().any(|(name, _)| key == *name);
     // Kimbo's identity wins over a caller's value too.
     let extra: Vec<&(String, String)> = extra.iter().filter(|(k, _)| !forced(k)).collect();
